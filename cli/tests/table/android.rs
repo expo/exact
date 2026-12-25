@@ -155,7 +155,7 @@ component App:
           text e.name
 "#;
 
-fn run_app(command: &str, source: &str) -> exact_op::Envelope {
+pub(super) fn run_app(command: &str, source: &str) -> exact_op::Envelope {
     run(
         command,
         &[
@@ -201,6 +201,45 @@ fn android_locates_range_inputs_and_accepts_buttons_for_the_same_action() {
     for command in ["exact check ios", "exact check web"] {
         let other = run_app(command, source);
         assert_eq!(other.exit_code, 0, "{command}: {:?}", other.findings);
+    }
+}
+
+#[test]
+fn android_locates_radio_inputs_and_accepts_the_choices_it_can_show() {
+    let source = r#"component App:
+  state size = "s"
+  state many = false
+  action pick(value: string):
+    size = value
+  view:
+    column:
+      text size
+      input type="radio" value="s" checked=(size == "s") change=pick aria-label="Small"
+      if many:
+        input type="radio" value="l" change=pick aria-label="Large"
+"#;
+    let (shown, _) = source.split_once("      input").unwrap();
+    let choices = r#"      select value=size change=pick aria-label="Size":
+        option "Small" value="s"
+      row role="radiogroup" aria-label="Size":
+        button "Small" role="radio" aria-checked=(size == "s") press=pick("s")
+      input type="checkbox" checked=many aria-label="Many"
+"#;
+    let key = "host.android.unpresented-control.radio";
+    for command in [
+        "exact check android --strict",
+        "exact build android --profile app-drop --plan",
+    ] {
+        let out = run_app(command, source);
+        assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
+        assert_eq!(
+            finding_sites(&out, key),
+            [("app.contract", 9), ("app.contract", 11)]
+        );
+        let issue = finding(&out, key).unwrap();
+        assert!(issue.expected.as_deref().unwrap().contains("select"));
+        let fixed = run_app(command, &(shown.to_owned() + choices));
+        assert_eq!(fixed.exit_code, 0, "{command}: {:?}", fixed.findings);
     }
 }
 
@@ -566,7 +605,12 @@ fn android_paint_diagnostics_point_to_the_literal_and_leave_open_values_to_the_r
             let ok = run_app("exact check android", &repaired);
             assert_eq!(ok.exit_code, 0, "{:?}", ok.findings);
         }
-        let open = run_app("exact check android", &source("`0.${n}`"));
+        let open = if property == "z-index" {
+            "`${n}`"
+        } else {
+            "`0.${n}`"
+        };
+        let open = run_app("exact check android", &source(open));
         assert_eq!(open.exit_code, 0, "{:?}", open.findings);
     }
 }
@@ -839,6 +883,7 @@ component App:
             }
             for value in [
                 r#""wiggle 5s 1200ms infinite""#,
+                r#"(open ? "wiggle 5s 1200ms infinite" : "wiggle 5s 1200ms infinite")"#,
                 r#"(delay == 1200 ? "wiggle 5s 1200ms" : "none")"#,
             ] {
                 let out = run_app(command, &source.replace("VALUE", value));
@@ -908,4 +953,33 @@ component App:
     assert_eq!(warned("exact check android"), [12, 15]);
     // The animated text plays on a host with keyframes.
     assert!(warned("exact check macos").is_empty());
+}
+
+#[test]
+fn linux_locates_independent_refusals_beside_a_video() {
+    let source = br#"component App:
+  state draft = ""
+  action done(value: string):
+    draft = value
+  action send:
+    share(text="Hi")
+  action full:
+    requestFullscreen("player")
+  view:
+    column:
+      video "/clip.mp4" id="player"
+      input bind=draft compositionend=done aria-label="Draft"
+      button "Send" press=send
+      button "Full" press=full
+"#;
+    let (out, _) = run("exact check linux", &[("app.contract", source)]);
+    assert_eq!(out.findings.len(), 4, "{:?}", out.findings);
+    for (key, line) in [
+        ("command.share", 6),
+        ("command.requestFullscreen", 8),
+        ("node.video", 11),
+        ("handlers.event.compositionend", 12),
+    ] {
+        assert_eq!(finding_sites(&out, key), [("app.contract", line)]);
+    }
 }

@@ -349,7 +349,7 @@ impl<'a> Names<'a> {
         // The children of one call can end in a copy of the body.
         let fill = match children.split_last() {
             Some((Node::Element { instance, .. }, fill))
-                if self.expanded.copies.contains(instance) =>
+                if self.expanded.bodies.contains(instance) =>
             {
                 fill
             }

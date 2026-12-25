@@ -36,7 +36,9 @@ pub(crate) struct Features {
     material_backdrop: bool,
     child_order: bool,
     select: bool,
+    toggles: bool,
     hit_slop: bool,
+    press: bool,
     tier2: bool,
     colours: bool,
     viewport_scheme: bool,
@@ -69,10 +71,11 @@ impl Features {
         let keyboard = crate::uses_ime(plan);
         let scheme = link::plan_uses_color_scheme(plan);
         let caret = link::binds_style(plan, &[exact_core_plan::vocab::StyleId::CaretColor]);
-        let admission = caret || scheme || link::plan_uses_accent_color(plan);
+        let admission =
+            caret || scheme || link::plan_uses_accent_color(plan) || link::plan_uses_head(plan);
         let mut flags = vec!["--cfg=exact_android_canvas", "--cfg=exact_native"];
         flags.extend(
-            plan.takes_mouse_record()
+            plan.reads_mouse_record()
                 .then_some("--cfg=exact_press_detail"),
         );
         let localized = plan.locale.is_some();
@@ -96,7 +99,7 @@ impl Features {
             keyboard,
             field_scheme: scheme && keyboard,
             caret,
-            tap_positions: plan.uses_tap_positions(),
+            tap_positions: plan.uses_tap_positions() || plan.reads_mouse_record(),
             images,
             image_sizes,
             image_data: images && contract::uses_image_data(plan),
@@ -109,7 +112,9 @@ impl Features {
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
             child_order: crate::needs_child_order(plan),
             select: link::plan_uses_select(plan),
+            toggles: exact_core_plan::needs_toggle(plan),
             hit_slop: link::plan_uses_hit_slop(plan),
+            press: link::plan_uses_press_feedback(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
             inline_controls: link::plan_uses_inline_controls(plan),
             link_role: link::plan_uses_link_role(plan),
@@ -175,9 +180,11 @@ impl Features {
             (self.child_order, "order", "ChildOrder"),
             (self.select, "pickers", "SelectMenu"),
             (self.hit_slop, "geometry", "HitSlop"),
+            (self.press, "press", "PressFeedback"),
             (self.gradients, "gradients", "ExactGradients"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
             (self.progress, "controls", "Progress"),
+            (self.toggles, "controls", "Toggles"),
             (self.backdrop_blur, "backdrop", "ExactBackdropBlur"),
             (self.colours, "colours", "ExactDynamicPalette"),
             (self.viewport_scheme, "scheme", "WindowScheme"),
@@ -408,6 +415,8 @@ pub(crate) fn compile_rust(
         (features.set_scheme, "--cfg=exact_app_scheme"),
         (features.child_order, "--cfg=exact_android_child_order"),
         (features.select, "--cfg=exact_select_control"),
+        (features.toggles, "--cfg=exact_android_toggles"),
+        (features.toggles, "--cfg=exact_control_label"),
         (features.gradients, "--cfg=exact_gradients"),
         (features.material_backdrop, "--cfg=exact_material_backdrop"),
         (features.backdrop_blur, "--cfg=exact_backdrop_blur"),
@@ -433,7 +442,9 @@ pub(crate) fn compile_rust(
             .args(features.paragraphs.then_some("--features=inline-text"))
             .args(features.tier2.then_some("--features=tier2-text"))
             .args(features.select.then_some("--features=select"))
+            .args(features.toggles.then_some("--features=toggles"))
             .args(features.hit_slop.then_some("--features=hit-slop"))
+            .args(features.press.then_some("--features=press"))
             .args(["--target", RUST_TARGET])
             .args(["--config", "profile.host-dev.strip=false"])
             .env("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", clang)

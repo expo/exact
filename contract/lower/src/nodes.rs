@@ -13,9 +13,7 @@ pub(super) struct ElementStep<'n> {
     pub(super) positioned: bool,
     pub(super) button_context: Option<&'static str>,
     pub(super) menu_parent: Option<menu_rows::Parent>,
-    pub(super) bounded: bool,
-    /// Whether this element stacks its children top to bottom.
-    pub(super) stacks: bool,
+    pub(super) parents: scroll_bounds::Parents,
     pub(super) horizontal_flex: Option<bool>,
     pub(super) nav_place: routes::NavPlace,
     /// How many element levels below this one a list's rows are (LLP 1121
@@ -78,7 +76,8 @@ impl Lowerer<'_> {
         } else {
             Vec::new()
         };
-        let grouped_row = self.sites.is_some() && attrs.iter().any(|a| a.name == grouped::ROW);
+        let placed_row = attrs.iter().any(|a| a.name == grouped::ROW);
+        let grouped_row = self.sites.is_some() && placed_row;
         let omitted = self.without_inherited(attrs);
         let attrs = omitted.as_ref().unwrap_or(attrs);
         // Two layout refusals the compiler can make without measuring
@@ -117,13 +116,12 @@ impl Lowerer<'_> {
         let primary = tag == "scroll" && self.nav_place.primary_scroll(attrs);
         let cover = (tag == "list" || primary) && self.nav_place.may_cover(&self.root.view);
         let mut class_choices = std::collections::BTreeMap::new();
-        let (class_label, mut expanded) = if attrs.iter().any(|a| a.name == "class") {
-            // A class choice's side that sets no row leaves it as the node has
-            // it unwritten: its tag's fixed rows, the width of a range or a determinate
-            // `progress`, then a link's colour.
+        // A class choice's side or a media query that sets no row leaves it as the node has
+        // it unwritten: its tag's fixed rows, the width of a range or a determinate
+        // `progress`, then a link's colour.
+        let unwritten = || -> Vec<(exact_kernel_style::StyleId, Expr)> {
             let full = controls::full_width(tag, attrs).then_some(controls::FULL_WIDTH);
-            let unwritten: Vec<(exact_kernel_style::StyleId, Expr)> = t
-                .fixed_styles
+            t.fixed_styles
                 .iter()
                 .chain(full.into_iter().flatten())
                 .map(|(id, v)| (*id, Expr::Str(v.to_string(), *span)))
@@ -131,7 +129,10 @@ impl Lowerer<'_> {
                     self.link_colour(tag, parent_tag, attrs, children)
                         .map(|e| (exact_kernel_style::StyleId::TextColor, e)),
                 )
-                .collect();
+                .collect()
+        };
+        let (class_label, mut expanded) = if attrs.iter().any(|a| a.name == "class") {
+            let unwritten = unwritten();
             crate::class::rows_mapped(
                 attrs,
                 &styles,
@@ -143,6 +144,8 @@ impl Lowerer<'_> {
         } else {
             (None, None)
         };
+        let filled = crate::media_rows::fill(&mut expanded, attrs, &unwritten);
+        let attrs = filled.as_ref().unwrap_or(attrs);
         if primary && cover {
             sheet.extend(crate::class::scroll_sheet(
                 attrs,
@@ -254,6 +257,8 @@ impl Lowerer<'_> {
             merged.extend(inherited_ws);
             std::borrow::Cow::Owned(merged)
         };
+        let bindings = self.resolve_properties(tag, &mut expanded, scope)?;
+        let scope = bindings.as_deref().unwrap_or(scope);
         let actions = swipe_rows::actions(tag, &mut expanded, children)?;
         let expanded = &*expanded;
         if matches!(tag.as_str(), "column" | "row" | "view" | "box") {
@@ -270,7 +275,14 @@ impl Lowerer<'_> {
         let inherited = fieldset::inherit(self.cx.native_scene, tag, expanded, scope, *span);
         let expanded = inherited.as_deref().unwrap_or(expanded);
         decorations::check_field(tag, expanded)?;
-        atoms::check_field(tag, expanded)?;
+        if let Some(atoms) = atoms::check_field(tag, expanded)? {
+            if let Some(sites) = &mut self.sites {
+                sites.atoms.get_or_insert(atoms);
+                if tag != "text" || expanded.iter().all(|a| a.name != "atomFaces") {
+                    sites.unfaced_atoms.get_or_insert(atoms);
+                }
+            }
+        }
         values::check_paragraph_dirs(tag, expanded)?;
         menus::check_menu_remove(expanded, parent_tag.is_none())?;
         menus::check_menu_keys(expanded, parent_tag.is_none())?;
@@ -289,6 +301,7 @@ impl Lowerer<'_> {
             grouped::shadow::check_animations(expanded, &self.keyframes)?;
         }
         let expanded = composed.as_deref().unwrap_or(expanded);
+        self.check_required_row(n, attrs, expanded, placed_row, native_button)?;
         let in_svg = svg::in_svg(self.svg_depth > 0, parent_tag);
         svg::check_authored_names(tag, in_svg, expanded)?;
         let lengths = svg::coerce_lengths(tag, in_svg, expanded);
@@ -483,14 +496,12 @@ impl Lowerer<'_> {
             );
         }
         if tag == "scroll" {
-            scroll_bounds::check(
-                expanded,
-                self.parent_stacks,
-                self.parent_bounded_column,
-                *span,
-            )?;
+            scroll_bounds::check(expanded, self.parents, *span)?;
         }
         controls::check_zero_size(tag, expanded, children, *span)?;
+        let site = self.sites.as_mut().map(|s| &mut s.system_spacing);
+        let spaced = crate::system_spacing::lower(tag, expanded, site)?;
+        let expanded = spaced.as_deref().unwrap_or(expanded);
         // @ref LLP 1116.007 D5 — a route that scrolls a grouped list is on
         // the grouped background, unless its author said otherwise.
         let grouped_page = self.nav_place.grouped_page(tag, expanded, children, *span);
@@ -1360,8 +1371,7 @@ impl Lowerer<'_> {
                     .any(|(id, v)| *id == StyleId::PositionType && *v != "static"),
             button_context,
             menu_parent,
-            bounded: scroll_bounds::bounded_column(tag, expanded, self.parent_bounded_column),
-            stacks: scroll_bounds::stacks(tag, t.fixed_styles, expanded),
+            parents: self.parents.inside(tag, t.fixed_styles, expanded),
             horizontal_flex: (!attrs
                 .iter()
                 .any(|a| a.name == "class" && !matches!(a.value, Expr::Ident(..))))

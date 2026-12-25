@@ -281,6 +281,7 @@ impl CoreLayoutDriver {
                 Align::Baseline => AlignItems::Baseline,
             },
             align_self: pick(&SELF_ALIGNMENT, style.align_self)?,
+            order: style.order(),
             justify_content: pick(&CONTENT, style.justify)?.0,
             align_content: pick(&CONTENT, style.align_content)?.1,
             writing,
@@ -302,9 +303,11 @@ impl CoreLayoutDriver {
             ];
         }
         if style.gap != [StyleValue::Length(0); 2] {
+            let [row, column] = style.gap;
+            system_spacing! { let [row, column] = crate::spacing::gaps([row, column]); }
             out.gap = [
-                self.box_length(style.gap[1], false, LengthValue::Px(0.))?,
-                self.box_length(style.gap[0], false, LengthValue::Px(0.))?,
+                self.box_length(column, false, LengthValue::Px(0.))?,
+                self.box_length(row, false, LengthValue::Px(0.))?,
             ];
         }
         // A declared template with no linked resolver is refused, never laid out as none.

@@ -598,3 +598,183 @@ fn removing_the_last_action_leaves_a_live_page_with_an_empty_menu() {
     let status = h.node("status");
     assert_eq!(h.scene.row::<exact_scene::Text>(status).unwrap().1, "Saved");
 }
+
+#[test]
+fn a_page_menu_publishes_its_title_sections_and_order() {
+    use crate::failure_tests::{Host, Op};
+    use exact_scene::{DialogPart, Invocation, Role};
+    let source = r#"component App:
+  state picked = "title"
+  action pick(v: string):
+    picked = v
+  view:
+    column:
+      button "Sort" popovertarget="m" menuOrder=(picked == "title" ? "fixed" : picked == "date" ? "priority" : "automatic") testId="open"
+      column id="m" role="menu" popover="auto" aria-label=`Sorting by ${picked}` testId="menu":
+        column role="group" aria-label="Library" testId="library":
+          button "Title" press=pick("title") popovertarget="m" popovertargetaction="hide" testId="title"
+          hr testId="rule"
+          button "Date" press=pick("date") popovertarget="m" popovertargetaction="hide" testId="date"
+        column role="group" aria-labelledby="mine" testId="presets":
+          text "Your presets" id="mine"
+          button "Any" press=pick("any") popovertarget="m" popovertargetaction="hide" testId="any"
+"#;
+    for (from, to) in [
+        ("action=\"hide\" testId=\"date\"", "action=\"show\""),
+        ("id=\"mine\"", "id=\"other\""),
+        ("aria-labelledby=\"mine\"", "aria-label=\"Mine\""),
+    ] {
+        assert!(source.contains(from), "{from}");
+        let refused = source.replace(from, to);
+        let mut h = Host::new(&contract::compile(&refused).unwrap());
+        h.apply(&Op::Open("/"));
+        assert!(h.apply(&Op::Present).contains("UIKit requires"), "{to}");
+    }
+
+    let mut h = Host::new(&contract::compile(source).unwrap());
+    h.apply(&Op::Open("/"));
+    let taken = h.apply(&Op::Present);
+    assert!(taken.starts_with("taken"), "{taken}");
+    let (open, menu) = (h.node("open"), h.node("menu"));
+    for (group, title) in [("library", Some("Library")), ("presets", None)] {
+        let group = h.node(group);
+        assert_eq!(h.scene.role(group), Some(Role::Group));
+        assert_eq!(h.scene.parent(group), Some(menu));
+        assert_eq!(
+            h.scene
+                .row::<exact_scene::Label>(group)
+                .map(|(_, s)| s.as_str()),
+            title
+        );
+    }
+    let rule = h.node("rule");
+    assert_eq!(h.scene.role(rule), Some(Role::Separator));
+    let presets = h.node("presets");
+    let heading = h.scene.item(presets).unwrap().children[0];
+    assert_eq!(
+        h.scene.row::<exact_scene::Text>(heading).unwrap().1,
+        "Your presets"
+    );
+    for (choice, order) in [("title", 1), ("date", 2), ("any", 0), ("title", 1)] {
+        let row = h.node(choice);
+        assert_eq!(h.scene.row::<DialogPart>(row).unwrap().0.owner, menu);
+        h.apply(&Op::Press(choice));
+        h.apply(&Op::Present);
+        let opener = h.scene.row::<Invocation>(open).unwrap().0;
+        assert_eq!((opener.target, opener.menu_order), (menu, order));
+        assert_eq!(h.scene.name(menu), Some(format!("Sorting by {choice}")));
+        assert_eq!(h.scene.name(open).as_deref(), Some("Sort"));
+    }
+}
+
+#[test]
+fn a_link_changes_its_menu_order_without_a_new_menu() {
+    use crate::failure_tests::{Host, Op};
+    use exact_scene::ContextMenu;
+    let source = r#"routes nav:
+  home "/"
+component App:
+  state aimed = ""
+  state fixed = true
+  action aim(item: string):
+    aimed = item
+  action flip:
+    fixed = !fixed
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          button "Flip" press=flip testId="flip"
+          link href="/" contextmenu=aim("Lake") contextPopover="card" menuOrder=(fixed ? "fixed" : "priority") testId="lake":
+            text "Lake"
+          column id="card" popover="auto" role="menu" testId="root":
+            button press=flip popovertarget="card" popovertargetaction="hide":
+              text "Save"
+            button popovertarget="inner":
+              text "Collections"
+            column id="inner" popover="auto" role="menu":
+              column role="group" aria-label="Trips":
+                button press=flip popovertarget="inner" popovertargetaction="hide":
+                  text "Trip"
+                hr
+                button press=flip popovertarget="inner" popovertargetaction="hide":
+                  text "Route"
+"#;
+    let mut h = Host::new(&contract::compile(source).unwrap());
+    h.apply(&Op::Open("/"));
+    let taken = h.apply(&Op::Present);
+    assert!(taken.starts_with("taken"), "{taken}");
+    let (link, menu) = (h.node("lake"), h.node("root"));
+    for order in [1, 2, 1] {
+        let row = h.scene.row::<ContextMenu>(link).unwrap().0;
+        assert_eq!((row.target, row.menu_order), (menu, order));
+        h.apply(&Op::Press("flip"));
+        h.apply(&Op::Present);
+    }
+}
+
+#[test]
+fn an_open_row_menu_follows_its_row() {
+    use crate::failure_tests::{Host, Op};
+    use exact_engine_api::*;
+    use exact_scene::{Invocation, NativeEvent, Target};
+    let plan = contract::compile(
+        r#"component App:
+  state rows = ["A", "B"]
+  state saved = ""
+  action save(id: string):
+    saved = `${saved}${id}`
+  action set(next: string[]):
+    rows = next
+  view:
+    column:
+      for id in rows key=id:
+        row:
+          button "More" popovertarget=`menu-${id}` testId=`more-${id}`
+          column id=`menu-${id}` popover="auto" role="menu" testId=`menu-${id}`:
+            button "Save" press=save(id) popovertarget=`menu-${id}` popovertargetaction="hide" testId=`save-${id}`
+      button "Move" press=set(["B", "A"]) testId="move"
+      button "Remove" press=set(["A"]) testId="remove"
+      text `saved=${saved}` testId="saved"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    assert!(host.apply(&Op::Present).starts_with("taken"));
+    let [more, menu, save] = ["more-B", "menu-B", "save-B"].map(|name| host.node(name));
+    let generation = host.scene.item(save).unwrap().node.generation;
+    let choose = |host: &mut Host| {
+        let target = Target::new(host.scene.header.revision, save, generation);
+        let accepts = host.scene.accepts_target(&target);
+        host.engine.post(Event::Native {
+            target,
+            kind: NativeEvent::Activate,
+            request: 0,
+            value: String::new(),
+        });
+        host.engine.run();
+        host.apply(&Op::Present);
+        let saved = host.node("saved");
+        let text = host
+            .scene
+            .row::<exact_scene::Text>(saved)
+            .unwrap()
+            .1
+            .clone();
+        (accepts, text)
+    };
+    let opens = |host: &Host| host.scene.row::<Invocation>(more).map(|row| row.0.target);
+    assert_eq!(opens(&host), Some(menu));
+
+    host.apply(&Op::Press("move"));
+    assert!(host.apply(&Op::Present).starts_with("taken"));
+    assert_eq!(host.node("more-B"), more);
+    assert_eq!(opens(&host), Some(menu));
+    assert_eq!(choose(&mut host), (true, "saved=B".into()));
+
+    host.apply(&Op::Press("remove"));
+    assert!(host.apply(&Op::Present).starts_with("taken"));
+    assert_eq!(opens(&host), None);
+    assert_eq!(choose(&mut host), (false, "saved=B".into()));
+}

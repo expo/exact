@@ -20,8 +20,19 @@ pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, TextRequest
 mod runs;
 #[cfg(exact_markdown_runs)]
 pub use runs::run_decorations;
-#[cfg(exact_markdown_runs)]
+#[cfg(all(exact_markdown_runs, not(exact_inline_atoms)))]
 pub type MarkdownRuns = fn(&str, &ComputedStyle) -> Vec<OwnedTextRun>;
+/// The reader also takes the text's declared atoms and the faces its app supplies.
+#[cfg(exact_inline_atoms)]
+pub type MarkdownRuns =
+    alloc::rc::Rc<dyn Fn(&str, &ComputedStyle, &AtomSource) -> Vec<OwnedTextRun>>;
+/// The `atoms` and `atomFaces` of one text, as their tables' text (LLP 1045.000 D2, D3).
+#[cfg(exact_inline_atoms)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AtomSource {
+    pub kinds: alloc::string::String,
+    pub faces: alloc::string::String,
+}
 mod session;
 pub use driver::{
     DriverStats, LayoutDelta, LayoutDriver, LayoutDriverFactory, LayoutFlush, LayoutInterior,
@@ -347,6 +358,10 @@ pub struct Extended {
 const HORIZONTAL_SCROLL: u8 = 1 << 7;
 // Taking the bottom edge can leave a fitted route’s frame unchanged.
 const IGNORES_BOTTOM: u8 = 1 << 6;
+// These bits belong to typography and pointer events on the layout wire.
+// Keep the vertical boundary policy here only for native change detection.
+const OVERSCROLL_Y: u8 = 3 << 2;
+const EXTRA_EDGES: u8 = HORIZONTAL_SCROLL | IGNORES_BOTTOM | OVERSCROLL_Y;
 
 impl Extended {
     #[cfg(exact_native)]
@@ -361,7 +376,7 @@ impl Extended {
             return true;
         }
         self.snap != 0
-            || self.edge_flags & (HORIZONTAL_SCROLL | IGNORES_BOTTOM) != 0
+            || self.edge_flags & EXTRA_EDGES != 0
             || self.bounds.padding != [0; 4]
             || self.field_margin_units() != [0; 2]
     }
@@ -369,7 +384,7 @@ impl Extended {
     /// pointer events and root paint. Indicator width occupies bits 4–5 with no payload.
     pub(crate) fn bits(&self) -> u8 {
         u8::from(self.border.painted())
-            | (self.edge_flags & !(HORIZONTAL_SCROLL | IGNORES_BOTTOM))
+            | (self.edge_flags & !EXTRA_EDGES)
             | u8::from(self.typography != Default::default()) << 2
             | u8::from(self.interactive.is_some()) << 3
             | u8::from(self.paint_body != 0) << 6
@@ -503,6 +518,8 @@ impl core::fmt::Debug for Shared {
 pub(crate) struct LayoutRow {
     #[cfg(exact_markdown_runs)]
     markdown: bool,
+    #[cfg(exact_inline_atoms)]
+    atoms: Option<alloc::rc::Rc<AtomSource>>,
     formatted_time: bool,
     reads_body: bool,
     kind: LayoutKind,
@@ -530,7 +547,8 @@ pub(crate) struct LayoutRow {
 }
 #[cfg(target_pointer_width = "64")]
 const _: () = {
-    let layout = if cfg!(exact_typography) { 216 } else { 208 };
+    let layout = if cfg!(exact_typography) { 216 } else { 208 }
+        + if cfg!(exact_inline_atoms) { 8 } else { 0 };
     assert!(core::mem::size_of::<LayoutRow>() <= layout);
     assert!(core::mem::size_of::<Extended>() <= 120);
 };
@@ -919,6 +937,8 @@ impl LayoutSeam {
         let row = LayoutRow {
             #[cfg(exact_markdown_runs)]
             markdown: false,
+            #[cfg(exact_inline_atoms)]
+            atoms: None,
             formatted_time: false,
             reads_body: false,
             kind,

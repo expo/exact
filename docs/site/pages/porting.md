@@ -26,7 +26,7 @@ After the list works, open a detail screen from a row and save one edit. That ex
 | A fetch when a screen appears | A [`source` and a `resource`](contract.md#resources-and-mutations) |
 | A save, with a loading state | A [`mutation`](contract.md#send-a-mutation) sent from an action |
 | `setInterval`, `Timer` or a delayed coroutine | A [`task`](contract.md#timers) with `every` or `after` |
-| `Platform.OS` | [`exactPage()`](../../@main/modules/BUILTINS.md) reports `platform` at runtime. Both branches must pass the host's checks. |
+| `Platform.OS` | [`exactPage()`](../../@main/modules/BUILTINS.md) reports `platform`. A build leaves out the branches of `if page.platform == "ios":` that its host never shows. In an attribute such as `padding=(page.platform == "ios" ? 8 : 12)`, both values must pass the host's checks. |
 | `Dimensions` or a size class | `exactViewport()`, which reports `width`, `height` and the safe area |
 
 ### Views and controls
@@ -41,7 +41,7 @@ After the list works, open a detail screen from a row and save one edit. That ex
 | A grouped settings screen | `list listStyle="inset-grouped"` with a `section` for each group |
 | `Pressable`, `Button` | `button` with `press` |
 | `TextInput`, `TextField`, `EditText` | `input` with `value` and `input` |
-| `Switch`, `Toggle` | `input type="checkbox" switch` on iOS. Android accepts it but doesn't draw it yet. |
+| `Switch`, `Toggle` | `input type="checkbox" switch` |
 | `Image`, `AsyncImage` | `image` with `alt` and a size |
 | SF Symbols or Material icons | [`image "symbol:add"`](styles.md#icons-and-symbols) |
 | `Alert` | `dialog role="alertdialog"` |

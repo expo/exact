@@ -78,9 +78,9 @@ These are the system interface's own rules, from its guide to writing an app (`d
     lend the opaque `0xFFRRGGBB` pixels and the scene together. Read the
     accessibility tree only on request. An unchanged still reuses its pixels.
   - Export supports boxes, bitmap text and caller-supplied pictures. Compile
-    only local state and drawing the CPU host can present. Use conditional
-    nodes to omit content from both pixels and tree. Refuse dialogs,
-    `display="none"`, scrolling, routes, persistence, timers and external
+    only local state and drawing the CPU host can present. Hide a `display="none"`
+    subtree from both pixels and tree. Only visible content needs pictures
+    and glyphs. Refuse dialogs, scrolling, routes, persistence, timers and external
     services. Derive time and dimensions from the template or frame number.
     Refuse `performanceNow()`, `frame()` and `measure()` at compile time.
     Check glyphs after whitespace processing and pictures on the
@@ -182,10 +182,15 @@ These are the system interface's own rules, from its guide to writing an app (`d
     Check every cell on both axes (`seeded_physical_clicks_hit_the_painted_cell`).
     The panel uses one physical pixel per layout unit.
     A CPU presenter can draw an inactive field through its label painter.
-    Match its default fill and ink to the canvas. A bare field keeps the
-    author's box when the presenter takes the label. Preserve the inset,
-    clip, placeholder colour, typed spaces and password mask. Keep a focused
-    field and its caret with the same editor.
+    Match its default fill and ink to the canvas. In a window a bare
+    field keeps the author's box even if the presenter declines the
+    inactive label. If the field is disabled, this painter draws the
+    default ground and ink under a declined label. The painter of
+    `native-fields` keeps the author's ground. The basic
+    panel keeps its one-pixel frame. Preserve
+    the inset, clip, placeholder colour, typed spaces and password mask.
+    A focused field keeps its editor face so the focus edge and caret
+    stay visible on transparent backgrounds.
   - A native painter can record each label at the number of fills that
     precede it. Keep the fills and labels together through expose. The
     Windows preview accepts up to 4,096 visible opaque labels with
@@ -263,6 +268,15 @@ These are the system interface's own rules, from its guide to writing an app (`d
   registered through `pictures_with` on the nearest path.
   [Check both axes, coverage and clipping](../host/linux/tests/pictures.rs).
 
+  Resolve each image's tint in its local colour scheme. A named role
+  follows the active palette. `currentColor` uses the computed text
+  colour or defaults to `CanvasText`. Mask the tint with the source
+  alpha before applying inherited opacity. High contrast shows a tint
+  in the colour that it gives to text: a link keeps its role, and every
+  other tint takes the text colour. Other uses of the same picture keep
+  their own colours. Drawing a picture directly with
+  `Frame::picture` preserves its supplied pixels.
+
 - **D10. A keyboard to type on.**
   - Recognize `BrowserBack` in button shortcuts. Keep that key distinct from `Alt+ArrowLeft`. Both navigate back if no menu or handler takes the key.
   - Match `BrowserForward` in button shortcuts. A button can also declare `Alt+ArrowRight`. Neither key has a default navigation action.
@@ -296,7 +310,7 @@ These are the system interface's own rules, from its guide to writing an app (`d
     and a live offer (LLP 1263.003 D1). Only success takes the press.
     [Check](../host/linux/tests/pointer.rs) that a lift cannot also click,
     a changed ID cancels a held press and the offer survives a later edit.
-  - Queue the release point and held modifiers on a completed primary click. Resolve action bindings before constructing a trailing `MouseEvent` (LLP 1190 C10). Use the current keyboard state unless the window supplies the modifiers with the release. A slider keeps its own release. Taps, shortcuts and keyboard activation use plain `Press`.
+  - Queue the release point, held modifiers and click count on a completed primary click. Resolve action bindings before constructing a trailing `MouseEvent` (LLP 1190 C10). Use the current keyboard state unless the window supplies the modifiers with the release. A slider keeps its own release. A tap reports its lift with count one. Shortcuts and keyboard activation use plain `Press`.
   - A finger is a tap while it stays within the slop of where it came down, 8 pixels, which is Android's. A tap focuses and presses at its lift, and a drift that leaves the control inside the slop is still that control's tap. Past the slop the finger pans: the chosen scroller follows the finger from there, and the lift presses nothing.
   - For a wheel turn or the start of a pan, take the topmost scrollport at the pointer or where the finger came down. If it cannot move that way, try its ancestors from nearest to farthest. An overlapping sibling behind it never takes the movement (`wheel_pan_and_keys_chain_to_ancestors_not_overlapping_siblings`).
   - When one scrollport is under the pointer, a host can sample consecutive wheel turns at that point in one direction. Apply each delta to the preceding offset with the port’s bounds and report the final position once per sample (LLP 1172.002 E7). A stationary turn or an edge ends the sample. For overlapping ports take one turn at a time so a new frame can retarget the wheel. Check the handoff with `seeded_nested_wheel_retargets_each_turn_at_the_inner_limit`.

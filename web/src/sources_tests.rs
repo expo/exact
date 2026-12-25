@@ -14,7 +14,6 @@ fn seeded_keyed_resource_hooks_require_exactly_one_anchor() {
     for anchor in [
         "function gates(){",
         super::GATES_END,
-        "!wanted.includes(entry)",
         "turn(apply({failure:['error',turn.error.message,'']}))",
     ] {
         for replacement in [String::new(), anchor.repeat(2)] {
@@ -80,9 +79,5 @@ component App:
         }}"#,
         super::helpers(&plan),
     );
-    assert!(std::process::Command::new("bun")
-        .args(["-e", &script])
-        .status()
-        .unwrap()
-        .success());
+    crate::tests::run_js(&script);
 }

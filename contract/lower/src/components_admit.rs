@@ -47,6 +47,7 @@ const PLACED_ATTRS: &[&str] = &[
     "listStyle",
     "navigate",
     "popover",
+    crate::grouped::REQUIRES,
     "role",
     "surface",
     "swipeLeading",
@@ -182,6 +183,9 @@ fn shared_inputs<'a>(
         .iter()
         .map(|d| (d.name.as_str(), &d.expr))
         .collect();
+    // A colour shows a state's start value, so it reads what that value reads.
+    let mut sources = derives.clone();
+    sources.extend(c.states.iter().map(|s| (s.name.as_str(), &s.expr)));
     let scope = std::cell::OnceCell::new();
 
     for node in Node::walk(&c.view) {
@@ -276,7 +280,9 @@ fn shared_inputs<'a>(
             if (syntax != values::StyleSyntax::Value || !props.is_empty())
                 && operands().any(|e| matches!(e, Expr::Ident(..)))
             {
-                let read = style_prop_reads(&a.value, &derives);
+                let colour =
+                    matches!(&target, AttrTarget::Styles(rows) if values::scheme_colours(rows));
+                let read = style_prop_reads(&a.value, if colour { &sources } else { &derives });
                 if syntax != values::StyleSyntax::Value
                     && !(syntax == values::StyleSyntax::Sides
                         && read.as_ref().is_some_and(|read| {
@@ -831,8 +837,8 @@ pub(crate) fn prepare(
         &checked.expanded,
         capture_callers,
         false,
-        &BTreeSet::new(),
         None,
+        &mut BTreeSet::new(),
         work,
     )
 }
@@ -865,14 +871,16 @@ fn needs_expanded_ids(file: &contract_syntax::File, expanded: &contract_syntax::
     })
 }
 
+/// The components in `apart` expand. When only that can give the page's types, admission adds those
+/// that draw `children` at more than one place and returns `None`.
 pub(crate) fn prepare_with_expanded_tier(
     file: &contract_syntax::File,
     types: &contract_types::Types,
     expanded: &contract_syntax::Expanded,
     capture_callers: bool,
     allow_frames: bool,
-    apart: &BTreeSet<String>,
     mut census: Option<&mut crate::FramingCensus>,
+    apart: &mut BTreeSet<String>,
     #[cfg(test)] work: &mut AdmissionWork,
 ) -> Option<Prepared> {
     // Without the checks that `keep_keyed_calls` leaves out, a shared body can lose a style or
@@ -959,6 +967,9 @@ pub(crate) fn prepare_with_expanded_tier(
                 .collect()
         })
     };
+    let placed_vars = crate::var_tokens::placed(file);
+    let repeats = crate::components_frames::draw_children_twice(&file.components);
+    let expands = |name: &str| repeats.contains(name) && apart.contains(name);
     let page_roots = contract_types::page_roots(file, types);
     let mut keep = BTreeSet::new();
     let mut no_label_template = BTreeSet::new();
@@ -996,10 +1007,12 @@ pub(crate) fn prepare_with_expanded_tier(
         let typed = (ct.props.iter())
             .all(|t| !matches!(t, contract_types::Ty::Action(_)) && t.is_complete())
             && ct.derives.iter().all(contract_types::Ty::is_complete);
-        let candidate = if page_roots.contains(c.name.as_str()) && !single_use(&c.name) {
+        let candidate = if apart.contains(&c.name) {
+            Err("apart")
+        } else if placed_vars.contains(c.name.as_str()) {
+            Err("scoped-property")
+        } else if page_roots.contains(c.name.as_str()) && !single_use(&c.name) {
             Err("page-root")
-        } else if apart.contains(&c.name) {
-            Err("button-look")
         } else if !allow_frames && (!shareable || !stateless) {
             Err("has-state-action-or-host-decls")
         } else if !shareable {
@@ -1130,6 +1143,8 @@ pub(crate) fn prepare_with_expanded_tier(
     }
     if allow_frames {
         let before = census.is_some().then(|| keep.clone());
+        // A child copied into a shared wrapper also loses the caller's ancestors.
+        copied.retain(|name| !placed_vars.contains(name) && !expands(name));
         crate::components_frames::prune_nested_dag(file, &mut keep, &copied);
         if let Some(before) = before {
             crate::components_census::record_pruned(
@@ -1370,10 +1385,12 @@ pub(crate) fn prepare_with_expanded_tier(
             }
             return None;
         }
-        let Ok(types) = crate::components_frames::project_types(expanded, types, &ex) else {
+        let Ok(types) = crate::components_frames::project_types(expanded, types, &ex, false) else {
             if let Some(cs) = census.as_deref_mut() {
                 cs.reject_all_unset("type-projection-fallback");
             }
+            // A kept call holds its `children` once, however many places draw them.
+            apart.extend(repeats.into_iter().map(str::to_owned));
             return None;
         };
         return Some(Prepared {

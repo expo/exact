@@ -35,6 +35,8 @@ pub mod dynamic_colours;
 pub mod entries_delta;
 pub mod fields;
 pub mod flight;
+#[cfg(all(exact_native, exact_android_frames))]
+mod frames;
 pub mod gestures;
 #[cfg(all(exact_native, exact_gradients))]
 mod gradients;
@@ -98,6 +100,8 @@ pub use wall_clock::WallClockSample;
 
 /// Maximum accepted HTTP API response body size (1 MiB, aligned with Apple per `LLP 1172.000` E16 / `LLP 1240.001` D4).
 pub const BODY_CEILING: usize = 1_048_576;
+/// The canvas's code for a finished scroll, clear of the [`NativeEvent`] kinds.
+const SCROLL_ENDED: u32 = 255;
 
 /// Maximum scene depth traversed when tracking ancestors on the Android wire encoder,
 /// matching the Contract parser's 256-level nesting bound (`contract/syntax/src/parser.rs`).
@@ -120,6 +124,10 @@ const _: () = assert!(FLAG_TAB_BAR == 1 << 9);
 /// The page already leaves room for the marked list. Only an editable field sets it elsewhere.
 pub const FLAG_TAB_SLOT: u32 = exact_scene::flag::FIELDEDITABLE;
 const _: () = assert!(FLAG_TAB_SLOT == 1 << 8);
+
+/// Marks a `label`: a tap on it that no control takes goes to its checkbox or switch. Only a field
+/// sets this bit elsewhere.
+pub const FLAG_TOGGLE_LABEL: u32 = exact_scene::flag::FIELDMULTILINE;
 
 /// Wire flag bit (`1 << 17`, repurposing `AUTHOREDINERT`, which travels in `inert: u8`)
 /// forwarding `exact_scene::flag::FIELDBARE` onto Android `SceneNode.flags`.
@@ -782,10 +790,17 @@ impl Session {
         {
             return handled;
         }
+        #[cfg(all(exact_native, exact_android_toggles))]
+        let changed = crate::fields::checked(&self.snapshot, node).is_some()
+            && self.edit_control(now_ms, |engine| {
+                engine.edit_control(node, exact_core_engine::forms::ControlEdit::Toggle)
+            });
+        #[cfg(not(all(exact_native, exact_android_toggles)))]
+        let changed = false;
         let event = Event::Press { node };
         #[cfg(exact_native)]
         {
-            self.run_displayed(revision, generation, event.into(), now_ms, true)
+            self.run_displayed(revision, generation, event.into(), now_ms, true) || changed
         }
         #[cfg(not(exact_native))]
         {
@@ -857,6 +872,8 @@ impl Session {
             .snapshot
             .accepts_target(&Target::new(revision, node, generation))
         {
+            #[cfg(all(exact_native, exact_dialogs))]
+            self.dialogs.note_text(&self.snapshot, node, false);
             return false;
         }
         #[cfg(exact_native)]
@@ -866,7 +883,10 @@ impl Session {
                 return self.choose(node, choices, &value, now_ms);
             }
             let input = exact_engine_api::ShownInput::text(node, value, secure_at_capture);
-            self.run_displayed(revision, generation, input, now_ms, false)
+            let accepted = self.run_displayed(revision, generation, input, now_ms, false);
+            #[cfg(exact_dialogs)]
+            self.dialogs.note_text(&self.snapshot, node, accepted);
+            accepted
         }
         #[cfg(not(exact_native))]
         {
@@ -895,10 +915,25 @@ impl Session {
         let Some(choice) = choices.options.iter().find(same) else {
             return false;
         };
+        self.edit_control(now_ms, |engine| engine.choose(node, choice))
+    }
+
+    /// Run a control's `input` and then its `change`. False if nothing listens.
+    #[cfg(all(exact_native, any(exact_select_control, exact_android_toggles)))]
+    fn edit_control(
+        &mut self,
+        now_ms: u64,
+        edit: impl FnOnce(&mut ActiveEngine) -> Result<bool, String>,
+    ) -> bool {
         self.drain_engine();
-        let chosen = self.engine_mut().choose(node, choice) == Ok(true);
+        let edited = edit(self.engine_mut()) == Ok(true);
+        #[cfg(exact_local_calls)]
+        if edited {
+            self.pump_after_activation(Verdict::Accepted, now_ms);
+            return true;
+        }
         self.pump_loader(now_ms);
-        chosen
+        edited
     }
 
     /// Post and run a field submit (`Event::Submit`) against a displayed submittable field
@@ -952,10 +987,22 @@ impl Session {
         value: String,
         now_ms: u64,
     ) -> bool {
+        if wire_kind == SCROLL_ENDED {
+            // The movement's last report can have published a revision the canvas has not shown.
+            let h = self.snapshot.header;
+            let at = Target::new(h.revision, node, generation);
+            let (record, _) =
+                exact_engine_api::scroll_observation(h.session, h.generation, at, 0., 0., true);
+            let value = value.into_bytes();
+            return self.post_one(Event::Observed { record, value }, now_ms);
+        }
         #[cfg(exact_native)]
         {
             let target = Target::new(revision, node, generation);
-            let Some(kind) = NativeEvent::of(wire_kind) else {
+            // The host adds this bit to a text that its field hid when the person left it.
+            const HIDDEN_TEXT: u32 = 1 << 8;
+            let request = u64::from(wire_kind & HIDDEN_TEXT != 0);
+            let Some(kind) = NativeEvent::of(wire_kind & !HIDDEN_TEXT) else {
                 return false;
             };
             let press =
@@ -1019,7 +1066,7 @@ impl Session {
             let ev = Event::Native {
                 target,
                 kind,
-                request: 0,
+                request,
                 value,
             };
             #[cfg(all(
@@ -1053,7 +1100,12 @@ impl Session {
                 }
                 return accepted;
             }
-            self.run_displayed(revision, generation, ev.into(), now_ms, press)
+            let accepted = self.run_displayed(revision, generation, ev.into(), now_ms, press);
+            #[cfg(exact_dialogs)]
+            if kind == NativeEvent::ControlChange {
+                self.dialogs.note_text(&self.snapshot, node, accepted);
+            }
+            accepted
         }
         #[cfg(not(exact_native))]
         {

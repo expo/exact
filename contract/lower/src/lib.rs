@@ -88,6 +88,7 @@ mod list_actions;
 mod live_time;
 mod match_view;
 mod media;
+mod media_rows;
 mod menu_rows;
 mod menus;
 mod metrics;
@@ -100,7 +101,9 @@ mod origin;
 mod overflow;
 mod pages;
 pub mod params;
+mod plurals;
 mod popover_surface;
+mod region_nodes;
 mod resource_args;
 mod roles;
 mod root_names;
@@ -126,6 +129,7 @@ pub use surface_signatures::SurfaceType;
 mod svg;
 mod swipe_rows;
 mod symbols;
+mod system_spacing;
 mod tables;
 mod tagged_enums;
 pub mod tags;
@@ -154,7 +158,8 @@ pub use native::{is_module_tag, module_tags, names_tokens_outside_views};
 pub use native_typed::{DeclaredView, EVENT_MARKER};
 pub use selection::{AttributeArms, Selection};
 pub use sites::{
-    ButtonSite, CaptureSites, Declared, EventFields, NodeSite, Origin, Presentation, Sites, Written,
+    ButtonSite, CaptureSites, Declared, EventFields, Expansions, NodeSite, Origin, Presentation,
+    Sites, Written,
 };
 pub use states::PRESS_OPACITY_TO;
 pub use stmts::merge_updates;
@@ -334,7 +339,7 @@ pub(crate) struct Lowerer<'a> {
     /// decided it: `Some(None)` when no table formats otherwise than `en`
     /// (LLP 1054.000.003 D6).
     format: Option<Option<exact_plan::SlotsId>>,
-    narrow_weekdays: bool,
+    date_fields: formats::DateFields,
     /// Only keys read by runtime `t` calls enter the locale tables.
     texts_used: std::collections::BTreeSet<String>,
     /// The surface the plan is for: a terminal entry's block link is not tinted.
@@ -372,8 +377,7 @@ pub(crate) struct Lowerer<'a> {
     /// Enclosing compiled-once `slot` host instances (`Sites::instances` indices, outermost first)
     /// while lowering a `component_use_frames.slot_arm` fill.
     site_slot_hosts: Vec<u32>,
-    parent_bounded_column: bool,
-    parent_stacks: bool,
+    parents: scroll_bounds::Parents,
     parent_horizontal_flex: Option<bool>,
     /// Where a native button may not be, from the nearest ancestor that says.
     pub(crate) button_context: Option<&'static str>,
@@ -403,8 +407,7 @@ struct Inside {
     button_context: Option<&'static str>,
     sizing_titles: Option<(Attr, bool)>,
     menu_parent: Option<menu_rows::Parent>,
-    bounded: bool,
-    stacks: bool,
+    parents: scroll_bounds::Parents,
     nav_place: routes::NavPlace,
     horizontal_flex: Option<bool>,
     row_depth: u8,
@@ -534,8 +537,7 @@ fn lower_with_sites(
         parent_positioned: true,
         site_parent: None,
         site_slot_hosts: Vec::new(),
-        parent_bounded_column: false,
-        parent_stacks: true,
+        parents: scroll_bounds::Parents::ROOT,
         parent_horizontal_flex: Some(false),
         button_context: None,
         sizing_titles: None,
@@ -558,7 +560,7 @@ fn lower_with_sites(
         locale: None,
         sets_locale: false,
         format: None,
-        narrow_weekdays: false,
+        date_fields: Default::default(),
         texts_used: Default::default(),
         profile,
         control_parts: Vec::new(),
@@ -588,6 +590,9 @@ fn lower_with_sites(
     *cx = std::mem::take(&mut l.cx);
     match lowered {
         Ok(()) => {
+            if let Some(sites) = &mut l.sites {
+                sites.expansions = std::mem::take(&mut l.b.expansions);
+            }
             let mut plan = std::mem::take(&mut l.b).finish().map_err(|e| LowerError {
                 id: "lower-invalid-plan",
                 message: format!("{e:?}"),
@@ -692,6 +697,16 @@ fn lower_body<'a>(
         let init = l.b.constant(&Value::Option(None));
         let slot = l.b.slot(&m.name, ot, init);
         let id = l.b.mutation(&m.name, slot, t);
+        if ex.instance_mutations.contains(&m.name) {
+            if let (Owner::Arm { tag, .. }, _) = ex.requests[&m.name] {
+                l.sharing.mutation_arms.insert(tag);
+            }
+            let boolean = l.ty_id(&Ty::Bool)?;
+            let failure = l.ty_id(&Ty::Option(Box::new(Ty::Record("Failure".into()))))?;
+            let idle = l.b.constant(&Value::Bool(false));
+            l.b.slot(&format!("@pending:{}", m.name), boolean, idle);
+            l.b.slot(&format!("@failed:{}", m.name), failure, init);
+        }
         l.mutation_slots.push(slot);
         l.mutations.push(id);
         // @ref LLP 1054.000.000 D1 — the type check named only resources.
@@ -783,8 +798,8 @@ fn lower_body<'a>(
         l.b.set_resource_placeholder(l.resources[i], row);
     }
     l.compile_route_guards(file, &scope)?;
-    for (i, a) in root.actions.iter().enumerate() {
-        let mut inner = scope.clone();
+    let body = |l: &mut Lowerer<'_>, i: usize, mut inner: Scope| -> Result<(), LowerError> {
+        let a = &root.actions[i];
         let mut params = Vec::with_capacity(a.params.len());
         for (pi, p) in a.params.iter().enumerate() {
             let at: u16 = operand(pi, p.span, |most| {
@@ -794,7 +809,22 @@ fn lower_body<'a>(
             params.push((p.name.clone(), Ref::Param(u32::from(at)), ty));
         }
         inner.push(params);
-        l.action_body(l.actions[i], &a.body, &inner)?;
+        l.action_body(l.actions[i], &a.body, &inner)
+    };
+    // A continuation can read the row item or visit that supplies its props.
+    // Its lexical scope becomes available when the view has been lowered.
+    let mut callbacks = BTreeMap::new();
+    for m in &root.mutations {
+        if ex.instance_mutations.contains(&m.name) {
+            for (name, _) in m.continuations() {
+                callbacks.insert(l.action_names[name.as_str()], ex.requests[&m.name]);
+            }
+        }
+    }
+    for i in 0..root.actions.len() {
+        if !callbacks.contains_key(&i) {
+            body(l, i, scope.clone())?;
+        }
     }
     for (i, m) in root.mutations.iter().enumerate() {
         let mode = match m.mode {
@@ -803,6 +833,13 @@ fn lower_body<'a>(
             contract_syntax::MutationMode::Parallel => exact_plan::MutationMode::Parallel,
         };
         l.b.set_mutation_mode(l.mutations[i], mode);
+        if let Some(key) = root_types.send_keys.get(&i) {
+            let ty = l.ty_id(key)?;
+            l.b.send_key(l.mutations[i], ty);
+            if let Some(sites) = &mut l.sites {
+                sites.send_key.get_or_insert(m.span);
+            }
+        }
         if let Some((name, _)) = &m.then {
             let action = l.actions[l.action_names[name.as_str()]];
             l.b.set_mutation_then(l.mutations[i], action);
@@ -944,6 +981,7 @@ fn lower_body<'a>(
             }
         }
     }
+    l.unsettle_late_properties();
     for (i, m) in root.mutations.iter().enumerate() {
         if let Some(&(Owner::Arm { tag, arm }, _)) = ex.requests.get(&m.name) {
             let (id, _) = l.arm_scopes.get(&(tag, arm)).ok_or_else(|| LowerError {
@@ -952,7 +990,22 @@ fn lower_body<'a>(
                 span: m.span,
             })?;
             l.b.set_slot_owner(l.mutation_slots[i], *id);
+            if let Some(slots) = l.b.plan().mutation_status(i) {
+                for slot in slots {
+                    l.b.set_slot_owner(slot, *id);
+                }
+            }
         }
+    }
+    for (i, (owner, instance)) in callbacks {
+        let Owner::Arm { tag, arm } = owner else {
+            unreachable!()
+        };
+        let (id, scope) = l.arm_scopes[&(tag, arm)].clone();
+        l.sharing.arm = Some(id);
+        l.sharing.instance = instance;
+        body(l, i, scope)?;
+        l.sharing.arm = None;
     }
     for &(resource, slot, initial_only) in &ex.visit_inputs {
         l.b.visit_input(l.resources[resource], l.slots[slot], initial_only);
@@ -1094,151 +1147,16 @@ impl<'a> Lowerer<'a> {
         parent_tag: Option<&str>,
         svg_limit: Option<keyframes::Limit>,
     ) -> Result<(), LowerError> {
-        if matches!(n, Node::Element { .. }) {
-            return self.lower_element_node(n, parent, arm, order, scope, locals, parent_tag);
+        if let Node::Element { tag, attrs, .. } = n {
+            let inner = self.property_scope(tag, attrs, scope, arm, locals)?;
+            let scope = inner.as_deref().unwrap_or(scope);
+            let result = self.lower_element_node(n, parent, arm, order, scope, locals, parent_tag);
+            if inner.is_some() {
+                self.pop_properties();
+            }
+            return result;
         }
         self.lower_other_node(n, parent, arm, order, scope, locals, parent_tag, svg_limit)
-    }
-
-    #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
-    fn lower_other_node(
-        &mut self,
-        n: &Node,
-        parent: Option<NodesId>,
-        arm: Option<ArmsId>,
-        order: u32,
-        scope: &Scope,
-        locals: u16,
-        parent_tag: Option<&str>,
-        svg_limit: Option<keyframes::Limit>,
-    ) -> Result<(), LowerError> {
-        match n {
-            Node::Element { .. } => unreachable!("an element has a function of its own"),
-            Node::Use {
-                name,
-                args,
-                children,
-                span,
-            } => self.lower_component_use(
-                name, args, children, *span, parent, arm, order, scope, locals, parent_tag,
-            ),
-            Node::Children { span } => self.lower_component_slot(*span, parent, arm, order),
-            Node::Each { body, span, .. }
-                if n.is_keyed_use()
-                    && !matches!(body.as_slice(), [Node::Use { span: call, .. }] if call == span) =>
-            {
-                err(
-                    "lower-component-key",
-                    "This call cannot keep a component frame for `key=`. Put the display in `for id in [selected] key=id:` and keep any task in the parent with `key=selected`.",
-                    *span,
-                )
-            }
-            Node::When {
-                tag,
-                cond,
-                then,
-                otherwise,
-                span,
-            } => self.lower_when_node(
-                *tag, cond, then, otherwise, *span, parent, arm, order, scope, locals, parent_tag,
-                svg_limit,
-            ),
-            Node::Each {
-                tag,
-                var,
-                index,
-                list,
-                key,
-                body,
-                span,
-            } => self.lower_each_node(
-                *tag,
-                var,
-                index.as_deref(),
-                list,
-                key,
-                body,
-                *span,
-                parent,
-                arm,
-                order,
-                scope,
-                locals,
-                parent_tag,
-            ),
-            Node::Match {
-                tag,
-                subject,
-                some,
-                none,
-                span,
-            } => self.lower_match_node(
-                *tag, subject, some, none, *span, parent, arm, order, scope, locals, parent_tag,
-            ),
-            Node::MatchArms {
-                tag,
-                subject,
-                outcome,
-                arms,
-                span,
-            } => self.lower_match_arms(
-                *tag,
-                subject,
-                outcome.as_deref(),
-                arms,
-                *span,
-                parent,
-                arm,
-                order,
-                scope,
-                locals,
-                parent_tag,
-            ),
-            Node::Let {
-                name,
-                value,
-                body,
-                span,
-            } => {
-                let mut next_order = order as usize;
-                self.lower_let_node(
-                    name,
-                    value,
-                    body,
-                    *span,
-                    parent,
-                    arm,
-                    &mut next_order,
-                    scope,
-                    locals,
-                    parent_tag,
-                )
-            }
-            Node::WithStyle { attrs, body, .. } => {
-                let mut next_order = order as usize;
-                self.lower_with_style_node(
-                    attrs,
-                    body,
-                    parent,
-                    arm,
-                    &mut next_order,
-                    scope,
-                    locals,
-                    parent_tag,
-                )
-            }
-            Node::Empty(span) | Node::Section { span, .. } | Node::Slot { span, .. } => err(
-                "lower-unexpanded-node",
-                "pre-expansion vNext node survived into lowering",
-                *span,
-            ),
-            Node::Hole(span) => err(
-                "lower-typed-hole",
-                "typed hole `?` cannot be lowered into a plan",
-                *span,
-            ),
-        }
     }
 
     #[inline(never)]
@@ -1335,8 +1253,7 @@ impl<'a> Lowerer<'a> {
             button_context: step.button_context.or(self.button_context),
             sizing_titles: std::mem::replace(&mut self.sizing_titles, sizing_titles),
             menu_parent: step.menu_parent,
-            bounded: step.bounded,
-            stacks: step.stacks,
+            parents: step.parents,
             nav_place: std::mem::take(&mut step.nav_place),
             horizontal_flex: step.horizontal_flex,
             row_depth: match step.rows {
@@ -1360,8 +1277,7 @@ impl<'a> Lowerer<'a> {
         swap(&mut self.button_context, &mut inside.button_context);
         swap(&mut self.sizing_titles, &mut inside.sizing_titles);
         swap(&mut self.menu_parent, &mut inside.menu_parent);
-        swap(&mut self.parent_bounded_column, &mut inside.bounded);
-        swap(&mut self.parent_stacks, &mut inside.stacks);
+        swap(&mut self.parents, &mut inside.parents);
         swap(&mut self.nav_place, &mut inside.nav_place);
         swap(
             &mut self.parent_horizontal_flex,
@@ -1371,117 +1287,5 @@ impl<'a> Lowerer<'a> {
         swap(&mut self.site_parent, &mut inside.site_parent);
         swap(&mut self.in_dl_group, &mut inside.in_dl_group);
         swap(&mut self.route_entry_var, &mut inside.route_entry_var);
-    }
-
-    #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
-    fn lower_when_node(
-        &mut self,
-        tag: u32,
-        cond: &Expr,
-        then: &[Node],
-        otherwise: &[Node],
-        span: Span,
-        parent: Option<NodesId>,
-        arm: Option<ArmsId>,
-        order: u32,
-        scope: &Scope,
-        locals: u16,
-        parent_tag: Option<&str>,
-        svg_limit: Option<keyframes::Limit>,
-    ) -> Result<(), LowerError> {
-        let (arm0, arm1, inner, prev_arm) = self.prepare_when(
-            tag, cond, span, parent, arm, order, scope, locals, svg_limit,
-        )?;
-        self.nodes_ordered(then, None, Some(arm0), &mut 0, &inner, locals, parent_tag);
-        if let Some(old) = prev_arm {
-            self.route_arm_name = old;
-        }
-        self.nodes_ordered(
-            otherwise,
-            None,
-            Some(arm1),
-            &mut 0,
-            &inner,
-            locals,
-            parent_tag,
-        );
-        Ok(())
-    }
-
-    #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
-    fn lower_each_node(
-        &mut self,
-        tag: u32,
-        var: &str,
-        index: Option<&str>,
-        list: &Expr,
-        key: &Expr,
-        body: &[Node],
-        span: Span,
-        parent: Option<NodesId>,
-        arm: Option<ArmsId>,
-        order: u32,
-        scope: &Scope,
-        locals: u16,
-        parent_tag: Option<&str>,
-    ) -> Result<(), LowerError> {
-        let (arm0, inner, prev_entry) = self.prepare_each(
-            tag, var, index, list, key, span, parent, arm, order, scope, locals,
-        )?;
-        let outer = self.list_actions.row.take();
-        if !self.list_actions.actions.is_empty()
-            && (self.row_depth == 1 && outer.is_none()
-                || self.row_depth != 3 && parent_tag == Some("list"))
-        {
-            self.list_actions.row = Some((arm0, key.clone()));
-        }
-        self.nodes_ordered(body, None, Some(arm0), &mut 0, &inner, locals, parent_tag);
-        self.list_actions.row = outer;
-        if let Some(old) = prev_entry {
-            self.route_entry_var = old;
-        }
-        Ok(())
-    }
-
-    #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
-    fn lower_match_node(
-        &mut self,
-        tag: u32,
-        subject: &Expr,
-        some: &(String, Vec<Node>),
-        none: &[Node],
-        span: Span,
-        parent: Option<NodesId>,
-        arm: Option<ArmsId>,
-        order: u32,
-        scope: &Scope,
-        locals: u16,
-        parent_tag: Option<&str>,
-    ) -> Result<(), LowerError> {
-        let (arm0, arm1, some_scope, none_scope) = self.prepare_match(
-            tag, subject, &some.0, span, parent, arm, order, scope, locals,
-        )?;
-        self.nodes_ordered(
-            &some.1,
-            None,
-            Some(arm0),
-            &mut 0,
-            &some_scope,
-            locals,
-            parent_tag,
-        );
-        self.nodes_ordered(
-            none,
-            None,
-            Some(arm1),
-            &mut 0,
-            &none_scope,
-            locals,
-            parent_tag,
-        );
-        Ok(())
     }
 }

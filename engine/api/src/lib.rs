@@ -220,13 +220,9 @@ pub enum Event {
         node: Node,
         text: String,
     },
-    /// Primary release in layout pixels. Modifier bits 0 through 3 are Shift, Control,
-    /// Alt and Meta. Keyboard and assistive activation use Press.
     MousePress {
         node: Node,
-        x: f32,
-        y: f32,
-        modifiers: u8,
+        release: MouseRelease,
     },
     /// A complete key press addressed to the focused control in an authored test.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
@@ -241,6 +237,9 @@ pub enum Event {
     },
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Touch(Touch),
+    /// An event that an authored test sends as a native view.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    View(ViewEvent),
     /// A platform Back selection on the stack shown at this revision.
     #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
     Traverse {
@@ -260,6 +259,17 @@ pub struct Touch {
     pub phase: TouchPhase,
     pub offset: [f64; 2],
     pub client: [f64; 2],
+}
+
+/// A declared event from the mount that sends it, which may be gone when it arrives.
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ViewEvent {
+    pub node: Node,
+    pub generation: u32,
+    pub event: String,
+    /// The payload as JSON text.
+    pub payload: Option<String>,
 }
 
 #[cfg(not(any(exact_core_no_std, exact_core_product)))]
@@ -284,10 +294,40 @@ pub enum FieldAction {
     Hover(bool),
 }
 
+/// A completed pointer press in layout pixels. Keyboard and assistive activation use Press.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MouseRelease {
+    pub client: [f32; 2],
+    /// Present when the host places the control itself, relative to its border box.
+    pub border: Option<[f32; 2]>,
+    /// Bits 0 through 3 are Shift, Control, Alt and Meta.
+    pub modifiers: u8,
+    pub detail: u32,
+}
+
+impl MouseRelease {
+    pub fn press(self, node: Node) -> Event {
+        Event::MousePress {
+            node,
+            release: self,
+        }
+    }
+
+    pub fn valid(self) -> bool {
+        self.detail > 0
+            && self.modifiers <= 15
+            && self.client.into_iter().all(f32::is_finite)
+            && self
+                .border
+                .is_none_or(|p| p.into_iter().all(f32::is_finite))
+    }
+}
+
 /// A displayed command button, or a dismissal request addressed to the
 /// dialog itself when there is no button. The worker retains the visit.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DialogInput {
+    pub release: Option<MouseRelease>,
     pub command: Option<String>,
     pub name: String,
     pub dialog: Node,

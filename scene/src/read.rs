@@ -78,6 +78,11 @@ impl Snapshot {
         &self.roots
     }
 
+    /// The padding edge in the displayed border box.
+    pub fn padding_edge(&self, node: u32) -> [f64; 2] {
+        self.row::<Paint>(node).map_or([0.; 2], |(paint, _)| [paint.left.into(), paint.top.into()])
+    }
+
     /// The node's parent; none for a root.
     pub fn parent(&self, node: u32) -> Option<u32> {
         self.parents.get(&node).copied()
@@ -302,6 +307,11 @@ impl Snapshot {
             self.rows::<Covered>().values().filter_map(|(r, _)| (r.whole != 0).then_some(r.node)),
         );
         roots
+    }
+
+    /// Whether an uncovered sheet, full screen or page inside one starts at `node`.
+    pub fn modal_root(&self, node: u32) -> bool {
+        self.modals.contains(&node)
     }
 
     /// Authored inertness, including inheritance across the tree up to a sheet boundary.

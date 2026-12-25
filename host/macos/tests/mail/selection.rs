@@ -4,9 +4,21 @@ fn selection_commands_on_appkit() {
     for worker in [false, true] {
         super::exercise_list_fixture(
             worker,
+            "MultilineInput",
+            include_str!("multiline-input.contract"),
+            include_str!("MultilineInput.swift"),
+        );
+        super::exercise_list_fixture(
+            worker,
             "Replacement",
             include_str!("replacement.contract"),
             include_str!("ReplacementWindow.swift"),
+        );
+        super::exercise_list_fixture(
+            worker,
+            "Blocks",
+            include_str!("blocks.contract"),
+            include_str!("BlocksWindow.swift"),
         );
         super::exercise_list_fixture(
             worker,
@@ -115,5 +127,18 @@ fn character_ranges_on_appkit() {
             include_str!("CharacterRangesWindow.swift")
         );
         super::exercise_list_fixture(worker, case, contract, &window);
+    }
+}
+
+#[test]
+#[ignore = "reads the pixels of paragraphs in an offscreen window"]
+fn inline_pills_on_appkit() {
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "Pills",
+            include_str!("pills.contract"),
+            include_str!("PillsWindow.swift"),
+        );
     }
 }

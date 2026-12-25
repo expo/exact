@@ -51,8 +51,59 @@ component App
   The optional key is text; the offset is signed CSS pixels into the row on the list's axis.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
   nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`).
+- To rest on a card or a page, use `scroll-snap-type` and `scroll-snap-align`
+  (`contract vocab snap`).
 
 More: docs/contract-grammar.md#host-commands (`scrollIntoView`)
+
+## snap: a scroller that comes to rest on a card or a page
+names: snapping, scroll-snap, paging, pager, carousel
+
+Put `scroll-snap-type` on the `scroll` and `scroll-snap-align` on each element it can rest on.
+
+```contract
+component App
+  view
+    scroll display="flex" flex-direction="row" gap=12 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" aria-label="Cards"
+      for name in ["Monday", "Tuesday", "Wednesday"] key=name
+        column width="80%" height=160 flex-shrink=0 padding=16 background-color="-exact-fill" scroll-snap-align="center"
+          text name
+```
+
+- `"x mandatory"`, `"y mandatory"` and `"both mandatory"` always rest on an element. `"x"`,
+  `"y"` and `"both"` do so only near one.
+- `scroll-snap-align` is `"start"`, `"center"` or `"end"`. `scroll-padding` moves the edges.
+- `scroll-snap-stop="always"` stops a flick at the next element: the web, iOS and Android.
+  `exact check` refuses it for macOS, Linux and Windows, which take the other two.
+
+## rich-text: a highlighted or pressable word in a paragraph
+names: runs, highlight, attributed-string, inline-link
+
+Put `text` inside a `text`. Each inner one keeps its own font, colour and action, and the
+words wrap as one paragraph. A `button` or `link` cannot go there.
+
+```contract
+component App
+  state shown = false
+  action show
+    shown = !shown
+  view
+    column padding=16 gap=12
+      text
+        text "Read the "
+        text "rules" role="link" color="LinkText" press=show
+        text " and fill in the "
+        text "marked" background-color="light-dark(#ffe58f, #5c4a00)"
+        text " fields."
+      if shown
+        text "No shoes on the mats."
+```
+
+- `press` needs a `role`. With `role="link"` it works on the web, iOS, Android and macOS; macOS
+  ignores a click on a word with `role="button"`. For a location, write `href` in its place.
+- On Linux and Windows a word in a paragraph takes no press. Put a `button` beside the text.
+- macOS and the Linux desktop do not draw a word's `background-color`. Set its `color` or
+  `font-weight` too.
 
 ## loading: what shows before the data, and while it loads
 names: spinner, skeleton, baked, bake, first-frame
@@ -117,8 +168,12 @@ component App
       text `${spots} ${spots == 1 ? "spot" : "spots"} left` testId="spots"
 ```
 
-Contract has no `Intl.PluralRules`: a language with more forms gets its strings from the
-data module.
+With translated text, write each language's forms in its catalog and call `t("due", count=due)`.
+`strings/en.json` has CLDR's categories (`one`, `few`, …) or whole numbers, and `*` for the rest:
+
+```json
+{ "due": ".input {$count :number} .match $count one {{1 card due}} * {{{count} cards due}}" }
+```
 
 ## choice: one value from two to five (a preset, units, a period)
 names: segment, segments, radiogroup, radio, segmented, segmented-control, segmentedcontrol, UISegmentedControl, checklist, multi-select, multiselect
@@ -1045,7 +1100,8 @@ component App
       text picked testId="picked"
 ```
 
-- The menu's title is the popover column's `aria-label` (iOS: `UIMenu(title:)`).
+- The menu's title is the popover column's `aria-label` (iOS: `UIMenu(title:)`). A submenu's
+  title is the name of the button that opens it.
 - A checkmark: `role="menuitemradio" aria-checked=(sortKey == "name")` on the row (a toggle:
   `role="menuitemcheckbox"`).
 - A row's second `text`, under the first (a block `button`, or `flex-direction="column"`), is
@@ -1060,7 +1116,7 @@ component App
 - iOS puts the first row nearest the finger, so a menu opening upward from near the bottom
   of the screen shows its rows last first. `menuOrder="fixed"` on the trigger keeps them as
   written; `"priority"` always puts the first row nearest the finger.
-- On web, iOS and macOS, `e.offsetX` and `e.offsetY` give the point inside the button
+- On all six hosts, `e.offsetX` and `e.offsetY` give the point inside the button
   from its padding edge, even over a child. A key or assistive press gives zero for both
   offsets and for `e.detail`, the click count.
 - To open a menu at the viewport point, the button's `press` action takes
@@ -1257,6 +1313,9 @@ supported shortcut.
 
 On Mac, the placement also accepts `dock` beside a menu id or alone. A `status` hint
 must stand alone (`lower-menu-status`, LLP 1133.025). iPad ignores these hints.
+Windows ignores `dock`. `status` puts the button in the notification area, and any
+menu adds the button to the window's menu bar, with `app` in File and `about` in Help
+(LLP 1271.005 D7, D8). Write `Mod` in the shortcut, because Windows keeps `Meta`.
 The agent taps the button. On Mac a root
 `-exact-menu-remove="show-tab-bar autofill close-all"` removes selected
 standard items and their menu equivalents. The fixed ids are `close-all`, `autofill`, `show-tab-bar`, `show-all-tabs`, `enter-full-screen`,
@@ -1265,7 +1324,7 @@ standard items and their menu equivalents. The fixed ids are `close-all`, `autof
 Develop menu; its chords stay), `paste-and-match-style`, `find`,
 `spelling-and-grammar`, `substitutions`, `transformations`, `app-help` (Help ▸
 *App* Help), `actual-size`, `zoom-in`, `zoom-out`, and `status-quit` (the
-host's Quit ending a status item's menu).
+host's Quit ending a status item's menu, on Windows its Exit).
 The whitespace-separated list must be literal; unknown ids and nested use fail
 with `lower-menu-remove`, naming the set. Empty removes nothing; duplicates
 are harmless. The view’s root is a node, not a conditional. Root replacement and
@@ -1705,11 +1764,13 @@ its first box pads `var(--exact-safe-area-inset-top)` itself. Names starting wit
 See https://exact.expo.dev/docs/reference/pitfalls/layout#a-safe-area-inset-is-zero-inside-a-route
 and https://exact.expo.dev/docs/learn/styles#safe-areas-and-layout-regions
 
-## var: a design token by CSS's `var(--name)`, and a stylesheet's custom properties
+## var: read an element's custom property or a design token
 names: var(), custom-property, custom-properties, tokens.css
 
-Write `--slider-progress=progress` on a built-in element that takes styles to publish a
-CSS custom property to a web stylesheet or the DOM. Children inherit it. Put it on `svg`
+Write `--slider-progress=progress` on a built-in element that takes styles. On every host,
+`var(--slider-progress)` reads the nearest declaration on the element itself or an ancestor.
+A slot's content sees the declarations around the slot. The web also publishes the
+property to stylesheets and the DOM. Put it on `svg`
 itself for SVG content. On an app-owned native view, `--accent` is a module prop.
 Use lowercase letters, digits and hyphens after `--`. Exact reserves `--exact-*`,
 `--x-*`, `--route-width`, `--sheet-width`,
@@ -1717,14 +1778,34 @@ Use lowercase letters, digits and hyphens after `--`. Exact reserves `--exact-*`
 blocks can nest up to 64 levels. A string can supply units such as `"42%"`. Numbers
 have no unit. Both can be optional, and `none` or `""` removes the declaration.
 Choose the value on the element, outside style, media and state blocks.
-Native hosts check the declaration and omit it from the plan.
+For example, the grid line below is one pixel wide during a drag.
 
-`var(--name)` in a style row is the token `name` of the app's design (`app.forma`, or a root
-`theme`), and compiles exactly as writing `name` does: folded, or on the web `var(--x-name)`
-where the token varies by an app mode. It is the build's reference, not the browser's: no
-stylesheet redefines it, and every host draws it. A name the design lacks is refused, naming
-the tokens the row could take, whether or not a fallback is written, so a misspelt name never
-ships the fallback; a declared name's fallback is ignored and warned (`forma-var-fallback`).
+```contract
+component App
+  state dragging = true
+  view
+    box --image-cropper-dragging=`${dragging ? 1 : 0}px`
+      box position="absolute" top=0 bottom=0 width="var(--image-cropper-dragging)"
+```
+
+A declaration reads names where it is written. To refer to another property,
+write the reference in a string literal, as in `--fill="var(--slider-progress)"` or
+`--fill="calc(var(--slider-progress) + 1px)"`. Exact refuses cycles, and a reference inside
+a computed value such as `? :` when a style row reads the property.
+
+Read an element property in the style row itself, or pass `"var(--slider-progress)"` as a
+component argument or prop default: the row that uses the prop reads it. A `derive`, state,
+function, `let` or `for` has no element to read it from, so Exact refuses a row that gets the
+reference from one. Text that no style row uses is left as written.
+
+When a declaration yields `none` or `""`, lookup continues
+outward, then tries a design token, then the fallback in
+`var(--slider-progress, 0%)`. With no value left the row clears. A name declared only
+in another branch needs a fallback or a token. Exact refuses a name that the app
+never declares, even with a fallback, to catch misspellings.
+
+A design token comes from `app.forma` or a root `theme`. A token alone compiles
+as its bare name does. Exact warns about its unused fallback (`forma-var-fallback`).
 
 ```contract
 theme
@@ -1751,22 +1832,29 @@ More: docs/recipes/forma.md, docs/recipes/theme.md
 ## media: a layout by width, where CSS has `@media`
 names: @media, responsive, media-query, media-queries, breakpoint, breakpoints, matchMedia, container-query
 
-There is no `@media` rule. Most layouts by width need none, as in CSS: a grid of
+A `style` or an element takes `@media (min-width: 640px):` and `@media (max-width: 480px):` with
+the rows for that window width, bounds included. An element's own attributes win over its style's
+`@media` rows. Many layouts need none, as in CSS: a grid of
 `repeat(auto-fill, minmax(min(100%, 12rem), 1fr))` columns, or flex items that wrap at a basis
-(`flex-wrap="wrap"` and `flex="1 1 280px"`), fit as many columns as the width holds. To choose by
-width, read the viewport and branch: `viewport.width >= 640` is `@media (width >= 640px)`. A
-rendered page that compares it carries the comparison as a media query, so a page waiting for the
-reader wakes where the width differs.
+(`flex-wrap="wrap"` and `flex="1 1 280px"`), fit as many columns as the width holds. To show
+other elements by width, read the viewport and branch: `viewport.width >= 640` is
+`@media (width >= 640px)`. A rendered page that compares it carries the comparison as a media query,
+so a page waiting for the reader wakes where the width differs.
 
 ```contract
 type Viewport = {
   width: number,
 }
 
+style Page
+  gap=16 padding=16
+  @media (max-width: 480px)
+    padding=8
+
 component App
   resource viewport = exactViewport() as shape Viewport
   view
-    column gap=16 padding=16
+    column class=Page
       column display="grid" grid-template-columns="repeat(auto-fill, minmax(min(100%, 12rem), 1fr))" gap=12
         for n in ["Bulbasaur", "Ivysaur", "Venusaur"] key=n
           text n testId=`card-${n}`

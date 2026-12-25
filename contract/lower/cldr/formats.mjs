@@ -182,6 +182,43 @@ function record(l) {
     }
     return [out, days.length ? [...(names.length ? names : Array(12).fill("")), ...days] : names];
   };
+  // `formatDateRange` in the style `o`, whose dates have the form `own` and `names`: for dates in one month, in one year
+  // and in two years, the text up to the last field of the first date alone, and the rest. The form is empty where one
+  // date says it all. `mn` numbers a range's months in Roman letters, and `dz` writes December in ASCII beside `༩`:
+  // `rangeMonths` holds such names (`{R}`).
+  let rangeMonths = [];
+  const ranges = (o, [own, names]) => {
+    const parts = (dates) => dtf(o).formatRangeToParts(...dates), next = (m) => (m % 12) + 1;
+    return [
+      [(m) => [UTC(2026, m, 5), UTC(2026, m, 7)], UTC(2026, 9, 6)],
+      [(m) => [UTC(2026, next(m), 5), UTC(2026, m, 7)], UTC(2026, 10, 6), UTC(2026, 11, 5)],
+      [(m) => [UTC(2025, m, 5), UTC(2026, m, 7)], UTC(2025, 9, 6), UTC(2025, 11, 5), UTC(2024, 9, 5)],
+    ].map(([pair, ...others]) => {
+      const dates = pair(9), whole = parts(dates);
+      // The parts' own `source` is wrong for `fa`.
+      const cut = Math.max(...others.map((first) =>
+        parts([first, dates[1]]).findLastIndex((p, i) => p.value !== whole[i].value))) + 1;
+      const template = (p, i) => {
+        const side = +(i >= cut), v = toAscii(p.value), at = dates[side];
+        if (p.type === "literal" || p.type === "era") return literal(p.value);
+        if (p.type === "year") return v === String(at.getUTCFullYear()) ? "{y}" : fail(`year ${v}`);
+        if (p.type === "day") return { [at.getUTCDate()]: "{d}", [`0${at.getUTCDate()}`]: "{dd}" }[v] ?? fail(`day ${v}`);
+        const months = [];
+        for (let m = 1; m <= 12; m++) months[pair(m)[side].getUTCMonth()] = literal(parts(pair(m))[i].value);
+        const ascii = (n) => /^[0-9]+$/.test(n);
+        const numeric = [["{M}", 1], ["{MM}", 2]].find(([, w]) => months.every((n, i) =>
+          ascii(n) === ascii(months[8]) && toAscii(n) === String(i + 1).padStart(w, "0")));
+        if (numeric) return numeric[0];
+        if (same(months, names)) return "{N}";
+        if (!rangeMonths.length) rangeMonths = months;
+        return same(months, rangeMonths) ? "{R}" : fail(`months of a range ${months}`);
+      };
+      if (whole.map((p) => p.value).join("") === dtf(o).format(dates[1])) return "";
+      const form = whole.map(template);
+      const sides = [form.slice(0, cut).join(""), form.slice(cut).join("")];
+      return sides.some((s) => s.includes("{N}") && s.includes("{R}")) ? fail("two names of a month") : sides;
+    });
+  };
   // A time of the options `o` (`timeStyle: "short"`, or a two-digit hour), in the hour cycle `tag` forces.
   const time = (tag, o = { timeStyle: "short" }) => {
     const f = dtf(o, tag);
@@ -219,6 +256,11 @@ function record(l) {
   const weekdays = (weekday) => {
     const f = dtf({ weekday });
     return [0, 1, 2, 3, 4, 5, 6].map((i) => literal(f.format(UTC(2026, 10, 4 + i))));
+  };
+  // A month beside a day can have a different grammatical case.
+  const months = (month) => {
+    const f = dtf({ month });
+    return Array.from({ length: 12 }, (_, i) => literal(f.format(UTC(2026, i + 1, 1))));
   };
   const long = weekdays("long");
   const at = UTC(2026, 9, 5, 13, 2);
@@ -279,6 +321,11 @@ function record(l) {
     time2Digit12: h12_2[0], time2Digit12Periods: h12_2[1],
     time2Digit23: h23_2[0], time2Digit23Periods: h23_2[1],
     weekdaysNarrow: weekdays("narrow"),
+    months: months("long"),
+    monthsShort: months("short"),
+    weekdaysShort: weekdays("short"),
+    ranges: [[{ dateStyle: "medium" }, medium], [{ month: "long", year: "numeric" }, monthYear], [{ month: "short", day: "numeric" }, monthDay]]
+      .flatMap(([o, own]) => ranges(o, own)).concat(rangeMonths),
   };
 }
 
@@ -351,6 +398,9 @@ function oracle() {
     [45000000, 0], [1800000, 0], [-62135596800000, 0], [253402300799999, 0], [951782400000, 0], [-1790000000000.7, 840],
     [1767225540000, 330], [1775000000000, 0], [1785000000000, 120], [1757000000000, -300],
   ];
+  // One day, one month, one year, two years, the same day a year later, and an end before the start.
+  const RANGES = [["2026-09-03", "2026-09-03"], ["2026-09-03", "2026-09-09"], ["2026-01-31", "2026-12-01"], ["2026-12-29", "2027-01-04"],
+    ["2025-09-03", "2026-09-03"], ["2026-09-09", "2026-09-03"], ["2027-01-04", "2026-12-29"]];
   const NUMBERS = [0, -0, 0.5, 1, 1.005, 2.5, 12.3456, 999.9995, 1234.5, -1234.5, 12345, 123456.789, 1234567, -9876543.21, 1e9, 0.0042, 1e21, 26, -0.001];
   const COMPACT = [0, -0, 0.29, 1, 999, 1000, 1250, 1999, 2000, 3000, 11000, 12345, 100000, 101000, 999999, 1234567, -1234567, 1e9, 2.5e9, 1e12, 1e15, 1.234e16, 3.5e19, 1e20, 4.56e22, 0.0012];
   const wallDate = (ms, off) => new Date(Math.trunc(ms) + off * 60000);
@@ -369,13 +419,9 @@ function oracle() {
       rows.push([l, "formatDate", [ms, off, "month-year"], dtf({ month: "long", year: "numeric" }).format(d)]);
       rows.push([l, "formatDate", [ms, off, "month-day"], dtf({ month: "short", day: "numeric" }).format(d)]);
     }
-    if (["en", "ja", "de", "ar"].includes(l)) {
-      for (const [style, weekday] of [["weekday", "long"], ["weekday-narrow", "narrow"]]) {
-        const f = dtf({ weekday });
-        for (let d = 3; d <= 9; d++) {
-          const day = UTC(2026, 9, d);
-          rows.push([l, "formatDate", [day.toISOString().slice(0, 10), 0, style], f.format(day)]);
-        }
+    for (const [from, to] of RANGES) {
+      for (const [style, o] of Object.entries({ "medium": { dateStyle: "medium" }, "month-year": { month: "long", year: "numeric" }, "month-day": { month: "short", day: "numeric" } })) {
+        rows.push([l, "formatDateRange", [from, to, style], dtf(o).formatRange(new Date(from), new Date(to))]);
       }
     }
     const rtf = new Intl.RelativeTimeFormat(l, { numeric: "auto" });
@@ -417,10 +463,19 @@ function oracle() {
     for (const code of Object.keys(CODES)) rows.push([l, "formatNumber", [-1234.5, "currency", code], nf({ style: "currency", currency: code }).format(-1234.5)]);
     for (const n of COMPACT) rows.push([l, "formatNumber", [z(n), "compact", ""], nf({ notation: "compact", roundingMode: "trunc", signDisplay: "negative" }).format(n)]);
   }
-  // Check a regional override and a label inherited unchanged from the parent.
-  for (const l of ["en-AU", "ht", "ht-HT"]) {
-    const f = new Intl.DateTimeFormat(l, { weekday: "narrow", timeZone: "UTC" });
-    rows.push([l, "formatDate", ["2026-09-03", 0, "weekday-narrow"], f.format(UTC(2026, 9, 3))]);
+  const labels = [...LOCALES, "cs", "en-AU", "ht", "ht-HT"];
+  for (const l of labels) {
+    for (const [style, options] of [
+      ["month", { month: "long" }], ["month-short", { month: "short" }],
+      ["weekday", { weekday: "long" }], ["weekday-short", { weekday: "short" }],
+      ["weekday-narrow", { weekday: "narrow" }],
+    ]) {
+      const f = new Intl.DateTimeFormat(l, { ...options, calendar: "gregory", timeZone: "UTC" });
+      for (let i = 1; i <= (options.month ? 12 : 7); i++) {
+        const d = options.month ? UTC(2026, i, 1) : UTC(2026, 12, 20 + i);
+        rows.push([l, "formatDate", [d.toISOString().slice(0, 10), 0, style], f.format(d)]);
+      }
+    }
   }
   // Each locale's record as the compiler bakes it (contract/lower/src/formats.rs `record`), which the JS target's
   // test reads and the runner's test holds to the compiler's.
@@ -436,7 +491,7 @@ function oracle() {
   };
   const join = (v, depth) => (Array.isArray(v) ? v.map((x) => join(x, depth + 1)).join(depth ? "\u001d" : "\u001f") : v);
   const order = Object.keys(record("en"));
-  const records = Object.fromEntries(LOCALES.map((l) => { const f = fields(find(l)); return [l, order.map((k) => join(f[k], 0)).join("\u001e")]; }));
+  const records = Object.fromEntries(labels.map((l) => { const f = fields(find(l)); return [l, order.map((k) => join(f[k], 0)).join("\u001e")]; }));
   const out = resolve(dirname(OUT), "../../../engine/core-eval/tests/format_locales.json");
   writeFileSync(out, `{"_about":"Written by contract/lower/cldr/formats.mjs --oracle from Bun 1.4.2's Intl (ICU 78.1); do not edit. Each row: the format locale, the entry, its arguments, Intl's string. Each record: a table's format data as the compiler bakes it.",\n"records":${JSON.stringify(records)},\n"rows":[\n${rows.map((r) => JSON.stringify(r)).join(",\n")}\n]}\n`);
   console.error(`${rows.length} rows`);

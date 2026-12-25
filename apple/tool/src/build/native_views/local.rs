@@ -1,4 +1,5 @@
-//! App-owned Swift packages (LLP 1172.008.003 D2–D5).
+//! App-owned packages (LLP 1172.008.003 D2–D5).
+use super::library::Library;
 use crate::build::swift_link::{self, SimulatorJobs};
 use crate::{root, run_swift, strings};
 pub use exact_apple_stamp::plist::APPLE_SIGN_IN;
@@ -32,6 +33,7 @@ pub struct Packages {
     pub(super) legacy_root: Option<PathBuf>,
     pub purposes: BTreeMap<String, String>,
     background_modes: BTreeSet<String>,
+    live_activities: bool,
     pub(super) routes: BTreeMap<String, String>,
     pub callbacks: BTreeSet<String>,
     pub(super) installed_abi: bool,
@@ -48,6 +50,8 @@ struct Provider {
     module: String,
     directory: PathBuf,
     sources: Vec<PathBuf>,
+    /// A provider written in Rust has this and no Swift sources.
+    library: Option<Library>,
 }
 
 pub fn has_calls(plan: &Plan) -> bool {
@@ -263,11 +267,15 @@ fn resolve_packages(
     let mut seen = BTreeMap::new();
     check_unbound_calls(plan)?;
     let mut calls = vec![];
-    for id in local::provider_ids(plan) {
+    // App targets can import linked packages. Keep sibling imports in plan order.
+    let mut ids: Vec<_> = local::provider_ids(plan).collect();
+    ids.sort_by_key(|id| local::app_owned(id));
+    for id in ids {
         let schemas = (
             exact_pkg_media::schema,
             exact_pkg_notifications::schema,
             exact_pkg_in_app_browser::schema,
+            exact_pkg_device::schema,
             exact_pkg_location::schema,
         );
         let mut provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
@@ -303,6 +311,7 @@ fn resolve_packages(
             target == Target::Ios && schema.package_id == local::browser::PACKAGE_ID;
         result.purposes.extend(access.purposes);
         result.background_modes.extend(access.background_modes);
+        result.live_activities |= access.live_activities;
         result.callbacks.extend(access.schemes);
         let grants = access
             .names
@@ -310,20 +319,33 @@ fn resolve_packages(
             .map(|name| format!("{name:?}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let mut bindings = String::new();
-        if id == local::MAPS_PROVIDER && !local::maps::has_layers(plan) {
-            bindings.push_str("typealias MapSurface = MapCamera\n");
-        }
-        let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
-        for file in codegen::generate_swift6_package(&schema, &slices, "ExactModules")? {
-            bindings.push_str(&file.content);
-        }
-        bindings.push_str("import Foundation\nimport ExactAppModules\n");
-        writeln!(
-            bindings,
-            "@MainActor public func {module}Provider() -> ExactModule.Type {{ {provider_type}.self }}"
-        )
-        .unwrap();
+        let library = if provider.library.is_empty() {
+            None
+        } else {
+            let folder = provider.directory.with_file_name("rust");
+            Some(Library::new(&schema, folder, provider.library)?)
+        };
+        let mut bindings = if let Some(library) = &library {
+            library.swift(&module)
+        } else {
+            let mut bindings = String::new();
+            if id == local::MAPS_PROVIDER && !local::maps::has_layers(plan) {
+                bindings.push_str("typealias MapSurface = MapCamera\n");
+            }
+            let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
+            for file in codegen::generate_swift6_package(&schema, &slices, "ExactModules")? {
+                bindings.push_str(&file.content);
+            }
+            bindings.push_str("import Foundation\nimport ExactAppModules\n");
+            writeln!(
+                bindings,
+                "@MainActor public func {module}Provider() -> ExactModule.Type {{ {provider_type}.self }}"
+            )
+            .unwrap();
+            super::calls::adapter(&schema, &module, &provider_type, &mut bindings);
+            super::views::emit(&schema, &module, &provider_type, &mut bindings);
+            bindings
+        };
         // Updates may use any public sibling of this package. Generate the
         // complete dispatch table while keeping unselected packages absent.
         result.views |= !schema.views.is_empty();
@@ -353,8 +375,6 @@ fn resolve_packages(
                 .any(|d| local::view_tag(id, &d.name) == tag) =>
                 "{id} has no view for {tag}");
         }
-        super::calls::adapter(&schema, &module, &provider_type, &mut bindings);
-        super::views::emit(&schema, &module, &provider_type, &mut bindings);
         if bindings.contains("ExactByteLayout.") {
             bindings.push_str(include_str!("../../../../native-views/NativeBytes.swift"));
         }
@@ -404,6 +424,7 @@ fn resolve_packages(
             module,
             sources: provider.sources,
             directory: provider.directory,
+            library,
             bindings,
         });
         if !provider.implementations.is_empty() {
@@ -604,12 +625,15 @@ impl Packages {
         work: &Path,
     ) -> crate::Result<Option<Vec<(String, String)>>> {
         use exact_apple_stamp::host_manifest::sha256_hex;
-        if !self.can_reuse_host() {
+        // A reused link restores the executable alone.
+        if !self.can_reuse_host() || !self.graph.shaders.is_empty() {
             return Ok(None);
         }
         for provider in &self.providers {
-            // Decide for the whole graph before redirecting any source to the snapshot.
-            if !provider.directory.starts_with(app)
+            // Decide for the whole graph before redirecting any source to the snapshot. Only the
+            // complete build checks what Cargo reads for a Rust provider.
+            if provider.library.is_some()
+                || !provider.directory.starts_with(app)
                 || provider.sources.iter().any(|path| !path.starts_with(app))
             {
                 return Ok(None);
@@ -687,7 +711,7 @@ impl Packages {
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
         reject_if!(!self.can_register() =>
-            "the installed host supports only local Swift providers without temporary files");
+            "the installed host supports only local providers without temporary files");
         fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
         let mode = Composition::Installed(sdk_dir);
         let mut flags = strings(&["-Onone"]);
@@ -715,6 +739,7 @@ impl Packages {
     pub(in crate::build) fn apply_plist(&self, opts: &mut exact_apple_stamp::plist::PlistOptions) {
         opts.usage_descriptions.extend(self.purposes.clone());
         opts.add_background_modes(self.background_modes.iter().cloned());
+        opts.live_activities |= self.live_activities;
         opts.authentication_schemes = self.callbacks.iter().cloned().collect();
         for scheme in self.url_schemes() {
             opts.add_url_scheme(&scheme);
@@ -735,13 +760,16 @@ impl Packages {
             || self.purposes.contains_key("NSMicrophoneUsageDescription")
     }
 
-    /// The plan orders packages by extension name. Within a package prefer
-    /// platform sources over shared Apple sources, then sort by path.
+    /// Within the first package, prefer platform sources over shared Apple sources.
+    /// Break ties by path.
     /// Name a toolchain provider by package because its sources live outside the app.
     pub(in crate::build) fn first_ios_provider(&self, app: &Path) -> Option<String> {
         self.providers.first().map(|p| {
+            let entry = p.directory.with_file_name("rust").join("lib.rs");
+            let library = p.library.as_ref().map(|_| entry);
             p.sources
                 .iter()
+                .chain(&library)
                 .filter(|path| path.starts_with(app))
                 .min_by_key(|path| (!path.starts_with(&p.directory), *path))
                 .and_then(|path| path.strip_prefix(app).ok())
@@ -856,6 +884,7 @@ impl Packages {
             search.extend(graph.build(ctx, &self.lock, &mut args)?);
             args.extend_from_slice(&search);
             graph.link(ctx.resources, ctx.triple, &mut args)?;
+            graph.shade(ctx.resources, ctx.sdk_name, ctx.triple)?;
             return Ok((args, search));
         }
         let separate = !matches!(mode, Composition::Embedded);
@@ -875,8 +904,16 @@ impl Packages {
         }
         let mut libs = vec![];
         search.extend(graph.build(ctx, &self.lock, &mut libs)?);
+        for provider in &self.providers {
+            if let Some(library) = &provider.library {
+                let built = library.build(&provider.module, ctx)?;
+                search.extend(["-I".into(), built.interface.display().to_string()]);
+                libs.extend(built.link);
+            }
+        }
         let mut frameworks = vec![];
         graph.link(ctx.resources, ctx.triple, &mut frameworks)?;
+        graph.shade(ctx.resources, ctx.sdk_name, ctx.triple)?;
         if !separate {
             args.extend_from_slice(&search);
         }

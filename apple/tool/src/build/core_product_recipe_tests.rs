@@ -88,6 +88,24 @@ pub(super) fn recipe_with_options(
 }
 
 #[test]
+fn every_actor_source_reaches_the_worker() {
+    let mut selected = Selected::of(&BuildAction::Link);
+    let recipe = |selected: &Selected| {
+        let plan = selected.ios_plan(true, ("rust-native", "aarch64-apple-ios", "session"), false);
+        core_archive_recipe("out", &plan, Some("links.rs")).unwrap()
+    };
+    assert!(!recipe(&selected)
+        .iter()
+        .any(|arg| arg.contains("DATA_ACTOR")));
+    selected.config.data_actor = vec!["save".into(), "read".into()];
+    let args = recipe(&selected);
+    let names = args
+        .iter()
+        .find_map(|arg| arg.strip_prefix("env.EXACT_DATA_ACTOR.value="));
+    assert_eq!(names, Some(r#""save\nread""#));
+}
+
+#[test]
 fn seeded_intersection_follows_the_standalone_uikit_plan() {
     let source = r#"component App:
   state last = -1
@@ -816,6 +834,25 @@ fn only_a_fixed_release_without_markdown_omits_the_parser() {
 }
 
 #[test]
+fn only_an_app_with_the_systems_gap_links_its_distances() {
+    for (gap, links) in [("8", false), ("\"-exact-system\"", true)] {
+        let source = format!(
+            "component App:\n  view:\n    column gap={gap}:\n      text \"One\"\n      text \"Two\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut core = CoreArchivePlan::default();
+        core.system_spacing = exact_core_plan::needs_system_spacing(&plan);
+        assert_eq!(crate::selection::typography(&plan), links);
+        let without = |args: &[String]| args.iter().any(|a| a.contains("exact_no_system_spacing"));
+        assert_eq!(without(&native_archive_args(&plan, true)), !links);
+        let session = SessionArchive::for_plan(&plan, false, None);
+        assert_eq!(session.is_some_and(|archive| archive.system_spacing), links);
+        let origin = crate::build::origin_product::target_flags(&core);
+        assert_eq!(origin.contains(&"exact_no_system_spacing"), !links);
+    }
+}
+
+#[test]
 fn grouped_reorder_links_focus_and_row_lookup_only_for_a_bound_list() {
     use crate::build::swift_hooks::{owner_policy, SwiftHooks};
     let source = include_str!("../../../../contract/tests/fixtures/section-reorder.contract");
@@ -903,10 +940,11 @@ fn updates_keep_the_whole_ibex_prelude() {
 }
 
 #[test]
-fn only_clipped_drawings_select_the_clip_reader() {
-    for (source, draws, clips) in [
+fn only_a_drawing_with_clips_or_gradients_selects_their_readers() {
+    for (source, draws, clips, gradients) in [
         (
             include_str!("../../../../apps/hello/app.contract"),
+            false,
             false,
             false,
         ),
@@ -914,14 +952,23 @@ fn only_clipped_drawings_select_the_clip_reader() {
             include_str!("../../../../apps/apple-vectors/app.contract"),
             true,
             false,
+            false,
         ),
         (
             include_str!("../../../../vector/tests/clips/app.contract"),
             true,
             true,
+            false,
         ),
         (
             include_str!("../../../../vector/tests/clips/masks.contract"),
+            true,
+            true,
+            false,
+        ),
+        (
+            include_str!("../../../../vector/tests/gradients/app.contract"),
+            true,
             true,
             true,
         ),
@@ -933,13 +980,16 @@ fn only_clipped_drawings_select_the_clip_reader() {
             .unwrap();
         assert_eq!(exact_apple_stamp::vectors::needed(&plan), draws);
         assert_eq!(selected.config.vector_clips, clips);
+        assert_eq!(selected.config.vector_gradients, gradients);
         let catalogue = if draws { "rust-vectors" } else { "rust" };
         let product = selected.ios_plan(false, (catalogue, "aarch64-apple-ios", "inputs"), false);
         let args = core_archive_recipe("out", &product, Some("links.rs")).unwrap();
-        assert_eq!(
-            args.iter().any(|arg| arg.contains("exact_vector_clips")),
-            clips
-        );
+        for (cfg, linked) in [
+            ("exact_vector_clips", clips),
+            ("exact_vector_gradients", gradients),
+        ] {
+            assert_eq!(args.iter().any(|arg| arg.contains(cfg)), linked);
+        }
     }
 }
 

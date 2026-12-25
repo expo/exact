@@ -38,12 +38,8 @@ fn published(state: &str, actions: &str, view: &str) -> (String, Vec<String>) {
         format!("component App\n{state}{actions}  view\n    column\n{view}"),
     )
     .unwrap();
-    let result = crate::build_unmeasured(&crate::Build {
-        app: dir.path().into(),
-        out: dir.path().join("site"),
-        development: false,
-        fragment: None,
-    });
+    let result =
+        crate::build_unmeasured(&crate::tests::options(dir.path(), &dir.path().join("site")));
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let needs = result.result["control_needs"]["index.html"]["union"]
         .as_array()
@@ -143,12 +139,7 @@ component App:
     )
     .unwrap();
     let out = app.join("site");
-    let result = crate::build_unmeasured(&crate::Build {
-        app: app.into(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let result = crate::build_unmeasured(&crate::tests::options(app, &out));
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = |path: &str| std::fs::read_to_string(out.join(path)).unwrap();
     assert!(html("login/index.html").contains(" form=\""));
@@ -520,12 +511,7 @@ fn fixture(name: &str) -> (String, exact_plan::Plan) {
         .join("../apps/web-fixture")
         .join(name);
     let dir = tempfile::tempdir().unwrap();
-    let result = crate::build_unmeasured(&crate::Build {
-        app: app.clone(),
-        out: dir.path().join("site"),
-        development: false,
-        fragment: None,
-    });
+    let result = crate::build_unmeasured(&crate::tests::options(&app, &dir.path().join("site")));
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(dir.path().join("site/index.html")).unwrap();
     let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
@@ -587,6 +573,7 @@ fn admitted_writer(plan: &Plan, hooks: &Hooks, render: Render) -> String {
         cold,
         &Default::default(),
         &[],
+        "",
         true,
         false,
         false,
@@ -792,6 +779,7 @@ fn recorder_samples_the_kinds_of_field_its_plan_has() {
         cold,
         &Default::default(),
         &[],
+        "",
         true,
         false,
         false,
@@ -1111,12 +1099,7 @@ fn every_page_without_retirement_holds_its_controls_unconditionally() {
         if !crate::projection::nodes::controlled(&plan) {
             continue;
         }
-        let options = crate::Build {
-            app: app.clone(),
-            out: out.path().join("site"),
-            development: false,
-            fragment: None,
-        };
+        let options = crate::tests::options(app, &out.path().join("site"));
         let Ok(site) = crate::prepare_checked(&options, &mut census, Some(&checked)) else {
             continue;
         };
@@ -1205,12 +1188,7 @@ component App:
     )
     .unwrap();
     std::fs::write(app.join("app.contract"), source).unwrap();
-    let result = crate::build_unmeasured(&crate::Build {
-        app: app.clone(),
-        out: out.path().join("site"),
-        development: false,
-        fragment: None,
-    });
+    let result = crate::build_unmeasured(&crate::tests::options(&app, &out.path().join("site")));
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(out.path().join("site/index.html")).unwrap();
     assert!(!html.contains("node.selectionEnd"), "a range has no caret");

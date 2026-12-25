@@ -71,7 +71,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         target: SlotId,
         mouse: impl FnOnce() -> Option<Value>,
     ) -> Result<(ActionsId, Vec<Value>, Context<Value>), ActionError> {
-        #[cfg(any(not(exact_core_product), exact_list_selection))]
+        #[cfg(exact_list_selection)]
         if const { SELECT & crate::WINDOWS != 0 } {
             if let Some(selection) = self.row_selection(target).filter(|row| row.editing()) {
                 let (action, args) = selection.press(mouse());
@@ -90,7 +90,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         target: SlotId,
         now: Option<f64>,
-        record: &dyn Fn() -> Value,
+        record: &dyn Fn(&Self) -> Value,
     ) -> Result<Vec<SlotsId>, ActionError> {
         self.dispatch_input(target, EventKind::Press, None, now, Some(record), false)
     }

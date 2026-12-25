@@ -16,7 +16,7 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
         HostCommand::RevealInsets(7, [1, 2, 3, 4]),
         HostCommand::ScrollBy(u32::MAX, [x, y]),
         HostCommand::SetPageZoom(1.1_f64.to_bits()),
-        HostCommand::SeekAudio(8, 1.1_f64.to_bits()),
+        HostCommand::SeekMedia(8, 1.1_f64.to_bits()),
         HostCommand::Blur,
         HostCommand::BlurBeforeModal(14),
     ];
@@ -94,6 +94,22 @@ fn replacements_keep_live_and_explicit_ranges_separate() {
         (63, 2),
         (65, 3),
         (3, 0),
+    ]));
+}
+
+#[test]
+fn a_markdown_command_travels_as_the_text_of_a_replacement() {
+    let words = ["link".to_owned(), "é".to_owned()];
+    let command = HostCommand::Format(9, Box::new(words));
+    assert!(host_command_wire(command).into_iter().eq([
+        (61, 9),
+        (64, 'l' as u32),
+        (64, 'i' as u32),
+        (64, 'n' as u32),
+        (64, 'k' as u32),
+        (64, '\n' as u32),
+        (64, 'é' as u32),
+        (65, 4),
     ]));
 }
 

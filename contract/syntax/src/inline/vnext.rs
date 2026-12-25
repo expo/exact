@@ -84,6 +84,7 @@ pub(super) fn inline_non_compiled_body_uses(
     let mut instances = BTreeMap::new();
     // Expand each body as the root without injecting the app's router slot.
     let routes = called.routes.take();
+    let folds = !flags.1.owning();
     let needs_expansion = |view: &[Node]| {
         let mut expand = false;
         let mut pending = vec![(view, false)];
@@ -95,6 +96,10 @@ pub(super) fn inline_non_compiled_body_uses(
                     Node::Use { name, span, .. } => {
                         expand |= !compiled.contains(name)
                             || sites.is_some_and(|keep| !keep(name, *span, popover));
+                        popover
+                    }
+                    Node::When { cond, .. } => {
+                        expand |= folds && super::arms::settled(cond).is_some();
                         popover
                     }
                     _ => popover,
@@ -243,7 +248,10 @@ pub(super) fn inline_element(
             }]
         })
     } else {
-        inline_nodes(children, subst, ctx)
+        let in_element = std::mem::replace(&mut ctx.in_element, true);
+        let children = inline_nodes(children, subst, ctx);
+        ctx.in_element = in_element;
+        children
     };
     let mut children = children?;
     // The list measures one flow element. A retained component call has no element
@@ -310,6 +318,9 @@ pub(super) fn inline_fill(
     let Some(nodes) = slot_name.map_or(Some(&fill.nodes), |name| fill.named.get(name)) else {
         return Ok(());
     };
+    if ctx.overdrawn(fill.instance, nodes) {
+        return Ok(());
+    }
     let hidden = ctx.provides.split_off(fill.provider_depth);
     if slot_name.is_none() {
         ctx.provides.extend_from_slice(&fill.exposes);
@@ -353,6 +364,7 @@ pub(super) fn inline_compiled_use(
     ctx.instances.push(Instance {
         component: name.to_owned(),
         parent: Some(ctx.instance),
+        call: span,
         span: ctx.capture_callers.then_some(span),
     });
     let written = args;
@@ -387,6 +399,7 @@ pub(super) fn inline_compiled_use(
             });
         });
     }
+    // A body that draws no `children` needs no fill, as in the inlined form.
     let mut children = if children.is_empty() || ctx.discarded_slots.contains(name) {
         Vec::new()
     } else {

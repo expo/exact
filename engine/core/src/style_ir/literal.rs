@@ -245,10 +245,18 @@ pub fn value_in(
         (P::LINE_CLAMP, Literal::Number(n)) if n == f64::from(n as u32) => {
             Some(V::Integer(n as u32))
         }
+        (P::ORDER, Literal::Number(n)) if cfg!(exact_item_order) && n == f64::from(n as i32) => {
+            Some(V::Integer(n as i32 as u32))
+        }
         (P::SHRINK | P::FLEX_GROW, Literal::Number(n)) if n >= 0. && (n as f32).is_finite() => {
             Some(V::Factor((n as f32).to_bits()))
         }
         (P::LINE_HEIGHT, Literal::Str(s)) => (names?.rem_line_height)(s.strip_suffix("rem")?),
+        (P::GAP | P::ROW_GAP | P::COLUMN_GAP, Literal::Str("-exact-system"))
+            if super::SYSTEM_SPACING =>
+        {
+            Some(V::SYSTEM_GAP)
+        }
         (_, value)
             if signed
                 || sizing
@@ -392,6 +400,7 @@ pub fn value_in(
         }
         (P::FIELD_SIZING, Literal::Str(s)) => keyword(s, &["fixed", "content"]),
         (P::SCROLLBAR_WIDTH, Literal::Str(s)) => scrollbar_width(s).map(V::Keyword),
+        (P::OVERSCROLL_BEHAVIOR_Y, Literal::Str(s)) => keyword(s, &["auto", "contain", "none"]),
         (P::SCROLL_SNAP_TYPE, Literal::Str(s)) => scroll_snap_type(s).map(V::Keyword),
         (P::SCROLL_SNAP_STOP, Literal::Str(s)) => keyword(s, &["normal", "always"]),
         (P::SCROLL_SNAP_ALIGN, Literal::Str(s)) => scroll_snap_align(s).map(V::Keyword),

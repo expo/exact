@@ -288,22 +288,24 @@ fn navigation_detent_vocab_names_its_validated_forms() {
 }
 
 /// LLP 1116.001 D1.4: a name Exact invents starts with a dash, and is still
-/// a name (`vocab -exact-fit`), not a flag; the platforms' spellings point at it.
+/// a name (`vocab -exact-mode`), not a flag. The platforms' spellings, and an old one of
+/// Exact's, point at CSS's.
 #[test]
 fn an_exact_name_is_looked_up_and_the_platforms_spellings_name_it() {
-    let out = stdout(&vocab(&["-exact-fit"]));
-    assert!(out.contains("-exact-fit: style attribute"), "{out}");
-    assert!(out.contains("enum none|shrink, default none"), "{out}");
-    let json: Value = serde_json::from_str(&stdout(&vocab(&["--json", "-exact-fit"]))).unwrap();
+    let out = stdout(&vocab(&["-exact-mode"]));
+    assert!(out.contains("-exact-mode: style attribute"), "{out}");
+    let out = stdout(&vocab(&["text-fit"]));
+    assert!(out.contains("default none"), "{out}");
+    let json: Value = serde_json::from_str(&stdout(&vocab(&["--json", "text-fit"]))).unwrap();
     let note = json["attribute"]["note"].as_str().expect("host support");
     assert!(out.contains(note), "{out}");
-    assert!(note.contains("No app target"), "{note}");
+    assert!(note.contains(r#"text-fit="shrink 90%""#), "{note}");
     assert!(note.contains(r#"text-overflow="ellipsis""#), "{note}");
-    for old in ["adjustsFontSizeToFit", "minimumScaleFactor"] {
+    for old in ["-exact-fit", "adjustsFontSizeToFit", "minimumScaleFactor"] {
         let output = vocab(&[old]);
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         let err = String::from_utf8(output.stderr).unwrap();
-        assert!(err.contains("`-exact-fit`"), "{err}");
+        assert!(err.contains("`text-fit`"), "{err}");
     }
     assert_eq!(
         vocab(&["-x"]).status.code(),
@@ -694,7 +696,7 @@ fn no_name_prints_the_card_and_all_prints_every_table() {
     assert!(card.len() <= 12 * 1024, "the card is {} bytes", card.len());
     for want in [
         "functions: call -> result",
-        "parseNumber(text) -> option<number>",
+        "parseNumber(text) -> number?",
         "formatNumber(n,",
         "tags: attributes; on events",
         "input: value type inputmode min max step",
@@ -707,7 +709,7 @@ fn no_name_prints_the_card_and_all_prints_every_table() {
         "persist",
         "negative `min` adds ± to `inputmode=\"decimal\"`",
         "symbol roles: back close",
-        "idioms with code",
+        "idioms (vocab <name>)",
     ] {
         assert!(card.contains(want), "{want} missing:\n{card}");
     }
@@ -717,6 +719,7 @@ fn no_name_prints_the_card_and_all_prints_every_table() {
     assert!(all.len() > 20 * 1024, "{} bytes", all.len());
     assert!(all.contains("feGaussianBlur"), "{all}");
     assert!(all.contains("tags ("), "{all}");
+    assert!(all.contains("  requires "), "{all}");
     // The usage names both.
     let help = stdout(&vocab(&["--help"]));
     assert!(
@@ -934,6 +937,8 @@ fn every_concepts_code_compiles_and_its_names_are_its_own() {
     let mut failures = Vec::new();
     for name in [
         "scroll",
+        "snap",
+        "rich-text",
         "loading",
         "aria",
         "plural",

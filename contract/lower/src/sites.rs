@@ -59,6 +59,9 @@ pub struct BindingSpans {
 /// Host-dependent fields by qualified name, shared by admission and web publication.
 pub type EventFields = std::collections::BTreeMap<&'static str, EventField>;
 
+/// The functions expanded in place, by the code body that holds them.
+pub type Expansions = std::collections::BTreeMap<Vec<u8>, Vec<exact_plan::asm::Expansion>>;
+
 /// Reads of one event field.
 #[derive(Debug, Clone)]
 pub struct EventField {
@@ -125,6 +128,8 @@ pub struct Sites {
     pub grid_reorder: std::collections::BTreeSet<Span>,
     /// Reads of host-dependent fields, keyed by qualified name.
     pub event_fields: EventFields,
+    /// For the web, which writes a repeated function once.
+    pub expansions: Expansions,
     pub(crate) current_action: Option<exact_plan::ActionsId>,
     pub(crate) focus_stores: BTreeSet<exact_plan::ActionsId>,
     reads_saved_focus: bool,
@@ -142,20 +147,28 @@ pub struct Sites {
     pub share_paths: std::collections::BTreeSet<Span>,
     /// The `files=` of each share request, keyed as `commands`, for hosts that share text alone.
     pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
-    /// First field with inline atoms, for host admission.
+    /// First node with inline atoms, for host admission.
     pub atoms: Option<Span>,
+    /// First node with inline atoms that is not a `text` with `atomFaces`.
+    pub unfaced_atoms: Option<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
     /// First drop that needs a host with section-local row positions.
     pub section_reorder: Option<Span>,
     /// First keyboard dismissal request on a multiline editor.
     pub textarea_dismissal: Option<Span>,
+    /// First element suggested to a window's screen reader.
+    pub default_focus: Option<Span>,
     /// Authored uses of each inline SVG filter element, before component reuse.
     pub svg_filters: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<Span>>,
+    /// First mutation that needs per-send keys.
+    pub send_key: Option<Span>,
     /// First explicit default button in a header or alert.
     pub return_default: Option<Span>,
     /// First keyframe with independent horizontal and vertical scale.
     pub scale_pair: Option<Span>,
+    /// First request for the distances of SwiftUI, for host admission.
+    pub system_spacing: Option<Span>,
     /// First Markdown field with a block handle.
     pub block_handles: Option<Span>,
     /// Explicit iframe sizing declarations, including the default `auto`.
@@ -423,6 +436,8 @@ impl Sites {
         for (binding, origin) in bindings.iter().zip(origins) {
             if binding.kind == BindingKind::Prop
                 && (spans.literal_props
+                    // Web checks the radius against its material even for a literal.
+                    || binding.id == exact_kernel_style::PropId::ProgressiveBlurRadius as u16
                     || !exact_plan::bytecode::is_literal(plan, plan.code(binding.expr)))
             {
                 if let Some(written) = origin.written() {
@@ -452,6 +467,7 @@ impl Sites {
             self.instances.push(Instance {
                 component: body.name.clone(),
                 parent: None,
+                call: body.span,
                 span: None,
             });
             let capture = self.capture_uses;
@@ -463,6 +479,7 @@ impl Sites {
                     Some(Instance {
                         component: name.clone(),
                         parent: Some(base),
+                        call: *span,
                         span: capture.then_some(*span),
                     })
                 }));
@@ -555,6 +572,7 @@ impl Sites {
             },
             grid_reorder: Default::default(),
             event_fields: Default::default(),
+            expansions: Default::default(),
             current_action: None,
             focus_stores: Default::default(),
             reads_saved_focus: false,
@@ -566,12 +584,16 @@ impl Sites {
             share_paths: Default::default(),
             share_files: Default::default(),
             atoms: None,
+            unfaced_atoms: None,
             backdrop: None,
             section_reorder: None,
             textarea_dismissal: None,
+            default_focus: None,
             svg_filters: Default::default(),
+            send_key: None,
             return_default: None,
             scale_pair: None,
+            system_spacing: None,
             block_handles: None,
             frame_sizing: Default::default(),
             interest: None,
@@ -609,7 +631,14 @@ impl Sites {
                 .iter()
                 .zip(&ex.state_instances)
                 .map(|(s, i)| declared(&s.name, s.span, *i))
-                .chain(root.mutations.iter().map(|m| declared(&m.name, m.span, 0)))
+                .chain(root.mutations.iter().flat_map(|m| {
+                    let count = if ex.instance_mutations.contains(&m.name) {
+                        3
+                    } else {
+                        1
+                    };
+                    std::iter::repeat_n(declared(&m.name, m.span, 0), count)
+                }))
                 .collect(),
             derives: root
                 .derives

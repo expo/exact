@@ -1,6 +1,7 @@
 import UIKit
 
 private func finishSelectPicks(_: some UIView) {}
+private func offerDefaultFocus(_: some UIView) {}
 private func consumeSheetLayout(_: some UIView) -> Bool { false }
 private func flushOwnerLayout(_: some UIView, _: Revision) -> Bool { false }
 private func refreshUnpublishedPadding(_: some UIView) {}
@@ -159,6 +160,9 @@ extension SessionView {
     #else
       var revision = Revision(raw)
       let autofocus: [UInt32]
+      // This opens the run loop's own transaction. Without it, the first nested transaction to
+      // commit would show its part of the frame before the rest (LLP 1250.000 D2).
+      CATransaction.setDisableActions(CATransaction.disableActions())
     #endif
     seedCanvasRevision(&revision)
     let intersections = pendingIntersections(self, revision)
@@ -339,6 +343,7 @@ extension SessionView {
         if accepted { held.forEach { $0() } }
       #endif
       if accepted { self.notifyCanvasImageMountAcknowledged() }
+      if accepted { offerDefaultFocus(self) }
       let tookOwnerLayout = (takePushLayout || takeSheetLayout) && accepted
       if tookOwnerLayout { self.take() }
       #if IMAGES

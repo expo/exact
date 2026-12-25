@@ -1,4 +1,4 @@
-use super::{Options, SwiftFiles};
+use super::SwiftFiles;
 use crate::selection;
 use exact_schema::PropId;
 use std::fmt::Write;
@@ -71,6 +71,8 @@ pub(super) mod background;
 mod control_hooks;
 pub(super) use control_hooks::{link_markdown, markdown_source, NO_SELECTION};
 pub use control_hooks::{standalone_search_hooks, text_input_hints, HEADER_SELECTION};
+#[path = "hook_selection.rs"]
+mod hook_selection;
 #[path = "row_raster.rs"]
 mod row_raster;
 pub use row_raster::{emit_row_raster_list_links, WORKER_ENGINE_C_HEADER};
@@ -175,99 +177,6 @@ pub(super) use gesture_hooks::plan_uses_gesture_commits;
 pub use gesture_hooks::GESTURE_BRIDGE_C_HEADER;
 pub(crate) use gesture_hooks::{bridge_events, is_gesture_commit};
 
-impl SwiftHooks {
-    pub(super) fn configure_window_hosts(
-        &mut self,
-        plan: &exact_plan::Plan,
-        navigation: bool,
-        in_app_abi: bool,
-        styled: bool,
-        development: bool,
-        dynamic_core: bool,
-    ) {
-        let reloadable = self.resident || dynamic_core;
-        let sheets = navigation && selection::route_sheets(plan);
-        self.window_host = navigation;
-        self.back_history = navigation
-            && (reloadable || selection::native_property(plan, &[PropId::NavigationKey]));
-        let material_container =
-            self.material && (reloadable || selection::material_container(plan));
-        self.moving_mounts = reloadable
-            || navigation
-            || selection::moving_mounts(plan)
-            || material_container && self.row_recycle;
-        self.ordered_materials = material_container && self.moving_mounts;
-        self.recycled_glass_groups = self.ordered_materials
-            && self.row_recycle
-            && (reloadable || selection::native_property(plan, &[PropId::GlassGroup]));
-        self.alert_default = reloadable || selection::alert_default(plan);
-        self.menu_commands = reloadable || selection::menu_commands(plan);
-        self.shortcuts = self.menu_commands || selection::shortcuts(plan);
-        self.button_hints = reloadable || selection::control_hints(plan);
-        self.search_field = self.field && (reloadable || selection::search_field(plan));
-        self.in_app_abi = in_app_abi;
-        self.in_app_styled = styled;
-        self.route_split = !plan.route_splits.is_empty();
-        self.modal_sheets = navigation && reloadable || sheets;
-        self.route_splits = window_hooks::route_split_specs(plan);
-        self.route_detents = window_hooks::route_detent_specs(plan);
-        self.sheet_options = window_hooks::sheet_options(plan);
-        self.route_grabber = self.live_routes()
-            || sheets
-                && plan.nodes.iter().any(|node| {
-                    selection::has_prop(plan, &node, PropId::NavigationGrabber)
-                        && selection::has_prop(plan, &node, PropId::NavigationKey)
-                });
-        self.selected_stop = self.live_routes()
-            || navigation && selection::native_property(plan, &[PropId::NavigationSelectedDetent]);
-        self.route_sheet_sizes = plan.sheet_sizes().collect();
-        self.window_split_acceptance = navigation && development && self.route_split;
-        self.menu_interactions |= dynamic_core;
-    }
-
-    pub(super) fn paint_layer(&self) -> &'static str {
-        swift(self.group_opacity, "independentPaint(id)", "layers[id]")
-    }
-
-    pub(super) fn live_routes(&self) -> bool {
-        self.window_host && self.owner.reloadable
-    }
-
-    pub(super) fn uses_menu_interactions(&self) -> bool {
-        self.menu_interactions
-            || self.native_views
-            || self.app_modules
-            || self.worlds
-            || self.resident
-    }
-
-    pub(super) fn select_menus(
-        &mut self,
-        out: &mut String,
-        sources: &mut Vec<std::path::PathBuf>,
-        chrome: bool,
-        menus: bool,
-        contexts: bool,
-    ) {
-        self.menu_interactions |= menus && contexts;
-        if chrome && menus {
-            sources.group("swift", &["BarMenu", "BarSelection"]);
-        }
-        sources.swift(menus, "swift/ButtonMenu");
-        sources.swift(menus && contexts, "swift/LinkMenu");
-        swift_sources! { out;
-            chrome && menus => ["@MainActor @inline(__always) func settleBarSelection(_ host: SessionView, _ accepted: Bool) { BarPop.settle(host, accepted) }\n"];
-            chrome && !menus => ["@MainActor @inline(__always) func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? { nil }\n"];
-            menus => ["@MainActor @inline(__always) func menuHitHook(_ view: UIView, _ hit: UIView?) -> UIView? { menuHit(view, hit) }\n"];
-            menus && self.scroll_touch => ["extension ControlMenuButton: SceneTapTarget {}\n"];
-            menus && self.images => [include_str!("../../../swift/MenuSymbol.swift")];
-            menus && !self.images => ["@MainActor func menuSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32, render: Bool) -> (key: String?, image: UIImage?) { (nil, nil) }\n"];
-            !menus => ["@inline(__always) func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n@inline(__always) func refreshButtonMenus(_ host: SessionView) {}\n"];
-            !(menus && contexts) => ["@inline(__always) func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n"];
-        }
-    }
-}
-
 /// Selects the prebuilt Rust scene catalogue directory name for an Apple build.
 pub fn scene_catalogue(
     vectors: bool,
@@ -353,6 +262,7 @@ pub(super) struct SwiftHooks {
     pub header_search: bool,
     pub search_field: bool,
     pub padded_fields: bool,
+    pub spaced_fields: bool,
     pub field_input: bool,
     pub field_keys: bool,
     pub shortcuts: bool,
@@ -364,6 +274,7 @@ pub(super) struct SwiftHooks {
     pub field_selection: bool,
     pub field_decorations: bool,
     pub decoration_checks: bool,
+    pub atom_checks: bool,
     pub growing_textarea: bool,
     pub markdown: bool,
     pub native_hints: bool,
@@ -399,6 +310,7 @@ pub(super) struct SwiftHooks {
     pub material: bool,
     pub progressive_blur: bool,
     pub box_shadow: bool,
+    pub alpha_shadow: bool,
     pub keyframe_shadows: bool,
     pub transform: bool,
     pub uses_transform: bool,
@@ -413,6 +325,7 @@ pub(super) struct SwiftHooks {
     pub app_accent: Option<[u32; 2]>,
     pub window_tint: bool,
     pub hover: bool,
+    pub context_events: bool,
     pub visual_effects: bool,
     pub snap: bool,
     pub document_head: bool,
@@ -576,86 +489,6 @@ pub(super) fn launch_hooks(
 }
 
 impl SwiftHooks {
-    fn universal_readers(&self) -> bool {
-        self.resident || self.development || self.owner.reloadable
-    }
-
-    pub(super) fn select_plan_readers(
-        &mut self,
-        plan: &exact_plan::Plan,
-        own: &super::core_product::Selected,
-        simulator_checks: bool,
-    ) {
-        let shared = self.resident || own.module_host;
-        let reloadable = self.resident || own.is_dynamic_core();
-        self.alerts = shared || selection::alerts(plan);
-        self.accessibility = own.config.list_selection
-            || reloadable
-            || self.alerts
-            || selection::accessibility(plan);
-        self.test_identifiers = reloadable || selection::test_identifiers(plan);
-        let appearance = shared || fades_disabled(plan);
-        self.visual_effects = appearance || selection::visual_effects(plan);
-        self.snap = shared || selection::snap(plan);
-        self.document_head = shared || selection::native(plan, "Head");
-        self.colour_scopes = shared || selection::colour_scopes(plan);
-        self.hrefs = shared || selection::hrefs(plan);
-        self.keyboard_geometry = shared || selection::keyboard_geometry(plan);
-        self.field_keys = shared || selection::window_keys(plan);
-        self.hover = shared || selection::listens(plan, exact_plan::EventKind::Hover);
-        self.group_opacity = appearance || selection::group_opacity(plan);
-        self.spring_links = shared || selection::spring_links(plan);
-        self.drag_links = shared || selection::drag_links(plan);
-        self.local_drops = shared || selection::local_drops(plan);
-        self.image_accessibility_acceptance =
-            simulator_checks && self.images && self.accessibility && !self.canvas;
-    }
-
-    /// Link the checks that a fixture app names. Answer whether it checks accessibility.
-    pub(super) fn select_fixtures(
-        &mut self,
-        app: &str,
-        options: Options,
-        is_resident: bool,
-    ) -> bool {
-        let Options {
-            simulator,
-            development,
-            ..
-        } = options;
-        self.appearance_acceptance = (development || simulator) && app == "apple-appearance";
-        let accessibility_fixture = matches!(
-            app,
-            "product-tabs" | "hidden-row-access" | "inline-access" | "tab-hints" | "editor-hints"
-        );
-        self.notes_acceptance = development && app == "notes" && !is_resident;
-        self.captured_input_acceptance = simulator
-            && matches!(
-                app,
-                "apple-list-captured-inputs" | "apple-image-captured-inputs"
-            )
-            && !is_resident;
-        self.list_acceptance = (app == "apple-list-captured-inputs"
-            || (development || simulator) && matches!(app, "apple-list" | "apple-list-loopback"))
-            && !is_resident;
-        self.navigation_acceptance = simulator
-            && (matches!(app, "apple-navigation" | "navigation-inset-work")
-                || app.starts_with("navigation-late-scroll-"));
-        self.scene_admission_acceptance = simulator && app == "scene-admission";
-        self.nested_paging_fixture = simulator
-            && matches!(
-                app,
-                "nested-paging" | "nested-paging-direct" | "nested-paging-placements"
-            );
-        self.nav_pop_acceptance =
-            simulator && (app == "phase-urls" || app.starts_with("phase-urls-"));
-        self.native_callback_acceptance =
-            simulator && (app == "native-callbacks" || app.starts_with("native-callbacks-"));
-        self.tabs_acceptance = development && app == "apple-tabs";
-        self.alerts_acceptance = (development || simulator) && app == "apple-alerts";
-        accessibility_fixture
-    }
-
     fn acceptance_suites(&self) -> impl Iterator<Item = &'static str> {
         macro_rules! suites {
             ($($flag:ident, $name:literal, $class:literal;)+) => {
@@ -671,6 +504,7 @@ impl SwiftHooks {
             appearance_acceptance, "appearance", "AppearanceChecks";
             alerts_acceptance, "alerts", "AlertChecks";
             decoration_checks, "decorations", "DecorationChecks";
+            atom_checks, "atoms", "AtomChecks";
             fields_acceptance, "fields", "FieldChecks";
             image_acceptance, "image", "ImageProductChecks";
             list_acceptance, "list", "ListChecks";
@@ -801,7 +635,6 @@ struct HistoryPop {
         }
         methods! { out;
             self.appearance, "style(_ id: UInt32)";
-            self.appearance, "refreshAppearance()";
             self.appearance, "mountOrder(_ roots: [UInt32]) -> [UInt32]", "snapshot?.subtree(roots) ?? []";
         }
         super::world::emit_view_hooks(out, self);
@@ -934,6 +767,7 @@ struct HistoryPop {
             self.scene_admission_acceptance && self.viewport, "captureViewportFrame(_ revision: UInt64)";
         }
         if self.field {
+            out.when(!self.spaced_fields, "  @inline(__always) func applyFieldSpacing(_ field: UITextField, _ id: UInt32) {}\n");
             out.when(!self.padded_fields, "  typealias PlatformTextField = UITextField\n  @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}\n  @inline(__always) func fieldContentInsets(_ id: UInt32) -> UIEdgeInsets { .zero }\n");
             let listens = self.field_input
                 || self.development
@@ -1161,6 +995,11 @@ struct HistoryPop {
                  @MainActor @inline(__always) func closeMaterialHost(_ view: SessionView) { view.detachMaterialHost() }\n"];
             self.progressive_blur => ["@MainActor @inline(__always) func progressiveBlurHook(_ view: UIVisualEffectView, _ radius: Float?) { ProgressiveBlur.set(view, radius) }\n\
                  @MainActor @inline(__always) func layoutProgressiveBlurHook(_ view: UIVisualEffectView) { ProgressiveBlur.layout(view) }\n"];
+            self.box_shadow && !self.alpha_shadow => ["struct AlphaShadow {\n\
+                 func update(_: [ShadowLayer]) {}\n\
+                 func mount(_: UIView?) -> Bool { false }\n\
+                 func paint(_: (CALayer, ShadowLayer) -> Void) {}\n\
+                 }\n"];
             self.box_shadow => ["@MainActor @inline(__always) func boxShadowFaceHook(_ view: SessionView, _ id: UInt32) { view.syncBoxShadow(id) }\n\
                  @MainActor @inline(__always) func mountBoxShadowHook(_ view: SessionView, _ id: UInt32) { view.syncBoxShadow(id) }\n\
                  @MainActor @inline(__always) func retireBoxShadowHook(_ view: SessionView, _ id: UInt32) { view.retireBoxShadow(id) }\n\

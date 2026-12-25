@@ -12,7 +12,7 @@ private struct MacMarkdownStyle: Sendable {
   let rules: [NSRange]
 
   init?(_ source: String, _ selection: NSRange?) {
-    guard let result = runMarkdown(source, selection),
+    guard let result = runMarkdown(source, selection.map { [$0] } ?? []),
       let paragraphs = result["p"] as? [[Int]], let spans = result["s"] as? [[Any]],
       let hidden = result["h"] as? [[Int]], let replaced = result["r"] as? [[Any]]
     else { return nil }
@@ -47,9 +47,36 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
   return area.isEditable && area.formatting != nil
 }
 
+/// Text of both directions can give one drag several ranges.
+@MainActor func macRanges(_ view: NSTextView) -> [NSRange] {
+  view.selectedRanges.map(\.rangeValue)
+}
+
+/// `line` holds a command, a newline and its argument. Nil leaves the focus where it is.
+@MainActor func macMarkdownFormat(_ field: NSView, _ line: String) -> (() -> Void)? {
+  let words = line.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+  guard let area = (field as? SceneTextAreaScroll)?.textArea, words.count == 2,
+    area.isEditable, !area.hasMarkedText(),
+    let editor = area.formatting as? MacMarkdownEditor, let storage = area.textStorage
+  else { return nil }
+  let (command, argument) = (String(words[0]), String(words[1]))
+  // A block moves only in the editor that already has the focus.
+  if argument.isEmpty, let move = editor.moveBlock(command) {
+    return area.window?.firstResponder === area ? move : nil
+  }
+  guard markdownEdit(storage, macRanges(area), command, argument) != nil else { return nil }
+  return { _ = editor.edit(command, argument) }
+}
+
 @MainActor final class MacMarkdownEditor: NSObject, SceneAreaFormatting {
-  private weak var area: SceneTextAreaView?
+  // BlockMoves.swift takes this over for a plan that moves blocks.
+  @inline(__always) fileprivate func moveBlock<T>(_: T) -> (() -> Void)? { nil }
+  @inline(__always) private func offerMoves<T>(_ menu: T) {}
+
+  private(set) weak var area: SceneTextAreaView?
   private var paragraphs = false
+  /// `-exact-block-handles` offers block moves to a person.
+  private(set) var moves = false
   private var pending = false
   private var generation = 0
   private var paragraph: NSRange?
@@ -57,7 +84,7 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
 
   static func configure(
     _ area: SceneTextAreaView, _ font: NSFont, _ color: NSColor, enabled: Bool,
-    paragraphs: Bool = false
+    paragraphs: Bool = false, moves: Bool = false
   ) {
     // A binding can change the editor mode without moving the first responder.
     defer {
@@ -67,7 +94,7 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
     }
     let current = area.formatting as? MacMarkdownEditor
     if enabled, let current {
-      current.paragraphs = paragraphs
+      (current.paragraphs, current.moves) = (paragraphs, moves)
       if area.authoredStyle?.font != font || area.authoredStyle?.color != color {
         area.authoredStyle = (font, color)
         // Appearance changes must repaint the same frame, even before the parser runs again.
@@ -95,7 +122,7 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
     if enabled {
       let editor = MacMarkdownEditor()
       editor.area = area
-      editor.paragraphs = paragraphs
+      (editor.paragraphs, editor.moves) = (paragraphs, moves)
       area.formatting = editor
       (area as? MacMarkdownArea)?.collapseImages()
       area.delegate = editor
@@ -249,7 +276,10 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
 
   func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at index: Int) -> NSMenu? {
     guard view.isEditable, !view.hasMarkedText() else { return menu }
+    let facts = runMarkdown(view.string, macRanges(view), "selection")
+    let blocked = (facts?["unavailable"] as? String)?.split(separator: " ") ?? []
     let formats = NSMenu(title: "Format")
+    formats.autoenablesItems = false
     for (title, command) in [
       ("Bold", "bold"), ("Italic", "italic"), ("Toggle Link", "link"), ("Strikethrough", "strike"),
       ("Inline Code", "code"),
@@ -261,9 +291,11 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
         withTitle: title, action: #selector(formatText(_:)), keyEquivalent: "")
       item.target = self
       item.representedObject = command
+      item.isEnabled = !blocked.contains(Substring(command))
     }
     menu.addItem(.separator())
     menu.addItem(withTitle: formats.title, action: nil, keyEquivalent: "").submenu = formats
+    offerMoves(menu)
     return menu
   }
 
@@ -271,16 +303,39 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
     if let name = item.representedObject as? String { _ = edit(name) }
   }
 
-  // Apply even a multi-line list renumbering as one native edit and one undo step.
-  private func edit(_ command: String) -> Bool {
+  /// The area whose text a command can change now.
+  var editable: SceneTextAreaView? {
     guard let area, area.isEditable, !area.hasMarkedText(), !area.writingValue,
-      area.window?.firstResponder === area, area.selectedRanges.count == 1,
-      let storage = area.textStorage,
-      let edit = markdownEdit(storage, area.selectedRange(), command)
+      area.window?.firstResponder === area
+    else { return nil }
+    return area
+  }
+
+  fileprivate func edit(_ command: String, _ argument: String? = nil) -> Bool {
+    guard let area = editable, let storage = area.textStorage,
+      let edit = markdownEdit(storage, macRanges(area), command, argument)
     else { return false }
+    let line = command == "newline" || command == "paragraph"
+    return apply(edit, to: area, as: line ? "insertLineBreak" : "insertReplacementText")
+  }
+
+  // Apply even a multi-line list renumbering as one native edit and one undo step.
+  func apply(
+    _ edit: MarkdownEdit, to area: SceneTextAreaView, as kind: String = "insertReplacementText"
+  ) -> Bool {
+    func select(_ area: SceneTextAreaView, _ ranges: [NSRange]) {
+      area.setSelectedRanges(
+        ranges.map { NSValue(range: $0) }, affinity: .downstream, stillSelecting: false)
+    }
     area.breakUndoCoalescing()
-    area.insertText(edit.text, replacementRange: edit.span)
-    area.setSelectedRange(edit.selection)
+    // The command selects inside its replacement. Publish after that selection settles.
+    area.writingValue = true
+    undoMarkdown(area.undoManager, area, macRanges(area), edit.selections, select) {
+      area.insertText(edit.text, replacementRange: edit.span)
+    }
+    select(area, edit.selections)
+    area.writingValue = false
+    area.publishEdit(kind, data: edit.text.string)
     area.breakUndoCoalescing()
     return true
   }

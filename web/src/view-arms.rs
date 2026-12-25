@@ -33,8 +33,14 @@ pub(super) fn initializers(
     {
         for &(i, id) in locals {
             let slot = &plan.slots[id as usize];
-            initializers.push(if let Some(index) = plan.conditional_mutations().get(&id) {
-                format!("routeLocal({i},k).mutation={index}")
+            let mutation = plan.conditional_mutations().get(&id);
+            initializers.push(if let Some(&index) = mutation {
+                if plan.mutation_status(index).is_some() {
+                    let args = environment(plan, scope).join(",");
+                    format!("routeLocal({i},k).args=[{args}]")
+                } else {
+                    format!("routeLocal({i},k).mutation={index}")
+                }
             } else if sources::delayed(plan, slot) {
                 let value = crate::list_maximum::admit(
                     plan,
@@ -282,13 +288,13 @@ pub(super) fn emit(
     Ok(format!("...{got}"))
 }
 
-pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, session_selection: bool) -> bool {
-    // A document that reads the address uses full paths. Its shared rows need
-    // the same keys in every template the session can load.
+pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, census: &Census) -> bool {
+    // A path captured before the first link must also identify the row in its route template.
     if plan.facts.variable_address
         || plan.facts.tx_split && crate::url_inputs::needed(plan)
-        || plan.facts.cold_region.is_some() && crate::list_window::needs_cold_keys(plan)
-        || session_selection && !plan.component_uses.is_empty()
+        || plan.facts.cold_region.is_some()
+        || census.region_template && !plan.facts.tx_split
+        || census.session_selection && !plan.component_uses.is_empty()
         || crate::control::submit::repeated(plan)
     {
         return true;

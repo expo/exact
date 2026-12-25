@@ -79,6 +79,27 @@ test "an entry made 30 s after midnight, before the tick, is the new day's":
   `"day-time"` adds ` at 11:30 PM`; `"list"` is Mail's; `"section"` a chat's separator.
 - Label an `input type="date"` value with `formatDate(due, 0, "medium")`.
   A `YYYY-MM-DD` key keeps its day at any valid offset; invalid dates print `""`.
+- For a month menu, map one day key per month with
+  `keys.map(key => formatDate(key, 0, "month"))`. For example,
+  `formatDate("2026-12-24", 0, "month")` gives `December` in English,
+  `prosinec` in Czech and `декабрь` in Russian. Use `"month-short"` for
+  `Dec`. The app chooses the language. The second argument is the offset
+  in minutes. Keep the spelling and punctuation of these standalone names.
+- For calendar columns, use `formatDate(key, 0, "weekday-short")`.
+  December 24, 2026 gives `Thu` in English, `Do` in German and `木` in Japanese.
+- Show a streak with `formatDateRange(first, last, "medium")`. It prints
+  `Sep 3 – 9, 2026`, one date if both keys are the same, and both years for
+  `Dec 29, 2026 – Jan 4, 2027`.
+- The web, iOS, macOS and Windows print standalone month and weekday names in
+  the selected language. If the app has a strings table that formats differently
+  from `en-US`, such as `de`, the web refuses every other `formatDate` style
+  (including `"iso"`), as well as `formatDateRange`, `formatDay`, `formatTime`
+  and `formatNumber`.
+- With such a table, Android and Linux refuse every `formatDate`,
+  `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` call,
+  including `"iso"`. To translate the names there, remove those calls, put the
+  names in the strings tables and read them with `t`, as in
+  `month == 12 ? t("december") : t("november")`.
 - For a weekly chart, show `formatDate(key, 0, "weekday-narrow")` and set
   `aria-label=formatDate(key, 0, "weekday")` on the same text. For
   `2026-09-03`, the labels are `T` and `Thursday` in English, `木` and

@@ -170,10 +170,14 @@ impl Scope<'_> {
             for row in rows.iter() {
                 match admission(*row) {
                     None => {
+                        let instead = match row {
+                            StyleId::Fit => ". A cell has one size: cut a long line off with `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`",
+                            _ => "",
+                        };
                         errors.push(refusal(
                             "terminal-refused",
                             format!(
-                                "`{}` on `{tag}`: a terminal entry cannot draw `{}`",
+                                "`{}` on `{tag}`: a terminal entry cannot draw `{}`{instead}",
                                 a.name,
                                 row.name().replace('_', "-")
                             ),
@@ -301,6 +305,13 @@ mod tests {
                 "terminal-tag"
             ]
         );
+    }
+
+    /// A windowed row's margin is a length before layout. A terminal's line is one row.
+    #[test]
+    fn a_windowed_row_takes_a_margin_in_lines() {
+        let list = "component A\n  view\n    list virtualized=true height=\"10lh\" width=\"20ch\"\n      for x in range(40) key=x\n        column height=\"1lh\" margin-bottom=\"calc(1lh)\"\n          text `${x}`\n";
+        crate::compile_terminal(list).unwrap_or_else(|e| panic!("{e}"));
     }
 
     #[test]

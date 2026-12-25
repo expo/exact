@@ -51,6 +51,115 @@ Set the oldest macOS the app supports in `host.macos.minimumOS`. The default is 
 }
 ```
 
+### What a relaunch opens
+
+A relaunch opens the main window and no other. It does so whether or not **Close windows when quitting an application** is on in System Settings.
+
+- A window opened with `openWindow` or `window="new"` does not return, and its place is not saved.
+- A [named window](../windows.md#window-size-and-relaunch), such as Settings, does not return by itself. When the app opens it again, it has its last position and size.
+- The main window opens centered at `width` by `height`. With [`host.macos.workspace`](#lay-out-a-window-with-panes-and-a-table), it has its last position and size.
+
+### Tell a quit from a closed window
+
+A quit calls `destroy()` on the [Swift module](../../../@main/modules/AUTHORING.md#choose-the-public-interface) of each open window and then closes the windows, as if a person had closed each one. A module that remembers which windows were open has to tell the two apart.
+
+Add the module's name to [`launch`](#give-each-window-one-subscription) in `app.json` and conform its launch type to `ExactQuitDelay`. The host calls `quitDelay()` once the quit can no longer be cancelled, before the first `destroy()`. Post a notification there, and return 0 to add no wait.
+
+```swift modules/desk/apple/launch/DeskLaunch.swift
+import Foundation
+
+enum DeskLaunch: ExactQuitDelay {
+  static func launch() throws -> () -> Void { {} }
+
+  static func quitDelay() -> TimeInterval {
+    NotificationCenter.default.post(name: Notification.Name("DeskWillQuit"), object: nil)
+    return 0
+  }
+}
+```
+
+The module compiles apart from the launch type, so they share only the notification's name.
+
+```swift modules/desk/macos/Desk.swift
+import ExactAppModules
+import Foundation
+
+final class DeskModule: ExactModule {
+  private var quitting = false
+
+  required init(context: ExactModuleContext) {
+    super.init(context: context)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(willQuit), name: Notification.Name("DeskWillQuit"), object: nil)
+  }
+
+  @objc private func willQuit() { quitting = true }
+
+  override func destroy() {
+    guard !quitting else { return }
+    // A person closed this window. Forget it here.
+  }
+}
+```
+
+`NSApplication.willTerminateNotification` arrives between the two steps, too late for `destroy()` but before each window's `NSWindow.willCloseNotification`. Closing the last window also quits the app, and `quitDelay()` runs after that window has closed.
+
+## Lay out a window with panes and a table
+
+Set `host.macos.workspace` in `app.json` for a window that shows a list beside an editor. AppKit then draws the dividers between the panes and saves their widths. The app also gets the menu commands below. Each value is the `testId` of an element in the view:
+
+| Key | Names |
+| --- | --- |
+| `panes` | Two or more columns side by side, from left to right. |
+| `dividers` | One `input type="range"` between each pair of panes. Bind it to the state that sets the width of the pane on its left, in points. |
+| `rows` | The `scroll` that holds the list, or a `table` that is the only child of its `scroll`. |
+| `documentTitle`, `documentField` | The text fields for the title and the body of the open item. |
+| `unsavedIndicator` | Optional. An element that the view shows only while an edit is unsaved. The window then shows that it has changes and asks before it closes. |
+
+```json app.json
+{
+  "name": "Notes",
+  "app": { "name": "Notes", "id": "com.example.notes" },
+  "host": {
+    "macos": {
+      "workspace": {
+        "panes": ["list", "editor"],
+        "dividers": ["list-width"],
+        "rows": "notes",
+        "documentTitle": "title",
+        "documentField": "body"
+      }
+    }
+  }
+}
+```
+
+```contract
+component App:
+  state listWidth = 240
+  state title = "Milk"
+  state body = "Two litres"
+  action open(name: string, note: string):
+    title = name
+    body = note
+  view:
+    row width="100%" height="100%":
+      column testId="list" width=listWidth height="100%":
+        input type="range" min=160 max=400 bind=listWidth width=1 height=1 aria-label="List width" testId="list-width"
+        scroll testId="notes" flex=1 min-height=0:
+          button "Milk" press=open("Milk", "Two litres") aria-pressed=(title == "Milk" ? "true" : "false")
+          button "Bread" press=open("Bread", "Rye") aria-pressed=(title == "Bread" ? "true" : "false")
+      column testId="editor" flex=1 padding=12 gap=8:
+        input bind=title aria-label="Title" testId="title"
+        textarea bind=body aria-label="Note" flex=1 testId="body"
+```
+
+- **View → Table View** (⌘2) shows the list as a native table. When `rows` names a `scroll`, each control in it that takes a press becomes a row, with its accessible name under Title and its other text under Details. To choose the columns, name a `table` with one `thead` row and give each `th` its own `id`.
+- **View → Focus Editor** (⌘3) moves the focus to `documentField`. **View → Reset Pane Widths** restores the widths that the app starts with.
+- **File → New Document from Selection** copies the title and the body into a new text document.
+
+Write each `testId` as a literal, and use it once. `exact check macos` names a `testId` that is missing, repeated or on the wrong kind of element.
+
 ## Build the app
 
 ```sh
@@ -105,12 +214,14 @@ Run the executable in a built app with these flags to press, type and resize wit
 
 | Flag | What it does |
 | --- | --- |
-| `--exact-probe <report.json>` | Writes a report when the script ends: the `texts` in the page, `focused_test_id`, `dialogs_open`, the window size and the script's result. The other flags in this table except `--exact-background` need it. |
+| `--exact-probe <report.json>` | Writes a report when the script ends: the `texts` in the page, `focused_test_id`, `dialogs_open`, the window size and the script's result. The other flags in this table except `--exact-background` need it. Without it they make the app exit with status 1. |
 | `--exact-script '<steps>'` | Runs the [steps](#script-steps) in order. |
 | `--exact-snapshot-png <image.png>` | Saves a picture of the page before the report is written, with any open dialog. |
 | `--exact-background` | Runs without showing a window. |
 | `--exact-exit-after-probe` | Quits after the report is written. |
 | `--exact-settings-dir <dir>` | Keeps `persist` state in [a directory you choose](../data.md#isolate-a-packaged-macos-probe). |
+
+If a flag that starts with `--exact-` is misspelled, the app names the nearest one on stderr and exits with status 1. When it cannot write the report or the picture, or runs with `--exact-background` and cannot open its page, it says why on stderr and exits with status 1.
 
 ### Wait for a control
 
@@ -167,6 +278,37 @@ Separate the steps with `;`.
 | `request-close:<testId>` | Asks an open `dialog` to close, as Escape does. |
 | `resize:<width>:<height>` | Sets the size of the window's content in points. |
 | `scheme:<name>` | Uses `light` or `dark`, or follows the system with any other name. |
+
+## Capture and measure a hidden window
+
+A build without `--release` accepts commands on a Unix socket. With `--exact-background` the window stays hidden, so this works while the display sleeps and needs no Screen Recording permission.
+
+```sh
+app=.exact/build/macos/Notes.app/Contents/MacOS/Notes
+"$app" --exact-background --exact-appearance dark --exact-control-socket /tmp/notes.sock &
+ask() { printf '%s\n' "$1" | nc -U /tmp/notes.sock; }
+until ask '{"op":"ping"}' 2>/dev/null; do sleep 0.1; done
+
+ask '{"op":"resize","width":800,"height":600}'
+ask '{"op":"scroll","testId":"notes","deltaY":240}'
+ask '{"op":"layout","testId":"notes"}'
+ask "{\"op\":\"snapshot\",\"path\":\"$PWD/dark.png\"}"
+ask '{"op":"close"}'
+```
+
+Send one JSON object per connection, on one line. The reply is one line of JSON. `ok` is `false` when the app refused the command. Most refusals also have an `error` that says why. All sizes and positions are in the page’s own points. At a page zoom of 200%, `resize` makes the window twice as large.
+
+| Command | Result |
+| --- | --- |
+| `{"op":"snapshot","path":"/abs/out.png"}` | Writes a picture of the window, or of the sheet in front. `images_pending` is `true` if an image was still loading. The command fails while a visible game canvas has no frame at its current size, so send it again. |
+| `{"op":"resize","width":800,"height":600}` | Sets the size of the content and returns it. |
+| `{"op":"layout","testId":"notes"}` | Returns the frame of each element with that `testId`, from the top left corner of its window or sheet. A search field in the toolbar can have a negative `y`. Leave `testId` out for every element that has one. A scroll view adds `offsetX`, `offsetY`, `contentWidth`, `contentHeight`, `viewportWidth` and `viewportHeight`. |
+| `{"op":"scroll","testId":"notes","deltaY":240}` | Scrolls by a distance in points. A positive number shows content further down, or further right in a horizontal list. Use `offset` in place of `deltaY` to go to a position. |
+| `{"op":"metrics"}` | Returns the counts and timings that `--exact-probe` writes. |
+| `{"op":"trace","action":"start","dir":"/abs/trace","width":720}` | Records a small gray picture now, after each update of the window and after each `scroll`. Without `width`, it is 720 pixels wide. |
+| `{"op":"trace","action":"stop"}` | Ends the trace and returns the number of `frames` and of `dropped` updates. |
+
+A trace writes two files. `frames.gray` holds one picture after another, one byte for each pixel and `width` × `height` bytes for each picture. `frames.json` appears when the trace ends, or when the app closes. It has `width`, `height`, `frames`, `dropped`, `startWallMs` in Unix milliseconds and `times`, the milliseconds from there to each picture. The app draws a picture before it goes on and writes it in the background. If four pictures are waiting, or the pictures would take more than a gigabyte, it skips the next one and counts it in `dropped`. Updates that the window shows together make one picture. All pictures show the area that the window had at the start, also after a `resize`. A game canvas is blank in a trace, and a sheet does not show in it.
 
 ## Share a Swift store across Mac windows
 

@@ -105,9 +105,7 @@ fn burst_accepts_only_indented_inputs_and_keeps_each_line() {
 
 #[test]
 fn burst_keeps_startup_replies_and_counts_a_request_from_the_first_input() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_fixture(
         r#"type Item = { id: number }
 source read() -> Item:
   url "https://fixture.example/load"
@@ -130,10 +128,6 @@ component App:
       button "Save" press=start testId="save"
       input aria-label="Status" input=edit testId="log"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"answer fetch "https://fixture.example/" with 200 {"id":7}
 test "two replies"
   before data
@@ -164,9 +158,7 @@ test "a repeated save cancels the first answer"
   expect state done == true
   expect no failures
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.test.contract");
+    );
     assert_eq!(out.text, "3 tests, 0 failed", "{:?}", out.findings);
 }
 
@@ -255,4 +247,41 @@ fn authored_keys_require_a_bounded_nonempty_value() {
         assert_eq!(engine.post(Event::Key { node, key }), Verdict::Queued);
         assert_eq!(engine.run(), expected);
     }
+}
+
+#[test]
+fn an_ordinary_input_stops_before_a_reply_to_an_unpresented_command() {
+    let dir = Dir::fresh().unwrap();
+    let source = APP
+        .replace(
+            "current = true\n      focus(\"list\")",
+            "selectText(\"draft\")",
+        )
+        .replace("copied = current", "copied = true")
+        .replace("type=\"search\"", "type=\"search\" id=\"draft\"");
+    std::fs::write(dir.0.join("app.contract"), source).unwrap();
+    let tests = contract::tests(
+        r#"answer call "leave" with true
+test "selection"
+  type "search" key "Escape"
+"#,
+    )
+    .unwrap();
+    run(
+        &dir.0,
+        crate::built_carrier(),
+        &tests[0],
+        CompileMode::Authored,
+        |client, result| {
+            assert!(result.unknown.as_ref().unwrap().1.contains("selectText"));
+            assert!(matches!(
+                call(client, Op::TestValue("copied".into()))?,
+                Answer::TestValue(Ok(crate::api::TestValue::Bool(false)))
+            ));
+            assert!(result.hits.is_empty(), "{result:?}");
+            assert_eq!(recorded(client, Range::Since(None))?.len(), 2);
+            Ok(())
+        },
+    )
+    .unwrap();
 }
