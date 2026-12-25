@@ -219,6 +219,7 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
         let field = plan.field(id);
         let name = plan.str(field.name);
         let (sample, default) = match (name, plan.type_(field.ty).kind) {
+            (exact_plan::page::KEYBOARD, TypeKind::String) => (crate::shortcuts::KEYBOARD, "''"),
             ("platform", TypeKind::String) => ("'web'", "'web'"),
             ("visibilityState", TypeKind::String) => ("document.visibilityState", "'visible'"),
             ("navigationType", TypeKind::String) => (
