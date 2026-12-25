@@ -753,9 +753,7 @@ pub(crate) fn lowered_inputs(plan: &Plan, development: bool) -> BTreeSet<usize> 
     }
     let ordinary = crate::control::admission::outside(plan);
     let cold = plan.facts.cold_region.is_some();
-    plan.nodes
-        .iter()
-        .enumerate()
+    plan.view_nodes()
         .filter(|(site, n)| n.handlers.len == 1 && !crate::modules::is_file_input(plan, *site, n))
         .filter(|(_, n)| ordinary || n.node_type != exact_kernel_style::NodeType::Control as u8)
         .filter(|(_, n)| !cold || crate::regions::included(plan, n.parent, n.arm))
