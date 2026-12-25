@@ -3587,6 +3587,7 @@ grow = [
   [88, "Validate immutable RGBA8 mip chains, upload them once per device generation and check frame range overflow (LLP 1183.007 L7)."],
   [42, "Describe pending pipeline handles in priority order without removing them from the renderer."],
   [27, "Report the GPU time of each pass in held native runs, matching late replies by generation, submission and pass."],
+  [50, "A game can draw any changing range of a large indexed geometry without its indices being read again, because the renderer keeps the lowest and highest index of each block."],
 ]
 
 [[piece]]
