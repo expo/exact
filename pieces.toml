@@ -570,6 +570,7 @@ grow = [
   [2, "Start a task that waits for the fragment a page opens with. A task whose `when` reads `fragment(top(nav))` never ran in a release build if the condition was false without a fragment."],
   [15, "A page tells a stream that closed before its first event from one that brought a value."],
   [299, "A dialog or popover plays its exit when it closes in place, and the dialog stays modal until the exit ends."],
+  [24, "Give a part of four web files near the line limit a file of its own; the next changes to them would not fit"],
 ]
 
 [[piece]]
