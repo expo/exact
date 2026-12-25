@@ -703,6 +703,7 @@ pub(crate) struct Effects {
     pub arithmetic: bool,
     pub resource: bool,
     pub concat: bool,
+    pub lengthens: bool,
     pub range: bool,
     pub to_fixed: bool,
 }
@@ -727,15 +728,24 @@ pub(crate) fn summarize(plan: &Plan, roots: Vec<Code>) -> Effects {
             Concat => e.concat = true,
             Call if i.args[0] == exact_plan::Stdlib::Range as u64 => e.range = true,
             Call if i.args[0] == exact_plan::Stdlib::ToFixed as u64 => e.to_fixed = true,
+            Call if lengthens(i.args[0] as u8) => e.lengthens = true,
             op => e.resource |= crate::active::uses_resource(op),
         }
     }
     e
 }
 
+/// Whether the result of a call can be longer than its operands.
+fn lengthens(function: u8) -> bool {
+    Stdlib::from_wire(function)
+        .is_some_and(|f| crate::expr::call_check(f) == crate::expr::CallCheck::StringExtent)
+}
+
 pub(crate) fn string_checks(plan: &Plan, body: Code) -> bool {
-    effects(plan, body).concat
-        && crate::lowering::lower(plan, body).map_or(true, |body| !body.checks.is_empty())
+    let e = effects(plan, body);
+    e.lengthens
+        || e.concat
+            && crate::lowering::lower(plan, body).map_or(true, |body| !body.checks.is_empty())
 }
 
 pub(crate) fn validation_candidate(plan: &Plan, body: Code) -> bool {

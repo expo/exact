@@ -1118,6 +1118,30 @@ test('an action refuses a list past the step limit', async () => {
   }
 }, 60000);
 
+test('a derive refuses text that a call lengthens past the limit', async () => {
+  const component = `component App:
+  state text = "${'a'.repeat(4096)}"
+  derive wide = text.replaceAll("a", text)
+  action grow:
+    text = text + text
+  view:
+    column:
+      button "Grow" press=grow
+      text \`\${text.length} \${wide.length}\` testId="lengths"
+`;
+  const routes = 'routes nav:\n  home "/" render=build\n  notfound render=build\n';
+  for (const source of [component, routes + component]) {
+    await exerciseSource(source, [[], ['--dev']], async (page, {click}) => {
+      await page.goto('https://app.test/');
+      for (let i = 0; i < 2; i++) {
+        await click('Grow');
+        // The second press would make 256 MiB, past the limit of 64 MiB.
+        expect(await page.getByTestId('lengths').textContent()).toBe('8192 67108864');
+      }
+    });
+  }
+}, 60000);
+
 test('a bound field edits the latest draft and keeps the other field', async () => {
   const source = readFileSync(new URL('../../apps/apple-fields/draft.contract', import.meta.url));
   await exerciseSource(source, [[], ['--dev']], async (page, {click, edit, show}) => {
