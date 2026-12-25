@@ -1,7 +1,7 @@
 check = "cargo test -p exact-web-routes-check -- routes_notes_hostless_emitted routes_publication_awaits_named_lowering routes_check_stays tabs::routes_tabs_script_cost links::routed_"
-measured_ms = 2307
-budget_ms = 4700
-readings_ms = [2075, 2154, 2307, 2271, 2238]
+measured_ms = 2220
+budget_ms = 4500
+readings_ms = [2220, 2017, 2126, 2113, 2141]
 
 gate = true
 
