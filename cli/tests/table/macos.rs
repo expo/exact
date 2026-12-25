@@ -568,8 +568,8 @@ fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
       input type="datetime-local" min="2027" step="90" aria-label="Start"
       if hex == "":
         input type="file" role="marquee" aria-label="Conditional upload"
-      input type="date" step="7" aria-label="Week"
-      input type="time" step="900" aria-label="Quarter"
+      input type="date" min="2026-12-07" step="7" aria-label="Week starting"
+      input type="time" min="08:00" step="900" aria-label="Reminder"
 "##;
     let files: Files = &[("app.contract", source.as_bytes())];
     let (check, _) = run("exact check macos --strict", files);

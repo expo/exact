@@ -128,7 +128,6 @@ pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use mounts::{ancestor_nodes, ComponentCache, Mounts};
 pub use sites::literal_text;
-pub use sites::{needs_slider, needs_stepper};
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, cuts_middle,
     enclosing_row, file_inputs, handles, keyboard_dismissal, mount_parents, needs_clips,
@@ -141,6 +140,7 @@ pub use sites::{
     button_symbol, implicit_control_size, measured_button_style, needs_button_face,
     needs_button_metrics, needs_system_spacing, writes_system_spacing,
 };
+pub use sites::{needs_slider, needs_stepper};
 pub mod visibility;
 pub use exact_scroll_placement::{
     Ack as PlacementAck, Payload as PlacementPayload, Request as PlacementRequest,

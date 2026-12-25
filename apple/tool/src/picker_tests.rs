@@ -55,6 +55,7 @@ fn pickers_take_steps_that_divide_the_hour_and_refuse_the_others() {
             r#"min="2027-01-08T23:30" step="1800""#,
             None,
         ),
+        ("date", r#"min="2026-12-07""#, None),
         ("date", r#"step="1""#, None),
         ("date", r#"min="2026-12-07" step="7""#, Some("date-step")),
         ("date", r#"step=gap"#, Some("date-step")),
