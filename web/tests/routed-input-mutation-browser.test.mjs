@@ -1059,6 +1059,34 @@ component App:
   });
 }, 30000);
 
+test('a refused action opens no window', async () => {
+  const source = `routes nav:
+  home "/" render=build
+  other "/other" render=build
+component App:
+  state items: number[2] = [0]
+  action add:
+    openWindow("/other")
+    items = items.concat([1])
+  view:
+    column:
+      button "Add" press=add
+      text \`\${items.length} \${top(nav).url}\` testId="count"
+`;
+  await exerciseSource(source, [[], ['--dev']], async (page, {click}) => {
+    await page.addInitScript(() => {
+      self.opened = [];
+      window.open = url => { self.opened.push(url); return null; };
+    });
+    await page.goto('https://app.test/');
+    for (let i = 0; i < 2; i++) {
+      await click('Add');
+      expect(await page.evaluate(() => self.opened)).toEqual(['/other']);
+      expect(await page.getByTestId('count').textContent()).toBe('2 /');
+    }
+  });
+}, 20000);
+
 test('a bound field edits the latest draft and keeps the other field', async () => {
   const source = readFileSync(new URL('../../apps/apple-fields/draft.contract', import.meta.url));
   await exerciseSource(source, [[], ['--dev']], async (page, {click, edit, show}) => {

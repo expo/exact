@@ -33,7 +33,6 @@ pub(crate) struct Selection {
     close_dialog: bool,
     defer_dialog: bool,
     field_dialog: bool,
-    replayed_window: bool,
     pub(crate) focus: bool,
     select_text: bool,
     request_fullscreen: bool,
@@ -311,16 +310,9 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             || seen.element_command
             || seen.fields;
         seen.browser |= seen.focus;
-        if plan.router.is_some() && (seen.dialog || seen.open_window) {
+        if plan.router.is_some() && seen.dialog {
             let fields = |e| matches!(e, EventKind::Blur | EventKind::Change);
-            for command in routed_commands(plan, fields) {
-                seen.field_dialog |= seen.dialog && command == "showModal";
-                seen.replayed_window |= command == "openWindow";
-            }
-            if seen.open_window && !seen.replayed_window {
-                seen.replayed_window = routed_commands(plan, |e| e == EventKind::Navigate)
-                    .any(|name| name == "openWindow");
-            }
+            seen.field_dialog = routed_commands(plan, fields).any(|name| name == "showModal");
         }
         let sync_handler_codes = crate::active::handler_roots(plan, |e| {
             matches!(e, EventKind::Press | EventKind::Submit)
@@ -711,13 +703,6 @@ impl Selection {
         self.field_dialog && plan.facts.route_blur.get()
     }
 
-    pub(crate) fn queues_window(&self, plan: &Plan, data_module: bool) -> bool {
-        self.replayed_window && (plan.facts.route_blur.get() || crate::regions::redirects(plan))
-            || self.open_window
-                && (data_module
-                    || !plan.route_guards.is_empty() && crate::routes::operations(plan).reset)
-    }
-
     fn ordered(&self) -> bool {
         self.focus
             || self.blur
@@ -958,7 +943,7 @@ pub(crate) fn wire(
             include_str!("blur-target.js"),
         ));
     }
-    if command_queue || selection.queues_window(plan, data_module) {
+    if command_queue || selection.open_window {
         // The route splitter wraps a stable turn declaration to retry a missing view.
         if data_module {
             runtime = module_turn(&runtime)?;

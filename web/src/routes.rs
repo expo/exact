@@ -894,7 +894,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         js.push_str(&href_helper(plan)?);
     }
     if crate::route_window::enabled(plan) {
-        js.push_str(&crate::route_window::runtime(plan, census, false));
+        js.push_str(&crate::route_window::runtime(plan, census));
     }
     js.push_str(&view_functions);
     js.push_str("const view=()=>");
@@ -1131,7 +1131,8 @@ pub(crate) fn split_hooks(source: &str, deferred: bool) -> String {
 pub(crate) fn defers_until_stamp(plan: &Plan, data_module: bool) -> bool {
     crate::active::departing_field(plan)
         || !plan.route_guards.is_empty() && operations(plan).reset
-        || crate::commands::selected(plan).queues_window(plan, data_module)
+        || crate::commands::selected(plan).open_window
+            && (data_module || crate::regions::redirects(plan))
 }
 
 /// Whether the router keeps more than one stack, so that one can be left.
