@@ -984,6 +984,7 @@ pub(crate) fn runtime_for(
         return String::new();
     }
     let decl_split = !plan.route_splits.is_empty();
+    let deferred = decl_split && !plan.reads_split() && plan.facts.covered_regions.get();
     let resizable = decl_split && has_resizable(plan);
     let fold_enabled = decl_split && !embed;
     let mut js = format!("const routeSplitMedia=matchMedia('{}');", min_query(plan));
@@ -1037,6 +1038,8 @@ pub(crate) fn runtime_for(
         ("split-tabs", super::tab_contexts(plan)),
         ("split-bound", bound(plan)),
         ("split-fold", fold_enabled),
+        ("split-binding", deferred),
+        ("split-columns", plan.reads_split() || deferred),
         ("split-reader", plan.reads_split()),
         ("split-listen-fold", fold_enabled),
         ("split-resize", resizable),

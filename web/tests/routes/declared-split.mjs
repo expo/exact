@@ -99,6 +99,23 @@ export function declaredSplitTests({ test, afterAll }) {
     }
   }
 
+  regressionTest('split-binding', 600, 'refreshes rows when shown', async (page, url, errors) => {
+    await page.goto(url.href);
+    await page.getByTestId('first-link').click();
+    const row = page.getByTestId('row-1');
+    assert.ok(await row.isVisible());
+    await page.getByTestId('rename').click();
+    assert.equal(await row.textContent(), 'updated');
+    await resizeAndPaint(page, 599);
+    assert.ok(!await row.isVisible());
+    await page.getByTestId('rename').click();
+    assert.equal(await row.textContent(), 'updated');
+    await resizeAndPaint(page, 600);
+    assert.ok(await row.isVisible());
+    assert.equal(await row.textContent(), 'again');
+    assert.deepEqual(errors, []);
+  });
+
   regressionTest('split-reader', 699, 'reads splitCollapsed from the outlet', async (page, url, errors) => {
     const list = page.getByRole('button', { name: 'Book list' });
     const check = async wide => {

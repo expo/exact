@@ -270,6 +270,7 @@ impl<'a> NodeContext<'a> {
         let mut always_shown = false;
         let mut sizing = String::new();
         let mut sheet_visit = None;
+        let mut split_visit = None;
         let sheets = split::declared_sheets(plan) && plan.facts.cold_region.is_none();
         let (mut presentation, mut modal_key) = (None, String::from("''"));
         let level = shape.map(|(_, site)| site.level);
@@ -528,6 +529,9 @@ impl<'a> NodeContext<'a> {
                         let identity = visit
                             .as_ref()
                             .map_or_else(|| value.clone(), |id| format!("String({id})"));
+                        if visit.is_some() && !plan.reads_split() {
+                            split_visit = entry.clone();
+                        }
                         if declared {
                             let lookup = || split::visit_by_key(plan, &identity, false);
                             sheet_visit = Some(entry.unwrap_or_else(lookup));
@@ -914,6 +918,7 @@ impl<'a> NodeContext<'a> {
                     } else {
                         children
                     };
+                    let mut declared_visit = None;
                     let children = match props::binding(plan, id, PropId::Virtualized) {
                         Some(b) if !crate::list_window::styles_rows(plan, id, b) => children,
                         Some(b) => {
@@ -936,12 +941,18 @@ impl<'a> NodeContext<'a> {
                             if shell {
                                 children
                             } else {
+                                if split_key.is_none()
+                                    && !always_shown
+                                    && plan.facts.binding_graph.get()
+                                {
+                                    declared_visit = split_visit;
+                                }
                                 crate::bindings::hidden(
                                     plan,
                                     id,
                                     scope,
                                     if always_shown { "" } else { &inert },
-                                    split_key.is_some(),
+                                    split_key.is_some() || declared_visit.is_some(),
                                     children,
                                     census,
                                 )?
@@ -955,6 +966,8 @@ impl<'a> NodeContext<'a> {
                         format!(
                             "...routeSplitView('s{id}'+k,{key}==={outlet}||splitActive{media},shown=>{children})"
                         )
+                    } else if let Some(visit) = declared_visit {
+                        format!("...routeSplitBinding('s{id}'+k,{visit},shown=>{children})")
                     } else {
                         format!("children:{children}")
                     }
