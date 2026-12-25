@@ -24,10 +24,14 @@ pub(super) enum Field {
     Posture,
     Horizontal,
     Vertical,
+    Segments,
 }
 
+/// The order of a segment's numbers in a sample.
+pub(super) const FRAME: [&str; 4] = ["x", "y", "width", "height"];
+
 impl Field {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 15] = [
         Self::PixelRatio,
         Self::ColorScheme,
         Self::Contrast,
@@ -42,6 +46,7 @@ impl Field {
         Self::Posture,
         Self::Horizontal,
         Self::Vertical,
+        Self::Segments,
     ];
 
     pub(super) fn named(name: &str) -> Option<Self> {
@@ -68,6 +73,7 @@ impl Field {
                 "verticalViewportSegments",
                 "platformVerticalViewportSegments",
             ),
+            Self::Segments => ("segments", "platformSegmentFrames"),
             Self::SafeArea(name, _) => (name, "platformSafeArea"),
         }
     }
@@ -130,6 +136,7 @@ impl Field {
             Self::Horizontal | Self::Vertical => {
                 format!("Number.isInteger({input})&&{input}>=1&&{input}<=4294967295")
             }
+            Self::Segments => format!("{input}.every(s=>s.every(Number.isFinite))"),
         }
     }
 }
@@ -181,6 +188,10 @@ impl<'a> Watches<'a> {
             self.fields.iter().any(|f| f.axis().is_some()),
             include_str!("viewport-segments.js"),
         );
+        script.push_if(
+            self.reads.reads("segments"),
+            include_str!("viewport-segment-frames.js"),
+        );
         for field in self.subscriptions() {
             let watcher = field.names().1;
             if let Some(axis) = field.axis() {
@@ -230,6 +241,8 @@ impl<'a> Watches<'a> {
                     "const {watcher}=watchViewportResolution({changed});"
                 )
                 .unwrap();
+            } else if matches!(field, Field::Segments) {
+                write!(script, "const {watcher}=watchSegmentFrames({changed});").unwrap();
             } else {
                 write!(script, "const {watcher}=watchViewportPosture({changed});").unwrap();
             }
@@ -258,7 +271,10 @@ impl<'a> Watches<'a> {
         use std::fmt::Write;
         for field in self.subscriptions() {
             if field.media_query().is_none()
-                && !matches!(field, Field::Contrast | Field::SafeArea(..))
+                && !matches!(
+                    field,
+                    Field::Contrast | Field::SafeArea(..) | Field::Segments
+                )
             {
                 write!(script, "{}.refresh();", field.names().1).unwrap();
             }
@@ -342,6 +358,8 @@ pub(crate) fn paint_guard(document: bool, reads: &Reads, autofocus: bool) -> Che
         write!(valid, "&&{}", field.valid(&input)).unwrap();
         if matches!(field, Field::SafeArea(..)) {
             differences.push(format!("{input}!==0"));
+        } else if matches!(field, Field::Segments) {
+            differences.push(format!("{input}.length>0"));
         } else if let Some(comparisons) = reads.comparisons_for(field.names().0) {
             for comparison in comparisons {
                 differences.push(format!(

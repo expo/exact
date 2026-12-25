@@ -75,6 +75,10 @@ pub(crate) fn viewport_admit(
                     }
                     (TypeKind::Number, "number or number?")
                 }
+                Some(Field::Segments) => {
+                    segment_order(plan, field.ty).map_err(|why| (row.name, why))?;
+                    continue;
+                }
                 None if name == "screenReader" => (TypeKind::String, "string"),
                 None if matches!(name, "accessibilityTextSize" | "arrangementAvailable") => {
                     (TypeKind::Bool, "bool")
@@ -135,6 +139,32 @@ fn projected_viewport(plan: &Plan, reads: &Reads, gated: bool) -> bool {
         || !crate::wall_time::reads(plan).is_empty()
         || !topology::Watches::new(reads).is_empty()
         || gated
+}
+
+/// A sampled frame's numbers in the order of the declared record's fields.
+fn segment_order(plan: &Plan, ty: exact_plan::TypesId) -> Checked<String> {
+    let record = Some(plan.type_(ty))
+        .filter(|list| list.kind == TypeKind::List)
+        .and_then(|list| list.elem)
+        .map(|id| plan.type_(id))
+        .filter(|record| record.kind == TypeKind::Record);
+    let order = record.and_then(|record| {
+        let at = |id| {
+            let field = plan.field(id);
+            let number = plan.type_(field.ty).kind == TypeKind::Number;
+            topology::FRAME
+                .iter()
+                .position(|name| number && *name == plan.str(field.name))
+        };
+        let order: Option<Vec<_>> = record.fields.iter().map(at).collect();
+        order
+    });
+    let order = order.ok_or(
+        "declare viewport.segments as a list of records with number fields x, y, width or height",
+    )?;
+    Ok(crate::resource::comma(
+        order.iter().map(|at| format!("s[{at}]")),
+    ))
 }
 
 fn constant_field(name: &str) -> bool {
@@ -295,12 +325,14 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
     let default = |name: &str| match name {
         // Browsers have no native accessibility text categories.
         "accessibilityTextSize" | "arrangementAvailable" => Ok("false".to_owned()),
+        "segments" => Ok("[]".to_owned()),
         _ if matches!(Field::named(name), Some(Field::SafeArea(..))) => Ok("0".to_owned()),
         "devicePixelRatio" if !optional_density => Ok("1".to_owned()),
         _ => value(&baked.field(name).expect("admitted viewport fact")),
     };
     for f in plan.type_(row.ty).fields.iter() {
-        let name = plan.str(plan.field(f).name);
+        let field = plan.field(f);
+        let name = plan.str(field.name);
         names.push(name);
         if constant_field(name) {
             values.push(default(name)?);
@@ -318,6 +350,12 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
             default(name)?
         } else {
             sample
+        };
+        let read = match Field::named(name) {
+            Some(Field::Segments) if reads.reads(name) => {
+                format!("({read}).map(s=>[{}])", segment_order(plan, field.ty)?)
+            }
+            _ => read,
         };
         values.push(read);
     }

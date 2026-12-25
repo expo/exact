@@ -876,11 +876,13 @@ and updates when the preference changes. The snapshot and browsers without
 support use `"no-preference"`. Under `"custom"`, Badge uses the system
 highlight and text colours for role tints and keeps literal fills.
 
-The baked posture and segment counts are `continuous`, 1 and 1. Browsers
+The baked posture and segment counts are `continuous`, 1 and 1, and the baked
+`segments` list is empty. Browsers
 without posture or segment primitives report those same undivided viewport facts.
 Posture follows the Device Posture API or the `device-posture` media feature.
 Segment counts follow the columns and rows in `window.viewport.segments` or the
-corresponding viewport segment media features. A document selects readers from
+corresponding viewport segment media features. `segments` lists the frames in
+`window.viewport.segments` once there are at least two. A document selects readers from
 the union of its viewport reads. A component mounted in several places shares
 its declaration's answer across those copies. Each declaration keeps its shape.
 A coalesced frame samples the union once. When the sample changes, the carrier

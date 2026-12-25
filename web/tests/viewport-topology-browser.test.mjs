@@ -299,6 +299,43 @@ test('observes the browser separately for each used fact', async () => {
   for (const item of ['posture', 'posture-only', 'horizontal', 'vertical', 'width']) await selected(item);
 }, 45_000);
 
+test('segments list the frames of a divided window and nothing else', async () => {
+  for (const mode of ['release', 'dev']) {
+    publication = {html: readFileSync(join(out, `segments-${mode}.html`), 'utf8')};
+    const {targetId, sessionId} = await browser.page();
+    const send = (method, params = {}) => browser.cdp.send(method, params, sessionId);
+    const evaluate = async expression => (await send('Runtime.evaluate',
+      {expression, returnByValue: true, awaitPromise: true})).result.value;
+    const load = async () => {
+      await send('Page.navigate', {url: server.url.href});
+      await fixtureReady({evaluate}, 'segments ' + mode, 'document.readyState === "complete"');
+    };
+    const shows = async expected => {
+      await frames(evaluate);
+      expect(await marks(evaluate, ['count', 'frames'])).toEqual(expected);
+      expect(await evaluate('getComputedStyle(document.querySelector(\'[data-testid="count"]\')).visibility')).toBe('visible');
+    };
+    try {
+      await metrics(send);
+      await load();
+      await shows(['0', '']);
+      await metrics(send, 'vertical');
+      await shows(['2', '180 at 0, 200 at 190']);
+      // The count stays at two while the second frame grows.
+      await metrics(send, 'vertical', 500);
+      await shows(['2', '180 at 0, 310 at 190']);
+      await metrics(send, 'horizontal', 500);
+      await shows(['2', '500 at 0, 500 at 0']);
+      await load();
+      await shows(['2', '500 at 0, 500 at 0']);
+      await metrics(send);
+      await shows(['0', '']);
+    } finally {
+      await browser.cdp.send('Target.closeTarget', {targetId});
+    }
+  }
+}, 30_000);
+
 test('topology turns touch only changed texts at 8 and 64 rows', () => cost(), 60_000);
 
 test('posture sampling refuses a native read on every notification', async () => {
