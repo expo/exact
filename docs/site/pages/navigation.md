@@ -56,10 +56,14 @@ component Mail:
               text m.subject
 
 component Message(id: string):
+  action leave:
+    nav = back(nav)
   view:
     column testId="message" position="absolute" inset=0:
-      header padding="8px 16px":
-        text "Message" role="heading" aria-level=2
+      header display="flex" align-items="center" gap=8 padding="8px 16px":
+        button id="back" press=leave aria-label="Back" testId="back":
+          image "symbol:back"
+        text "Message" role="heading" aria-level=2 flex=1
       for m in mails().filter(x => x.id == id) key=m.id:
         text `${m.from}: ${m.subject}` padding=16 testId="body"
 
@@ -98,20 +102,21 @@ Put a `header` first in the route's component, after an optional `head`. Give it
 | In the header | On iOS and macOS |
 | --- | --- |
 | The heading | The title. On iOS, `aria-level=1` is a large title and any other level a small one. macOS has one size. |
-| Buttons and links before the heading | Items on the leading side |
+| On a pushed screen, the control that [`navigationBack`](#going-back) names | The platform's Back button, which presses that control. With no such control, the platform adds its own. |
+| Other buttons and links before the heading | Items on the leading side |
 | The same after the heading | Items on the trailing side |
 | `role="status"` text | An item on the corresponding side on iOS. The Mac toolbar skips it. |
 | The first other text after the heading | The subtitle on iOS 26 and later |
 | The first `input type="search"` | The search field |
 | The first `role="tablist"` | A segmented control in place of the title |
 
-The web keeps the header at the top of the page, and Android and Linux draw it as you wrote it.
+The web keeps the header at the top of the page, and Android and Linux draw it as you wrote it. None of them adds a Back button, so write one in each pushed screen, as `Message` does above. Without it, a person on Android has only the system gesture. Beside the inbox in a wide window, the same control closes the message.
 
 - `exact check` warns [`lower-header-unplaced`](#warnings-and-refusals) for anything else in the header, such as a second search field. iOS leaves it out.
 - To let a large title shrink as the list scrolls, set `navigationScroll` on the route's outer element to the `id` of the `scroll` or `list`.
 - In an iOS app with `viewport-fit="cover"`, a vertical `scroll` or `list` that reaches under the bar starts its content below it, and a short page bounces. Content exactly as tall as its `scroll`, for example with `min-height="100%"`, starts under the bar. Set `navigationScroll` to move it below.
 - To be told when a refactor takes the bar away, add `requires="navigation-bar"` to the `header`, for example in a component that your screens share. `exact check` then refuses the header with the reason, such as a view that comes before it. The attribute adds nothing to the app.
-- A pushed screen with no `header` still gets a bar with a Back button. The first screen of a stack gets none.
+- On iOS and macOS, a pushed screen with no `header` still gets a bar with a Back button. The first screen of a stack gets none.
 - A `header` in the navigation root, beside the screens, is no bar. Every host draws it as you wrote it, and it stays when the screen changes. The iOS bar of a pushed screen would cover it, so set `navigationBar="none"` on the screens.
 
 ### Put actions and search at the bottom

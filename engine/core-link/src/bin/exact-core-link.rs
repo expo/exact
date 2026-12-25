@@ -9,6 +9,7 @@ const QUERIES: &[&str] = &[
     "--has-audio",
     "--has-backdrop-blur",
     "--has-background-playback=<app.json>",
+    "--has-border-patterns",
     "--has-box-shadows",
     "--has-bundle-version",
     "--has-caret-color",
@@ -127,6 +128,7 @@ fn main() {
                 "--has-status-bar-style" => {
                     bindings.iter().any(|b| b.is_prop(PropId::StatusBarStyle))
                 }
+                "--has-border-patterns" => exact_core_link::plan_uses_border_patterns(&plan),
                 "--has-box-shadows" => exact_core_link::plan_uses_box_shadow(&plan),
                 "--has-hit-slop" => exact_core_link::plan_uses_hit_slop(&plan),
                 "--has-press-feedback" => exact_core_link::plan_uses_press_feedback(&plan),

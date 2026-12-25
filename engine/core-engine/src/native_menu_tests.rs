@@ -892,7 +892,7 @@ component App:
   action pick:
     last = "picked"
   view:
-    main:
+    main navigationBack="back":
       for e in stack(nav) key=e.id:
         column navigationKey=`${{e.id}}`:
           header:
