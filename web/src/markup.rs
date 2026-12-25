@@ -272,16 +272,15 @@ fn structure(blocks: Vec<Paragraph>, pieces: &[Piece], aligned: bool) -> Option<
     let ends_row = |p: &Piece| synthetic(p) && p.scale == 1.0;
     // The newline of a block without text joins the previous block's. Give
     // each block its own.
-    let mut split = Vec::with_capacity(pieces.len());
-    for p in pieces {
+    let split = pieces.iter().flat_map(|p| {
+        let rows = if ends_row(p) { p.text.len() } else { 1 };
         let mut piece = p.clone();
-        if ends_row(p) {
+        if rows > 1 {
             piece.text.truncate(1);
-            split.extend(core::iter::repeat_n(piece, p.text.len()));
-        } else {
-            split.push(piece);
         }
-    }
+        std::iter::repeat_n(piece, rows)
+    });
+    let split: Vec<_> = split.collect();
     let mut rows = split.split_inclusive(ends_row);
     let mut blocks = blocks.into_iter().filter(|b| b.kind != Fence).peekable();
     while let Some(block) = blocks.next() {
