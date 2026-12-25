@@ -106,7 +106,7 @@ fn has_overlay(plan: &Plan) -> bool {
 }
 
 /// Before another page comes on top, record the size of each page in the flow: a covered page
-/// keeps it, for its own lists and scrollers. A covered page measures the size that it holds.
+/// keeps it, for its own lists and scrollers. A page that starts covered has its own styles' size.
 pub(crate) fn hold_pages(plan: &Plan) -> String {
     if !page_in_flow(plan) {
         return String::new();
@@ -124,7 +124,7 @@ pub(crate) fn hold_pages(plan: &Plan) -> String {
     format!(
         "if(r._top!==(r._top=routeTop()[0]))\
          for(const n of r.querySelectorAll('[data-route-pane]{top}')){{\
-         const s=getComputedStyle(n);n._box=`;{width}:${{s.width}};{height}:${{s.height}}`;}}"
+         const s=getComputedStyle(n);if(s.position!=='fixed')n._box=`;{width}:${{s.width}};{height}:${{s.height}}`;}}"
     )
 }
 
