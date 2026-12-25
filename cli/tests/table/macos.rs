@@ -135,6 +135,27 @@ component App:
 }
 
 #[test]
+fn macos_passkey_plans_require_an_external_profile() {
+    let files = super::ios::ACCOUNT;
+    let (plan, _) = run("exact build macos --plan --release", files);
+    assert_eq!(plan.result["state"], "blocked", "{plan:?}");
+    let why = plan.result["blockers"][0].as_str().unwrap();
+    assert!(
+        why.contains("passkeys") && why.contains("--unsigned"),
+        "{why}"
+    );
+    let (plan, _) = run("exact build macos --plan --unsigned", files);
+    assert_eq!(plan.result["state"], "prepared", "{plan:?}");
+    assert!(plan.result["steps"][0]
+        .as_str()
+        .unwrap()
+        .contains("every entitlement"));
+    let xml = plan.result["entitlements"].as_str().unwrap();
+    assert_eq!(xml.matches("<key>").count(), 1);
+    assert!(xml.contains("<key>com.apple.developer.associated-domains</key><array><string>webcredentials:example.org</string></array>"));
+}
+
+#[test]
 fn alert_checkbox_has_a_targeted_plain_dialog_remedy() {
     let app = r#"component App:
   state suppress = false

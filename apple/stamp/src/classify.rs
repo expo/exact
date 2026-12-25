@@ -380,6 +380,14 @@ pub(crate) fn classify_and_compile(
             }
         }
     }
+    if packages
+        .values()
+        .any(|id| local::provider_interface(id) == local::passkeys::PACKAGE_ID)
+    {
+        let domain = local::passkeys::rp_id(&manifest.json)
+            .map_err(|e| StampError::new("stamp.compile-failed", e))?;
+        entitlements.enable_passkeys(domain);
+    }
     let mut needs_entitlements = false;
     if development && req.sdk == SdkTarget::Simulator {
         for (field, kind) in simulator_link_fields(&manifest) {
