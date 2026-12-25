@@ -1001,7 +1001,7 @@ component App:
     }
 }
 
-/// `RingProgress` is not here: the native hosts take no computed `stroke-dasharray`.
+/// `RingProgress` is not here: no native host links its computed `stroke-dasharray`.
 #[test]
 fn a_summary_card_and_a_done_mark_link_for_every_native_host() {
     use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, UIKit};

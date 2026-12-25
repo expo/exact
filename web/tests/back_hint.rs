@@ -111,7 +111,7 @@ fn builtin_exact_content_builds_on_static_web_and_out_of_tree_input_names_path()
         r#"{"name":"Repro","app":{"id":"org.example.repro","name":"Repro"}}"#,
     )
     .unwrap();
-    // Built-in `exact:content` (`StatBar`) and `exact:motion` must not fail with
+    // Built-in `exact:content` and `exact:motion` must not fail with
     // `web.input-invalid` ("outside the app directory") on either release or `--dev`.
     std::fs::write(
         app.join("app.contract"),

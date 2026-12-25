@@ -313,9 +313,9 @@ Wrap an optional value in `some`, as in `tint=some("AccentColor")`. The last col
 | `StatBar` | `label: string`, `value: string`, `fraction: number`, `tint: string?` | Web, Android, macOS |
 | `AnswerTile` | `label: string`, `status: string`, `press: action`, `testId: string` | Web, iOS, Android, macOS |
 | `RoundButton` | `label: string`, `tint: string?`, `press: action`, `disabled: bool`, `testId: string` | iOS, Android, macOS |
-| `SummaryCard` | `label: string`, `value: string`, `detail: string`, `progress: number?`, `symbol: string?` | None yet |
-| `RingProgress` | `label: string`, `value: string`, `fraction: number`, `tint: string?` | None yet |
-| `DoneMark` | `caption: string`, `done: bool` | None yet |
+| `SummaryCard` | `label: string`, `value: string`, `detail: string`, `progress: number?`, `symbol: string?` | Web, iOS, Android, macOS |
+| `RingProgress` | `label: string`, `value: string`, `fraction: number`, `tint: string?` | Web |
+| `DoneMark` | `caption: string`, `done: bool` | Web, iOS, Android, Linux |
 
 - **`fraction` and `progress`** run from 0 to 1.
 - **`status`** is `"idle"`, `"selected"`, `"correct"`, `"wrong"`, `"dimmed"` or `"chosen"`.
