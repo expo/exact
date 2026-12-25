@@ -555,6 +555,7 @@ grow = [
   [24, "A responsive page can save the last scroll offset and first visible list row before a viewport change removes the pane."],
   [3, "Reserve the data names of route sheets. A modal route that opens as a sheet marks its elements with `data-route-sheet`, `data-sheet-back` and `data-sheet-resize`."],
   [39, "Remote surface pages preserve compiled styles on ordinary and recycled elements and release initial styles when a live condition ends."],
+  [31, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
 ]
 
 [[piece]]
@@ -1852,6 +1853,7 @@ grow = [
   [134, "Keep visible list rows under the reader’s finger as edits, height measurements and viewport changes arrive during a drag on iOS and Android."],
   [59, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
   [175, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
+  [3, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
 ]
 
 [[piece]]
@@ -4255,6 +4257,7 @@ grow = [
   [26, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
   [96, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
   [269, "An Android app can run a linked Rust source on a worker and wake an idle session to display its reply or start a dependent request."],
+  [1, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
 ]
 
 [[piece]]
@@ -4309,6 +4312,7 @@ grow = [
   [2, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
   [1, "An Android app can run a linked Rust source on a worker and wake an idle session to display its reply or start a dependent request."],
   [74, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
+  [3, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
 ]
 
 [[piece]]
@@ -5672,6 +5676,7 @@ grow = [
   [28, "Shows the buttons, links and search field of a page's header in the title bar of a Mac app that has no navigate handler or bar property, draws svg icons in the menu bar, and links the code that restores window frames only for an app that can open a window by its name."],
   [16, "A page that moves into a new split pane shows the pane's measured width in its first frame."],
   [1, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
+  [1, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
 ]
 
 [[piece]]
