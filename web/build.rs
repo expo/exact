@@ -36,6 +36,8 @@ fn main() {
         ("mapped", &["mapped"]),
         ("editor", &["editor"]),
         ("moves", &["editor", "moves"]),
+        ("handles", &["editor", "moves", "handles"]),
+        ("atom-handles", &["editor", "atoms", "moves", "handles"]),
         ("atoms", &["editor", "atoms"]),
         ("atom-moves", &["editor", "atoms", "moves"]),
         ("plain", &["plain", "atoms"]),
