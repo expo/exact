@@ -23,7 +23,7 @@ nothing.
 | `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
 | `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
-| [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | No | No | Yes | No | No |
+| [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | Yes | Yes | Yes | Yes | Yes |
 | `haptic` | Yes | Yes | Yes | Accepted | Accepted | No |
 | `wakelock` attribute | No | Yes | Yes | Yes | No | No |
 | `orientationlock` attribute | No | Yes | No | No | No | No |
@@ -63,7 +63,8 @@ component App:
 - `exactPage()` gives the platform and whether the page is visible or has
   focus. On the web, it also tells you whether the browser is online.
   In a view, `if page.platform == "web":` keeps its content out of the
-  other hosts' builds.
+  other hosts' builds. In an attribute or a derive, a build has only its
+  host's value of `page.platform == "web" ? a : b`.
 
   Write only that comparison, with `==` or `!=`. A longer condition such as
   `page.platform == "web" && wide` keeps the content in every build. Put
@@ -77,7 +78,7 @@ color scheme](../web/AUTHORING.md#read-the-browser-clock-and-color-scheme).
 
 ### Clock fields
 
-Every host accepts all seven fields of `exactTime()`.
+Every host accepts all eight fields of `exactTime()`.
 
 | Field | Type | Value |
 |---|---|---|
@@ -87,7 +88,13 @@ Every host accepts all seven fields of `exactTime()`.
 | `formatLocale` | `string` | Locale for dates and numbers |
 | `resolvedLocale` | `string` | Locale of the strings table that `t` reads. Without a table, the device's or browser's `locale` on every host |
 | `timeZone` | `string` | Time zone, such as `"Europe/Paris"` |
+| `firstDayOfWeek` | `number` | First day of the week, from 1 for Monday to 7 for Sunday |
 | `seed` | `number` | Random whole number for each launch on the web, Linux and Windows. Always 0 on iOS, Android and macOS |
+
+On iOS, macOS and Windows, `firstDayOfWeek` follows the region and the
+person's own choice in system settings. Android, Linux and the web follow
+`formatLocale`, which includes that choice on Android 14 and later. A
+browser that does not report week data gives 7.
 
 ### Viewport fields
 
@@ -341,6 +348,11 @@ On iOS and macOS, `exactPage().canShareFiles` is false even with an
 `fs.read` grant. The host check rejects a literal `app:/` path in
 `files=`. If a computed value produces a path at run time, the host
 refuses the whole request, including any text or pictures.
+
+A browser can lack a share sheet. Show the button where the `canShare` field
+of `exactPage()` is true, and a `copyText` button elsewhere. When a host
+refuses a share, nothing opens and its log says why. Closing the sheet is
+not an error.
 
 This example runs on the web, iOS, Android and macOS.
 

@@ -116,6 +116,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         dates: plan.has_date_styles(),
         full_dates: plan.has_full_dates(),
         first_day: exact_origin_state::time::reads_first_day(plan),
+        locale_choice: plan.chooses_locale(),
         shared_derives: exact_core_eval::shares(plan),
     }
 }
@@ -318,6 +319,9 @@ fn link_product<const EMIT: bool>(
     }
     if module_development || exact_origin_state::time::reads_first_day(p) {
         out.push_str(exact_plan::code_links::FIRST_DAY);
+    }
+    if module_development || p.chooses_locale() {
+        out.push_str(exact_plan::code_links::LOCALE_CHOICE);
     }
     if module_development || plan_uses_family_headings(p) {
         out.push_str(exact_plan::code_links::FAMILY_HEADINGS);
@@ -759,13 +763,12 @@ fn style_entries<const EMIT: bool>(
         let id = StyleId::from_bit(u32::from(b.id))?;
         let operand = style_operand(id);
         let literal = exact_core_plan::literal_value(p, &b);
-        if matches!(id, StyleId::LineHeight | StyleId::LetterSpacing) {
-            if let Some(Declaration::Set(StyleValue::Rem(_))) =
-                literal.as_ref().and_then(|v| parse_fn(p, &b, v))
-            {
-                body = true;
-                record(index, "body", None)?;
-            }
+        // A mounted box takes a new text size only through the body reader.
+        if let Some(Declaration::Set(StyleValue::Rem(_))) =
+            literal.as_ref().and_then(|v| parse_fn(p, &b, v))
+        {
+            body = true;
+            record(index, "body", None)?;
         }
         let mut link_math = |source: style::math::Source, insets: &mut bool| {
             if operand.is_some_and(|prop| prop.font_math()) {

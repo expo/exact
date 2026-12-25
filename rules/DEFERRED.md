@@ -126,11 +126,12 @@ than the beta still needs that reason answered.
   Web admission checks `dialog` elements and literal `dialog` and `alertdialog`
   roles (LLP 1172.011 E6). Extend the check to each other host once its
   accessibility tree confirms which attributes and alert titles supply a name.
-- **Compile-time selection of `page.platform` outside a view's `if`** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
-  The owner waiver of 2026-12-23 covers the arms of an `if` in a view: a named target
-  leaves out the arms it never shows. Target admission still covers both alternatives of
-  an attribute, both arms of an `if` in an action, and the images and packages of an arm
-  that is left out. Web admission passes over a `share` that only another host reaches.
+- **Compile-time selection of `page.platform` outside views and derives** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
+  The owner waiver of 2026-12-23 covers the arms of an `if` and the alternatives of a
+  value in a view or a derive: a named target leaves out what it never shows. Target
+  admission still covers both arms of an `if` in an action, a comparison passed as a
+  prop, and the images and packages of an arm that is left out. Web admission passes
+  over a `share` that only another host reaches.
 - **Verification-only syntax in ordinary app source** (`Id<T, carrier>`, `parseId`, `formatId`;
   LLP 1196). It stays opt-in until real apps show it earns its place (D6).
 - **A second primary authoring surface.** Contract is the primary surface (LLP 1207 D6).
@@ -175,8 +176,8 @@ than the beta still needs that reason answered.
   interactive sessions only.
 
 - **Authored web tests** (LLP 1172.025.000 §1.1). The owner waiver of
-  2026-12-23 covers browser tests with launch settings and stored values
-  on one development publication per file.
+  2026-12-23 covers browser tests with launch settings, stored values and
+  replies to HTTP requests on one development publication per file.
 
 - **Declared HTTP refusal codes** (LLP 1172.000 E16). The panel granted
   this beta waiver and renewed it on 2026-12-20, pending owner ratification.
@@ -216,7 +217,9 @@ than the beta still needs that reason answered.
   Neither `exact check` nor `exact build` can detect a missing reset.
   Release stays closed until the owner decides whether this contract
   protects users and the client passes qualification on a physical iPhone.
-  New globals, durable state, streaming and heap migration remain deferred.
+  The owner waiver of 2026-12-23 covers one asynchronous `exact:http`
+  request at a time under the actor’s `net.fetch` grants. New globals,
+  durable state, streaming and heap migration remain deferred.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,
   LLP 1266.003 D2). Granted on 2026-12-19 under the owner's delegation,
@@ -273,11 +276,10 @@ than the beta still needs that reason answered.
   in its [dashboard pattern](../contract/reference/docs/patterns/dashboard/app.contract)
   and [money recipe](../contract/reference/docs/recipes/money.md).
 
-- **Formats in the app's language on iOS and the web** (LLP 1060 §2). The owner waiver of
-  2026-12-23 covers `formatDate`, `formatDateRange`, `formatDay`, `formatTime` and
-  `formatNumber` with string tables on iOS and in live web pages. A weekly chart names its
-  bars in Japanese with them, and a reading streak its first and last day. All five remain
-  deferred on Android and Linux in other languages than `en-US`.
+- **Formats in the app's language** (LLP 1060 §2). The owner waiver of 2026-12-23 covers
+  `formatDate`, `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` with string
+  tables on every host and in live web pages. A weekly chart names its bars in Japanese with
+  them, and a reading streak its first and last day.
 
 - **Manual iOS update checks** (LLP 1207 D8, LLP 1172.014 E8), granted 2026-12-18 under the owner's delegation, pending ratification.
   The food log settings screen can call `deliveryCheck()` when the app

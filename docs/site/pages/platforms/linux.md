@@ -61,7 +61,20 @@ A built or installed app keeps its data, including root state declared with `per
 
 To [save a small value](../data.md#save-a-small-value) with `persist`, set `app.id` in `app.json`. If the window title warns that settings won’t be saved, use the first copy you opened. If only one copy is open, check the error in the terminal. Set `XDG_DATA_HOME` or `HOME` to an absolute path and make sure the app can open its private settings directory.
 
-Collections, canvas drawers, game trials and signed updates use separate runners that start with the declared value on each launch.
+Collections, canvas drawers, game trials and signed updates use separate runners that start with the declared value on each launch. With a collection, a language chosen with [`setLocale`](../contract.md#translated-text) lasts for the session. Canvas drawers, game trials and signed updates refuse that command.
+
+## Show HEIC and AVIF photos
+
+An `image` can show a HEIC or AVIF still from the web, from the app's package or from a file that the person chose in a file input. GTK decodes it with what is installed on the computer.
+
+| System | HEIC | AVIF |
+| --- | --- | --- |
+| Debian 13, Ubuntu 24.04 or later | `heif-gdk-pixbuf` and `libheif-plugin-libde265` | `heif-gdk-pixbuf` |
+| Fedora 43 or later | `libheif-freeworld` from [RPM Fusion](https://rpmfusion.org/Configuration) | Included |
+
+Not every computer has them. Without them the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev linux` prints one line with the reason and the packages. A `.deb` with such a photo in the app's package recommends the two Debian packages, and `apt` installs them with the app by default.
+
+A photo can have 8 MiB and 16 megapixels. Its longer side is reduced to 1024 pixels, or to 2048 pixels when it comes from the app's package. The place on the page keeps the proportions and the size of the original. To show a photo on every computer, package a JPEG, PNG or WebP.
 
 ## Signed updates
 
