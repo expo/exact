@@ -109,11 +109,13 @@ extension SessionView {
   func fieldCompletionInputsDrained<T>(_ remaining: T) {}
   func fieldCompletionInputSettled<T>(_ id: T) {}
   @inline(__always) func textInputReadsValue<T>(_ flags: T) -> Bool { true }
-  @inline(__always) private func permitsEdit<T>(_ flags: T) -> Bool { true }
+  @inline(__always) func permitsEdit<T>(_ flags: T) -> Bool { true }
   @inline(__always) func acceptFieldLength<T>(_ input: T, _ edit: (NSRange, String)?) -> Bool {
     true
   }
   @inline(__always) func settleFieldLength<T>(_ input: T) {}
+  @inline(__always) func fieldLimit<T>(_ input: T) -> Int? { nil }
+  @inline(__always) func syncFieldPaste<T>(_ input: T, _ flags: UInt32) {}
   @inline(__always) func forgetFieldLength<T>(_ input: T) {}
   @inline(__always) func textInputIsChangeOnly<T>(_ flags: T) -> Bool { false }
   @inline(__always) func beginTextInputChange<T>(_ id: T, _ input: TextInputView) {}
@@ -247,7 +249,7 @@ extension SessionView: UITextFieldDelegate {
     func textInputChangeDraftPending(_ id: UInt32) -> Bool { changeDrafts[id]?.owner != nil }
   #endif
   #if FIELD_POLICY
-    private func permitsEdit(_ flags: UInt32) -> Bool {
+    func permitsEdit(_ flags: UInt32) -> Bool {
       if flags & SceneFlag.fieldPolicy == 0 { return true }
       return flags & SceneFlag.fieldReadonly == 0
         // A computed value with no reader is display-only (LLP 1172.011.000 D5).
@@ -460,6 +462,7 @@ extension SessionView: UITextFieldDelegate {
     guard let snapshot, let node = snapshot.node(id), let input = views[id] as? TextInputView
     else { return }
     applyControlHint(input, node, snapshot)
+    syncFieldPaste(input, node.flags)
     applyEditorStyle(id, input, snapshot)
     guard textInputReadsValue(node.flags) else { return }
     let value = snapshot.text(id)

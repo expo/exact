@@ -531,8 +531,8 @@ pub use fields::{
     header_default, markdown_editor, password_field, prompt_fields, search_field, textarea,
 };
 pub(crate) use fields::{
-    field_completion, field_handles, field_insets, field_policy, markdown_menu, secure_field_text,
-    DatePickers,
+    field_completion, field_handles, field_insets, field_policy, field_refuses, markdown_menu,
+    secure_field_text, DatePickers,
 };
 
 pub(crate) fn textarea_dismissal(plan: &Plan) -> bool {

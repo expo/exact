@@ -5,7 +5,7 @@
 
 use exact_apple_tool::{
     build::{
-        scene_headers, text_input_hints, HEADER_SELECTION, TEXT_INPUT_ALIGNMENT,
+        length_override, scene_headers, text_input_hints, HEADER_SELECTION, TEXT_INPUT_ALIGNMENT,
         TEXT_INPUT_DIRECTION,
     },
     run_swift_in, sdk_tool,
@@ -127,6 +127,20 @@ fn seeded_sources(
         "field.replace(target, withText: text)
         if $active { field.undoManager?.removeAllActions() }",
         "undo the multiline replacement in one step",
+    );
+    seed(
+        "late-paste",
+        "FieldPaste.swift",
+        "|| fieldLimit(input) != nil",
+        "|| fieldLimit(input) != nil && !$active",
+        "a limited textarea must insert its own paste",
+    );
+    seed(
+        "late-mark",
+        "Links.swift",
+        "limitMark { super.setMarkedText($0, selectedRange: $1) }",
+        "if !$active { limitMark { super.setMarkedText($0, selectedRange: $1) } }",
+        "a textarea must cut a composition: abnihao",
     );
     seed(
         "retired",
@@ -560,7 +574,10 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     .concat();
     fs::write(
         &links,
-        format!("import UIKit\n{dismissal}\nextension SessionView {{\n{methods}}}\n"),
+        format!(
+            "import UIKit\n{dismissal}\nextension SessionView {{\n{methods}}}\n{}",
+            length_override("extension SceneTextArea")
+        ),
     )
     .unwrap();
     let sdk = sdk_tool(
@@ -639,6 +656,9 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     ]
     .map(|file| swift.join(file))
     .to_vec();
+    sources.push(manifest.join("../controls/FieldLength.swift"));
+    sources.push(manifest.join("../controls/FieldPaste.swift"));
+    sources.push(manifest.join("tests/s2_textarea/Length.swift"));
     sources.push(manifest.join("tests/s2_textarea/Normalization.swift"));
     sources.push(manifest.join("tests/s2_textarea/Scrolling.swift"));
     sources.push(manifest.join("../selection/TextReplacement.swift"));

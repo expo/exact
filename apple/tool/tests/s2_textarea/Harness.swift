@@ -648,6 +648,7 @@ struct TextAreaProbeMain {
       )
     }
 
+    checkLimitedTextarea(host, s, area)
     checkMixedTextarea(host, s, area)
     checkMixedField(host, s, single)
     check(area.becomeFirstResponder(), "textarea refused focus")

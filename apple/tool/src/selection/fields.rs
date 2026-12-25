@@ -126,6 +126,30 @@ pub fn field_without_value(plan: &Plan) -> bool {
     inputs(plan).any(|node| !super::has_prop(plan, &node, PropId::Value))
 }
 
+/// A field that can refuse an edit: it is read-only, or it shows a value that nothing here changes.
+pub(crate) fn field_refuses(plan: &Plan) -> bool {
+    use exact_plan::Value;
+    inputs(plan).any(|node| {
+        let literal = |id| {
+            crate::admit::last_prop(plan, &node, id)
+                .map(|b| exact_core_plan::literal_value(plan, &b))
+        };
+        match literal(PropId::Editable) {
+            Some(editable) => editable != Some(Value::Bool(true)),
+            None => {
+                literal(PropId::Value) == Some(None)
+                    && ![
+                        EventKind::Input,
+                        EventKind::Change,
+                        EventKind::Compositionend,
+                    ]
+                    .into_iter()
+                    .any(|event| handles(plan, &node, event))
+            }
+        }
+    })
+}
+
 /// A field with a value and only an input handler already uses the ordinary editor.
 pub(crate) fn field_policy(plan: &Plan) -> bool {
     let observes_focus =
