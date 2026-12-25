@@ -9,6 +9,7 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page) {
     let settings = plan.facts.tooltips;
     let interest = has_interest(plan);
     if !interest && !page.tooltip {
+        page.shortcut_blur = false;
         return;
     }
     let rules = &mut *plan.facts.part_rules.borrow_mut();
