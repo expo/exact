@@ -300,7 +300,7 @@ component App:
 ```
 
 - iOS also draws a native menu in a routed navigation bar (`header` `row role="group"` inside a `navigationKey`).
-- A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS, Android and Linux draw it on elements, and iOS draws it on routed `link` elements. On macOS a Control-click opens it as a right click does. On Linux the Menu key and Shift+F10 open it for the element that has the keyboard focus or the closest one around it.
+- A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS and Linux draw it on elements, and iOS draws it on routed `link` elements. Android does not draw it yet and runs no `contextmenu` action. On macOS a Control-click opens it as a right click does. On Linux the Menu key and Shift+F10 open it for the element that has the keyboard focus or the closest one around it.
 - Write `modal` on a route to open a [sheet](navigation.md#sheets) on the web, iOS, macOS and Android. `contract vocab modal` shows one.
 
 ### Title and group an iOS menu
@@ -351,9 +351,9 @@ component App:
 
 Select 本 and right-click it. **Save sentence** saves `"first"`. On macOS, a right-click or Control-click anywhere in the paragraph keeps 本 selected while the menu is open and after it closes. Press ⌘C or choose **Edit ▸ Copy** to copy 本.
 
-If a paragraph has a `contextmenu` action and a surrounding row provides the menu, macOS runs the row's handler if it has one. Otherwise it runs the paragraph's action.
+An element with a `contextmenu` action can lie inside another one. Only the action closest to the pointer runs, and the closest `contextPopover` names the menu. A paragraph can therefore say which sentence it is while a row around it holds the menu.
 
-Without a bound menu, macOS runs the `contextmenu` action and offers the system text menu with Look Up and Translate. What the reader has selected in the paragraph stays selected, and the menu is for that text. To suppress that menu, call `preventDefault()` before any branch in the action. AppKit needs the decision before the action can run, even when you name a popover that might be absent.
+Without a bound menu, macOS runs the `contextmenu` action and offers the system text menu with Look Up and Translate. What the reader has selected in the paragraph stays selected, and the menu is for that text. To suppress that menu, call `preventDefault()` before any branch in the action. AppKit needs the decision before the action can run, even when you name a popover that might be absent. Selectable text without a `contextmenu` action and a `contextPopover` of its own keeps the system text menu on macOS, even inside a row that has them.
 
 On Linux, a right click on selectable text runs the closest `contextmenu` action and opens the bound menu. The text menu does not open, even without a bound menu. A text field keeps its own edit menu unless the field itself has a `contextmenu` action or names a menu. A window that shows a collection refuses both, and so does an app that uses Rust queries, live activities or a game.
 
@@ -471,6 +471,41 @@ component Chapters:
 - `scrollBy("id", x, y)` works on the web, iOS and macOS. On the web, `scrollBy(x, y)` without an `id` moves the page itself and leaves the scrollers inside it alone. An app that another page embeds names a scroller of its own.
 - On the web, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
 - There is no `scrollTo`.
+
+#### How a reveal ended
+
+Name an action with `then=` to learn how a `scrollIntoView` ended:
+
+```contract
+component Card:
+  state hint = true
+  action finished(outcome: string):
+    hint = outcome == "interrupted"
+  action learnMore:
+    hint = false
+    scrollIntoView("examples", block="nearest", behavior="smooth", then=finished)
+  view:
+    scroll height=200:
+      button "Learn more" press=learnMore
+      column height=400
+      text "Examples" id="examples"
+      if hint:
+        text "Scroll down for examples"
+```
+
+The action runs once for each call. Its last parameter is one of these words:
+
+| Outcome | Meaning |
+| --- | --- |
+| `"arrived"` | The element is where the call put it. |
+| `"unchanged"` | The element was already there. Nothing moved. |
+| `"interrupted"` | A person scrolled, or something else ended the scroll first. |
+| `"superseded"` | A later `scrollIntoView` moved one of the same scrollers. |
+| `"removed"` | The element is not shown, is behind a dialog, or left the screen on the way. |
+
+To tell calls apart, pass values: `then=finished(ticket)` calls `action finished(ticket: number, outcome: string)` with the `ticket` of that call, even if the state has changed since. The action has to declare the types of its parameters. If a component passes `then=` an action from its props, a text value written where the prop is set, as in `Card(done=finished("intro"))`, counts as a `string`, so declare that parameter `string` and not an enum. When an element is inside several scrollers, the action runs after the last one stops. An action that uses the state of its component does not run if the component is gone by then.
+
+This works on iOS and macOS. The other hosts refuse `then=`.
 
 ### Keep a gesture inside a nested scroll
 
