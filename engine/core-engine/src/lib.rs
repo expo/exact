@@ -15,6 +15,8 @@ use alloc::{
 pub mod app;
 #[cfg(not(exact_core_no_std))]
 pub use app::{ExactApp, NavSnapshot, WindowWaker, NAV_SNAPSHOT_SCHEMA};
+#[cfg(any(exact_native, exact_engine_development))]
+mod bar;
 mod border;
 pub use border::inset_rgba;
 mod carried;
@@ -52,7 +54,9 @@ mod dialogs;
 #[cfg(not(exact_core_no_std))]
 pub use clock_arm::PostedInputs;
 #[cfg(exact_engine_development)]
-pub use development::{Compiled, Declaration, Detail, Exclusion, Place, SelectionMount};
+pub use development::{
+    Compiled, Declaration, Detail, Exclusion, Place, SelectionMount, TestStream,
+};
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::{
     app_sources, back_guards_required, deferred_evaluation_order, derive_evaluation_order,

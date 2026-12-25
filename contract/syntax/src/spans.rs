@@ -84,6 +84,7 @@ macro_rules! leaves {
     )* };
 }
 leaves!(
+    crate::StreamEvent,
     FetchCheck,
     String,
     Box<str>,
@@ -231,7 +232,7 @@ structs! {
     DesignSource { path, home, text, source_id, bindable, package, root }
     KeyframeDecl { selectors, attrs, span }
     RoutesDecl { slot, fields, rows, fragments, unused_rows, redirects, span }
-    RouteDecl { name, pattern, parent, mount, tab, notfound, split, presentation, component, path_params, query_params, guard, fields, span }
+    RouteDecl { name, pattern, parent, mount, tab, notfound, split, presentation, presentation_written, component, path_params, query_params, guard, fields, span }
     RoutePathParamDecl { name, kind, span }
     RouteQueryParamDecl { name, kind, default_value, identity, span }
     RouteRedirectDecl { from_pattern, typed_params, to_route, status, span }
@@ -323,6 +324,7 @@ record_variants! {
         Size { width, height, span }, At { location, span }, Epoch { value, span }, TimeZone { zone, span },
         Stored { name, value, span },
         Locale { tag, span }, Prefer { name, value, span }, Seed { seed, span }, Fresh { seed, span }, BeforeData { span },
+        AnswerEvents { resource, events, span },
         AnswerCall { source, body, span },
         DeferSend { slot, span }, ReleaseSend { slot, span },
         AnswerFetch { prefix, method, status, headers, body, span }, FailFetch { prefix, kind, times, span }, FailCall { source, kind, times, span }, PassFetch { prefix, span }, Request { method, path, body, persona, status, span }, Type { target, text, append, span }, TypeRefusal { target, text, append, span }, Key { target, key, phase, duration, span },
@@ -621,6 +623,7 @@ impl Step {
             | Step::Seed { span, .. }
             | Step::Fresh { span, .. }
             | Step::BeforeData { span }
+            | Step::AnswerEvents { span, .. }
             | Step::AnswerFetch { span, .. }
             | Step::FailFetch { span, .. }
             | Step::AnswerCall { span, .. }

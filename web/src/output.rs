@@ -77,12 +77,13 @@ pub(crate) fn page_in_flow(plan: &Plan) -> bool {
 
 /// Whether a page can lie under a modal: inert, but shown and still in the flow.
 fn has_overlay(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
-        b.kind == exact_plan::BindingKind::Prop
-            && b.id == exact_kernel_style::PropId::NavigationPresentation as u16
-            && crate::routes::split::literal_value(plan, b.expr)
-                .is_none_or(|v| matches!(v, "modal" | "sheet"))
-    })
+    crate::routes::split::declared_sheets(plan)
+        || plan.bindings.iter().any(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_kernel_style::PropId::NavigationPresentation as u16
+                && crate::routes::split::literal_value(plan, b.expr)
+                    .is_none_or(|v| matches!(v, "modal" | "sheet"))
+        })
 }
 
 /// Before a navigation moves any page, record the size of each page in the flow: a covered page

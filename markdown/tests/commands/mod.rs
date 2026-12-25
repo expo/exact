@@ -631,3 +631,28 @@ fn blocked_moves_offer_no_edit() {
         assert_eq!(direction.edit(source, selection), None, "{source:?}");
     }
 }
+
+#[test]
+fn block_moves_target_original_gaps_and_preserve_unaffected_joins() {
+    let source = "# A\n# B\n\n\n# C\n\n- 😀\n- y\n\nend";
+    let moved = "- 😀\n- y\n\n# A\n# B\n\n\n# C\n\nend";
+    let lift = BlockMove::ToGap(0)
+        .edit(source, Range::new(17, 19))
+        .unwrap();
+    assert_eq!(lift.replacements.len(), 1);
+    assert_eq!(lift.apply(source), moved);
+    assert_eq!(lift.selection, Range::new(2, 4));
+    let drop = BlockMove::ToGap(4).edit(moved, lift.selection).unwrap();
+    assert_eq!(drop.apply(moved), source);
+    assert_eq!(drop.selection, Range::new(17, 19));
+    for gap in [3, 4, 6, usize::MAX] {
+        assert_eq!(BlockMove::ToGap(gap).edit(source, drop.selection), None);
+    }
+    let source = "a\r\n\r\nb\r\n\r\nc";
+    let end = BlockMove::ToGap(3).edit(source, Range::caret(0)).unwrap();
+    assert_eq!(end.apply(source), "b\r\n\r\nc\r\n\r\na");
+    assert_eq!(
+        BlockMove::ToGap(3).edit("a\n\nb\n\n~~~", Range::caret(0)),
+        None
+    );
+}
