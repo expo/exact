@@ -693,7 +693,10 @@ export function fragmentOpenTests({test, afterAll}) {
         () => run('pane', profile, paneEntryCases, undefined, false, engine), 60000);
     }
     test(`fragment open rejects resetting an unrecorded pane/${profile}`, async () => {
-      await assert.rejects(() => run('pane', profile, paneFragment, resetUnrecordedPane),
+      // A late browser jump can mask an earlier reset. Run the broken placement after load.
+      const seed = html => once(resetUnrecordedPane(html), 'live=published;',
+        "live=published,requestAnimationFrame=f=>addEventListener('load',()=>window.requestAnimationFrame(f));");
+      await assert.rejects(() => run('pane', profile, paneFragment, seed),
         error => error.code === 'ERR_ASSERTION' &&
           error.message.startsWith('the opening turn preserves the pane target and offset') &&
           error.actual[0] === 0 && error.actual[1] === false && error.expected[1] === true);
