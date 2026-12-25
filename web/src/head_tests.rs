@@ -396,3 +396,113 @@ fn shared_link_names_a_published_image_at_the_site_origin() {
     assert_eq!(fs::read(request.out.join(path)).unwrap(), b"red");
     assert!(!request.out.join("assets/red.png").exists());
 }
+
+#[test]
+fn local_previews_need_an_origin_on_every_branch() {
+    let routed = |image: &str| {
+        format!(
+            r#"routes nav:
+  home "/" render=build
+  about "/about" render=build
+component App:
+  state k = "red"
+  action swap:
+    k = "blue"
+  view:
+    column:
+      if top(nav).name == "home":
+        text "Home"
+      else:
+        head image={image}
+      button "Swap" press=swap
+"#
+        )
+    };
+    let refused = [
+        "\"assets/red.png\"",
+        "(k == \"red\" ? \"https://example.com/a.png\" : \"./assets/red.png\")",
+        "(k == \"red\" ? \"https://example.com/a.png\" : `/assets/${k}.png`)",
+        "`assets/${k}.png`",
+    ];
+    for image in refused {
+        let source = routed(image);
+        let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+        fs::create_dir(request.app.join("assets")).unwrap();
+        fs::write(request.app.join("assets/red.png"), "red").unwrap();
+        for development in [false, true] {
+            request.development = development;
+            let built = crate::build_unmeasured(&request);
+            assert_eq!(built.exit_code, 1, "{image}");
+            let [finding] = &built.findings[..] else {
+                panic!("{image}: {:?}", built.findings)
+            };
+            assert!(finding.message.contains("app.origin"), "{finding:?}");
+            assert_eq!(finding.range.as_ref().unwrap().line, 13, "{image}");
+            assert!(!request.out.exists());
+        }
+        let checked = crate::check_source(&request.app.join("app.contract"), &source);
+        assert!(checked.iter().any(|d| d.message.contains("app.origin")));
+    }
+    let (_dir, request) = crate::regressions_tests::fixture(&routed(
+        r#"(k == "assets/red.png" ? "https://example.com/a.png" : "/b.png")"#,
+    ));
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+}
+
+#[test]
+fn a_local_preview_from_state_keeps_the_last_image_without_an_origin() {
+    let source = r#"component App:
+  state cover = "https://example.com/a.png"
+  action edit(value: string):
+    cover = value
+  view:
+    column:
+      head image=cover
+      input aria-label="Cover" input=edit value=cover
+"#;
+    let dir = publish_head(source, None);
+    let html = fs::read_to_string(dir.path().join("site/index.html")).unwrap();
+    let (_, update) = html.split_once("'data-head':true,").unwrap();
+    let (update, _) = update.split_once("($image(").unwrap();
+    let run = crate::tests::bun::run(&format!(
+        r#"let last = {{content: 'https://example.com/a.png'}};
+const document = {{head: {{querySelector: s => s === 'meta[property="og:image"]' ? last : null}}}};
+const attrs = value => ({{{update}(value)}});
+const is = (value, image) => {{
+  const found = attrs(value);
+  if (JSON.stringify(found) !== JSON.stringify(image === undefined ? {{}} : {{'data-head-image': image}})) throw Error(value + ' gives ' + JSON.stringify(found));
+}};
+is('https://example.com/b.png', 'https://example.com/b.png');
+is('/b.png', '/b.png');
+for (const local of ['assets/b.png', '/assets/b.png', './assets/b.png']) is(local, last.content);
+last = null;
+is('assets/b.png');"#
+    ));
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+#[test]
+fn mounted_pages_ignore_a_local_preview_without_an_origin() {
+    let source = r#"component App:
+  state count = 0
+  action change:
+    count = count + 1
+  view:
+    column:
+      head image="assets/red.png"
+      if count > 1:
+        text "Many"
+      button press=change:
+        text `${count}`
+"#;
+    publish_head(source, Some("embed"));
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    let result = crate::build_embed(&request, &Default::default());
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+}

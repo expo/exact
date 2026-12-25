@@ -507,7 +507,8 @@ impl<'a> NodeContext<'a> {
                     }
                     if let Some(field) = head {
                         let value = crate::head::expression(plan, census, prop, value)?;
-                        attrs.push(format!("'data-head-{field}':{}", keep(census, value)?));
+                        let value = keep(census, value)?;
+                        attrs.push(crate::head::attribute(plan, census, field, &value));
                     } else if inert_key {
                         if let Some(index) = crate::route_scroll::frame(plan, b.expr, scope) {
                             scroll_frame = format!(",scrollFrame:items[{index}][0]");

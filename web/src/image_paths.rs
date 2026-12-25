@@ -33,7 +33,12 @@ pub(crate) fn request(plan: &Plan, source: Option<&str>) -> Option<String> {
     }
     let path = source.split(['?', '#']).next()?;
     non_image(&exact_location::decode_url(path, false))?;
-    Some(canonical(source))
+    // A document-relative path depends on the page. Report it as written.
+    Some(if source.starts_with('/') {
+        canonical(source)
+    } else {
+        source.into()
+    })
 }
 
 // Use the emitted rows, including concrete pages, head entries and generated
@@ -225,7 +230,12 @@ pub(crate) fn check(
             .then(|| name.starts_with("exact-app-modules/") || name.starts_with("worlds/"))
     };
     for (url, site) in std::mem::take(&mut census.image_requests) {
-        if let Err(failure) = routes.resolve(plan, &url, file) {
+        let rooted = if url.starts_with('/') {
+            url.clone()
+        } else {
+            canonical(&url)
+        };
+        if let Err(failure) = routes.resolve(plan, &rooted, file) {
             let path = url.split(['?', '#']).next().unwrap();
             let kind = match failure {
                 Failure::WrongType(kind) => Some(kind),

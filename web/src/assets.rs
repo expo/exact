@@ -199,7 +199,8 @@ struct Projection {
 #[derive(Clone, Default)]
 struct AssetFlow {
     /// String literals that may appear in this value (or inside a list/record/option built from it),
-    /// excluding literals consumed by `Concat` or comparison/predicate operations.
+    /// excluding literals consumed by comparison/predicate operations. A `Concat` that starts
+    /// with a local path leaves only `assets/`.
     strings: BTreeSet<String>,
     /// True when this expression represents a query/fragment suffix (starting with `?` or `#`, or
     /// a concatenation starting with one), used to preserve `lhs` across `lhs + "?v=..."`.
@@ -488,7 +489,12 @@ fn analyze_flow_range(
                             ..AssetFlow::default()
                         });
                     } else {
-                        stack.push(AssetFlow::default());
+                        // Keep the folder of a joined path. It names no file to collect.
+                        let local = lhs.strings.iter().any(|s| local_asset(s).is_some());
+                        stack.push(AssetFlow {
+                            strings: local.then(|| "assets/".into()).into_iter().collect(),
+                            ..AssetFlow::default()
+                        });
                     }
                 }
                 Opcode::StoreSlot => {

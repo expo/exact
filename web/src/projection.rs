@@ -311,7 +311,7 @@ pub(crate) fn project_plan<'p>(
         .as_deref()
         .filter(|_| crate::head::owns(plan, census))
     {
-        page.head.image = Some(crate::head::image(plan, census, source).map_err(unsupported)?);
+        page.head.image = Some(crate::head::image(plan, census, source));
     }
     page.cold.routed = plan.router.is_some();
     census.layout_defaults = styles::LayoutDefaults::default();
@@ -661,6 +661,10 @@ fn open(
         for (id, value) in node.props.iter() {
             crate::head::validate(id, value.as_str()).map_err(|why| at(unsupported(why)))?;
             if id == PropId::HeadImage {
+                let source = value.as_str().unwrap_or_default();
+                if let Some(refusal) = crate::head::unaddressed(plan, census, source) {
+                    census.record_refusal(format!("node:{}", site.0), at(refusal));
+                }
                 if let Some(path) = crate::assets::image_paths::request(plan, value.as_str()) {
                     census.image_requests.insert((path, site.0 as usize));
                 }
