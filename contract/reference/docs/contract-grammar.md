@@ -320,8 +320,8 @@ Exact 3 runtimes do not yet execute all of them:
   are not yet wired into the core evaluator. `rangeFrame` answers on macOS only,
   for the current selection. `frame` and `measure` answer on every host.
   `formatTime`, `formatDate`, `formatNumber` and `formatDay` use the selected
-  table on macOS. Android, iOS and Linux accept only the default `en-US` format
-  locale.
+  table on iOS and macOS. Android and Linux accept only the default `en-US`
+  format locale.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
   the compiler refuses `formatDecimal`, `elementFromPoint`,
   `elementsFromPoint` and `sharedFiles`. For `params`, pass the literal name
@@ -344,7 +344,8 @@ prefers `de-AT` and then `fr` reads a `de` table before an `fr` one. The first
 match ends the search, even when it is the base table. If no language matches,
 Exact uses the base table. Some apps do not read this list yet: terminal apps,
 iOS apps with a collection, macOS and Linux apps with an account collection, and
-Linux apps with `app.ts`, HTTP data, native modules or signed updates.
+Linux apps with `app.ts`, HTTP data, native modules or signed updates. Their
+texts and formats use the base table.
 
 On macOS and live standalone web pages, `setLocale("de-AT")` chooses the first
 available table among `de-AT`, `de` and the base table. On macOS the switch
@@ -464,8 +465,9 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | Form | Rule | Example |
 | --- | --- | --- |
 | `size WIDTHxHEIGHT` | The opening viewport, in positive whole points. | `size 390x844` |
-| `at "<path>"` | The URL the app opens at, starting with `/`, with its query and fragment. | `at "/item/7#moves"` |
+| `at "<path>"`, `open "<path>"` | The URL the app opens at, starting with `/`, with its query and fragment. | `at "/item/7#moves"` |
 | `before data` | The first step runs before the app's first replies land. | `before data` |
+| `stored secret "<name>" "<value>"` | Seed an in-memory `auth.secret` or `secret.keep` name before the opening path. | `stored secret "auth.token" "abc"` |
 | `stored NAME JSON` | The stored value of a root state declared with `persist`. | `stored draft "Soup"` |
 | `epoch "<date>"`, `epoch MS`, `epoch now` | Sets the date at clock zero to an ISO date (optionally with a time and offset), whole Unix milliseconds or the current time. Use an instant on or after 1970-01-01 UTC. | `epoch "2026-09-21T12:00:00Z"` |
 | `time-zone "<zone>"` | An IANA time zone. | `time-zone "Asia/Tokyo"` |
@@ -542,6 +544,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `expect refusal "<mutation>"` | A send to this mutation failed since launch or the last such check. | `expect refusal "saved"` |
 | `expect no failures` | No unexpected resource or send failures and no refused commits since the last check. | `expect no failures` |
 | `expect request METHOD "<url>" [JSON]` | The app released exactly this request since the last launch, input or check of this kind. | `expect request GET "https://api.example.com/meals"` |
+| `expect stored secret "<name>" none` | Check that the case's secret store lacks this declared name. | `expect stored secret "auth.token" none` |
 | `expect no requests` | The app released none since then. | `expect no requests` |
 | `expect fetch "<prefix>" [method METHOD] times == N` | Counts the app's matching requests. | `expect fetch "https://api.example.com/" method GET times == 1` |
 | `expect fetch "<prefix>" [method METHOD] has header "<name>"` | At least one request matched and the last match carried this header. | `expect fetch "https://api.example.com/" has header "Authorization"` |

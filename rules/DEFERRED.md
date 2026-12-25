@@ -268,6 +268,11 @@ than the beta still needs that reason answered.
   in its [dashboard pattern](../contract/reference/docs/patterns/dashboard/app.contract)
   and [money recipe](../contract/reference/docs/recipes/money.md).
 
+- **Formats in the app's language on iOS** (LLP 1060 §2). The owner waiver of 2026-12-23
+  covers `formatDate`, `formatDay`, `formatTime` and `formatNumber` with string tables on iOS.
+  A weekly chart names its bars in Japanese with them. All four remain deferred on Android and
+  Linux in other languages than `en-US`.
+
 - **Manual iOS update checks** (LLP 1207 D8, LLP 1172.014 E8), granted 2026-12-18 under the owner's delegation, pending ratification.
   The food log settings screen can call `deliveryCheck()` when the app
   links signed delivery. It reads the result through `exactDelivery()`.
@@ -277,8 +282,9 @@ than the beta still needs that reason answered.
   2026-12-18 under the owner's delegation for the backlog run, pending the
   owner's ratification. A hostless test may count HTTP requests by URL
   prefix and optional method from its first launch and check for a header
-  name on the last match. The waiver covers only these assertions in the
-  test syntax and driver. Header values remain inaccessible.
+  name on the last match. The owner waiver of 2026-12-23 also covers
+  seeding declared secrets before launch and checking for their removal.
+  Request diagnostics identify the secret by name and omit header values.
 
 - **Fixed card insets in inset-grouped lists** (LLP 1245.000 S3 and LLP 1263.004 D6),
   granted 2026-12-18 under the owner's delegation, pending ratification.
