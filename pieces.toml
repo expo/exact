@@ -4314,6 +4314,7 @@ grow = [
   [96, "An audio element plays a bundled sound, a web address or a saved file on Android, through a list and a player that only an app with an audio carries."],
   [269, "An Android app can run a linked Rust source on a worker and wake an idle session to display its reply or start a dependent request."],
   [1, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
+  [5, "Give a part of three Android files near the line limit a file of its own; the next changes to them would not fit"],
 ]
 
 [[piece]]
