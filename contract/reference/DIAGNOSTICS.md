@@ -9220,6 +9220,7 @@ Remove controls for …. Recording controls require a standalone iOS development
 Remove tapUrl from scheduleLocal on …. Only Linux opens reminder paths.
 Remove … for `…` or choose a supported target. …
 Use openBrowser from … on … in a standalone app without ….
+`Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
 `…` does not support the `…` slice on `…`. …
 `…` slice `…` is not supported on `…`: …
@@ -10085,7 +10086,7 @@ Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
 ### `character-range-target`
 
 ```text
-`…` does not report the character under the pointer. Omit `characterRange` or target web.
+`…` does not report the character under the pointer. Omit `characterRange` or target web or macOS.
 ```
 
 ### `event-stream-target`

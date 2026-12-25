@@ -387,7 +387,12 @@ impl CoreSession {
 }
 
 enum HostText {
-    Platform(points::PlatformText),
+    Platform(
+        points::PlatformText,
+        /// The display's pixels to a point.
+        #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+        Option<Rc<Cell<f32>>>,
+    ),
     Custom(Box<dyn TextMeasurer>),
 }
 
@@ -401,14 +406,21 @@ pub struct TextSource {
     pub switch_size: Option<[i32; 2]>,
     #[cfg(all(exact_host_appkit, exact_select_control))]
     pub popup_font: BodyFont,
-    #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
-    pub pixels: Option<Rc<Cell<f32>>>,
 }
 
 impl TextSource {
     #[cfg(exact_button_metrics)]
     pub fn buttons(&self) -> Option<&Rc<ButtonMetrics>> {
         self.buttons.as_ref()
+    }
+
+    /// The display's pixels to a point.
+    #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+    pub fn pixels(&self) -> f32 {
+        match self.host.as_deref() {
+            Some(HostText::Platform(_, Some(pixels))) => pixels.get(),
+            _ => 1.,
+        }
     }
 
     /// The session uses the built-in hostless grid.
@@ -427,7 +439,7 @@ impl core::ops::Deref for TextSource {
 
     fn deref(&self) -> &Self::Target {
         match self.host.as_deref() {
-            Some(HostText::Platform(host)) => host,
+            Some(HostText::Platform(host, ..)) => host,
             Some(HostText::Custom(host)) => host.as_ref(),
             None => &MONOSPACE,
         }
@@ -552,7 +564,13 @@ impl SessionInputs {
             result.layout.markdown_runs = self.markdown_runs;
         }
         result.layout.border_grid = self.border_grid;
-        let platform = |f| Rc::new(HostText::Platform(points::PlatformText(f)));
+        let platform = |f| {
+            Rc::new(HostText::Platform(
+                points::PlatformText(f),
+                #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+                self.pixels,
+            ))
+        };
         result.layout_links.text = TextSource {
             host: self.measure.map(platform),
             #[cfg(exact_button_metrics)]
@@ -561,8 +579,6 @@ impl SessionInputs {
             switch_size: self.switch_size,
             #[cfg(all(exact_host_appkit, exact_select_control))]
             popup_font: self.body,
-            #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
-            pixels: self.pixels,
         };
         result.layout_links.borders = borders;
         result.layout_links.native_button_sizing = self.native_button_sizing;
