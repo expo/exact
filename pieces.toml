@@ -2113,6 +2113,8 @@ grow = [
   [94, "A text can have room between its lines while every line keeps the height that its text style or font gives."],
   [8, "Give the two host builders room for the next change. A source file holds at most 1,500 lines. core_product.rs has 1,452 and 64 changes in two days, links_desktop.rs 1,466 and 42, and the macOS build_tests.rs 1,495 and 25."],
   [198, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
+  [19, "Continue the page colour of every iOS sheet route through its sheet."],
+  [85, "Give an opaque bar the page colour of its iOS sheet, and a title that is hard to read on it the other scheme's label colour."],
   [51, "An iOS page can keep its navigation bar clear or opaque while it scrolls, and keep it minimized until the scroll reaches the top."],
   [28, "An app with a collection links the reader of its version from the bundle, and a list that hides during a pull ends its refresh."],
   [10, "A standard package for passkeys, asked for by an app author who moves two apps to Exact. It is one package of its own: the server's JSON to the system's requests and back, checked against the vectors in the WebAuthn standard."],
@@ -2126,8 +2128,7 @@ grow = [
   [14, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
   [3, "An app whose inspector has no split beside it builds, and links no column."],
   [74, "Follow Increase Contrast in the background of a box on iOS. A box with a background in a system colour, such as `-exact-secondary-grouped-background`, painted the light and dark pair of normal contrast also under Increase Contrast."],
-  [19, "Continue the page colour of every iOS sheet route through its sheet."],
-  [85, "Give an opaque bar the page colour of its iOS sheet, and a title that is hard to read on it the other scheme's label colour."],
+  [297, "URLSession takes a file range only as a stream, so the Apple sender reads the open file in parts, reports progress, fails on a short file and releases the descriptor on cancel; the builders link it only for apps that send files."],
 ]
 
 [[piece]]
@@ -2240,6 +2241,7 @@ grow = [
   [6, "`exact verify` names its state limit when that limit, and not a refusal, kept a route from being opened."],
   [1, "`exact verify` names calls to native modules and modules without a model as not proven (LLP 1194 D2.1)."],
   [275, "A browser test answers, fails and holds the calls of the app and of its sign-in, with the table and the deferrals of a hostless test, and its server sends every file of the publication"],
+  [8, "`exact test` and `exact verify` have no app files, so their HTTP transport refuses an upload by name and withholds its reply."],
 ]
 
 [[piece]]
@@ -3433,6 +3435,7 @@ grow = [
   [40, "Admit ordinary TypeScript names, guards and escapes in app.ts. Six forms of app.ts were judged differently from the program that runs."],
   [1, "A native module's build folder has a short name, so that a Windows release links in an app folder with a longer path."],
   [37, "Run exact:secrets in hostless tests and refuse disclosed values. An app.ts that imports exact:secrets can now run in exact test and exact verify."],
+  [20, "An app can send an app file, or a range of it, as a request body without holding it in memory."],
 ]
 
 [[piece]]
@@ -4520,6 +4523,7 @@ ceiling = 6600
 grow = [
   [48, "Reject path traversal/NUL in body_from_refusal, enforce strict RFC 4648 base64, reject duplicate top-level JSON keys, fail closed on invalid auth callback URLs, and parse whole grant sets."],
   [6, "Report the missing serving origin when the data host resolves a declared request."],
+  [4, "The request record names a byte range of an app file, with its check, beside the whole file."],
 ]
 
 [[piece]]
@@ -6384,6 +6388,7 @@ grow = [
   [22, "A popover finds the title bar button that opens it, and an app with one page shows its subtitle."],
   [30, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
   [8, "A box with a border and a clip on macOS keeps its border visible: its children move into a view that carries the clip, through reuse, scaling, pinned headers and clicks."],
+  [14, "The macOS builder selects the file sender, its header and the app folder only for bytecode that carries an `fs.read` grant."],
 ]
 
 [[piece]]
