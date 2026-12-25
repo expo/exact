@@ -1339,7 +1339,18 @@ impl<'p> Plan<'p> {
     // An arm owns the observer. The mutation table already supplies the single
     // value for its lifetime, including assignment and reply rollback.
     pub(crate) fn instance_value(&self, id: u32) -> bool {
-        self.slots[id as usize].owner.is_some() && !self.conditional_mutations().contains_key(&id)
+        self.slots[id as usize].owner.is_some()
+            && self
+                .conditional_mutations()
+                .get(&id)
+                .is_none_or(|&i| self.mutation_status(i).is_some())
+    }
+
+    /// Whether any mutation keeps a result for each instance of its component.
+    pub(crate) fn repeated_mutations(&self) -> bool {
+        self.conditional_mutations()
+            .values()
+            .any(|&i| self.mutation_status(i).is_some())
     }
 
     /// Reached slots in declaration order, with their runtime index and plan id.
