@@ -83,10 +83,9 @@ pub(crate) fn check(
             }
             if node.arm.is_some() {
                 match crate::keyframes::check_exit(plan, site) {
-                    Ok((fields, scroll)) => {
-                        census.motion.exit_scroll |= scroll;
+                    Ok(scrolls) => {
                         census.motion.exit_embed = census.embed.is_some();
-                        census.motion.exit_fields |= fields;
+                        census.motion.exit_fields |= scrolls;
                         census.motion.exits.insert(site, (id, choices));
                     }
                     // The exit still plays when the dialog or popover closes in place.
@@ -117,6 +116,14 @@ pub(crate) fn check(
     warnings
 }
 
+/// Whether an element can leave a copy among the children of its parent.
+pub(crate) fn declares_exit(plan: &Plan) -> bool {
+    let sites = 0..plan.nodes.len() as u32;
+    sites
+        .map(|site| plan.node(exact_plan::NodesId(site)))
+        .any(|node| crate::mode::style_binding(plan, &node, StyleId::ExitAnimation).is_some())
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Motion {
     pan: bool,
@@ -124,7 +131,6 @@ pub(crate) struct Motion {
     closing: BTreeMap<usize, Closing>,
     exits: BTreeMap<usize, (exact_plan::BindingsId, BTreeMap<String, String>)>,
     exit_fields: bool,
-    exit_scroll: bool,
     exit_embed: bool,
     wasm: bool,
     /// The published module that loads the program engine.
@@ -265,7 +271,6 @@ impl Motion {
             ("fields", self.exit_fields),
             ("windows", crate::list_window::enabled(plan)),
             ("groups", crate::viewport_list::enabled(plan)),
-            ("scroll", self.exit_scroll),
             ("embed", self.exit_embed),
             ("modes", modes),
             ("slide", plan.facts.route_options.slide),
@@ -367,6 +372,7 @@ impl Motion {
                 ),
                 ("tap", motion.tap_position),
                 ("tiles", tiles),
+                ("exits", motion.reorder && declares_exit(plan)),
                 ("order", motion.reorder),
                 ("release", motion.photo_release),
             ] {

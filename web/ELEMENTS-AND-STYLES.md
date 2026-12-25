@@ -14,11 +14,13 @@ Use `-exact-exit-animation="fade 200ms linear both"` with a `keyframes fade` rul
 
 A finite exit works in nested `if` branches, keyed rows, routed pages and embedded views. Exit keyframes take the same properties as entry keyframes, including border colors, `box-shadow` and `font-variation-settings`.
 
-The replacement takes input at once. An inert copy plays the outermost exit at the old position. In a `scroll` or `list` the copy scrolls with the content. It disappears if the row returns. Reduced motion and page transitions skip exits.
+The replacement takes input at once. An inert copy plays the outermost exit at the old position, inside the same parent. The parent's clip, opacity, filter, mask, material and transform apply to it, and in a `scroll` or `list` it scrolls with the content. It disappears if the row returns. Reduced motion and page transitions skip exits.
 
 An exit on a `dialog` or a `popover` plays when it closes. The dialog stays modal and takes no input until the exit ends. Then the browser sends `close` and returns focus. A popover closes at once and leaves only its picture.
 
-Keep the box and its parents free of transforms and the box free of video, canvas, embedded frames and custom views. A parent with a clip, mask, filter, opacity or `backgroundMaterial` can change how a copy looks. In these cases the element disappears immediately and `web.motion-ignored` identifies the exit declaration.
+A parent that clips cuts the copy at its new edge. If the parent takes its height from the departing element, it shrinks at once and hides the copy. Give such a parent a size of its own.
+
+Keep the box free of video, canvas, embedded frames and custom views. A copy cannot show them, so the element disappears immediately and `web.motion-ignored` identifies the exit declaration.
 
 The web applies `-exact-layout-transition` immediately. Both styles establish a containing block for absolutely positioned descendants. Exact draws a default button with a layout transition or a color-changing exit. Passing either style through a prop expands the shared component for each use.
 

@@ -918,6 +918,7 @@ pub(crate) fn script(
     row_hooks.page_events = crate::page_scroll::events(plan);
     row_hooks.after_scroll = after_scroll;
     row_hooks.window_margin = (census.list_windows.edge_margin, census.list_windows.margin);
+    row_hooks.exits = crate::motion::declares_exit(plan);
     row_hooks.contained_reach =
         !row_hooks.window_reach || crate::list_window::unwindowed_reach(plan);
     controls.select_inputs(plan, &mut row_hooks);

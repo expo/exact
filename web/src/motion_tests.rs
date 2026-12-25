@@ -269,19 +269,6 @@ fn web_scale_exit_overrides_a_uniform_class_exit_without_a_warning() {
 
 #[test]
 fn seeded_unavailable_exit_warns_only_at_the_affected_binding() {
-    let parents = [
-        "scale=2",
-        r#"backgroundMaterial="regular""#,
-        r#"mask-image="linear-gradient(#000, transparent)""#,
-        r#"filter="blur(4px)""#,
-        r#"backdrop-filter="blur(4px)""#,
-    ];
-    let cases = parents.map(|style| {
-        FOLD.replace(
-            "        box",
-            &format!("        column {style}:\n          if shown:\n            box"),
-        )
-    });
     let surfaces = [
         r#"video src="/movie.mp4""#,
         r#"canvas surface=world() width=80 height=48 aria-label="World""#,
@@ -294,7 +281,7 @@ fn seeded_unavailable_exit_warns_only_at_the_affected_binding() {
             FOLD.trim_end()
         )
     });
-    for case in cases.into_iter().chain(surfaces) {
+    for case in surfaces {
         let source = case.replacen(
             "      if shown:",
             &format!("      if shown:\n        box {EXIT}=\"fold 1s\"\n      if shown:"),
@@ -326,6 +313,27 @@ fn seeded_unavailable_exit_warns_only_at_the_affected_binding() {
             let range = note.range.as_ref().unwrap();
             assert!(range.start >= source.rfind(EXIT).unwrap(), "{range:?}");
         }
+    }
+}
+
+#[test]
+fn an_exit_plays_under_every_effect_of_its_parents_without_a_warning() {
+    for style in [
+        "overflow=\"hidden\" border-radius=12",
+        "clip-path=\"inset(4px)\"",
+        "opacity=(shown ? 1 : 0.99)",
+        "scale=2",
+        "backgroundMaterial=\"regular\"",
+        "mask-image=\"linear-gradient(#000, transparent)\"",
+        "filter=\"blur(4px)\"",
+        "backdrop-filter=\"blur(4px)\"",
+    ] {
+        let framed =
+            format!("        column {style}:\n          if shown:\n            box rotate=30");
+        let source = FOLD.replace("        box", &framed);
+        let (_dir, request) = fixture(&source);
+        let findings = crate::check_source(&request.app.join("app.contract"), &source);
+        assert!(findings.is_empty(), "{style}: {findings:?}");
     }
 }
 
@@ -372,16 +380,12 @@ component Field:
                 .is_some()
         })
         .unwrap();
-    assert_eq!(crate::keyframes::check_exit(&plan, site), Ok((true, true)));
-    for bad in [
-        source.replace("column:", "column filter=\"blur(4px)\":"),
-        source.replace("input aria-label=\"Draft\"", "video src=\"/movie.mp4\""),
-    ] {
-        let findings = crate::check_source(&path, &bad);
-        assert_eq!(findings.len(), 1, "{findings:?}");
-        assert_eq!(findings[0].id, "web.motion-ignored");
-        assert_eq!(findings[0].range.as_ref().unwrap().file, "app.contract");
-    }
+    assert_eq!(crate::keyframes::check_exit(&plan, site), Ok(true));
+    let bad = source.replace("input aria-label=\"Draft\"", "video src=\"/movie.mp4\"");
+    let findings = crate::check_source(&path, &bad);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].id, "web.motion-ignored");
+    assert_eq!(findings[0].range.as_ref().unwrap().file, "app.contract");
 }
 
 #[test]

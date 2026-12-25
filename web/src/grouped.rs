@@ -663,7 +663,10 @@ fn stylesheet(plan: &Plan) -> String {
     };
     let card = cards_under(&list);
     let hidden = ":is([style*='display:none;'],[style*='display: none;'])";
-    let shown = format!(":not({hidden})");
+    // The copy of a departing row is not one of the rows.
+    let exits = crate::motion::declares_exit(plan);
+    let leaving = crate::control_emission::pick(exits, ":not([data-exact-leaving])");
+    let shown = format!(":not({hidden}){leaving}");
     let color = separator_color();
     let mut css = format!(
         "{list}{{--exact-background:Canvas;--exact-label:CanvasText;--exact-secondary-label:color-mix(in srgb,CanvasText 72%,Canvas);--exact-tertiary-label:GrayText;--exact-separator:{color}}}"
@@ -709,7 +712,7 @@ fn stylesheet(plan: &Plan) -> String {
             .filter(|n| crate::mode::parent(plan, n).is_some_and(|p| cards.contains(&p)))
     };
     let can_hide = rows().any(|n| display_states(plan, &n).1);
-    let mut adjacent = if can_hide {
+    let mut adjacent = if can_hide || exits {
         sibling("~", &shown)
     } else {
         ":not(:last-child)".into()

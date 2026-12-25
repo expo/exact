@@ -868,6 +868,8 @@ function bindReorder(w, root) {
     if (!ids.has(value)) ids.set(value, values.push(value)-1);
     return ids.get(value);
   }
+  // The copy of a departing row is not one of the rows.
+  const children = n => [...n.children]/*exits{*/.filter(el=>!('exactLeaving' in el.dataset))/*}else{*//*}exits*/;
   function key(row) {
     const path = row.dataset.k;
     if (!path?.startsWith('w:') && !/^n[0-9]+\[\[/.test(path)) return;
@@ -904,7 +906,7 @@ function bindReorder(w, root) {
     const pitch = 100;
     const start = row.getBoundingClientRect();
     const zoom = row.currentCSSZoom || 1;
-    const tiles = [...from.children];
+    const tiles = children(from);
     const keys = tiles.map(key);
     const index = new Map(tiles.map((el,i)=>[el,i]));
     const source = index.get(row);
@@ -1012,10 +1014,10 @@ function bindReorder(w, root) {
     const lists = group ? root.querySelectorAll('[data-reordergroup]') : [from];
     for (const n of lists) {
       if (!n.$reorderdrop || (n.dataset.reordergroup || '') !== group || !n.id || n.closest('[inert]')) continue;
-      /*tiles{*/if (drag.grid) return drag.grid.measure(n, [...n.children]);
+      /*tiles{*/if (drag.grid) return drag.grid.measure(n, children(n));
       /*}else{*//*}tiles*/const rail = [...n.children].find(el=>el._windowRail);
       if (!n.getClientRects().length) continue;
-      const box = n.getBoundingClientRect(), rows = [...(rail || /*sections{*/drag.card || /*}else{*//*}sections*/n).children];
+      const box = n.getBoundingClientRect(), rows = children(rail || /*sections{*/drag.card || /*}else{*//*}sections*/n);
       const top = box.y + n.clientTop;
       w.m_order_list(intern(n), group ? 1 : 0, rail ? /*widgets{*/rail._windowSize ?? /*}else{*//*}widgets*/rows[0]?.getAttribute('aria-setsize') ?? 0 : rows.length,
         /*sections{*/drag.card ? origin.getBoundingClientRect().left : /*}else{*//*}sections*/box.x+n.clientLeft, top, n.clientWidth, n.clientHeight, n.scrollTop, n.scrollHeight);
