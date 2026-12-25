@@ -3278,6 +3278,7 @@ grow = [
   [101, "A server that tags its answers holds the next ask of a live read until the answer differs, so another person's change shows at once (LLP 1016.004 D8)."],
   [21, "An Android app can play, schedule and change its own short sounds."],
   [120, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
+  [1, "A dialog or popover is placed again when the box around it is removed and its place is no longer told from that box."],
 ]
 
 [[piece]]
