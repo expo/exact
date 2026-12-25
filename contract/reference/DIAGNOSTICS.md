@@ -11558,7 +11558,15 @@ the watch shows one tab's routes; declare one `tab` in the watch entry's routes
 ### `watch-tag`
 
 ```text
-`…` has no watch drawing; replace it with boxes, text, an image, a button, a field or a scroller
+`…` has no watch drawing; …
+```
+
+### `watch-undrawn`
+
+```text
+the watch app does not draw `…`; …
+the watch app draws a button's label alone; give this `button` one `text`, alone or in an `if`
+the watch app draws only the platform's button: …. Remove that, or put the layout on a `column` around the button; a label always has words
 ```
 
 ## Previews, assertions and tools
