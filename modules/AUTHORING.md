@@ -521,6 +521,11 @@ must be listed. An import used only for its type brings in no provider.
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
   Commands targeting a hidden or retired instance can fail.
+- A command cannot target a view inside a `for`, including
+  `for e in stack(nav)`. The check says that the ID `must identify exactly one`
+  view. Pass the request as a prop instead: declare `prop zoomed: number = 0`, add
+  one to a state from the action, bind `zoomed` to that state, and act in the
+  provider when the number changes.
 
 In an async function in `app.ts`, you can await an `async` or `present`
 operation. For example, add `import { describe as describeMeter } from "local/meter"`
@@ -1874,6 +1879,28 @@ and exported view `item-entry`.
   return it from `widget`, update it in `update(&mut self, props: Props)` and
   call `events.emit_entered(value)` from its signal handler.
 
+On Android, each prop arrives as a `String`. A number is its digits, such as
+`3` or `0.5`, a boolean is `true` or `false`, and a record or a list is JSON
+text. A prop that is `none` is missing from the map. Convert each one to its
+declared type, and send a number in an event as a number.
+
+```kotlin
+override fun setProps(props: Map<String, String>) {
+    dial.steps = props.getValue("steps").toInt()
+    dial.level = props.getValue("level").toDouble()
+    dial.isEnabled = !props.getValue("locked").toBooleanStrict()
+    dial.marks = JSONArray(props.getValue("marks"))
+    dial.caption = props["caption"]
+}
+
+private fun turned(step: Int) {
+    events.event("turned", step)
+}
+```
+
+Send a record as a `JSONObject` and a list as a `JSONArray`, both from
+`org.json`.
+
 For a command, implement `command(name, args)` on web,
 `override fun command(name: String, arguments: Map<String, Any?>)` on
 Android, `override func perform(_ command: Command) throws` on Apple and
@@ -1917,7 +1944,9 @@ their operations. If the connection is lost before that, the view shows
 a font or a WebAssembly binary, before the person needs it offline.
 
 `exact check` checks the declaration and its callers. Build each target to
-compile its provider. Exercise the widget in the built app to check mounting,
+compile its provider. A mistake in a provider is listed by file, line and
+column. `exact dev macos --once` compiles Swift providers before the rest of
+its first build, so it finds one in seconds. Exercise the widget in the built app to check mounting,
 event payloads, commands and cleanup. If a hostless walk reaches a call it cannot
 answer, `exact verify` reports `verify.incomplete`. Test that call on its target.
 
