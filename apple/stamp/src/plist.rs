@@ -237,6 +237,8 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "SwiftUI",
     "UIKit",
     "UniformTypeIdentifiers",
+    "WatchConnectivity",
+    "WatchKit",
     "WidgetKit",
     "XCTest",
     "_Concurrency",
