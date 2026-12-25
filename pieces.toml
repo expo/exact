@@ -5801,6 +5801,7 @@ grow = [
   [10, "Give a part of three host files at or near the line limit a file of its own; the next changes to them would not fit"],
   [54, "A Mac app can pause its work when its window is covered, minimized or hidden."],
   [1, "The Mac refuses the new property until the next commit."],
+  [98, "Lets a tool capture, resize and measure the window of a Mac app in development while it is hidden: element frames, scroll positions, probe numbers and a picture that waits for the current Metal frame."],
 ]
 
 [[piece]]
