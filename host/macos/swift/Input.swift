@@ -309,7 +309,7 @@ extension SessionView {
       revision: snapshot.header.revision, node: id, generation: node.generation)
     let activation = editorData.textExport.activation(self)
     if shortcut && (activation == 0 || macOrderedKeys) {
-      guard shortcutInput.post(session, target, snapshot, activation) else { return false }
+      guard shortcutInput.post(self, target, snapshot, activation) else { return false }
     } else if let kind = macMouseActivation, !mouseValue.isEmpty || activation != 0 {
       guard postAppNativeEventWithRequest(session, target, kind, activation, mouseValue, snapshot)
       else { return false }
