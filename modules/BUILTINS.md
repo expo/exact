@@ -93,7 +93,8 @@ Every host accepts all eight fields of `exactTime()`.
 
 On iOS, macOS and Windows, `firstDayOfWeek` follows the region and the
 person's own choice in system settings. Android, Linux and the web follow
-`formatLocale`. A browser that does not report week data gives 7.
+`formatLocale`, which includes that choice on Android 14 and later. A
+browser that does not report week data gives 7.
 
 ### Viewport fields
 
