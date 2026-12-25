@@ -896,6 +896,7 @@ grow = [
   [3, "say how to open an app that `exact dev --once` built, and stop on a mistake in its own Swift (LLP 1272)."],
   [43, "`exact dev` prints the target check's error, with the line and the repair, for a page that its host cannot run."],
   [7, "Run exact:secrets in hostless tests and refuse disclosed values. An app.ts that imports exact:secrets can now run in exact test and exact verify."],
+  [13, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
 ]
 
 [[piece]]
@@ -5701,6 +5702,7 @@ grow = [
   [3, "Live reads on Linux and Windows ask no server to hold them, because a held request would keep one of four workers (LLP 1016.004 D8)."],
   [22, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
   [4, "Say in the terminal which event of a module's view does not match its declaration (LLP 1172.008.003)."],
+  [789, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
 ]
 
 [[piece]]
@@ -5805,6 +5807,7 @@ grow = [
   [39, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
   [1, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [15, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
+  [38, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
 ]
 
 [[piece]]
