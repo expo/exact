@@ -2006,6 +2006,7 @@ grow = [
   [8, "A dialog with its own background starts where the page does instead of under the status bar."],
   [11, "A macOS module can export the original file of a picture on screen, in its own format and size."],
   [3, "A Swift module that starts its own Live Activity needs one key of the app's Info.plist, written only for an app that approves it."],
+  [93, "Leave the panic symbolizer out of shipping iOS and Mac apps. The prebuilt standard library links code that names stack frames after a panic."],
 ]
 
 [[piece]]
@@ -3412,6 +3413,7 @@ grow = [
   [50, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
   [4, "If the TypeScript tools cannot be installed or started, a web check or build says so and exits with the code for the environment, whether app data, a module or an account page needed them."],
   [3, "Repair daily checks that fail on a sound tree. Five daily rows failed for reasons of their own:"],
+  [48, "Leave the panic symbolizer out of shipping iOS and Mac apps. The prebuilt standard library links code that names stack frames after a panic."],
 ]
 
 [[piece]]
