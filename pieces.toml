@@ -671,6 +671,7 @@ grow = [
   [3, "Build a web list without a window in an app of build routes. A web release refused an app whose routes are all `render=build` when it held a virtualized list that the page draws whole."],
   [4, "Say in the console why an event of an app's own view was dropped (LLP 1172.008.003)."],
   [50, "The test publication asks the test runner before it calls a function of app.ts or a module operation, so a browser test can answer the call"],
+  [357, "A web box animates to its new place and size after an update or typing, with its content laid out once, and only an app that declares a layout transition has the script."],
 ]
 
 [[piece]]
