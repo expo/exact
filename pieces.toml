@@ -2146,6 +2146,7 @@ grow = [
   [247, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
   [50, "The iPad tab bar can turn into a sidebar, and each tab keeps its screens while the tabs beside it change."],
   [7, "Move three more groups out of files near the line limit."],
+  [2, "A box with a swipe gesture moves under a click-drag on macOS and sends its action, and apps without one link none of it"],
 ]
 
 [[piece]]
@@ -3331,6 +3332,7 @@ grow = [
   [1, "Decide on each group whether macOS shows a segmented control. One radio group with `appearance=\"none\"`, or one `radio` button of the app's own drawing, turned off `NSSegmentedControl` for every radio group of the app."],
   [13, "The iPad tab bar can turn into a sidebar, and each tab keeps its screens while the tabs beside it change."],
   [3, "Move three more groups out of files near the line limit."],
+  [11, "A box with a swipe gesture moves under a click-drag on macOS and sends its action, and apps without one link none of it"],
 ]
 
 [[piece]]
@@ -6443,6 +6445,7 @@ grow = [
   [91, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
   [32, "A macOS text with an aria-label gives that name to assistive apps. Only an app with such a text links the code."],
   [4, "Decide on each group whether macOS shows a segmented control. One radio group with `appearance=\"none\"`, or one `radio` button of the app's own drawing, turned off `NSSegmentedControl` for every radio group of the app."],
+  [227, "A box with a swipe gesture moves under a click-drag on macOS and sends its action, and apps without one link none of it"],
 ]
 
 [[piece]]
