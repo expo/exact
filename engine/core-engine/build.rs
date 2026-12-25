@@ -48,6 +48,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_share_html)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_shared_streams)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_focus)");
