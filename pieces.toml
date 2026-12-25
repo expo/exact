@@ -69,7 +69,7 @@ path = "web"
 check = "cargo test -p exact-static-web --lib --test delivery"
 seeded = "cargo test -p exact-static-web seeded_"
 interface = "web/src/lib.rs"
-ceiling = 46250
+ceiling = 46165
 grow = [
   [44, "Bind inline clearance to the local safe edges at sheet and direction boundaries (LLP 1263.000 D2)."],
   [2, "Preserve CSS fallbacks for the two logical bar widths (LLP 1263.000 D2)."],
@@ -591,7 +591,8 @@ grow = [
   [91, "Web apps can show a password in its login form, draw conditional list rows, read the frames of a divided viewport and update Markdown shared by keyed rows."],
   [2, "A tab that a route table declares under a page has its own stack on the web, in the router and in the documents that load it later."],
   [432, "Sharing repeated Contract functions reduces the script a web page downloads for calculations such as colour conversion."],
-  [27, "Web apps restore focus, field choices and scroll positions on return, reveal fragment targets when no position was saved and keep windows with different queries separate."],
+  [82, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
+  [18, "A document that opens at a part of a guarded page passes that part on when the guard refuses after a server's answer."],
 ]
 
 [[piece]]
@@ -790,6 +791,7 @@ grow = [
   [11, "A story, a sound as well as a video, plays on off screen with its title, position and system controls, while an app without background playback omits the Android service."],
   [17, "Hostless tests can start an app with declared credentials, check signed requests without exposing values and verify that sign-out clears the account secret."],
   [46, "The command keeps hard-linked sources whole, names an unreadable file or unset toolchain origin as the caller's to repair, closes one device of a session, and republishes an Apple catalogue that has a wrong stamp."],
+  [11, "Refuse an app icon that cannot be decoded before a native build compiles anything"],
 ]
 
 [[piece]]
@@ -1921,6 +1923,7 @@ grow = [
   [12, "The command keeps hard-linked sources whole, names an unreadable file or unset toolchain origin as the caller's to repair, closes one device of a session, and republishes an Apple catalogue that has a wrong stamp."],
   [1, "Do not leave a link's dim or a lifted row's hold on a fill on iOS. A box with a fill, children and an opacity below one paints its fill inside its own layer."],
   [10, "Shows a title button that a loop or a component repeats in the title bar of a Mac app, and links no title bar code for a control that is never displayed."],
+  [81, "A button around an element with a gesture is pressed by a tap, and a drag, a hold or a scroll on that element does not press it."],
 ]
 
 [[piece]]
@@ -2957,6 +2960,8 @@ grow = [
   [18, "A switch and a checkbox show their state on Android, turn on a tap on them, beside them or on their label, and say the state to a screen reader."],
   [17, "Give a part of four engine files near the line limit a file of its own; the next changes to them would not fit"],
   [40, "A list checks that mounted rows fill the viewport where an instant reveal will move the clip, because the clip moves before the next scroll report is answered."],
+  [129, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
+  [18, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
 ]
 
 [[piece]]
@@ -4097,6 +4102,7 @@ grow = [
   [62, "A column can stand its boxes apart as SwiftUI's stacks do: layout holds the rule and its numbers, and the Apple hosts give it the display's scale."],
   [3, "A length in `lh` is the used line height of its own element: layout measures a line of the element's font and solves these lengths again when the text size or the fonts change."],
   [63, "The text measure takes a pill as one run with its own room."],
+  [9, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
 ]
 
 [[piece]]
