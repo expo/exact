@@ -51,6 +51,17 @@ impl Snapshot {
     ) {
         self.files.clear();
         walk(root, &mut self.files);
+        // The walk follows no links, but `modules/<slug>` can be one to a shared module.
+        for entry in fs::read_dir(root.join("modules"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let module = entry.path();
+            if module.is_symlink() && module.join("module.contract").is_file() {
+                walk(&module, &mut self.files);
+            }
+        }
         self.files.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         self.imports.clear();
         self.imports.extend(imports.map(|p| (p.clone(), probe(p))));

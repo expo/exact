@@ -260,6 +260,62 @@ fn local_view_ignores_unrelated_dependencies_in_parent_and_app_package_json() {
     crate::tests::publish(&probe, &root.join("out-workspace-hoisted-js"));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_linked_module_publishes_its_own_files_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let file = |path: &str, text: &str| {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    file("package.json", r#"{"workspaces":["apps/*"]}"#);
+    file(
+        "apps/probe/app.json",
+        r#"{"name":"Probe","app":{"id":"org.exact.probe","name":"Probe"},"packages":["local/meter"]}"#,
+    );
+    file("apps/probe/app.contract", "use level from \"local/meter\"\ncomponent App:\n  resource now = level() as shape number\n  view:\n    text now.toString()\n");
+    file(
+        "shared/meter/module.contract",
+        "module:\n  read level() -> number\n",
+    );
+    file(
+        "shared/meter/web/index.mjs",
+        "export { level } from './level.mjs';\n",
+    );
+    file(
+        "shared/meter/web/level.mjs",
+        "export const level = async () => 7411;\n",
+    );
+    file(
+        "shared/other.mjs",
+        "export const level = async () => 7412;\n",
+    );
+    let app = root.join("apps/probe");
+    fs::create_dir(app.join("modules")).unwrap();
+    std::os::unix::fs::symlink("../../../shared/meter", app.join("modules/meter")).unwrap();
+
+    let out = root.join("out");
+    crate::tests::publish(&app, &out);
+    let provider = fs::read_dir(out.join("exact-pkg/local/meter"))
+        .unwrap()
+        .next();
+    let provider = fs::read_to_string(provider.unwrap().unwrap().path()).unwrap();
+    assert!(provider.contains("7411"), "{provider}");
+
+    file(
+        "shared/meter/web/index.mjs",
+        "export { level } from '../../other.mjs';\n",
+    );
+    let findings = crate::build(&crate::tests::options(&app, &out)).findings;
+    let refused = format!("{findings:?}");
+    assert!(
+        refused.contains("other.mjs is outside the app"),
+        "{refused}"
+    );
+}
+
 #[test]
 fn local_ids_publish_the_same_wire_types_as_strings() {
     let tmp = tempfile::tempdir().unwrap();

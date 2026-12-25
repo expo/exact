@@ -1,6 +1,8 @@
 use super::*;
 use std::fs;
 
+#[cfg(unix)]
+mod linked;
 mod linux;
 mod rust;
 #[cfg(unix)]

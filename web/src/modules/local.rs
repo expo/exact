@@ -67,11 +67,8 @@ pub(super) fn bundle(
     }
     let meta: Value = serde_json::from_slice(&fs::read(meta).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
-    let module_root = app
-        .join("modules")
-        .join(slug)
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
+    // The bundler names the files of a linked module by their real place.
+    let module = app.join("modules").join(slug).canonicalize();
     for name in meta["inputs"]
         .as_object()
         .ok_or("missing provider inputs")?
@@ -81,7 +78,7 @@ pub(super) fn bundle(
             continue;
         }
         let path = app.join(name).canonicalize().map_err(|e| e.to_string())?;
-        if !path.starts_with(&app) && !path.starts_with(&module_root) {
+        if !path.starts_with(&app) && !module.as_ref().is_ok_and(|dir| path.starts_with(dir)) {
             return Err(format!("{file}: dependency {name} is outside the app").into());
         }
     }
