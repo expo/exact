@@ -1,6 +1,8 @@
 <!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
 
-# Subscribe to a WebSocket on the web
+# Recipe: subscribe to a WebSocket on the web
+
+Open a declared WebSocket on a web page, subscribe to a feed, and show the latest price it sends.
 
 **Targets** Web
 
