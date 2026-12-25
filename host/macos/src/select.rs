@@ -247,6 +247,7 @@ selection_flags! {
         file_cancel: true [hint] from exact_core_plan::file_inputs(plan)
             .any(|id| exact_core_plan::handles(plan, &plan.node(id), Cancel)),
         slider_text: false,
+        slider_neutral: true from exact_core_plan::slider_neutral(plan),
         vector_clips: false,
         vector_gradients: false,
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
@@ -308,6 +309,7 @@ selection_flags! {
         screen_reader: true from selection::reads_resource(plan, "exactViewport", &["screenReader"]),
         system_scheme: true derived(base.screen_reader || selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"])),
         default_focus: true from exact_core_plan::default_focus(plan),
+        stepper: true from exact_core_plan::needs_stepper(plan),
         live_regions: true from selection::native_property(plan, &[PropId::AccessibilityLive])
             || selection::has_role(plan, &["alert", "status"]),
         window_content_insets: true,

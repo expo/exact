@@ -418,7 +418,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return;
         };
         let appkit = cfg!(exact_host_appkit);
-        let apple = appkit || self.links.uikit_scene();
+        let apple = appkit || self.admitted.links().uikit_scene();
         let hostless_lists = reveal_targets && session.hostless_lists();
         let drained = session.drain_command_overloads(|name, n| match name {
             #[cfg(any(exact_modal_blur, not(exact_core_product)))]

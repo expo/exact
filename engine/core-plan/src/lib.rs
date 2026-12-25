@@ -132,7 +132,6 @@ pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use mounts::{ancestor_nodes, ComponentCache, Mounts};
 pub use sites::literal_text;
-pub use sites::needs_slider;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, cuts_middle,
     enclosing_row, file_inputs, follows_box_around, gaps_lines, handles, keyboard_dismissal,
@@ -145,6 +144,7 @@ pub use sites::{
     button_symbol, implicit_control_size, measured_button_style, needs_button_face,
     needs_button_metrics, needs_system_spacing, writes_system_spacing,
 };
+pub use sites::{needs_slider, needs_stepper};
 pub mod visibility;
 pub use exact_scroll_placement::{
     Ack as PlacementAck, Payload as PlacementPayload, Request as PlacementRequest,
@@ -443,6 +443,11 @@ pub fn button_role(plan: &Plan) -> bool {
 /// Whether an element asks to be a window's first accessibility target.
 pub fn default_focus(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)
+}
+
+/// Whether a slider's fill starts at a neutral value.
+pub fn slider_neutral(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::NeutralValue)
 }
 
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {

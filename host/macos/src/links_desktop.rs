@@ -567,7 +567,10 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
             ];
             selected.date_time_picker => [include_str!("../swift/MacDateTimePicker.swift")];
             selected.archive_plan.live_options => [include_str!("../swift/LiveOptions.swift")];
+            selected.stepper => [include_str!("../swift/Stepper.swift")];
         }
+        swift_sources!(swift; selected.archive_plan.slider_neutral => [include_str!("../swift/SliderNeutral.swift")]
+            else "@inline(__always) func fillMacSlider(_: NSSlider, _: ExactSceneFormControl?) {}\n");
         let checked = exact_scene::state::CHECKED;
         writeln!(swift, "let macFormCheckedMask: UInt32 = {checked}").unwrap();
         let node = "nodeId: id";
@@ -582,6 +585,7 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
             (true, "checkbox", "SceneCheckboxView", node),
             (true, "switch", "SceneSwitchView", node),
             (true, "range", "SceneRangeView", node),
+            (selected.stepper, "stepper", "SceneStepperView", node),
             (selected.day_picker, "date", "", ""),
             (selected.time_picker, "time", "MacTimePicker", frame),
             (
