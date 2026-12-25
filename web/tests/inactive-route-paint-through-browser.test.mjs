@@ -623,9 +623,8 @@ describe('web inactive-route paint-through refusal', () => {
       const inFlow = html => html.replaceAll('position:fixed!important', '');
       // The properties of a split bind nothing once its page is shown again.
       const properties = name === 'split' || name === 'declared';
-      const size = properties ? '--exact-page-w:${s.width};--exact-page-h:${s.height}' : 'n._box={width,height};';
-      const unmeasured = html => once(html, size, '');
-      const stuck = html => html.replaceAll('if(row.inert)Object.assign(', 'Object.assign(');
+      const unmeasured = html => once(html, 'if(node._box&&', 'if(false&&');
+      const stuck = html => once(html, 'if(node._box&&row.inert&&', 'if(node._box&&');
       expect((await covered(product, flow, inFlow)).alone).toBe(false);
       expect((await covered(product, flow, unmeasured)).kept).toBe(false);
       if (!properties) expect((await covered(product, flow, stuck)).follows).toBe(false);

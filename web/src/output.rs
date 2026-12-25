@@ -1,4 +1,4 @@
-use crate::control_emission::{choose, pick};
+use crate::control_emission::{choose, optional, pick};
 use crate::diagnostic::{invalid, refusal, IO};
 use crate::output_measure::{brotli_bytes, measure_brotli_parallel, Measure};
 use crate::plan::Plan;
@@ -96,42 +96,40 @@ fn has_overlay(plan: &Plan) -> bool {
     })
 }
 
-/// Before a navigation moves any page, record the size of each page in the flow: a covered page
-/// keeps it, for its own lists and scrollers. Every page has an inline style, which the patch
-/// writes again when the page returns. A covered page measures the size that it holds.
+/// Before another page comes on top, record the size of each page in the flow: a covered page
+/// keeps it, for its own lists and scrollers. A covered page measures the size that it holds.
 pub(crate) fn hold_pages(plan: &Plan) -> String {
     if !page_in_flow(plan) {
         return String::new();
     }
     let split = crate::routes::split::selected(plan);
-    let hold = if holds_properties(plan) {
-        "const s=getComputedStyle(n);\
-         n.style.cssText+=n._box=`;--exact-page-w:${s.width};--exact-page-h:${s.height}`;"
-    } else {
-        "const {width,height}=getComputedStyle(n);n._box={width,height};"
-    };
+    // A page under a modal is inert and must not keep the size there, nor may a list beside its
+    // detail, so an app with modals or a split holds it in properties that only the covering
+    // style reads.
+    let (width, height) = choose(
+        split || has_overlay(plan),
+        ("--exact-page-w", "--exact-page-h"),
+        ("width", "height"),
+    );
     let top = pick(split, ",[data-route-top]");
     format!(
-        "if(r._nav!==(r._nav=nav))\
-         for(const n of r.querySelectorAll('[data-route-pane]{top}')){{{hold}}}"
+        "if(r._top!==(r._top=routeTop()[0]))\
+         for(const n of r.querySelectorAll('[data-route-pane]{top}')){{\
+         const s=getComputedStyle(n);n._box=`;{width}:${{s.width}};{height}:${{s.height}}`;}}"
     )
 }
 
-/// A page under a modal is inert and must not keep the size there, nor may a list beside its
-/// detail, so an app with modals or a split holds it in properties that only the covering style
-/// reads.
-fn holds_properties(plan: &Plan) -> bool {
-    crate::routes::split::selected(plan) || has_overlay(plan)
-}
-
-/// The patch has just written the page's styles again.
-fn hold_size(plan: &Plan) -> &'static str {
-    let hold = if holds_properties(plan) {
-        "if(row.inert&&node._box)node.style.cssText+=node._box;"
-    } else {
-        "if(row.inert)Object.assign(node.style,node._box);"
-    };
-    pick(page_in_flow(plan), hold)
+/// Adds the recorded size to the styles of a covered page before the patch compares them, so an
+/// update that leaves the page alone writes nothing. Every page has an inline style. A list in a
+/// split has no `inert` here.
+pub(crate) fn hold_size(plan: &Plan, split: bool) -> String {
+    let covered = choose(split, "row.attrs['data-route-top']===false", "row.inert");
+    optional(page_in_flow(plan), || {
+        format!(
+            "if(node._box&&{covered}&&row._box!==node._box)\
+             row.attrs={{...row.attrs,style:row.attrs.style+(row._box=node._box)}};"
+        )
+    })
 }
 
 // Cancelling an inherited transition can start another one level down.
@@ -155,15 +153,13 @@ pub(crate) fn inert_patch(plan: &Plan, control_end: bool, split: bool) -> (&'sta
     let tab = pick(has_tabpanel && !split, PANEL_INPUT);
     let snap = choose(split, "routeSettleInput(node);", PANE_INPUT);
     let end = pick(control_end, "if(node.inert)controlInside(node,controlEnd);");
-    // A split writes the size for every covered pane, also for a list, which has no `inert` here.
-    let hold = pick(!split, hold_size(plan));
     if has_tabpanel && has_inert && !split {
         let guard = "if(name==='inert'&&row.inert!==undefined)continue;if(name==='data-route-pane'&&node._cov===undefined)node._cov=node.getAttribute(name)==='';";
         let patch = format!(
             "if(row.inert!==undefined){{\
              const cov=!!row.inert,inert=cov||row.attrs.inert==='',\
              flip=node.inert!==inert,cf=node._cov!==undefined&&node._cov!==cov;\
-             node._cov=cov;{hold}if(flip)node.inert=inert;\
+             node._cov=cov;if(flip)node.inert=inert;\
              if(flip||cf){{{tab}}}if(flip){{{snap}{end}}}}}"
         );
         return (guard, patch);
@@ -179,7 +175,7 @@ pub(crate) fn inert_patch(plan: &Plan, control_end: bool, split: bool) -> (&'sta
         split && !plan.route_splits.is_empty(),
         "&&!routeSplitPanes.includes(node)",
     );
-    let patch = format!("if(row.inert!==undefined{outside_list}){{const inert=!!row.inert{authored};{hold}if(node.inert!==inert){{node.inert=inert;{tab}{snap}{end}}}}}");
+    let patch = format!("if(row.inert!==undefined{outside_list}){{const inert=!!row.inert{authored};if(node.inert!==inert){{node.inert=inert;{tab}{snap}{end}}}}}");
     (guard, patch)
 }
 
