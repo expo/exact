@@ -279,6 +279,8 @@ fn a_changed_shader_or_header_requires_a_new_binary() {
         assert!(first.check(&record("// first")).is_ok());
         assert!(first.check(&record("// second")).is_err(), "{name}");
     }
+    fs::create_dir(app.0.join("modules/scanner/ios/Blur.metal")).unwrap();
+    assert!(release_for(&app.0, Target::Ios, "shop", &["local/scanner"]).is_err());
 }
 
 #[test]

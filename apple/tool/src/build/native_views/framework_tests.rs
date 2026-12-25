@@ -178,6 +178,7 @@ fn sdk_rejects_an_unloadable_framework_and_embeds_only_the_requested_slice() {
     assert!(!embedded.exists());
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 #[ignore = "hourly: runs the Metal compiler"]
 fn a_module_and_its_shared_folder_give_the_app_one_shader_library() {
@@ -221,4 +222,13 @@ fn a_module_and_its_shared_folder_give_the_app_one_shader_library() {
         refused.contains("Wave.metal:1:22") && refused.contains("ink"),
         "{refused}"
     );
+    write("notes.txt", "");
+    std::os::unix::fs::symlink("../notes.txt", module.path().join("ios/Notes.txt")).unwrap();
+    write("ios/Wave.metal", "");
+    write("ios/._Wave.metal", "Mac OS X attributes");
+    shade().unwrap();
+    std::os::unix::fs::symlink("Wave.metal", module.path().join("ios/Link.metal")).unwrap();
+    assert!(shade().unwrap_err().contains("symlink"));
+    super::super::publication::prepare_bundle(module.path()).unwrap();
+    assert!(!module.path().join("default.metallib").exists());
 }
