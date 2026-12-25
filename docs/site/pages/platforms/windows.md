@@ -464,6 +464,8 @@ A function declared as a `stream` reports values at any time, for example `strea
 
 The stream ends when the last sender is dropped, and the resource keeps the last value. The [shortcut module](#hear-a-shortcut-in-any-program) is a complete example.
 
+To use other crates, write the provider in `modules/<name>/rust/` instead, with a `Cargo.toml` and its lock. It can answer `async` and `read` functions, and the same provider [runs on iOS, macOS, Android and Linux too](../../../@main/modules/AUTHORING.md#write-a-provider-in-rust). The build puts it in a DLL beside the app’s program. Ship both.
+
 `exact check windows` reads the declaration on any computer. `exact build windows` and `exact dev windows` compile the file, so they need the tools that [install Exact](#install-the-tools): Rust, the C++ build tools and, for an app that also has an `app.ts`, `clang-cl`. The build names what is missing. The first build compiles the Windows host and takes several minutes. An app without a module needs none of this.
 
 ## Build an app with its own Windows host
