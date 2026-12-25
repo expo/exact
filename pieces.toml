@@ -4524,6 +4524,7 @@ grow = [
   [30, "Android fields report a change next to every edit, an alert holds its button until the app has taken the text, and a field without a font size follows the text size of the phone."],
   [7, "An action in a dialog can scroll the page beneath it to an element."],
   [3, "An app with a document head builds for Android as it does for the other hosts."],
+  [8, "Android turns a box over the time that its transition gives, with the easings of the other transitions."],
 ]
 
 [[piece]]
