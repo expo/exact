@@ -24,6 +24,7 @@ mod carried;
 mod clock_arm;
 mod covered;
 mod data;
+pub mod sounds;
 #[cfg(not(exact_core_no_std))]
 pub use data::stream;
 pub use data::{Capability, DataPath};
@@ -948,6 +949,14 @@ where
         let Some(mut queued) = self.queue.pop_front() else {
             return Verdict::Idle;
         };
+        #[cfg(all(exact_native, exact_host_appkit))]
+        if let Event::Native {
+            kind: exact_scene::NativeEvent::Key,
+            ..
+        } = &queued.event
+        {
+            self.window.prevented_key = None;
+        }
         #[cfg(exact_dispatch_receipt)]
         {
             self.receiver.dispatched = Verdict::Idle;

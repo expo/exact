@@ -233,6 +233,39 @@ component App:
   await heading(page, 'detail');
 });
 
+for (const [what, name, tab] of [['', 'guard-no-action', ''], [' with tabs', 'guard-no-action-tabs', 'tab ']])
+  published(`a login page hides the refused page under it in an app without actions${what}`, name, `type Session = {
+  signedIn: bool,
+}
+source getSession() -> Session:
+  url "https://session.invalid/session"
+routes nav:
+  ${tab}home "/" render=client Home
+    when session.signedIn else redirect login
+  ${tab}help "/help" render=client Help
+  login "/login" render=client Login
+component App:
+  resource session = getSession() as shape Session else empty()
+  view:
+    column:
+      outlet
+component Home:
+  view:
+    h1 "Home"
+component Help:
+  view:
+    h1 "Help"
+component Login:
+  view:
+    h1 "Login"
+`, '/', async page => {
+    await page.route('https://session.invalid/session', route => route.fulfill({json: {signedIn: false},
+      headers: {'access-control-allow-origin': '*'}}));
+    await page.goto(page.url());
+    await heading(page, 'Login');
+    expect(await page.locator('h1').filter({visible: true}).allTextContents()).toEqual(['Login']);
+  });
+
 published('Back leads to the page before a refused one in an app with one tab', 'guard-one-tab', `routes nav:
   tab home "/" render=client:
     list "/list" render=client
@@ -338,6 +371,38 @@ component App:
     await page.getByRole('heading').waitFor({state: 'detached'});
     answer.resolve();
     await heading(page, 'private');
+  });
+
+published('a page that only a guard opens has its keys and its styles', 'guard-named', `routes nav:
+  home "/" render=client
+  private "/private" render=client
+    when allowed else redirect home
+component App:
+  state allowed = false
+  state part = "one"
+  action choose(name: string):
+    part = name
+  view:
+    column:
+      h1 top(nav).name
+      if top(nav).name == "home":
+        row role="tablist" aria-label="Parts":
+          button "One" role="tab" aria-selected=(part == "one") press=choose("one")
+          button "Two" role="tab" aria-selected=(part == "two") press=choose("two")
+        list listStyle="inset-grouped" testId="list":
+          section:
+            row:
+              text part
+`, '/', async page => {
+    const styles = () => page.getByTestId('list').evaluate(list => [list, ...list.querySelectorAll('*')].map(node =>
+      Array.from(getComputedStyle(node), name => `${name}:${getComputedStyle(node).getPropertyValue(name)}`).join(';')));
+    const own = await styles();
+    await page.goto(new URL('/private', page.url()).href);
+    await heading(page, 'home');
+    expect(await styles()).toEqual(own);
+    await page.getByRole('tab', {name: 'One'}).focus();
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => document.activeElement.textContent === 'Two');
   });
 
 // A document is published with its route's own view. The page that a guard names adopts none of it.
@@ -471,6 +536,39 @@ ${follow}  view:
   await heading(page, 'login');
 });
 
+for (const [what, name, state] of [['with', 'guard-link-stays', `  state count = 0
+  action more:
+    count = count + 1
+`], ['without', 'guard-link-bare', '']]) {
+  published(`a link that a guard refuses keeps the address, ${what} an action`, name, `routes nav:
+  home "/" render=client Home
+    when "no" == "yes" else redirect login
+  other "/other" render=client Other
+  login "/login" render=client Login
+component App:
+${state}  view:
+    column:
+${state && '      button `Count ${count}` press=more\n'}      outlet
+component Home:
+  view:
+    h1 "home"
+component Other:
+  view:
+    h1 "other"
+component Login:
+  view:
+    column:
+      h1 "login"
+      link "Other" href="/other"
+`, '/', async page => {
+    await heading(page, 'login');
+    // The first page is under the other one, and its guard refuses it.
+    await page.getByRole('link', {name: 'Other'}).click();
+    await page.waitForFunction(() => !navigation.transition && location.pathname === '/login');
+    await heading(page, 'login');
+  });
+}
+
 published('a page beside a guarded one knows its depth and fragment', 'guard-depth', `routes nav:
   constructor "/" render=request
   item "/item/:id" render=request
@@ -535,6 +633,25 @@ published('a guarded page with modules shows only after its guard is asked', 'gu
   await page.goto(url);
   await page.waitForFunction(() => document.documentElement.style.opacity === '');
   expect(await shown()).toEqual(['item', true]);
+});
+
+published('a refused page that comes back while a file loads opens the page its guard names', 'guard-cached', modules, '/', async page => {
+  const waits = Promise.withResolvers(), file = Promise.withResolvers();
+  await page.route('**/regions/**', async route => {
+    const response = await route.fetch(), body = await response.text();
+    if (body.includes('Paragraph 44')) {
+      waits.resolve();
+      await file.promise;
+    }
+    await route.fulfill({response, body});
+  });
+  await page.goto(new URL('/items/a', page.url()).href, {waitUntil: 'commit'});
+  await waits.promise;
+  await page.evaluate(() => {
+    for (const type of ['pagehide', 'pageshow']) dispatchEvent(new PageTransitionEvent(type, {persisted: true}));
+  });
+  file.resolve();
+  await heading(page, 'about');
 });
 
 // The server holds back a document's script, so the browser can paint what came before it.
@@ -655,6 +772,42 @@ ${article === 'else' ? '' : `      else:
   await page.goto(new URL('/r/one', page.url()).href);
   await page.getByRole('button', {name: 'Count 0'}).click();
   await page.getByRole('button', {name: 'Count 1'}).waitFor();
+});
+
+for (const [what, name, target, render, allowed = true] of [
+  ['the first page', 'guard-document-home', 'home', 'build'],
+  ['a live page', 'guard-document-live', 'other', 'client'],
+  ['a published page', 'guard-document-built', 'other', 'build'],
+  ['at once a page', 'guard-document-opening', 'other', 'client', false],
+]) published(`a guard beside documents opens ${what} that the script does not draw`, name, `routes nav:
+  home "/" render=build
+  article "/a/:slug" render=build pages=["first", "second"]
+  other "/other" render=${render}
+  private "/private" render=client
+    when allowed else redirect ${target}
+component App:
+  state allowed = ${allowed}
+  action leave:
+    allowed = false
+  view:
+    column:
+      if top(nav).name != "article":
+        if top(nav).name == "home":
+          h1 "home"
+        if top(nav).name == "other":
+          h1 "other"
+        if top(nav).name == "private":
+          h1 "private"
+          button "Leave" press=leave
+      else:
+        text(top(nav).params.slug, markup="markdown")
+`, '/private', async page => {
+  if (allowed) {
+    await heading(page, 'private');
+    await page.getByRole('button', {name: 'Leave'}).click();
+  }
+  await heading(page, target);
+  expect(new URL(page.url()).pathname).toBe(target === 'home' ? '/' : '/other');
 });
 
 published('a guard that reads the fragment decides with it', 'guard-fragment', `routes nav:
