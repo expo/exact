@@ -155,6 +155,18 @@ impl Navigation {
         })
     }
 
+    /// Whether an open modal route sits inside `node`. A native container there stays
+    /// enabled, because a disabled one also disables what is inside it.
+    #[cfg(feature = "desktop")]
+    pub fn holds_modal(&self, scene: &Snapshot, node: u32) -> bool {
+        self.modal
+            && !scene.authored_inert(node)
+            && scene.rows::<exact_scene::Entry>().values().any(|(e, _)| {
+                scene.modal_root(e.node)
+                    && std::iter::successors(Some(e.node), |&n| scene.parent(n)).any(|n| n == node)
+            })
+    }
+
     pub fn transparent(&self, node: u32) -> bool {
         self.transparent.contains(&node)
     }
