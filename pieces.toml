@@ -670,6 +670,7 @@ grow = [
   [39, "Type exact:modules for an editor and name it in a refused import. An editor marks `import { moduleURL } from \"exact:modules\"` in the `web/index.ts` of a local module as an unknown module."],
   [3, "Build a web list without a window in an app of build routes. A web release refused an app whose routes are all `render=build` when it held a virtualized list that the page draws whole."],
   [4, "Say in the console why an event of an app's own view was dropped (LLP 1172.008.003)."],
+  [1, "A web build takes navigationSource and opens the page without a zoom."],
 ]
 
 [[piece]]
@@ -2120,6 +2121,7 @@ grow = [
   [57, "The iOS development host refuses a page that its engine cannot run before it starts, names the line, and shows the reason when a session still fails."],
   [7, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
   [17, "Publish Apple archives when Cargo's registry is a link."],
+  [71, "A page grows out of the element that opened it and shrinks back into it with UIKit's own zoom; apps without navigationSource link none of it."],
 ]
 
 [[piece]]
@@ -3284,6 +3286,7 @@ grow = [
   [120, "Rows that share one parallel write each show their own waiting state, and a failure names the row whose write failed, also after the row has left the list."],
   [21, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
   [16, "Name an event of a module's view that does not match its declaration, and ignore one that the app does not listen to (LLP 1172.008.003)."],
+  [72, "The engine names, for a page with navigationSource, the element of the page beneath that it grows out of, and runs a link's own press before the link is followed."],
 ]
 
 [[piece]]
@@ -4775,6 +4778,7 @@ grow = [
   [5, "Link Android's Hello as one fixed text. Apple's Hello and the Android view host leave out what an app of one literal text cannot use."],
   [123, "An Android app can play, schedule and change its own short sounds."],
   [4, "Log an event of a module's view that does not match its declaration (LLP 1172.008.003)."],
+  [16, "A page grows out of the element that opened it as a part of the preview of Back; apps without navigationSource link none of it."],
 ]
 
 [[piece]]
@@ -5148,7 +5152,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1307
+ceiling = 1308
 
 [[piece]]
 path = "host/windows/app"
@@ -5701,6 +5705,7 @@ grow = [
   [3, "Live reads on Linux and Windows ask no server to hold them, because a held request would keep one of four workers (LLP 1016.004 D8)."],
   [22, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
   [4, "Say in the terminal which event of a module's view does not match its declaration (LLP 1172.008.003)."],
+  [1, "Linux opens a page with navigationSource without a zoom instead of refusing the app."],
 ]
 
 [[piece]]
@@ -5805,6 +5810,7 @@ grow = [
   [39, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
   [1, "An iframe in a packaged Windows app shows web pages, loads again on reload, and starts again after its browser process has ended."],
   [15, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
+  [1, "Linux opens a page with navigationSource without a zoom instead of refusing the app."],
 ]
 
 [[piece]]
