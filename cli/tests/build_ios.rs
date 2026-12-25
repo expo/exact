@@ -1494,9 +1494,6 @@ component App:
     refuses("check ios", "action");
 }
 
-#[path = "build_ios/watch.rs"]
-mod watch;
-
 #[cfg(target_os = "macos")]
 #[path = "build_ios/icons.rs"]
 mod icons;
