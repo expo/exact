@@ -678,6 +678,7 @@ grow = [
   [1, "A web build takes navigationSource and opens the page without a zoom."],
   [101, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
   [357, "A web box animates to its new place and size after an update or typing, with its content laid out once, and only an app that declares a layout transition has the script."],
+  [83, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
 ]
 
 [[piece]]
@@ -2260,6 +2261,7 @@ grow = [
   [8, "`exact test` and `exact verify` have no app files, so their HTTP transport refuses an upload by name and withholds its reply."],
   [14, "Deny a kept-secret write before reading its value. `exact:secrets` checked the size of a value, and recorded it for the disclosure check, before it knew whether the call may write."],
   [285, "The queue's static checks reported no piece over its ceiling."],
+  [6, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
 ]
 
 [[piece]]
@@ -3329,6 +3331,7 @@ grow = [
   [5, "Move the book constructor and the route expansion tests out. `engine/core-data/src/lib.rs` has 1,495 of its 1,500 lines."],
   [1, "Decide on each group whether macOS shows a segmented control. One radio group with `appearance=\"none\"`, or one `radio` button of the app's own drawing, turned off `NSSegmentedControl` for every radio group of the app."],
   [13, "The iPad tab bar can turn into a sidebar, and each tab keeps its screens while the tabs beside it change."],
+  [47, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
 ]
 
 [[piece]]
