@@ -690,10 +690,46 @@ component App:
 ```
 
 The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
-`disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
-`playbackVisibilityThreshold` on `video`. `exact check` refuses them for
-iOS, macOS and Android, except that iOS and macOS accept
-`disablepictureinpicture`.
+`disableremoteplayback`, `disablepictureinpicture`, `preservesPitch`,
+`playbackVisibilityThreshold`, `startTime` and `endTime` on `video`.
+`exact check` refuses them for iOS, macOS and Android, except that iOS and
+macOS accept `disablepictureinpicture`.
+
+`startTime` and `endTime` play one part of a file on the web. A character
+can keep all its moves in one file and go from one to the next:
+
+```contract
+component App:
+  state from = 0
+  state to = 2.5
+  state repeats = false
+  action arrived:
+    from = 2.5
+    to = 5
+    repeats = true
+  action wave:
+    from = 5
+    to = 7.5
+    repeats = false
+  view:
+    column:
+      video "assets/character.mp4" muted=true autoplay=true startTime=from endTime=to loop=repeats ended=arrived
+      button "Wave" press=wave
+```
+
+Both are positions in the file, in seconds. The frame at `startTime` is
+the first to show, and the last is the one before `endTime`. Without
+`startTime` the part starts with the file, and without `endTime` it ends
+with it. Do not add `controls`, because they show the whole file.
+
+- While the video plays, a new part starts when the current one ends. A
+  part that starts where the last one ended goes on without a cut.
+  Before any other part, the last frame can stay for a frame or two.
+- To start the new part at once, also call `fastSeek` with a time in it.
+- `loop=true` repeats the part until you set a new one.
+- `ended` fires each time a part ends and does not repeat. If no other
+  part is set, the video first pauses on the last frame. It goes on when
+  you set a new part.
 
 A person can [float a video](../web/INTERACTIONS.md#float-a-video) above
 other apps on the web, iOS and macOS.

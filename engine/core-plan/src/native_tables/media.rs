@@ -62,6 +62,8 @@ pub(crate) fn check_video(
                 | Disablepictureinpicture
                 | PreservesPitch
                 | PlaybackVisibilityThreshold
+                | StartTime
+                | EndTime
                 | PreferredPeakBitRate
                 | PreferredForwardBufferDuration
                 | AutomaticallyWaitsToMinimizeStalling

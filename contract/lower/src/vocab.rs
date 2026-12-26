@@ -218,6 +218,8 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
     ("dragstart", "a draggable `link` with `dataTransfer`"),
     ("dragend", "a draggable `link` with `dataTransfer`"),
     (crate::media::VIDEO_POLICY, "`video`"),
+    (crate::media::START, "`video` without `controls`"),
+    (crate::media::END, "`video` without `controls`"),
     // @ref LLP 1098 D1, D2 — the media session's, `media::check_session`.
     ("metadata", "`audio` or `video`"),
     ("seekbackward", "an `audio` or `video` with `metadata=`"),
