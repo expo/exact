@@ -54,6 +54,39 @@ component Card:
 - Linux draws a moving box where it is, and a press lands on it there. `exact check linux` refuses a transition of any other property by name, and a `rotate` about another axis than z. It also refuses motion on a `dialog`, a popover, a sticky box, a row that a drag reorders, an `svg` and its shapes, text inside a paragraph and a box with a `gesture`: put it on a box inside or around that one.
 - On Linux, an app with a collection, an account, Rust packages or queries, live activities or a game cannot move its boxes yet.
 
+### Skip the transitions of one update
+
+`motion(transition="none")` in an action shows every change that the action makes at once, in every element that it changes. Here Pick and Reset animate and Restore does not. Reset animates after either of them, because Restore leaves nothing behind.
+
+```contract
+component Card:
+  state picked = false
+  action pick:
+    picked = true
+  action restore:
+    motion(transition="none")
+    picked = true
+  action reset:
+    picked = false
+  view:
+    column gap=12:
+      button "Pick" press=pick
+      button "Restore" press=restore
+      button "Reset" press=reset
+      box width=48 height=48 background-color="AccentColor"
+        scale=(picked ? 1.2 : 1)
+        transition="scale 200ms ease"
+```
+
+The web and Android run it. For the other hosts `exact check` refuses it (`command.motion`): bind `transition` to a state that each action sets, as in `transition=(still ? "none" : "scale 200ms ease")`.
+
+- It covers `transition` and `-exact-layout-transition`. On Android it also covers the spring of a box with a `gesture`, and a [shared element](#move-an-element-to-the-next-screen), which appears in its place.
+- A transition on its way to a value that the action changes ends at the new value. Any other transition goes on, and so does a drag.
+- Its place in the action does not matter. An action that changes nothing, or whose update is refused, has no effect on the next one.
+- It covers what the action changes itself. A reply that arrives later is another update.
+- On Android, updates that come before the screen has shown the last one are shown together. If one of them skips its transitions, all of them do.
+- `keyframes`, `-exact-exit-animation`, the change from one page to another and the switch of a `checkbox` still play.
+
 ### Animate a drawing
 
 A `transition` on an SVG element animates the values that the same element binds. This ring for iOS follows `done`, and a change during the 400 ms goes on from what the ring shows.
@@ -168,7 +201,7 @@ Android check and build point to `animation` or `-exact-exit-animation` if the p
 
 ### Animation clocks
 
-An animation runs on the document's clock. On the web, `animation-timeline="scroll()"` ties it to the scroll position instead. iOS can follow a [named scroller](#follow-one-scroller-or-one-element) or [a drag](#follow-a-drag). macOS, Android and Linux refuse `animation-timeline`.
+An animation runs on the document's clock. On the web, `animation-timeline="scroll()"` ties it to the scroll position instead. iOS can follow a [named scroller](#follow-one-scroller-or-one-element). Both can follow [a drag](#follow-a-drag), as can Android. macOS and Linux refuse `animation-timeline`.
 
 ```contract
 keyframes slide:
@@ -224,7 +257,7 @@ component App:
 
 `animation-timeline="view()"` follows the element itself as it crosses the visible area, with no name.
 
-- iOS accepts `scroll-timeline`, `timeline-scope`, `animation-timeline="--name"` and an `animation-range` in pixels or percentages, such as `0px 16px`. It ignores a range name such as `entry`, and refuses `view-timeline`, `scroll()` and `view()`. macOS, Android and Linux refuse all of them.
+- iOS accepts `scroll-timeline`, `timeline-scope`, `animation-timeline="--name"` and an `animation-range` in pixels or percentages, such as `0px 16px`. It ignores a range name such as `entry`, and refuses `view-timeline`, `scroll()` and `view()`. Android accepts `timeline-scope`, `animation-timeline="--name"` and `animation-range` to follow [a drag](#follow-a-drag), and refuses `scroll-timeline`. macOS and Linux refuse all of them.
 - A name that nothing declares passes the check, and the animation never moves.
 - Keyframes on a timeline can change `opacity`, `translate`, `scale`, `rotate`, colours and `box-shadow`, but not a size (`lower-timeline-row`). That is why the bar slides into view rather than growing wider.
 - An `infinite` animation cannot follow a timeline (`lower-timeline-endless`).
@@ -234,7 +267,7 @@ On the other hosts, store the offset from a [`scroll` event](interactions.md#scr
 
 ### Follow a drag
 
-On iOS, an animation can follow an element that a [gesture](#gestures) moves. Name the drag with `-exact-drag-timeline` on that element. As this card moves right, "Good" fades in with it, half visible at 32 points and fully visible at 64:
+On iOS, Android and the web, an animation can follow an element that a [gesture](#gestures) moves. Name the drag with `-exact-drag-timeline` on that element. As this card moves right, "Good" fades in with it, half visible at 32 points and fully visible at 64:
 
 ```contract
 keyframes fade:
@@ -266,7 +299,7 @@ component App:
 - Give a drag and a scroller different names. The check refuses a name that both use, anywhere in the app.
 - An element outside the card can use the name if a parent of both has `timeline-scope="--grade"`.
 - With Reduce Motion on, the animation still follows the finger, as the card does.
-- The web, macOS, Android and Linux refuse `-exact-drag-timeline`.
+- macOS and Linux refuse `-exact-drag-timeline`.
 
 ### Clocks that no host plays yet
 
@@ -768,9 +801,10 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `lower-gesture-spec` | All | A `gesture` string, or one of the strings it chooses from, does not parse. |
 | `lower-gesture-handler` | All | A gesture handler has no matching clause, such as `swiperight` on `swipe(left)`, or `pan=` sits beside `detents(...)`. |
 | `web.static-required` | Web | An `animation-timeline` with a custom clock. A `dblclick`, `longpress`, `swipeleft`, `swiperight` or `detentrelease` handler without `gesture` on the same element. A `transformgeometry` handler without `transformDragFor` or with `gesture` on the handle. |
-| `style.animation_timeline` | macOS, Android, Linux | `animation-timeline` with any value. |
-| `value.style.animation_timeline` | iOS | `animation-timeline` with `scroll()` or `view()`. |
+| `style.animation_timeline` | macOS, Linux | `animation-timeline` with any value. |
+| `value.style.animation_timeline` | iOS, Android | `animation-timeline` with `scroll()` or `view()`. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
+| `command.motion` | All but the web and Android | `motion(transition="none")`. |
 | `value.style.layout_transition` | Android | A layout transition on a `scroll`, a box whose `overflow` scrolls, a field, a video, a native view, a `dialog`, a popover or a `button` with children. |
 | `host.android.animation` | Android | An animation needs a literal or a choice between complete literal strings. |
 | `host.android.transition.<property>` | Android | A transition names `opacity`, `rotate` or `translate` but cannot play. |

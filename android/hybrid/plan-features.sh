@@ -25,6 +25,7 @@ plan_answers \
     --has-date-picker \
     --has-dialogs \
     --has-disclosures \
+    --has-drag-timelines \
     --has-field-commands \
     --has-field-decorations \
     --has-field-sizing \
@@ -55,6 +56,7 @@ plan_answers \
     --has-markdown \
     --has-media-artwork \
     --has-media-seek \
+    --has-motion-transaction \
     --has-own-spinbutton \
     --has-page \
     --has-pan \
@@ -95,6 +97,7 @@ plan_answers \
     --has-toggles \
     --has-transforms \
     --has-vectors \
+    --has-vertical-input \
     --has-video \
     --has-video-controls \
     --has-video-policy \
@@ -127,6 +130,7 @@ read -r \
     has_date_picker \
     has_dialogs \
     has_disclosures \
+    has_drag_timelines \
     has_field_commands \
     has_field_decorations \
     has_field_sizing \
@@ -157,6 +161,7 @@ read -r \
     has_markdown \
     has_media_artwork \
     has_media_seek \
+    has_motion_transaction \
     has_own_spinbutton \
     has_page \
     has_pan \
@@ -197,6 +202,7 @@ read -r \
     has_toggles \
     has_transforms \
     has_vectors \
+    has_vertical_input \
     has_video \
     has_video_controls \
     has_video_policy \

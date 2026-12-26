@@ -198,10 +198,13 @@ fn owner<'a>(path: &str, address: &'a str) -> Option<(&'a str, &'a str)> {
 /// without a keyed region links none of this module's code.
 #[derive(Clone, Copy)]
 pub(crate) struct Fns {
+    /// Whether other content stands around the rows. The region then renders through its
+    /// root's sites, whose reads its subscriptions hold.
+    pub around: bool,
     pub whole: Whole,
     pub placed: fn(&mut dyn Any, &Turn<'_>, SlotId),
     pub turn: TurnFn,
-    pub install: fn(&mut dyn Any, Box<dyn Any>, &mut Instances<Value>),
+    pub install: Install,
     /// The instances a patch leaves, when they differ from those that stand.
     pub staged: fn(&dyn Any) -> Option<&Instances<Value>>,
     pub reads_any: fn(&dyn Any, &BTreeSet<usize>) -> bool,
@@ -213,6 +216,12 @@ pub(crate) struct Fns {
     pub describe: fn(&dyn Any, &mut String),
 }
 
+pub(crate) type Install = fn(
+    &mut dyn Any,
+    Box<dyn Any>,
+    &mut Instances<Value>,
+    &mut exact_core::keyed::tree::Subscriptions<Value>,
+);
 pub(crate) type Whole = fn(
     &Program<'_>,
     &Plan,
@@ -241,6 +250,7 @@ fn rows_mut(kept: &mut dyn Any) -> &mut Rows {
     kept.downcast_mut().expect("kept rows")
 }
 pub(crate) const FNS: Fns = Fns {
+    around: false,
     whole: |program, p, region, scope, previous, writes, live| {
         let at = (region, "/0".into(), Context::default(), 0, 0);
         let (nodes, rows) = program.whole(p, at, scope, previous, writes, live)?;
@@ -250,11 +260,11 @@ pub(crate) const FNS: Fns = Fns {
     turn: |kept, program, p, turn, parent, scope, changed, previous, writes| {
         let patch = rows(kept).turn(program, p, turn, parent, scope, changed, previous, writes)?;
         Ok(patch.map(|mut patch| {
-            rows(kept).prepare_install(&mut patch, previous);
+            rows(kept).prepare_install(&mut patch, previous, true);
             Box::new(patch) as Box<dyn Any>
         }))
     },
-    install: |kept, patch, live| {
+    install: |kept, patch, live, _| {
         let patch = *patch.downcast::<Patch>().expect("a kept-rows patch");
         rows_mut(kept).install(patch, live)
     },
@@ -272,10 +282,25 @@ struct Nest<'a> {
     previous: &'a Instances<Value>,
     writes: &'a LocalWrites<Value>,
     found: Vec<Nested>,
+    /// In a render of the root, its lists that are not kept (see `beside`).
+    split: Option<&'a mut BTreeSet<u32>>,
 }
 impl Sole for Nest<'_> {
-    fn keeps(&self, _: &Plan, region: u32, needs_parent: bool) -> bool {
+    fn keeps(&self, p: &Plan, region: u32, needs_parent: bool) -> bool {
+        if let Some(split) = &self.split {
+            if split.contains(&region) || beside::in_row(p, region) {
+                return false;
+            }
+        }
         !needs_parent || self.keeps_window(region)
+    }
+
+    fn roots(&self) -> Option<usize> {
+        self.split.as_ref().map(|_| beside::LEAST)
+    }
+
+    fn retain(&mut self, _: &str, _: usize) -> bool {
+        self.split.is_some()
     }
 
     fn beside(&self, region: u32) -> bool {
@@ -353,6 +378,15 @@ impl Sole for Nest<'_> {
         let (nodes, mut rows) = result?;
         rows.before = site.before;
         let bytes = rows.bytes;
+        if let Some(split) = &mut self.split {
+            if rows.width.is_none() && !rows.kept.is_empty() {
+                split.insert(site.region);
+                if let Some(reads) = scope.reads() {
+                    rows.cells(None, reads);
+                }
+                return Ok((nodes, bytes));
+            }
+        }
         self.found.push(Nested {
             node: site.node,
             frames: site.frames,
@@ -472,6 +506,7 @@ impl<'a> Program<'a> {
             previous,
             writes,
             found: Vec::new(),
+            split: None,
         };
         let r = (self.links.occurrence)(self.program, &row, scope, live, &mut Some(&mut hook))?;
         Ok((r, hook.found))
@@ -488,8 +523,11 @@ impl<'a> Program<'a> {
         writes: &LocalWrites<Value>,
         live: &mut Instances<Value>,
     ) -> Result<(Vec<Node<Value>>, Rows), Trap> {
-        let (region, path, context, depth, charged) = at;
-        let (items, subject) = reading(scope, |scope| self.occurrences(p, region, scope, &Fresh))?;
+        let (region, path, context, depth, mut charged) = at;
+        let fresh = Fresh(charged);
+        let (items, subject) = reading(scope, |scope| self.occurrences(p, region, scope, &fresh))?;
+        // Every key counts before the first row renders.
+        charged += items.keyed.iter().map(|(_, row)| row.bytes).sum::<usize>();
         let mut rows = Rows {
             region,
             path,
@@ -508,10 +546,12 @@ impl<'a> Program<'a> {
         let mut inner = readers::Edits::default();
         let mut prev_reads = None;
         for (index, keyed) in items.keyed {
-            let before = charged + rows.bytes;
+            // The row counts its key itself.
+            charged -= keyed.bytes;
             let (r, nested) = self.render(
-                p, &rows, scope, previous, writes, live, &keyed, index, before,
+                p, &rows, scope, previous, writes, live, &keyed, index, charged,
             )?;
+            charged += r.bytes;
             rows.bytes += r.bytes;
             let width = r.nodes.len();
             widths = Some(widths.map_or(Some(width), |w| w.filter(|&w| w == width)));
@@ -1295,6 +1335,7 @@ fn subtree(turn: &Turn<'_>, id: SlotId, out: &mut Vec<SlotId>) {
     }
 }
 
+pub(crate) mod beside;
 mod install;
 mod leaves;
 #[cfg(exact_positions)]

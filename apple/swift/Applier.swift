@@ -205,6 +205,10 @@ final class SessionView: UIView {
       {
         ground = fill
       }
+      // As in the stack, a page's own fill wins over the root's.
+      let page = stackGround(self)
+      if let page { ground = page }
+      syncClock(screen, self, over: page)
       if host.backgroundColor != ground { host.backgroundColor = ground }
     }
     var objectIDs: Set<UInt32> { Set(views.keys).union(layers.keys) }
@@ -1268,6 +1272,8 @@ private func attachTabBarControllerHook(_: some UIView, _: UIViewController) {}
 private func prepareCustomFontsHook(_: some UIView) {}
 private func pumpIbexCarrier(_: some UIView) -> Bool { false }
 private func usesOwnerViewport(_: some UIView) -> Bool { false }
+private func stackGround(_: some UIView) -> UIColor? { nil }
+private func syncClock(_: some UIViewController, _: some UIView, over _: UIColor?) {}
 
 @MainActor private func updateScreenWindow(_: some UIView) {}
 private func refreshMountedOwners(_: some UIView) {}

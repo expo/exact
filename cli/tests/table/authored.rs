@@ -256,7 +256,7 @@ fn check_pairs_unsupported_bindings_with_their_own_repairs() {
         refused(
             "value.style.field_sizing",
             "field-sizing",
-            "`input` handler",
+            "`-exact-text-axis=\"vertical\"`. Give it `value` and an `input` handler",
         );
         assert!(
             finding(&report, "style.control_size").is_none(),

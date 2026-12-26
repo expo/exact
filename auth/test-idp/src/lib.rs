@@ -11,6 +11,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+/// The password of every fixture account.
+pub const PASSWORD: &str = "fixture & password";
+
 #[derive(Clone, Copy, Default)]
 pub struct FaultConfig {
     pub wrong_state: bool,

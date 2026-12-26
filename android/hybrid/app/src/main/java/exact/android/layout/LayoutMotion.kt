@@ -160,7 +160,10 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
                 val slot = slots[id] ?: continue
                 val node = scene.nodes[id] ?: continue
                 val target = Box(node)
-                slot.timing.updateLayout(target != slot.target, id in active, animate) { timing ->
+                val changed = target != slot.target
+                // A box that this update leaves alone keeps moving.
+                val enabled = animate && !(MOTION_TRANSACTION && scene.still && changed)
+                slot.timing.updateLayout(changed, id in active, enabled) { timing ->
                     if (slot.target == null) before[id]?.let { observe(id, it, null) }
                     observe(id, target, timing)
                     slot.target = target

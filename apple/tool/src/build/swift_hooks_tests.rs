@@ -528,6 +528,22 @@ fn textarea_hooks_are_absent_by_default_and_selected_only_for_textarea_plans_124
 }
 
 #[test]
+fn a_page_continues_its_colour_only_in_an_app_that_paints_one() {
+    let source = "routes nav:\n  home \"/\"\ncomponent App:\n  view:\n    main width=\"100%\" height=\"100%\" background-color=\"#168acd\" navigationBack=\"back\":\n      for e in stack(nav) key=e.id:\n        column navigationKey=`${e.id}` width=\"100%\":\n          text \"Home\"\n";
+    let painted = source.replace("column ", "column background-color=\"#be296d\" ");
+    for (source, development, wanted) in [
+        (source, false, false),
+        (&painted, false, true),
+        (source, true, true),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let mut hooks = SwiftHooks::default();
+        hooks.configure_window_hosts(&plan, true, false, false, development, development);
+        assert_eq!(hooks.page_grounds, wanted, "{source}");
+    }
+}
+
+#[test]
 fn modal_sheet_layout_hook_is_emitted_only_for_sheet_products() {
     let push_only = contract::compile(
         "routes nav\n  home \"/\" Home\n    detail \"/detail\" Detail\n  notfound NotFound\ncomponent App\n  view\n    column\n      outlet\ncomponent Home\n  view\n    text \"Home\"\ncomponent Detail\n  view\n    text \"Detail\"\ncomponent NotFound\n  view\n    text \"404\"\n",
@@ -535,7 +551,7 @@ fn modal_sheet_layout_hook_is_emitted_only_for_sheet_products() {
     .unwrap();
     let mut push_hooks = SwiftHooks::default();
     push_hooks.configure_window_hosts(&push_only, true, false, false, false, false);
-    assert!(!push_hooks.modal_sheets);
+    assert!(!push_hooks.modal_sheets && !push_hooks.page_grounds);
     let mut push_out = String::new();
     push_hooks.emit(&mut push_out);
     assert!(!push_out.contains("func sceneContentDidLayoutHook("));

@@ -329,6 +329,18 @@ pub(in crate::desktop) fn in_window(
     plan: exact_plan::Plan,
     hand: impl std::future::Future<Output = ()> + 'static,
 ) {
+    in_app(name, plan, hand, |app, plan| {
+        start::show::<false, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
+    });
+}
+
+/// Run an app in a process of its own, with `hand` beside it.
+pub(in crate::desktop) fn in_app(
+    name: &str,
+    plan: exact_plan::Plan,
+    hand: impl std::future::Future<Output = ()> + 'static,
+    run: impl FnOnce(api::App, exact_plan::Plan) -> Result<(), String>,
+) {
     // GTK belongs to one thread, and the window runs the main loop of its process.
     if std::env::var_os("EXACT_TEST_LAUNCH").is_none() {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
@@ -349,5 +361,5 @@ pub(in crate::desktop) fn in_window(
     let mut app = api::describe(root.path(), &plan, false).unwrap();
     app.name = format!("Menus-{}", std::process::id());
     glib::MainContext::default().spawn_local(hand);
-    start::show::<false, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(())).unwrap();
+    run(app, plan).unwrap();
 }

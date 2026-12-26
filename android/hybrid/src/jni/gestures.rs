@@ -430,9 +430,10 @@ session_jni!(Java_exact_android_KeyframesNative_play(
     wire: JString,
     now: JDouble,
     still: JBoolean,
-) -> JBoolean, fallback(0) {
+) -> JInt, fallback(0) {
     let wire = read_jstring(env, wire);
-    session.play_keyframes(node as u64, &wire, now, still != 0) as JBoolean
+    let follows = session.play_keyframes(node as u64, &wire, now, still != 0);
+    follows.map_or(0, |follows| 1 + JInt::from(follows))
 });
 
 #[test]

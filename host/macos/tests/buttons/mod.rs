@@ -783,13 +783,22 @@ fn controls_begin_at_the_side_at_which_lines_begin() {
         include_str!("../../../../apple/tool/tests/accessibility/mirrored.contract"),
     )
     .unwrap();
-    exercise_window(
+    let home = exercise_window(
         app.path(),
         &workspace_root().join("target/macos-mirrored"),
         "Mirrored",
         include_str!("Mirrored.swift"),
         false,
     );
+    // The Mac's own language turns no control that has a direction.
+    let arabic = [
+        "--exact-background",
+        "-AppleTextDirection",
+        "YES",
+        "-NSForceRightToLeftWritingDirection",
+        "YES",
+    ];
+    run_window(&home, "Mirrored", arabic);
 }
 
 #[test]

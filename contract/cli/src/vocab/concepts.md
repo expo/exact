@@ -1914,7 +1914,7 @@ component App:
       text `${n}`
 ```
 
-On iOS, Android and the web, call `haptic(kind)` to request feedback after the action commits.
+On the web, iOS, macOS and Android, call `haptic(kind)` to request feedback after the action commits.
 An action can also report an outcome with `"success"`, `"warning"` or `"error"`.
 Use `exact check web`, `exact check ios` or `exact check android` to check the app for its host.
 

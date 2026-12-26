@@ -349,7 +349,8 @@ pub(crate) fn project_plan<'p>(
     if crate::resource::sources::platforms(plan) {
         page.viewport_reads = Some(painted_viewport_reads(plan, runner));
     }
-    let literal_mode = if !live && census.fragment.is_none() {
+    // `innerHTML` runs no script beside a button.
+    let literal_mode = if !live && census.fragment.is_none() && census.embed.is_none() {
         crate::window_mode::bare(plan)
     } else {
         None

@@ -179,6 +179,68 @@ component App:
         view class=Move testId="inside" width=(wide ? 300 : 100) height=40 background-color="#ccddee"
       view class=Move testId="raised" width=(wide ? 300 : 100) height=60 background-color="#334455" box-shadow=(wide ? "0px 4px 12px 0px #000000" : "none") transition="box-shadow 200ms linear"
 `;
+// Restore shows its changes at once. Reset and Slide play the transitions of the same elements.
+const still = `component App:
+  state picked = false
+  state side = false
+  state shifted = false
+  state count = 0
+  action pick:
+    picked = true
+  action restore:
+    picked = true
+    motion(transition="none")
+  action reset:
+    picked = false
+  action slide:
+    side = !side
+  action shift:
+    shifted = !shifted
+  action nothing:
+    motion(transition="none")
+    motion(transition="none")
+  action refuse:
+    motion(transition="none")
+    picked = true
+    count = 1 / count
+  view:
+    column width=600:
+      button "Pick" testId="pick" press=pick
+      button "Restore" testId="restore" press=restore
+      button "Reset" testId="reset" press=reset
+      button "Slide" testId="slide" press=slide
+      button "Shift" testId="shift" press=shift
+      button "Nothing" testId="nothing" press=nothing
+      button "Refuse" testId="refuse" press=refuse
+      text \`\${count}\`
+      column color=(picked ? "#ff0000" : "#000000") transition="color 1000ms linear":
+        row scale=(picked ? 2 : 1) transition="scale 1000ms linear":
+          text "Nested" testId="nested" width=100 transition="color 1000ms linear"
+      box testId="panel" width=(picked ? 300 : 100) height=20 background-color="#334455" -exact-layout-transition="1000ms linear"
+      box testId="beside" width=20 height=20 translate=(side ? "100px 0px" : "0px 0px") transition="translate 1000ms linear"
+      box testId="drawer" width=(side ? 300 : 100) height=20 background-color="#334455" -exact-layout-transition="1000ms linear"
+      box testId="pushed" margin-left=(shifted ? 100 : 0) width=20 height=20 -exact-layout-transition="1000ms linear"
+`;
+// The blur of the field changes the page in the turn of the button, which then scrolls to the box.
+const leaving = `routes nav:
+  home "/"
+  detail "/detail"
+component App:
+  state moved = false
+  action settle:
+    motion(transition="none")
+    moved = true
+  action leave:
+    nav = push(nav, "/detail")
+    scrollIntoView("far")
+  view:
+    column width=600:
+      button "Leave" testId="leave" press=leave
+      scroll testId="port" height=100:
+        box id="far" testId="far" width=20 height=20 background-color="#334455" translate=(moved ? "0px 300px" : "0px 0px") transition="translate 1000ms linear"
+      if top(nav).name == "home":
+        input blur=settle aria-label="Name" testId="name"
+`;
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="60"><rect width="50" height="60"/></svg>';
 
 const dir = mkdtempSync(resolve(tmpdir(), 'exact-layout-motion-'));
@@ -188,7 +250,8 @@ beforeAll(() => {
   const cli = webPublisher(process.env.EXACT_BIN);
   for (const [site, source, ...flags] of [['app', app], ['embed', app, '--embed'], ['list', list], ['extras', extras],
     ['scalar', scalar], ['routed', routed, '--embed', '--history', 'memory'], ['fragment', fragment, '--fragment', 'host'], ['sidebar', sidebar],
-    ['light', sidebar, '--embed'], ['shell', shell], ['port', port]]) {
+    ['light', sidebar, '--embed'], ['shell', shell], ['port', port],
+    ['still', still], ['still-embed', still, '--embed'], ['leaving', leaving, '--embed', '--history', 'memory']]) {
     writeFileSync(resolve(dir, 'app.contract'), source);
     const built = Bun.spawnSync([cli, '--static-web', 'build', dir, '--out', resolve(dir, site), ...flags], {cwd: root});
     const output = built.stdout.toString() + built.stderr.toString();
@@ -251,7 +314,103 @@ const plate = (page, id) => page.getByTestId(id).evaluate(node => {
     under: getComputedStyle(node).backgroundColor};
 });
 
+for (const engine of engines) for (const site of ['still/', 'mount']) {
+  test(`${engine}: an update in ${site} skips its transitions, and the next one plays them`, async () => {
+    const page = await open(await suiteBrowser(engine), site);
+    if (site === 'mount') await page.evaluate(async () => {
+      const {mount} = await import('/still-embed/index.js');
+      await mount(document.querySelector('#host'));
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    });
+    const tree = await page.evaluateHandle(() => document.querySelector('#host')?.shadowRoot ?? document);
+    const color = () => page.getByTestId('nested').evaluate(node => getComputedStyle(node).color);
+    // A plate stands behind a box while it changes size.
+    const shown = async id => (await plate(page, id))?.box[1] ?? (await box(page, id))[2];
+    const words = (await box(page, 'nested'))[2], state = async () => [(await box(page, 'nested'))[2] / words, await color(), await shown('panel')];
+    const before = [1, 'rgb(0, 0, 0)', 100], after = [2, 'rgb(255, 0, 0)', 300], first = await box(page, 'beside');
+    const beside = async () => [(await box(page, 'beside'))[0] - first[0], await shown('drawer')];
+    const hold = ms => tree.evaluate((tree, ms) => tree.getAnimations().forEach(animation => {
+      animation.pause();
+      animation.currentTime = ms;
+    }), ms);
+    const end = async () => {
+      await tree.evaluate(tree => tree.getAnimations().forEach(animation => animation.finish()));
+      await page.waitForFunction(tree => !tree.getAnimations().length, tree);
+    };
+    await press(page, 'pick');
+    await hold(500);
+    const middle = await state();
+    expect(middle[0]).toBeCloseTo(1.5, 1);
+    expect(middle[2]).toBe(200);
+    // It lands what is still on its way to the place that it gives up.
+    await press(page, 'reset');
+    await hold(100);
+    await press(page, 'restore');
+    expect(await state()).toEqual(after);
+    expect(await tree.evaluate(tree => tree.getAnimations().length)).toBe(0);
+    await press(page, 'reset');
+    await hold(500);
+    expect((await state())[2]).toBe(200);
+    expect(await color()).not.toBe(before[1]);
+    await end();
+    expect(await state()).toEqual(before);
+    // A transition that another update began goes on.
+    await press(page, 'slide');
+    await hold(250);
+    expect(await beside()).toEqual([25, 150]);
+    await press(page, 'restore');
+    expect(await state()).toEqual(after);
+    expect(await beside()).toEqual([25, 150]);
+    await end();
+    expect(await beside()).toEqual([100, 300]);
+    // An action that changes nothing leaves a box that moves alone, and does its work once.
+    await press(page, 'shift');
+    await hold(250);
+    expect(await tree.evaluate(tree => {
+      const moving = tree.getAnimations(), heard = [];
+      tree.addEventListener('exact-still', event => heard.push(event.detail), true);
+      tree.querySelector('[data-testid="nothing"]').click();
+      const now = tree.getAnimations();
+      return [moving.length > 0, now.length === moving.length && now.every(animation => moving.includes(animation)), heard];
+    })).toEqual([true, true, [false, true]]);
+    expect((await box(page, 'pushed'))[0] - first[0]).toBe(25);
+    await end();
+    // The patch takes the plate of a box that changes size away, so its motion goes on with another.
+    await press(page, 'slide');
+    await hold(250);
+    await press(page, 'nothing');
+    expect(await beside()).toEqual([75, 250]);
+    await end();
+    expect(await beside()).toEqual([0, 100]);
+    // An update that changes nothing, or is refused, leaves nothing for the next one.
+    for (const id of ['nothing', 'refuse']) {
+      await press(page, id);
+      await press(page, 'reset');
+      await hold(500);
+      expect((await state())[2]).toBe(200);
+      await end();
+      await press(page, 'pick');
+      await end();
+    }
+    await page.close();
+  });
+}
+
 for (const engine of engines) {
+  test(`${engine}: a blur that skips its transitions has landed before a command measures the page`, async () => {
+    const page = await open(await suiteBrowser(engine), 'mount');
+    await page.evaluate(async () => {
+      const {mount} = await import('/leaving/index.js');
+      await mount(document.querySelector('#host'));
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    });
+    await page.getByTestId('name').focus();
+    await press(page, 'leave');
+    expect(await page.getByTestId('name').count()).toBe(0);
+    expect(await page.getByTestId('port').evaluate(port => port.scrollTop)).toBe(220);
+    await page.close();
+  });
+
   test(`${engine}: a panel opens and closes over content that is laid out once`, async () => {
     const page = await open(await suiteBrowser(engine));
     const words = await box(page, 'words'), clip = () => page.getByTestId('panel').evaluate(node => getComputedStyle(node).clipPath);
