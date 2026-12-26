@@ -3749,8 +3749,9 @@ manager.allowsBackgroundLocationUpdates = modes?.contains("location") == true
 
 Use a bounded `lossless(n)` stream or buffer in the provider when every
 sample matters. Use `loss-tolerant(n)` if dropping samples is acceptable.
-A `latest-value` stream flushes on `CADisplayLink`, which pauses while the
-screen is locked.
+A `latest-value` stream delivers at most one value for each frame of the
+display, and at most ten a second while there are no frames, as when the screen
+is locked.
 
 ### Run a module at launch on iOS
 

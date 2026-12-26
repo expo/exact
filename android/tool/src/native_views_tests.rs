@@ -1190,6 +1190,117 @@ fn location_through_generated_calls() {
     run_generated_calls("location", "nearby", "exact.android.LocationTestKt");
 }
 
+/// Writes the types that the host's calls take from the activity.
+fn activity_types(dir: &std::path::Path) -> std::path::PathBuf {
+    let host = dir.join("Host.kt");
+    std::fs::write(
+        &host,
+        "package exact.android
+internal typealias CommandTargets = Map<Pair<String, String>, Pair<Any, (String, Map<String, Any?>) -> Unit>>
+internal interface OwnerGate { fun post(block: Runnable): Boolean }
+",
+    )
+    .unwrap();
+    host
+}
+
+/// `build.sh` compiles an app's modules against the host classes it lists, not against the host.
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn generated_calls_compile_against_the_listed_host_classes() {
+    let script = include_str!("../../hybrid/build.sh");
+    let start = script.find("mkdir -p \"$nv_stage/api/").unwrap();
+    let end = script[start..].find("(cd \"$nv_stage/api\"").unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = tempfile::tempdir().unwrap();
+    let staged = dir.path().join("staged");
+    stage_package(
+        &root.join("../../modules/packages/location/tests/nearby"),
+        &staged,
+    );
+    let jdk = tools::Jdk::resolve(&["java"]);
+    let empty = dir.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    let host = compile_generated_calls(&jdk, &empty, &[activity_types(dir.path())]);
+    let mut list = std::process::Command::new("sh");
+    list.args(["-euc", &script[start..start + end]])
+        .env("stage", dir.path())
+        .env("nv_stage", dir.path());
+    let (kotlinc, stdlib) = tools::kotlin(&jdk);
+    let mut calls = kotlinc();
+    calls
+        .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+        .arg(
+            std::env::join_paths([
+                &tools::android_jar(36, true),
+                &stdlib,
+                &dir.path().join("api"),
+            ])
+            .unwrap(),
+        )
+        .arg("-d")
+        .arg(dir.path().join("calls"))
+        .arg(&staged);
+    for mut command in [host, list, calls] {
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            tools::diagnostic(&output.stderr)
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin, Java 17 or newer and R8_JAR"]
+fn only_an_app_that_asks_links_the_permission_request() {
+    let r8 = std::env::var("R8_JAR").unwrap();
+    let packages = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/packages");
+    let rules =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../hybrid/app/proguard-rules.pro");
+    let jdk = tools::Jdk::resolve(&["java"]);
+    // `unlock` opens the system's prompt, which needs no permission request.
+    for (app, asks) in [
+        ("local-auth/tests/unlock", false),
+        ("location/tests/nearby", true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let staged = dir.path().join("staged");
+        stage_package(&packages.join(app), &staged);
+        let host = activity_types(dir.path());
+        // The activity calls the kept methods.
+        std::fs::write(
+            dir.path().join("host.pro"),
+            "-keepclassmembers class exact.android.LocalCalls { <init>(...); *** *Calls(...); *** permissionResult(...); }",
+        )
+        .unwrap();
+        let compile = compile_generated_calls(&jdk, &staged, &[host]);
+        let mut pack = jdk.command("jar");
+        pack.args(["cf", "calls.jar", "-C", "classes", "."]);
+        let mut shrink = jdk.command("java");
+        shrink
+            .args(["-cp", &r8, "com.android.tools.r8.R8", "--release"])
+            .args(["--min-api", "29", "--pg-conf", "host.pro", "--pg-conf"])
+            .arg(&rules)
+            .arg("--lib")
+            .arg(tools::android_jar(36, true))
+            .args(["--output", ".", "calls.jar"])
+            .arg(tools::kotlin(&jdk).1);
+        for mut command in [compile, pack, shrink] {
+            let output = command.current_dir(dir.path()).output().unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                tools::diagnostic(&output.stderr)
+            );
+        }
+        let dex = std::fs::read(dir.path().join("classes.dex")).unwrap();
+        let request = b"Undeclared Android permission";
+        let linked = dex.windows(request.len()).any(|text| text == request);
+        assert_eq!(linked, asks, "{app}");
+    }
+}
+
 #[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn contacts_through_generated_calls() {

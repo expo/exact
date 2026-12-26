@@ -16,6 +16,12 @@ fn list_selection_tracks_keys_across_recycling() -> Result<()> {
 }
 
 #[test]
+#[ignore = "selects one row at a time with real touches on an owned iOS simulator"]
+fn one_optional_key_selects_one_row() -> Result<()> {
+    drag_test("gestures/one-key", "one-key", "testOneKey")
+}
+
+#[test]
 #[ignore = "reverses and completes keyboard dismissal with real touches on the iOS simulator"]
 fn textarea_dismisses_the_keyboard_on_short_and_long_notes() -> Result<()> {
     drag_test("s2_textarea", "textarea-dismissal", "testTextAreaDismissal")
