@@ -1,10 +1,13 @@
-// A row, a dialog and a modal page each close their window.
+// A row, a dialog, an alert and a modal page each close their window.
 routes nav:
   notes "/":
     sheet "/sheet" modal
 component App:
   action another:
     openWindow(path("notes"), reuse=false)
+  action next:
+    openWindow(path("notes"), reuse=false)
+    close()
   action done:
     close()
     close()
@@ -22,11 +25,16 @@ component App:
                 row height=40:
                   button `Done ${n}` press=done testId=`done-${n}`
             button "Another" press=another testId="another"
+            button "Next" press=next testId="next"
             button "Present" press=present testId="present"
             button "Ask" commandfor="ask" command="show-modal" testId="ask"
             dialog id="ask" aria-label="Done?":
               button "Done" press=done testId="dialog-done"
               button "Not yet" press=dismiss testId="dismiss"
+            button "Warn" commandfor="lost" command="show-modal" testId="warn"
+            dialog id="lost" role="alertdialog" aria-label="Close without saving?":
+              button "Close anyway" press=done destructive=true
+              button "Cancel" commandfor="lost" command="close"
         if e.name == "sheet":
           column navigationKey=`${e.id}` position="absolute" inset=0:
             button "Done with the sheet" press=done testId="sheet-done"

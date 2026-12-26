@@ -33,10 +33,10 @@ extension ExactMacAppDelegate {
       until("window \(id)") { windows.findWindow(sessionId: id, targetId: nil) != nil }
       return windows.findWindow(sessionId: id, targetId: nil)!.sessionView!
     }
-    func ends(_ view: SessionView, _ way: String) {
+    func ends(_ view: SessionView, _ way: String, by act: (() -> Void)? = nil) {
       let ending = ObjectIdentifier(view.window!)
       let count = closed.count
-      press(way, in: view)
+      if let act { act() } else { press(way, in: view) }
       until("\(way) to close its window") { closed.count > count && view.session == nil }
       guard closed.count == count + 1, closed.last == ending, windows.liveCount == 1,
         !host.retired, window.sheets.isEmpty
@@ -55,7 +55,18 @@ extension ExactMacAppDelegate {
     until("dialog again") { appOpenDialogsCount(asking) > 0 }
     ends(asking, "dialog-done")
 
-    let presenting = another(4)
+    let warned = another(4)
+    press("warn", in: warned)
+    func button(in view: NSView?) -> NSButton? {
+      guard let view else { return nil }
+      if let button = view as? NSButton, button.title == "Close anyway" { return button }
+      return view.subviews.lazy.compactMap { button(in: $0) }.first
+    }
+    until("alert") { button(in: warned.window?.attachedSheet?.contentView) != nil }
+    let anyway = button(in: warned.window?.attachedSheet?.contentView)!
+    ends(warned, "the alert") { anyway.performClick(nil) }
+
+    let presenting = another(5)
     press("present", in: presenting)
     until("modal page") { presenting.window?.attachedSheet != nil }
     ends(presenting, "sheet-done")
@@ -63,9 +74,15 @@ extension ExactMacAppDelegate {
     guard applicationShouldTerminateAfterLastWindowClosed(NSApp) else {
       fatalError("the app would go on without a window")
     }
-    press("done-0", in: host)
-    until("last window") { host.retired && windows.liveCount == 0 }
+    press("next", in: host)
+    until("next window") {
+      host.retired && windows.liveCount == 1
+        && windows.findWindow(sessionId: 6, targetId: nil) != nil
+    }
+    let last = windows.findWindow(sessionId: 6, targetId: nil)!.sessionView!
+    press("done-0", in: last)
+    until("last window") { last.retired && windows.liveCount == 0 }
     NotificationCenter.default.removeObserver(watch)
-    print("Checked close() from a row, a dialog, a modal page and the last window")
+    print("Checked close() from a row, a dialog, an alert, a modal page and the last window")
   }
 }

@@ -383,7 +383,7 @@ fn list_windows_on_main() {
 }
 
 #[test]
-#[ignore = "closes windows from a row, a dialog and a modal page, with direct and worker sessions"]
+#[ignore = "closes windows from a row, a dialog, an alert and a modal page, with direct and worker sessions"]
 fn an_action_closes_its_window() {
     for worker in [false, true] {
         exercise_list_fixture(

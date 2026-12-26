@@ -46,8 +46,10 @@ internal fun dispatchWindowIntents(
             }
         } else if (kind == "close") {
             activity.postOwnerResult {
-                val tasks = activity.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-                val windows = tasks?.appTasks?.size ?: 1
+                val manager = activity.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                // The recent tasks list a finished window too, without an activity.
+                val windows =
+                    manager?.appTasks?.count { (it.taskInfo?.numActivities ?: 0) > 0 } ?: 1
                 if (!activity.isFinishing && closesWindow(flag, isPrimaryWindow, windows)) {
                     activity.finishAndRemoveTask()
                 }
