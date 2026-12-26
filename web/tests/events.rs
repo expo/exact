@@ -347,6 +347,20 @@ fn event_payloads_of_a_paste_need_a_picker_only_for_files() {
     }
     let html = published_html(&source("textarea", "e.text"));
     assert!(html.contains("attachPaste("));
+    // The document listens for a paste only when an element that is no field takes one.
+    let copies = source("textarea", "e.text").replace(
+        "      text seen",
+        "      input value=\"own\" copy=copied aria-label=\"Own\"\n      text seen",
+    );
+    let copies = copies.replace(
+        "  view:",
+        "  action copied:\n    seen = \"copied\"\n  view:",
+    );
+    let html = published_html(&copies);
+    assert!(html.contains("addEventListener('beforecopy'"));
+    assert!(!html.contains("beforepaste") && !html.contains("readPaste"));
+    let html = published_html(&source("column tabindex=0", "e.text"));
+    assert!(html.contains("addEventListener('beforepaste'") && !html.contains("beforecopy"));
     assert!(!html.contains("html.length"));
     assert!(!html.contains("filePaste("));
     let (_temp, result) = build_source(&source("textarea", "e.files.join(\",\")"));

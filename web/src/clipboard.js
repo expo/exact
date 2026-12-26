@@ -1,15 +1,17 @@
-// A browser sends `copy` and `paste` to the start of the selection, or to the body when nothing is
-// selected, also while a grid has the focus. Selected text keeps its copy. Otherwise the event
-// belongs to the focused element, and the nearest action from there hears it.
+// A browser can send `copy` and `paste` to the body while a grid has the focus. The event belongs to
+// the focused element, and the nearest action from there hears it.
 function clipboardOwner(e) {
   const type = e.type.replace('before', ''), [target] = e.composedPath(), active = document.activeElement;
-  const selected = type === 'copy' && !getSelection().isCollapsed && target !== document.body;
-  let n = selected || !active || active === document.body || !r.contains(active) ? target : active;
+/*copy{*/  // The browser copies selected text. A field tells its own selection, but an email or a number
+  // field has no offsets, and Chromium and Safari give its selected text as the page's.
+  if (type === 'copy' && (!getSelection().isCollapsed || active?.selectionStart !== active?.selectionEnd
+    || /^(email|number)$/.test(active?.type) && String(getSelection()))) return;
+/*}else{*//*}copy*/  let n = !active || active === document.body || !r.contains(active) ? target : active;
   for (; n && r.contains(n); n = n.parentElement) {
     if (n._clipboard?.[type]) return n;
-    // A field keeps what it can use: a read-only one has no paste, and copies only a selection.
-    if ((n.isContentEditable || n.matches('textarea,input:not([type=checkbox],[type=radio],[type=range],[type=file])'))
-      && !(n.readOnly && (type === 'paste' || n.selectionStart === n.selectionEnd))) return;
+    // A field keeps what it can use, and a read-only one has no use for either event.
+    if (!n.readOnly && (n.isContentEditable
+      || n.matches('textarea,input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=color])'))) return;
   }
 }
 // Safari sends `copy` without a selection, and `paste` outside a field, only after this answer.

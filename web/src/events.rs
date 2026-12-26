@@ -268,13 +268,11 @@ fn takes_focus(plan: &Plan, id: NodesId) -> bool {
         || (plan.nodes.iter()).any(|node| stops(&node) && mounts.ancestors(&node).contains(&id))
 }
 
-/// Whether the document hears `copy` or `paste` for an element that is no field.
-pub(crate) fn clipboard(plan: &Plan) -> bool {
-    let has = |kind| plan.handlers.iter().any(|h| h.event == kind);
-    has(EventKind::Copy)
-        || has(EventKind::Paste)
-            && (plan.nodes.iter())
-                .any(|node| !is_field(&node) && handles(plan, &node, EventKind::Paste))
+/// Whether the document hears `paste` for an element that is no field.
+pub(crate) fn pastes_outside(plan: &Plan) -> bool {
+    (plan.handlers.iter()).any(|h| h.event == EventKind::Paste)
+        && (plan.nodes.iter())
+            .any(|node| !is_field(&node) && handles(plan, &node, EventKind::Paste))
 }
 
 /// An event that only some elements can hear, or whose record depends on the plan.
@@ -710,7 +708,7 @@ pub(crate) fn runtime_for_plan(
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             character: plan.names_character(),
             primary: plan.names_primary(),
-            clipboard: clipboard(plan),
+            paste_outside: pastes_outside(plan),
             drag_record: drag_record(plan),
             paste_html: exact_core_plan::paste_html_required(plan),
             early_media: early,
@@ -1077,17 +1075,22 @@ fn runtime_for(
         "if(row.event[0]==='beforeinput'){n.addEventListener('beforeinput',raw=>run({target:n,raw,preventDefault:()=>raw.preventDefault(),stopPropagation(){}}),true);return;}",
     );
     let pastes = kinds.contains(&EventKind::Paste);
-    if hooks.clipboard && (pastes || kinds.contains(&EventKind::Copy)) {
-        let script = select_template(include_str!("clipboard.js"), "paste", pastes);
-        let copies = kinds.contains(&EventKind::Copy);
+    let outside = pastes && hooks.paste_outside;
+    let copies = kinds.contains(&EventKind::Copy);
+    if outside || copies {
+        let script = select_template(include_str!("clipboard.js"), "paste", outside);
         removal.push_str(&compact_script(&select_template(&script, "copy", copies)));
-        let read = choose(pastes, "row.event[0]==='paste'?readPaste(n,run):run", "run");
+        let read = choose(
+            outside,
+            "row.event[0]==='paste'?readPaste(n,run):run",
+            "run",
+        );
         out.push_str(&format!(
             "if(row.event[1]==='Clipboard'){{(n._clipboard??={{}})[row.event[0]]={read};return;}}"
         ));
     }
     if pastes {
-        let script = select_template(include_str!("paste.js"), "clipboard", hooks.clipboard);
+        let script = select_template(include_str!("paste.js"), "clipboard", outside);
         removal.push_str(&compact_script(&select_template(
             &script,
             "html",
