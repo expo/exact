@@ -5609,6 +5609,7 @@ grow = [
   [13, "A textarea reports its caret after a new frame and after a key that moves it, and the page stays where it is when the app writes on its own."],
   [211, "Decoding a JPEG in strips at the size of its box, so a 48 megapixel phone photo opens within the memory limit on Windows and Linux; asked for in an issue."],
   [132, "The host keeps the shape of a page at WM_SIZING for an app that installs a module."],
+  [3, "Put the Windows engine thread and the frame turn where they belong. `host/windows/src/win32.rs` (1,451 lines) and `host/windows/src/lib.rs` (1,405) had little room left."],
 ]
 
 [[piece]]
