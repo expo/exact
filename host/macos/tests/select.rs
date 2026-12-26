@@ -921,6 +921,21 @@ fn only_a_critical_alert_links_the_reader_of_its_severity() {
 }
 
 #[test]
+fn only_a_window_region_links_the_drag_of_its_window() {
+    let config = MacosAppConfig::defaults_for("Player");
+    for (word, drags) in [("", false), (r#"app-region="drag""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    column {word}:\n      text \"Episode one\"\n"
+        ))
+        .unwrap();
+        for release in [false, true] {
+            let (_, swift) = emit_links(&select_for_plan(&plan, &config, release));
+            assert_eq!(swift.contains("performDrag(with: event)"), drags, "{word}");
+        }
+    }
+}
+
+#[test]
 fn only_a_callable_text_export_links_the_panel_and_the_native_press() {
     let config = MacosAppConfig::defaults_for("Exporter");
     let action = r#"  action save:

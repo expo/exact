@@ -17,7 +17,7 @@ pub(crate) struct AppleOnly {
     message: &'static str,
 }
 
-pub(crate) const APPLE_ONLY: [AppleOnly; 10] = [
+pub(crate) const APPLE_ONLY: [AppleOnly; 11] = [
     AppleOnly {
         hosts: APPLE,
         used: exact_core_plan::button_role,
@@ -71,6 +71,12 @@ pub(crate) const APPLE_ONLY: [AppleOnly; 10] = [
         used: exact_core_plan::speak_as,
         site: |sites| sites.speak_as,
         message: "cannot say how a screen reader reads a text. Remove `speak-as`",
+    },
+    AppleOnly {
+        hosts: APPLE_AND_WEB,
+        used: exact_core_plan::app_region,
+        site: |sites| sites.app_region,
+        message: "moves a window by its title bar alone. Remove `app-region`",
     },
     AppleOnly {
         hosts: APPLE_AND_WEB,

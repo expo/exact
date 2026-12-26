@@ -327,6 +327,17 @@ fn an_action_closes_its_window() {
 }
 
 #[test]
+#[ignore = "presses the empty space and the controls of an AppKit window, with direct and worker sessions"]
+fn empty_space_in_a_region_moves_the_window() {
+    let page = include_str!("region.contract");
+    let labels = page.replace(r#" text-wrap="balance""#, "");
+    // One balanced text makes every text of the page glyphs, which select words by themselves.
+    for (worker, page) in [(false, labels.as_str()), (true, page)] {
+        exercise_list_fixture(worker, "Region", page, include_str!("RegionWindow.swift"));
+    }
+}
+
+#[test]
 #[ignore = "builds a window that stands in for AppKit's full screen, with direct and worker sessions"]
 fn seeded_the_window_enters_and_leaves_full_screen() {
     for worker in [false, true] {
