@@ -1337,18 +1337,12 @@ pub(super) fn access_options(
     };
     let labels = text(PropId::AccessibilityInputLabels)?;
     let point = text(PropId::AccessibilityActivationPoint)?;
-    let point = exact_kernel_style::svg::TransformOrigin::parse(&point);
+    let point = exact_schema::activation_point::parse(&point);
     if labels.is_empty() && point.is_none() {
         return Ok(advice);
     }
     let mut row = advice.unwrap_or_default() + "\u{1}" + &labels;
-    if let Some(point) = point {
-        use exact_kernel_style::Dimension::{Percent, Points};
-        let [x, y] = [point.x, point.y].map(|at| match at {
-            Percent(share) => (share / 100., 0.),
-            Points(offset) => (0., offset),
-            _ => (0., 0.),
-        });
+    if let Some([x, y]) = point {
         row += &format!("\u{1}{} {} {} {}", x.0, x.1, y.0, y.1);
     }
     Ok(Some(row))

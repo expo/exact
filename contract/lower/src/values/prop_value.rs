@@ -210,7 +210,7 @@ pub(crate) fn check_prop_value(
         let mut leaves = Vec::new();
         string_leaves(value, &mut leaves);
         for (point, at) in leaves {
-            if exact_kernel_style::svg::TransformOrigin::parse(point).is_none() {
+            if exact_kernel_style::activation_point::parse(point).is_none() {
                 return err(
                     "lower-attr-value",
                     format!("`{name}=\"{point}\"` is not a point. Write a distance from the left edge and one from the top edge, such as \"80% 50%\"."),

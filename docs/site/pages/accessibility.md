@@ -308,7 +308,7 @@ component App:
         box width=`${progress}%` height="100%" background-color="AccentColor"
 ```
 
-- The value is a point in the element, written as in `transform-origin`: a distance from the left edge, then one from the top edge. Use percentages, lengths such as `20px`, or words such as `right top`. The left edge is the left one in a right-to-left layout too.
+- The value is a point in the element, written as in `transform-origin`: a distance from the left edge, then one from the top edge. Use percentages, lengths in `px`, or words such as `right top`. The left edge is the left one in a right-to-left layout too.
 - Give a box a `role` and a name, so that VoiceOver can reach it. A `text` or a control needs neither.
 - The point follows the element as the page scrolls or the element changes its size.
 - A double tap without holding still runs `press`, without a pointer.

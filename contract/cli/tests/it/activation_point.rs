@@ -36,11 +36,21 @@ fn only_ios_places_the_touch_of_a_screen_reader() {
 #[test]
 fn the_point_has_the_form_of_a_transform_origin() {
     let computed = "`${progress}% 50%`";
-    for point in ["\"right 8px\"", "(progress > 0 ? \"80% 50%\" : \"center\")"] {
+    for point in [
+        "\"right 8px\"",
+        "\"0 -2.5px\"",
+        "\"top left\"",
+        "\"bottom\"",
+        "(progress > 0 ? \"80% 50%\" : \"center\")",
+    ] {
         contract::compile(&RECORDING.replace(computed, point)).unwrap();
     }
     for (from, to, named) in [
         (computed, "\"0.8, 0.5\"", "such as \"80% 50%\""),
+        (computed, "\"80 50\"", "is not a point"),
+        (computed, "\"8px left\"", "is not a point"),
+        (computed, "\"left right\"", "is not a point"),
+        (computed, "\"1px 2px 0\"", "is not a point"),
         (
             computed,
             "(progress > 0 ? \"80% 50%\" : \"middle\")",
