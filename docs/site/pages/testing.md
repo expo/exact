@@ -399,11 +399,34 @@ test "The server refuses a duplicate":
   expect no requests
 ```
 
-To send a request as a fixture user, add `as shopper` before `expect`
-and supply a JSON object mapping `shopper` to a test bearer token in
-`EXACT_TEST_PERSONAS`. Use disposable credentials. The driver follows
-no redirects and leaves the server's data in place. Setup requests
-stay outside the app's request count and fetch fixtures.
+To send requests as a fixture user, add a name such as `as shopper`
+before `expect`. The name keeps the cookies that the server sets, so a
+server that signs people in with a cookie knows the shopper again.
+
+```contract-test
+test "A shopper orders tea":
+  request POST "/sign-in" {"user":"ada","password":"fixture"} as shopper
+  request POST "/orders" {"item":"Tea"} as shopper expect 201
+  request POST "/orders" {"item":"Tea"} as guest expect 401
+```
+
+Each name has its own cookies. They start empty in each test and stay
+through `reload`. A cookie goes back only to the
+[path it was set for](https://www.rfc-editor.org/rfc/rfc6265#section-5),
+until it expires. Expiry follows real time, which `clock` does not move.
+A `Secure` cookie is sent too, because the server is on loopback. A
+cookie whose `Domain` is not the server's address is ignored, as a
+browser would ignore it. A request without `as` keeps and sends no
+cookies. When a request `as` a name gets the wrong status, the failure
+lists the names of the cookies it sent, never their values.
+
+For a server that takes a bearer token, set `EXACT_TEST_PERSONAS` to a
+JSON object that maps `shopper` to a test token. Each request
+`as shopper` then sends that token as well.
+
+Use disposable credentials. The driver follows no redirects and leaves
+the server's data in place. Setup requests stay outside the app's
+request count and fetch fixtures, and the app never sees their cookies.
 
 ## Answer a stream
 
@@ -451,6 +474,8 @@ test "The menu cannot load":
   expect request GET "{env:API_BASE_URL}/menu"
   expect text "menu-error" == "Could not load the menu"
 ```
+
+If an answer does not match the type that the app declares, the resource fails. An app that shows one text for every failure then looks as if the connection broke. `exact test` prints a warning that names the source and the place, such as `Page.rows: list length 11 exceeds the declared maximum 10`. It also warns when the app refuses the action that a reply runs, for example because it writes a number that isn’t finite. It prints each reason once per test file. The test fails only if one of its steps does. An `answer fetch` without a query also answers longer paths, so the answer may be meant for another source.
 
 A reply can hold up to 8 MiB, so a test can load as many rows as the app will have after a year of use. The [evaluation limits](contract.md#evaluation-limits) apply in the test as they do on iOS and Android. If a reply takes a derive or a list past them, the app cannot use the reply and `exact test` prints a warning that names it and its line. The test fails only if one of its steps does. A text whose own expression passes the limit is left empty without a warning, so check the texts too. Write such a test file with a script.
 
