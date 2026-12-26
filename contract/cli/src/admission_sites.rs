@@ -655,11 +655,12 @@ impl SourceMap {
         }
         for (at, node) in plan.nodes.iter().enumerate() {
             let image = node.node_type == NodeType::Image as u8;
-            let sized = image && node.handlers.iter().any(|id| {
-                let h = plan.handler(id);
-                h.event == exact_plan::EventKind::Load
-                    && plan.takes_record(core::iter::once(h), 0, |_| true)
-            });
+            let sized = image
+                && node.handlers.iter().any(|id| {
+                    let h = plan.handler(id);
+                    h.event == exact_plan::EventKind::Load
+                        && plan.takes_record(core::iter::once(h), 0, |_| true)
+                });
             if sized {
                 errors.push(refusal(
                     "image-load-target", sites.nodes[at].span,
