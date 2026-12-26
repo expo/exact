@@ -58,6 +58,7 @@ fn read_provider(record: &str) -> Result<Provider, String> {
     let [issuer, authorization_endpoint, token_endpoint, client_id, callback_uri, access_secret, scopes] =
         RECORD.map(&mut field);
     let config = AuthConfig {
+        grant: Default::default(),
         issuer: issuer?,
         authorization_endpoint: authorization_endpoint?,
         token_endpoint: token_endpoint?,

@@ -8,26 +8,38 @@ enum SpokenState {
   static let hidden = SceneState.hidden
 }
 
-/// Puts the speech attributes of `speak-as` on the labels that VoiceOver reads (LLP 1172.015 E3).
+/// Puts the speech attributes of `speak-as` and of the languages on the labels that VoiceOver reads
+/// (LLP 1172.015 E3).
 @MainActor private final class SpokenText {
   static let key = unsafeBitCast(SpokenText.self, to: UnsafeRawPointer.self)
-  private var elements: [UInt32: NSObject] = [:]
+  private typealias Mark = (element: NSObject, label: NSAttributedString)
+  private var elements: [UInt32: Mark] = [:]
 
-  func apply(_ host: SessionView, _ scene: Snapshot) {
-    var next: [UInt32: NSObject] = [:]
+  /// `renamed` holds the nodes whose names can have changed, or is nil for all.
+  func apply(_ host: SessionView, _ scene: Snapshot, _ renamed: Set<UInt32>?) {
+    var next: [UInt32: Mark] = [:]
     for id in scene.aroundSpokenText() {
-      guard let element: NSObject = host.views[id] ?? host.accessObjects[id]?.1,
-        element.isAccessibilityElement, let name = element.accessibilityLabel,
+      let found: NSObject? = host.views[id] ?? host.accessObjects[id]?.1
+      // A label also drops the marks when the system's text size changes, with no revision.
+      if let found, renamed?.contains(id) == false, let old = elements[id], old.element === found,
+        found.accessibilityAttributedLabel == old.label
+      {
+        next[id] = old
+        continue
+      }
+      guard let element = found, element.isAccessibilityElement,
+        let name = element.accessibilityLabel,
         let label = scene.spoken(
           name, of: id, spell: .accessibilitySpeechSpellOut,
-          punctuation: .accessibilitySpeechPunctuation)
+          punctuation: .accessibilitySpeechPunctuation, language: .accessibilitySpeechLanguage)
       else { continue }
-      next[id] = element
+      next[id] = (element, label)
       if element.accessibilityAttributedLabel != label {
         element.accessibilityAttributedLabel = label
       }
     }
-    for (id, element) in elements where next[id] !== element && !next.values.contains(element) {
+    let live = Set(next.values.map { ObjectIdentifier($0.element) })
+    for (element, _) in elements.values where !live.contains(ObjectIdentifier(element)) {
       Self.clear(element)
     }
     elements = next
@@ -42,6 +54,7 @@ enum SpokenState {
       guard
         attributes[.accessibilitySpeechSpellOut] != nil
           || attributes[.accessibilitySpeechPunctuation] != nil
+          || attributes[.accessibilitySpeechLanguage] != nil
       else { return }
       element.accessibilityLabel = label.string
       stop.pointee = true
@@ -49,14 +62,14 @@ enum SpokenState {
   }
 }
 
-/// Runs after each scene that UIKit shows, and when VoiceOver has asked for the tree, which makes
-/// the elements of text that has no view.
-@MainActor func refreshSpokenText(_ host: SessionView) {
+/// Runs after each scene that UIKit shows, and without a revision when VoiceOver has asked for the
+/// tree, which makes the elements of text that has no view.
+@MainActor func refreshSpokenText(_ host: SessionView, _ revision: Revision?) {
   guard let scene = host.snapshot else { return }
   let held = objc_getAssociatedObject(host, SpokenText.key) as? SpokenText
   let spoken = held ?? SpokenText()
   if held == nil {
     objc_setAssociatedObject(host, SpokenText.key, spoken, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
-  spoken.apply(host, scene)
+  spoken.apply(host, scene, revision.flatMap { scene.renamed(by: $0) })
 }

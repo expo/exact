@@ -75,11 +75,12 @@ Linux and Windows refuse `target` and `window` on a link, so use `openWindow` in
 | iPhone | Opens the route in place | Does nothing |
 | Android | Opens a second task | Ends the task |
 | Linux | Opens a window | Closes the window |
+| Windows | Does not run in the preview | Closes the app's only window |
 
 - On an iPad, a link goes to the root's `navigate` action first, so `window="new"` opens in place. Call `openWindow` from a button to get a second scene.
 - On an iPad and on macOS, the windows of an app with an account collection [share its rows and its sign-in](#share-an-account-between-windows).
 - `close()` closes the window whose action calls it, also from a dialog or a modal page, and in the action that takes an answer. On macOS, a document with unsaved edits stays open while a dialog covers it. `close(id)` closes a dialog and leaves the window open.
-- On an iPad and on Android, the app's only window stays open. On macOS and Linux, the app ends with its last window.
+- On an iPad and on Android, the app's only window stays open. On macOS, Linux and Windows, the app ends with its last window. On Linux, `exact check` refuses `close()` in a game and in an app with live activities.
 - On macOS, `keepRunning` or a status item keeps the app running, and `close()` then hides its first window as `hideWindow()` does.
 
 ## Share state between windows

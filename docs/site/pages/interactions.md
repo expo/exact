@@ -217,7 +217,7 @@ Each software key calls `keydown` once, with the character, `Enter` or `Backspac
 A canvas does not show text while a person composes it, as in Japanese or Chinese, and has no selection or paste menu. The page hears only the finished characters. Use an `input` or a `textarea` for messages, names and any other text that people write in their own language.
 
 - `exact check` for the web and iOS refuses a `canvas` that nothing draws, such as the one above. Give it a `surface` from a [drawing module or a game](contract-grammar.md#media-and-embedded-content), or on iOS from the app's Rust data crate.
-- Linux and Windows refuse `tabindex`, so a canvas cannot take keys there, even with a `surface`. Use an `input` for typing.
+- Windows refuses `canvas`, and Linux refuses `tabindex`, so a canvas cannot take the focus for a `keydown` action there. Use an `input` for typing. On Linux, a canvas under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) takes the focus without `tabindex`: at a press, or when it appears and nothing else in the window has the focus. The Rust that draws it hears the keys, and a `keydown` action on the canvas does not run.
 - On iOS, the canvas takes the focus only when the app's Rust data crate (`data/Cargo.toml`) draws it. The canvas of a game, or of a type under `surfaces` in `app.json`, passes `exact check ios`, but a tap or `focus("id")` does not give it the focus.
 - On the web, a phone opens its keyboard only for a field. `exact check web` warns about a canvas that asks for it. A hardware keyboard works.
 - On iOS and Android, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. On iOS, it must not have a `press` or `role="separator"`. It never opens the software keyboard, so it takes no `inputmode`.
@@ -795,7 +795,7 @@ component Days:
           text name
 ```
 
-`mandatory` always rests on an element. `scroll-snap-type="x"` does so only when the scroll ends near one. For pages, give each child `width="100%"` and `scroll-snap-align="start"`. On iOS such pages run from edge to edge, also beside a camera. Keep their content clear of it with `padding-left="env(safe-area-inset-left)"` and `padding-right="env(safe-area-inset-right)"`. All hosts take these two attributes on a `scroll`. `scroll-snap-stop="always"`, which keeps a flick from passing an element, works on the web, iOS and Android, and `exact check` refuses it elsewhere.
+`mandatory` always rests on an element. `scroll-snap-type="x"` does so only when the scroll ends near one. A scroller that rests on an element stays on it when the window changes size or content arrives in front of it. For pages, give each child `width="100%"` and `scroll-snap-align="start"`. On iOS such pages run from edge to edge, also beside a camera. Keep their content clear of it with `padding-left="env(safe-area-inset-left)"` and `padding-right="env(safe-area-inset-right)"`. All hosts take these two attributes on a `scroll`. `scroll-snap-stop="always"`, which keeps a flick from passing an element, works on the web, iOS and Android, and `exact check` refuses it elsewhere.
 
 ### Show the shadows of a row of cards
 
@@ -1479,6 +1479,39 @@ component App:
 The distance is measured from the element's own box, where it is on the screen when the finger lands. `inline-start` is the left side in left-to-right text and the right side in right-to-left text. A pan that has started continues outside the strip. A drag that starts elsewhere runs no pan handler of this element, and a `pan` on an element around it can take the drag. `auto`, the default, starts the pan anywhere. Write each value as a literal, on the element with `pan` and without a `gesture`.
 
 `exact check` refuses `-exact-pan-start` on the other hosts. On iOS, macOS and Android, put `pan` on a narrow box along that side.
+
+### Turn a pan off
+
+On the web, `pan=(off ? none : action)` turns the `pan` of an element off while the condition is true. This card stops taking grading drags while its owner draws on it, and the button in it still works:
+
+```contract
+component App:
+  state drawing = false
+  state shift = 0
+  state grade = "none"
+  action move(dx: number, dy: number):
+    shift = shift + dx
+  action release(vx: number, vy: number):
+    grade = shift > 80 ? "good" : "again"
+    shift = 0
+  action cancel:
+    shift = 0
+  action mode:
+    drawing = !drawing
+  view:
+    column height=200 touch-action="pan-y" translate=`${shift}px 0px`
+      pan=(drawing ? none : move)
+      panrelease=release
+      pancancel=cancel
+      button "Draw" press=mode aria-pressed=drawing
+      text `Grade: ${grade}`
+```
+
+Turning the pan off ends a drag at once. The element gets one `pancancel` and no `panrelease`. Without a `pancancel` handler, it gets one `panrelease` with a velocity of zero. A contact that has not become a drag ends without an event. The element and its children stay the same, so a field keeps its text and a canvas its drawing.
+
+While the pan is off, a drag can go to a `pan` on an element around it. A pan that is turned on again starts with the next contact. Write `none` on either side of the choice. `touch-action` does not depend on the condition. Only `pan` takes one.
+
+`exact check` refuses the condition on iOS, macOS and Android. There, name one action in `pan=` and draw the content in a box without `pan` while the pan is off.
 
 ### Place a card beside the hovered element
 

@@ -785,6 +785,8 @@ mod reader {
             NativeEvent::Message | NativeEvent::Load | NativeEvent::Close => Some(*target),
             #[cfg(exact_reader_links)]
             NativeEvent::Navigate => Some(*target),
+            #[cfg(exact_reader_place)]
+            NativeEvent::DocumentScroll => Some(*target),
             _ => None,
         }
     }

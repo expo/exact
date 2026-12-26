@@ -587,3 +587,29 @@ component App
         assert_eq!(window.pixel(200, 100), color);
     }
 }
+
+#[test]
+fn seeded_an_action_closes_the_direct_window() {
+    let source = r##"component App
+  action leave:
+    close()
+  view
+    button press=leave appearance="none" width="100%" height="100%" background-color="#dddddd"
+      text "Leave"
+"##;
+    let mut window = Window::open(source, ONE);
+    window.host.press(100., 100., true);
+    window.host.press(100., 100., false);
+    window.paint();
+    while !window.host.closed {
+        use std::io::Read;
+        let _ = (&window.host.woken)
+            .read(&mut [0; 64])
+            .expect("the window stays open");
+        window.host.receive().unwrap();
+        if window.host.next.is_some() {
+            window.host.turn().unwrap();
+            window.paint();
+        }
+    }
+}

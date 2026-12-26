@@ -288,7 +288,8 @@ class SceneBoxView: SceneLayerNode {
 
   func makeContent() -> MacBoxContent {
     if let childContainer { return childContainer }
-    let content = MacBoxContent(frame: bounds, autoresizes: true)
+    // Translated, its mask would size this box to nothing in a window with Auto Layout.
+    let content = MacBoxContent(frame: bounds)
     content.owner = self
     content.autoresizingMask = [.width, .height]
     childContainer = content

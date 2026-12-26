@@ -294,7 +294,7 @@ fn a_resident_host_refuses_to_move_or_float_a_video_or_report_its_playback() {
         let text = format!("component App\n  state paused = true\n  action back\n    {command}\n  view\n    column\n      video \"assets/clip.mp4\" id=\"clip\" paused=paused {event}\n      button \"Back\" press=back\n");
         fs::write(&source, text).unwrap();
         let (plan, map) = contract::compile_path_mapped(&source).unwrap();
-        let result = super::super::resident::admit(&plan, &map, app, app, None);
+        let result = super::super::resident::admit(&plan, &map, app, app, None, false);
         let error = result.err().map(|error| error.to_string());
         assert_eq!(error.is_some(), !refusal.is_empty(), "{error:?}");
         assert!(error.is_none_or(|e| e.contains(refusal)), "{refusal}");

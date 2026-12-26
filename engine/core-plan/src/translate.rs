@@ -174,7 +174,11 @@ fn binding_in<const SELECT: u32>(
         (Lower::Metadata, _) if SELECT & crate::LISTS != 0 => Some(Binding::NoLayout),
         // A style row another host honours: its literal is held by the plan and read by
         // nothing here.
-        (Lower::Metadata, _) if binding.kind == BindingKind::Style => Some(Binding::NoLayout),
+        (Lower::Metadata, _)
+            if binding.kind == BindingKind::Style || crate::support::noted(binding) =>
+        {
+            Some(Binding::NoLayout)
+        }
         (Lower::Property(Field::Text), Value::Str(s)) => Some(Binding::Text(s)),
         // A literal of the column's kind, as the current engine's rule for a property
         // value takes it: a number is also a string, and an integer has no fraction.
