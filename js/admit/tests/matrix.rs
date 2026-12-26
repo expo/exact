@@ -748,8 +748,18 @@ fn seeded_method_names_are_not_expressions() {
             ("with (obj) { read() }", "with"),
         ] {
             let report = check(src);
-            assert_eq!(report.findings.len(), 1, "{origin:?} {src} {report:?}");
-            let finding = &report.findings[0];
+            // A package reads a host global in the body of a method as in any function.
+            let trapped = origin == ModuleOrigin::NodeModules && src.contains("return process");
+            let (found, other) = match trapped {
+                true => (&report.admitted_traps, &report.findings),
+                false => (&report.findings, &report.admitted_traps),
+            };
+            assert_eq!(
+                (found.len(), other.len()),
+                (1, 0),
+                "{origin:?} {src} {report:?}"
+            );
+            let finding = &found[0];
             assert_eq!(finding.symbol, name);
             assert_eq!(finding.byte_start, src.rfind(name).unwrap());
         }

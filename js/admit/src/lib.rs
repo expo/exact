@@ -841,6 +841,12 @@ fn inspect(
                     Some(TokKind::RBrace | TokKind::Other(','))
                 );
 
+            // The scan above takes the body of a method for a block. The parsed module does not.
+            let in_function = || {
+                in_fn
+                    || origin == ModuleOrigin::NodeModules
+                        && bundle.locals().in_function(base + tok.start)
+            };
             let mut bridge = |symbol, byte_end, reason| {
                 report.bridged_e14.push(Finding {
                     symbol,
@@ -896,7 +902,7 @@ fn inspect(
                         tok.start,
                         end,
                         origin,
-                        in_fn && !assign_lhs,
+                        !assign_lhs && in_function(),
                         is_shorthand,
                         "crypto grant missing or unresolved crypto alias/access",
                     );
@@ -930,7 +936,7 @@ fn inspect(
                         tok.start,
                         end,
                         origin,
-                        in_fn && !assign_lhs,
+                        !assign_lhs && in_function(),
                         is_shorthand,
                         "ungranted Date clock access or alias",
                     );
@@ -992,7 +998,7 @@ fn inspect(
                             tok.start,
                             e,
                             origin,
-                            in_fn && !assign_lhs,
+                            !assign_lhs && in_function(),
                             false,
                             "non-allowlisted Math member (random or alias-exposing inherited method)",
                         );
@@ -1008,7 +1014,7 @@ fn inspect(
                             tok.start,
                             tok.end,
                             origin,
-                            in_fn && !bare_assign_lhs,
+                            !bare_assign_lhs && in_function(),
                             is_shorthand,
                             "unresolved Math alias or dynamic computed access",
                         );
@@ -1034,7 +1040,7 @@ fn inspect(
                         tok.start,
                         tok.end,
                         origin,
-                        (in_fn || absent_member) && !bare_assign_lhs,
+                        !bare_assign_lhs && (absent_member || in_function()),
                         is_shorthand,
                         "ungranted setTimeout",
                     );
@@ -1058,9 +1064,9 @@ fn inspect(
                     tok.start,
                     tok.end,
                     origin,
-                    (in_fn || absent_member)
-                        && !bare_assign_lhs
-                        && !(i > 0 && tokens[i - 1].kind == TokKind::Spread),
+                    !bare_assign_lhs
+                        && !(i > 0 && tokens[i - 1].kind == TokKind::Spread)
+                        && (absent_member || in_function()),
                     is_shorthand,
                     "foreign host or nondeterministic global",
                 );
