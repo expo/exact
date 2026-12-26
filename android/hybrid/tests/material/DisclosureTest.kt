@@ -5,6 +5,8 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
@@ -101,8 +103,9 @@ class DisclosureTest {
     private fun update() {
         scene.revision++
         scene.axTopologyChanged = true
-        canvas.onSceneUpdated()
+        // The order of `publishAppliedScene`, before the canvas draws.
         fields.sync(darkMode = false)
+        canvas.onSceneUpdated()
         canvas.buttons!!.sync()
         shadowOf(Looper.getMainLooper()).idle()
     }
@@ -189,6 +192,18 @@ class DisclosureTest {
         assertSame(canvas, controls!!.findFocus())
     }
 
+    @Test fun theCanvasTakesTheFocusForASummaryOutOfSight() {
+        touch(false)
+        // A view of the app stands below the canvas. The platform gives a lost focus to the first view.
+        page.addView(View(activity).apply { isFocusable = true }, 0, ViewGroup.LayoutParams(100, 100))
+        list.scrollY = 90f
+        update()
+        assertNull(canvas.findViewWithTag<View>(summary.id))
+        assertTrue(canvas.findViewWithTag<View>(clear.id).requestFocus())
+        show(open = false)
+        assertSame(canvas, controls!!.findFocus())
+    }
+
     @Test fun theFocusElsewhereStays() {
         touch(false)
         val other = node(7, 1) { kind = KIND_FIELD; flags = FLAG_EDITABLE; y = 190f; height = 20f }
@@ -201,7 +216,7 @@ class DisclosureTest {
         assertTrue(search.isFocused)
     }
 
-    @Test fun talkBackReadsTheStateAndFollowsAClosingSection() {
+    private fun talkBack() {
         shadowOf(activity.getSystemService(AccessibilityManager::class.java)).apply {
             setEnabled(true)
             setTouchExplorationEnabled(true)
@@ -210,6 +225,10 @@ class DisclosureTest {
         window<Unit>("handleAppVisibility", true)
         update()
         assertEquals(View.VISIBLE, canvas.windowVisibility)
+    }
+
+    @Test fun talkBackReadsTheStateAndFollowsAClosingSection() {
+        talkBack()
         val nodes = canvas.accessibilityNodeProvider
         fun actions() = nodes.createAccessibilityNodeInfo(summary.id)!!.actionList.map { it.id }
         assertTrue(AccessibilityNodeInfo.ACTION_COLLAPSE in actions())
@@ -222,14 +241,35 @@ class DisclosureTest {
         show(open = true)
         assertTrue("Opening moves it", nodes.createAccessibilityNodeInfo(summary.id)!!.isAccessibilityFocused)
 
-        assertTrue(edit.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null))
+        val note = edit
+        assertTrue(note.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null))
+        // A view that leaves clears the focus of the screen reader, so it leaves first.
+        val moved = mutableListOf<Boolean>()
+        page.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onRequestSendAccessibilityEvent(host: ViewGroup, child: View, event: AccessibilityEvent): Boolean {
+                if (child === canvas && event.eventType == AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED) {
+                    moved.add(note.isShown)
+                }
+                return super.onRequestSendAccessibilityEvent(host, child, event)
+            }
+        }
         show(open = false)
+        assertEquals("The summary takes the focus once, after the field has left", listOf(false), moved)
         assertTrue(nodes.createAccessibilityNodeInfo(summary.id)!!.isAccessibilityFocused)
         // An action that was read before the section closed runs nothing.
         sent.clear()
         assertFalse(nodes.performAction(summary.id, AccessibilityNodeInfo.ACTION_COLLAPSE, null))
         assertTrue(nodes.performAction(summary.id, AccessibilityNodeInfo.ACTION_EXPAND, null))
         assertEquals(listOf("press ${summary.id}"), sent)
+    }
+
+    @Test fun talkBackFollowsAClosingSectionInASheet() {
+        canvas.renderRootOverride = list.id
+        talkBack()
+        val nodes = canvas.accessibilityNodeProvider
+        assertTrue(nodes.performAction(clear.id, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null))
+        show(open = false)
+        assertTrue(nodes.createAccessibilityNodeInfo(summary.id)!!.isAccessibilityFocused)
     }
 
     @Test fun aHeldKeyPressesTheSummaryOnce() {
@@ -298,6 +338,31 @@ class DisclosureTest {
         assertEquals("", pin.text.toString())
         show(open = true)
         assertFalse(edit.isFocused)
+    }
+
+    @Test fun aClosedFieldThatTurnsIntoAPasswordLeavesNoEditor() {
+        for (whileItCloses in listOf(false, true)) {
+            field.fieldHints = null
+            show(open = true)
+            val note = edit
+            note.append("Milk")
+            if (!whileItCloses) show(open = false)
+            field.fieldHints = FieldHints(SECURE_BIT, 0)
+            show(open = false)
+            assertNull("The password keeps what was typed before", note.parent)
+            show(open = true)
+            assertNotSame(note, edit)
+        }
+    }
+
+    @Test fun aClosedFieldThatTurnsIntoSomethingElseLeavesNoEditor() {
+        val note = edit
+        show(open = false)
+        field.kind = 0
+        field.flags = 0
+        scene.editableIds.clear()
+        update()
+        assertNull(note.parent)
     }
 
     @Test fun aHostThatEndsDropsItsClosedEditors() {

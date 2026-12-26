@@ -36,13 +36,20 @@ internal fun SceneState.openerOf(id: Int): SceneNode? {
     return opener
 }
 
+/** Whether a closed section may keep this editor: its node is still the same field, and not a password. */
+private fun SceneState.keeps(id: Int, editor: ExactFieldHost.FieldBinding): Boolean {
+    val node = nodes[id] ?: return false
+    val secure = ((node.fieldHints?.traits ?: 0) and SECURE_BIT) != 0
+    return node.generation == editor.generation && node.isEditable && !secure && !editor.isSecure
+}
+
 /** Drop the editors that no closed section holds any more, or all of them. */
 internal fun ExactFieldHost.dropClosed(all: Boolean = false) {
     // A page that comes back must not open the keyboard for a field that its section hides.
     savedFocusByScope.values.removeIf { scene.openerOf(it.nodeId) != null }
     closed.entries.removeIf { (id, editor) ->
         val binding = editor.binding
-        val kept = !all && scene.nodes[id]?.generation == binding.generation
+        val kept = !all && scene.keeps(id, binding)
         if (!kept) {
             binding.view.binding = null
             binding.view.onCompositionChanged = null
@@ -60,10 +67,7 @@ internal fun ExactFieldHost.closeEditors(live: Set<Int>, canvas: ExactCanvasView
         val edit = binding.view
         val editor = ClosedEditor(binding)
         edit.pendingWindowFocus = null
-        if (edit.isAccessibilityFocused) {
-            canvas?.accessibilityNodeProvider
-                ?.performAction(opener.id, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
-        }
+        val read = edit.isAccessibilityFocused
         if (edit.isFocused) {
             edit.context.getSystemService(InputMethodManager::class.java)
                 ?.hideSoftInputFromWindow(edit.windowToken, 0)
@@ -71,9 +75,14 @@ internal fun ExactFieldHost.closeEditors(live: Set<Int>, canvas: ExactCanvasView
             // stands for a control without a view of its own for the keyboard.
             if (canvas?.findViewWithTag<View>(opener.id)?.requestFocus() != true) canvas?.requestFocus()
         }
-        // The text of a password does not outlive its field.
-        if (binding.isSecure) continue
+        // A view that hides clears the focus of the screen reader, so it hides before the summary takes it.
         edit.visibility = View.GONE
+        if (read) {
+            canvas?.accessibilityNodeProvider
+                ?.performAction(opener.id, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+        }
+        // `retireExcept` removes the rest.
+        if (!scene.keeps(id, binding)) continue
         closed[id] = editor
         bindings.remove(id)
     }

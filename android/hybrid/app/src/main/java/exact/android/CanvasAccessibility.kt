@@ -276,10 +276,14 @@ internal class CanvasAccessibility(
     }
 
     private fun reconcileSavedVisitFocus() {
+        // A section can close in a sheet too, which saves no visits.
+        if (DISCLOSURES && enabled && stale && axFocusedId != HOST_VIEW_ID && isRestoreSurfaceReady()) {
+            refresh()
+            maybeRestorePendingAxFocus()
+        }
         if (!enabled || view.renderRootOverride != 0 || !isRestoreSurfaceReady()) return
         if (stale && (axFocusedId != HOST_VIEW_ID || savedAxFocusByVisit.isNotEmpty())) {
             refresh()
-            if (DISCLOSURES) maybeRestorePendingAxFocus()
         }
         if (axFocusedId != HOST_VIEW_ID || savedAxFocusByVisit.isEmpty()) return
         val iter = savedAxFocusByVisit.entries.iterator()

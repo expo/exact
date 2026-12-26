@@ -1005,7 +1005,7 @@ pub(crate) fn summary(attrs: &mut Vec<Attr>, drawn: bool, host: Option<&str>, sp
                 n("gap", gap, span),
             ]);
         }
-        if drawn && host == Some("android") {
+        if host == Some("android") {
             // Android's smallest touch target. Padding counts toward it.
             sheet.extend([
                 s("box-sizing", "border-box", span),
