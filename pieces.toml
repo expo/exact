@@ -2209,7 +2209,7 @@ grow = [
   [15, "A Mac app hears the playback events and the failures of its videos, linked only when it handles one."],
   [149, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
   [206, "A tab with a picture from the web, such as a person's avatar, shows it in the native iOS tab bar."],
-  [290, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
+  [38, "Open a dialog from a menu item on every host. An item of an iOS menu can carry `commandfor` and `command=\"show-modal\"`."],
 ]
 
 [[piece]]
@@ -3449,6 +3449,7 @@ grow = [
   [4, "Give the row geometry of a list its own file. `engine/core-plan/src/lists.rs` held 1,410 of the 1,500 lines that a file may have."],
   [2, "Name a file by its place in the app behind a symbolic link. A step of `exact test` that names a style names its file from the app's folder, as in `app.contract:9`."],
   [111, "A tab with a picture from the web, such as a person's avatar, shows it in the native iOS tab bar."],
+  [19, "Open a dialog from a menu item on every host. An item of an iOS menu can carry `commandfor` and `command=\"show-modal\"`."],
 ]
 
 [[piece]]
@@ -3871,7 +3872,6 @@ grow = [
     [5, "Keep the readback staging preference across Vulkan recovery (LLP 1187 D2)."],
     [202, "Reuse bounded CPU stroke coverage and test invalidation and eviction (LLP 1187 D5)."],
     [31, "Retain a single overlay replay through completion (LLP 1231.000 D11)."],
-  [949, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
 ]
 
 [[piece]]
@@ -4043,7 +4043,6 @@ grow = [
   [43, "Preview and package a game with the files it declares. A name in `files` may begin with ./ in the web preview and in a delivery, as `html` may."],
   [1, "An Android app can play, schedule and change its own short sounds."],
   [27, "Allow the loader of an app's own provider in the reload policy. The provider that an author writes in Rust for a desktop app is a library in the program's folder, which the program loads."],
-  [199, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
 ]
 
 [[piece]]
@@ -4995,6 +4994,7 @@ grow = [
   [67, "An Android panel, menu or hint opens beside the box that position-anchor names, follows it and moves to its button when the box is gone."],
   [3, "A declared sound repeats without a gap until it is stopped or its page is left, on the web, iOS, macOS and Android."],
   [67, "Send an app file or a range of it from exact:http on Android. `exactBodyFrom` of `fetch` was refused on Android."],
+  [34, "Open a dialog from a menu item on every host. An item of an iOS menu can carry `commandfor` and `command=\"show-modal\"`."],
 ]
 
 [[piece]]
@@ -6667,7 +6667,7 @@ grow = [
   [6, "A Mac app hears the playback events and the failures of its videos, linked only when it handles one."],
   [19, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
   [1, "A tab with a picture from the web, such as a person's avatar, shows it in the native iOS tab bar."],
-  [3, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
+  [6, "Open a dialog from a menu item on every host. An item of an iOS menu can carry `commandfor` and `command=\"show-modal\"`."],
 ]
 
 [[piece]]
