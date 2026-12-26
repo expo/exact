@@ -536,7 +536,7 @@ fn a_canvas_asks_for_the_keyboard_while_its_input_mode_is_text() {
       canvas tabindex=0 inputmode=(typing ? "text" : "none") keydown=hear testId="bound"
       canvas tabindex=0 inputmode="text" testId="deaf"
       canvas tabindex=0 keydown=hear testId="plain"
-      view tabindex=0 inputmode="text" keydown=hear testId="box"
+      view tabindex=0 keydown=hear testId="box"
 "#,
     )
     .unwrap();

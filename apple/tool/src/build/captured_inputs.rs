@@ -363,6 +363,7 @@ pub(super) fn emit_field_entries(
     sources.swift(fields.submit, "swift/FieldSubmit");
     if fields.canvas && fields.commands {
         sources.swift(true, "swift/FieldFocus");
+        sources.focus(true);
         super::sharing::emit_drain(None, false, sources, header, swift);
     }
     let prefix = if let Some(origin) = fields.origin {
@@ -374,6 +375,7 @@ pub(super) fn emit_field_entries(
             .selected
             .expect("a UIKit field selects the shown-input session");
         sources.swift(fields.commands || fields.autofocus, "swift/FieldFocus");
+        sources.focus(fields.commands || fields.autofocus);
         sources.swift(fields.autofocus, "swift/FieldAutofocus");
         if fields.commands {
             super::sharing::emit_drain(Some(inputs), fields.companion, sources, header, swift);

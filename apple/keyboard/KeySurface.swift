@@ -153,8 +153,8 @@ func isKeySurface(_ responder: UIResponder) -> Bool { responder is any KeySurfac
 
 @MainActor
 func applySurfaceCommand(_ session: SessionView, _ kind: UInt32, _ id: UInt32) {
-  if kind == 2 {
-    (session.views[id] as? any KeySurface)?.becomeFirstResponder()
+  if kind == 2, let surface = session.views[id] as? any KeySurface {
+    _ = session.takeFocus(id, surface)
   } else if kind == 3 {
     session.views.values.first { $0.isFirstResponder && $0 is any KeySurface }?
       .resignFirstResponder()

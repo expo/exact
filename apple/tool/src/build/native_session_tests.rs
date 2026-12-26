@@ -383,6 +383,36 @@ fn seeded_host_commands_work_with_a_plan_that_has_no_commands_yet() {
 }
 
 #[test]
+fn a_focus_command_for_a_box_needs_the_command_drain() {
+    let plan = contract::compile(
+        r#"component App:
+  state last = ""
+  action hear(key: string):
+    last = key
+  action go:
+    focus("box")
+  view:
+    column:
+      button "Go" press=go
+      view id="box" tabindex=0 keydown=hear
+"#,
+    )
+    .unwrap();
+    let missing = refusals(host_without("command_drain"), &plan);
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert_eq!(missing[0].0, "command_drain");
+    let bindings = host_without("").emit(&plan).unwrap();
+    for file in [
+        "apple/keyboard/KeySurface.swift",
+        "apple/swift/TakeFocus.swift",
+    ] {
+        let path = crate::root().join(file);
+        let linked = bindings.required_sources.iter().filter(|f| **f == path);
+        assert_eq!(linked.count(), 1, "{file}");
+    }
+}
+
+#[test]
 fn seeded_editor_commands_bring_their_sources() {
     let plan = plan(
         r#"column:

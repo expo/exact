@@ -644,4 +644,21 @@ fn a_canvas_keeps_its_keyboard_mode_and_check_says_a_phone_ignores_it() {
         assert_eq!(ids == ["web.canvas-keyboard"], warns, "{findings:?}");
         assert_eq!(ids.is_empty(), !warns, "{findings:?}");
     }
+    let source = r#"component App:
+  state last = ""
+  action hear(key: string):
+    last = key
+  view:
+    column:
+      view tabindex=0 inputmode="text" keydown=hear
+      text last
+"#;
+    let (_dir, request) = fixture(source);
+    let findings = crate::check_source(&request.app.join("app.contract"), source);
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.message.contains("inputMode is not supported on a view")),
+        "{findings:?}"
+    );
 }

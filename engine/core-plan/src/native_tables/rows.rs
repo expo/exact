@@ -59,6 +59,11 @@ pub(super) fn check<const MASK: u8, const POPOVERS: bool>(
                 {
                     |s| matches!(&*s.to_ascii_lowercase(), "text" | "none")
                 }
+                Some(PropId::InputMode)
+                    if MASK & super::FIELD != 0 && node.node_type == NodeType::View as u8 =>
+                {
+                    |_| false
+                }
                 _ if MASK & super::FIELD == 0 || node.node_type != NodeType::TextInput as u8 => {
                     continue;
                 }

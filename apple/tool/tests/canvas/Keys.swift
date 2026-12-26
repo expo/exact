@@ -21,7 +21,7 @@ final class Observe: XCTestCase {
   @MainActor override func setUp() async throws {
     continueAfterFailure = false
     app.launch()
-    XCTAssertTrue(app.buttons["Clear"].waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(app.buttons["Enter"].waitForExistence(timeout: 10), app.debugDescription)
   }
 
   @MainActor func press(_ keys: String...) {
@@ -89,5 +89,41 @@ final class Observe: XCTestCase {
     press("b")
     expect("Log a|b|")
     expect("Draft hell")
+  }
+
+  @MainActor func testFocusCommands() {
+    app.buttons["Enter"].tap()
+    press("a")
+    for refused in ["Hidden", "Covered"] {
+      app.buttons[refused].tap()
+      press("b")
+    }
+    expect("Log a|b|b|")
+    expect("Box")
+    app.buttons["Write"].tap()
+    press("7")
+    expect("Draft 7")
+    app.buttons["Leave"].tap()
+    press("n")
+    expect("Draft 7")
+    expect("Log a|b|b|")
+  }
+
+  // This app has no field, so only the canvas can make the page shorter.
+  @MainActor func testPageEndsAboveKeyboard() {
+    let canvas = app.descendants(matching: .any)["terminal"].firstMatch
+    let whole = canvas.frame
+    app.buttons["Enter"].tap()
+    let keyboard = app.keyboards.firstMatch
+    // As above, the first key brings the software keyboard onto the screen.
+    press("s")
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+    keyboard.keys["t"].tap()
+    expect("Log s|t|")
+    let above = NSPredicate { _, _ in canvas.frame.maxY <= keyboard.frame.minY }
+    let settled = XCTNSPredicateExpectation(predicate: above, object: nil)
+    let result = XCTWaiter().wait(for: [settled], timeout: 5)
+    XCTAssertEqual(result, .completed, "\(whole) \(canvas.frame) \(keyboard.frame)")
+    XCTAssertGreaterThan(canvas.frame.height, 100)
   }
 }

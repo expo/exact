@@ -988,8 +988,8 @@ component App
 
 #[cfg(exact_native)]
 #[test]
-fn a_canvas_asks_for_a_text_keyboard_or_none() {
-    let missing = |mode| {
+fn a_canvas_asks_for_a_text_keyboard_or_none_and_a_view_for_no_keyboard() {
+    let missing = |tag, mode| {
         let plan = contract::compile(&format!(
             r#"component App
   state on = false
@@ -997,7 +997,7 @@ fn a_canvas_asks_for_a_text_keyboard_or_none() {
     on = !on
   view
     column
-      canvas tabindex=0 inputmode={mode} keydown=hear
+      {tag} tabindex=0 inputmode={mode} keydown=hear
 "#
         ))
         .unwrap();
@@ -1007,13 +1007,18 @@ fn a_canvas_asks_for_a_text_keyboard_or_none() {
             .missing
     };
     for mode in [r#""text""#, r#"(on ? "text" : "none")"#] {
-        assert!(missing(mode).is_empty(), "{mode}");
+        assert!(missing("canvas", mode).is_empty(), "{mode}");
     }
-    for mode in [r#""email""#, r#"(on ? "numeric" : "none")"#] {
+    for (tag, mode) in [
+        ("canvas", r#""email""#),
+        ("canvas", r#"(on ? "numeric" : "none")"#),
+        ("view", r#""text""#),
+        ("view", r#""none""#),
+    ] {
         assert_eq!(
-            missing(mode).get("value.prop.inputMode"),
+            missing(tag, mode).get("value.prop.inputMode"),
             Some(&1),
-            "{mode}"
+            "{tag} {mode}"
         );
     }
 }

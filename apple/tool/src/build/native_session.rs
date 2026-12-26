@@ -253,6 +253,7 @@ impl Host {
             || commands.share
             || commands.open_url
             || commands.player
+            || commands.key_surface
             || owner.element_scroll
             || scheme;
 
@@ -370,6 +371,7 @@ impl Host {
         let separator = selection::separator_keys(plan);
         files.swift(separator, "swift/Separator");
         files.swift(selection::key_box(plan), "keyboard/KeySurface");
+        files.focus(selection::key_box(plan));
         let keys = selection::window_keys(plan) || separator;
         let receiver = hooks.gesture_commits || hooks.layout_pan.is_some();
         let receivers = [flags.field_policy, submit, keys, hooks.hover, receiver];

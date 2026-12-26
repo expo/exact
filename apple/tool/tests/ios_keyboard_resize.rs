@@ -20,6 +20,8 @@ const KEYBOARD_LINKS_SWIFT: &str = include_str!("navigation/KeyboardLinks.swift"
 
 #[path = "keyboard/harness.rs"]
 mod harness;
+#[path = "keyboard/repeat.rs"]
+mod repeat;
 use harness::KEYBOARD_RESIZE_HARNESS_SWIFT;
 
 #[test]
@@ -36,7 +38,10 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     let app_src = app.replacen("@main\n", "", 1);
     let kb_src = include_str!("../../keyboard/KeyboardHost.swift");
     let field_src = include_str!("../../swift/FieldCommands.swift");
-    let focus = include_str!("../../swift/FieldFocus.swift");
+    let focus = concat!(
+        include_str!("../../swift/FieldFocus.swift"),
+        include_str!("../../swift/TakeFocus.swift")
+    );
     let autofocus = include_str!("../../swift/FieldAutofocus.swift");
     let search = include_str!("../../search/HeaderSearch.swift");
     let start = search
