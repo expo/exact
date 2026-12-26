@@ -12,6 +12,7 @@ func argument(_: String) -> String? { nil }
 enum SceneTable: UInt32 {
   case scrollpolicy, chrome, authored
   case paintorder, cliprect, slop, textcolour, paint, boxshadow, lineargradient, effect
+  case keyframeanim, pressfeedback, gesture, transform
 }
 enum SceneFlag {
   static let pressable: UInt32 = 1 << 0
@@ -51,6 +52,10 @@ struct ExactScenePaint {
 }
 struct ExactSceneBoxShadow { var node: UInt32 = 0 }
 struct ExactSceneEffect { var opacity: Float = 1 }
+struct ExactSceneKeyframeAnim {}
+struct ExactScenePressFeedback { var flags: UInt32 = 0, bg_light: UInt32 = 0, bg_dark: UInt32 = 0 }
+struct ExactSceneGesture { var style_mask: UInt32 = 0 }
+struct ExactSceneTransform { var transitions: UInt32 = 0 }
 struct ExactSceneGradientStop {
   var at: Float = 0
   var rgba: UInt32 = 0

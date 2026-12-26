@@ -594,3 +594,69 @@ fn alpha_shadows_follow_glyphs_and_filtered_children() -> Result<()> {
             .into(),
     )
 }
+
+/// The share of its bounding box that a colour covers. The other channels stay dark.
+fn coverage(image: &Pixels, channel: usize) -> f64 {
+    let (mut count, mut low, mut high) = (0, (usize::MAX, usize::MAX), (0, 0));
+    for y in image.height / 8..image.height * 7 / 8 {
+        for x in 0..image.width {
+            let rgb = image.rgb(x, y);
+            if (0..3).all(|i| (rgb[i] > 40) == (i == channel)) {
+                count += 1;
+                low = (low.0.min(x), low.1.min(y));
+                high = (high.0.max(x), high.1.max(y));
+            }
+        }
+    }
+    if count == 0 {
+        return 0.0;
+    }
+    count as f64 / ((high.0 - low.0 + 1) * (high.1 - low.1 + 1)) as f64
+}
+
+#[test]
+#[ignore = "measures the rendered rings of see-through boxes on an iOS simulator"]
+fn outer_shadows_stop_at_the_border_of_their_box() -> Result<()> {
+    let _lease = super::super::appearance_lease()?;
+    let source = super::paint_source(
+        r##"keyframes dim:
+  from opacity=1
+  to opacity=0.5
+
+component App:
+  view:
+    column height="100%" justify-content="center" align-items="center" gap=48 background-color="#000000":
+      view width=100 height=60 box-shadow="0 0 0 10px #ff0000"
+      view width=100 height=60 opacity=0.5 background-color="#000000" box-shadow="0 0 0 10px #00ff00"
+      view width=100 height=60 background-color="#000000" box-shadow="0 0 0 10px #0000ff" animation="dim 100ms linear forwards"
+"##,
+    )?;
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "outer-shadows",
+        &source,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("outer-shadows-{}", std::process::id()))?;
+    device.install(&product)?;
+    let pid = device.start(&product, &[])?;
+    let path = source.with_extension("png");
+    let mut rings = [0.0; 3];
+    for _ in 0..SCREENSHOT_ATTEMPTS {
+        simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
+        let image = Pixels::read(&path)?;
+        rings = [0, 1, 2].map(|channel| coverage(&image, channel));
+        // A 10-point ring covers 3,600 of the 120 by 80 points that it spans.
+        if rings.iter().all(|ring| (ring - 0.375).abs() < 0.01) {
+            eprintln!("Red, green and blue rings cover {rings:?}");
+            device.stop(pid)?;
+            return device.delete();
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    Err(format!("expected three hollow rings, their colours cover {rings:?}").into())
+}

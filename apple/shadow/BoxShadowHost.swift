@@ -7,6 +7,28 @@ private func drawnAlpha<T>(_: T, _ effect: ExactSceneEffect?) -> CGFloat {
   CGFloat(effect?.opacity ?? 1)
 }
 
+/// Whether the shadow behind a box can show through it, at rest or in a motion.
+@MainActor private func showsThrough(
+  _ node: ExactSceneNode, _ paint: ExactScenePaint, _ snapshot: Snapshot, _ before: Bool
+) -> Bool {
+  let id = node.node
+  if drawnAlpha(node, snapshot.row(id, .effect)) < 1 { return true }
+  if paint.background_light & paint.background_dark & 255 != 255 { return true }
+  if snapshot.row(id, .keyframeanim) as ExactSceneKeyframeAnim? != nil { return true }
+  let press: ExactScenePressFeedback? = snapshot.row(id, .pressfeedback)
+  // Flag 1 is a pressed opacity and 8 a pressed background.
+  if let press {
+    let opaque = press.flags & 8 == 0 || press.bg_light & press.bg_dark & 255 == 255
+    if press.flags & 1 != 0 || !opaque { return true }
+  }
+  // Style 8 is an opacity that a gesture drives.
+  let gesture: ExactSceneGesture? = snapshot.row(id, .gesture)
+  if let gesture, gesture.style_mask & 8 != 0 { return true }
+  // A transition of opacity (2) or background (64) starts from what the box showed before.
+  let motion: ExactSceneTransform? = snapshot.row(id, .transform)
+  return before && (motion?.transitions ?? 0) & 66 != 0
+}
+
 /// Session-owned outer and inset shadows (LLP 1258.003 D2).
 @MainActor final class BoxShadowHost {
   // The border painter reuses plain CALayers for square border strips.
@@ -43,15 +65,13 @@ private func drawnAlpha<T>(_: T, _ effect: ExactSceneEffect?) -> CGFloat {
     }
 
     @MainActor mutating func shape(
-      _ session: SessionView, _ size: CGSize, _ p: ExactScenePaint, _ alpha: CGFloat,
+      _ session: SessionView, _ size: CGSize, _ p: ExactScenePaint, _ cut: Bool,
       _ wireChanged: Bool
     ) {
       let edges = SIMD4(p.top, p.right, p.bottom, p.left)
       let corners = SIMD8(
         p.top_left_x, p.top_left_y, p.top_right_x, p.top_right_y,
         p.bottom_right_x, p.bottom_right_y, p.bottom_left_x, p.bottom_left_y)
-      // An opaque box hides the shadow under it. Only other boxes pay for a mask.
-      let cut = alpha < 1 || p.background_light & p.background_dark & 255 != 255
       guard wireChanged || box != (size, edges, corners, cut) else { return }
       box = (size, edges, corners, cut)
 
@@ -62,6 +82,7 @@ private func drawnAlpha<T>(_: T, _ effect: ExactSceneEffect?) -> CGFloat {
         if layer.shadowPath != path {
           joinLayout(session, layer, ["shadowPath"]) { layer.shadowPath = path }
         }
+        // A box that stays opaque hides the shadow under it. Only other boxes pay for a mask.
         guard cut else {
           layer.mask = nil
           continue
@@ -173,9 +194,9 @@ private func drawnAlpha<T>(_: T, _ effect: ExactSceneEffect?) -> CGFloat {
       entry.owner = observed
       entry.unregister = observed.map { observeAppearance(of: $0, id: id) }
     }
-    entry.shape(
-      session, frame.size, snapshot.row(id, .paint) ?? ExactScenePaint(),
-      drawnAlpha(node, snapshot.row(id, .effect)), wireChanged)
+    let paint = snapshot.row(id, .paint) ?? ExactScenePaint()
+    let cut = showsThrough(node, paint, snapshot, entry.box.3)
+    entry.shape(session, frame.size, paint, cut, wireChanged)
     let (z, transform) = (targetHostLayer?.zPosition ?? 0, targetHostLayer?.transform)
     let anchor = paintLayer?.superlayer == nil ? targetView?.layer : paintLayer
 

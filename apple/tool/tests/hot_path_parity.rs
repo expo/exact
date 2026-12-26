@@ -179,6 +179,7 @@ final class Snapshot {
   var scrollEdges: [UInt32: ExactSceneScrollEdge] = [:]
   var boxShadows: [UInt32: ExactSceneBoxShadow] = [:]
   var effects: [UInt32: ExactSceneEffect] = [:]
+  var motions: [SceneTable: Any] = [:]
   var vectorPaints: [UInt32: ExactSceneVectorPaint] = [:]
   var subtreeCalls = 0
   var shadowReads = 0
@@ -205,6 +206,7 @@ final class Snapshot {
       return boxShadows[id] as? T
     case .vectorpaint: return vectorPaints[id] as? T
     case .effect: return effects[id] as? T
+    case .keyframeanim, .pressfeedback, .gesture, .transform: return motions[table] as? T
     default: return nil
     }
   }
@@ -556,6 +558,7 @@ final class TrackCompletion: NSObject, CAAnimationDelegate {}
   let host = SessionView()
   let snap = host.snapshot!
   var node = ExactSceneNode()
+  node.node = 7
   (node.node, node.width, node.height) = (7, 80, 40)
   snap.nodes[7] = node
   let wire = makeShadowWire([
@@ -612,6 +615,7 @@ final class TrackCompletion: NSObject, CAAnimationDelegate {}
     (inset: true, ox: 0, oy: 2, blur: 6, spread: 1, light: 0x1122_3340, dark: 0xccdd_ee80),
   ])
   var node = ExactSceneNode()
+  node.node = 7
   node.x = 10
   node.y = 20
   node.width = 200
@@ -677,15 +681,44 @@ final class TrackCompletion: NSObject, CAAnimationDelegate {}
   snap.paints[7]?.background_dark = 0x0000_00ff
   host.syncBoxShadow(7)
   require(outer0.mask == nil, "an opaque box needs no mask")
+  func masked(_ table: SceneTable, _ row: Any?) -> Bool {
+    snap.motions[table] = row
+    host.syncBoxShadow(7)
+    return outer0.mask != nil
+  }
+  snap.paints[7]?.background_dark = 0x0000_00ff
+  var press = ExactScenePressFeedback()
+  press.flags = 4
+  require(!masked(.pressfeedback, press), "a pressed scale leaves an opaque box opaque")
+  (press.flags, press.bg_light, press.bg_dark) = (8, 0x0000_00ff, 0xffff_ffff)
+  require(!masked(.pressfeedback, press), "an opaque pressed background needs no mask")
+  press.bg_dark = 0xffff_ff80
+  require(masked(.pressfeedback, press), "a translucent pressed background needs the mask")
+  press.flags = 1
+  require(masked(.pressfeedback, press), "a pressed opacity needs the mask")
+  require(!masked(.pressfeedback, nil), "the mask outlived the press row")
+  require(masked(.keyframeanim, ExactSceneKeyframeAnim()), "keyframes can fade an opaque box")
+  require(!masked(.keyframeanim, nil), "the mask outlived the keyframes")
+  var gesture = ExactSceneGesture()
+  gesture.style_mask = 7
+  require(!masked(.gesture, gesture), "a dragged box stays opaque")
+  gesture.style_mask = 8
+  require(masked(.gesture, gesture), "a gesture can fade an opaque box")
+  require(!masked(.gesture, nil), "the mask outlived the gesture")
+  var motion = ExactSceneTransform()
+  motion.transitions = 2
+  require(!masked(.transform, motion), "an opaque box that never fades needs no mask")
   snap.effects[7] = ExactSceneEffect(node: 7, opacity: 0.5, interactive: 1, disabled_styled: 0)
-  host.syncBoxShadow(7)
-  require(outer0.mask != nil, "a faded box shows the shadow behind it")
+  require(masked(.transform, motion), "a faded box shows the shadow behind it")
   snap.effects[7] = nil
+  require(masked(.transform, motion), "the mask must stay while the box fades in")
+  require(!masked(.transform, nil), "the mask outlived the fade")
   snap.paints[7]?.background_dark = 0x0000_0080
   host.syncBoxShadow(7)
   require(outer0.mask != nil, "a box that is translucent in dark needs its mask")
   snap.paints[7] = paint
   host.syncBoxShadow(7)
+  require(snap.shadowReads == 19, "a mask change must read the shadow row once")
   snap.shadowReads = 2
   let savedOuterPath = outer0.shadowPath!
   let savedInsetPath = inset0.shadowPath!
