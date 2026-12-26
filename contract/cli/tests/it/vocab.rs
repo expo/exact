@@ -93,6 +93,7 @@ fn event_records_and_recipe_words_answer_in_one_lookup() {
         "ScrollEvent",
         "TapEvent",
         "PanEvent",
+        "ImageLoadEvent",
         "sequence",
         "keyframes",
     ]));
@@ -101,6 +102,7 @@ fn event_records_and_recipe_words_answer_in_one_lookup() {
         "PanEvent: an event record, its fields dx: number, dy: number, clause: number",
         "ScrollEvent: an event record, its fields scrollLeft: number, scrollTop: number",
         "\n  `scroll=act` calls `action act(scrollLeft: number, scrollTop: number)`",
+        "ImageLoadEvent: an event record, its fields naturalWidth: number, naturalHeight: number",
         "sequence: the recipe docs/recipes/sequencer.md",
         "keyframes: the recipe docs/recipes/motion.md",
     ] {

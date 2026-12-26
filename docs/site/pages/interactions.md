@@ -880,7 +880,7 @@ See [Motion and gestures](motion.md#gestures) for the gesture clauses, their def
 
 ### Track one hold
 
-On the web, Exact sends `pointerdown`, `pointermove` and `pointerup` only for the primary pointer. With two fingers down, lifting the first ends the hold. The second finger doesn't take over. Contract's `PointerEvent` has no `isPrimary` field, and both touches can report `button == 0`.
+On the web, Exact sends `pointerdown`, `pointermove` and `pointerup` only for the primary pointer. With two fingers down, lifting the first ends the hold. The second finger doesn't take over. `e.isPrimary` is therefore true in these three handlers.
 
 Bind all three handlers on the same control for pointer capture on the web. The control keeps receiving moves and the release even if the pointer leaves its bounds. Save `e.pointerId` on `pointerdown` and handle only the moves and release that match it.
 

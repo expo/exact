@@ -111,18 +111,27 @@ fn event_commands<'a>(plan: &'a Plan, action: ActionsId) -> BTreeSet<&'a str> {
 }
 
 /// The event argument of a component's callback, when `action` acts on the event. The
-/// handler's kind must admit the command, as it must for an action on the element itself.
+/// handler's kind must know the command, as it must for an action on the element itself.
 pub(crate) fn callback_event(
     plan: &Plan,
     action: ActionsId,
     handler: Option<EventKind>,
 ) -> Result<Option<String>, String> {
     let names = event_commands(plan, action);
-    let refused = |name: &&&str| handler.is_some_and(|event| !admits(event, name));
-    match names.iter().find(refused) {
-        Some(name) => Err(unlowered(name)),
-        None => Ok((!names.is_empty()).then(|| "e".to_owned())),
+    let Some(event) = handler else {
+        return Ok((!names.is_empty()).then(|| "e".to_owned()));
+    };
+    let refused = |name: &&&str| !admits(event, name) && !inert(event, name);
+    if let Some(name) = names.iter().find(refused) {
+        return Err(unlowered(name));
     }
+    if !names.iter().any(|name| admits(event, name)) {
+        return Ok(None);
+    }
+    // A focus event that a removed element replays has no `preventDefault`.
+    let focus = matches!(event, EventKind::Focusin | EventKind::Focusout) && names.len() == 2;
+    let stop_only = "{preventDefault(){},stopPropagation:()=>e.stopPropagation()}";
+    Ok(Some(choose(focus, stop_only, "e").to_owned()))
 }
 
 /// Whether a handler of this kind can run the event command.
@@ -136,8 +145,21 @@ fn admits(event: EventKind, name: &str) -> bool {
         || name == "preventDefault"
             && matches!(
                 event,
-                E::Wheel | E::Cancel | E::Beforeunload | E::Beforeinput | E::Paste
+                E::Wheel | E::Cancel | E::Beforeunload | E::Beforeinput | E::Copy | E::Paste
             )
+        || name == "stopPropagation" && matches!(event, E::Focusin | E::Focusout)
+}
+
+/// Whether the event command does nothing in a handler of this kind, as in a browser: the event
+/// cannot be canceled, or no element around this one hears it. An action that other handlers share
+/// can then call the command. A field's `input` and `change` stay refused, because an author who
+/// cancels one means `beforeinput`.
+fn inert(event: EventKind, name: &str) -> bool {
+    use EventKind as E;
+    matches!(
+        event,
+        E::Hover | E::Focus | E::Blur | E::Focusin | E::Focusout | E::Scroll | E::Close | E::Toggle
+    ) || name == "stopPropagation" && matches!(event, E::Copy | E::Paste)
 }
 
 fn unlowered(name: &str) -> String {
@@ -666,6 +688,11 @@ pub(crate) fn lower(
             if handler.is_some_and(|site| admits(site.event, name)) =>
         {
             return Ok(format!("browserCommands.push([()=>e.{name}()]);"));
+        }
+        ("preventDefault" | "stopPropagation", [])
+            if handler.is_some_and(|site| inert(site.event, name)) =>
+        {
+            return Ok(";".into());
         }
         // A timer can also run a component's callback, then without an event.
         ("preventDefault" | "stopPropagation", []) if callback => {

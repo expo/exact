@@ -292,7 +292,8 @@ fn a_touch_reaches_an_action_that_reads_the_character_under_it() {
         r#"component App:
   state start = 0
   action inspect(e: PointerEvent):
-    start = e.characterRange?.start ?? -1
+    if e.isPrimary:
+      start = e.characterRange?.start ?? -1
   view:
     text "生" testId="word" pointerdown=inspect
 "#,

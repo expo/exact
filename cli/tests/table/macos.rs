@@ -366,6 +366,31 @@ fn a_character_range_requires_a_host_that_measures_text() {
 }
 
 #[test]
+fn an_image_load_event_requires_the_web() {
+    let source = r#"component App
+  state width = 0
+  action loaded(e: ImageLoadEvent)
+    width = e.naturalWidth
+  view
+    column
+      image "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Dot" load=loaded
+      text `${width}`
+"#;
+    let out = check_focus("web", source);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let plain = source
+        .replace("(e: ImageLoadEvent)", "")
+        .replace("e.naturalWidth", "1");
+    for host in ["macos", "ios", "android", "linux", "windows"] {
+        let out = check_focus(host, source);
+        let error = finding(&out, "[image-load-target]").unwrap();
+        assert!(error.range.is_some(), "{host} {error:?}");
+        let out = check_focus(host, &plain);
+        assert!(finding(&out, "[image-load-target]").is_none());
+    }
+}
+
+#[test]
 fn press_points_and_counts_are_available_on_ordinary_buttons() {
     let app = r#"component App:
   state count = 0

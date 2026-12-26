@@ -614,3 +614,80 @@ component App:
     ["propose(k==='z'&&!e.shiftKey?'historyUndo':'historyRedo')", "history(k==='z'&&!e.shiftKey)"],
   ]);
 }, 60000);
+
+test('a focus action stops the event, a hover shares an action, and an image reports its size', async () => {
+  // 40 by 30 pixels.
+  const dot = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAeAQAAAAB2pmFwAAAADElEQVR42mNgGHoAAAC0AAGxr1xMAAAAAElFTkSuQmCC';
+  await published(`component App:
+  state width = 0
+  state height = 0
+  state primary = "none"
+  state left = 0
+  state opened = ""
+  action loaded(e: ImageLoadEvent):
+    width = e.naturalWidth
+    height = e.naturalHeight
+  action down(e: PointerEvent):
+    primary = e.isPrimary ? "yes" : "no"
+  action away(e: FocusEvent):
+    if !e.within:
+      left = left + 1
+  action stay:
+    preventDefault()
+    stopPropagation()
+  action pass:
+    opened = opened + "."
+  action claim(name: string):
+    opened = opened + name
+    preventDefault()
+    stopPropagation()
+  action over(on: bool):
+    if on:
+      claim("hover")
+  view:
+    column:
+      image "${dot}" alt="Dot" load=loaded
+      column focusout=away:
+        column focusout=stay:
+          button "Kept" pointerdown=down
+        column focusout=pass:
+          button "Passed"
+      Item(name="Item", open=claim)
+      Item(name="Twin", open=claim)
+      a "Direct" href="#direct" hover=over press=claim("press")
+      text \`\${width}x\${height} \${primary} \${left}\` testId="seen"
+      text opened testId="opened"
+component Item(name: string, open: action(string)):
+  action over(on: bool):
+    if on:
+      open("item")
+  view:
+    column tabindex=0 aria-label=name hover=over focusout=open("out"):
+      text name
+`, async page => {
+    const seen = text => page.waitForFunction(text => document.querySelector('[data-testid=seen]').textContent === text, text);
+    const opened = text => page.waitForFunction(text => document.querySelector('[data-testid=opened]').textContent === text, text);
+    await seen('40x30 none 0');
+    await page.getByRole('button', {name: 'Kept'}).click();
+    await seen('40x30 yes 0');
+    // The column around both buttons hears the focus leave only from the second one.
+    await page.getByLabel('Item').focus();
+    await page.getByRole('button', {name: 'Passed'}).focus();
+    await opened('out');
+    await seen('40x30 yes 0');
+    await page.getByLabel('Item').focus();
+    await opened('out.');
+    await seen('40x30 yes 1');
+    await page.getByLabel('Item').hover();
+    await opened('out.item');
+    await page.getByRole('link', {name: 'Direct'}).hover();
+    await opened('out.itemhover');
+    await page.getByRole('link', {name: 'Direct'}).click();
+    await opened('out.itemhoveroutpress');
+    expect(new URL(page.url()).hash).toBe('');
+  }, undefined, [
+    ['e.target.naturalWidth', 'e.target.offsetTop'],
+    ['!!e.isPrimary', 'false'],
+    ['turn(()=>{;browserCommands.push([()=>e.stopPropagation()]);', 'turn(()=>{;'],
+  ]);
+}, 60000);

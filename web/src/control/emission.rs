@@ -165,6 +165,7 @@ row_hooks! {
     client_shell: bool = false,
     menu_pointer: bool = false,
     character: bool = false,
+    primary: bool = false,
     paste_html: bool = false,
     drag_record: bool = false,
     /// Delivers the document's early media events, where no log of early presses does.

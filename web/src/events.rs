@@ -55,6 +55,7 @@ pub(crate) enum Disposition {
     Refused(&'static str),
 }
 
+const IMAGE_LOAD_ARGS: &[&str] = &["[e.target.naturalWidth,e.target.naturalHeight]"];
 const POINTER_ARGS: &[&str] = &["pointerPayload(e)"];
 const TEXT_POINTER_ARGS: &[&str] = &["pointerPayload(e,true)"];
 const INTERSECTION_ARGS: &[&str] = &["[e.isIntersecting,e.intersectionRatio]"];
@@ -252,6 +253,11 @@ pub(crate) fn on_node(
             return Err("paste needs a `textarea` or a one-line text `input`. Password, search and `multiple` inputs keep the browser's paste".into());
         }
         row.carried = Carried::Paste(exact_core_plan::paste_html_required(plan));
+    }
+    if kind == EventKind::Load
+        && plan.node(id).node_type == exact_kernel_style::NodeType::Image as u8
+    {
+        row.carried = Carried::Fixed(IMAGE_LOAD_ARGS);
     }
     if drags(&[kind]) && !meets_drop(plan, id) {
         return Err(format!(
@@ -643,6 +649,7 @@ pub(crate) fn runtime_for_plan(
             field_press: presses_field(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             character: plan.names_character(),
+            primary: plan.names_primary(),
             drag_record: drag_record(plan),
             paste_html: exact_core_plan::paste_html_required(plan),
             early_media: early,
@@ -690,7 +697,8 @@ fn runtime_for(
     if pointers || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu)) {
         let owner = pick(pointers, "e.currentTarget===window?activePointer.node:");
         let payload = include_str!("pointer-payload.js").replace("/*pointer.owner*/", owner);
-        removal.push_str(&select_template(&payload, "character", hooks.character));
+        let payload = select_template(&payload, "character", hooks.character);
+        removal.push_str(&select_template(&payload, "primary", hooks.primary));
         removal.push_if(hooks.character, include_str!("character-range.js"));
     }
     removal.push_if(pointers, include_str!("pointer.js"));
