@@ -4,7 +4,7 @@ import UIKit
 @inline(__always)
 private func outerShadowLayers<T: UIView>(_: T, _: UInt32) -> [CALayer] { [] }
 @inline(__always)
-private func resizeOuterShadows<T: UIView>(_: T, _: UInt32, with _: CALayer) {}
+private func resizeShadows<T: UIView>(_: T, _: UInt32, with _: CALayer) -> [CALayer] { [] }
 @inline(__always)
 private func resizeGradient<T: UIView>(_: T, _: UInt32, with _: CALayer) -> [CALayer] { [] }
 
@@ -266,7 +266,8 @@ private final class PresentationPolicy {
     background?.cancel()
     background = nil
     for layer in layers where row.continuous != 0 { layer.cornerCurve = .circular }
-    for layer in layers + fills + shadows + shadows.compactMap(\.mask) {
+    let parts = shadows + fills
+    for layer in layers + parts + parts.compactMap(\.mask) {
       for key in keys { layer.removeAnimation(forKey: "exact." + key) }
     }
     shadows.removeAll()
@@ -419,7 +420,7 @@ private final class PresentationPolicy {
     if !transformsOnly, row.transitions & 24 != 0, let face {
       fills =
         resizeNestedPaint(layers, with: face) + resizeGradient(host, row.node, with: face)
-      if !shadows.isEmpty { resizeOuterShadows(host, row.node, with: face) }
+        + resizeShadows(host, row.node, with: face)
     }
   }
 }
