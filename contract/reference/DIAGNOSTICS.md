@@ -9846,7 +9846,7 @@ Use … from … on … in a standalone app without ….
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` from `launch` in app.json for iOS.
 … cannot load `exact:secrets`. Remove the import from this target's entry.
-… does not draw app surfaces yet. Build this app for iOS, macOS or Linux, or leave the canvas out.
+… does not draw app surfaces yet. Build this app for iOS, macOS, Linux or the web, or leave the canvas out.
 … is not supported on `…`: …
 ```
 
@@ -10985,7 +10985,6 @@ a … dial has a closed range: `in low..high`
 
 ```text
 `in …..…` does not end on a step of `…`, which changes while the app runs: from …, each step adds …
-`persist` on `…` is not built yet. Remove it to change the value while the app runs
 `step=…`: the step of `…`, which changes while the app runs, is a number above 0
 `…` changes while the app runs, and this value is fixed at build. Read it in a component and pass it on
 `…` changes while the app runs, so its line needs a range and a step: `…: number = … in … step=… runtime`
