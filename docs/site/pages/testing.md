@@ -452,6 +452,8 @@ test "The menu cannot load":
   expect text "menu-error" == "Could not load the menu"
 ```
 
+If an answer does not match the type that the app declares, the resource fails. An app that shows one text for every failure then looks as if the connection broke. `exact test` prints a warning that names the source and the place, such as `Page.rows: list length 11 exceeds the declared maximum 10`. It also warns when the app refuses the action that a reply runs, for example because it writes a number that isn’t finite. It prints each reason once per test file. The test fails only if one of its steps does. An `answer fetch` without a query also answers longer paths, so the answer may be meant for another source.
+
 A reply can hold up to 8 MiB, so a test can load as many rows as the app will have after a year of use. The [evaluation limits](contract.md#evaluation-limits) apply in the test as they do on iOS and Android. If a reply takes a derive or a list past them, the app cannot use the reply and `exact test` prints a warning that names it and its line. The test fails only if one of its steps does. A text whose own expression passes the limit is left empty without a warning, so check the texts too. Write such a test file with a script.
 
 Each launch, reload or user input starts a new batch of HTTP requests. `expect request` and `expect no requests` read and clear that batch, including requests a fixture answered.

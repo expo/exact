@@ -1,7 +1,6 @@
 //! `exact test`: the files that a command names, each reported by itself. Files of one app
 //! share its build, or its published page.
 use super::*;
-use crate::api::Commit;
 use crate::test_driver::{self, messages, SuitePlan, TestResult};
 use crate::Carrying;
 use contract_syntax::TestDecl;
@@ -323,7 +322,7 @@ fn report(
     let name = file.name.display().to_string();
     let mut range = contract::edits::diagnostic_ranges(name.clone(), &file.text);
     let mut count = Count::default();
-    let mut limits = BTreeSet::new();
+    let mut unusable = BTreeSet::new();
     let mut browser = browser.map(Vec::into_iter);
     for test in &file.tests {
         let explain = |id, why: &str| explained(id, format!("{}: {why}", test.name));
@@ -349,12 +348,10 @@ fn report(
             }
         }
         let mut asides = said.clone();
-        // No step fails when a reply's update passes the step limit, so say it beside the test.
-        for turn in &result.turns {
-            if let (Some(_), Commit::Refused { cause }) = (turn.completed, &turn.commit) {
-                if cause.contains("IterationLimit") && limits.insert(cause.clone()) {
-                    asides.push(format!("the app could not use a reply: {cause}"));
-                }
+        // No step fails when the app cannot use a reply, so say it beside the test.
+        for cause in result.watch.unusable {
+            if unusable.insert(cause.clone()) {
+                asides.push(format!("the app could not use a reply: {cause}"));
             }
         }
         inputs.extend(result.turns.into_iter().map(|turn| turn.input.to_string()));
