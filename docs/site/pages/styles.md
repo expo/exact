@@ -9,8 +9,8 @@ A `style` block names a set of attribute rows, written as on an element. A line 
 - `style Raised = Card with:` starts from `Card`'s rows and adds its own.
 - `style Badge(urgent: bool):` takes parameters, and a row can compute from them.
 - `style=[Card, Badge(true)]` applies several styles, with arguments for a parameterized one. A later style wins over an earlier one, and the element's own attributes win over every style.
-- `use Card from "./styles.contract"` brings in a style that another file declares.
-- `with style(...)` gives the elements inside it attributes that children inherit: `color`, `font-size`, `font-weight`, `font-family`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `color-scheme`, `direction` and `accent-color`. As in a browser, an `input` or `textarea` does not inherit `letter-spacing`. Set it on the field itself.
+- `use Card from "./styles.contract"` brings in a style that another file declares. With `by platform` at the end of the line, a platform can have [rows of its own](#give-a-platform-its-own-styles).
+- `with style(...)` gives the elements inside it attributes that children inherit: `color`, `font-size`, `font-weight`, `font-family`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `color-scheme`, `direction` and `accent-color`. As in a browser, an `input` or `textarea` does not inherit `letter-spacing`. Set it on the field itself. On the web, a `textarea` takes the font family around it but not the size. An `input`, a `select` and a button with the browser's look keep the browser's font. Give any of them `font-family` and `font-size` to change it.
 
 ```contract
 style Card:
@@ -130,7 +130,7 @@ This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows
 
 Use `class=(selected ? Selected : Plain)` to choose between two styles. For more choices, nest conditions in either arm. Each arm names a style or uses `none` to leave the element unstyled. An element's own attributes still apply.
 
-```contract
+```text
 text "Label" class=(size == "sm" ? Small : size == "md" ? Medium : none)
 ```
 
@@ -256,6 +256,34 @@ component App:
       else:
         view height=160 background-image="radial-gradient(circle at 25% 50%, #ffffff66, transparent 70%), linear-gradient(45deg, navy, teal)"
 ```
+
+## Give a platform its own styles
+
+Declare the style for every platform in one file, and again in a file beside it that is named after the platform:
+
+```text styles.contract
+style Surface:
+  background-color="-exact-secondary-background"
+```
+
+```text styles.ios.contract
+style Surface:
+  backgroundMaterial="glass"
+  background-color="transparent"
+```
+
+A `use` line with `by platform` loads the platform's file when there is one:
+
+```contract
+use { Surface } from "./styles.contract" by platform
+
+component App:
+  view:
+    column class=Surface padding=16:
+      text "Hello"
+```
+
+An iOS build reads `styles.ios.contract`, and every other build reads `styles.contract`. The suffix is `ios`, `macos`, `tvos`, `android`, `web`, `linux` or `windows`. Both files must declare each name in the line, and a style takes the same parameters in both. Any declaration that a `use` line can name works in the same way: a component, a `fn`, a `type`, an `enum`, `data` or `keyframes`. A `fn` can have another body, and `data` other content.
 
 ## Publish a value to a web stylesheet
 
@@ -443,6 +471,23 @@ A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `t
 
 A plain number, such as `font-size=14`, is the same size on every host and ignores the reader's text size. A size in `rem` follows it, where the host has one. `1rem` is the platform's body size: 16 on the web and Android, 17 on iOS and 13 on macOS, before the reader changes it. The same `rem` text is therefore smaller on a Mac, like the text of other Mac apps. To set a floor, write `font-size="max(14px, 0.875rem)"`.
 
+## Font smoothing on a Mac
+
+macOS thickens the strokes of text as it smooths them. To draw text without that, set `-webkit-font-smoothing="antialiased"` on the text or on a box around it. Set `"auto"` on a box inside to bring the thicker strokes back.
+
+```contract
+component App:
+  state note = ""
+  view:
+    column -webkit-font-smoothing="antialiased" padding=20 gap=12:
+      text "Thinner strokes"
+      input bind=note placeholder="Thinner too" aria-label="Note"
+      column -webkit-font-smoothing="auto":
+        text "As the system draws it"
+```
+
+On the web and in a macOS app this covers text, inputs, text areas and their placeholders. The titles of native macOS buttons and selects keep the system's drawing. iOS, Android, Linux and Windows accept the property and draw text the same with or without it.
+
 ## Bundled fonts
 
 A `font` declaration, outside any component, bundles a font file with the app. Name the family in `font-family`, in a style or on an element, with a fallback after it, such as a generic family: `system-ui`, `ui-sans-serif`, `sans-serif`, `ui-serif`, `serif`, `ui-monospace`, `monospace` or `ui-rounded`.
@@ -476,7 +521,7 @@ Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes
 
 Keep the title visible. Give each sample its final font and put the fill on the surrounding column. Hiding the column would hide the fill too.
 
-```contract
+```text
 row align-items="baseline" gap=6:
   text "Distance"
   if loading:
@@ -495,7 +540,7 @@ On the web, iOS, Android and macOS, each sample keeps its width and baseline whi
 
 Name the titles a button can show in `-exact-sizing-titles`. It takes a list of one-line strings, written or computed.
 
-```contract
+```text
 button (revealed ? "Hide" : "Reveal character") press=toggle
   -exact-sizing-titles=["Hide", "Reveal character"]
 ```
@@ -510,7 +555,18 @@ The button is as wide as the longest of these titles and its own, in its current
 - `symbol:sf/<name>` names an SF Symbol. If the name matches a Forma icon or a role, the compiler uses that icon or role and warns with `lower-symbol-alias`. For example, `symbol:sf/gearshape` becomes `symbol:settings`. For other SF Symbols, `exact check` warns with `lower-symbol-platform` about hosts listed under `host` in `app.json` that leave the image blank.
 - `symbol:icon.<name>` is an icon token from the `icons` block of `app.forma` (see [Design tokens with Forma](forma.md)), such as `icon.split = icon(sf "rectangle.split.2x1", svg "icons/split.svg")`. `sf` names an SF Symbol, and `svg` names a file under `assets/` by its path there.
 
+On iOS and macOS, a symbol that points along the line, such as `symbol:forward-chevron`, points left under `direction="rtl"`.
+
 To change a symbol, write each one in the image's source, as in `image (liked ? "symbol:heart-fill" : "symbol:heart") alt=""`. Unless the app declares icons in `app.forma` or template images in `app.json`, an image on the web cannot take a changing symbol from a state or a function call, and cannot change between a symbol and a file. For the latter, use two images and an `if`.
+
+This `app.forma` declares the icon for the app below:
+
+```forma
+forma icons
+
+icons
+  icon.split = icon(sf "rectangle.split.2x1", svg "icons/split.svg")
+```
 
 ```contract
 component App:
@@ -521,7 +577,7 @@ component App:
       image "symbol:icon.split" aria-label="Split view" width=24 height=24 color="AccentColor"
 ```
 
-With that token in `app.forma` and a template SVG at `assets/icons/split.svg`, this app passes `exact check` on the web, iOS, Android, macOS and Linux. A template SVG holds filled `<path>` elements in one opaque colour under the `<svg>`'s `viewBox`, all with one `fill-rule` (`nonzero` or `evenodd`), and no stroke, transform, opacity or other element. It is at most 64 KiB. When `app.json` lists hosts under `host`, `exact check` refuses an icon that one of them cannot draw (`forma-icon-missing`): an icon with `sf` alone needs an `svg` for the web, Android and Linux.
+With a template SVG at `assets/icons/split.svg`, this app passes `exact check` on the web, iOS, Android, macOS and Linux. A template SVG holds filled `<path>` elements in one opaque colour under the `<svg>`'s `viewBox`, all with one `fill-rule` (`nonzero` or `evenodd`), and no stroke, transform, opacity or other element. It is at most 64 KiB. When `app.json` lists hosts under `host`, `exact check` refuses an icon that one of them cannot draw (`forma-icon-missing`): an icon with `sf` alone needs an `svg` for the web, Android and Linux.
 
 | Source | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
@@ -693,6 +749,8 @@ component App:
 This app passes `exact check` on the web, iOS, Android, macOS and Linux. iOS 26 and later report each region (earlier iOS versions fall back to the safe area). Android reports the window's insets as the safe area. On a host that reports no regions, every region is the safe area.
 
 On the web, set `background-color` on the app's full-width root to extend it behind the iPhone status bar, below a short page and into the area revealed by overscrolling. Use an opaque color in both light and dark mode. If the color is dark in both modes, also set `color-scheme="dark"` there: colors that you leave unset, such as a link's, follow the scheme and not the background. A background on an inset or rounded panel or on an individual route stays inside it. If a media query controls the root’s background or width, the background also stays inside the root.
+
+An iPhone or iPad app also continues the root's opaque, square-cornered background behind the status bar and the home indicator. Without one, those strips show the system's background, white or black.
 
 ## Foldables
 

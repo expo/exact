@@ -11,6 +11,7 @@
 | Id | Statement | Check | Status |
 |---|---|---|---|
 | `1123/owner` | D2 and D3 clear the route and sheet once and retain the document allocation. | `cargo test -p exact-core-engine --test all layout_env_1245::owners::caltrain_cover_and_sheet_clear_once` | holds |
+| `1123/page-end` | D2 ends a page with the box around it when the controller reaches further. | `cargo test -p exact-core-engine --test all layout_env_1245::reserved::a_page_ends_with_the_box_around_the_outlet` | holds |
 | `1123/edge` | D4 lets a descendant take an adjacent edge without displacing its siblings. | `cargo test -p exact-core-engine --test all layout_env_1245::owners::descendants_take_only_adjacent_edges_without_displacing_siblings` | holds |
 | `1123/keyboard` | D7 accounts for host placement once while preserving the reported keyboard height. | `cargo test -p exact-core-engine --test all layout_env_1245::owners::host_placement_clears_the_keyboard_once_without_changing_its_reported_height` | holds |
 | `1123/stationary-reader` | D9 keeps map badges clear while the hero reads the window. | `cargo test -p exact-core-engine --test all layout_env_1245::owners::landmarks_badges_clear_the_controller_while_the_hero_reads_the_window` | holds |
@@ -58,7 +59,9 @@ cannot select root fit.
 
 A route, tab page, sheet or arranged pane gets its allocation from the
 mounted view. Sample bounds, insets and keyboard overlap together in
-its coordinates. Identify a report by node and generation. Coalesce
+its coordinates. A page that the app positions with a `bottom` also ends
+with the box around it, since the controller can reach under a tab bar
+that the app draws. Identify a report by node and generation. Coalesce
 pending callbacks, resample after cancellation and discard detached
 reports. Withdrawing one owner must leave its neighbours intact.
 
@@ -122,9 +125,11 @@ instead. Use the same rule for descendants of the box.
 
 In UIKit, a nontransparent background color on the dialog itself at
 mount gives the author its surface. Present it over the document and
-keep modal focus and dismissal. Place it where the document starts:
-inside the safe area, or at the window’s edge under
-`viewport-fit="cover"`. To center a box, set
+keep modal focus and dismissal. Place it where the document starts.
+That is inside the safe area, below a navigation bar if one takes
+height from the document. It is the window’s edge under
+`viewport-fit="cover"`, and in an app whose pages read their own
+insets. To center a box, set
 `position="absolute" inset=0 margin="auto"` with a width and
 `height="fit-content"`. A manual popover with its own background
 and no light dismissal can draw a banner. Set `top=0 left=0 right=0`

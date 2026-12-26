@@ -684,6 +684,7 @@ fn seeded_list_item_joins_with_its_pressable() {
         target: None,
         hide: false,
         area: Default::default(),
+        anchor: None,
     }));
     ordinary(child, &old);
     child.meta.popover = None;
@@ -1076,6 +1077,8 @@ fn button_window(input: Sender<Action>) -> WindowState {
         commands: None,
         #[cfg(feature = "commands")]
         workspace: None,
+        #[cfg(feature = "tray")]
+        tray: None,
         gesture: None,
         reorder: None,
         receipt: Rc::default(),

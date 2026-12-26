@@ -119,6 +119,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     // AppKit module packs need these callbacks even without a per-plan links file.
     flags.extend(cfgs([
         (plan.app_http, "exact_app_http"),
+        (plan.app_upload, "exact_app_upload"),
         (plan.worlds, "exact_apple_world"),
         (actor, "exact_data_actor"),
         (plan.tier2, TIER2_TEXT),
@@ -141,6 +142,8 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.wall_clock, "exact_wall_clock"),
     ]));
     if product {
+        // An update can bring what the app does not have yet.
+        let fixed = !(plan.delivery_check || plan.development || plan.appkit_host);
         flags.extend(["--cfg", SELECTS]);
         flags.extend(cfgs([
             (plan.text_root, "exact_text_root"),
@@ -151,15 +154,16 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
                     && flags.contains(&"exact_native"),
                 "exact_positions",
             ),
-            (plan.delivery_check, "exact_delivery_check"),
-            // An update can bring Markdown to an app that has none.
             (
-                !(plan.markdown_runs
-                    || plan.delivery_check
-                    || plan.development
-                    || plan.appkit_host),
-                "exact_no_markdown",
+                plan.later_rows
+                    && !plan.appkit_host
+                    && !plan.development
+                    && flags.contains(&"exact_native"),
+                "exact_later_rows",
             ),
+            (plan.delivery_check, "exact_delivery_check"),
+            (fixed && !plan.markdown_runs, "exact_no_markdown"),
+            (fixed && !plan.section_rows, "exact_no_section_rows"),
             (!plan.timer_delays, "exact_literal_timers"),
             (plan.button_metrics, "exact_button_metrics"),
             (plan.sheet_return, "exact_sheet_return"),
@@ -183,6 +187,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.field_length, "exact_field_length"),
             (plan.field_decorations, "exact_field_decorations"),
             (plan.inline_atoms, "exact_inline_atoms"),
+            (plan.atom_press, "exact_atom_press"),
             (plan.orientationlock, "exact_orientationlock"),
             (plan.playback.audio, "exact_audio"),
             (
@@ -232,10 +237,12 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_header_default"),
         (true, "exact_arrangement"),
         (true, "exact_sizing_titles"),
+        (true, "exact_button_subtitles"),
         (true, "exact_date_input"),
         (true, "exact_field_length"),
         (true, "exact_popover_side"),
         (true, "exact_text_popover"),
+        (true, "exact_popover_anchor"),
         (true, "exact_background_layers"),
         (true, "exact_wall_clock"),
         (true, "exact_localized"),
@@ -248,6 +255,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, IOS_DEVELOPMENT),
         (true, "exact_modal_blur"),
         (true, "exact_share_html"),
+        (true, "exact_reveal_results"),
         (true, "exact_key_routes"),
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
@@ -256,6 +264,8 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_file_cancel"),
         (true, "exact_slider_neutral"),
         (true, "exact_composition"),
+        (true, "exact_paste"),
+        (true, "exact_paste_html"),
         (true, "exact_switch_control"),
         (true, "exact_grouped_rows"),
         (true, "exact_control_label"),
@@ -263,6 +273,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_select_control"),
         (true, "exact_live_options"),
         (host.config.app_http, "exact_app_http"),
+        (host.config.app_upload, "exact_app_upload"),
     ]));
     catalogue_flags(&mut flags, catalogue, host.config.images);
     if flags.contains(&"exact_native") {
@@ -319,6 +330,7 @@ pub struct CoreArchivePlan {
     pub catalogue: String,
     pub piece: String,
     pub images: bool,
+    pub remote_tab_icons: bool,
     pub worlds: bool,
     pub tier2: bool,
     /// Enable the `gestures` Cargo feature alongside `--cfg exact_apple_world` or
@@ -338,22 +350,27 @@ pub struct CoreArchivePlan {
     pub reader_links: bool,
     pub mac_table: bool,
     pub mac_type_select: bool,
+    /// An AppKit box moves under a drag and sends `swipeleft` or `swiperight`.
+    pub mac_swipes: bool,
+    pub font_smoothing: bool,
     pub list_selection: bool,
     pub selection_events: bool,
     pub mac_paragraph_menus: bool,
     pub mac_file_drops: bool,
-    pub mac_paste: bool,
-    pub mac_paste_html: bool,
+    pub paste: bool,
+    pub paste_html: bool,
     pub composition: bool,
     pub field_length: bool,
     pub popover_side: bool,
     pub text_popover: bool,
+    pub popover_anchor: bool,
     pub background_layers: bool,
     pub mac_split_resize: bool,
     pub mac_replacements: bool,
     pub mac_focus: bool,
     pub mac_characters: bool,
     pub mac_text_export: bool,
+    pub mac_frames: bool,
     pub mac_export_check: bool,
     pub markdown_runs: bool,
     pub geometry_observers: bool,
@@ -361,9 +378,12 @@ pub struct CoreArchivePlan {
     pub host_requires_std: bool,
     pub paint_order: bool,
     pub positions: bool,
+    /// A page of the app can have rows far below its port, which follow its first frame.
+    pub later_rows: bool,
     /// Enable `ibex-carrier` when `app.ibc` ships beside `app.contract` (LLP 1208, P9).
     pub ibex_carrier: bool,
     pub app_http: bool,
+    pub app_upload: bool,
     /// The `app.ts` sources that share one retained realm (LLP 1192 D1).
     pub data_actor: Vec<String>,
     pub app_modules: bool,
@@ -380,6 +400,7 @@ pub struct CoreArchivePlan {
     pub sounds: bool,
     pub field_decorations: bool,
     pub inline_atoms: bool,
+    pub atom_press: bool,
     pub orientationlock: bool,
     pub playback: crate::admit::Playback,
     pub bar_menus: bool,
@@ -403,6 +424,7 @@ pub struct CoreArchivePlan {
     pub vector_clips: bool,
     pub vector_gradients: bool,
     pub sizing_titles: bool,
+    pub button_subtitles: bool,
     pub date_picker: bool,
     pub control_label: bool,
     pub select_control: bool,
@@ -412,6 +434,8 @@ pub struct CoreArchivePlan {
     pub system_spacing: bool,
     pub grouped_rows: bool,
     pub section_reorder: bool,
+    /// Whether a list windows the rows inside its sections.
+    pub section_rows: bool,
     pub localized: bool,
     pub wall_clock: bool,
     pub bundle_version: bool,
@@ -420,6 +444,8 @@ pub struct CoreArchivePlan {
     pub modal_blur: bool,
     /// A `share` with an HTML version of its text.
     pub share_html: bool,
+    /// A reveal with `then=`.
+    pub reveal_results: bool,
     pub root_settings: bool,
     pub watch_state: bool,
     /// An AppKit plan that opens a second window and persists root state: its
@@ -548,6 +574,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.interest, "exact_interest"),
         (plan.popover_side, "exact_popover_side"),
         (plan.text_popover, "exact_text_popover"),
+        (plan.popover_anchor, "exact_popover_anchor"),
         (plan.background_layers, "exact_background_layers"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
@@ -555,6 +582,8 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_characters, "exact_mac_characters"),
         (mac && plan.mac_table, "exact_mac_table"),
         (mac && plan.mac_type_select, "exact_mac_type_select"),
+        (mac && plan.mac_swipes, "exact_mac_swipes"),
+        (mac && plan.font_smoothing, "exact_font_smoothing"),
         (plan.list_selection, "exact_list_selection"),
     ])
 }
@@ -568,6 +597,7 @@ fn host_cfgs(
     let mac = plan.appkit_host;
     cfgs([
         (!mac && plan.development, IOS_DEVELOPMENT),
+        (plan.remote_tab_icons, "exact_tab_images"),
         (plan.mac_store.is_some(), "exact_mac_store"),
         (plan.mac_dynamic(links_path), DYNAMIC),
         (
@@ -581,16 +611,19 @@ fn host_cfgs(
         (mac && plan.shared_settings, SHARED_SETTINGS),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.share_html, "exact_share_html"),
+        (plan.reveal_results, "exact_reveal_results"),
         (plan.selection_events, "exact_selection_events"),
         (plan.composition, "exact_composition"),
         (plan.sizing_titles, "exact_sizing_titles"),
+        (plan.button_subtitles, "exact_button_subtitles"),
         (mac && plan.selection_events, "exact_mac_selection"),
         (mac && plan.mac_file_drops, "exact_mac_file_drops"),
-        (mac && plan.mac_paste, "exact_mac_paste"),
-        (mac && plan.mac_paste_html, "exact_mac_paste_html"),
+        (plan.paste, "exact_paste"),
+        (plan.paste_html, "exact_paste_html"),
         (mac && plan.mac_split_resize, "exact_mac_split_resize"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),
+        (mac && plan.mac_frames, "exact_mac_frames"),
         (mac && plan.mac_export_check, "exact_mac_export_check"),
         (mac && plan.mac_reader, "exact_mac_reader"),
         (mac && plan.reader_links, "exact_reader_links"),

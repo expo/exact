@@ -23,9 +23,9 @@ mod activities;
 pub use activities::option_type as activity_option_type;
 mod bounds;
 mod calls;
-pub use calls::{resolve_stdlib, BUILTIN_FLAT};
+pub use calls::{resolve_stdlib, BUILTIN_FLAT, BUILTIN_MAP, BUILTIN_SOME};
 mod checks;
-pub use checks::{can_unify, style_value};
+pub use checks::{can_unify, offset_param, style_value};
 mod closed;
 pub use closed::page_roots;
 mod collections;
@@ -746,13 +746,7 @@ pub fn ascribe(
 }
 
 /// `t`, `expr`'s inferred type, as `declared` when it fits.
-pub(crate) fn fits(
-    declared: &Ty,
-    t: &Ty,
-    expr: &Expr,
-    scope: &Scope,
-    shapes: &Shapes,
-) -> Option<Ty> {
+pub fn fits(declared: &Ty, t: &Ty, expr: &Expr, scope: &Scope, shapes: &Shapes) -> Option<Ty> {
     checks::accepts_expr(declared, expr, t, scope, shapes).then(|| {
         if declared.contains_enum() || declared.contains_list_maximum() {
             declared.clone()

@@ -283,6 +283,8 @@ pub(crate) struct State<E: Engine> {
     withheld: BTreeSet<Ticket>,
     sends: crate::test_faults::DeferredSends,
     held_replies: crate::test_faults::DeferredReplies,
+    /// Replies that a test released and the session has not delivered yet.
+    released: std::collections::VecDeque<crate::test_faults::Ready>,
     /// Held until the next data wait after `before data` or `burst`.
     deferred: Option<replies::Deferred>,
     pending_failures: Option<Result<Vec<api::TestFailure>, String>>,
@@ -312,6 +314,19 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         name: String,
     ) -> Self {
         Self {
+            authored: app.map(crate::authored::Sources::read),
+            ..Self::without_sources(engine, make, app, name)
+        }
+    }
+
+    /// For a session that nobody selects in or edits, such as one of `exact test`.
+    pub fn without_sources(
+        engine: E,
+        make: Box<dyn Fn() -> Result<E, String>>,
+        app: Option<&Path>,
+        name: String,
+    ) -> Self {
+        Self {
             board: None,
             board_generation: std::cell::Cell::new(0),
             board_config: None,
@@ -325,7 +340,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             app: app.map(Path::to_path_buf),
             source: None,
             selection: Default::default(),
-            authored: app.map(crate::authored::Sources::read),
+            authored: None,
             source_shifts: vec![],
             edit_serial: 0,
             #[cfg(test)]
@@ -353,6 +368,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             withheld: BTreeSet::new(),
             sends: Default::default(),
             held_replies: Default::default(),
+            released: Default::default(),
             deferred: None,
             pending_failures: None,
             cancelled: vec![],

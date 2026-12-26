@@ -90,7 +90,7 @@ struct MacGroupedLines {
 }
 
 struct MacPointerTarget {
-  var listens = false
+  var takesDrag = false
   var hits = false
 }
 
@@ -100,6 +100,7 @@ enum NativeGradient {
   static func clear(_ view: NSView) {}
 }
 
+struct MacSmoothing: Hashable { func apply(to _: CGContext?) {} }
 struct MacInlineRuns: Hashable {
   var joined: String? = nil
   var hasPills: Bool { false }
@@ -148,7 +149,6 @@ func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int? { nil }
 func macRetainsFocus(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 func forwardBoxWheelToScrollOwner(_ view: NSView, _ event: NSEvent) -> Bool { false }
 func removeAppMaterialFromBox(_ view: SceneBoxView) {}
-func macGlassContent(_ view: NSView) -> NSView? { nil }
 func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? { nil }
 func appContextClick(_ box: SceneBoxView) -> Bool { false }
 func appContextTextHit(_ text: SceneTextView, _ point: NSPoint) -> Bool { false }
@@ -669,7 +669,7 @@ private func checkIdleLayerParity() {
     glyph.accessibilityRange(for: NSPoint(x: dashRect.midX, y: dashRect.maxY + 1)).location
       == NSNotFound)
 
-  let store = MacVectorStore()
+  let store = MacVectorStore(data: Data())
   store.installParityIcon()
   let icon = SceneVectorView(frame: NSRect(x: 0, y: 88, width: 20, height: 20))
   icon.configure(

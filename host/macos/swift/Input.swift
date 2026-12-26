@@ -82,6 +82,7 @@ extension SessionView {
     for id in snapshot.order {
       let candidate = target(id)
       nativeKeyViews.record(id, in: self, target: candidate)
+      appendAtoms(views[id], &focusables)
       guard let view = candidate else { continue }
       let rank = macTabRank(snapshot, id) ?? 0
       if rank > 0 {
@@ -98,6 +99,7 @@ extension SessionView {
       focusables.insert(contentsOf: ranked.map(\.view), at: 0)
     }
     routeDividers.appendStops(to: &focusables, in: owner)
+    appendMacSidebar(self, &focusables, in: owner)
     firstContentStop = focusables.first
     lastContentStop = focusables.last
     let root = owner === window ? self : owner.contentView
@@ -316,6 +318,7 @@ extension SessionView {
   // Hidden commands have no layout. AppKit sizes native toolbar items separately.
   func hasCommandLayout(_ node: ExactSceneNode, in snapshot: Snapshot) -> Bool {
     node.width > 0 || node.height > 0 || isAppToolbarChromeNode(snapshot, node.node)
+      || macSidebarTab(snapshot, node.node)
   }
 
   func performAccessiblePress(
@@ -349,6 +352,10 @@ extension SessionView {
     }
     guard ready else { return shortcut }
     guard stillEligible() else { return false }
+    func done() -> Bool {
+      postMacDoubleClick(self, id, node.generation, mouse)
+      return true
+    }
     var mouseValue = ""
     if macMouseValues, let mouse {
       let p = pointerRoot.convert(mouse.locationInWindow, from: nil)
@@ -358,8 +365,8 @@ extension SessionView {
       mouseValue =
         "\(p.x),\(p.y),\(macMouseModifiers(mouse)),\(mouse.clickCount),\(local.x - box.minX),\(local.y - box.minY)"
     }
-    if macosHasDialogs && handleAppDialogPress(self, id, snapshot, mouseValue) { return true }
-    if macosHasHrefs && followAppHref(self, id, snapshot) { return true }
+    if macosHasDialogs && handleAppDialogPress(self, id, snapshot, mouseValue) { return done() }
+    if macosHasHrefs && followAppHref(self, id, snapshot) { return done() }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: id, generation: node.generation)
     let activation = editorData.textExport.activation(self)
@@ -373,8 +380,7 @@ extension SessionView {
     }
     activateNativeModules(self)
     take()
-    activateMacListRow(self, target, mouse)
-    return true
+    return done()
   }
 }
 
@@ -556,3 +562,10 @@ final class ExactWindow: NSWindow {
     sessionView?.isWindowKey = false
   }
 }
+
+// Pills that hear a press link the concrete overload.
+@inline(__always) private func appendAtoms<T>(_: T, _: inout [NSView]) {}
+
+// An app whose tabs can be a sidebar links the concrete overloads.
+@inline(__always) private func appendMacSidebar<T>(_: T, _: inout [NSView], in _: NSWindow) {}
+@inline(__always) private func macSidebarTab<T>(_: T, _: UInt32) -> Bool { false }

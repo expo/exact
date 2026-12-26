@@ -250,11 +250,13 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (s.form_controls && s.native_hints, "FormControls"),
         (shadow, "BoxShadow"),
         (chrome, "Chrome"),
+        (s.toolbar_menus(), "ToolbarMenu"),
         (s.field, "DragDrop"),
         (s.origin && s.account.is_none(), "OriginStartup"),
         (s.video, "VideoView"),
         (s.video_controls, "VideoControls"),
         (s.video_picture, "MacVideoPicture"),
+        (s.video_reports, "MacVideoReports"),
         (s.worlds, "WorldView"),
         (s.field, "Field"),
         (s.field && s.recipient_fields, "Recipients"),
@@ -288,10 +290,11 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
             "modules/packages/webview/swift/ExactWebView.swift",
         ),
         (
-            s.archive_plan.images || s.video,
+            s.archive_plan.images || s.video || s.archive_plan.app_upload,
             "apple/image-pipeline/ExactAppFiles.swift",
         ),
         (s.video_picture, "apple/video/VideoPicture.swift"),
+        (s.video_reports, "apple/video/VideoReports.swift"),
         (s.worlds, "apple/world/swift/WorldAudio.swift"),
         (s.worlds, "apple/world/swift/WorldGamepads.swift"),
         (
@@ -620,6 +623,7 @@ pub fn record_signing_plan(
     options: &MacosBuildOptions,
     blockers: &mut Vec<String>,
 ) -> Result<Option<&'static str>, String> {
+    result["info_plist"] = serde_json::json!(MacosAppConfig::load(app_dir)?.info_keys);
     // Plans inspect destinations without opening any resource files.
     if crate::resources::declares_helper(app_dir)? && !permits_helper(options) {
         blockers.push(HELPER_SIGNING.into());
@@ -755,6 +759,7 @@ fn build_compiled(
     )?;
     let mut selected = compiled.select(&mut config, options.release);
     selected.archive_plan.app_http = exact_apple_tool::build::app_http(ibc.as_deref());
+    selected.archive_plan.app_upload = exact_apple_tool::build::app_upload(ibc.as_deref());
     selected.archive_plan.data_actor = manifest.data_actor();
     if config.store {
         selected.archive_plan.mac_store = Some(app_dir.join("store.rs"));
@@ -906,6 +911,9 @@ fn build_compiled(
     if selected.archive_plan.app_http {
         swift_sources.push(ws.join("apple/native-views/HttpSender.swift"));
     }
+    if selected.archive_plan.app_upload {
+        swift_sources.push(ws.join("apple/native-views/HttpUpload.swift"));
+    }
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);
@@ -1035,8 +1043,16 @@ fn build_compiled(
     };
 
     compiled.stage(app_dir, &contents_dir, &config)?;
-    let delivery_json =
-        crate::links::updates::record_host(delivery_json, &selected, (plan, &compiled.plan_bytes))?;
+    let vectors = match exact_apple_stamp::vectors::needed(plan) {
+        true => fs::read(resources_dir.join("vectors.bin")).map_err(|e| e.to_string())?,
+        false => delivery::NO_VECTORS.to_vec(),
+    };
+    let delivery_json = crate::links::updates::record_host(
+        delivery_json,
+        &selected,
+        (plan, &compiled.plan_bytes),
+        &vectors,
+    )?;
     apple_tool!("write Mac update manifest" =>
         delivery::record(&resources_dir, delivery_json.as_deref(), "plan.bin",
             &compiled.plan_bytes, ibc.as_deref(), None));
@@ -1046,7 +1062,7 @@ fn build_compiled(
     let signed = !options.unsigned;
     let identity = package::identity(options.signing_identity.as_deref());
     let hardened_runtime = signed && identity.is_some();
-    let capture = hardened_runtime && !packages.purposes.is_empty();
+    let capture = hardened_runtime && !packages.entitlements.is_empty();
     if capture || external {
         fs::write(&entitlements, crate::plist::module_entitlements(packages))
             .map_err(|e| e.to_string())?;

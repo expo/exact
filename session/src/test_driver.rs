@@ -1,10 +1,10 @@
 //! Run an authored hostless test against an isolated session.
-use crate::api::{Answer, Commit, Op, Range, Recorded, TestOrientation, Until};
+use crate::api::{Answer, Commit, Op, Range, Recorded, TestOrientation, Unmeasured, Until};
 use crate::client::Client;
 use crate::startup::AppPlan;
 use crate::test_faults::Faults;
 use crate::{Carrying, Hosts, Started};
-use contract_syntax::{LayoutOperand, Span, StateComparison, Step, TapForm, TestDecl};
+use contract_syntax::{Span, Step, TapForm, TestDecl};
 use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::{Answered, Event, Question, TestClock, Verdict, DEFAULT_VIEWPORT};
 use exact_origin_state::time::WallTime;
@@ -17,22 +17,24 @@ use std::sync::{Arc, Mutex};
 pub use crate::origin::observed::start_observed_module_collection;
 pub use crate::origin::verification_collection;
 pub use crate::startup::SuitePlan;
-pub use crate::test_faults::{offline_account, signed_out};
+pub use crate::test_faults::offline_account;
 pub use crate::test_faults::{Failure, Hit};
 pub use fetch::checks_requests;
 use fetch::take_requests;
 
 mod calls;
-mod clock;
+pub(crate) mod clock;
+mod cookies;
 mod drag;
 mod emit;
+pub(crate) mod expect;
 pub(crate) mod fetch;
 mod input;
 pub(crate) mod launch;
 pub use launch::stored;
 mod request;
 pub(crate) mod secrets;
-mod unarranged;
+pub(crate) mod unarranged;
 
 use calls::*;
 
@@ -251,12 +253,6 @@ pub fn check_calls(
             None => compiled.as_ref().map(test_plan).map_err(Clone::clone),
         }
     };
-    let sources = std::cell::LazyCell::new(|| {
-        let plan = plan()?;
-        let mut names = exact_core_plan::app_sources(plan);
-        names.extend(crate::test_faults::module_calls(plan));
-        Ok::<_, String>(names)
-    });
     for step in tests.iter().flat_map(|test| &test.steps) {
         if let Step::Emit {
             target,
@@ -270,25 +266,53 @@ pub fn check_calls(
                 .map_err(|why| format!("{span}: {why}"))?;
             continue;
         }
-        let (statement, source, span) = match step {
-            Step::FailCall { source, span, .. } => ("fail call", source, span),
-            Step::AnswerCall { source, span, .. } => ("answer call", source, span),
-            Step::DeferCall { source, span } => ("defer call", source, span),
-            Step::ReleaseCall { source, span, .. } => ("release call", source, span),
-            _ => continue,
-        };
-        let declared = sources.as_ref().map_err(Clone::clone)?;
-        if !declared.contains(source) {
-            let allowed = match declared.as_slice() {
-                [] => "none".into(),
-                names => names.join(", "),
-            };
-            return Err(format!(
-                "{span}: {statement} names undeclared app source {source:?}; declared app sources: {allowed}"
-            ));
+        if named_call(step).is_some() {
+            let plan = plan()?;
+            let modules = crate::test_faults::module_calls(plan);
+            if let Some((span, why)) = undeclared_call(std::slice::from_ref(step), plan, modules) {
+                return Err(format!("{span}: {why}"));
+            }
         }
     }
     Ok(())
+}
+
+/// The statement and the source of a step that names a call.
+fn named_call(step: &Step) -> Option<(&str, &String)> {
+    Some(match step {
+        Step::FailCall { source, .. } => ("fail call", source),
+        Step::AnswerCall { source, .. } => ("answer call", source),
+        Step::DeferCall { source, .. } => ("defer call", source),
+        Step::ReleaseCall { source, .. } => ("release call", source),
+        _ => return None,
+    })
+}
+
+/// The first step that names a call of no source of the app.
+pub(crate) fn undeclared_call(
+    steps: &[Step],
+    plan: &Plan,
+    modules: impl Iterator<Item = String>,
+) -> Option<(Span, String)> {
+    let declared: Vec<_> = (exact_core_plan::app_sources(plan).into_iter())
+        .chain(modules)
+        .collect();
+    steps.iter().find_map(|step| {
+        let (statement, source) = named_call(step)?;
+        if declared.contains(source) {
+            return None;
+        }
+        let allowed = match declared.as_slice() {
+            [] => "none".into(),
+            names => names.join(", "),
+        };
+        Some((
+            step.span(),
+            format!(
+            "{statement} names undeclared app source {source:?}; declared app sources: {allowed}"
+        ),
+        ))
+    })
 }
 
 pub(crate) type Request = (String, String, Vec<u8>);
@@ -306,6 +330,7 @@ pub struct TestResult {
     pub request_mismatches: Vec<(u32, Vec<Request>)>,
     pub turns: Vec<Recorded>,
     pub checkpoint: Option<String>,
+    pub(crate) watch: unarranged::Unarranged,
 }
 
 pub fn messages(found: Vec<(Span, String)>) -> Vec<String> {
@@ -524,6 +549,8 @@ fn run_case<T>(
     let Some(handle) = handle else {
         return Err(steps.expect_err("only a failed reload leaves no live session"));
     };
+    // Only `expect no failures` needs an app whose failures can be read.
+    let _ = result.watch.observe(&client, faults);
     {
         let mut table = faults.lock();
         if let Some(command) = &table.unpresented_command {
@@ -650,8 +677,8 @@ fn run_lines(
     launch(client, viewport, edges, fold, &environment)?;
     let has_request_assertions = checks_requests(steps);
     let known_ids = std::cell::LazyCell::new(|| authored_test_ids(app));
-    let mut watch = unarranged::Unarranged::default();
     let mut held_events = emit::Held::default();
+    let mut jars = BTreeMap::<&str, cookies::Jar>::new();
     for step in steps {
         {
             let mut table = faults.lock();
@@ -673,12 +700,15 @@ fn run_lines(
                 status,
                 span,
             } => {
-                request::send(method, path, body.as_deref(), persona.as_deref(), *status)
+                let persona =
+                    (persona.as_deref()).map(|name| (name, jars.entry(name).or_default()));
+                request::send(method, path, body.as_deref(), persona, *status)
                     .map_err(|why| format!("{span}: request {method}: {why}"))?;
             }
             Step::Reload { .. } => {
+                let observed = result.watch.observe(client, faults);
                 if faults.lock().watch_failures {
-                    watch.observe(client, faults)?;
+                    observed?;
                 }
                 result.turns.extend(recorded(client, Range::Since(None))?);
                 let Answer::Progress(progress) = call(client, Op::Progress)? else {
@@ -686,7 +716,7 @@ fn run_lines(
                 };
                 *client = restart(progress.now_ms)?;
                 faults.lock().failed_call = None;
-                watch.reload(faults.lock().hits.len());
+                result.watch.reload(faults.lock().hits.len());
                 held_events.reload();
                 launch(client, viewport, edges, fold, &environment)?;
             }
@@ -766,25 +796,18 @@ fn run_lines(
                     fail(format!("expected tree to {verb} {target:?}"));
                 }
             }
-            Step::ExpectName { target, value, .. } => {
-                match call(client, Op::TestName(target.clone()))? {
-                    Answer::TestName(Ok(name)) if name == *value => {}
-                    Answer::TestName(Ok(name)) => fail(format!(
-                        "expected name {target:?} to be {value:?}, got {name:?}"
-                    )),
-                    Answer::TestName(Err(why)) => fail(why),
-                    _ => return Err(format!("could not read the name of {target:?}")),
-                }
+            Step::ExpectName { target, .. } => {
+                let Answer::TestName(name) = call(client, Op::TestName(target.clone()))? else {
+                    return Err(format!("could not read the name of {target:?}"));
+                };
+                expect::name(step, name).into_iter().for_each(fail);
             }
             Step::ExpectFocused { target, .. } => {
-                match call(client, Op::TestFocus(target.clone()))? {
-                    Answer::TestFocus(Ok(true)) => {}
-                    Answer::TestFocus(Ok(false)) => {
-                        fail(format!("expected {target:?} to be focused"))
-                    }
-                    Answer::TestFocus(Err(why)) => fail(why),
-                    _ => return Err(format!("could not read focus for {target:?}")),
-                }
+                let Answer::TestFocus(focused) = call(client, Op::TestFocus(target.clone()))?
+                else {
+                    return Err(format!("could not read focus for {target:?}"));
+                };
+                expect::focused(target, focused).into_iter().for_each(fail);
             }
             Step::Drag { target, span, .. } | Step::Scroll { target, span } => {
                 let kind = step.kind().to_ascii_lowercase();
@@ -807,7 +830,17 @@ fn run_lines(
                         settle(client)?;
                         continue;
                     }
-                    Answer::TestPointerMount(Some(mount)) => drag::run(client, step, node, mount)?,
+                    Answer::TestPointerMount(Some(mount)) => {
+                        match drag::run(client, step, node, mount)? {
+                            Some(Unmeasured::Unknown(reason)) => {
+                                result.unknown =
+                                    Some((*span, format!("line {}: {reason}", span.line)));
+                                break;
+                            }
+                            Some(Unmeasured::Absent(why)) => Some(why),
+                            None => None,
+                        }
+                    }
                     Answer::TestPointerMount(None) => {
                         let reason =
                             format!("drag on {target:?} needs a host, explicit pointer handlers or a local view drag in views.test.json");
@@ -880,9 +913,7 @@ fn run_lines(
                     ));
                 }
             }
-            Step::ExpectDisabled {
-                target, disabled, ..
-            } => {
+            Step::ExpectDisabled { target, .. } => {
                 let question = Question::Disabled {
                     test_id: target.clone(),
                 };
@@ -891,11 +922,7 @@ fn run_lines(
                 else {
                     return Err(format!("could not read the disabled state of {target:?}"));
                 };
-                let actual = actual.ok_or_else(|| format!("no node has test ID {target:?}"))?;
-                if actual != *disabled {
-                    let expected = if *disabled { "disabled" } else { "enabled" };
-                    fail(format!("expected {expected} {target:?}"));
-                }
+                expect::disabled(step, actual).into_iter().for_each(fail);
             }
             Step::ExpectState { .. } | Step::ExpectSent { .. } => {
                 let (label, request) = crate::test_value::request(step)?;
@@ -906,63 +933,19 @@ fn run_lines(
                     fail(format!("{label}: {why}"));
                 }
             }
-            Step::ExpectLayout {
-                target,
-                dimension,
-                comparison,
-                value,
-                tolerance,
-                ..
-            } => {
-                let mut measures = vec![(target.clone(), dimension.clone())];
-                if let LayoutOperand::BoxMeasure {
-                    target, dimension, ..
-                } = value
-                {
-                    measures.push((target.clone(), dimension.clone()));
-                }
-                let Answer::Layout(read) = call(client, Op::Layout(measures))? else {
+            Step::ExpectLayout { span, .. } => {
+                let Answer::Layout(read) = call(client, Op::Layout(expect::measures(step)))? else {
                     return Err("the session did not return layout measurements".into());
                 };
-                let observed = match read {
-                    Ok(values) => values,
-                    Err(reason) => {
-                        fail(reason);
-                        continue;
+                let read = match read {
+                    Err(Unmeasured::Unknown(reason)) => {
+                        result.unknown = Some((*span, format!("line {}: {reason}", span.line)));
+                        break;
                     }
+                    Err(Unmeasured::Absent(reason)) => Err(reason),
+                    Ok(values) => Ok(values),
                 };
-                let (actual, expected) = match (observed.as_slice(), value) {
-                    ([actual], LayoutOperand::Points(wanted)) => (*actual, *wanted),
-                    ([actual, other], LayoutOperand::BoxMeasure { offset, .. }) => {
-                        // Compare the measured gap to the offset so a small offset is not
-                        // lost when added to a large viewport coordinate.
-                        (*actual - *other, offset.unwrap_or(0.))
-                    }
-                    _ => return Err("the session returned an incomplete layout measurement".into()),
-                };
-                let within = tolerance.unwrap_or(0.);
-                let (holds, sign) = match comparison {
-                    StateComparison::Equal => (
-                        expected >= actual - within && expected <= actual + within,
-                        "==",
-                    ),
-                    StateComparison::AtLeast => (actual + within >= expected, ">="),
-                    StateComparison::AtMost => (actual - within <= expected, "<="),
-                    StateComparison::In => {
-                        return Err("layout requires a numeric comparison".into())
-                    }
-                };
-                if !holds {
-                    let left = match value {
-                        LayoutOperand::Points(_) => format!("{target:?} {dimension}"),
-                        LayoutOperand::BoxMeasure {
-                            target: other,
-                            dimension: measure,
-                            ..
-                        } => format!("the gap from {other:?} {measure} to {target:?} {dimension}"),
-                    };
-                    fail(format!("expected {left} {sign} {expected} within {within} points, measured {actual}"));
-                }
+                expect::layout(step, read)?.into_iter().for_each(fail);
             }
             Step::ExpectText { target, value, .. } => {
                 let Some(node) = find(client, target)? else {
@@ -997,14 +980,12 @@ fn run_lines(
                 }
             }
             Step::ExpectRefusal { target, .. } => {
-                watch.observe(client, faults)?;
-                if !watch.refused.remove(target) {
-                    fail(format!("expected a new refused send for {target:?}"));
-                }
+                result.watch.observe(client, faults)?;
+                result.watch.refusal(target).into_iter().for_each(fail);
             }
             Step::ExpectNoFailures { .. } => {
-                watch.observe(client, faults)?;
-                watch.report(fail);
+                result.watch.observe(client, faults)?;
+                result.watch.report(fail);
             }
             Step::ExpectStoredSecret { name, .. } => {
                 if faults.lock().secrets.present(name) {
@@ -1035,15 +1016,17 @@ fn run_lines(
     Ok(())
 }
 
-pub(crate) fn photo<'a>(root: &Path, path: &'a str) -> Option<(&'a str, &'static str, u64)> {
+/// The file that a test names, if it is inside `root`, which is canonical.
+pub(crate) fn fixture(root: &Path, path: &str) -> Option<std::path::PathBuf> {
     if path.contains([':', '\\', '\0']) || path.split('/').any(|s| matches!(s, "" | "." | "..")) {
         return None;
     }
     let file = root.join(path).canonicalize().ok()?;
-    if !file.starts_with(root) {
-        return None;
-    }
-    let meta = file.metadata().ok()?;
+    (file.starts_with(root) && file.is_file()).then_some(file)
+}
+
+pub(crate) fn photo<'a>(root: &Path, path: &'a str) -> Option<(&'a str, &'static str, u64)> {
+    let meta = fixture(root, path)?.metadata().ok()?;
     let name = Path::new(path).file_name()?.to_str()?;
     let ext = Path::new(name).extension()?.to_str()?;
     let mime = match ext.to_ascii_lowercase().as_str() {
@@ -1051,7 +1034,7 @@ pub(crate) fn photo<'a>(root: &Path, path: &'a str) -> Option<(&'a str, &'static
         "png" => "image/png",
         _ => return None,
     };
-    (meta.is_file() && meta.len() > 0).then_some((name, mime, meta.len()))
+    (meta.len() > 0).then_some((name, mime, meta.len()))
 }
 
 /// The steps shared by the authored test runner and the verifier's replays.
@@ -1222,7 +1205,7 @@ fn advance(client: &Client, mut step: TestClock) -> Result<(), String> {
 
 /// The interval of a `clock +N` or `clock +N real` argument, spelled as the parser writes
 /// it, and whether real time passes with it.
-fn interval(arg: &str) -> Option<(f64, bool)> {
+pub(crate) fn interval(arg: &str) -> Option<(f64, bool)> {
     let number = arg.strip_prefix('+')?;
     let (number, real) = (number.strip_suffix(" real")).map_or((number, false), |n| (n, true));
     let ms = number.parse::<f64>().ok()?;

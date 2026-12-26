@@ -208,6 +208,17 @@ pub(super) fn ask(
     ask(scope)
 }
 
+/// Start a changed question from the answer that another resource showed before this turn.
+#[cfg(exact_shared_answers)]
+pub(super) fn take_answers(plan: &Plan, state: &State, resource: usize, question: &mut Question) {
+    let Some(data) = &state.data else { return };
+    data.resources()
+        .take_answers(plan, resource, question, &|peer| {
+            let failed = &state.graph.slots[cell(plan, peer, Failed)].value;
+            (*failed != Value::Bool(true)).then(|| state.resource_cell(peer).clone())
+        });
+}
+
 fn tail_flags<const SELECT: u32>(question: &Question) -> Option<[Value; PAGE_CELLS]> {
     if SELECT & PAGINATED != 0 {
         question.page_flags()
@@ -347,7 +358,7 @@ impl Staging<'_> {
         Ok(())
     }
 
-    fn flags(
+    pub fn flags(
         &mut self,
         turn: &mut Turn<'_>,
         resource: usize,
@@ -400,6 +411,8 @@ impl Staging<'_> {
             Question::Sample(v) | Question::Baked { value: v, .. } | Question::Unmount(v) => {
                 Some(v.clone())
             }
+            #[cfg(exact_shared_answers)]
+            Question::Ask { taken: Some(t), .. } => Some(t.value.clone()),
             Question::Ask { args, .. } if !data.is_current(resource) => self
                 .state
                 .kept_seed
@@ -494,6 +507,12 @@ impl Staging<'_> {
 #[derive(Clone)]
 pub(super) enum Sample {
     Value(Value),
+    /// Show the placeholder. The request stays pending.
+    #[cfg(not(exact_core_product))]
+    Clear,
+    /// Wait for another connection and keep the last value.
+    #[cfg(not(exact_core_product))]
+    Lost,
     #[cfg(not(exact_core_product))]
     End {
         failure: Option<Failure>,

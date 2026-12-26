@@ -45,7 +45,7 @@ pub(crate) fn non_key_stop(plan: &exact_plan::Plan) -> bool {
 
 /// A scalar shortcut owns the key unless its action controls event handling.
 /// A detailed handler can pass an unhandled key to its parent.
-#[cfg(any(exact_host_appkit, exact_key_routes))]
+#[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
 pub fn bubbling_keys(
     plan: &exact_plan::Plan,
 ) -> alloc::collections::BTreeSet<exact_plan::ActionsId> {
@@ -69,6 +69,8 @@ pub fn native_action_entries(
     plan: &exact_plan::Plan,
 ) -> impl Iterator<Item = exact_plan::ActionsId> + '_ {
     let mut seen = alloc::collections::BTreeSet::new();
+    let reveals = crate::REVEAL_RESULTS.then_some(plan).into_iter();
+    let reveals = reveals.map(exact_plan::Plan::reveal_actions);
     plan.handlers
         .iter()
         .map(|h| h.action)
@@ -79,6 +81,7 @@ pub fn native_action_entries(
         .chain(plan.sequences.iter().filter_map(|s| s.ended))
         .chain(plan.mutations.iter().filter_map(|m| m.then))
         .chain(plan.mutation_failures.iter().map(|m| m.action))
+        .chain(reveals.flatten())
         .filter(move |action| seen.insert(*action))
 }
 

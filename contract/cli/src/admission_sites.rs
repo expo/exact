@@ -129,12 +129,13 @@ fn middle_ellipsis_refusals(
     target: &str,
     map: Option<&SourceMap>,
 ) -> Vec<CompileError> {
-    use exact_core_plan::{cuts_middle, node_bindings, plain_line};
+    use exact_core_plan::{cuts_middle, leaf_test, node_bindings, plain_line};
     let draws = matches!(target, "ios" | "macos" | "android" | "linux");
+    let leaf = leaf_test(plan);
     let mut errors = Vec::new();
     for (index, node) in plan.nodes.iter().enumerate() {
         let asks = node_bindings(plan, &node).any(|b| cuts_middle(plan, &b));
-        if !asks || draws && plain_line(plan, NodesId(index as u32)) {
+        if !asks || draws && plain_line(plan, NodesId(index as u32), &leaf) {
             continue;
         }
         let message = if draws {
@@ -198,17 +199,62 @@ fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
 }
 
 fn writing_mode_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
-    let mode = StyleId::WritingMode;
+    let rows = [StyleId::WritingMode];
     if target == "web"
-        || !plan
-            .bindings
-            .iter()
-            .any(|b| b.kind == BindingKind::Style && b.id == mode as u16)
+        || !sets_style(plan, &rows)
         || crate::target_links(target, plan)
             .0
             .native
             .is_some_and(|n| n.vertical_text)
     {
+        return Vec::new();
+    }
+    let message = format!("`{target}` does not support `writing-mode`. Remove `writing-mode` for horizontal text or target web.");
+    style_refusals(plan, map, &rows, message, "This `text` uses the style.")
+}
+
+/// The core lays out no columns, so it has no use for the rules that break boxes across them.
+fn column_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    use StyleId::*;
+    if target == "web" {
+        return Vec::new();
+    }
+    let columns = [
+        ColumnCount,
+        ColumnWidth,
+        ColumnFill,
+        ColumnRuleWidth,
+        ColumnRuleStyle,
+        ColumnRuleColor,
+    ];
+    let message = format!("`{target}` does not support multi-column layout. Use `display=\"grid\"` with `grid-template-columns` or a row of boxes, or target web.");
+    let note = "This view uses the style.";
+    let mut errors = style_refusals(plan, map, &columns, message, note);
+    for row in [BreakBefore, BreakAfter, BreakInside, Orphans, Widows] {
+        let name = row.name().replace('_', "-");
+        let message = format!("`{target}` does not support `{name}`, because it has no multi-column layout. Remove `{name}` or target web.");
+        errors.extend(style_refusals(plan, map, &[row], message, note));
+    }
+    errors
+}
+
+fn sets_style(plan: &Plan, rows: &[StyleId]) -> bool {
+    use exact_core_plan::BindingKey as _;
+    plan.bindings
+        .iter()
+        .any(|b| rows.iter().any(|&row| b.is_style(row)))
+}
+
+/// One refusal for each declaration that sets one of `rows`. `note` marks the views that take it
+/// from a class.
+fn style_refusals(
+    plan: &Plan,
+    map: Option<&SourceMap>,
+    rows: &[StyleId],
+    message: String,
+    note: &str,
+) -> Vec<CompileError> {
+    if !sets_style(plan, rows) {
         return Vec::new();
     }
     let mut uses = BTreeMap::<Span, BTreeSet<Span>>::new();
@@ -217,22 +263,23 @@ fn writing_mode_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> 
             .sites
             .selections
             .iter()
-            .filter(|s| s.key as u32 == mode as u32)
-            .map(|s| ((s.key >> 32) as usize, &s.candidates))
+            .map(|s| (((s.key >> 32) as usize, s.key as u32), &s.candidates))
             .collect();
         for (index, site) in map.sites.nodes.iter().enumerate() {
-            let Some(origin) = map.style_origin(index, mode) else {
-                continue;
-            };
-            if let Some(rows) = choices.get(&index) {
-                for &span in rows.iter() {
-                    uses.entry(span).or_default().insert(site.span);
-                }
-            } else {
-                let span = map.authored_style(origin).map_or(site.span, |w| w.span);
-                let related = uses.entry(span).or_default();
-                if matches!(origin, contract_lower::Origin::Class(..)) && span != site.span {
-                    related.insert(site.span);
+            for &row in rows {
+                let Some(origin) = map.style_origin(index, row) else {
+                    continue;
+                };
+                if let Some(spans) = choices.get(&(index, row as u32)) {
+                    for &span in spans.iter() {
+                        uses.entry(span).or_default().insert(site.span);
+                    }
+                } else {
+                    let span = map.authored_style(origin).map_or(site.span, |w| w.span);
+                    let related = uses.entry(span).or_default();
+                    if matches!(origin, contract_lower::Origin::Class(..)) && span != site.span {
+                        related.insert(site.span);
+                    }
                 }
             }
         }
@@ -240,19 +287,24 @@ fn writing_mode_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> 
     if uses.is_empty() {
         uses.entry(Span::default()).or_default();
     }
-    uses.into_iter().map(|(span, nodes)| {
-        let mut error = CompileError::from(contract_lower::LowerError {
-            id: "lower-attr-tag",
-            span,
-            message: format!("`{target}` does not support `writing-mode`. Remove `writing-mode` for horizontal text or target web."),
-        });
-        error.related = nodes.into_iter().map(|span| RelatedLocation {
-            span,
-            file: None,
-            note: "This `text` uses the style.".into(),
-        }).collect();
-        error
-    }).collect()
+    uses.into_iter()
+        .map(|(span, nodes)| {
+            let mut error = CompileError::from(contract_lower::LowerError {
+                id: "lower-attr-tag",
+                span,
+                message: message.clone(),
+            });
+            error.related = nodes
+                .into_iter()
+                .map(|span| RelatedLocation {
+                    span,
+                    file: None,
+                    note: note.into(),
+                })
+                .collect();
+            error
+        })
+        .collect()
 }
 
 pub(crate) fn check_saved_host_support(
@@ -263,6 +315,7 @@ pub(crate) fn check_saved_host_support(
 ) -> Result<(), Vec<CompileError>> {
     let mut errors = image_refusals(plan, target, None);
     errors.extend(writing_mode_refusals(plan, target, None));
+    errors.extend(column_refusals(plan, target, None));
     errors.extend(middle_ellipsis_refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
     errors.extend(value_refusals(plan, target, None));
@@ -367,6 +420,7 @@ impl SourceMap {
         let mut errors = image_refusals(full, target, Some(map));
         errors.extend(crate::module_targets::reminder_refusal(full, target));
         errors.extend(writing_mode_refusals(full, target, Some(map)));
+        errors.extend(column_refusals(full, target, Some(map)));
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         errors.extend(value_refusals(full, target, Some(map)));
@@ -405,6 +459,12 @@ impl SourceMap {
         if let Some(span) = sites.dialog_bind.filter(|_| target != "web") {
             errors.push(crate::module_targets::dialog_bind_refusal(target, span));
         }
+        if let Some(error) = sites
+            .access_actions
+            .and_then(|span| crate::module_targets::access_actions_refusal(target, span))
+        {
+            errors.push(error);
+        }
         if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
             errors.push(refusal(
                 "lower-attr-tag", span,
@@ -425,32 +485,37 @@ impl SourceMap {
         if target == "web" {
             return self.resolve_refusals(errors);
         }
-        if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
-            let message = format!(
-                "`{target}` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. \
-                 Share text with `text=` or a picture with `files=[\"#id\"]`."
-            );
-            for &span in &sites.share_paths {
-                errors.push(refusal("share-file-target", span, message.clone()));
-            }
-        }
-        if target == "android" {
-            let mut files = BTreeSet::new();
-            for (&(id, pc), &span) in &sites.share_files {
+        if matches!(target, "ios" | "macos" | "android") {
+            let mut found = BTreeSet::new();
+            for (&(id, pc), (list, paths)) in &sites.share_files {
                 let body = full.code_at(full.action(id).body);
                 let ops: Vec<_> = exact_plan::bytecode::instructions_of(body)
                     .flatten()
                     .collect();
                 let at = ops.iter().position(|op| op.pc == pc);
                 if !at.is_some_and(|at| page::skips_command(full, &ops, at, target)) {
-                    files.insert(span);
+                    let refused = match target {
+                        "android" => std::slice::from_ref(list),
+                        _ => &paths[..],
+                    };
+                    found.extend(refused);
                 }
             }
-            for span in files {
-                let message = "`android` cannot share pictures or files yet. \
-                               Share text with `text=` or a link with `url=`, or share pictures only \
-                               where the `canSharePictures` field of `exactPage()` is true.";
-                errors.push(refusal("share-file-target", span, message.into()));
+            let message = if target == "android" {
+                "`android` cannot share pictures or files yet. \
+                 Share text with `text=` or a link with `url=`, or share pictures only \
+                 where the `canSharePictures` field of `exactPage()` is true and files only \
+                 where `canShareFiles` is."
+                    .to_owned()
+            } else {
+                format!(
+                    "`{target}` cannot share files yet. Share them only where the `canShareFiles` \
+                     field of `exactPage()` is true. It is false here, even with `fs.read`. \
+                     Share text with `text=` or a picture with `files=[\"#id\"]`."
+                )
+            };
+            for &span in found {
+                errors.push(refusal("share-file-target", span, message.clone()));
             }
         }
         let handles = sites.block_handles;
@@ -502,6 +567,15 @@ impl SourceMap {
                     "`{target}` does not support `frame-sizing`. Omit `frame-sizing` or target web."
                 ),
             ));
+        }
+        if target != "ios" {
+            for &span in &sites.button_subtitles {
+                errors.push(refusal(
+                    "lower-button-style-attr",
+                    span,
+                    format!("`{target}` shows the two `text`s of a native button on one line and cannot stack them. Write one `text`, or a custom button (`appearance=\"none\"`) with both, or target web or iOS."),
+                ));
+            }
         }
         let plays_axes = matches!(target, "ios" | "macos");
         if let Some(span) = sites.scale_pair.filter(|_| !plays_axes) {
@@ -579,7 +653,7 @@ impl SourceMap {
         }
         if let Some(span) = sites
             .interest
-            .filter(|_| !matches!(target, "macos" | "linux"))
+            .filter(|_| !matches!(target, "macos" | "linux" | "windows"))
         {
             errors.push(refusal(
                 "lower-attr-tag", span,

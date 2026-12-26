@@ -74,6 +74,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .map_or(self.window.local_app_scheme, |app| app.app_scheme())
     }
 
+    /// The id of a reveal that no element on the screen answered, for a development host to
+    /// report once.
+    #[cfg(any(test, all(target_vendor = "apple", exact_core_dynamic)))]
+    pub fn take_missed_reveal(&mut self) -> Option<String> {
+        self.window.missed_reveal.take()
+    }
+
     /// Drain resolved host commands on command-only turns (when `take_revision` returned `None`)
     /// or after revision acknowledgement (`LLP 1258.001` D3).
     #[cfg(not(exact_core_no_std))]
@@ -87,8 +94,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// The AppKit presenter applies an instant reveal with its scene or
-    /// discards it on refusal. Keep mixed effects in worker order. A reveal with an
-    /// offset is always instant.
+    /// discards it on refusal. Keep mixed effects in worker order, and a ticket with
+    /// the acknowledged commands: each one gets an answer. A reveal with an offset is
+    /// always instant.
     #[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
     pub fn take_frame_reveals(&mut self, shown: Acknowledgement) -> Vec<HostCommand> {
         use HostCommand::{Reveal, RevealInsets};

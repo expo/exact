@@ -307,8 +307,10 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
                     Some(Entry::Stream(_, event)) => {
                         use exact_core_engine::TestStream::*;
                         match event {
+                            Subscribe => "stream subscribe",
                             Open(_) => "stream open",
                             Event(..) | Sample(_) => "stream event",
+                            Lost => "stream lost",
                             End(None, _) => "stream close",
                             End(Some(_), _) => "stream error",
                         }

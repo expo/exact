@@ -63,9 +63,76 @@ More than 1 MiB waiting in the browser fails the send with `QuotaExceededError`.
 
 Each message renews the idle deadline. Silence for 60 seconds, a binary
 message, invalid data or a message over 64 KiB ends this stream with a
-failure. Reconnect explicitly with `refresh last`. Each new connection runs
+failure. `refresh last` opens a new connection. Each new connection runs
 `opened` again. Closing the resource gate or leaving the page also closes
 the connection.
+
+## Reconnect after a drop
+
+Add `"reconnect": true` to the stream in `app.json`.
+
+```json app.json
+{
+  "app": {"id": "dev.example.feed", "name": "Feed"},
+  "grants": ["net.websocket wss://stream.example.com"],
+  "event_streams": {
+    "last": {"on_open": "opened", "on_event": "record", "on_end": "closed", "idle_ms": 60000, "reconnect": true}
+  }
+}
+```
+
+When the connection fails, goes silent or is closed by the server, Exact opens
+another one after 1, 2, 4, 8, 16 and then 30 seconds. A message, or a
+connection that lasted 30 seconds, starts the delay at 1 second again.
+`opened` runs on each connection, so the subscription is sent again.
+
+`last` keeps its price and `pending(last)` is true until the next message. To
+tell a first connection from a later one, match on `last`:
+
+```text
+text (!pending(last) ? "Live" : match last { case some(book) => "Reconnecting", case none => "Connecting" })
+```
+
+`closed` runs only if the stream ends for good, after a message that the app
+cannot read or an update that it refuses. A send while no connection is open
+still fails with `InvalidStateError`.
+
+## Follow one market at a time
+
+The URL can take arguments. When `market` changes, Exact closes the first
+connection with code 1000, `last` returns to `none`, and an `on_open` action
+runs on the new connection. No later price of the first market arrives.
+
+```contract
+type Book = { price: number }
+source book(market: string) -> Book:
+  url "wss://stream.example.com/ws/{market}"
+
+component App:
+  state market = "SOL_USDC"
+  state prices = 0
+  resource last = book(market) as shape Book?
+  action record:
+    prices = prices + 1
+  action choose(next: string):
+    market = next
+  view:
+    column:
+      text (match last { case some(book) => book.price.toString(), case none => "No price" })
+      button "BTC" press=choose("BTC_USDC")
+```
+
+```json app.json
+{
+  "app": {"id": "dev.example.feed", "name": "Feed"},
+  "grants": ["net.websocket wss://stream.example.com"],
+  "event_streams": {"last": {"on_event": "record"}}
+}
+```
+
+If the service has one URL for all markets, pass the market in an argument that
+the URL does not use. Name an action in `on_open` that subscribes to it on each
+new connection.
 
 ## Authenticate the connection
 
@@ -76,10 +143,11 @@ you can authenticate in the first JSON message.
 
 If the service requires a single-use ticket in the upgrade URL, use a
 [trusted browser source](../../../../web/DATA.md#trusted-browser-sources).
-A declared stream has a fixed URL. Never bake a ticket into it. Request a
-fresh ticket over authenticated HTTPS for each connection, consume it once
+A refresh of a declared stream sends the same URL again, which would reuse the
+ticket. Request a fresh ticket over authenticated HTTPS for each connection, consume it once
 on the server and redact it from logs.
 
 `exact check web` and release builds require `wss:`. To test a loopback
 server over `ws:`, use `exact --static-web build . --dev --out dist` with
-a matching grant. These declarations require a standalone web entry.
+a matching grant. A page with these declarations
+cannot be a fragment or use snapshots, and its app cannot use client navigation.

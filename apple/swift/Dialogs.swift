@@ -296,6 +296,11 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   #endif
   var waitingForRow: SheetOpener?
   var moving: Bool { controllers.values.contains { $0.isBeingPresented || $0.isBeingDismissed } }
+  /// No dialog is opening, closing or waiting to do so.
+  var settled: Bool {
+    !moving && pendingShowOrder.isEmpty && replacing.isEmpty
+      && dismissEpochs.values.allSatisfy { $0.controller()?.presentingViewController == nil }
+  }
   init(_ host: SessionView) { self.host = host }
   func row(_ id: UInt32) -> ExactSceneDialog? {
     let dialog: ExactSceneDialog? = host?.snapshot?.row(id, .dialog)
@@ -359,12 +364,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     guard covers, let host, panel.view is SceneContent else {
       return covers || panel.lastLayout != nil ? frame.origin : .zero
     }
-    // The modal fills the window, and the document it is laid out in starts inside the safe area.
-    var safe = host.safeAreaInsets
-    #if VIEWPORT
-      if host.viewportCover { safe = .zero }
-    #endif
-    return host.convert(frame.offsetBy(dx: safe.left, dy: safe.top).origin, to: nil)
+    // The modal fills the window. The engine laid the dialog out in the document's viewport.
+    let document = host.contentRect
+    return host.convert(frame.offsetBy(dx: document.minX, dy: document.minY).origin, to: nil)
   }
 
   class ContentController: UIViewController, UIGestureRecognizerDelegate {
@@ -584,8 +586,27 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   static func attachPopover(
     _ popover: UIPopoverPresentationController, to anchor: UIView, in container: UIView
   ) -> Bool {
+    if attachNamedBox(popover, in: container) { return true }
+    guard let (rect, whole) = visibleRect(anchor.bounds, of: anchor, in: container) else {
+      return false
+    }
+    if whole {
+      popover.sourceView = nil
+      popover.sourceRect = .null
+      popover.sourceItem = anchor
+    } else {
+      popover.sourceItem = nil
+      popover.sourceView = container
+      popover.sourceRect = rect
+    }
+    return true
+  }
+  /// The part of `box` that shows in `container`, and whether that is all of it.
+  static func visibleRect(
+    _ box: CGRect, of anchor: UIView, in container: UIView
+  ) -> (CGRect, Bool)? {
     if anchor.window === container.window {
-      var visible = anchor.bounds
+      var visible = box
       var wasClipped = false
       for view in sequence(first: anchor, next: \.superview) {
         if view.isHidden || view.alpha <= 0 || visible.isEmpty { break }
@@ -598,22 +619,12 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
           let rect = view.convert(visible, to: container)
           let clipped = rect.intersection(container.bounds)
           if clipped.isEmpty { break }
-          if clipped != rect { wasClipped = true }
-          if !wasClipped {
-            popover.sourceView = nil
-            popover.sourceRect = .null
-            popover.sourceItem = anchor
-          } else {
-            popover.sourceItem = nil
-            popover.sourceView = container
-            popover.sourceRect = clipped
-          }
-          return true
+          return (clipped, !wasClipped && clipped == rect)
         }
         visible = view.convert(visible, to: view.superview)
       }
     }
-    return false
+    return nil
   }
   private func configurePopoverAnchor(
     for controller: UIViewController, opener: SheetOpener? = nil,
@@ -621,18 +632,23 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     container: UIView
   ) {
     guard let popover = controller.popoverPresentationController else { return }
-    if let anchor = opener?.view(in: host),
+    if let anchor = popoverAnchor(self, controller, opener, container) ?? opener?.view(in: host),
       Self.attachPopover(popover, to: anchor, in: container)
     {
       placePopover(popover, anchor, container)
       return
     }
-    stopFollowingAnchor(controller)
+    Self.centerPopover(popover, in: container)
+  }
+  static func centerPopover(_ popover: UIPopoverPresentationController, in container: UIView) {
+    stopFollowingAnchor(popover.presentedViewController)
     popover.sourceItem = nil
-    popover.sourceView = container
     popover.sourceRect = CGRect(
       x: container.bounds.midX, y: container.bounds.midY, width: 1, height: 1)
     popover.permittedArrowDirections = []
+    // An open popover moves when its source is attached again.
+    popover.sourceView = nil
+    popover.sourceView = container
   }
   func deliverAlert(_ target: NativeTarget, then close: @escaping (AlertClose) -> Void) -> Bool {
     guard let host else { return false }
@@ -1128,7 +1144,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       }
     }
   }
-  @discardableResult func activate(_ id: UInt32, value: String = "") -> Bool {
+  /// `opener` replaces a menu item as the place of the dialog. UIKit shows no view for the item.
+  @discardableResult func activate(
+    _ id: UInt32, value: String = "", from opener: UInt32? = nil
+  ) -> Bool {
     guard let host = host, let s = host.snapshot else { return false }
     let part: ExactSceneDialogPart? = s.row(id, .dialogpart)
     let invocation: ExactSceneInvocation? = s.row(id, .invocation)
@@ -1141,7 +1160,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     guard let captured = s.nativeTarget(id) else { return false }
     host.nativeInput(captured, .activate, value: value)
     switch i.command {
-    case 1, 4: show(i.target, invoker: id)
+    case 1, 4: show(i.target, invoker: opener ?? id)
     case 2, 5:
       removePendingShow(i.target)
       if controllers[i.target].map(isRetiring) != true { close(i.target) }
@@ -1370,3 +1389,9 @@ func retainDepartingDialogLayers(_ view: SessionView, replaced: [UInt32], animat
 ) {
   popover.permittedArrowDirections = .any
 }
+@MainActor @inline(__always) private func popoverAnchor(
+  _: DialogHost, _: some UIViewController, _: SheetOpener?, _: UIView
+) -> UIView? { nil }
+@MainActor @inline(__always) private func attachNamedBox(
+  _: some UIPopoverPresentationController, in _: UIView
+) -> Bool { false }

@@ -5,14 +5,21 @@ struct MacPointerTarget {
   var wheel = false
   var cursor: NSCursor?
   var touch: UInt32 = 0
+  var double = false
 
   var listens: Bool { down || motion || up || touch & 4 != 0 }
-  var hits: Bool { listens || wheel || cursor != nil }
+  /// `touch` marks a swipe beside the bits of `touch-action` and a layout pan.
+  var swipes: Bool { macosHasSwipes && touch & 32 != 0 }
+  /// A double-click needs no capture: AppKit sends its release to the view that the click went
+  /// down in.
+  var takesDrag: Bool { listens || swipes || double }
+  var hits: Bool { takesDrag || wheel || cursor != nil }
 }
 
 func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   exact_snapshot_row(snapshot.raw, SceneTable.pointertarget.rawValue, UInt64(id)) != nil
     || exact_snapshot_row(snapshot.raw, SceneTable.transform.rawValue, UInt64(id)) != nil
+    || macSwipes(snapshot, id)
 }
 
 @MainActor private let macPointerCursors: [String: NSCursor] = [
@@ -32,10 +39,11 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   let transform: ExactSceneTransform? = snapshot.row(id, .transform)
   let row: ExactScenePointerTarget? = snapshot.row(id, .pointertarget)
   box.pointerTarget = MacPointerTarget(
-    down: row?.down ?? 0 != 0, motion: row?.motion ?? 0 != 0, up: row?.up ?? 0 != 0,
+    down: row?.down ?? 0 != 0, motion: row?.motion ?? 0 != 0, up: (row?.up ?? 0) & 1 != 0,
     wheel: row?.wheel ?? 0 != 0 || row?.history ?? 0 != 0,
     cursor: row.flatMap { _ in macPointerCursors[snapshot.sideText(id, .pointertarget)] },
-    touch: transform?.touch_action ?? 0)
+    touch: (transform?.touch_action ?? 0) | (macSwipes(snapshot, id) ? 32 : 0),
+    double: (row?.up ?? 0) & 2 != 0)
 }
 
 @MainActor func macMounts(_ host: SessionView, _ id: UInt32, _ view: NSView) -> Bool {
@@ -114,7 +122,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   fileprivate func key(_ event: NSEvent, _ active: () -> NSWindow?) -> Bool { false }
   fileprivate func animate() -> Bool { false }
 
-  private func contact(_ host: SessionView, _ hit: NSView?, _ event: NSEvent) -> Contact? {
+  fileprivate func contact(_ host: SessionView, _ hit: NSView?, _ event: NSEvent) -> Contact? {
     guard let snapshot = host.snapshot,
       let box = macPointerBox(
         hit, { ($0.pointerTarget.listens || grip($0.nodeId)) && !snapshot.inert($0.nodeId) }),
@@ -276,10 +284,12 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     case .leftMouseDragged, .leftMouseUp:
       guard let c = held, !c.ending, activeWindow() != nil else { return false }
       if event.type == .leftMouseUp {
-        if end(host, release: event), !c.dragged, activeWindow() != nil, let box = live(c, host),
-          box.isPressable, box.acceptsPointerPress(at: event.locationInWindow)
-        {
-          _ = host.performAccessiblePress(c.target.node, mouse: event)
+        if end(host, release: event), !c.dragged, activeWindow() != nil, let box = live(c, host) {
+          if !box.isPressable {
+            releaseMacDoubleClick(host, event, from: c.delivered)
+          } else if box.acceptsPointerPress(at: event.locationInWindow) {
+            _ = host.performAccessiblePress(c.target.node, mouse: event)
+          }
         }
       } else {
         c.record(event)

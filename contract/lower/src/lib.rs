@@ -20,6 +20,7 @@
 #![deny(missing_docs)]
 
 mod a11y_merge;
+mod access_actions;
 mod action_bodies;
 mod alert_parts;
 pub mod anatomy;
@@ -165,7 +166,7 @@ pub use sites::{
     Sites, Written,
 };
 pub use states::PRESS_OPACITY_TO;
-pub use stmts::{local_effect, merge_updates};
+pub use stmts::{local_effect, merge_updates, EFFECTS};
 pub use swipe_rows::expand_row_deletes;
 pub use theme::{lint_folding, native_palette, vocab as forma_vocab};
 
@@ -266,7 +267,8 @@ pub(crate) struct Lowerer<'a> {
     field_defaults: Option<&'a contract_syntax::FieldDefaults>,
     pub theme: Vec<theme::ThemeEntry>,
     inherited_dials: Vec<(String, exact_forma::Kind)>,
-    sites: Option<Sites>,
+    /// Boxed, since unoptimised code copies a lowerer on the stack.
+    sites: Option<Box<Sites>>,
     origin: Option<&'a mut origin::OriginState>,
     text_styles: Option<&'a mut warnings::TextStyles>,
     pub types: &'a Types,
@@ -495,7 +497,7 @@ fn lower_with_sites(
         field_defaults: file.names.vnext().map(|vn| &vn.field_defaults),
         theme: Vec::new(),
         inherited_dials: Vec::new(),
-        sites: capture.is_mapped().then(|| Sites::declared(file, ex, capture)),
+        sites: capture.is_mapped().then(|| Box::new(Sites::declared(file, ex, capture))),
         text_styles,
         origin: origin.map(|origin| &mut origin.state),
         types,
@@ -615,7 +617,7 @@ fn lower_with_sites(
             .into();
             l.selection_program(&plan, file)?;
             if let Some(sites) = &l.sites { sites.check_regions(plan.regions.len(), root.span)?; }
-            Ok((plan, l.sites))
+            Ok((plan, l.sites.map(|sites| *sites)))
         }
         Err(fatal) => Err(error::merge_refusals(
             std::mem::take(&mut l.errors),
@@ -693,8 +695,10 @@ fn lower_body<'a>(
         l.resources.push(id);
     }
     let interest = menu_rows::interest(&full_ex.root.view, &mut l.hint_ids)?;
+    let access_actions = access_actions::check(&full_ex.root.view, &mut l.hint_ids)?;
     if let Some(sites) = &mut l.sites {
         sites.interest = interest;
+        sites.access_actions = access_actions;
     }
     l.declare_module_sources(file, root_types, &full_ex.root.view)?;
     // A mutation is a slot of `option<T>`, `none` at boot, plus its row.
@@ -874,13 +878,13 @@ fn lower_body<'a>(
             let ty = l.ty_id(key)?;
             l.b.send_key(l.mutations[i], ty);
         }
-        if let Some((name, _)) = &m.then {
-            let action = l.actions[l.action_names[name.as_str()]];
-            l.b.set_mutation_then(l.mutations[i], action);
-        }
         if let Some((name, _)) = &m.failed {
             let action = l.actions[l.action_names[name.as_str()]];
             l.b.set_mutation_failure(l.mutations[i], action);
+        }
+        if let Some((name, _)) = &m.then {
+            let action = l.actions[l.action_names[name.as_str()]];
+            l.b.set_mutation_then(l.mutations[i], action);
         }
     }
     // Each module event the root hears, and the action it runs (LLP 1133.004 D6).

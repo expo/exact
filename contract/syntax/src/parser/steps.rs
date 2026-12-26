@@ -426,7 +426,7 @@ impl Parser<'_> {
                     return self.err(
                         "syntax-expected-step",
                         format!(
-                            "`as` takes the persona whose token the request carries, as `as grace` (`as \"token-grace\"`), found {}",
+                            "`as` takes the name of the person who sends the request, as `as grace` (`as \"token-grace\"`), found {}",
                             describe(&other)
                         ),
                     )
@@ -998,8 +998,8 @@ impl Parser<'_> {
                 let source = self.launch_str("answer call", "the declared source or module operation")?;
                 self.expect_word("with")?;
                 let body = self.json_value(false)?;
-                if body.len() > 65536 {
-                    return self.err("syntax-expected-step", "answer call takes at most 64 KiB of JSON");
+                if body.len() > super::json::MAX_REPLY {
+                    return self.err("syntax-expected-step", "answer call takes at most 8 MiB of JSON");
                 }
                 Step::AnswerCall { source, body, span }
             }

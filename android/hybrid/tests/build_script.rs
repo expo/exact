@@ -166,6 +166,7 @@ storage="$root/target/android"
 mkdir -p "$storage" unstripped
 has_native_views=0
 has_local_calls=0
+has_app_http=0
 {flags}
 set -u
 android_lock="$storage/android.lock"
@@ -691,6 +692,7 @@ use_core=1
 has_delivery=0
 has_ibc=0
 has_pan=0
+has_route_sheets=0
 has_native_views=0
 has_local_calls=0
 has_color_scheme=0
@@ -702,6 +704,8 @@ has_image_events=0
 case "$3" in
     image) has_images=1 ;;
     signed) has_images=1; has_delivery=1 ;;
+    general) use_core=0 ;;
+    routed) has_route_sheets=1 ;;
     image-events) has_images=1; has_image_events=1 ;;
 esac
 has_fonts=0
@@ -732,7 +736,7 @@ esac
 links=""
 stub_gestures=0
 {selection}
-echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data $rustflags"
+echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data route_sheets=$has_route_sheets $rustflags"
 "#
     );
     let select = |profile, root, gestures, assets, backdrop| {
@@ -834,6 +838,24 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data $ru
             assets == "image-events"
         );
     }
+    // The generic engine always writes the EXDG root, including ordinary dialogs.
+    // A fixed product retains the field only if its own plan uses routed sheets.
+    for (assets, root, fixed) in [
+        ("image", false, true),
+        ("signed", true, false),
+        ("general", true, false),
+        ("routed", true, true),
+    ] {
+        let out = select("release", "text_root=0", "gestures=0", assets, plain);
+        assert!(out.status.success(), "{out:?}");
+        let flags = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(flags.contains("route_sheets=1"), root, "{assets}");
+        assert_eq!(
+            flags.contains("--cfg exact_core_product "),
+            fixed,
+            "{assets}"
+        );
+    }
     for assets in ["field", "scheme", "scoped"] {
         let out = select("release", "text_root=1", "gestures=0", assets, plain);
         assert!(out.status.success());
@@ -885,6 +907,11 @@ echo "$f"
             "KeyboardDismissalStub.kt",
             "has_keyboard_dismissal",
             "keyboard/KeyboardDismissal.kt",
+        ),
+        (
+            "RouteSheetsStub.kt",
+            "has_route_sheets",
+            "dialogs/RouteSheets.kt",
         ),
     ] {
         for (value, expected) in [("0", base), ("1", alternate)] {
@@ -940,6 +967,52 @@ fn only_a_fixed_build_without_a_latest_value_stream_omits_the_sharing_of_its_cal
             omits,
             "{sample} {profile}"
         );
+    }
+}
+
+/// Requests of `app.ts` use the queue of module calls, and the bridge only when a module does.
+#[cfg(unix)]
+#[test]
+fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
+    let script = include_str!("../build.sh");
+    let block = &script[script
+        .find("if [ \"$has_local_calls$has_app_http\" != 00 ]")
+        .unwrap()..];
+    let block = &block[..block.find("if [ \"$profile\" = host-dev ]").unwrap()];
+    let probe = format!("set -eu\nrustflags=\n{block}echo $rustflags\n");
+    for (calls, http, upload, flags) in [
+        ("0", "0", "0", ""),
+        ("1", "0", "0", "--cfg exact_local_calls"),
+        (
+            "0",
+            "1",
+            "0",
+            "--cfg exact_app_http --cfg exact_no_module_calls --cfg exact_local_calls",
+        ),
+        (
+            "1",
+            "1",
+            "0",
+            "--cfg exact_app_http --cfg exact_local_calls",
+        ),
+        (
+            "1",
+            "1",
+            "1",
+            "--cfg exact_app_upload --cfg exact_app_http --cfg exact_local_calls",
+        ),
+    ] {
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", &probe])
+            .envs([
+                ("has_local_calls", calls),
+                ("has_app_http", http),
+                ("has_app_upload", upload),
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), flags);
     }
 }
 
@@ -1087,4 +1160,39 @@ test "$4 $5" = "--pg-conf $nv_stage/src/layouts.pro"
         .status()
         .unwrap()
         .success());
+}
+
+/// The script of `build.sh` that packages what `assets` in `app.json` lists.
+#[cfg(unix)]
+#[test]
+fn the_build_stages_the_files_that_an_app_lists() {
+    let script = include_str!("../build.sh");
+    let (_, listed) = script
+        .split_once("# The files that `assets` in app.json lists")
+        .unwrap();
+    let (listed, _) = listed.split_once("delivery_assets\n").unwrap();
+    let root = std::env::temp_dir().join(format!("exact-listed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let probe = format!(
+        r#"set -e
+app_dir=$1/app stage=$1/stage
+mkdir -p "$app_dir/assets/words/nl" "$stage/assets"
+cd "$app_dir/assets"
+for file in words/en.wav words/nl/een.txt words/.note one.json draft.json; do echo data > $file; done
+echo '{{"assets":["assets/words","assets/one.json"]}}' > ../app.json
+#{listed}
+cd "$stage/assets"
+test "$(find . -type f | sort | tr '\n' ' ')" = "./app_assets/one.json ./app_assets/words/en.wav ./app_assets/words/nl/een.txt "
+rm -r app_assets "$app_dir/app.json"
+#{listed}
+test ! -e app_assets
+"#
+    );
+    let status = std::process::Command::new("/bin/sh")
+        .args(["-c", &probe, "sh"])
+        .arg(&root)
+        .status()
+        .unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert!(status.success());
 }

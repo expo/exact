@@ -49,14 +49,14 @@ final class FlippedDocumentView: NSView {
     for child in desired {
       guard type(of: child) == SceneBoxView.self, let row = child as? SceneBoxView,
         !row.headerFace.pinned, !row.isPressable, !row.isFocusableNode, !row.listensKey,
-        !row.pointerTarget.listens,
+        !row.pointerTarget.takesDrag,
         row.hitSlop.top <= 0, row.hitSlop.bottom <= 0,
         let layer = row.layer, layer.zPosition == 0, layer.shadowOpacity == 0
       else { return false }
       let frame = row.frame
       guard frame.minY >= bottom else { return false }
       let rowBounds = row.bounds
-      for sub in row.subviews {
+      for sub in row.childContainer?.subviews ?? row.subviews {
         guard (sub is SceneTextView || macClippedRowImage(sub)) && rowBounds.contains(sub.frame)
         else { return false }
       }
@@ -1194,7 +1194,9 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
           // Keep the unclamped destination and edge flags until navigation settles credit.
           beforeResize?.origin.y += correction
           if !primary || padding == 0 {
-            moveReadingRow(x: position.x, y: position.y + correction)
+            carryMacReveal(self, by: correction) {
+              moveReadingRow(x: position.x, y: position.y + correction)
+            }
           }
         } else if end != nil {
           moveToMeasuredEnd()

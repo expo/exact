@@ -168,6 +168,213 @@ test "An explicit refresh retries a failed subscription":
 }
 
 #[test]
+fn a_stream_follows_its_arguments_and_shows_no_event_of_the_earlier_ones() {
+    let dir = Dir::fresh().unwrap();
+    let app = &dir.0;
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.rooms","name":"Rooms"},
+        "event_streams":{"event":{"on_open":"opened","on_event":"record","on_end":"closed"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"type Event = { text: string }
+source room(id: string, token: string) -> Event:
+  url "https://chat.example/rooms/{id}"
+  header "X-Token" "{token}"
+  pointer "/data"
+component Rooms:
+  state id = "a"
+  state token = "one"
+  state open = true
+  state log = ""
+  state opens = 0
+  state ends = 0
+  resource event = room(id) with token when open as shape Event?
+  action opened:
+    opens = opens + 1
+  action record:
+    log = log + (match event { case some(e) => e.text, case none => "none" })
+  action closed:
+    ends = ends + 1
+  action choose(next: string):
+    id = next
+  action renew:
+    token = "two"
+  action toggle:
+    open = !open
+  view:
+    column:
+      text (match event { case some(e) => e.text, case none => "none" }) testId="event"
+      text (failed(event) ? "failed" : pending(event) ? "waiting" : "ready") testId="status"
+      text (current(event) ? "current" : "old") testId="current"
+      button "A" press=choose("a") testId="a"
+      button "B" press=choose("b") testId="b"
+      button "Renew" press=renew testId="renew"
+      button "Toggle" press=toggle testId="toggle"
+"#,
+    )
+    .unwrap();
+    run(
+        app,
+        r#"answer events "event" with [at 1 {"data":{"text":"1"}}, at 5 {"data":{"text":"2"}}] close at 9
+test "Another room":
+  clock +1
+  expect text "event" == "1"
+  tap "b"
+  expect text "event" == "none"
+  expect text "status" == "waiting"
+  expect text "current" == "old"
+  expect fetch "https://chat.example/rooms/b" times == 1
+  clock +4
+  expect state log == "11"
+  expect state opens == 2
+  expect state ends == 0
+  clock +1
+  expect state log == "112"
+test "There and back before the other room answers":
+  clock +1
+  expect text "current" == "current"
+  tap "b"
+  tap "a"
+  expect text "event" == "none"
+  expect text "status" == "waiting"
+  expect text "current" == "old"
+  clock +1
+  expect text "event" == "1"
+  expect text "current" == "current"
+test "Another token for the same room":
+  clock +1
+  tap "renew"
+  expect text "event" == "1"
+  expect text "status" == "waiting"
+  expect text "current" == "current"
+  expect fetch "https://chat.example/rooms/a" times == 2
+  clock +1
+  expect state log == "11"
+test "Another room behind a closed gate":
+  clock +1
+  tap "toggle"
+  tap "b"
+  expect text "event" == "none"
+  tap "toggle"
+  expect text "event" == "none"
+  clock +1
+  expect state log == "11"
+"#,
+        "4 tests, 0 failed",
+    );
+}
+
+#[test]
+fn a_dropped_connection_opens_again_after_a_growing_delay() {
+    let dir = refusing_app();
+    let app = &dir.0;
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.chat","name":"Chat"},
+        "event_streams":{"message":{"on_open":"opened","on_event":"received","on_end":"ended","reconnect":true}}}"#,
+    )
+    .unwrap();
+    let source = REFUSING
+        .replace("  state seen", "  state opens = 0\n  state seen")
+        .replace(
+            "  action received",
+            "  action opened:\n    opens = opens + 1\n  action received",
+        );
+    std::fs::write(app.join("app.contract"), &source).unwrap();
+    run(
+        app,
+        r#"test "Two drops and an event":
+  answer events "message" with [at 1 {"text":"a"}] error at 5
+  clock +5
+  expect text "status" == "waiting"
+  expect text "current" == "current"
+  expect state seen == "a"
+  answer events "message" with [] close at 5
+  clock +999
+  expect fetch "https://chat.example/messages" times == 1
+  expect state opens == 1
+  clock +1
+  expect fetch "https://chat.example/messages" times == 2
+  expect state opens == 2
+  clock +5
+  answer events "message" with [at 1 {"text":"b"}] close at 2
+  clock +1999
+  expect fetch "https://chat.example/messages" times == 2
+  clock +2
+  expect text "status" == "ready"
+  expect state seen == "ab"
+  clock +1
+  expect text "status" == "waiting"
+  clock +1000
+  expect fetch "https://chat.example/messages" times == 4
+  expect state opens == 4
+  expect state atEnd == "none"
+  expect no failures
+test "A connection that stayed open starts the delay again":
+  answer events "message" with [] close at 30000
+  clock +31000
+  expect fetch "https://chat.example/messages" times == 2
+  clock +31000
+  expect fetch "https://chat.example/messages" times == 3
+test "A refresh does not wait":
+  answer events "message" with [] error at 5
+  clock +5
+  tap "reconnect"
+  expect fetch "https://chat.example/messages" times == 2
+  clock +1004
+  expect fetch "https://chat.example/messages" times == 2
+  clock +1
+  expect fetch "https://chat.example/messages" times == 3
+test "The delay doubles up to half a minute":
+  answer events "message" with [] error at 1
+  clock +7003
+  expect fetch "https://chat.example/messages" times == 4
+  clock +8000
+  expect fetch "https://chat.example/messages" times == 4
+  clock +1
+  expect fetch "https://chat.example/messages" times == 5
+  clock +16000
+  expect fetch "https://chat.example/messages" times == 5
+  clock +1
+  expect fetch "https://chat.example/messages" times == 6
+  clock +30000
+  expect fetch "https://chat.example/messages" times == 6
+  clock +1
+  expect fetch "https://chat.example/messages" times == 7
+  clock +30001
+  expect fetch "https://chat.example/messages" times == 8
+test "A bad value ends the stream":
+  answer events "message" with [at 1 {"text":1}]
+  clock +60000
+  expect text "status" == "failed"
+  expect state atEnd == "placeholder"
+  expect fetch "https://chat.example/messages" times == 1
+"#,
+        "5 tests, 0 failed",
+    );
+    let refuses_wait = "10 / (pending(message) && current(message) ? 0 : ratio)";
+    std::fs::write(
+        app.join("app.contract"),
+        source.replace("10 / ratio", refuses_wait),
+    )
+    .unwrap();
+    run(
+        app,
+        r#"test "An app that refuses to wait ends the stream":
+  answer events "message" with [at 1 {"text":"a"}] close at 2
+  clock +60000
+  expect text "status" == "failed"
+  expect state atEnd == "current"
+  expect fetch "https://chat.example/messages" times == 1
+"#,
+        "1 tests, 0 failed",
+    );
+}
+
+#[test]
 fn a_local_module_stream_uses_the_same_schedule_and_its_own_type() {
     let dir = Dir::fresh().unwrap();
     let app = &dir.0;

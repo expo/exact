@@ -332,15 +332,26 @@ class ExactCanvasView(
             val busy = dragging || gestures.isReorderAutoScrolling()
             val drag = if (busy) activeScrollId else 0
             val glide = if (flinging || wheeling) activeScrollId else 0
+            // Whether the row in hand also moves the list that glides.
+            var retargeted = false
             scene.revealRows(
                 buf, touchOwner != -1 || busy, drag, { reports.offer(it, true) }, glide,
                 onGlideTarget = { moving ->
+                    retargeted = moving
                     if (moving) reports.discardDeferred(glide) else stopScroll()
                 },
                 root = renderRootOverride,
             ) { node, x, y, landing ->
                 // Stopping a swipe flushes its last offset. A reveal has already replaced it.
                 reports.discardDeferred(node.id)
+                // One scroller drives the canvas. An earlier glide arrives before another list takes it.
+                val list = if (flinging && !retargeted && activeScrollId != node.id)
+                    scene.glideOwner(downHit, activeScrollId, renderRootOverride) else null
+                if (list != null) downHit?.landing?.invoke()?.let { (left, top) ->
+                    if (list.moveScroll(left, top)) reports.moved(list)
+                    scrolledLocally(list)
+                    invalidate()
+                }
                 if (flinging || wheeling) stopScroll(activeScrollId != node.id)
                 if (landing == null || !finalBatch || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
                     applyScrollStep(node, ScrollStepResult(x, y))
@@ -599,7 +610,7 @@ class ExactCanvasView(
         val gt = gestureTransform(node.id)
         val opacity = gt.opacityOr(node.opacity)
         // A mounted overlay needs its hole even during a fade-in delay.
-        if (opacity <= 0f && (node.opacity <= 0f || !nodeHasRenderOverlay(node.id))) return
+        if (opacity <= 0f && (node.opacity <= 0f || !nodeHasRenderOverlay(node.id)) || gt != null && gt.collapsed) return
         if ((node.isCovered && !allowCovered) || (node.isDialogRoot && !allowDialogRoot) ||
             (NATIVE_CONTROLS && node.nativeControl) || node.id == gestures.hiddenReorderRowId || primitives.isInvisibleLeaf(node, scene)) return
         val colEntry = scene.columnOf(node.id)
@@ -618,7 +629,7 @@ class ExactCanvasView(
         val hasNativeViewDescendant = nativeViewsEnabled && nativeViewAncestorCheck?.invoke(node.id) == true
         val hasOverlayDescendant = hasVideoDescendant || hasNativeViewDescendant
         val isOverlayLeaf = node.kind == KIND_VIDEO || (WEB_FRAMES && node.kind == KIND_FRAME) || (nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW)
-        if (nativeViewsEnabled && gt != null && (gt.opacity <= 0f || gt.scale <= 0f) && (isOverlayLeaf || hasNativeViewDescendant)) return
+        if (nativeViewsEnabled && gt != null && gt.opacity <= 0f && (isOverlayLeaf || hasNativeViewDescendant)) return
 
         if (MATERIAL_BACKDROPS) node.updateBackdropLayer(scene, minOf(opacity, gt?.opacity ?: 1f))
         val shouldCache = canCache &&
@@ -655,7 +666,7 @@ class ExactCanvasView(
             if (gt != null && gt.hasNonIdentity()) {
                 canvas.translate(xPx + gt.tx * density, yPx + gt.ty * density)
                 if (gt.rotateDeg != 0f) canvas.rotate(gt.rotateDeg, wPx * 0.5f, hPx * 0.5f)
-                if (gt.scale != 1f) canvas.scale(gt.scale, gt.scale, wPx * 0.5f, hPx * 0.5f)
+                if (gt.scaled) canvas.scale(gt.scale, gt.scaleY, wPx * 0.5f, hPx * 0.5f)
                 if (gt.opacity < 0.999f) {
                     primitives.saveLayer(canvas, scene, node, wPx, hPx, gt.opacity)
                 }
@@ -708,7 +719,7 @@ class ExactCanvasView(
         if (gt != null && gt.hasNonIdentity()) {
             canvas.translate(xPx + gt.tx * density, yPx + gt.ty * density)
             if (gt.rotateDeg != 0f) canvas.rotate(gt.rotateDeg, wPx * 0.5f, hPx * 0.5f)
-            if (gt.scale != 1f) canvas.scale(gt.scale, gt.scale, wPx * 0.5f, hPx * 0.5f)
+            if (gt.scaled) canvas.scale(gt.scale, gt.scaleY, wPx * 0.5f, hPx * 0.5f)
             if (colClipWPx > 0f) {
                 canvas.clipRect(0f, 0f, colClipWPx, hPx.coerceAtLeast(height.toFloat()))
             }
@@ -912,7 +923,7 @@ class ExactCanvasView(
                 ((cullX && (child.shownX + cdx + child.shownWidth < clipLeftDp || child.shownX + cdx > clipRightDp)) ||
                     (cullY && (child.shownY + cdy + ch < clipTopDp || child.shownY + cdy > clipBottomDp)))
             ) continue
-            val invCull = (EXACT_NATIVE_VIEWS_ENABLED || WEB_FRAMES) && cgt != null && (cgt.rotateDeg != 0f || cgt.scale != 1f)
+            val invCull = NODE_TRANSFORMS && cgt != null && (cgt.rotateDeg != 0f || cgt.scaled)
             drawNode(
                 canvas, child, canCache = canCache, cacheDepth = cacheDepth,
                 clipLeftDp = if (cullX && !invCull) clipLeftDp - (child.shownX + cdx) else Float.NEGATIVE_INFINITY,

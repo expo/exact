@@ -211,6 +211,7 @@ impl Lowerer<'_> {
             self.button_part(*span, b.native, b.bare_reason.as_deref());
         }
         if native_button {
+            self.subtitle_site(class, attrs, children)?;
             let margins = grouped::margins_said(attrs)
                 || expanded.as_deref().is_some_and(grouped::margins_said);
             grouped::native_rows(&mut sheet, margins);
@@ -302,7 +303,13 @@ impl Lowerer<'_> {
         }
         let inherited = fieldset::inherit(self.cx.native_scene, tag, expanded, scope, *span);
         let expanded = inherited.as_deref().unwrap_or(expanded);
-        let disclosed = self.disclosure((tag, parent_tag), expanded, children, scope, *span)?;
+        let disclosed = self.disclosure(
+            (tag, parent_tag),
+            expanded,
+            children,
+            scope,
+            (*span, *instance),
+        )?;
         decorations::check_field(tag, expanded)?;
         if let Some(atoms) = atoms::check_field(tag, expanded)? {
             if let Some(sites) = &mut self.sites {
@@ -317,9 +324,7 @@ impl Lowerer<'_> {
         menus::check_menu_keys(expanded, parent_tag.is_none())?;
         self.anchors.record(
             expanded,
-            self.cx
-                .shortcut_platform
-                .map_or(self.cx.web_target, |p| p == "web"),
+            self.cx.shortcut_platform,
             t.node_type != NodeType::Head,
         )?;
         menus::check_invoker(tag, expanded)?;
@@ -414,6 +419,12 @@ impl Lowerer<'_> {
             },
             "text" if svg::in_svg(self.svg_depth > 0, parent_tag) => tags::Tag {
                 node_type: NodeType::SvgText,
+                ..t
+            },
+            // A native button is as wide as its label in a block, and a `summary` is as wide
+            // as its `details`.
+            "details" if self.cx.native_scene => tags::Tag {
+                fixed_styles: tags::COLUMN,
                 ..t
             },
             _ => t,
@@ -714,6 +725,7 @@ impl Lowerer<'_> {
             parent_tag,
             expanded,
             children,
+            *span,
             scope,
             locals,
             &mut bindings,

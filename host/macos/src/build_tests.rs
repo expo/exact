@@ -138,6 +138,7 @@ fn video_controls_require_a_dedicated_development_host() {
 #[test]
 fn seeded_workspace_and_popover_readers_match_the_release_archive() {
     let panel = include_str!("../tests/menus/sides.contract");
+    let named = include_str!("../tests/menus/anchors.contract");
     let words = include_str!("../tests/words/app.contract");
     let config =
         super::MacosAppConfig::parse_json(include_str!("../tests/words/app.json"), "Words")
@@ -157,6 +158,7 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         (&no_action, &config, false, true),
         (words, &config, true, true),
         (panel, &hello, false, false),
+        (named, &hello, false, false),
     ] {
         let plan = contract::compile(source).unwrap();
         let (selected, args) = super::preview_recipe_args(&plan, settings, true).unwrap();
@@ -177,12 +179,15 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         }
         for (flag, enabled) in [
             ("exact_mac_type_select", type_select),
-            ("exact_popover_side", source == panel),
+            ("exact_popover_side", source == panel || source == named),
         ] {
             assert_eq!(args.iter().any(|arg| arg.contains(flag)), enabled, "{flag}");
             let define = format!("#define {}", flag.to_ascii_uppercase());
             assert_eq!(read("Bridge.h").contains(&define), enabled, "{flag}");
         }
+        let flag = args.iter().any(|arg| arg.contains("exact_popover_anchor"));
+        let linked = read("Links.swift").contains("private func macBox(");
+        assert_eq!((flag, linked), (source == named, source == named));
         let scene = read("Scene.h");
         if let Some((before, guarded)) = scene.split_once("#ifdef EXACT_MAC_TYPE_SELECT") {
             assert!(!before.contains("type_select_offset"));
@@ -192,6 +197,23 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         } else {
             assert!(!type_select && !scene.contains("type_select_offset"));
         }
+    }
+}
+
+#[test]
+fn only_an_app_that_sets_font_smoothing_builds_its_reader() {
+    let config = super::MacosAppConfig::defaults_for("Smooth");
+    for (style, enabled) in [("", false), (" -webkit-font-smoothing=\"auto\"", true)] {
+        let source = format!(
+            "component App:\n  view:\n    column{style}:\n      input aria-label=\"Name\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let (selected, args) = super::preview_recipe_args(&plan, &config, true).unwrap();
+        let (_, links) = crate::links::emit_with_updates(&selected, true, false, true);
+        assert_eq!(links.contains("NSTextLayoutManagerDelegate"), enabled);
+        assert_eq!(selected.scene_admission, enabled);
+        let flag = args.iter().any(|arg| arg.contains("exact_font_smoothing"));
+        assert_eq!(flag, enabled);
     }
 }
 
@@ -309,6 +331,18 @@ fn a_contained_scroller_selects_the_native_header() {
         let (_, links) = crate::links::emit_with_updates(&selected, true, false, true);
         assert_eq!(links.contains("extent?.overscroll_y"), contained);
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn smoothed_text_typechecks_without_a_field() {
+    let config = super::MacosAppConfig::defaults_for("Smooth");
+    let source =
+        "component App:\n  view:\n    text \"Log\" -webkit-font-smoothing=\"antialiased\"\n";
+    let plan = contract::compile(source).unwrap();
+    let selected = super::select_for_plan(&plan, &config, true);
+    assert!(selected.archive_plan.font_smoothing && !selected.field);
+    typecheck_host(&config, selected);
 }
 
 #[cfg(target_os = "macos")]
@@ -510,6 +544,7 @@ fn bundle_plan_keeps_source_and_delivery_digests_distinct() {
         serde_json::from_slice(&fs::read(dir.path().join("delivery-assets.json")).unwrap())
             .unwrap();
     assert_eq!(manifest["plan.bin"]["bytes"], frame.len());
+    assert_eq!(manifest["vectors.bin"]["bytes"], 4);
     assert_eq!(
         manifest["plan.bin"]["sha256"],
         serde_json::json!(Sha256::digest(&frame).as_slice())
@@ -557,6 +592,20 @@ fn delivery_records_the_host_features_a_plan_selects() {
     let subtitle = features(include_str!("../tests/subtitle/app.contract"), &config);
     assert!(has(&subtitle, "header_subtitle") && !has(&text, "header_subtitle"));
 
+    // The plan names a drawing and a font stack by number, so the app has to take the drawings
+    // from the update, and the update has to keep the app's font table.
+    let drawn = view("svg width=24 height=24 viewBox=\"0 0 24 24\":\n      path d=\"M5 12h14\"");
+    assert!(has(&drawn, "vectors-file") && !has(&text, "vectors-file"));
+    let table = |family: &str| {
+        let list = view(&format!("text \"Hello\" font-family=\"{family}\""));
+        let table = list
+            .into_iter()
+            .find(|n| n.starts_with("file:font-stacks.json#"));
+        table.unwrap()
+    };
+    assert_ne!(table("Georgia, serif"), table("Courier, monospace"));
+    assert!(!text.iter().any(|n| n.starts_with("file:")));
+
     // An installed app without the code would read the reordered items by frame.
     let ordered = view("column:\n      text \"Hello\" order=-1");
     assert!(has(&ordered, "item_order") && !has(&text, "item_order"));
@@ -573,6 +622,17 @@ fn delivery_records_the_host_features_a_plan_selects() {
     assert!(has(&press, "pointer") && has(&pan, "pointer"));
     let tables = |list: &[String]| list.iter().filter(|n| n.starts_with("tables.")).count();
     assert!(tables(&pan) > tables(&press), "{pan:?} {press:?}");
+
+    // An installed app that does not time its video would drop every `timeupdate`.
+    let video = |event: &str, arguments: &str| {
+        let source = format!(
+            "component App:\n  state n = 0\n  action heard({arguments}):\n    n = n + 1\n  view:\n    video \"https://media.example/clip.mp4\" {event}=heard\n"
+        );
+        features(&source, &config)
+    };
+    let (play, ticks) = (video("play", ""), video("timeupdate", "seconds: number"));
+    assert!(has(&play, "video_reports") && !has(&play, "video_ticks"));
+    assert!(has(&ticks, "video_reports") && has(&ticks, "video_ticks"));
 
     // A native store answers calls that the bytecode of a build without it must implement.
     assert!(!has(&text, "store"));
@@ -713,6 +773,28 @@ fn macos_keeps_the_raw_plan_when_framing_would_grow_it() {
     // The header and savings allowance leave only one byte for LZFSE.
     let tight = vec![0x41; 32 * 1024 + 17];
     assert_eq!(crate::bundle_plan::compress(tight.clone()), tight);
+}
+
+/// The numbers of an update's plan point into the drawings of the same release.
+#[test]
+fn a_mac_app_with_updates_draws_from_the_release_it_runs() {
+    let source = "component App:\n  view:\n    svg width=24 height=24 viewBox=\"0 0 24 24\":\n      path d=\"M5 12h14\"\n";
+    let plan = contract::compile(source).unwrap();
+    let config = super::MacosAppConfig::defaults_for("drawn");
+    let selected = super::select_for_plan(&plan, &config, true);
+    for delivery in [false, true] {
+        let (_, swift) = crate::links::emit_with_updates(&selected, delivery, false, false);
+        assert!(swift.contains("MacVectorStore(data: macVectorData())"));
+        let (_, read) = swift.split_once("func macVectorData() -> Data {").unwrap();
+        let (read, _) = read.split_once("\n}\n").unwrap();
+        let release = read.find("DeliveryHost.planFile(\"vectors.bin\"");
+        let bundle = read.find("Bundle.main").unwrap();
+        assert_eq!(release.is_some_and(|at| at < bundle), delivery, "{read}");
+        // The host reads the file with the plan and drops a release that lacks it.
+        let pinned = swift
+            .contains("func deliveryPlanFiles(_: DeliveryHost) -> [String] { [\"vectors.bin\"] }");
+        assert_eq!(pinned, delivery);
+    }
 }
 
 #[test]
@@ -1107,6 +1189,22 @@ fn interestfor_checks_the_shared_tooltip_settings() {
     let config =
         parse(r#"{"hover_delay_ms":0,"focus_delay_ms":65535,"placement":"below"}"#).unwrap();
     assert_eq!(config.tooltip_delays, [Some(0), Some(65535)]);
+}
+
+#[test]
+fn only_an_app_with_a_labelled_text_links_its_reader() {
+    let config = super::MacosAppConfig::defaults_for("Labels");
+    for (view, expected) in [
+        (r#"text "★ 4.9""#, false),
+        (r#"button "Buy" aria-label="Buy now""#, false),
+        (r#"text "★ 4.9" aria-label="4.9 of 5 stars""#, true),
+    ] {
+        let source = format!("component App:\n  view:\n    column:\n      {view}\n");
+        let plan = contract::compile(&source).unwrap();
+        let (_, swift) = super::emit_links(&super::select_for_plan(&plan, &config, true));
+        assert_eq!(swift.contains("func macName("), expected, "{view}");
+        assert_eq!(swift.contains("view.setAccessibilityLabel(name)"), expected);
+    }
 }
 
 #[test]

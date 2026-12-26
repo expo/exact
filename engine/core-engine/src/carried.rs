@@ -720,10 +720,10 @@ pub(super) fn transform_row(
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
     policy: exact_core_plan::presentation::Presentation,
 ) -> Option<exact_scene::Transform> {
-    let scale = paint
+    let [scale, scale_y] = paint
         .and_then(|p| p.scale)
-        .filter(|n| n.is_finite())
-        .unwrap_or(1.0);
+        .filter(|factors| factors.iter().all(|n| n.is_finite()))
+        .unwrap_or([1.0; 2]);
     let [mut tx, mut ty] = paint.and_then(|p| p.translate).unwrap_or_default();
     let mut policy = policy;
     if let Some(paint) = paint {
@@ -752,7 +752,7 @@ pub(super) fn transform_row(
     if let Some([x, y]) = paint.and_then(|p| p.scale_origin) {
         // Scaling around P with a centre-anchored layer adds (P - centre) * (1 - scale).
         tx += x * (1. - scale);
-        ty += y * (1. - scale);
+        ty += y * (1. - scale_y);
         // Recomputing the pivot on resize is not a translate transition.
         policy.transitions &= !4;
         if policy.transitions & 1 != 0 {
@@ -767,7 +767,10 @@ pub(super) fn transform_row(
         .and_then(|p| p.rotation)
         .map(exact_core_plan::paint::Rotation::transform)
         .unwrap_or(exact_core_plan::paint::IDENTITY_ROTATION);
-    if [tx, ty, tx_pct, ty_pct, tz, angle] == [0.0; 6] && scale == 1.0 && !policy.styled() {
+    if [tx, ty, tx_pct, ty_pct, tz, angle] == [0.0; 6]
+        && [scale, scale_y] == [1.0; 2]
+        && !policy.styled()
+    {
         return None;
     }
     Some(exact_scene::Transform::new(
@@ -778,6 +781,7 @@ pub(super) fn transform_row(
         ty_pct,
         tz,
         scale,
+        scale_y,
         angle,
         axis_x,
         axis_y,
@@ -943,6 +947,7 @@ pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
         "handlers.event.pointerdown",
         "handlers.event.pointermove",
         "handlers.event.pointerup",
+        "handlers.event.dblclick",
         "handlers.event.wheel",
         "handlers.event.historyswipe",
     ]
@@ -952,12 +957,11 @@ pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
 
 #[cfg(all(exact_native, exact_host_appkit))]
 pub(super) fn keyboard_hints(
-    carried: Option<&dyn Set>,
-    paste: bool,
+    carried: &dyn Set,
     node: u32,
     sides: &mut exact_scene::Sides,
 ) -> Result<(), exact_core::CoreFault> {
-    let get = |id: PropId| carried?.get(id as u16);
+    let get = |id: PropId| carried.get(id as u16);
     let (rank, explicit) = match get(PropId::TabIndex) {
         Some(Value::Int(rank)) => (*rank, 1),
         _ => (0, 0),
@@ -971,17 +975,12 @@ pub(super) fn keyboard_hints(
         }),
         _ => 0,
     };
-    let search = crate::native::search_control(carried);
-    let flags = explicit
-        | (u32::from(search) << 5)
-        | (u32::from(retain) << 1)
-        | (activation << 2)
-        | (u32::from(paste) << 4);
+    let search = crate::native::search_control(Some(carried));
+    let flags = explicit | (u32::from(search) << 5) | (u32::from(retain) << 1) | (activation << 2);
     let hints = exact_scene::KeyboardHints::new(node, flags, rank);
     #[cfg(exact_mac_type_select)]
-    if let Some(reading) = carried
-        .and_then(|set| column_text(set, PropId::TypeSelect))
-        .filter(|s| !s.with_str(str::is_empty))
+    if let Some(reading) =
+        column_text(carried, PropId::TypeSelect).filter(|s| !s.with_str(str::is_empty))
     {
         crate::publication::insert(sides, hints, reading.try_string()?);
         return Ok(());
@@ -998,6 +997,7 @@ pub(super) fn pointer_target(
     site: exact_core_plan::Site,
     node: u32,
     cursor: exact_schema::Cursor,
+    pressable: bool,
     sides: &mut exact_scene::Sides,
 ) {
     use exact_plan::{EventKind, NodesId};
@@ -1010,7 +1010,9 @@ pub(super) fn pointer_target(
         match plan.handler(id).event {
             EventKind::Pointerdown => flags[0] = 1,
             EventKind::Pointermove => flags[1] = 1,
-            EventKind::Pointerup => flags[2] = 1,
+            EventKind::Pointerup => flags[2] |= 1,
+            // A pressed element hears its double-click after the press.
+            EventKind::Dblclick if !pressable => flags[2] |= 2,
             EventKind::Wheel => {
                 let veto = exact_core_plan::wheel_consumption(plan, plan.handler(id).action)
                     .expect("conditional wheel veto refused at admission");
@@ -1321,7 +1323,7 @@ pub(super) fn display_fields(
             }
         }
     }
-    // The label row of an option carries its value, which an accessible name cannot replace.
+    // The label row of an option carries its value. An accessible name follows it after a NUL.
     // A product without selects has no option to find under a name.
     if kind == Kind::Text
         && (fields.label.is_none() || cfg!(any(not(exact_core_product), exact_select_control)))
@@ -1330,7 +1332,12 @@ pub(super) fn display_fields(
             .string(StringProperty::SemanticTag)
             .is_some_and(|tag| tag == "option")
     {
+        let name = fields.label.take().filter(|name| !name.trim().is_empty());
         fields.label = row.properties.owned(StringProperty::Value)?;
+        if let Some(name) = name {
+            let value = fields.label.take().or_else(|| fields.text.clone());
+            fields.label = Some(value.unwrap_or_default() + "\0" + &name);
+        }
     }
     Ok(fields)
 }

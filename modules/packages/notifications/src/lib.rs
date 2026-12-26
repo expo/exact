@@ -29,6 +29,31 @@ pub use exact_module_schema::local::NOTIFICATIONS as PACKAGE_ID;
 pub const ANDROID_MANIFEST_PATH: &str = "android/AndroidManifest.xml";
 /// The provider that an app's build links for `scheduleLocal`. It needs no receiver.
 pub const ANDROID_SOURCE: &str = include_str!("../android/ReminderProvider.kt");
+/// The provider and the service that the build adds for the push calls.
+pub const ANDROID_PUSH_SOURCE: &str = include_str!("../android/PushProvider.kt");
+/// What Firebase may declare in an app's manifest.
+pub const ANDROID_PUSH_MANIFEST: &str = include_str!("../android/push/AndroidManifest.xml");
+/// The native library in Firebase's archives that the build links, by Maven coordinate and entry.
+pub const ANDROID_PUSH_NATIVE: (&str, &str) = (
+    "androidx.datastore:datastore-core-android:1.1.7",
+    "jni/arm64-v8a/libdatastore_shared_counter.so",
+);
+/// The locked Gradle project that names Firebase's archives and their checksums.
+pub const ANDROID_PUSH_PROJECT: [(&str, &str); 4] = [
+    ("build.gradle", include_str!("../android/push/build.gradle")),
+    (
+        "settings.gradle",
+        include_str!("../android/push/settings.gradle"),
+    ),
+    (
+        "gradle.lockfile",
+        include_str!("../android/push/gradle.lockfile"),
+    ),
+    (
+        "gradle/verification-metadata.xml",
+        include_str!("../android/push/gradle/verification-metadata.xml"),
+    ),
+];
 pub const KOTLIN_PACKAGE: &str = "exact.modules.exact_notifications";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -359,6 +384,16 @@ fn subscription() -> ShapeDecl {
                 optional: true,
                 doc: "Explicit APNs sandbox or production environment.".into(),
             },
+            FieldDecl {
+                name: "provider".into(),
+                ty: TypeRef::Option {
+                    inner: Box::new(TypeRef::String {
+                        max_bytes: Some(16),
+                    }),
+                },
+                optional: true,
+                doc: "The service that takes the token: apns or fcm.".into(),
+            },
         ],
         doc: "Remote push registration result.".into(),
     }
@@ -451,7 +486,7 @@ pub fn schema() -> ModuleSchema {
                 }],
                 contributions: vec![],
                 required_config_keys: vec![],
-                doc: "Withdraw a local reminder posted by this Linux session.".into(),
+                doc: "Withdraw a local reminder that the app posted.".into(),
             },
             SliceDecl {
                 name: "push".into(),
@@ -473,6 +508,9 @@ pub fn schema() -> ModuleSchema {
                     },
                     BundleContribution::CooperativeDelegate {
                         protocol: "UIApplicationDelegate.remoteNotifications".into(),
+                    },
+                    BundleContribution::AndroidPermission {
+                        name: "android.permission.POST_NOTIFICATIONS".into(),
                     },
                 ],
                 required_config_keys: vec![local::WEB_VAPID.into()],
@@ -504,14 +542,14 @@ pub fn schema() -> ModuleSchema {
                 limited(
                     Target::Android,
                     "NotificationManagerFcm",
-                    vec!["local".into()],
-                    "Remote push delivery has no Android adapter. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal().",
+                    vec!["local".into(), "dismiss".into(), "push".into()],
+                    "Remove pushEvents() on Android. Use it on the web.",
                 ),
                 limited(
                     Target::Web,
                     "createNotificationsSession",
                     vec!["local".into(), "push".into(), "events".into()],
-                    "Remove cancelLocal(). It requires Linux.",
+                    "Remove cancelLocal(). It requires Android or Linux.",
                 ),
                 limited(
                     Target::Macos,
@@ -573,6 +611,18 @@ pub fn schema() -> ModuleSchema {
                         doc: "Android channel that app.json declares. Other hosts ignore it.".into(),
                     },
                     FieldDecl {
+                        name: "group".into(),
+                        ty: TypeRef::String { max_bytes: Some(128) },
+                        optional: true,
+                        doc: "Key of the bundle that Android shows this reminder in. Other hosts ignore it.".into(),
+                    },
+                    FieldDecl {
+                        name: "groupSummary".into(),
+                        ty: TypeRef::Bool,
+                        optional: true,
+                        doc: "Show this reminder for its whole group on Android.".into(),
+                    },
+                    FieldDecl {
                         name: "requestPermission".into(),
                         ty: TypeRef::Bool,
                         optional: true,
@@ -625,7 +675,7 @@ pub fn schema() -> ModuleSchema {
                 read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
-                doc: "Withdraw this session's local reminder. An unknown id has no effect.".into(),
+                doc: "Withdraw a local reminder. An unknown id has no effect.".into(),
             },
             OperationDecl {
                 name: "subscribePush".into(),

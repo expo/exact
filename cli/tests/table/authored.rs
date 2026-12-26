@@ -119,7 +119,7 @@ fn hostless_tests_run_actions_on_an_ios_card() {
 }
 
 #[test]
-fn hostless_test_refuses_a_style_with_unknown_layout() {
+fn a_test_runs_beside_a_style_that_the_host_refuses() {
     let files: Files = &[
         (
             "app.contract",
@@ -136,18 +136,14 @@ fn hostless_test_refuses_a_style_with_unknown_layout() {
 "#,
         ),
     ];
-    for line in [
-        "exact check ios app.contract",
-        "exact test app.test.contract",
-    ] {
-        let (out, _) = run(line, files);
-        assert!(out.exit_code != 0, "{line}: {out:?}");
-        assert!(
-            out.findings.iter().any(|f| f.message.contains("column")
-                || f.actual.as_deref().is_some_and(|a| a.contains("column"))),
-            "{line}: {out:?}"
-        );
-    }
+    let (out, _) = run("exact check ios app.contract", files);
+    assert!(out.exit_code != 0, "{out:?}");
+    let named = |f: &exact_diag::Diagnostic| {
+        f.message.contains("column") || f.actual.as_deref().is_some_and(|a| a.contains("column"))
+    };
+    assert!(out.findings.iter().any(named), "{out:?}");
+    let (out, _) = run("exact test app.test.contract", files);
+    assert_eq!(out.text, "1 tests, 0 failed", "{out:?}");
 }
 
 #[test]
@@ -916,6 +912,13 @@ fn seeded_linux_drawing_uses_the_declared_roles_without_compiling_them() {
             assert!(!host["debian_depends"].as_str().unwrap().contains("webkit"));
             assert_eq!(out.result["signed"], false);
         }
+        let menu = source.replace("this session.\"", "this session.\" contextmenu=follow");
+        let mut asks = files.clone();
+        asks[0].1 = menu.as_bytes();
+        let (refused, _) = run(command, &asks);
+        assert_ne!(refused.exit_code, 0);
+        let findings = format!("{:?}", refused.findings);
+        assert!(findings.contains("has no context menus"), "{findings}");
         let sky = source.replace(
             "canvas surface=deck(train) width=120 height=80",
             "canvas surface=deck(train) width=120 height=80\n      canvas surface=sky(delay, train) width=120 height=80:\n        scroll width=120 height=80:\n          text \"Weather\"",

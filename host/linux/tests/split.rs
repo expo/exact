@@ -111,7 +111,7 @@ component App:
     nav = select(nav, name)
   view:
     main navigationKey=`${top(nav).id}` width="100%" height="100%" display="flex" flex-direction="column":
-      column flex=1 navigationKey=`${top(nav).id}` navigationBar="auto":
+      column flex=1 navigationKey=`${top(nav).id}` navigationBar="auto" navigationSource="photo":
         header testId="header":
           text "Chats" role="heading" aria-level=1
         text "body"
@@ -198,4 +198,26 @@ component Edit:
     d.key("BrowserBack");
     d.click(50, 180);
     assert_eq!(d.host.url(), "/saved");
+}
+
+/// An app for a Mac too asks for its sidebar only there. Linux draws the row.
+#[test]
+fn a_sidebar_for_another_host_is_admitted() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let refused = |role: &str, word: &str| {
+        let source = format!(
+            r#"component App:
+  state wide = false
+  view:
+    row role="{role}" toolbarPlacement=(wide ? "{word}" : ""):
+      text "One"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        exact_linux_api::describe(root, &plan, true)
+            .err()
+            .unwrap_or_default()
+    };
+    assert_eq!(refused("tablist", "sidebar-adaptable"), "");
+    assert!(refused("toolbar", "bottom").contains("ToolbarPlacement"));
 }
