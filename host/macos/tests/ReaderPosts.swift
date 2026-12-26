@@ -80,6 +80,16 @@ struct ReaderPosts {
     reader.reload()
     reader.post("back")
     await expect(["begun", "1 back"])
+    show(
+      """
+      <a href="#there">There</a>
+      <script>
+        document.links[0].click();
+        parent.postMessage(location.hash, "*");
+        close();
+      </script>
+      """)
+    await expect(["#there", "closed"])
 
     show(
       """

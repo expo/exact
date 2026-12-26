@@ -57,7 +57,8 @@ struct ReaderNetwork {
       const ports = \(ports);
       function call(port, view) {
         const server = { urls: "stun:127.0.0.1:" + port };
-        self.peer = new view.RTCPeerConnection({ iceServers: [server] });
+        const peer = new view.RTCPeerConnection({ iceServers: [server] });
+        (self.peers ??= []).push(peer);
         peer.createDataChannel("x");
         peer.setLocalDescription();
       }

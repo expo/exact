@@ -375,6 +375,12 @@ fn seeded_a_document_hears_the_app_in_order_from_its_start() {
         ("resized: resized, loaded: loaded,", "resized: resized,"),
         // A document in a hidden window hears nothing.
         ("Policy = .throttle", "Policy = .suspend"),
+        // `close()` in a document with a history does nothing, or it overtakes a text.
+        ("window.close = ", ""),
+        (
+            "setTimeout(() => dispatchEvent(new Event('exactclose')))",
+            "dispatchEvent(new Event('exactclose'))",
+        ),
     ] {
         assert!(!run_reader(program, &[], fault), "{fault:?}");
     }
@@ -387,7 +393,7 @@ fn seeded_a_document_with_scripts_reaches_no_network() {
     let program = "tests/ReaderNetwork.swift";
     assert!(run_reader(program, &[], ("", "")));
     for fault in [
-        ("delete window.RTCPeerConnection;", ""),
+        ("delete window.RTCPeerConnection", ""),
         // A child frame whose own load is refused keeps the constructor.
         ("sandbox allow-scripts; ", ""),
         ("config.userContentController.add(list)", ""),
