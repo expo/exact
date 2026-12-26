@@ -62,7 +62,7 @@ function recent(rate) {
 export function implementation(context, host = globalThis) {
   let line, asked = 0;
   // Closing the microphone rejects a resume that still waits.
-  const wake = audio => void audio.resume().catch(() => {});
+  const wake = audio => audio.resume().catch(() => {});
   function release({audio, stream, shown}) {
     host.document.removeEventListener("visibilitychange", shown);
     for (const track of stream?.getTracks() ?? []) track.stop();
@@ -81,7 +81,8 @@ export function implementation(context, host = globalThis) {
       if (!devices?.getUserMedia || !host.AudioWorkletNode) return "unavailable";
       // Made during the press, or the browser keeps it silent.
       const audio = new host.AudioContext(), next = {audio, stale: false};
-      next.shown = () => host.document.hidden ? void audio.suspend() : wake(audio);
+      next.shown = () => void (host.document.hidden ? audio.suspend() : wake(audio));
+      const awake = wake(audio);
       host.document.addEventListener("visibilitychange", next.shown);
       try {
         await audio.audioWorklet.addModule(import.meta.url);
@@ -92,6 +93,8 @@ export function implementation(context, host = globalThis) {
         const node = next.node = new host.AudioWorkletNode(audio, "exact-microphone",
           {numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit"});
         node.port.onmessage = ({data}) => {
+          // A muted track sends silence.
+          if (next.track.muted) return;
           // The block across a pause holds samples from before it.
           if (next.stale) heard.cut();
           else heard.add(data, host.performance.now());
@@ -99,11 +102,11 @@ export function implementation(context, host = globalThis) {
         };
         audio.onstatechange = () => { if (audio.state !== "running") next.stale = true; };
         [next.track] = stream.getAudioTracks();
+        next.track.onmute = next.track.onunmute = () => { next.stale = true; };
         next.track.onended = () => { if (line === next) closeMicrophone(); };
         next.source = audio.createMediaStreamSource(stream);
         next.source.connect(node);
         line = next;
-        return "granted";
       } catch (error) {
         release(next);
         switch (error.name) {
@@ -112,6 +115,11 @@ export function implementation(context, host = globalThis) {
         }
         throw error;
       }
+      // Without a press the browser holds the sound back, and the resume waits with it.
+      await Promise.race([awake, new Promise(done => setTimeout(done, 1000))]);
+      if (signal?.aborted && line === next) closeMicrophone();
+      if (line !== next) throw Error("The microphone was closed");
+      return audio.state === "running" ? "granted" : "paused";
     },
     readMicrophone({overlapMs}) {
       if (!(overlapMs >= 0 && overlapMs <= 1000)) throw RangeError("Repeat 0 to 1000 milliseconds");

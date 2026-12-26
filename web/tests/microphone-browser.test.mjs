@@ -53,8 +53,8 @@ afterAll(() => {
 /** Chromium's stand-in for a microphone, and for the person who answers its question. */
 const device = '--use-fake-device-for-media-stream', dialog = '--use-fake-ui-for-media-stream';
 
-async function open(index, {args = [device, dialog], init} = {}) {
-  const browser = await suiteBrowser('chromium', {args});
+async function open(index, {engine = 'chromium', launch = {args: [device, dialog]}, init} = {}) {
+  const browser = await suiteBrowser(engine, launch);
   const page = await browser.newPage(), errors = [];
   page.setDefaultTimeout(15000);
   page.on('pageerror', error => errors.push(error.message));
@@ -84,8 +84,12 @@ function loop() {
   };
 }
 
-for (const index of [0, 1]) test(`scheduled sounds come back at their times, ${index ? 'development' : 'release'}`, async () => {
-  const {browser, page, errors, status, press} = await open(index, {init: loop});
+const firefox = {engine: 'firefox', launch: {firefoxUserPrefs: {
+  'media.navigator.streams.fake': true, 'media.navigator.permission.disabled': true}}};
+
+for (const [index, build, browserOptions] of [[0, 'release'], [1, 'development'], [0, 'release in Firefox', firefox]])
+test(`scheduled sounds come back at their times, ${build}`, async () => {
+  const {browser, page, errors, status, press} = await open(index, {...browserOptions, init: loop});
   try {
     await press('Listen');
     await status('listening');
@@ -108,10 +112,48 @@ for (const index of [0, 1]) test(`scheduled sounds come back at their times, ${i
   }
 }, 40000);
 
+test('a sound during a mute is not heard', async () => {
+  const {browser, page, errors, status, press} = await open(0, {init: loop});
+  const mute = muted => page.evaluate(muted => {
+    const [track] = window.heard.stream.getAudioTracks();
+    Object.defineProperty(track, 'muted', {configurable: true, value: muted});
+    track.dispatchEvent(new Event(muted ? 'mute' : 'unmute'));
+  }, muted);
+  try {
+    await press('Listen');
+    await status('listening');
+    await mute(true);
+    await status('paused');
+    await press('Play');
+    // The take has begun, and the sound at 500 ms goes by.
+    await page.getByText('Press Play', {exact: true}).waitFor({state: 'detached'});
+    await Bun.sleep(750);
+    await mute(false);
+    const first = await page.getByTestId('clap-0').textContent();
+    expect(Number(/-?\d+/.exec(first)[0]), first).toBeGreaterThan(750);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+}, 40000);
+
+test('Firefox opens its own microphone', async () => {
+  const {browser, errors, status, press} = await open(0, firefox);
+  try {
+    await press('Listen');
+    await status('listening');
+    await press('Stop listening');
+    await status('Closed');
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+}, 40000);
+
 test('a missing and a refused microphone are answers, and Chromium\'s own is heard', async () => {
   await Promise.all([[[], 'unavailable'], [[device, dialog + '=deny'], 'denied']].map(
     async ([args, answer]) => {
-      const {browser, errors, status, press} = await open(0, {args});
+      const {browser, errors, status, press} = await open(0, {launch: {args}});
       try {
         await press('Listen');
         await status(answer);

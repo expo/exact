@@ -21,7 +21,7 @@ component ClapAlong:
   action opened:
     match access:
       some(answer):
-        open = answer == "granted"
+        open = answer == "granted" || answer == "paused"
         status = answer
       none:
         status = "failed"

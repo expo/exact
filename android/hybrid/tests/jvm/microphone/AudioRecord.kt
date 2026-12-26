@@ -46,7 +46,7 @@ class AudioTimestamp {
 
 class AudioRecordingConfiguration(val isClientSilenced: Boolean)
 
-/** Hears what the test plays, one block for each read. */
+/** Hears what the test plays, one block for each read. The device records for one at a time. */
 class AudioRecord(val source: Int) {
     companion object {
         const val SUCCESS = 0
@@ -55,6 +55,7 @@ class AudioRecord(val source: Int) {
         const val ERROR_DEAD_OBJECT = -6
         /** Another app can hold the microphone. */
         @Volatile var busy = false
+        private val held = Semaphore(1)
         val made = SynchronousQueue<AudioRecord>()
         val tried = Semaphore(0)
         fun next(): AudioRecord = checkNotNull(made.poll(20, SECONDS)) { "No recorder started" }
@@ -74,11 +75,15 @@ class AudioRecord(val source: Int) {
     private val gone = CountDownLatch(1)
     @Volatile var stamp: Pair<Long, Long>? = null
     @Volatile var activeRecordingConfiguration: AudioRecordingConfiguration? = AudioRecordingConfiguration(false)
+    /** A broken device can go on after a stop. */
+    @Volatile var stuck = false
+    @Volatile private var stopped = false
+    val reads get() = asked.availablePermits()
     var recordingState = 1
         private set
 
     fun startRecording() {
-        if (busy) return tried.release()
+        if (busy || !held.tryAcquire()) return tried.release()
         recordingState = RECORDSTATE_RECORDING
         check(made.offer(this, 20, SECONDS))
     }
@@ -92,7 +97,13 @@ class AudioRecord(val source: Int) {
     fun read(data: FloatArray, offset: Int, size: Int, mode: Int): Int {
         check(offset == 0 && size == 480 && mode == READ_BLOCKING)
         asked.release()
-        val block = checkNotNull(blocks.poll(20, SECONDS)) { "Nothing played" }
+        val deadline = System.nanoTime() + SECONDS.toNanos(20)
+        var block = blocks.poll(1, MILLISECONDS)
+        while (block == null) {
+            if (stopped && !stuck) return 0
+            check(System.nanoTime() < deadline) { "Nothing played" }
+            block = blocks.poll(1, MILLISECONDS)
+        }
         block.copyInto(data)
         return if (block.isEmpty()) ERROR_DEAD_OBJECT else block.size
     }
@@ -103,6 +114,13 @@ class AudioRecord(val source: Int) {
         out.framePosition = frame
         return SUCCESS
     }
-    fun release() = gone.countDown()
+    fun stop() {
+        check(gone.count == 1L) { "A released recorder cannot stop" }
+        stopped = true
+    }
+    fun release() {
+        if (recordingState == RECORDSTATE_RECORDING) held.release()
+        gone.countDown()
+    }
     fun awaitRelease() = check(gone.await(20, SECONDS)) { "The recorder stayed open" }
 }

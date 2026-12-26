@@ -54,12 +54,6 @@ private class Session {
 
 private fun block(first: Int = 0, size: Int = 480) = FloatArray(size) { (first + it).toFloat() }
 
-/** The recorder ends at the next block that it hears. */
-private fun AudioRecord.ends() {
-    hear(block())
-    awaitRelease()
-}
-
 private fun near(value: Double?, expected: Double) =
     check(value != null && abs(value - expected) < 1e-6) { "Expected $expected, got $value" }
 
@@ -84,13 +78,13 @@ private fun asksAndChooses() {
     // Opening again changes the source.
     val unprocessed = session.open(Context(plain = "true"))
     check(unprocessed.source == AudioSource.UNPROCESSED)
-    plain.ends()
+    plain.awaitRelease()
     val echo = session.open(Context(plain = "true"), echo = true)
     check(echo.source == AudioSource.VOICE_COMMUNICATION)
-    unprocessed.ends()
+    unprocessed.awaitRelease()
     check(session.read().samples.isEmpty())
     session.close()
-    echo.ends()
+    echo.awaitRelease()
 
     AudioRecord.busy = true
     check(session.opening().get() == "unavailable")
@@ -129,7 +123,7 @@ private fun keepsTimeAndTheEnd() {
     check(session.read().missed == 0L)
     for (overlap in listOf(-1L, 1001L, Long.MAX_VALUE)) check(runCatching { session.read(overlap) }.isFailure)
     session.close()
-    record.ends()
+    record.awaitRelease()
 }
 
 private fun pausesAndComesBack() {
@@ -144,11 +138,12 @@ private fun pausesAndComesBack() {
 
     // The app leaves the screen, and reads there start nothing.
     session.owner.stopped = true
-    first.ends()
+    first.hear(block())
+    first.awaitRelease()
     check(session.read().run { state == "paused" && samples.size == 480 * 4 })
     first.stamp = null
     session.owner.stopped = false
-    val restarted = System.nanoTime()
+    var restarted = System.nanoTime()
     val pause = session.read()
     check(pause.state == "paused" && pause.samples.isEmpty())
     val second = AudioRecord.next()
@@ -158,13 +153,24 @@ private fun pausesAndComesBack() {
     check(back.repeated == 0L && back.heard.contentEquals(block())) { "an overlap crossed the pause" }
     near(back.clockMs, 9000.0)
 
-    // The route goes away while samples wait. Another app then holds the microphone.
-    second.hear(block())
-    AudioRecord.busy = true
-    AudioRecord.tried.drainPermits()
+    // The route goes away while samples wait. The read that starts again still returns them.
+    second.hear(block(480))
     second.hear(FloatArray(0))
     second.awaitRelease()
-    check(session.read().run { state == "paused" && samples.size == 480 * 4 })
+    while (System.nanoTime() - restarted < 1_000_000_000) Thread.sleep(10)
+    restarted = System.nanoTime()
+    val kept = session.read(5)
+    check(kept.heard.contentEquals(block(240, 720)) && kept.missed == 0L) { "${kept.heard.size} kept, ${kept.missed} missed" }
+    near(kept.clockMs, 9005.0)
+    val third = AudioRecord.next()
+    third.hear(block(7))
+    check(session.read(100).run { heard.contentEquals(block(7)) && missed == 0L })
+
+    // Another app takes the microphone.
+    AudioRecord.busy = true
+    AudioRecord.tried.drainPermits()
+    third.hear(FloatArray(0))
+    third.awaitRelease()
     // It tries again a second after the last start.
     while (!AudioRecord.tried.tryAcquire(20, MILLISECONDS)) check(session.read().state == "paused")
     check(System.nanoTime() - restarted >= 1_000_000_000)
@@ -178,8 +184,9 @@ private fun letsGo() {
     val other = Session()
     val record = session.open()
     check(other.read().state == "closed")
+    // Nothing plays, so the recorder waits in a read.
     session.close()
-    record.ends()
+    record.awaitRelease()
     check(session.read().samples.isEmpty())
 
     // The call is cancelled while the recorder starts.
@@ -189,9 +196,34 @@ private fun letsGo() {
     val unwanted = AudioRecord.next()
     opening.get()
     check(session.read().state == "closed")
-    unwanted.ends()
+    unwanted.awaitRelease()
+
+    // The app closes the microphone while the recorder starts.
+    val early = session.opening()
+    session.close()
+    val unread = AudioRecord.next()
+    unread.awaitRelease()
+    check(unread.reads == 0) { "a closed recorder was read" }
+    check(runCatching(early::get).isFailure)
+
+    // A cancelled opening leaves the next one alone.
+    val old = session.call()
+    val cancelled = session.opening(call = old)
+    old.close()
+    val wanted = session.opening()
+    AudioRecord.next().awaitRelease()
+    val current = AudioRecord.next()
+    check(runCatching(cancelled::get).isFailure && wanted.get() == "granted")
+    current.hear(block())
+    check(session.read().run { state == "listening" && heard.contentEquals(block()) })
+
+    // A new opening does not wait for ever.
+    current.stuck = true
+    check(session.opening().get() == "unavailable")
+    current.hear(block())
+    current.awaitRelease()
 
     val last = session.open()
     session.owner.close()
-    last.ends()
+    last.awaitRelease()
 }

@@ -320,8 +320,12 @@ export async function peak(): Promise<number> {
 ```
 
 - `openMicrophone(echoCancellation=…)` answers `granted`, `denied` or
-  `unavailable`. Call it from a button press. On the web use HTTPS or
-  localhost. Choose `false` to score a performance. Gain control and noise
+  `unavailable`. On the web it can also answer `paused`: the microphone is
+  open, but the browser holds the sound back, for example because no press
+  started the call. Read as after `granted`, and ask for another press if
+  the state stays `paused`. A call that a later one replaces, or that
+  `closeMicrophone()` ends, fails. Call it from a button press. On the web use
+  HTTPS or localhost. Choose `false` to score a performance. Gain control and noise
   suppression are then off too, and the microphone also hears what the
   speaker plays. `true` removes the app's own sound but changes and delays
   the rest.
@@ -351,7 +355,9 @@ task and keep the `pending` test, as in the example.
 - `listening`: the microphone runs.
 - `paused`: the app is in the background, a call or another app has the
   microphone, or its owner has switched it off. Keep reading. Sound comes
-  again when that ends.
+  again when that ends. The next read still returns the samples from before
+  the pause, and no block joins them to later ones. On the web, samples that
+  nobody read before the sound came back are left out and counted in `missed`.
 - `closed`: the app has not opened the microphone, or it is gone. On the web,
   unplugging it or taking back the permission closes it.
 

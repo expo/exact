@@ -6,9 +6,10 @@ const named = name => Object.assign(Error(name), {name});
 const ramp = (first, length) => Float32Array.from({length}, (_, i) => first + i);
 
 /** A page whose clock, microphone and audio device the test drives. */
-function page({latency, refuse, loading} = {}) {
+function page({latency, refuse, loading, pressed = true} = {}) {
   const made = [], listeners = new Set();
   let now = 0;
+  const press = {active: pressed};
   const host = {
     performance: {now: () => now},
     document: {
@@ -30,20 +31,28 @@ function page({latency, refuse, loading} = {}) {
     },
     AudioContext: class {
       sampleRate = 48000;
-      state = "running";
+      state = "suspended";
       audioWorklet = {addModule: async () => {}};
       constructor() { made.push(this); }
       turn(state) {
         this.state = state;
         this.onstatechange?.();
       }
-      async resume() { this.turn("running"); }
+      resume() {
+        // Without a press it waits.
+        if (!press.active) return new Promise((_, reject) => { this.refuse = reject; });
+        this.turn("running");
+        return Promise.resolve();
+      }
       async suspend() { this.turn("suspended"); }
-      async close() { this.state = "closed"; }
+      async close() {
+        this.state = "closed";
+        this.refuse?.(Error("closed"));
+      }
       createMediaStreamSource() { return {connect() {}}; }
     },
   };
-  return {host, made, listeners, hear: (mic, samples, at) => {
+  return {host, press, made, listeners, hear: (mic, samples, at) => {
     now = at;
     mic.node.port.onmessage({data: samples});
   }, show(shown) {
@@ -114,9 +123,6 @@ test("a hidden page and a call pause the microphone, and nothing is joined acros
   assert.deepEqual([back.repeated, back.heard, back.state], [0, [...ramp(5000, 960)], "listening"]);
   near(back.clockMs, 5000);
 
-  mic.track.muted = true;
-  assert.equal(read(microphone).state, "paused");
-  mic.track.muted = false;
   mic.turn("interrupted");
   assert.equal(read(microphone).state, "listening", "a read after the call resumes");
 
@@ -124,6 +130,63 @@ test("a hidden page and a call pause the microphone, and nothing is joined acros
   mic.track.onended();
   assert.equal(read(microphone).state, "closed");
   assert.deepEqual([mic.track.stopped, mic.state, listeners.size], [true, "closed", 0]);
+});
+
+test("a muted track pauses the microphone, and nothing is joined across the pause", async () => {
+  const {host, made, hear} = page();
+  const microphone = implementation({}, host);
+  await microphone.openMicrophone({echoCancellation: false});
+  const [mic] = made;
+  function mute(muted) {
+    mic.track.muted = muted;
+    mic.track[muted ? "onmute" : "onunmute"]?.();
+  }
+  hear(mic, ramp(0, 960), 1020);
+  mute(true);
+  // A browser sends silence for a muted track.
+  hear(mic, new Float32Array(960), 1040);
+  const before = read(microphone);
+  assert.deepEqual([before.state, before.heard], ["paused", [...ramp(0, 960)]]);
+  hear(mic, new Float32Array(960), 1060);
+  assert.deepEqual(read(microphone, 1000).heard, []);
+  mute(false);
+  // This block began before the end of the pause.
+  hear(mic, ramp(2880, 960), 1080);
+  hear(mic, ramp(9000, 960), 5020);
+  const back = read(microphone, 1000);
+  assert.deepEqual([back.state, back.repeated, back.missed, back.heard], ["listening", 0, 0, [...ramp(9000, 960)]]);
+  near(back.clockMs, 5000);
+
+  // What nobody read before the sound came back is counted.
+  hear(mic, ramp(9960, 960), 5040);
+  mute(true);
+  mute(false);
+  hear(mic, ramp(0, 960), 5060);
+  assert.deepEqual([read(microphone).missed, read(microphone).missed], [960, 0]);
+});
+
+test("the press starts the sound, and an opening without one says that it waits", async () => {
+  const pressed = page();
+  const opening = implementation({}, pressed.host).openMicrophone({echoCancellation: false});
+  // The question for the permission outlasts the press.
+  pressed.press.active = false;
+  assert.equal(await opening, "granted");
+  assert.equal(pressed.made[0].state, "running");
+
+  const {host, press, made} = page({pressed: false});
+  const microphone = implementation({}, host);
+  assert.equal(await microphone.openMicrophone({echoCancellation: false}), "paused");
+  assert.equal(read(microphone).state, "paused");
+  press.active = true;
+  read(microphone);
+  assert.equal(read(microphone).state, "listening");
+
+  press.active = false;
+  const closed = microphone.openMicrophone({echoCancellation: false});
+  while (!made[1].node) await null;
+  microphone.closeMicrophone();
+  assert.ok(made[1].track.stopped, "closing does not wait for the sound");
+  await assert.rejects(closed, /closed/);
 });
 
 test("a refusal and a missing microphone are answers", async () => {

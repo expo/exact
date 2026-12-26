@@ -14,7 +14,6 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
-import kotlin.math.roundToInt
 
 private const val RATE = 48000
 
@@ -57,38 +56,41 @@ private class Microphone : AutoCloseable {
     private var zeroMs = 0.0
     private var source: Int? = null
     private var tap: Tap? = null
+    /** The latest thread, which can still hold a recorder that the app has closed. */
+    private var last: Tap? = null
+    /** Counts the openings and closings, so that an opening knows whether it is still wanted. */
+    private var asked = 0L
     private var retryAt = 0L
 
     /** Replaces an open microphone, also to change its source. */
     suspend fun open(call: ExactModuleContext, source: Int): Boolean {
-        close()
+        var ask = 0L
         val opened = suspendCoroutine<Boolean> { reply ->
             synchronized(this) {
+                close()
+                ask = asked
                 this.source = source
                 listen(call, source, reply::resume)
             }
         }
-        // A cancelled call has no context any more.
-        if (!opened || call.androidContext == null) close()
+        synchronized(this) {
+            check(ask == asked) { "The microphone was closed" }
+            // A cancelled call has no context any more.
+            if (!opened || call.androidContext == null) close()
+        }
         return opened
     }
 
     private fun listen(call: ExactModuleContext, source: Int, opened: (Boolean) -> Unit) {
-        missed += written - taken
         start = written
-        taken = written
-        tap = Tap(call, source, opened).also(Thread::start)
+        tap = Tap(call, source, last, opened).also(Thread::start)
+        last = tap
     }
 
     @Synchronized fun read(call: ExactModuleContext, overlapMs: Long): MicrophoneRead {
         require(overlapMs in 0..1000)
         val wanted = source ?: return MicrophoneRead(ByteArray(0), 0, null, 0, 0, "closed")
         val now = System.nanoTime()
-        // The device can be busy, so try once a second.
-        if (tap == null && !call.stopped && now >= retryAt) {
-            retryAt = now + 1_000_000_000
-            listen(call, wanted) {}
-        }
         val oldest = maxOf(start, written - ring.size)
         val fresh = maxOf(taken, oldest)
         val from = if (fresh < written) maxOf(oldest, fresh - overlapMs * RATE / 1000) else fresh
@@ -102,11 +104,19 @@ private class Microphone : AutoCloseable {
         )
         taken = written
         missed = 0
+        // The device can be busy, so try once a second.
+        if (tap == null && !call.stopped && now >= retryAt) {
+            retryAt = now + 1_000_000_000
+            listen(call, wanted) {}
+        }
         return read
     }
 
     @Synchronized override fun close() {
+        asked++
         source = null
+        // Ends a read that waits for sound.
+        tap?.record?.stop()
         tap = null
         retryAt = 0
         missed = 0
@@ -121,32 +131,42 @@ private class Microphone : AutoCloseable {
         return true
     }
 
+    /** Whether the app still wants the recorder, which can take a while to start. */
+    @Synchronized private fun began(from: Tap, recorder: AudioRecord): Boolean {
+        if (tap === from) from.record = recorder
+        return tap === from
+    }
+
     @Synchronized private fun ended(ended: Tap) {
+        ended.record = null
         if (tap === ended) tap = null
     }
 
     /** One recorder, from its start until the app closes it, leaves the screen or loses the device. */
     private inner class Tap(
-        private val call: ExactModuleContext, private val source: Int, private val opened: (Boolean) -> Unit
+        private val call: ExactModuleContext, private val source: Int, private var before: Tap?,
+        private val opened: (Boolean) -> Unit
     ) : Thread("Microphone") {
-        @Volatile private var record: AudioRecord? = null
+        /** The recorder while it runs. Only the lock of the microphone guards it. */
+        var record: AudioRecord? = null
 
         /** Android gives an app silence while a call has the microphone. */
         fun hears() = record?.let { it.activeRecordingConfiguration?.isClientSilenced != true } ?: false
 
         override fun run() {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+            // Some devices refuse a second recorder. A broken one must not hold the opening for ever.
+            before?.join(1000)
+            before = null
             val recorder = runCatching(::begin).getOrNull()
-            record = recorder
-            if (recorder == null) ended(this)
-            opened(recorder != null)
-            if (recorder == null) return
+            val began = recorder != null && began(this, recorder)
+            if (!began) ended(this)
+            opened(began)
             try {
-                hear(recorder)
+                if (began) hear(checkNotNull(recorder))
             } finally {
-                record = null
                 ended(this)
-                recorder.release()
+                recorder?.release()
             }
         }
 
