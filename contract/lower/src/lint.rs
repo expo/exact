@@ -362,8 +362,21 @@ pub(crate) fn unknown_attr(tag: &str, a: &Attr) -> LowerError {
     attr_refusal(tag, a, tags::renamed(&a.name))
 }
 
+/// How a list writes what component libraries call by these names.
+fn list_spelling(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "estimatedItemHeight" => "estimated-item-height",
+        "estimatedItemWidth" => "estimated-item-width",
+        "initialItemCount" => "initial-item-count",
+        "orientation" | "horizontal" => "display=\"flex\" flex-direction=\"row\"",
+        _ => return None,
+    })
+}
+
 pub(crate) fn attr_refusal(tag: &str, a: &Attr, replacement: Option<&str>) -> LowerError {
+    let list = list_spelling(&a.name).filter(|_| tag == "list");
     let hint = match replacement {
+        _ if list.is_some() => format!("; write `{}`", list.unwrap_or_default()),
         None if a.name == "swipeIndicator" => {
             ". Remove `swipeIndicator` and put the action on a visible button".into()
         }

@@ -319,6 +319,26 @@ fn a_react_native_habit_is_refused_with_what_to_write() {
         ("view shadowRadius=4", "lower-unknown-attr", "`box-shadow="),
         ("view elevation=4", "lower-attr-tag", "`box-shadow="),
         (
+            "list virtualized=true height=100 estimatedItemHeight=48",
+            "lower-unknown-attr",
+            "write `estimated-item-height`",
+        ),
+        (
+            "list virtualized=true height=100 estimatedItemWidth=48",
+            "lower-unknown-attr",
+            "write `estimated-item-width`",
+        ),
+        (
+            "list virtualized=true height=100 initialItemCount=4",
+            "lower-unknown-attr",
+            "write `initial-item-count`",
+        ),
+        (
+            "list virtualized=true height=100 orientation=\"horizontal\"",
+            "lower-unknown-attr",
+            "write `display=\"flex\" flex-direction=\"row\"`",
+        ),
+        (
             "text \"a\" selectable=true",
             "lower-unknown-attr",
             "`user-select=\"text\"`",
