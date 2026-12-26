@@ -1227,9 +1227,26 @@ async function laidOutVisibility(page, port = 'element') {
   else await scroll(page,port,0);
   await frames(page);
   expect(await page.getByTestId('starts').textContent(),'the same leading edge does not report a second time').toBe('1');
+  const top=()=>page.getByTestId('row-0').evaluateAll(([row])=>row?.getBoundingClientRect().top??NaN);
+  const stood=await top();
   await click(page,'prepend');
   await frames(page);
+  // The page port shows part of the row before too, and its height was 36 px short.
+  expect(Math.abs(await top()-stood),'a page at the start leaves the reader on their row').toBeLessThan(port==='document'?37:1);
+  expect(await page.getByTestId('starts').textContent(),'the page moved the start away').toBe('1');
+  if(port==='document')await page.evaluate(()=>window.scrollTo(0,0));
+  else await scroll(page,port,0);
+  await frames(page);
+  expect(await page.getByTestId('row--12').count()).toBe(1);
   expect(await page.getByTestId('starts').textContent(),'a prepend re-arms the leading edge').toBe('2');
+  if(port==='element')return;
+  // The reader is at the content above a list that begins further down the page.
+  await page.addStyleTag({content:'[data-testid=list]{margin-top:2000px !important}'});
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await frames(page);
+  await click(page,'prepend');
+  await frames(page);
+  expect(await page.evaluate(()=>scrollY),'a page below the reader leaves the document in place').toBe(0);
 }
 
 for(const port of ['document','element'])for(const mode of ['release','development'])
@@ -1246,6 +1263,7 @@ test.serial('seed leaves an unchanged window tail spent after exit',async()=>{
 
 for(const [name,anchor,replacement,failure] of [
   ['start-uses-tail','w.slots.get(start?0:len-1)','w.slots.get(len-1)','the leading laid-out edge reports once'],
+  ['page-at-start','if(now>i&&','if(false&&','leaves the reader on their row'],
   ['indexed-first','||rect.bottom<=top','','the first visible key comes from its rect'],
   ['unseen-is-visible','target.run({isIntersecting,','target.run({isIntersecting:true,','an off-port tail does not intersect'],
 ])test('seed refuses '+name,async()=>{

@@ -242,7 +242,7 @@ fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
     };
     let prepare = block("out_dir=$storage");
     let stage = block("out_dir=$(CDPATH");
-    let (_, publish) = script
+    let (_, publish) = include_str!("../package-apk.sh")
         .rsplit_once("host_tool exact-android-tool \"$@\"\n")
         .unwrap();
     let tmp = std::env::temp_dir().join(format!("exact-hybrid-out-test-{}", std::process::id()));
@@ -1162,11 +1162,11 @@ test "$4 $5" = "--pg-conf $nv_stage/src/layouts.pro"
         .success());
 }
 
-/// The script of `build.sh` that packages what `assets` in `app.json` lists.
+/// The script of `package-apk.sh` that packages what `assets` in `app.json` lists.
 #[cfg(unix)]
 #[test]
 fn the_build_stages_the_files_that_an_app_lists() {
-    let script = include_str!("../build.sh");
+    let script = include_str!("../package-apk.sh");
     let (_, listed) = script
         .split_once("# The files that `assets` in app.json lists")
         .unwrap();
