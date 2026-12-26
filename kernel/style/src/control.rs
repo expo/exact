@@ -6,7 +6,7 @@ use crate::generated::{NodeType, PropId};
 use crate::props::PropList;
 pub use exact_schema::ControlKind;
 
-/// Classify a node as a [`ControlKind`], or `None` when it is not a `Control`.
+/// Classify a node as a [`ControlKind`], or `None` when it is not a control.
 pub fn control_kind(node_type: NodeType, props: &PropList) -> Option<ControlKind> {
     ControlKind::from_parts(
         node_type,
@@ -32,6 +32,7 @@ pub fn default_control_size(kind: ControlKind, em: f32) -> (f32, f32) {
         ControlKind::Date => (164.0, 36.0),
         ControlKind::Time => (131.796_88, 36.0),
         ControlKind::DateTimeLocal => (247.0, 36.0),
+        ControlKind::Color => (50.0, 27.0),
         ControlKind::Button => exact_schema::metrics::BUTTON_DEFAULT_SIZE,
         ControlKind::Progress => (20.0, 20.0),
         ControlKind::ProgressBar => (160.0, 16.0),

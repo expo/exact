@@ -100,6 +100,8 @@ pub struct HttpRequest {
     pub body: Vec<u8>,
     /// Sent instead of `body`, which is then empty. Only a transport that opens files gets one.
     pub file: Option<Arc<FilePart>>,
+    /// The body of the reply can go to an app file, so it may be long.
+    pub saves: bool,
 }
 
 /// Raw HTTP response returned by [`HttpTransport`].
@@ -470,6 +472,7 @@ impl ExactHttpCarrier {
                 headers: current_headers,
                 body: current_body,
                 file: current_file,
+                saves: save.is_some(),
             };
             self.session
                 .debit_response_bytes(&lease, 0)

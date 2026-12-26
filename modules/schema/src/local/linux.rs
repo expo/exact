@@ -20,6 +20,9 @@ pub fn linux_access(schema: &ModuleSchema) -> Result<LinuxAccess, String> {
     {
         return Ok(LinuxAccess::Plain);
     }
+    if id == clipboard::PACKAGE_ID && schema.kind == ModuleKind::FirstParty {
+        return Ok(LinuxAccess::Plain);
+    }
     let [slice] = schema.slices.as_slice() else {
         return Err(format!("{id} requires a single local slice"));
     };

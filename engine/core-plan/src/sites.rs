@@ -731,7 +731,7 @@ pub(crate) fn table_part(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
 }
 pub(super) fn form_control(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     if n.node_type != NodeType::Control as u8 {
-        return None;
+        return (crate::COLOR_WELLS && color_input(p, n)).then_some(LayoutKind::Color);
     }
     let ty = literal_text(p, n, PropId::Type);
     let role = literal_text(p, n, PropId::AccessibilityRole);
@@ -748,6 +748,10 @@ pub(super) fn form_control(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
         _ if role == Some("switch") => LayoutKind::Switch,
         _ => LayoutKind::Checkbox,
     })
+}
+
+fn color_input(p: &Plan, n: &NodesRow) -> bool {
+    n.node_type == NodeType::TextInput as u8 && literal_text(p, n, PropId::Type) == Some("color")
 }
 
 fn controls_of_kind(p: &Plan, kind: LayoutKind) -> impl Iterator<Item = NodesId> + '_ {
@@ -806,6 +810,10 @@ pub fn needs_slider(p: &Plan) -> bool {
 
 pub fn needs_stepper(p: &Plan) -> bool {
     controls_of_kind(p, LayoutKind::Stepper).next().is_some()
+}
+
+pub fn needs_color_well(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| color_input(p, &n))
 }
 
 /// Whether a native host can offer `node` as the app's own spinbutton. Assistive technology
@@ -952,6 +960,7 @@ pub(super) fn selected_layout_kind<const LISTS: bool, const ROWS: u32>(
             .or_else(|| form_control(p, n)),
         Some(NodeType::Pressable) => button_box(p, n).then_some(LayoutKind::ButtonBox),
         Some(NodeType::View) => view_kind(p, n),
+        Some(NodeType::TextInput) => form_control(p, n),
         _ => None,
     };
     if special.is_some() {

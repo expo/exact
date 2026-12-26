@@ -120,6 +120,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     flags.extend(cfgs([
         (plan.app_http, "exact_app_http"),
         (plan.app_upload, "exact_app_upload"),
+        (plan.app_download, "exact_app_download"),
         (plan.worlds, "exact_apple_world"),
         (actor, "exact_data_actor"),
         (plan.tier2, TIER2_TEXT),
@@ -134,6 +135,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             "exact_no_shared_streams",
         ),
         (plan.date_picker, "exact_date_input"),
+        (plan.color_well, "exact_color_input"),
         (plan.live_options, "exact_live_options"),
         (plan.uikit.grouped_rows, "exact_grouped_rows"),
         (plan.uikit.section_reorder, "exact_section_reorder"),
@@ -242,6 +244,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_sizing_titles"),
         (true, "exact_button_subtitles"),
         (true, "exact_date_input"),
+        (true, "exact_color_input"),
         (true, "exact_field_length"),
         (true, "exact_popover_side"),
         (true, "exact_text_popover"),
@@ -279,6 +282,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_live_options"),
         (host.config.app_http, "exact_app_http"),
         (host.config.app_upload, "exact_app_upload"),
+        (host.config.app_download, "exact_app_download"),
     ]));
     catalogue_flags(&mut flags, catalogue, host.config.images);
     if flags.contains(&"exact_native") {
@@ -421,6 +425,7 @@ pub struct CoreArchivePlan {
     pub ibex_carrier: bool,
     pub app_http: bool,
     pub app_upload: bool,
+    pub app_download: bool,
     /// The `app.ts` sources that share one retained realm (LLP 1192 D1).
     pub data_actor: Vec<String>,
     pub app_modules: bool,
@@ -449,6 +454,7 @@ pub struct CoreArchivePlan {
     pub button_subtitles: bool,
     pub button_hints: bool,
     pub date_picker: bool,
+    pub color_well: bool,
     pub control_label: bool,
     pub select_control: bool,
     pub live_options: bool,

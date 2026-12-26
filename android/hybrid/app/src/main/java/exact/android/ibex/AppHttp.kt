@@ -29,8 +29,11 @@ internal object AppHttpNative {
     @JvmStatic external fun wake(handle: Long, nowMs: Long): Boolean
 }
 
-internal fun installAppHttp(handle: Long, context: Context, waker: AuthFenceWaker) =
-    AppHttpNative.install(handle, if (APP_UPLOAD) appUploadClient(context) else AppHttpClient(), waker)
+internal fun installAppHttp(handle: Long, context: Context, waker: AuthFenceWaker) {
+    var client = if (APP_UPLOAD) appUploadClient(context) else AppHttpClient()
+    if (APP_DOWNLOAD) client = appDownloadClient(context, client)
+    AppHttpNative.install(handle, client, waker)
+}
 
 internal fun wakeAppHttp(handle: Long, nowMs: Long): Boolean = AppHttpNative.wake(handle, nowMs)
 

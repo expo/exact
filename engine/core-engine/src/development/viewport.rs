@@ -64,6 +64,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         })
     }
 
+    /// The last text that an authored test's actions put on the clipboard. No host takes it.
+    pub fn copied_text(&self) -> Option<&str> {
+        let session = self.session.as_ref().filter(|_| self.authored_test())?;
+        let copy = |name: &str| exact_core_plan::clipboard_command(&self.plan, name);
+        let (name, args) = session.commands().iter().rfind(|(name, _)| copy(name))?;
+        crate::data::clipboard_text(&self.plan, name, args)
+    }
+
     /// Resize, scroll and focus handlers can mount more listeners. Settle their
     /// writes and outgoing work before recording the turn so they replay together.
     pub(crate) fn present_authored(
