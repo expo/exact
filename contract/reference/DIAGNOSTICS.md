@@ -11897,6 +11897,12 @@ invalid refresh signature: …
 invalid snapshot plan: …
 ```
 
+### `snapshot-family`
+
+```text
+widget …: `accessoryCorner` is a family of the watch; move it to `watchFamilies`
+```
+
 ### `snapshot-gradient`
 
 ```text
@@ -12061,6 +12067,13 @@ a snapshot image cannot fetch; the refresh must download it into the app group, 
 
 ```text
 a snapshot has no timer or `every`; return dated entries from the refresh function and use `time` for ticking text
+```
+
+### `snapshot-undrawn`
+
+```text
+the iPhone widget does not draw `…`; …
+the iPhone widget draws a `text` in one style; put the pieces beside each other in a `row`
 ```
 
 ### `snapshot-value`

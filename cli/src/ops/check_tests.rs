@@ -232,6 +232,56 @@ fn a_watch_app_needs_a_source_build_and_a_profile_of_its_own() {
 }
 
 #[test]
+fn a_widget_is_checked_for_the_iphone_and_other_hosts_name_the_build_that_has_it() {
+    let app = tempfile::TempDir::new().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app": {"id": "org.example.gym", "name": "Gym"},
+            "widgets": [{"kind": "next", "component": "Next", "props": "NextProps", "refresh": "next",
+                "families": ["systemSmall"], "preview": {"set": "Set 1"}}]}"#,
+    );
+    let source = |view: &str| {
+        let text = format!(
+            "component Gym\n  view\n    text \"Gym\"\ntype NextProps = {{ set: string }}\ncomponent Next\n  props\n    set: string\n  view\n    {view}\n"
+        );
+        write("app.contract", &text);
+    };
+    let run = |cmd: &str| {
+        let args: Vec<_> = cmd.split_whitespace().map(str::to_string).collect();
+        crate::run(&args, app.path()).findings
+    };
+    source("text set");
+    assert!(run("check ios --strict").is_empty());
+    for (cmd, said) in [
+        (
+            "check android",
+            "no effect on android. An iPhone app has them: run `exact build ios`",
+        ),
+        (
+            "check web",
+            "no effect on web. An iPhone app has them: run `exact build ios`",
+        ),
+        (
+            "build ios --sdk device --sign-identity me --provisioning-profile gym",
+            "widgets needs a standalone iOS development build",
+        ),
+    ] {
+        let findings = run(cmd);
+        let named = findings.iter().any(|f| f.message.contains(said));
+        assert!(named, "{cmd}: {findings:?}");
+    }
+    source("video \"set.mp4\"");
+    let findings = run("check ios");
+    let range = findings[0].range.as_ref().unwrap();
+    assert_eq!(
+        (range.file.as_str(), range.line),
+        ("app.contract", 9),
+        "{findings:?}"
+    );
+}
+
+#[test]
 fn region_repairs_distinguish_leaf_parents_from_paragraph_runs() {
     use exact_schema::NodeType::*;
     let source = r#"component App:
