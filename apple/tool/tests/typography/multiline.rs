@@ -177,7 +177,8 @@ final class SessionView: UIView {
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
   var typographyCache: AnyObject?
-  func platformFont(_ id: UInt32) -> UIFont { .systemFont(ofSize: 17) }
+  var font = UIFont.systemFont(ofSize: 17)
+  func platformFont(_ id: UInt32) -> UIFont { font }
 }
 struct ExactSceneTextStyle {
   var node: UInt32 = 1

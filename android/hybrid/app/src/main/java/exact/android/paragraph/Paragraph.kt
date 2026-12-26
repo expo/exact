@@ -1,14 +1,18 @@
 package exact.android
 
 import android.graphics.Canvas
+import android.graphics.Paint
+import android.text.Spannable
 import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextPaint
+import android.text.style.LineHeightSpan
 import android.text.style.MetricAffectingSpan
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.TreeMap
+import kotlin.math.roundToInt
 
 internal const val INLINE_PARAGRAPHS = true
 
@@ -35,17 +39,13 @@ internal class PlanTextMeasurer(density: Float, fonts: ExactFontRegistry?, shape
         val paint = paintFor(fontSize, fontWeight, fontFamily, italic, tabularNums, spacingDp)
         val styled = styledText(text, runs)
         val width = offerPx(maxWidth, styled, paint)
-        val linePaint = if (FONT_LINES && lineHeight == 0f) linePaint(styled, paint) else null
-        val pitch = linePaint?.normalLine(density) ?: lineHeight
-        measureLines(styled, paint, width, pitch, maxLines, out, linePaint ?: paint, isMinContent(maxWidth))
-    }
-
-    // Runs that agree on a normal line share it.
-    override fun linePaint(text: CharSequence, paint: LabelPaint): LabelPaint? {
-        if (text !is Spanned) return paint
-        val runs = text.getSpans(0, text.length, InlineStyle::class.java)
-        val first = runs.firstOrNull()?.style ?: return paint
-        return first.takeIf { runs.all { it.style.normalLine(density) == first.normalLine(density) } }
+        measureLines(styled, paint, width, lineHeight, maxLines, out, isMinContent(maxWidth))
+        val boxes = styled.getSpans(0, styled.length, LineBoxes::class.java).firstOrNull()
+        // A negative limit asks for the last baseline.
+        if (boxes != null && maxLines >= 0) {
+            out[1] = boxes.bottom.toFloat()
+            out[2] = boxes.baseline.toFloat()
+        }
     }
 
     private fun styledText(text: String, runs: ByteArray): SpannableString {
@@ -84,6 +84,44 @@ internal class InlineStyle(val style: LabelPaint, private val background: Int = 
             paint.isStrikeThruText = style.isStrikeThruText
         }
     }
+}
+
+/**
+ * Gives each line the box of the fonts on it and of [strut], the paragraph's own, up to the offset
+ * [end] of the text that shows. The edges of the lines round to pixels from the start of the text.
+ */
+internal class LineBoxes(private val strut: LineBox, private val density: Float, private val end: Int) : LineHeightSpan {
+    var baseline = 0
+        private set
+    var bottom = 0
+        private set
+
+    override fun chooseHeight(
+        text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt,
+    ) {
+        var (above, below) = strut.above to strut.below
+        for (run in (text as Spanned).getSpans(start, minOf(end, this.end), InlineStyle::class.java)) {
+            val box = run.style.lineBox(density)
+            above = maxOf(above, box.above)
+            below = maxOf(below, box.below)
+        }
+        val top = if (start == 0) 0 else bottom
+        if (start == 0) baseline = above
+        bottom = top + above + below
+        val base = ((top + above) * density).roundToInt()
+        // `lineHeight` is the top of the line.
+        fm.ascent = lineHeight - base
+        fm.descent = (bottom * density).roundToInt() - base
+        fm.top = fm.ascent
+        fm.bottom = fm.descent
+    }
+}
+
+/** Gives the lines of a paragraph with runs the height of their fonts, if one of these has a line gap. */
+internal inline fun placeLines(text: Spannable, paint: TextPaint, density: Float, end: () -> Int) {
+    val runs = text.getSpans(0, text.length, InlineStyle::class.java)
+    if (!paint.hasLineGap && runs.none { it.style.hasLineGap }) return
+    text.setSpan(LineBoxes(paint.lineBox(density), density, end()), 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
 }
 
 /**

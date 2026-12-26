@@ -71,7 +71,8 @@ extension MultilineLineHeightMain {
         let area = UITextView()
         (area.font, area.text, area.textContainerInset) = (font, "H\nH\nH", .zero)
         area.textContainer.lineFragmentPadding = 0
-        applyEditorLineMetrics(area, font, height.map { CGFloat($0) }, 0)
+        let own = height.map { CGFloat($0) } ?? normalLineHeight(font)
+        applyEditorLineMetrics(area, font, own, 0)
         let size = CGSize(width: 80, height: CGFloat.greatestFiniteMagnitude)
         var p = ExactSceneMeasureParagraph()
         (p.field, p.whitespace) = (2, SceneKernelWhiteSpace.prewrap.rawValue)

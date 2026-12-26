@@ -473,35 +473,6 @@ fn material_titles_and_captions_reach_measurement_before_wrapping() {
 }
 
 #[test]
-fn an_editor_keeps_the_line_without_the_font_gap() {
-    struct Lines;
-    impl AndroidMeasure for Lines {
-        fn measure(&self, _: &str, _: f32, _: u16, line: f32, _: bool, _: f32) -> Metrics {
-            Metrics {
-                height: line,
-                ..Metrics::default()
-            }
-        }
-    }
-    let cache = CachedMeasure::new(Lines);
-    let mut style = ResolvedStyle::initial();
-    for (line_height, label, editor) in [(None, 0., -1.), (Some(24.), 24., 24.)] {
-        style.line_height = line_height;
-        let request = Measurement {
-            runs: &[TextRun::new("one", style)],
-            paragraph: Paragraph::initial(style),
-            width: AxisOffer::MaxContent,
-            height: AxisOffer::MaxContent,
-            exclusions: &[],
-            atoms: Default::default(),
-        };
-        assert_eq!(cache.measure(&request).height, label);
-        assert_eq!(cache.measure_field(&request).height, editor);
-        assert_eq!(cache.measure_single_line_field(&request).height, editor);
-    }
-}
-
-#[test]
 fn min_content_asks_for_the_longest_word_unless_a_line_can_break_anywhere() {
     struct Offer;
     impl AndroidMeasure for Offer {

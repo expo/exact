@@ -14,4 +14,4 @@ internal inline fun syncGrowingField(
 ) {}
 
 internal inline fun textareaLineLimit(edit: EditText, innerHeight: Int): Int =
-    if (innerHeight < 2 * edit.lineHeight) 1 else Int.MAX_VALUE
+    if (innerHeight < 2 * edit.linePitchPx) 1 else Int.MAX_VALUE

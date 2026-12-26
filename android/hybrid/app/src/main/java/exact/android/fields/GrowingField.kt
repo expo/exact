@@ -6,6 +6,7 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.LineHeightSpan
 import android.view.View
+import android.widget.TextView
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -312,19 +313,24 @@ internal fun syncGrowingField(
             setElegantTextHeight = { growing.isElegantTextHeight = it },
         )
     }
+    val lineHeight = if (FONT_LINES && node.lineHeight == 0f && growing.paint.hasLineGap) {
+        growing.paint.lineBox(density).run { above + below }.toFloat()
+    } else {
+        node.lineHeight
+    }
     val fSize = if (node.fontSize > 0f) node.fontSize else 14f
     val face = typefaceKey(node.fontFamily, if (node.fontWeight > 0) node.fontWeight else 400, node.italic)
     if (!wasContentSized ||
         growing.appliedDensity != density ||
-        growing.appliedLineHeight != node.lineHeight ||
+        growing.appliedLineHeight != lineHeight ||
         growing.appliedFontSize != fSize ||
         growing.appliedTypeface != face
     ) {
         growing.appliedDensity = density
-        growing.appliedLineHeight = node.lineHeight
+        growing.appliedLineHeight = lineHeight
         growing.appliedFontSize = fSize
         growing.appliedTypeface = face
-        val pitch = node.lineHeight * density
+        val pitch = lineHeight * density
         val natural = if (pitch > 0f) {
             growing.paint.layoutAdvancePx(pitch.roundToInt())
         } else {
@@ -332,7 +338,7 @@ internal fun syncGrowingField(
             growing.paint.fontMetricsInt.run { descent - ascent }
         }
         growing.linePitchPx = if (pitch > 0f) pitch else natural.toFloat()
-        val tightPx = resolveTightLineHeightPx(node.lineHeight, density, natural)
+        val tightPx = resolveTightLineHeightPx(lineHeight, density, natural)
         if (tightPx > 0) {
             growing.setLineSpacing(0f, 1f)
             if (growing.tightLineHeightPx != tightPx || growing.tightLineHeightSpan == null) {
@@ -342,7 +348,7 @@ internal fun syncGrowingField(
             }
         } else {
             growing.clearTightLineHeightSpan()
-            val addPx = computeLineSpacingAddPx(node.lineHeight, density, natural)
+            val addPx = computeLineSpacingAddPx(lineHeight, density, natural)
             growing.setLineSpacing(addPx, 1f)
         }
     }
@@ -352,7 +358,7 @@ internal fun syncGrowingField(
 }
 
 internal fun textareaLineLimit(edit: GrowingEditText, innerHeight: Int): Int {
-    val pitch = if (edit.contentSized) edit.linePitchPx else edit.lineHeight.toFloat()
+    val pitch = if (edit.contentSized) edit.linePitchPx else (edit as TextView).linePitchPx.toFloat()
     return growingLineLimit(innerHeight, pitch, edit.contentSized)
 }
 
