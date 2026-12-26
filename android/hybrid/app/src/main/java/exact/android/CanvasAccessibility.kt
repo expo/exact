@@ -620,7 +620,8 @@ internal class CanvasAccessibility(
         val controls = EXACT_VIDEO_CONTROLS_ENABLED && node.kind == KIND_VIDEO &&
             scene.videoControls?.invoke(node.id)?.accessibilityView != null
         val hasView = NODE_VIEWS && node.id in nodeViews
-        val expose = !node.inert && vr > vl && vb > vt && (controls || hasView || isExposableNode(node)) && !scene.coveredByLaterSibling(
+        val stops = exposes(scene, node)
+        val expose = !node.inert && vr > vl && vb > vt && (controls || hasView || stops) && !scene.coveredByLaterSibling(
             node.id,
             vl / density,
             vt / density,
@@ -633,7 +634,7 @@ internal class CanvasAccessibility(
             forAccessibility = true,
         )
 
-        val nextAxParent = if (expose && hasView && !isExposableNode(node)) {
+        val nextAxParent = if (expose && hasView && !stops) {
             nodeViews.place(node.id, axParent)
             childIds.getOrPut(axParent) { ArrayList() }.add(node.id)
             axParent
@@ -1168,6 +1169,29 @@ internal class CanvasAccessibility(
                 node.isAxValued
             )
 
+        /** Whether a node can be a stop, by its own record alone. */
+        fun mayExpose(node: SceneNode): Boolean = isExposableNode(node) || isNamedGroup(node)
+
+        private fun isNamedGroup(node: SceneNode): Boolean =
+            node.role == ROLE_GROUP && node.label.isNotEmpty()
+
+        /**
+         * Whether a node is a stop. A named group is one only while nothing inside it can be read,
+         * because TalkBack reads a named row of a scroller in place of its contents.
+         */
+        fun exposes(scene: SceneState, node: SceneNode): Boolean =
+            isExposableNode(node) || isNamedGroup(node) && !speaksInside(scene, node, 0)
+
+        private fun speaksInside(scene: SceneState, node: SceneNode, depth: Int): Boolean =
+            depth < MAX_SCENE_DEPTH && node.children.any { id ->
+                val child = scene.nodes[id]
+                child != null && !child.isAxHidden && (
+                    isExposableNode(child) || child.isEditable || child.kind == KIND_NATIVE_VIEW ||
+                        child.kind == KIND_FRAME || child.kind == KIND_VIDEO ||
+                        isNamedGroup(child) || speaksInside(scene, child, depth + 1)
+                    )
+            }
+
         /**
          * Explore-by-Touch hit test matching canvas paint order, scroll offsets (`scrollX`/`scrollY`),
          * clip rects, split columns, and later-sibling / modal occlusion.
@@ -1332,7 +1356,7 @@ internal class CanvasAccessibility(
                     hasActiveModal = hasActiveModal,
                 )
                 if (childHit != HOST_VIEW_ID) {
-                    return if (childHit == OPAQUE_BARRIER_SENTINEL && inOwnBounds && !node.inert && !node.isPointerNone && isExposableNode(node)) {
+                    return if (childHit == OPAQUE_BARRIER_SENTINEL && inOwnBounds && !node.inert && !node.isPointerNone && exposes(scene, node)) {
                         node.id
                     } else {
                         childHit
@@ -1340,7 +1364,7 @@ internal class CanvasAccessibility(
                 }
             }
             if (node.inert || !inOwnBounds || node.isPointerNone) return HOST_VIEW_ID
-            if (isExposableNode(node)) {
+            if (exposes(scene, node)) {
                 return node.id
             }
             val opaqueBarrier = scene.hasOpaqueBackground(node, OPAQUE_ALPHA_THRESHOLD) && effAlpha >= OPAQUE_OPACITY_THRESHOLD

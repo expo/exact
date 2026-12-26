@@ -62,7 +62,7 @@ windows-sys = { version = "0.61", optional = true }
 
 [dev-dependencies]
 contract = { path = "../../../contract/cli" }
-exact-linux = { path = "../../linux" }
+exact-linux = { path = "../../linux", features = ["bitmap-wrap"] }
 exact-linux-api = { path = "../../linux/api" }
 exact-grants = { path = "../../../grants" }
 exact-js-ibex = { path = "../../../js/ibex" }

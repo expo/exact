@@ -388,7 +388,9 @@ fn moving_dashes_typecheck_and_reach_the_view() {
     let plan = contract::compile(source).unwrap();
     let selected = super::select_for_plan(&plan, &config, true);
     let (_, links) = super::emit_links(&selected);
-    assert!(links.contains("vecView.setDashOffset(node, CGFloat(val.dash_offset))"));
+    for call in ["vecView.setDashOffset(node, ", "vecView.setDashes(node, "] {
+        assert!(links.contains(call), "{call}");
+    }
     typecheck_host(&config, selected);
 }
 

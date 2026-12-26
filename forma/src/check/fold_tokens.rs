@@ -125,6 +125,7 @@ impl<'a> Checker<'a> {
             };
             if let Some(v) = folded {
                 self.note_bases(&v);
+                self.follow(i, &v);
             }
             self.stack.pop();
             self.at.pop();

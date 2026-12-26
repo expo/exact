@@ -165,9 +165,13 @@ pub unsafe fn write_export_nav_out<E: Engine>(
 #[doc(hidden)]
 pub unsafe fn write_surface_args_out<E: Engine>(
     s: &mut SessionState<E>,
-    args: Option<Vec<u8>>,
+    (args, pans): (Option<Vec<u8>>, Option<u32>),
     len: *mut usize,
+    pans_out: *mut u32,
 ) -> *const u8 {
+    if !pans_out.is_null() {
+        *pans_out = pans.unwrap_or(0);
+    }
     let value = args.map(|args| {
         let io = s.window_io();
         io.surface_args = args;
@@ -859,6 +863,8 @@ macro_rules! window_entries {
         }
 
         /// The arguments that a shown canvas passes its surface, readable until the next call.
+        /// `pans` gets the scrolls that stay with the page: 1 for left and right, plus 2 for up
+        /// and down.
         ///
         /// # Safety
         /// The session is exclusive. Non-null output pointers are writable.
@@ -869,19 +875,23 @@ macro_rules! window_entries {
             node: u32,
             generation: u32,
             len: *mut usize,
+            pans: *mut u32,
         ) -> *const u8 {
             let s = &mut *raw.cast::<$session>();
             #[cfg(exact_core_product)]
-            let args = s
-                .engine()
-                .ok()
-                .and_then(|loaded| loaded.engine.surface_args(node, generation));
+            let shown = s.engine().ok().map_or((None, None), |loaded| {
+                let engine = &loaded.engine;
+                (
+                    engine.surface_args(node, generation),
+                    engine.surface_pans(node, generation),
+                )
+            });
             #[cfg(not(exact_core_product))]
-            let args = {
+            let shown = {
                 let _ = (node, generation);
-                None
+                (None, None)
             };
-            $crate::window::write_surface_args_out(s, args, len)
+            $crate::window::write_surface_args_out(s, shown, len, pans)
         }
 
         /// # Safety

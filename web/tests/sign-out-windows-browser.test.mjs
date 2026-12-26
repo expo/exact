@@ -380,6 +380,43 @@ component App:
     await heading(page, 'private');
   });
 
+published('an upload in another window goes on after a sign-out', 'windows-upload', `${session}${tabs}
+component App:
+  resource session = getSession() as shape Session else empty()
+  mutation saved as shape Session
+  action save:
+    send saved = saveDraft()
+  action out:
+    nav = reset(nav, "/login")
+  view:
+    column:
+      h1 top(nav).name
+      button "Save" press=save
+      button "Sign out" press=out
+`, '/', async page => {
+  const other = await page.context().newPage(), url = new URL('/account', page.url()).href;
+  const saved = Promise.withResolvers();
+  other.setDefaultTimeout(5000);
+  let signedIn = true;
+  await page.context().route('https://session.invalid/**', async route => {
+    if (route.request().url().endsWith('/save')) await saved.promise;
+    await route.fulfill({json: {signedIn}, headers: cors});
+  });
+  for (const window of [page, other]) {
+    await window.goto(url);
+    await heading(window, 'account');
+  }
+  const save = request => request.url().endsWith('/save');
+  const ended = Promise.race(['requestfinished', 'requestfailed']
+    .map(event => page.waitForEvent(event, save).then(() => event)));
+  await press(page, 'Save');
+  signedIn = false;
+  await press(other, 'Sign out');
+  for (const window of [page, other]) await heading(window, 'login');
+  saved.resolve();
+  expect(await ended).toBe('requestfinished');
+});
+
 published('the end of an earlier upload does not end the wait for a later sign-out', 'windows-later', `${session}${pending}
 component App:
   resource session = getSession() as shape Session else empty()
