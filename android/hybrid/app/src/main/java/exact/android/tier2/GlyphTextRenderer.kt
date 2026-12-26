@@ -39,6 +39,15 @@ class GlyphTextRenderer {
     }
 
     /**
+     * Whether [draw] paints `doc`. Every font is resolved before the first draw call, so that a
+     * text never mixes glyph-drawn and fallback-drawn runs.
+     */
+    fun draws(doc: ExglWire.DecodedDocument, faceKeys: Map<Int, String>): Boolean =
+        Build.VERSION.SDK_INT >= 31 && doc.lines.isNotEmpty() && doc.lines.all { line ->
+            line.runs.all { it.glyphIds.isEmpty() || resolveApi31Font(faceKeys[it.faceIndex] ?: "sans-serif") != null }
+        }
+
+    /**
      * Paints `doc` onto `canvas`. Returns `false` if the document is empty, API < 31 cannot
      * draw native glyphs, or any run's font cannot be resolved (leaving the canvas clean so
      * the caller falls back to `drawTextFast`).
@@ -52,17 +61,7 @@ class GlyphTextRenderer {
         density: Float,
         isDarkMode: Boolean,
     ): Boolean {
-        if (Build.VERSION.SDK_INT < 31 || doc.lines.isEmpty()) return false
-
-        // Pre-validate every non-empty run's resolved Font before issuing any draw calls
-        // so partial renders never mix glyph-drawn and fallback-drawn runs.
-        for (line in doc.lines) {
-            for (run in line.runs) {
-                if (run.glyphIds.isEmpty()) continue
-                val faceKey = faceKeys[run.faceIndex] ?: "sans-serif"
-                if (resolveApi31Font(faceKey) == null) return false
-            }
-        }
+        if (!draws(doc, faceKeys)) return false
 
         if (INLINE_PARAGRAPHS) scene.runBackgrounds(node)?.let { drawBackgrounds(canvas, doc, it, density) }
 
@@ -234,57 +233,55 @@ class GlyphTextRenderer {
             return (a shl 24) or rgb
         }
 
-        /** Point-to-UTF-8-byte-offset hit-testing across LTR, RTL, and BiDi runs (in dp). */
-        fun hitTestCharacter(doc: ExglWire.DecodedDocument, xDp: Float, yDp: Float): Int? {
-            if (doc.lines.isEmpty()) return null
-            var targetLine = doc.lines.first()
+        /** A glyph at a point: its bytes in the source, its middle and whether the point is on its line. */
+        class GlyphHit(val start: Int, val end: Int, val middle: Float, val onLine: Boolean)
+
+        /** The glyph nearest to a point (in dp), on the line nearest to it. */
+        fun hitTestGlyph(doc: ExglWire.DecodedDocument, xDp: Float, yDp: Float): GlyphHit? {
+            val line = doc.lines.minByOrNull { max(it.originY - yDp, yDp - it.originY - it.height).coerceAtLeast(0f) } ?: return null
+            var best: GlyphHit? = null
             var bestDist = Float.POSITIVE_INFINITY
-            for (line in doc.lines) {
-                if (yDp >= line.originY && yDp <= line.originY + line.height) {
-                    targetLine = line
-                    break
-                }
-                val d = if (yDp < line.originY) line.originY - yDp else yDp - (line.originY + line.height)
-                if (d < bestDist) {
+            for (run in line.runs) {
+                for (i in run.sourceStarts.indices) {
+                    val lo = run.positions[i * 2]
+                    val hi = lo + run.advances[i]
+                    val d = max(lo - xDp, xDp - hi).coerceAtLeast(0f)
+                    // A combining mark has no room of its own.
+                    if (hi <= lo || d >= bestDist) continue
                     bestDist = d
-                    targetLine = line
+                    val onLine = xDp >= line.originX && xDp <= line.originX + line.used
+                    best = GlyphHit(run.sourceStarts[i], run.sourceEnds[i], (lo + hi) / 2, onLine)
                 }
             }
-            var bestIdx = -1
-            var bestMinX = 0f
-            var bestMaxX = 0f
-            var bestS0 = 0
-            var bestS1 = 0
-            var bestXDist = Float.POSITIVE_INFINITY
-            for (run in targetLine.runs) {
-                val n = min(run.glyphIds.size, min(run.advances.size, run.sourceStarts.size))
-                for (i in 0 until n) {
-                    val x0 = run.positions[i * 2]
-                    val a = run.advances[i]
-                    val lo = min(x0, x0 + a)
-                    val hi = max(x0, x0 + a)
-                    val d = when {
-                        xDp < lo -> lo - xDp
-                        xDp > hi -> xDp - hi
-                        else -> 0f
-                    }
-                    if (d < bestXDist) {
-                        bestXDist = d
-                        bestIdx = i
-                        bestMinX = lo
-                        bestMaxX = hi
-                        bestS0 = run.sourceStarts[i]
-                        bestS1 = run.sourceEnds[i]
+            return best
+        }
+
+        /**
+         * Put the box (in dp) of the glyphs for the character at [byte] into [out], or of the last ones
+         * before it. Returns the byte where their source ends.
+         */
+        fun boxAround(doc: ExglWire.DecodedDocument, byte: Int, out: RectF): Int {
+            var start = -1
+            var end = -1
+            out.setEmpty()
+            for (line in doc.lines) {
+                for (run in line.runs) {
+                    for (i in run.sourceStarts.indices) {
+                        val from = run.sourceStarts[i]
+                        if (from < start || from > byte || from == run.sourceEnds[i]) continue
+                        val lo = run.positions[i * 2]
+                        val hi = lo + run.advances[i]
+                        val joins = from == start
+                        out.set(
+                            if (joins) min(out.left, lo) else lo, line.originY,
+                            if (joins) max(out.right, hi) else hi, line.originY + line.height,
+                        )
+                        start = from
+                        end = run.sourceEnds[i]
                     }
                 }
             }
-            if (bestIdx < 0) return 0
-            val rightHalf = xDp >= (bestMinX + bestMaxX) * 0.5f
-            return if (doc.isRtl) {
-                if (rightHalf) bestS0 else bestS1
-            } else {
-                if (rightHalf) bestS1 else bestS0
-            }
+            return end
         }
 
         /** Visual selection highlight rectangles (in dp) covering `[startByte, endByte)`. */
@@ -292,37 +289,26 @@ class GlyphTextRenderer {
             if (startByte >= endByte || doc.lines.isEmpty()) return emptyList()
             val rects = ArrayList<RectF>()
             for (line in doc.lines) {
-                val spans = ArrayList<Pair<Float, Float>>()
+                val glyphs = ArrayList<Triple<Float, Float, Boolean>>()
                 for (run in line.runs) {
-                    val n = min(run.glyphIds.size, min(run.advances.size, run.sourceStarts.size))
-                    for (i in 0 until n) {
+                    for (i in run.sourceStarts.indices) {
                         val s0 = run.sourceStarts[i]
-                        val s1 = run.sourceEnds[i]
+                        val x0 = run.positions[i * 2]
+                        val x1 = x0 + run.advances[i]
                         // Hit testing and paint assign a collapsed space to the same link.
-                        if (s0 < s1 && s0 in startByte until endByte) {
-                            val x0 = run.positions[i * 2]
-                            val a = run.advances[i]
-                            val lo = min(x0, x0 + a)
-                            val hi = max(x0, x0 + a)
-                            if (hi > lo) spans.add(lo to hi)
-                        }
+                        val selected = s0 < run.sourceEnds[i] && s0 in startByte until endByte
+                        if (x0 != x1) glyphs.add(Triple(min(x0, x1), max(x0, x1), selected))
                     }
                 }
-                if (spans.isEmpty()) continue
-                spans.sortBy { it.first }
-                var curLo = spans[0].first
-                var curHi = spans[0].second
-                for (idx in 1 until spans.size) {
-                    val (lo, hi) = spans[idx]
-                    if (lo <= curHi + 1f) {
-                        curHi = max(curHi, hi)
-                    } else {
-                        rects.add(RectF(curLo, line.originY, curHi, line.originY + line.height))
-                        curLo = lo
-                        curHi = hi
-                    }
+                glyphs.sortBy { it.first }
+                var open: RectF? = null
+                for ((lo, hi, selected) in glyphs) {
+                    val rect = open
+                    // Letter spacing between two selected glyphs is selected too.
+                    if (!selected) open = null
+                    else if (rect != null) rect.right = max(rect.right, hi)
+                    else open = RectF(lo, line.originY, hi, line.originY + line.height).also { rects.add(it) }
                 }
-                rects.add(RectF(curLo, line.originY, curHi, line.originY + line.height))
             }
             return rects
         }

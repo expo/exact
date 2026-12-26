@@ -1,11 +1,16 @@
 package exact.android
 
 import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
+import android.os.Bundle
 import android.text.StaticLayout
 import android.view.ActionMode
 import android.view.MenuItem
 import android.view.MotionEvent
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import java.lang.reflect.Proxy
 
 private const val PAGE = 1
@@ -13,6 +18,13 @@ private const val NOTE = 2
 private const val BUTTON = 3
 private const val LINK = 4
 private const val FIELD = 5
+private const val PARAGRAPH = 6
+private const val GUIDE = 8
+
+/** A canvas with its clipboard, the presses that it sent and what a screen reader hears. */
+internal class SelectionDesk(
+    val canvas: ExactCanvasView, val copied: () -> String?, val presses: List<Int>, val events: MutableList<AccessibilityEvent>,
+)
 
 private fun range(text: String, at: Int) = checkNotNull(SelectedText.word(text, at)) { "no word at $at of $text" }
 
@@ -49,27 +61,33 @@ private fun ranges() {
 }
 
 /** Drives a canvas of one pixel to the dp. The note begins at 20, 100. */
-private class Reader(create: (SceneState) -> Pair<ExactCanvasView, () -> String?>) {
+private class Reader(create: (SceneState) -> SelectionDesk) {
     val scene = SceneState()
     private var time = 0L
 
     init {
         val shown = listOf(
-            ToggleBox(PAGE, 0, listOf(0f, 0f, 400f, 700f), KIND_SCROLL, FLAG_SCROLLS, listOf(NOTE, BUTTON, FIELD)),
+            ToggleBox(PAGE, 0, listOf(0f, 0f, 400f, 700f), KIND_SCROLL, FLAG_SCROLLS, listOf(NOTE, BUTTON, FIELD, PARAGRAPH)),
             ToggleBox(NOTE, PAGE, listOf(20f, 100f, 200f, 40f), KIND_TEXT, FLAG_SELECTABLE),
             ToggleBox(BUTTON, PAGE, listOf(20f, 200f, 200f, 20f), flags = FLAG_PRESSABLE, children = listOf(LINK)),
             ToggleBox(LINK, BUTTON, listOf(0f, 0f, 200f, 20f), KIND_TEXT, FLAG_SELECTABLE),
             ToggleBox(FIELD, PAGE, listOf(20f, 125f, 200f, 30f), KIND_FIELD),
+            ToggleBox(PARAGRAPH, PAGE, listOf(20f, 300f, 200f, 40f), KIND_TEXT, FLAG_SELECTABLE, listOf(7, GUIDE, 9)),
+            ToggleBox(7, PARAGRAPH, listOf(0f, 0f, 0f, 0f), KIND_TEXT),
+            ToggleBox(GUIDE, PARAGRAPH, listOf(0f, 0f, 0f, 0f), KIND_TEXT, FLAG_PRESSABLE),
+            ToggleBox(9, PARAGRAPH, listOf(0f, 0f, 0f, 0f), KIND_TEXT),
         )
         scene.publish(1, true, shown)
         scene.nodes.getValue(PAGE).contentHeight = 2000f
         write("Copy this note")
         write("Press this", LINK)
+        for ((id, words) in listOf(7 to "Read ", GUIDE to "the guide", 9 to " now")) scene.nodes.getValue(id).text = words
     }
 
     private val made = create(scene)
-    val canvas = made.first
-    val copied get() = made.second()
+    val canvas = made.canvas
+    val copied get() = made.copied()
+    val presses get() = made.presses
     val selected get() = scene.selection?.range?.toString()
     val menu get() = canvas.javaClass.getField("menuForTest").get(canvas) as ActionMode?
 
@@ -126,12 +144,192 @@ private class Reader(create: (SceneState) -> Pair<ExactCanvasView, () -> String?
         check(scene.selection!!.onActionItemClicked(menu!!, item as MenuItem))
     }
 
+    /** The boxes that the canvas paints behind the letters of a text. */
+    fun highlights(id: Int, shaped: Boolean): List<Rect> {
+        val boxes = mutableListOf<Rect>()
+        val ink = object : Canvas() {
+            override fun drawPath(path: Path, paint: Paint) {
+                val box = android.graphics.RectF().also { path.computeBounds(it, true) }
+                boxes.add(Rect().also(box::roundOut))
+            }
+        }
+        scene.drawHighlight(canvas, ink, scene.nodes.getValue(id), shaped)
+        return boxes
+    }
+
+    fun info(id: Int = NOTE): AccessibilityNodeInfo = canvas.accessibilityNodeProvider.createAccessibilityNodeInfo(id)!!
+    fun spoken(id: Int = NOTE) = info(id).let { it.textSelectionStart to it.textSelectionEnd }
+    fun offered(id: Int = NOTE) = info(id).actionList.map { it.id }.filter { it in TEXT_ACTIONS }
+
+    fun ask(action: Int, id: Int = NOTE, arguments: Bundle.() -> Unit = {}): Boolean {
+        made.events.clear()
+        return canvas.accessibilityNodeProvider.performAction(id, action, Bundle().apply(arguments))
+    }
+
+    fun step(action: Int, by: Int, extend: Boolean = true, id: Int = NOTE) = ask(action, id) {
+        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT, by)
+        putBoolean(AccessibilityNodeInfo.ACTION_ARGUMENT_EXTEND_SELECTION_BOOLEAN, extend)
+    }
+
+    fun set(from: Int, to: Int) = ask(AccessibilityNodeInfo.ACTION_SET_SELECTION) {
+        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, from)
+        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, to)
+    }
+
+    fun heard(type: Int) = made.events.filter { it.eventType == type }.map { it.fromIndex to it.toIndex }
+
     fun expect(name: String, text: String?) = requireHybridEquals(text, selected, name)
 }
 
-internal fun testTextSelection(create: (SceneState) -> Pair<ExactCanvasView, () -> String?>, playStyle: (DoubleArray?) -> Unit) {
+private const val NEXT = AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY
+private const val PREVIOUS = AccessibilityNodeInfo.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY
+private const val SET = AccessibilityNodeInfo.ACTION_SET_SELECTION
+private const val COPY = AccessibilityNodeInfo.ACTION_COPY
+private const val CHARACTER = AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER
+private const val WORD = AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD
+private val TEXT_ACTIONS = listOf(SET, NEXT, PREVIOUS, COPY)
+
+/** A paragraph with a link among its runs. */
+private fun Reader.runs() {
+    val paragraph = scene.nodes.getValue(PARAGRAPH)
+    canvas.primitives.drawParagraph(null, scene, paragraph, 200f, 0)
+    down(140, 310)
+    up(140, 310)
+    requireHybridEquals(listOf(GUIDE), presses, "a tap opens the link")
+    expect("a tap", null)
+    hold(140, 310)
+    expect("a long press on the link", "guide")
+    requireHybridEquals(listOf(GUIDE), presses, "a long press does not open it")
+    requireHybridEquals(Rect(110, 300, 160, 320), menuAt(), "the menu is beside the word")
+    requireHybridEquals(listOf(Rect(90, 0, 140, 20)), highlights(PARAGRAPH, shaped = false), "the highlight is behind it")
+    choose(android.R.id.selectAll)
+    choose(android.R.id.copy)
+    requireHybridEquals("Read the guide now", copied, "the text of all runs")
+    hold(35, 310)
+    expect("a long press beside the link", "Read")
+    scene.nodes.getValue(9).text = " now and later"
+    scene.keepSelection(canvas)
+    expect("a longer last run", "Read")
+    scene.nodes.getValue(7).text = "See "
+    scene.keepSelection(canvas)
+    expect("another first run", null)
+}
+
+private fun Reader.screenReader() {
+    requireHybridEquals(listOf(SET, NEXT, PREVIOUS), offered(), "the actions of a selectable text")
+    requireHybridEquals(CHARACTER or WORD, info().movementGranularities, "its steps")
+    requireHybridEquals(-1 to -1, spoken(), "no selection")
+    check(step(NEXT, WORD))
+    expect("the first word", "Copy")
+    val selected = AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED
+    val read = AccessibilityEvent.TYPE_VIEW_TEXT_TRAVERSED_AT_MOVEMENT_GRANULARITY
+    requireHybridEquals(listOf(0 to 4), heard(selected), "the new selection")
+    requireHybridEquals(listOf(0 to 4), heard(read), "the word to read")
+    check(step(NEXT, CHARACTER))
+    requireHybridEquals(0 to 5, spoken(), "one character more")
+    requireHybridEquals(listOf(4 to 5), heard(read), "the character to read")
+    check(step(PREVIOUS, WORD))
+    expect("back over the word", null)
+    requireHybridEquals(0 to 0, spoken(), "the caret stays")
+    check(!step(PREVIOUS, CHARACTER)) { "a step before the text" }
+    check(step(NEXT, WORD, extend = false))
+    expect("a step without a selection", null)
+    requireHybridEquals(4 to 4, spoken(), "the caret moves")
+    check(!step(NEXT, AccessibilityNodeInfo.MOVEMENT_GRANULARITY_PAGE)) { "a step that is not offered" }
+
+    check(set(5, 14))
+    expect("a range", "this note")
+    requireHybridEquals(listOf(5 to 14), heard(selected), "its event")
+    requireHybridEquals(TEXT_ACTIONS, offered(), "a selection can be copied")
+    check(!set(5, 15) && !set(6, 5)) { "a range outside the text" }
+    requireHybridEquals(listOf(Rect(50, 0, 140, 20)), highlights(NOTE, shaped = false), "the same highlight")
+    check(ask(COPY))
+    requireHybridEquals("this note", copied, "the text that is copied")
+    expect("nothing after the copy", null)
+    check(!ask(COPY)) { "a copy without a selection" }
+
+    check(set(14, 14) && step(PREVIOUS, WORD) && step(PREVIOUS, WORD))
+    requireHybridEquals(14 to 5, spoken(), "backwards")
+    check(step(NEXT, WORD))
+    expect("and forwards again", " note")
+    hold(140)
+    requireHybridEquals(10 to 14, spoken(), "a finger changes the same selection")
+    check(set(-1, -1))
+    expect("no range", null)
+
+    check(step(NEXT, WORD, id = PARAGRAPH))
+    expect("a word of a run", "Read")
+    val runs = AccessibilityNodeInfo.ACTION_SET_SELECTION
+    check(runs in offered(PARAGRAPH))
+    scene.nodes.getValue(9).flags = FLAG_AX_HIDDEN
+    requireHybridEquals(emptyList<Int>(), offered(PARAGRAPH), "a hidden run leaves other offsets")
+    scene.nodes.getValue(NOTE).flags = 0
+    requireHybridEquals(emptyList<Int>(), offered(), "another text")
+}
+
+/** Glyphs of 8 px to the letter, where the platform's are 10 px wide. */
+internal fun testShapedSelection(create: (SceneState) -> SelectionDesk, shaped: Boolean) = Reader(create).run {
+    // Two lines: "é ab", then four Hebrew letters that read from the right.
+    val text = "\u00e9 ab \u05e9\u05dc\u05d5\u05dd"
+    write(text)
+    fun line(y: Float, starts: List<Int>, ends: List<Int>) = ExglWire.DecodedLine(
+        0f, y, 16f, starts.size * 8f, 20f,
+        listOf(
+            ExglWire.GlyphRun(
+                0, 16f.toBits(), 0, 0, intArrayOf(), FloatArray(starts.size * 2) { if (it % 2 == 0) it * 4f else 0f },
+                FloatArray(starts.size) { 8f }, starts.toIntArray(), ends.toIntArray(),
+            ),
+        ),
+    )
+    val doc = ExglWire.DecodedDocument(
+        3, listOf(line(0f, listOf(0, 2, 3, 4), listOf(2, 3, 4, 5)), line(20f, listOf(12, 10, 8, 6), listOf(14, 12, 10, 8))),
+        text, false,
+    )
+    @Suppress("UNCHECKED_CAST")
+    val docs = Tier2Host::class.java.getDeclaredField("nodeDocs").apply { isAccessible = true }.get(scene.tier2)
+        as HashMap<Int, ExglWire.DecodedDocument>
+    docs[NOTE] = doc
+    hold(41)
+    expect("a word", "ab")
+    if (!shaped) {
+        requireHybridEquals(Rect(40, 100, 60, 120), menuAt(), "the platform's own glyphs")
+        requireHybridEquals(emptyList<Rect>(), highlights(NOTE, shaped = true), "no other highlight")
+        return
+    }
+    requireHybridEquals(Rect(36, 100, 52, 120), menuAt(), "the word's glyphs")
+    requireHybridEquals(listOf(Rect(16, 0, 32, 20)), highlights(NOTE, shaped = true), "the highlight is behind them")
+    hold(120)
+    expect("a press beside the line", null)
+    hold(41)
+    menuAt()
+    // The end hangs right of 52, 120.
+    down(60, 130)
+    move(14, 130)
+    up(14, 130)
+    expect("one character stays", "a")
+    down(300, 400)
+    up(300, 400)
+    hold(50, 123)
+    expect("a word from the right", "\u05e9\u05dc\u05d5\u05dd")
+    requireHybridEquals(Rect(20, 120, 52, 140), menuAt(), "its glyphs")
+    // Its end is at the left, and hangs left of 20, 140.
+    down(5, 150)
+    move(15, 150)
+    up(15, 150)
+    expect("the end moves to the right", "\u05e9\u05dc\u05d5")
+    menuAt()
+    // Its start is at the right.
+    down(62, 150)
+    move(30, 130)
+    up(30, 130)
+    expect("the start goes up a line", "\u00e9 ab \u05e9\u05dc\u05d5")
+}
+
+internal fun testTextSelection(create: (SceneState) -> SelectionDesk, playStyle: (DoubleArray?) -> Unit) {
     ranges()
     fun reader(act: Reader.() -> Unit) = Reader(create).act()
+    reader { runs() }
+    reader { screenReader() }
     reader {
         hold(140)
         expect("a long press on a word", "note")

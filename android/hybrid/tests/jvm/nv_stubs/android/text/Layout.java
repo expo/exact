@@ -60,6 +60,8 @@ public abstract class Layout {
     public float getSecondaryHorizontal(int offset) { return getPrimaryHorizontal(offset); }
     public float getLineLeft(int line) { return 0; }
     public float getLineRight(int line) { return (getLineVisibleEnd(line) - getLineStart(line)) * 10; }
+    public int getEllipsisCount(int line) { return 0; }
+    public int getEllipsisStart(int line) { return 0; }
     public int getLineTop(int line) { return line * 20; }
     public int getLineBottom(int line) { return line * 20 + 20; }
     public int getParagraphDirection(int line) { return 1; }

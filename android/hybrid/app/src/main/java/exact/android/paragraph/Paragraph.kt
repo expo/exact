@@ -161,9 +161,9 @@ internal fun SceneState.textRuns(
     }
 }
 
-internal fun SceneState.paragraphText(node: SceneNode): String =
+internal fun SceneState.paragraphText(node: SceneNode, accessible: Boolean): String =
     if (node.children.isEmpty()) node.text
-    else buildString { textRuns(node, accessible = true) { run, _ -> append(run.text) } }
+    else buildString { textRuns(node, accessible) { run, _ -> append(run.text) } }
 
 internal fun SceneNode.paragraphInk(inherited: Int): Int = if (hasTextColor) textColor else inherited
 
