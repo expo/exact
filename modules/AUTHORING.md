@@ -1357,7 +1357,8 @@ log on Android, under the tag `Exact`. That log does not have the panic’s
 line. To log it, set a panic hook in the provider. After a panic, the
 module’s later calls in that session fail too. Save files under
 `context.data_dir()`, which belongs to this module of this app. Create the
-directory first.
+directory first. On Windows, `context.app_window()` is the app’s window, for
+[a dialog that needs an owner](https://exact.expo.dev/docs/platforms/windows#open-a-dialog-over-the-apps-window).
 
 Arguments and results are those of a Linux operation, as in
 `type Page = { rows: Row[], best: Row? }`. A result has no enums.
@@ -1372,9 +1373,9 @@ under `context.data_dir()` and pass its name. On iOS and macOS, a module whose
 operations use `bytes` needs a provider in Swift. Linux and Windows refuse such
 a module, because `app.ts` cannot call a module there.
 
-A provider in Rust can [send a stream](#send-a-stream-from-rust) on Android. On
-other hosts, streams need a provider in the host’s own folder, if that host has
-them. So do views, published values and `present` operations on every host.
+A provider in Rust can [send a stream](#send-a-stream-from-rust) on Android and
+Windows. On iOS and macOS, streams need Swift. Views, published values and
+`present` operations need a provider in the host’s own folder on every host.
 
 The build needs [Rust](https://rustup.rs) and the target
 `aarch64-apple-ios`, `aarch64-apple-ios-sim` for the simulator,
@@ -1459,10 +1460,9 @@ version of the library or raise the app minimum and rebuild.
 
 ### Send a stream from Rust
 
-On Android, a provider in `rust/` can keep one connection open and send what
-arrives to the page. On iOS and macOS, write the stream in Swift. On Windows,
-the same Rust works in `windows/lib.rs`, without other crates. Linux has no
-streams. The check names a stream that a host refuses.
+On Android and Windows, a provider in `rust/` can keep one connection open and
+send what arrives to the page. On iOS and macOS, write the stream in Swift.
+Linux has no streams. The check names a stream that a host refuses.
 
 Declare the stream in `modules/room/module.contract`, with what happens when
 messages arrive faster than the page takes them:
@@ -1482,8 +1482,8 @@ module:
 
 In `modules/room/rust/lib.rs`, the function of a stream takes a `Sender`. Return
 soon, because the module’s other calls wait for it, and send the values from a
-thread. This provider reads lines from a server on your computer, which the
-device reaches after `adb reverse tcp:7000 tcp:7000`.
+thread. This provider reads lines from a server on your computer. An Android
+device reaches it after `adb reverse tcp:7000 tcp:7000`.
 
 ```rust
 use super::api::{Context, Message, MessagesArgs, Operations, PostArgs, Sender};
