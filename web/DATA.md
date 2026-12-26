@@ -394,6 +394,8 @@ Here the first edit draws `@ada` as “Ada”. With `role="none"` the label read
 
 For a Markdown field, add `markup="markdown"`. This also allows link atoms. Both kinds of field use the styled editor automatically on the web. Keep the source, declarations and face keys within 128 KiB combined. If the editor cannot load, the field shows the source. Use `color` and `backgroundColor` on each face to style the label and pill. The web field draws text labels only.
 
+To run an action when a person presses a pill, add `atompress=pressed` to the field, with `action pressed(e: AtomEvent)`. The press leaves the focus and the selection as they are. A pill with `role="none"` still selects its source. [Press a pill](../docs/site/pages/contract-grammar.md#press-a-pill) lists the fields of the event.
+
 ## Edit a Markdown document
 
 Use `textarea markup="markdown"` for source edits. The field's `selectionchange` handler receives an `InputEvent` with UTF-16 offsets. Its `select` handler receives a `MarkdownSelection`. To apply a toolbar command, use `format("draft", "bold")` with the field's ID. The editor needs WebAssembly and accepts up to 128 KiB of source and command text per edit. Without WebAssembly, the field still accepts plain text. An editor can share a publication with routed pages and static page enumeration; snapshots and fragments exclude it.
