@@ -27,12 +27,12 @@ filter: xs.filter(x => bool) -> T[]
 flat: xs.flat() -> T[]
 first: first(xs) -> T?
 formatShortcut: formatShortcut(chord) -> string
-formatDate: formatDate(msOrDay, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short"|"full") -> string
+formatDate: formatDate(msOrDay, offset|zone, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short"|"full") -> string
 formatDateRange: formatDateRange(from, to, "medium"|"month-year"|"month-day") -> string
-formatDay: formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string
+formatDay: formatDay(then, now, offset|zone, "day"|"day-time"|"list"|"section") -> string
 formatDecimal: (cents to "12.34"; literal digits)
 formatNumber: formatNumber(n, "compact"|"file"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
-formatTime: formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
+formatTime: formatTime(ms, offset|zone, "short"|"2-digit") -> string  ("2:13 PM"; min east | IANA name)
 frame: (action)
 includes: s.includes(x) -> bool  (text|list)
 indexOf: s.indexOf(x) -> number
@@ -183,7 +183,7 @@ column:
     text("Failed")
 ```
 ### a dated record
-Log an `"iso"` day key. `formatDay` says Today/Yesterday, `time.utcOffset` is now's: a stored time takes `utcOffsetAt(ms, time.timeZone)`. Pin `epoch` and `time-zone` in tests.
+Log an `"iso"` day key. `formatDay` says Today/Yesterday, `time.utcOffset` is now's: a stored time takes `time.timeZone` instead. Tests pin `epoch` and `time-zone`.
 ```contract
 state days = []
 resource time = exactTime()
