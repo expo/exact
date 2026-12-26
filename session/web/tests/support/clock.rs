@@ -355,25 +355,9 @@ component App:
 
 #[test]
 fn a_step_waits_for_a_call_of_a_package() {
-    let source = r#"use geolocationPermission, GeolocationPermission from "@exact/location"
-component App:
-  state log = ""
-  mutation choice as shape GeolocationPermission then answered
-  task first mount:
-    after(3600000, read)
-  task second mount:
-    after(3600010, late)
-  action read:
-    send choice = geolocationPermission()
-  action answered:
-    log = log + "a"
-  action late:
-    log = log + "l"
-  view:
-    text log testId="log"
-"#;
-    let more = r#","packages":["@exact/location"],"grants":["geolocation"]"#;
-    let mut run = launch_with("", source, more);
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/web-fixture/package-call");
+    let mut run = Running::app("", &app);
+    run.host.send(Record::Open("/".into())).result.unwrap();
     run.probe(
         "Permissions.prototype.query=async()=>{const {port1,port2}=new MessageChannel();\
          for(let n=0;n<5000;n++)await new Promise(r=>{port1.onmessage=r;port2.postMessage(n);});return {state:'prompt'};}",
