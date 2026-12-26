@@ -91,6 +91,7 @@ pub(crate) const FRAME_ROWS: bool = HOST_TOOL || cfg!(exact_android_frames);
 /// The dynamic host and an app with a command to its own document can open Find in it.
 pub(crate) const FIND_ROWS: bool = cfg!(any(not(exact_core_product), exact_mac_frames));
 pub(crate) const SEEK_ROWS: bool = HOST_TOOL || cfg!(exact_media_seek);
+pub(crate) const MOTION_ROWS: bool = HOST_TOOL || cfg!(exact_motion_transaction);
 pub(crate) const WHEEL_ROWS: bool = cfg!(any(not(exact_core_product), exact_native));
 pub(crate) const FIELD_PAINT: bool = HOST_TOOL || cfg!(exact_field_decorations);
 pub(crate) const VERTICAL_INPUT: bool = HOST_TOOL || cfg!(exact_vertical_input);
@@ -232,13 +233,14 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "style.field_sizing" if !apple_canvas => None,
         "style.scroll_behavior" if !uikit => None,
         #[cfg(any(not(exact_core_product), exact_native))]
+        "style.scroll_timeline_name" | "style.scroll_timeline_axis" if !uikit => None,
+        // The Android canvas follows a drag but no scroller.
+        #[cfg(any(not(exact_core_product), exact_native))]
         "style.animation_timeline"
         | "style.animation_range"
         | "style.timeline_scope"
-        | "style.scroll_timeline_name"
-        | "style.scroll_timeline_axis"
         | "style.drag_timeline"
-            if !uikit =>
+            if !uikit && !canvas =>
         {
             None
         }

@@ -16,7 +16,10 @@ import kotlin.math.max
 
 /** Platform view type exposed to app-owned Kotlin native views (`LLP 1024`). */
 typealias ExactNativeView = View
-typealias ExactCommand = suspend (String, String, String, Map<String, Any?>) -> Unit
+typealias ExactCommand = suspend (String, String, String, Map<String, Any?>) -> Any?
+
+/** No single visible view has the ID that a command names, or that view left before its delivery. */
+internal class ExactTargetGone : IllegalStateException("View command target is gone")
 
 /** Entry point generated in the app's isolated Kotlin module (`-module-name exact-app-modules`). */
 interface ExactModuleEntry {
@@ -509,9 +512,9 @@ class ExactModuleContext internal constructor(
         return ticket
     }
 
-    internal fun ifCurrent(id: Long, leases: Map<Long, ExactModuleContext>, deliver: () -> Unit) {
+    internal fun <T> ifCurrent(id: Long, leases: Map<Long, ExactModuleContext>, deliver: () -> T): T {
         check(leases[id] === this) { "Call retired" }
-        deliver()
+        return deliver()
     }
 
     internal fun postMain(block: () -> Unit) {
@@ -693,8 +696,11 @@ abstract class ExactNativeInstance(val events: ExactNativeEvents) {
     abstract val view: ExactNativeView
     abstract fun setProps(props: Map<String, String>)
 
-    /** Called on the main thread for this accepted mount only. */
-    open fun command(name: String, arguments: Map<String, Any?>) {
+    /**
+     * Called on the main thread for this accepted mount only. Return the value of the type that
+     * module.contract gives after `->`. The result of any other command is ignored.
+     */
+    open fun command(name: String, arguments: Map<String, Any?>): Any? {
         throw UnsupportedOperationException("Unimplemented view command")
     }
     open fun destroy() {}

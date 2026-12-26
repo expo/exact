@@ -76,6 +76,10 @@ impl Select {
             let row = object.downcast_ref::<ListItem>().unwrap();
             let label = Label::builder().xalign(0.).build();
             label.connect_map(|label| {
+                // GTK makes a row when it shows it.
+                if let Some(menu) = label.ancestor(DropDown::static_type()) {
+                    label.set_direction(menu.direction());
+                }
                 if let Some(item) = label
                     .parent()
                     .filter(|w| w.accessible_role() == gtk4::AccessibleRole::ListItem)

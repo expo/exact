@@ -743,6 +743,8 @@ impl Session {
         buf.extend_from_slice(&revision.to_le_bytes());
         push_u32(&mut buf, generation);
         buf.push(u8::from(whole));
+        #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
+        self.encode_leaving(whole, &mut buf);
 
         push_ids(&mut buf, &self.roots);
         push_ids(&mut buf, removed);
@@ -1388,6 +1390,10 @@ impl Session {
             &self.test_ids,
             &mut self.dialogs,
         );
+        #[cfg(exact_motion_transaction)]
+        if std::mem::take(&mut self.still) {
+            buf.extend(crate::STILL_TAIL_MAGIC.to_le_bytes());
+        }
         #[cfg(any(exact_list_reveals, exact_field_commands))]
         commands::encode(&mut buf, &mut self.host_commands);
         #[cfg(all(exact_native, exact_android_placement))]
@@ -1453,4 +1459,6 @@ mod extent;
 mod motion;
 mod positions;
 mod sparse;
+#[cfg(all(exact_native, any(test, exact_android_drag_timelines)))]
+mod timelines;
 mod whole;

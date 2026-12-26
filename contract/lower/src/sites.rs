@@ -181,6 +181,10 @@ pub struct Sites {
     pub slider_marks: Option<Span>,
     /// First `list` on a text field.
     pub text_suggestions: Option<Span>,
+    /// First element that says where VoiceOver's touch starts.
+    pub activation_point: Option<Span>,
+    /// First button with other spoken names.
+    pub input_labels: Option<Span>,
     /// First slider whose fill starts at a neutral value.
     pub neutral_value: Option<Span>,
     /// First range drawn as a stepper.

@@ -141,18 +141,29 @@ fn speech_synthesis_installs_one_read_along_contract_and_only_queries_tts() {
         r#"{"app":{"id":"dev.exact.reader","name":"Reader"},"packages":["local/speech-synthesis"]}"#,
     ).unwrap();
     let entry = app.join("app.contract");
-    std::fs::write(&entry, r#"use speak, cancelSpeech, speechSynthesisState, SpeechUtteranceInfo, SpeechSynthesisState from "local/speech-synthesis"
+    std::fs::write(&entry, r#"use speak, speechSynthesisEnd, cancelSpeech, speechSynthesisState, SpeechUtteranceInfo, SpeechSynthesisEnd, SpeechSynthesisState from "local/speech-synthesis"
 
 component Reader:
+  state line = 0
   resource word = speechSynthesisState() as shape SpeechSynthesisState
-  mutation reading as shape SpeechUtteranceInfo
+  mutation reading as shape SpeechUtteranceInfo then started
+  mutation ended as shape SpeechSynthesisEnd parallel then advance
   action tea:
     send reading = speak(text="🍵を飲む", lang="ja-JP")
+  action slowly:
+    send reading = speak(text="🍵を飲む", lang="ja-JP", rate=0.6)
+  action started(info: SpeechUtteranceInfo):
+    send ended = speechSynthesisEnd(utterance=info.id)
+  action advance(end: SpeechSynthesisEnd):
+    if end.error == none:
+      line = line + 1
   action stop:
     cancelSpeech()
   view:
     column:
       button "Tea" press=tea
+      button "Slowly" press=slowly
+      text `Line ${line}`
       button "Stop" press=stop
       text `${word.utterance} ${word.charIndex} ${word.charLength}`
 "#).unwrap();

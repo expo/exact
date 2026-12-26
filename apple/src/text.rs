@@ -39,6 +39,16 @@ fn style(
     }
 }
 
+/// What stands between the words of a run and the tag of their language.
+const LANGUAGE_MARK: &str = "\u{FDD1}";
+
+/// The tag of a run in a build whose Swift code takes it off the words. A run without words needs
+/// none, and its count stays zero.
+fn language<'a>(run: &'a exact_scene::text::TextRun<'_>) -> Option<&'a str> {
+    let linked = cfg!(any(exact_text_language, not(exact_core_product)));
+    Some(run.style.language.tag()).filter(|tag| linked && !tag.is_empty() && !run.text.is_empty())
+}
+
 fn fill_styled(
     r: &Measurement<'_>,
     field: u32,
@@ -46,7 +56,10 @@ fn fill_styled(
     mut push: impl FnMut(&str) -> (u32, u32),
 ) -> (MeasureParagraph, f32) {
     for run in r.runs {
-        let (text_offset, text_count) = push(&run.text);
+        let (text_offset, mut text_count) = push(&run.text);
+        if let Some(tag) = language(run) {
+            text_count += push(LANGUAGE_MARK).1 + push(tag).1;
+        }
         push_run(MeasureRun {
             style: style(run.style, &mut push),
             text_offset,
@@ -102,7 +115,12 @@ impl StyledPlatform for PlatformStyledMeasure {
 fn default_arena_size(r: &Measurement<'_>) -> usize {
     // Both font properties use "normal" for each run and the paragraph strut.
     let css = 2 * "normal".len() * (r.runs.len() + 1);
-    css + r.runs.iter().map(|run| run.text.len()).sum::<usize>()
+    let tag = |run| language(run).map_or(0, |tag| LANGUAGE_MARK.len() + tag.len());
+    css + r
+        .runs
+        .iter()
+        .map(|run| run.text.len() + tag(run))
+        .sum::<usize>()
 }
 
 /// Build the run and paragraph records for a synchronous Apple text callback.

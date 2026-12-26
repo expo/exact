@@ -394,6 +394,68 @@ fn an_item_under_its_minimum_leaves_the_last_unit_to_the_others() {
     }
 }
 
+/// An item over its maximum shrinks from the width of its content (CSS Flexbox 1 §9.7), which
+/// decides what the others give up. The widths are Chromium's.
+#[test]
+fn an_item_over_its_maximum_shrinks_from_the_width_of_its_content() {
+    // The row's width and its items: words, shrink factor, minimum and maximum.
+    let none = f32::INFINITY;
+    let cases: [(f32, &[(i32, f32, f32, f32)], &[f64]); 6] = [
+        (
+            390.,
+            &[(10, 1., 0., 300.), (10, 1., 0., none)],
+            &[195., 195.],
+        ),
+        (
+            300.,
+            &[(10, 1., 0., 300.), (3, 1., 0., none)],
+            &[230.765625, 69.234375],
+        ),
+        (
+            200.,
+            &[(10, 0.4, 0., 100.), (4, 0.3, 0., none)],
+            &[100., 100.],
+        ),
+        (
+            200.,
+            &[(5, 1., 0., 100.), (5, 2., 0., 120.), (2, 1., 0., none)],
+            &[100., 50., 50.],
+        ),
+        (
+            500.,
+            &[(10, 1., 0., 300.), (10, 1., 0., 300.), (1, 0., 0., none)],
+            &[230., 230., 40.],
+        ),
+        (150., &[(4, 1., 120., 130.), (6, 1., 0., 90.)], &[120., 30.]),
+    ];
+    for (width, items, expected) in cases {
+        let (fast, reference, took_fast) = solve(|| {
+            let mut tree = SimpleTree::default();
+            let root = tree.insert(None, row(|s| s.size[0] = LengthValue::Px(width)));
+            for &(words, shrink, min, max) in items {
+                let item = row(|s| {
+                    s.flex_shrink = shrink;
+                    s.min_size[0] = LengthValue::Px(min);
+                    if max < none {
+                        s.max_size[0] = LengthValue::Px(max);
+                    }
+                });
+                let item = tree.insert(Some(root), item);
+                text(&mut tree, item, words, |_| {});
+            }
+            (tree, root)
+        });
+        assert_eq!(shapes(&fast), shapes(&reference), "{width} {items:?}");
+        assert!(took_fast, "{width} {items:?}");
+        let children = &fast.fragments[fast.root.0 as usize].children;
+        let widths = children
+            .iter()
+            .map(|c| fast.fragments[c.fragment.0 as usize].size.width);
+        let widths: Vec<_> = widths.map(LayoutUnit::to_f64).collect();
+        assert_eq!(widths, expected, "{width} {items:?}");
+    }
+}
+
 /// An item narrower than its content is laid out at that width only, not at its content's first.
 #[test]
 fn a_line_that_shrinks_its_item_costs_what_one_with_room_does() {

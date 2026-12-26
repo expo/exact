@@ -36,14 +36,19 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "a light title must keep the bar clear at the top",
         ),
         (
-            "guard sheetEntry(host, node) != nil, let ground",
-            "guard let ground",
+            "let fills = opaque && entry.modal_group != 0",
+            "let fills = opaque",
             "a page outside a sheet coloured its bar",
         ),
         (
-            "if let ground { appearance.backgroundColor = ground.color }",
+            "if let color = ground?.color { appearance.backgroundColor = color }",
             "",
             "an opaque bar must take the sheet's colour",
+        ),
+        (
+            "if opaque, ground?.color == nil { onPage = false }",
+            "",
+            "an opaque bar outside a sheet has the system's title",
         ),
         (
             "large, index == 2 { opaque = false }",

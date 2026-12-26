@@ -35,7 +35,11 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
             let shared = |id: &BindingsId| plan.binding(*id).is_prop(PropId::SharedElement);
             if let Some(id) = node.bindings.iter().find(shared) {
                 let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
-                uses.push((site, "iOS and macOS do not play `sharedElement` yet. The element shows in its new place at once.".into()));
+                let mut message = "iOS and macOS do not play `sharedElement` yet. The element shows in its new place at once.".to_string();
+                if node.node_type == NodeType::Text as u8 {
+                    message.push_str(" To move a label on one screen, keep it mounted in one row with `-exact-layout-transition`, and put only what appears beside it in an `if`.");
+                }
+                uses.push((site, message));
             }
         }
     }
@@ -114,9 +118,9 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
             let owner = NodesId(index as u32);
             let message = if !plays && known.is_some() {
                 continue;
-            } else if exit {
-                "Android does not play `-exact-exit-animation`. The view disappears at once."
-            } else if presentation::may_have_gesture(plan, &node) || photos.contains(&owner) {
+            } else if !exit
+                && (presentation::may_have_gesture(plan, &node) || photos.contains(&owner))
+            {
                 "Android does not play `animation` on a box that a `gesture` or `transformDragFor` moves. Put the animation on a box around it or inside it."
             } else if paints {
                 "Android does not play `background-color` keyframes. The view keeps its resting background."
@@ -318,6 +322,24 @@ fn status_place_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> 
         }));
     }
     errors
+}
+
+/// The iOS and web tools name these with their own keys.
+fn drag_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    if target != "android" {
+        return Vec::new();
+    }
+    let refusals = crate::drags::refusals(plan).into_iter();
+    refusals
+        .map(|r| {
+            let site = map.and_then(|m| m.sites.nodes.get(r.node.0 as usize));
+            CompileError::from(contract_lower::LowerError {
+                id: "lower-attr-value",
+                span: site.map_or(Span::default(), |site| site.span),
+                message: format!("{}. {}", r.message, r.hint),
+            })
+        })
+        .collect()
 }
 
 fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
@@ -539,6 +561,7 @@ pub(crate) fn check_saved_host_support(
     errors.extend(value_refusals(plan, target, None));
     errors.extend(group_drop_refusals(plan, target, None));
     errors.extend(status_place_refusals(plan, target, None));
+    errors.extend(drag_refusals(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
@@ -706,6 +729,7 @@ impl SourceMap {
         errors.extend(value_refusals(full, target, Some(map)));
         errors.extend(group_drop_refusals(full, target, Some(map)));
         errors.extend(status_place_refusals(full, target, Some(map)));
+        errors.extend(drag_refusals(full, target, Some(map)));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };

@@ -7,12 +7,18 @@ import android.view.View
 internal const val KEYFRAMES = true
 
 private object KeyframesNative {
-    @JvmStatic external fun play(handle: Long, node: Long, wire: String, now: Double, still: Boolean): Boolean
+    @JvmStatic external fun play(handle: Long, node: Long, wire: String, now: Double, still: Boolean): Int
 }
 
-/** Play a box's `animation` list over the styles of its slot, or stop it without a [wire]. */
-internal fun playKeyframes(handle: Long, key: Long, wire: String?, now: Double, still: Boolean) =
-    check(KeyframesNative.play(handle, key, wire.orEmpty(), now, still)) { "Invalid keyframes" }
+/**
+ * Play a box's `animation` list over the styles of its slot, or stop it without a [wire]. Returns
+ * whether the list follows a drag instead of the clock.
+ */
+internal fun playKeyframes(handle: Long, key: Long, wire: String?, now: Double, still: Boolean): Boolean {
+    val played = KeyframesNative.play(handle, key, wire.orEmpty(), now, still)
+    check(played != 0) { "Invalid keyframes" }
+    return played == 2
+}
 
 /** Call [changed], on any thread, when the system's animation scale changes, until the result is collected. */
 internal fun watchAnimators(changed: () -> Unit): Any {

@@ -89,6 +89,7 @@ pub(crate) mod mutation;
 pub(crate) mod native_route;
 pub(crate) mod number_rows;
 mod option_color;
+mod option_lines;
 mod outbound;
 pub(crate) mod output;
 mod output_measure;
@@ -602,8 +603,7 @@ fn prepare_inner(
     texts::assets(&plan, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
     inputs.extend(external_inputs);
-    let literal_mode =
-        !options.development && options.fragment.is_none() && window_mode::bare(&plan).is_some();
+    let literal_mode = !options.development && standalone && window_mode::bare(&plan).is_some();
     let previews = preview::Previews::admit(&plan, manifest, map, app, standalone)?;
     let runtime = resource::Runtime {
         drag: height_drag::admit(&plan, map, app, snapshot.is_some())?,

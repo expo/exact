@@ -1401,6 +1401,9 @@ struct HalfOpaqueSheetMain {
     check(
       content.backgroundColor == .systemGroupedBackground,
       "a page short of its area must leave the sheet its own ground")
+    check(
+      pageGround(narrow, box.layer, lightTraits, in: CGRect(x: 0, y: 0, width: 200, height: 241))
+        == nil, "a page short of its screen must leave it its own ground")
     print("HALF_OPAQUE_SHEET_PASSED")
     exit(0)
   }

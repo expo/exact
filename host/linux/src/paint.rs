@@ -147,6 +147,9 @@ pub struct Painted {
     /// Nodes that listen for the pointer passing over them, in paint order.
     #[cfg(feature = "pointing")]
     pub hovers: Vec<Control>,
+    /// Each element that handles a pointer event, and how many of `controls` were painted before it.
+    #[cfg(feature = "pointer-events")]
+    pub pointers: Vec<(Control, usize)>,
     /// Each element painted, when the view asks for them.
     #[cfg(feature = "places")]
     pub places: Vec<Control>,
@@ -238,6 +241,9 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
     // A frame that paints only the exposed rows would miss the pages in the others.
     #[cfg(feature = "pages")]
     let eligible = eligible && painted.pages.is_empty();
+    // The kept rows carry their controls, but not how many lie under each of these.
+    #[cfg(feature = "pointer-events")]
+    let eligible = eligible && painted.pointers.is_empty();
     #[cfg(feature = "desktop-video")]
     let eligible = eligible && painted.video.is_none();
     if eligible && painted.rows.is_none() && painted.scrollers.len() == 1 {
@@ -517,6 +523,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         scrollers: Vec::new(),
         #[cfg(feature = "pointing")]
         hovers: Vec::new(),
+        #[cfg(feature = "pointer-events")]
+        pointers: Vec::new(),
         #[cfg(feature = "places")]
         places: Vec::new(),
         anchors: named
@@ -600,6 +608,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             out.scrollers.clear();
             #[cfg(feature = "pointing")]
             out.hovers.clear();
+            #[cfg(feature = "pointer-events")]
+            out.pointers.clear();
             #[cfg(feature = "places")]
             out.places.clear();
             finish::<HARDWARE>(&mut out.frame, &mut batch, native);
@@ -908,9 +918,10 @@ fn node<'scene, const HARDWARE: bool>(
         }
         Some(clip)
     };
+    #[cfg(any(feature = "slider", feature = "toggles"))]
+    let look = (palette, alpha, flags);
     #[cfg(feature = "slider")]
     let delegated = if kind == Kind::Range && !delegated {
-        let look = (palette, alpha, flags);
         slider::draw::<HARDWARE>(
             view,
             &mut out.frame,
@@ -930,12 +941,11 @@ fn node<'scene, const HARDWARE: bool>(
         finish::<HARDWARE>(&mut out.frame, batch, native);
         let authored = snapshot.row::<Authored>(id);
         let on = authored.is_some_and(|(row, _)| row.state & state::CHECKED != 0);
-        let shape = (kind == Kind::Switch, on, flags & flag::DISABLED != 0);
-        toggles::draw(&mut out.frame, grid, rect, from.clip, shape, palette, alpha);
+        let shape = (kind == Kind::Switch, on);
+        toggles::draw(&mut out.frame, grid, rect, from.clip, shape, look);
         true
     } else if kind == Kind::Select && !delegated {
         finish::<HARDWARE>(&mut out.frame, batch, native);
-        let look = (flags & flag::DISABLED != 0, palette, alpha);
         toggles::select(view, &mut out.frame, id, rect, from.clip, look, native);
         true
     } else if kind == Kind::Progress && !delegated {
@@ -943,7 +953,7 @@ fn node<'scene, const HARDWARE: bool>(
         let row = snapshot.row::<Authored>(id).map(|(row, _)| *row);
         let row = row.filter(|row| row.state & state::VALUED != 0);
         let done = row.map(|row| row.value.min(1_000_000) as f32 / 1_000_000.);
-        toggles::progress(&mut out.frame, grid, rect, from.clip, done, palette, alpha);
+        toggles::progress(&mut out.frame, grid, rect, from.clip, done, look);
         true
     } else {
         delegated
@@ -1024,6 +1034,12 @@ fn node<'scene, const HARDWARE: bool>(
         clip: from.clip.rect,
         pointer_ignored: meta.is_some_and(|m| m.pointer_ignored),
     };
+    #[cfg(feature = "pointer-events")]
+    if meta.is_some_and(|m| m.pointer != Default::default())
+        && !navigation.inert(snapshot, view.companion, id)
+    {
+        out.pointers.push((target(), out.controls.len()));
+    }
     let reachable = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
     if out.rows.is_none()
         && flags & reachable != 0

@@ -368,7 +368,7 @@ component App:
 
 ### Explain an option under its title
 
-On iOS and macOS, a second `text` in an option stands under its title in the menu:
+On iOS, macOS and the web, a second `text` in an option stands under its title in the menu:
 
 ```contract
 component App:
@@ -387,7 +387,9 @@ component App:
 
 An option holds a string, one `text`, or two (`lower-option-text`). The menu draws both texts, so they take no attributes. An option with two needs a `value` (`lower-option-value`). The closed control shows the title only. VoiceOver reads both in the menu. macOS before 14.4 shows the second text as the option's tooltip.
 
-A browser shows both texts on one line, with a space between them, in the menu and in the closed control. `exact check` refuses a second text on Android, Linux and Windows (`select.option.subtitle`).
+On the web, such a `select` is a [customizable select](https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Forms/Customizable_select): the page draws the menu, in its light or dark scheme, and a phone shows it in place of the system's picker. The closed control keeps the border, padding, font and colours that you write, and it is as wide as the chosen title unless you give it a `width`. A browser without customizable selects, such as Firefox 159, and a `select multiple` show both texts on one line with a space between them.
+
+`exact check` refuses a second text on Android, Linux and Windows (`select.option.subtitle`).
 
 ### Choose several values on the web
 
@@ -583,7 +585,7 @@ component App:
 - Left and Right follow the writing direction. Disabled and hidden controls are passed over. If the focused control is removed or disabled, the nearest one takes the focus.
 - A text field, a `select`, a slider, and a group inside with its own role each keep their keys and their own Tab stop.
 
-A `keydown` or `keyup` action on the group or on an element inside it, other than a text field, turns all of this off for that group, and your action supplies the keys. To hear other keys, such as Page Down for the next month, put the action on an element around the group. It hears the arrows too, after they have moved the focus.
+A `keydown`, `keycapture` or `keyup` action on the group or on an element inside it, other than a text field, turns all of this off for that group, and your action supplies the keys. To hear other keys, such as Page Down for the next month, put the action on an element around the group. It hears the arrows too, after they have moved the focus.
 
 macOS, Android, Linux and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. iOS refuses the two roles in either case. A toolbar with [`toolbarPlacement`](navigation.md#put-actions-and-search-at-the-bottom) is a native bar and needs no keys. For an app that ships on the web and on another host, write `role=(page.platform == "web" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`. In a group, each button is a Tab stop as elsewhere on that host.
 
@@ -763,24 +765,24 @@ component App:
         text (count == 1 ? "1 habit" : `${count} habits`)
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS and Linux. `EmptyState` draws a centred symbol, a title and a message, with the `button` you indent under it.
+This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. `EmptyState` draws a centred symbol, a title and a message, with the `button` you indent under it.
 
 ### Props of the other parts
 
-Wrap an optional value in `some`, as in `tint=some("AccentColor")`. The last column says on which of the web, iOS, Android, macOS and Linux a call inside a `column` with every option set to `none` passes `exact check`. Keep `AnswerTile` and `RoundButton` inside a parent element. Both choose what to draw with a conditional, which cannot be the root of a view.
+Wrap an optional value in `some`, as in `tint=some("AccentColor")`. The last column says on which hosts a call inside a `column` with every option set to `none` passes `exact check`. Keep `AnswerTile` and `RoundButton` inside a parent element. Both choose what to draw with a conditional, which cannot be the root of a view.
 
 | Part | Props | Passes `exact check` on |
 | --- | --- | --- |
-| `Badge` | `label: string`, `tint: string?`, `ink: string? = none` | All five |
+| `Badge` | `label: string`, `tint: string?`, `ink: string? = none` | All six |
 | `Count` | `value: number` | Web, Android; [only in a `link` of a grouped list](interactions.md#show-a-count-on-a-link) |
-| `RowText` | `title: string`, `detail: string`, `value: string?` | Web, Android, macOS, Linux |
+| `RowText` | `title: string`, `detail: string`, `value: string?` | Web, Android, macOS, Linux, Windows |
 | `StatBar` | `label: string`, `value: string`, `fraction: number`, `tint: string?` | Web, Android, macOS |
-| `AnswerTile` | `label: string`, `status: string`, `press: action`, `testId: string` | Web, iOS, Android, macOS |
+| `AnswerTile` | `label: string`, `status: string`, `press: action`, `testId: string` | Web, iOS, Android, macOS, Windows |
 | `RoundButton` | `label: string`, `tint: string?`, `press: action`, `disabled: bool`, `testId: string` | iOS, Android, macOS |
-| `SummaryCard` | `label: string`, `value: string`, `detail: string`, `progress: number?`, `symbol: string?` | Web, iOS, Android, macOS |
-| `RingProgress` | `label: string`, `value: string`, `fraction: number`, `tint: string?` | Web, iOS |
-| `DoneMark` | `caption: string`, `done: bool` | Web, iOS, Android, Linux |
+| `SummaryCard` | `label: string`, `value: string`, `detail: string`, `progress: number?`, `symbol: string?` | Web, iOS, Android, macOS, Windows |
+| `RingProgress` | `label: string`, `value: string`, `fraction: number`, `tint: string?` | iOS |
+| `DoneMark` | `caption: string`, `done: bool` | Web, iOS, Android, Linux, Windows |
 
 - **`fraction` and `progress`** run from 0 to 1.
 - **`status`** is `"idle"`, `"selected"`, `"correct"`, `"wrong"`, `"dimmed"` or `"chosen"`.
-- **`ink`** sets the label colour of a `Badge`. iOS accepts `none` and refuses a `some(...)` value.
+- **`ink`** sets the label colour of a `Badge`.

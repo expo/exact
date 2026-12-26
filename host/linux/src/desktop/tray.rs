@@ -444,16 +444,15 @@ impl Drop for Placed {
     }
 }
 
-/// What the app asked for with `focus()`, `hideWindow()` or `close()`.
+/// What the app asked for with `focus()` or `hideWindow()`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Ask {
     Show,
     Hide,
-    Close,
 }
 
 /// Do as the app asked. Only the window that the launch opened has a tray.
-pub(super) fn ask(window: &Window, tray: Option<&Tray>, ask: Ask) {
+pub(super) fn ask(tray: Option<&Tray>, ask: Ask) {
     match (ask, tray) {
         (Ask::Show, Some(tray)) => tray.shared.show(),
         (Ask::Show, None) => {}
@@ -463,12 +462,6 @@ pub(super) fn ask(window: &Window, tray: Option<&Tray>, ask: Ask) {
                     "hideWindow() did nothing, because no icon in a panel can bring this window back."
                 );
             }
-        }
-        (Ask::Close, tray) => {
-            if let Some(tray) = tray {
-                tray.shared.kept.set(false);
-            }
-            window.close();
         }
     }
 }
@@ -532,6 +525,11 @@ impl Tray {
     }
 
     /// Show the items of the frame with this receipt.
+    /// Let the next close request close the window, not hide it.
+    pub fn release(&self) {
+        self.shared.kept.set(false);
+    }
+
     pub fn update(&mut self, next: Vec<Item>, receipt: u64) {
         let same = |p: &Placed, item: &Item| {
             key(&p.export.item.borrow().status.button) == key(&item.status.button)

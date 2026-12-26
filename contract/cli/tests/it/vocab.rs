@@ -491,6 +491,7 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("historyswipe", "view", "historyswipe=done"),
         ("reachstart", "view", "reachstart=done"),
         ("reachend", "view", "reachend=done"),
+        ("scrollsnapchange", "view", "scrollsnapchange=done"),
         ("text-transform", "input", "text-transform=\"uppercase\""),
         ("selectionchange", "view", "selectionchange=done"),
         ("beforeinput", "view", "beforeinput=done"),

@@ -12,6 +12,16 @@ use std::fmt::Write;
 #[cfg(feature = "glass-trial")]
 mod glass;
 
+/// GTK keeps a direction for each widget, so the parts of a control do not follow it by themselves.
+fn turn(widget: &Widget, direction: gtk4::TextDirection) {
+    widget.set_direction(direction);
+    let mut next = widget.first_child();
+    while let Some(child) = next {
+        turn(&child, direction);
+        next = child.next_sibling();
+    }
+}
+
 pub(super) struct DialogSlot {
     root: gtk4::Overlay,
     widgets: std::cell::OnceCell<DialogWidgets>,
@@ -849,6 +859,18 @@ impl Native {
             } else {
                 gtk4::TextDirection::None
             });
+        }
+        if matches!(
+            c.kind,
+            Kind::Range | Kind::Switch | Kind::Select | Kind::Progress
+        ) {
+            let direction = match c.rtl {
+                true => gtk4::TextDirection::Rtl,
+                false => gtk4::TextDirection::Ltr,
+            };
+            if w.direction() != direction {
+                turn(w, direction);
+            }
         }
         if self.content.is_some() {
             properties.push_str("padding: 0; border: 0;");

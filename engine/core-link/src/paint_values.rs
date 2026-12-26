@@ -274,6 +274,13 @@ pub fn plan_uses_animations(p: &Plan) -> bool {
     animation_bindings(p).next().is_some()
 }
 
+/// Whether an element can play keyframes after its removal.
+pub fn plan_uses_exits(p: &Plan) -> bool {
+    active_bindings(p, &[StyleId::ExitAnimation])
+        .next()
+        .is_some()
+}
+
 pub fn animation_bindings(p: &Plan) -> impl Iterator<Item = BindingsId> + '_ {
     active_bindings(p, &[StyleId::Animation, StyleId::ExitAnimation])
 }
@@ -281,6 +288,28 @@ pub fn animation_bindings(p: &Plan) -> impl Iterator<Item = BindingsId> + '_ {
 /// Whether an entry animation can play, so an Android host needs its player.
 pub fn plan_uses_entry_keyframes(p: &Plan) -> bool {
     active_bindings(p, &[StyleId::Animation]).next().is_some()
+}
+
+/// Whether an animation can follow a drag instead of the clock. A name that nothing declares
+/// counts, because only the code for drags keeps its animation still.
+pub fn plan_uses_drag_timelines(p: &Plan) -> bool {
+    let mut scrolled = std::collections::BTreeSet::new();
+    for b in p.bindings.iter() {
+        if b.is_style(StyleId::ScrollTimelineName) {
+            exact_core_plan::closed_string_words(p, &b, |name| {
+                scrolled.insert(name.trim().to_owned());
+            });
+        }
+    }
+    let follows = |b: &BindingsRow| {
+        let mut named = false;
+        let closed = exact_core_plan::closed_string_words(p, b, |name| {
+            named |= name.trim().starts_with("--") && !scrolled.contains(name.trim());
+        });
+        named || !closed
+    };
+    plan_uses_entry_keyframes(p)
+        && active_bindings(p, &[StyleId::AnimationTimeline]).any(|id| follows(&p.binding(id)))
 }
 
 pub(super) fn timeline(

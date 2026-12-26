@@ -7,7 +7,8 @@ extension ExactMacAppDelegate {
     defer { window.orderOut(nil) }
     window.layoutIfNeeded()
     func check(_ passed: Bool, _ message: String) {
-      if !passed { fatalError(message) }
+      let arabic = NSApp.userInterfaceLayoutDirection == .rightToLeft
+      if !passed { fatalError("\(message)\(arabic ? " on a right-to-left Mac" : "")") }
     }
     func view(_ name: String) -> NSView {
       guard let id = host.testIds.first(where: { $0.value == name })?.key,
@@ -19,25 +20,29 @@ extension ExactMacAppDelegate {
     /// track, or the title of a select. The tip of a chevron lies at the other side.
     func beginsAtRight(_ name: String) -> Bool {
       let view = view(name)
+      let chevron = name.hasSuffix("chevron")
       let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
       view.cacheDisplay(in: view.bounds, to: picture)
       let (wide, row) = (picture.pixelsWide, picture.pixelsHigh / 2)
       var (ink, moment) = (0.0, 0.0)
-      for y in row - 6..<row + 6 {
+      // The rows of the tip: the arms of a chevron reach to the other side.
+      for y in row - 2..<row + 2 {
         for x in 0..<wide {
           guard let colour = picture.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
           let dark = (1 - colour.brightnessComponent * 0.5 - colour.greenComponent * 0.5)
           let weight = Double(dark * colour.alphaComponent)
+          // The bezel around a chevron is lighter than the chevron.
+          guard !chevron || weight > 0.4 else { continue }
           ink += weight
           moment += weight * Double(x)
         }
       }
       let lean = moment / ink / Double(wide) - 0.5
       check(ink > 0 && abs(lean) > 0.01, "\(name) has no side: \(lean)")
-      return (lean > 0) != name.hasSuffix("chevron")
+      return (lean > 0) != chevron
     }
     func slider(_ side: String) -> NSSlider { (view("\(side)-slider") as! SceneRangeView).slider }
-    let controls = ["slider", "progress", "switch", "select", "chevron"]
+    let controls = ["slider", "progress", "switch", "select", "chevron", "button-chevron"]
     for control in controls {
       check(!beginsAtRight("ltr-\(control)"), "a \(control) begins at the right")
       check(beginsAtRight("rtl-\(control)"), "a right-to-left \(control) begins at the left")

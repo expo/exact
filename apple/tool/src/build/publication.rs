@@ -4,14 +4,13 @@ use exact_apple_stamp::plist::Entitlements;
 use exact_session_host::{BuildInput, BuildRecord};
 
 pub(super) fn check_extensions(
-    manifest: &serde_json::Value,
+    app_dir: &Path,
+    manifest: &contract::Manifest,
     plan: &exact_plan::Plan,
     standalone: bool,
 ) -> Result<()> {
-    reject_if!(manifest.pointer("/widgets/0").is_some() => Failure::check(
-        "The WidgetKit extension cannot render entries from `widgets`. Remove `widgets` from app.json to build the app alone."
-    ));
-    share_target::check(manifest, plan, standalone).map_err(Failure::check)
+    widgets::declared::entries(app_dir, manifest)?;
+    share_target::check(&manifest.json, plan, standalone).map_err(Failure::check)
 }
 
 pub(super) fn development_sites(

@@ -38,6 +38,7 @@ impl WidgetAria {
     }
 }
 
+pub mod activation_point;
 pub mod bars;
 pub mod confirmation;
 pub mod control;

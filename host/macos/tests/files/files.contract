@@ -16,6 +16,8 @@ component App:
     log = log + "[cancel]"
   action single:
     many = false
+  action several:
+    many = true
   action toggle:
     shown = !shown
   action second:
@@ -26,6 +28,7 @@ component App:
         input type="file" accept=".txt,image/png" id="attachments" multiple=many input=preview change=picked cancel=cancelled aria-label="Attach" testId="attach"
       input type="file" aria-label="Unheard" testId="unheard"
       button "Single" press=single testId="single"
+      button "Several" press=several testId="several"
       button "Toggle" press=toggle testId="toggle"
       button "Second" press=second testId="second"
       text log testId="log"

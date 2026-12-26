@@ -39,8 +39,9 @@
   }
 
   // `play` tells a change of state from an image that loads or a window that changes size. `again`
-  // starts the running motions anew over a layout that can have changed.
-  function check(play, again = play) {
+  // starts the running motions anew over a layout that can have changed. `land` puts each box that
+  // moved at its place, and the others move on.
+  function check(play, again = play/*still{*/, land/*}else{*//*}still*/) {
     const size = innerWidth + ' ' + innerHeight, next = new Map(), starts = [];
     if (size !== view || still.matches || document.hidden) {
       play = false;
@@ -56,7 +57,7 @@
       const same = before?.owner === now.owner, change = same ? before.place.map((v, i) => v - now.place[i]) : [0, 0, 0, 0];
       const moved = change.some(v => v);
       again ||= moved;
-      if (!same || !timing) stop(node);
+      if (!same || !timing/*still{*/ || land && moved/*}else{*//*}still*/) stop(node);
       // A moving box keeps its motion toward a place that shifts for another reason.
       else if (moved && play || moving.has(node)) starts.push([node, moved && play && change, timing]);
     }
@@ -239,6 +240,11 @@
     // A field that fits its content grows before the app hears of it.
     root.addEventListener('input', () => queueMicrotask(() => check(true)), options);
     root.addEventListener('load', () => check(false, true), options);
+    /*still{*/
+    root.addEventListener('exact-still', ({detail}) => {
+      if (changes.takeRecords().length) check(true, true, detail);
+    }, options);
+    /*}else{*//*}still*/
     still.addEventListener('change', () => check(false), options);
   };
   /*embed{*/

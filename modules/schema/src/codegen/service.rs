@@ -81,13 +81,20 @@ pub(super) fn operations(
     Ok(())
 }
 
+/// Refuse an answer that `host` cannot carry. [`results`] checks the fields of a record.
+pub(super) fn check(host: Host, operation: &str, result: &TypeRef) -> Result<(), String> {
+    if host.carries(result) {
+        return Ok(());
+    }
+    Err(format!(
+        "unsupported {host} operation {operation}. Return a scalar or a record, also optional or in a list"
+    ))
+}
+
 /// The Rust type that an operation answers with.
 pub(super) fn result(host: Host, op: &OperationDecl) -> Result<String, String> {
-    if op.result != TypeRef::Unit && !host.carries(&op.result) {
-        return Err(format!(
-            "unsupported {host} operation {}. Return a scalar or a record, also optional or in a list",
-            op.name
-        ));
+    if op.result != TypeRef::Unit {
+        check(host, &op.name, &op.result)?;
     }
     if !op.grants.is_empty() {
         return Err(format!(
@@ -104,10 +111,12 @@ pub(super) fn results(host: Host, schema: &ModuleSchema, out: &mut String) -> Re
     let mut types: Vec<_> = schema
         .operations
         .iter()
-        .map(|op| (&op.result, op))
+        .map(|op| (&op.result, &op.name))
         .collect();
+    let commands = schema.views.iter().flat_map(|view| &view.commands);
+    types.extend(commands.map(|command| (&command.result, &command.name)));
     let mut next = 0;
-    while let Some(&(ty, op)) = types.get(next) {
+    while let Some(&(ty, operation)) = types.get(next) {
         next += 1;
         let TypeRef::Named { name } = innermost(ty) else {
             continue;
@@ -132,10 +141,10 @@ pub(super) fn results(host: Host, schema: &ModuleSchema, out: &mut String) -> Re
             if !host.carries(&f.ty) {
                 return Err(format!(
                     "unsupported {host} result field {name}.{} for {}. Use {}, Id<T> or record fields, also optional or in lists",
-                    f.name, op.name, host.scalars()
+                    f.name, operation, host.scalars()
                 ));
             }
-            types.push((&f.ty, op));
+            types.push((&f.ty, operation));
             writeln!(
                 out,
                 "({:?}.into(), Json::from(reply.{})),",
