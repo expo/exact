@@ -694,6 +694,18 @@ for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/
     host_product classes load
 done
 (JAVA_TOOL_OPTIONS=-Xmx256m miss untracked)
+KOTLINC="$root/kotlinc" host_product classes load
+printf session > "$stage/SoundSession.kt"
+printf '%s\0' "$root/Host.kt" "$stage/SoundSession.kt" > "$stage/kt-sources.list"
+miss generated-added
+host_product classes save
+mv "$stage" "$root/next stage"
+stage="$root/next stage"
+printf '%s\0' "$root/Host.kt" "$stage/SoundSession.kt" > "$stage/kt-sources.list"
+host_product classes load
+printf changed > "$stage/SoundSession.kt"
+miss generated-source
+printf '%s\0' "$root/Host.kt" > "$stage/kt-sources.list"
 touch World.java
 printf '%s\0' "$root/World.java" > "$stage/java-sources.list"
 miss java-added

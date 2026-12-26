@@ -14,7 +14,7 @@ kind, mode, stage, modules, root, runner, compiler_cp, stdlib, android, r8, mini
 stage, modules, root = Path(stage), Path(modules), Path(root)
 if any(os.getenv(k) for k in ("JAVACMD", "JAVA_OPTS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS",
                                "JDK_JAVA_OPTIONS", "JDK_JAVAC_OPTIONS", "KOTLIN_RUNNER", "KOTLIN_COMPILER",
-                               "KOTLIN_TOOL", "KOTLIN_HOME", "KOTLINC", "ZIPOPT")):
+                               "KOTLIN_TOOL", "KOTLIN_HOME", "ZIPOPT")):
     sys.exit(1)
 java = Path(shutil.which("java") or "").resolve()
 jdk = java.parent.parent
@@ -53,7 +53,9 @@ key = sha256(kind.encode())
 if kind == "dex":
     key.update(minimum.encode())
 for path in inputs:
-    key.update(os.fsencode(path) + b"\0")
+    # The stage and the modules have another directory in each build.
+    name = next((path.relative_to(d) for d in (stage, modules) if d in path.parents), path)
+    key.update(os.fsencode(name) + b"\0")
     digest = sha256()
     try:
         with path.open("rb") as f:
