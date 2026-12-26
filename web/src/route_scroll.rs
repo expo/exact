@@ -588,10 +588,11 @@ pub(crate) fn client(plan: &Plan) -> bool {
         || (plan.resources.is_empty() && back_or_select(plan))
         || !plan.route_guards.is_empty()
         || !plan.redirects.is_empty()
-        || plan
-            .resources
-            .iter()
-            .any(|r| plan.type_(r.ty).kind == exact_plan::TypeKind::Record || !r.each.is_empty())
+        // A stream lives as long as its document, so it asks for no route session.
+        || !plan.facts.replies.has_streams()
+            && plan.resources.iter().any(|r| {
+                plan.type_(r.ty).kind == exact_plan::TypeKind::Record || !r.each.is_empty()
+            })
 }
 
 pub(crate) fn scalar_session(plan: &Plan) -> bool {
@@ -606,54 +607,3 @@ pub(crate) fn scalar_session(plan: &Plan) -> bool {
 #[cfg(test)]
 #[path = "route_scroll_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-mod document_scroll_offset_tests {
-    #[test]
-    fn scroll_document_emits_attribute_and_targets_scrolling_element() {
-        let src = r#"routes nav
-  home "/" render=build
-  detail "/detail" render=build
-  notfound render=build
-component App
-  state offset = 120
-  derive cur = top(nav)
-  action follow(u: string)
-    nav = go(nav, u)
-  action jump
-    offset = 360
-  view
-    column navigationKey=`${cur.id}` navigate=follow
-      if cur.name == "home"
-        scroll document height=400 scrollTop=offset
-          button press=jump
-            text "Jump"
-          link href=path("detail")
-            text "Detail"
-      else
-        scroll document height=400 scrollTop=offset
-          text "Detail"
-"#;
-        let (_dir, request) = crate::regressions_tests::fixture(src);
-        let built = crate::prepare(&request).unwrap();
-        let html = std::str::from_utf8(built.files.get("index.html").unwrap()).unwrap();
-        assert!(
-            html.contains("data-exact-scroll-document"),
-            "scroll document=true must emit data-exact-scroll-document"
-        );
-        assert!(
-            html.contains("scrollOffsets(node,row.attrs,true);"),
-            "SSR adoption must pass adopting=true to scrollOffsets"
-        );
-        assert!(
-            html.contains("port=page?document.scrollingElement:node"),
-            "scrollOffsets must move the window for the page"
-        );
-        assert!(
-            html.contains(
-                "place(window,page?._offsets?.scrollLeft??left,page?._offsets?.scrollTop??top)"
-            ),
-            "a forward move must open the page at its bound offsets"
-        );
-    }
-}

@@ -900,6 +900,7 @@ class ExactFieldHost {
         var portX = 0f
         var portY = 0f
         var portScale = 1f
+        var portScaleY = 1f
         val drawInPort get() = port != 0
         var viewportClip: android.graphics.Rect? = null
     }
@@ -913,6 +914,7 @@ class ExactFieldHost {
     val scene = SceneState()
 }
 class CanvasPrimitives
+class OwnerGate { fun post(block: Runnable) = false }
 class Tier2Host {
     fun clear() {}
     fun removeNode(id: Int) {}
@@ -920,6 +922,8 @@ class Tier2Host {
     fun render(canvas: android.graphics.Canvas, node: SceneNode, l: Float, t: Float, r: Float, b: Float) {}
     fun invalidate(id: Int) {}
 }
+internal const val ROUTE_ZOOM = false
+internal fun SceneState.readRouteSources(buf: java.nio.ByteBuffer) = Unit
 internal const val GESTURE_TRANSFORMS = true
 class GestureController : CanvasGestureState() {
     var scene = SceneState()
@@ -1001,7 +1005,6 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/TextSelectionStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/controls/Toggles.kt"))
             .arg(root.join("app/src/main/java/exact/android/SliderStub.kt"))
-            .arg(root.join("app/src/main/java/exact/android/TextSelectionStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollSnapStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/WheelScrollStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneMetadata.kt"))
@@ -1050,6 +1053,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/nativeviews/NativeViewBackdrop.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/OcclusionSyncCache.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/ExactNativeViewHost.kt"))
+            .arg(root.join("app/src/main/java/exact/android/localcalls/ExactLocalCalls.kt"))
             .output()
             .expect("invoke kotlinc for prod sources");
         assert!(
@@ -1112,6 +1116,8 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("tests/jvm/NativeViewHostLifecycleTest.kt"))
             .arg(root.join("tests/jvm/NativeHandoffTest.kt"))
             .arg(root.join("tests/jvm/NativeViewHardeningTest.kt"))
+            .arg(root.join("tests/jvm/NativeServiceTest.kt"))
+            .arg(root.join("tests/jvm/Activity.kt"))
             .arg(root.join("tests/jvm/NativeStretchTest.kt"))
             .arg(root.join("tests/jvm/ToggleStateTest.kt"))
             .output()

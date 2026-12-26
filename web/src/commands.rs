@@ -57,7 +57,7 @@ pub(crate) struct Selection {
     pub(crate) fields: bool,
     pub(crate) field_command: Cell<bool>,
     pub(crate) block_moves: Cell<bool>,
-    outbound: bool,
+    pub(crate) outbound: bool,
     copy_text: bool,
     blur: bool,
     event_commands: bool,
@@ -201,7 +201,7 @@ pub(crate) fn handler_body(
     (body, captures_row)
 }
 
-fn command_roots(plan: &Plan) -> Vec<Code> {
+pub(crate) fn command_roots(plan: &Plan) -> Vec<Code> {
     if plan.facts.cold_region.is_some() {
         return crate::regions::codes(plan);
     }
@@ -414,23 +414,26 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
         let sync_handler_codes = crate::active::handler_roots(plan, |e| {
             matches!(e, EventKind::Press | EventKind::Submit)
         });
-        seen.activation_gated_handler = reached(plan, sync_handler_codes).any(|name| {
-            !matches!(
-                name,
-                "setMode"
-                    | "setScheme"
-                    | "setLocale"
-                    | "setRootFontSize"
-                    | "haptic"
-                    | "showModal"
-                    | "close"
-                    | "exitFullscreen"
-                    | "blur"
-                    | "scrollIntoView"
-            ) && !(plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name))
-        });
+        seen.activation_gated_handler =
+            reached(plan, sync_handler_codes).any(|name| needs_activation(plan, name));
         seen
     })
+}
+/// Whether the browser can refuse this command outside a press.
+pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
+    !matches!(
+        name,
+        "setMode"
+            | "setScheme"
+            | "setLocale"
+            | "setRootFontSize"
+            | "haptic"
+            | "showModal"
+            | "close"
+            | "exitFullscreen"
+            | "blur"
+            | "scrollIntoView"
+    ) && !(plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name))
 }
 fn reached<'a>(plan: &'a Plan, codes: Vec<Code>) -> impl Iterator<Item = &'a str> {
     crate::active::walk(plan, codes)
@@ -652,19 +655,7 @@ pub(crate) fn lower(
                 "browserCommands.push([outbound,['openURL',null,null,{url}]]);"
             ))
         }
-        // The Web Share API has no HTML. Its receivers get the text.
-        ("share", [title, text, url, files] | [title, text, url, files, _]) if files == "null" => {
-            return Ok(format!(
-                "browserCommands.push([outbound,['share',{title},{text},{url}]]);"
-            ))
-        }
-        ("share", _) => {
-            return Err(
-                "Web share accepts title, text, html and url. Remove files, or share them only \
-                 where the `canSharePictures` field of `exactPage()` is true. It is false on the web."
-                    .into(),
-            )
-        }
+        ("share", args) => return crate::outbound::share(plan, args),
         ("copyText", [text]) if plan.facts.modules.copies => {
             return Ok(format!("browserCommands.push([copyText,{text}]);"))
         }
@@ -689,9 +680,7 @@ pub(crate) fn lower(
         ("showModal" | "close", [_]) if plan.facts.mounted_refs => {
             return Ok(target_command("mountedDialog"));
         }
-        ("saveFile", [_, path, file])
-            if plan.facts.modules.file_picker || plan.facts.app_module.has_owned_sources() =>
-        {
+        ("saveFile", [_, path, file]) if plan.facts.modules.app_sources => {
             return Ok(format!(
                 "browserCommands.push([moduleCommand,['app','saveFile',[{path},{file}]]]);"
             ));
@@ -733,6 +722,11 @@ pub(crate) fn lower(
                 args.join(",")
             ));
         }
+        (name, _) if name.starts_with(exact_plan::REVEAL_THEN) => {
+            return Err(
+                "The web cannot run an action when `scrollIntoView` ends. Remove `then=`.".into(),
+            )
+        }
         ("scrollIntoView", [id, block, inline, behavior]) => {
             if let Ok(target) = serde_json::from_str::<String>(id) {
                 crate::focus::validate(plan, handler.map(|site| site.node), &target, name)?;
@@ -758,7 +752,10 @@ pub(crate) fn lower(
                 }
                 return Err("Declare a WAV file with `sound \"assets/kick.wav\"` before using sound commands.".into());
             }
-            return Ok(format!("browserCommands.push([soundCommand,['{name}',{}]]);", args.join(",")));
+            return Ok(format!(
+                "browserCommands.push([soundCommand,['{name}',{}]]);",
+                args.join(",")
+            ));
         }
         ("haptic", [kind]) => return Ok(format!("browserCommands.push([hapticCue,{kind}]);")),
         ("blur", []) => return Ok("browserCommands.push([blurActive]);".into()),
@@ -1020,6 +1017,7 @@ pub(crate) fn wire(
                 || selection.range
                 || selection.fields,
             pages,
+            crate::control::Inert::for_plan(plan),
         )?;
         script.push_str(&idref::field::read_authored(plan, &focus));
         if plan.facts.mounted_refs {
@@ -1091,7 +1089,9 @@ pub(crate) fn wire(
     {
         script.push_str(include_str!("popover-tab.js"));
     }
-    script.push_if(selection.outbound, include_str!("outbound.js"));
+    if selection.outbound {
+        script.push_str(&crate::outbound::script(plan));
+    }
     script.push_if(selection.copy_text, include_str!("copy-text.js"));
     script.push_if(
         selection.exit_fullscreen,
@@ -1278,171 +1278,5 @@ pub(crate) fn scheme_turn(
 mod popover_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn seeded_module_commands_need_one_turn_and_keep_the_retry_argument() {
-        let turn = "function turn(body,retry){return retry;}";
-        assert_eq!(
-            module_turn(turn).unwrap(),
-            "function commitBrowserTurn(body,retry){return retry;}"
-        );
-        assert!(module_turn("").is_err());
-        assert!(module_turn(&turn.repeat(2)).is_err());
-    }
-
-    #[test]
-    fn seeded_dialog_command_hooks_refuse_missing_and_duplicate_anchors() {
-        let plan=contract::compile("component App\n  action reveal\n    showModal(\"confirm\")\n  view\n    button press=reveal\n      text \"Reveal\"\n").unwrap();
-        let plan = crate::plan::Plan::new(&plan);
-        let runtime = include_str!("mutation.js");
-        let template = turn_template(&plan, runtime, true).unwrap();
-        let wired = wire(&plan, template, false, true, false).unwrap();
-        assert!(wired.contains("queueMicrotask(()=>complete(capability,reply))"));
-        assert!(wired.contains("queueMicrotask(()=>deliver(capability,reply))"));
-        assert!(wired.contains("queueMicrotask(land)"));
-        let turn_body = &wired[wired.find("function turn(body)").expect("turn body")..];
-        let close_pos = turn_body
-            .find("closeDialogs(_d)")
-            .expect("closeDialogs hook");
-        let put_back_pos = turn_body.find("putBack(saved)").expect("putBack call");
-        let restore_pos = turn_body
-            .find("restoreDialogs(_df,_po)")
-            .expect("restoreDialogs hook");
-        let busy_clear_pos = turn_body[restore_pos..]
-            .find("dialogBusy=0")
-            .map(|o| restore_pos + o)
-            .expect("dialogBusy clear after restoreDialogs");
-        assert!(
-            close_pos < put_back_pos && put_back_pos < restore_pos && restore_pos < busy_clear_pos,
-            "closeDialogs must run before DOM rollback and restoreDialogs after DOM rollback before clearing dialogBusy"
-        );
-        for (from, _) in TRANSACTION {
-            for changed in [
-                runtime.replace(from, ""),
-                runtime.replace(from, &from.repeat(2)),
-            ] {
-                assert!(turn_template(&plan, &changed, true)
-                    .unwrap_err()
-                    .contains(from));
-            }
-        }
-    }
-    #[test]
-    fn dialog_command_helper_stays_under_its_byte_row() {
-        fn compressed(source: &str) -> usize {
-            let mut output = Vec::new();
-            {
-                let mut w = brotli::CompressorWriter::new(&mut output, 4096, 11, 22);
-                std::io::Write::write_all(&mut w, source.as_bytes()).unwrap();
-            }
-            output.len()
-        }
-        let limits: toml::Value = crate::recorded::ratchets();
-        let accepts = |source: &str| {
-            source.len() <= limits["browser_commands"]["raw"].as_integer().unwrap() as usize
-                && compressed(source)
-                    <= limits["browser_commands"]["brotli"].as_integer().unwrap() as usize
-        };
-        // The helper with its popover stack is the largest a page ships.
-        let helper = stack(&HELPER, true);
-        println!(
-            "browser command helper: raw={} Brotli={}",
-            helper.len(),
-            compressed(&helper)
-        );
-        assert!(accepts(&helper));
-        let seed = format!(
-            "{helper}{}",
-            "x".repeat(
-                limits["browser_commands"]["raw"].as_integer().unwrap() as usize + 1 - helper.len()
-            )
-        );
-        assert!(!accepts(&seed));
-    }
-    mod acceptance {
-        use crate as exact_static_web;
-        include!("../tests/dialog_commands.rs");
-        include!("../tests/modal_derive.rs");
-    }
-
-    #[test]
-    fn a_picture_is_shared_only_where_the_page_can_share_one() {
-        let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/viewport/app.contract");
-        let app = |action: &str| {
-            r##"type Page = { canSharePictures: bool, canShare: bool, platform: string }
-component App:
-  resource page = exactPage() as shape Page
-  action send:
-    ACTION
-  view:
-    column:
-      text "12 reviewed" id="report"
-      button "Share" press=send
-"##
-            .replace("ACTION", action)
-        };
-        let findings = |action: &str| crate::check_source(&entry, &app(action));
-        let picture = "share(files=[\"#report\"])";
-        let text = "share(text=\"12 reviewed\")";
-        for action in [
-            format!(
-                "if page.canSharePictures:\n      {picture}\n    elif page.canShare:\n      {text}"
-            ),
-            format!("if !page.canSharePictures:\n      {text}\n    else:\n      {picture}"),
-            format!("if page.platform == \"ios\":\n      {picture}\n    else:\n      {text}"),
-            format!("if \"ios\" == page.platform:\n      {picture}"),
-            format!("if page.platform != \"web\":\n      if page.canShare:\n        {picture}"),
-            format!("if page.platform == \"web\":\n      {text}\n    else:\n      {picture}"),
-        ] {
-            let found = findings(&action);
-            assert!(found.is_empty(), "{action}\n{found:?}");
-            let plan = contract::compile(&app(&action)).unwrap();
-            let plan = crate::plan::Plan::new(&plan);
-            assert_eq!(selected(&plan).outbound, action.contains(text), "{action}");
-        }
-        for action in [
-            picture.to_owned(),
-            format!("if page.canSharePictures:\n      {text}\n    {picture}"),
-            format!("if page.canSharePictures:\n      {text}\n    else:\n      {picture}"),
-            format!("if page.canShare:\n      {picture}"),
-            format!("if page.platform == \"web\":\n      {picture}"),
-            format!("if page.platform != \"web\":\n      {text}\n    else:\n      {picture}"),
-            format!("if (page.canShare ? true : page.canSharePictures):\n      {picture}"),
-            format!("if (page.canShare || page.canSharePictures):\n      {picture}"),
-            format!("if (page.canShare && !page.canSharePictures):\n      {text}\n    else:\n      {picture}"),
-            format!("if !(page.canShare ? false : page.canSharePictures):\n      {picture}"),
-            format!("if (page.canShare ? \"ios\" : page.platform) == \"ios\":\n      {picture}"),
-        ] {
-            let found = findings(&action);
-            assert!(
-                matches!(&found[..], [one] if one.message.contains("`canSharePictures`")),
-                "{action}\n{found:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_refused_share_or_link_says_why_and_a_closed_sheet_says_nothing() {
-        let said = crate::tests::run_js(&format!(
-            r#"{}
-const said=[],turn=(share,active=true)=>Object.defineProperty(globalThis,'navigator',{{configurable:true,value:{{share,userActivation:{{isActive:active}}}}}});
-globalThis.location={{href:'https://app.example/'}};console.warn=line=>said.push(line);
-const fails=name=>async()=>{{throw Object.assign(Error('Denied'),{{name}})}};
-const share=(raw,...given)=>{{turn(...given);outbound(['share',null,'Invite',raw])}};
-share('/a',fails('AbortError'));share('/b',async()=>{{}});
-share('/c',fails('NotAllowedError'));await new Promise(r=>setTimeout(r));
-share('/d',undefined);share('/e',undefined,false);share('https://me:secret@app.example/');
-console.log(said.join('\n'));"#,
-            include_str!("outbound.js")
-        ));
-        assert_eq!(
-            String::from_utf8(said).unwrap(),
-            "share did nothing. NotAllowedError: Denied\n\
-             share did nothing. This browser has no share sheet. Offer copyText where canShare of exactPage() is false.\n\
-             share did nothing. Call it directly from a press.\n\
-             share did nothing. Pass a whole http or https URL.\n"
-        );
-    }
-}
+#[path = "commands_tests.rs"]
+mod tests;

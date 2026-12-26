@@ -148,7 +148,7 @@ fn module_call_repairs_use_the_local_alias() {
 }
 
 #[test]
-fn android_refuses_the_http_import_through_a_relative_module() {
+fn each_native_host_accepts_the_http_import_through_a_relative_module() {
     let app = crate::diagnostics::App::new("android-http");
     let path = app.write(
         "app.contract",
@@ -173,18 +173,7 @@ export function save() {{ return fetch("https://api.example.test", "POST"); }}"#
         );
         for host in ["ios", "macos", "android"] {
             let result = session.check_target(&path, Some(host), &mut Default::default());
-            if host == "android" {
-                let errors = result.err().expect("Android has no HTTP transport");
-                assert!(
-                    errors
-                        .iter()
-                        .any(|e| e.id == "contract-module-target-unsupported"
-                            && e.message.contains("exact:http")),
-                    "{errors:?}"
-                );
-            } else {
-                assert!(result.is_ok(), "{host}: {:?}", result.err());
-            }
+            assert!(result.is_ok(), "{host}: {:?}", result.err());
         }
     }
 }
@@ -461,26 +450,28 @@ component App:
         serde_json::from_str(plan.str(plan.modules[0].substitute)).unwrap();
     assert_eq!(wire["schemaWire"]["sort"]["wire"]["kind"], "string");
     assert_eq!(wire["stream"]["kind"], "latest-value");
+    app.write(
+        "modules/meter/android/Meter.kt",
+        "package exact.local.meter\n",
+    );
     let mut session = contract::CompileSession::default();
-    for host in ["ios", "macos"] {
+    for host in ["ios", "macos", "android", "web"] {
         let checked = session.check_target(&path, Some(host), &mut Default::default());
         assert!(checked.is_ok(), "{host}: {:?}", checked.err());
     }
-    for host in ["android", "web", "linux"] {
-        let errors = session
-            .check_target(&path, Some(host), &mut Default::default())
-            .err()
-            .unwrap();
-        assert!(
-            errors
-                .iter()
-                .any(|e| e.id == "contract-module-target-unsupported"
-                    && e.message.contains("observeDeck")
-                    && e.message.contains("read")
-                    && e.message.contains(host)),
-            "{host}: {errors:?}"
-        );
-    }
+    let errors = session
+        .check_target(&path, Some("linux"), &mut Default::default())
+        .err()
+        .unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.id == "contract-module-target-unsupported"
+                && e.message.contains("observeDeck")
+                && e.message.contains("read")
+                && e.message.contains("linux")),
+        "{errors:?}"
+    );
     for (args, id, repair) in [
         (
             "deckID=deckID, search=search",

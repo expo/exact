@@ -31,6 +31,12 @@ fn hello() -> (exact_windows_api::App, Plan) {
 }
 
 #[test]
+fn seeded_a_textarea_accepts_rows() {
+    let plan = view(r#"textarea rows=4 aria-label="Note""#);
+    assert_eq!(admit(&plan, &App::default()).unwrap(), Runner::Standard);
+}
+
+#[test]
 fn a_text_app_uses_the_smallest_program() {
     assert_eq!(admit(&hello().1, &hello().0).unwrap(), Runner::Plain);
 }
@@ -146,7 +152,6 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
         ("text \"a\" font-family=\"Inter, serif\"", "generic font"),
         ("column overflow-y=\"auto\"", "`scroll` or a list"),
         ("input type=\"date\" aria-label=\"Day\"", "`date`"),
-        ("textarea aria-label=\"Letter\"", "`textarea`"),
         ("input type=\"radio\" aria-label=\"Yes\"", "`radio`"),
         ("column transition=\"opacity 1s\"", "`transition"),
     ] {
@@ -256,7 +261,7 @@ fn seeded_an_iframe_shows_a_passive_document_of_the_app() {
 #[test]
 fn seeded_an_iframe_shows_a_web_page_that_the_app_names() {
     let page = |frame: &str| {
-        let source = format!("component App:\n  state first = true\n  state note = \"\"\n  action hear(data: string):\n    note = data\n    first = false\n  view:\n    iframe {frame} width=300 height=200\n");
+        let source = format!("component App:\n  state first = true\n  state note = \"\"\n  action hear(data: string):\n    note = data\n    first = false\n  action went(e: FrameNavigation):\n    note = e.url\n  action stays:\n    preventDefault()\n  view:\n    iframe {frame} width=300 height=200\n");
         contract::compile(&source).unwrap()
     };
     let packed = |frame: &str| {
@@ -270,6 +275,7 @@ fn seeded_an_iframe_shows_a_web_page_that_the_app_names() {
     for frame in [
         r#""https://example.com" sandbox="""#,
         r#""https://example.com/a?b#c" sandbox="allow-scripts" load=hear("loaded")"#,
+        r#""https://example.com" sandbox="" navigate=went currententrychange=went navigatesuccess=went navigateerror=went"#,
         r#"src=(first ? "https://example.com/a" : "https://example.com/b") sandbox="""#,
     ] {
         packed(frame).unwrap_or_else(|e| panic!("{frame}: {e}"));
@@ -293,8 +299,16 @@ fn seeded_an_iframe_shows_a_web_page_that_the_app_names() {
             "with a web page needs sandbox",
         ),
         (
-            r#""https://example.com" sandbox="" navigate=hear("gone")"#,
-            "`navigate=`",
+            r#""https://example.com" sandbox="" navigate=stays"#,
+            "Remove `preventDefault()`",
+        ),
+        (
+            r#""data:text/html,A" sandbox="" navigateerror=went"#,
+            "reports `navigateerror=` only of a web page",
+        ),
+        (
+            r#""data:text/html,A" sandbox="" navigate=went"#,
+            "reports `navigate=` only of a web page",
         ),
     ] {
         let found = packed(frame).unwrap_err();

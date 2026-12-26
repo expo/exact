@@ -16,6 +16,11 @@ import AppKit
     acceptsPointer ? super.hitTest(point) : nil
   }
 
+  override func mouseDown(with event: NSEvent) {
+    super.mouseDown(with: event)
+    passMacDoubleClick(self, event)
+  }
+
   static func display(_ reader: MacParagraph, _ source: NSAttributedString) {
     guard let storage = reader.textStorage else { return }
     let text = placeAtoms(reader.links?.applying(.link, to: source) ?? source, reader)
@@ -82,6 +87,7 @@ import AppKit
     }
     if text.isSelectable != enabled { text.isSelectable = enabled }
     text.setAccessibilityHidden(view.axHidden)
+    nameMacText(text, snapshot, id)
     text.setAccessibilityIdentifier(view.axIdentifier)
     text.bindOwner(host, id)
     text.selectionWatch.bind(host, id, view, text)

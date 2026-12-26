@@ -131,7 +131,9 @@ struct MacKeyChord: Hashable {
 }
 
 /// Contract validates the placement. Keep the title literal, including spaces and case.
-func macMenuPlacement(_ raw: String) -> (title: String?, startsSection: Bool, dock: Bool)? {
+func macMenuPlacement(_ raw: String)
+  -> (title: String?, startsSection: Bool, dock: Bool, search: Bool)?
+{
   var tokens = raw
   var custom: String?
   if let open = raw.range(of: "menu("), let close = raw.firstIndex(of: ")"), close > open.upperBound
@@ -142,13 +144,15 @@ func macMenuPlacement(_ raw: String) -> (title: String?, startsSection: Bool, do
   let parts = tokens.split(whereSeparator: \.isWhitespace)
   let separator = parts.contains("separator")
   let dock = parts.contains("dock")
-  if let custom { return (custom, separator, dock) }
+  if let custom { return (custom, separator, dock, false) }
   let id = parts.first { $0 != "dock" && $0 != "separator" } ?? ""
   switch id {
-  case "status": return (nil, false, false)
-  case "app", "about": return ("", separator, dock)
-  case "file", "edit", "view", "go", "window", "help": return (id.capitalized, separator, dock)
-  default: return dock ? (nil, false, true) : nil
+  case "status": return (nil, false, false, false)
+  case "search": return (nil, separator, false, true)
+  case "app", "about": return ("", separator, dock, false)
+  case "file", "edit", "view", "go", "window", "help":
+    return (id.capitalized, separator, dock, false)
+  default: return dock ? (nil, false, true, false) : nil
   }
 }
 
@@ -164,7 +168,8 @@ struct MacProjectedMenuItem: Equatable {
   let startsSection: Bool
   let toolTip: String?
   var inDock = false
-  var inStatusBar: Bool { menuTitle == nil && !inDock }
+  var inSearch = false
+  var inStatusBar: Bool { menuTitle == nil && !inDock && !inSearch }
   var isDefaultSettings = false
 
   func sameCommand(as other: Self) -> Bool {
@@ -612,7 +617,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     // The closest action runs and the closest menu opens. They can belong to two elements.
     while at >= 0 && (listener == nil || context == nil) {
       let owner = UInt32(at)
-      if let node = snapshot.node(owner), !snapshot.inert(owner),
+      if let node = snapshot.node(owner), reachable(node, snapshot),
         node.flags & SceneFlag.disabled == 0
       {
         if listener == nil && node.flags & SceneFlag.nativeContextMenu != 0 { listener = owner }
@@ -651,11 +656,16 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     return true
   }
 
+  /// A toolbar item covers the button it stands for, and the button still takes its clicks.
+  private func reachable(_ node: ExactSceneNode, _ snapshot: Snapshot) -> Bool {
+    !snapshot.inert(node.node) || snapshot.acceptsTarget(node.node, generation: node.generation)
+  }
+
   private func liveContext(_ request: UInt64) -> Snapshot? {
     guard request == menuRequest, let context, let host, !host.retired,
       let snapshot = host.snapshot, let owner = snapshot.node(context.owner),
       owner.generation == context.generation, owner.flags & SceneFlag.disabled == 0,
-      !snapshot.inert(context.owner),
+      reachable(owner, snapshot),
       snapshot.node(context.menu)?.generation == context.version,
       snapshotContextMenuTarget(snapshot, context.owner) == context.menu
     else { return nil }

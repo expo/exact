@@ -262,8 +262,11 @@ pub(crate) struct LayoutDefaults {
     description: bool,
     summary: bool,
     disabled: bool,
+    area: bool,
 }
 
+// A browser draws a `textarea` in a monospaced font of its own.
+const AREA: &str = "textarea{font-family:inherit}";
 // Browsers drop the block margins of a list inside another list.
 const DESCRIPTION: &str = "[data-exact-layout=d]{margin-block:1em}";
 // A block would start below the marker of a `summary`, and so would the box of a line clamp.
@@ -288,6 +291,10 @@ impl crate::census::Census {
             let rule = format!("@layer{{{rules}}}");
             plan.facts.part_rules.borrow_mut().insert(rule);
         };
+        if tag == "textarea" {
+            self.layout_defaults.area |= !shared;
+            shared.then(|| share(AREA));
+        }
         let node = plan.node(site);
         if crate::disclosure::label(plan, &node) {
             if shared {
@@ -349,12 +356,14 @@ impl LayoutDefaults {
         self.description |= other.description;
         self.summary |= other.summary;
         self.disabled |= other.disabled;
+        self.area |= other.area;
     }
 
     pub fn css(&self) -> String {
         let mut css = String::new();
         css.push_if(self.heading, "[data-exact-layout=h]{margin-block:0}");
         css.push_if(self.button, "[data-exact-layout=b]{box-sizing:content-box}");
+        css.push_if(self.area, AREA);
         css.push_if(self.disabled, "button:disabled{opacity:.45}");
         css.push_if(self.rule, "[data-exact-layout=r]{width:100%}");
         css.push_if(self.description, DESCRIPTION);
@@ -772,6 +781,13 @@ pub(crate) fn value(
         }
         (Printer::Number, RowValue::Number(0.)) if id == StyleId::ColumnCount => "auto".into(),
         (Printer::Number, RowValue::Number(n)) => crate::css_sheet::fmt_css_num(n),
+        // One factor sets both axes.
+        (Printer::Number, RowValue::Vec2(v)) if v.x == v.y => crate::css_sheet::fmt_css_num(v.x),
+        (Printer::Number, RowValue::Vec2(v)) => format!(
+            "{} {}",
+            crate::css_sheet::fmt_css_num(v.x),
+            crate::css_sheet::fmt_css_num(v.y)
+        ),
         (Printer::Px, RowValue::Number(0.)) if id == StyleId::Perspective => "none".into(),
         (Printer::Px, RowValue::Number(n)) => format!("{}px", crate::css_sheet::fmt_css_num(n)),
         (Printer::Percent, RowValue::Number(n)) => format!("{}%", crate::css_sheet::fmt_css_num(n)),

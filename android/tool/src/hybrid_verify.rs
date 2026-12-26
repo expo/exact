@@ -10,6 +10,7 @@
 //! `extractNativeLibs=false`, release-not-debuggable, no default cleartext traffic, cryptographic
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
+pub(crate) mod assets;
 pub(crate) mod delivery;
 pub(crate) mod jni;
 mod manifest;
@@ -28,7 +29,9 @@ use crate::{Result, TARGET_SDK};
 use exact_module_schema::{local, Target};
 use exact_toolchain_api::android_sdk;
 use manifest::playback_tree;
-pub(crate) use manifest::{check_cleartext, component_tree, PLAYBACK_PERMISSIONS};
+pub(crate) use manifest::{
+    check_cleartext, component_tree, PLAYBACK_PERMISSIONS, WINDOW_EXTENSIONS,
+};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -247,6 +250,7 @@ pub fn check_play_input(stage: &Path) -> Result<()> {
         .exists()
         .then(|| io(fs::read(&receipt), "read ExactKeep.json"))
         .transpose()?;
+    assets::check_stage(stage, receipt.as_deref())?;
     native::check_stage(stage, receipt.as_deref(), |name, _| {
         sdk.dynamic_section(&stage.join(name), &format!("read {name} dynamic section"))
     })?;
@@ -777,6 +781,10 @@ pub(crate) fn verify_hybrid_with(
         .signature(bytes)
         .ok_or("hybrid APK signature block is missing or malformed; sign with apksigner")?;
 
+    let mut listed = match (&expected.manifest, &options.app_dir) {
+        (Some(manifest), Some(app)) => manifest.assets(app)?,
+        _ => Default::default(),
+    };
     let mut entries = HashMap::with_capacity(dir.count);
     let mut contents = HashMap::new();
     let mut core_entries = 0usize;
@@ -791,6 +799,7 @@ pub(crate) fn verify_hybrid_with(
     let mut notices = None;
     let mut services = native_views::Services::new();
     let mut natives = BTreeMap::new();
+    let mut library_assets = BTreeMap::new();
     let mut shader_entry = None;
     let mut asset_entry = None;
     let descriptor =
@@ -925,6 +934,14 @@ pub(crate) fn verify_hybrid_with(
                 reject_if!(item.method != 0 => "{WORLD_NAME_ASSET} must be stored uncompressed");
                 sizes.plan += len;
             }
+            // `assets/app_assets/word.wav` is the app's `assets/word.wav`.
+            name if name
+                .strip_prefix("assets/app_")
+                .is_some_and(|n| listed.remove(n)) =>
+            {
+                sizes.resources += len;
+                continue;
+            }
             name if name.starts_with("assets/")
                 && (name.ends_with(".shaders") || name.ends_with(".assets")) =>
             {
@@ -943,6 +960,11 @@ pub(crate) fn verify_hybrid_with(
                 *slot = Some((name, item.data));
                 sizes.shaders += len;
             }
+            name if name.starts_with("assets/") && !assets::is_host_asset(name) => {
+                library_assets.insert(name, item);
+                sizes.resources += len;
+                continue;
+            }
             _ => {
                 check_media(&item, &mut media_bytes)?;
                 sizes.resources += len;
@@ -953,6 +975,7 @@ pub(crate) fn verify_hybrid_with(
         reject_if!(core_entries > HYBRID_MAX_CORE_ENTRIES =>
             "hybrid APK has more than {HYBRID_MAX_CORE_ENTRIES} non-image entries; rebuild the APK");
     }
+    reject_if!(!listed.is_empty() => "hybrid APK lacks files that app.json lists: {listed:?}");
     let payload = |name: &str| entries.get(name).copied();
     let missing = "required hybrid APK entries are missing";
     payload("AndroidManifest.xml").ok_or(missing)?;
@@ -1014,6 +1037,7 @@ pub(crate) fn verify_hybrid_with(
             tools.exported(entry, library)?,
         ])
     })?;
+    let recorded = native_views::push::recorded(&decoded_plan);
     let mut routes = BTreeMap::new();
     let mut local_calls = false;
     let mut local_views = false;
@@ -1031,15 +1055,15 @@ pub(crate) fn verify_hybrid_with(
                 _ => bail!("unsupported symbol in {MODULES}"),
             }
         }
-        reject_if!(local_ids.is_empty() || !ids.eq(local_ids) || release.target != Target::Android =>
+        reject_if!(recorded.is_empty() || !ids.eq(recorded) || release.target != Target::Android =>
             "{MODULES} disagrees with the linked Android providers");
         if let Some(app) = options.app_dir.as_deref() {
-            let expected = local::release(app, &decoded_plan, Target::Android)?;
+            let expected = native_views::push::record(app, &decoded_plan)?;
             reject_if!(expected.as_deref() != Some(bytes) =>
                 "{MODULES} disagrees with current Android provider inputs");
         }
         routes = release.protocol_routes;
-    } else if !local_ids.is_empty() {
+    } else if !recorded.is_empty() {
         bail!("missing {MODULES} for app-owned providers");
     } else if let Some(app) = options.app_dir.as_deref() {
         routes = local::protocol_routes(app)?;
@@ -1047,14 +1071,15 @@ pub(crate) fn verify_hybrid_with(
     let document = protocol::validate(&decoded_plan, &routes)?;
     reject_if!(dex_classes.contains(protocol::DOCUMENT) != document =>
         "Android protocol routes and windows disagree with the document activity in DEX");
-    if !routes.is_empty() {
+    let pushes = native_views::push::used(&decoded_plan);
+    if pushes || !routes.is_empty() {
         for required in [
             "Java_exact_android_Native_appCreate",
             NATIVE_IN_APP_EXPORT,
             "Java_exact_android_Native_open",
         ] {
             reject_if!(!android_exports.contains(required) =>
-                "Android protocol routes need {required} in {HYBRID_LIB}");
+                "Android protocol routes and push need {required} in {HYBRID_LIB}");
         }
     }
     {
@@ -1077,7 +1102,7 @@ pub(crate) fn verify_hybrid_with(
             let Some(ibc) = ibc_bytes else {
                 bail!("plan declares app sources but {HYBRID_IBC} is missing");
             };
-            exact_js_ibex::IbexAppCarrier::verify_plan_exports(&plan, ibc)
+            exact_js_ibex::IbexAppCarrier::verify_sending(plan, ibc, &[])
                 .map_err(|e| format!("{HYBRID_IBC} export parity failed: {e}"))?;
             reject_if!(!has_ibex_native_class =>
                 "{HYBRID_IBC} is present but DEX is missing {IBEX_NATIVE_CLASS}");
@@ -1118,6 +1143,9 @@ pub(crate) fn verify_hybrid_with(
     // Dynamic NEEDED and packaged `.dynsym` JNI export checks on stored ELF libraries.
     let android_dyn = tools.needed(HYBRID_LIB, android_lib)?;
     check_platform_needed(HYBRID_LIB, &android_dyn)?;
+    assets::check(library_assets, payload(KEEP), |item, hash| {
+        item.extract(hash)
+    })?;
     native::check(&natives, payload(KEEP), |name, data| {
         tools.needed(name, data)
     })?;
@@ -1317,7 +1345,7 @@ pub(crate) fn verify_hybrid_with(
         &services,
         payload(KEEP),
     )?;
-    protocol::verify(&host, HYBRID_ACTIVITY, routes, document)?;
+    protocol::verify(&host, HYBRID_ACTIVITY, routes, document, pushes)?;
 
     let accounted = sizes.android_library
         + sizes.surface_library

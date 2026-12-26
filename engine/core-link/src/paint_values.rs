@@ -520,7 +520,7 @@ pub(super) fn parse(
             let bits = [axis(&origin.x, 1)?, axis(&origin.y, 2)?];
             PaintOp::transform_origin(bits, percent)
         }
-        F::Scale => PaintOp::scale(patch.scale.to_bits()),
+        F::Scale => PaintOp::scale(point(patch.scale.x, patch.scale.y)),
         F::PressOpacity => PaintOp::press_opacity(opacity(patch.press_opacity)?),
         F::PressOpacityTo => PaintOp::press_opacity_to(opacity(patch.press_opacity_to)?),
         F::PressScale if patch.press_scale.is_finite() => {

@@ -151,6 +151,23 @@ pub(super) fn plan_refusals(
                 "Use press with MouseEvent.detail to detect a double click on macOS.",
             );
         }
+        // Other elements are native views, which keep the mouse to themselves.
+        let hears = [
+            NodeType::View,
+            NodeType::Pressable,
+            NodeType::Text,
+            NodeType::Image,
+            NodeType::Svg,
+        ];
+        if exact_core_plan::handles(plan, &node, exact_plan::EventKind::Dblclick)
+            && !hears.iter().any(|kind| *kind as u8 == node.node_type)
+        {
+            refuse(
+                "host.macos.dblclick-target".into(),
+                "AppKit does not send dblclick to this element.".into(),
+                "Put dblclick on a button, a box, a text, an image or an SVG.",
+            );
+        }
         if node.handlers.iter().any(|id| {
             let h = plan.handler(id);
             h.event == exact_plan::EventKind::Panrelease
@@ -249,6 +266,12 @@ pub(super) fn plan_refusals(
         out.push(keyed(
             format!("command.{}", exact_core_plan::PAGE_ZOOM_COMMAND),
             "Page zoom requires a standalone AppKit session with window commands",
+        ));
+    }
+    if is_origin && !plan.reveal_actions().is_empty() {
+        out.push(keyed(
+            "command.scrollIntoView.then",
+            "scrollIntoView with then= requires a standalone Mac app",
         ));
     }
     out.extend(refusals.into_values());

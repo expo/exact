@@ -152,6 +152,13 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
                     && flags.contains(&"exact_native"),
                 "exact_positions",
             ),
+            (
+                plan.later_rows
+                    && !plan.appkit_host
+                    && !plan.development
+                    && flags.contains(&"exact_native"),
+                "exact_later_rows",
+            ),
             (plan.delivery_check, "exact_delivery_check"),
             // An update can bring Markdown to an app that has none.
             (
@@ -184,6 +191,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.field_length, "exact_field_length"),
             (plan.field_decorations, "exact_field_decorations"),
             (plan.inline_atoms, "exact_inline_atoms"),
+            (plan.atom_press, "exact_atom_press"),
             (plan.orientationlock, "exact_orientationlock"),
             (plan.playback.audio, "exact_audio"),
             (
@@ -237,6 +245,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_field_length"),
         (true, "exact_popover_side"),
         (true, "exact_text_popover"),
+        (true, "exact_popover_anchor"),
         (true, "exact_background_layers"),
         (true, "exact_wall_clock"),
         (true, "exact_localized"),
@@ -249,6 +258,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, IOS_DEVELOPMENT),
         (true, "exact_modal_blur"),
         (true, "exact_share_html"),
+        (true, "exact_reveal_results"),
         (true, "exact_key_routes"),
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
@@ -340,6 +350,8 @@ pub struct CoreArchivePlan {
     pub reader_links: bool,
     pub mac_table: bool,
     pub mac_type_select: bool,
+    /// An AppKit box moves under a drag and sends `swipeleft` or `swiperight`.
+    pub mac_swipes: bool,
     pub font_smoothing: bool,
     pub list_selection: bool,
     pub selection_events: bool,
@@ -351,6 +363,7 @@ pub struct CoreArchivePlan {
     pub field_length: bool,
     pub popover_side: bool,
     pub text_popover: bool,
+    pub popover_anchor: bool,
     pub background_layers: bool,
     pub mac_split_resize: bool,
     pub mac_replacements: bool,
@@ -365,6 +378,8 @@ pub struct CoreArchivePlan {
     pub host_requires_std: bool,
     pub paint_order: bool,
     pub positions: bool,
+    /// A page of the app can have rows far below its port, which follow its first frame.
+    pub later_rows: bool,
     /// Enable `ibex-carrier` when `app.ibc` ships beside `app.contract` (LLP 1208, P9).
     pub ibex_carrier: bool,
     pub app_http: bool,
@@ -385,6 +400,7 @@ pub struct CoreArchivePlan {
     pub sounds: bool,
     pub field_decorations: bool,
     pub inline_atoms: bool,
+    pub atom_press: bool,
     pub orientationlock: bool,
     pub playback: crate::admit::Playback,
     pub bar_menus: bool,
@@ -425,6 +441,8 @@ pub struct CoreArchivePlan {
     pub modal_blur: bool,
     /// A `share` with an HTML version of its text.
     pub share_html: bool,
+    /// A reveal with `then=`.
+    pub reveal_results: bool,
     pub root_settings: bool,
     pub watch_state: bool,
     /// An AppKit plan that opens a second window and persists root state: its
@@ -553,6 +571,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.interest, "exact_interest"),
         (plan.popover_side, "exact_popover_side"),
         (plan.text_popover, "exact_text_popover"),
+        (plan.popover_anchor, "exact_popover_anchor"),
         (plan.background_layers, "exact_background_layers"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
@@ -560,6 +579,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_characters, "exact_mac_characters"),
         (mac && plan.mac_table, "exact_mac_table"),
         (mac && plan.mac_type_select, "exact_mac_type_select"),
+        (mac && plan.mac_swipes, "exact_mac_swipes"),
         (mac && plan.font_smoothing, "exact_font_smoothing"),
         (plan.list_selection, "exact_list_selection"),
     ])
@@ -587,6 +607,7 @@ fn host_cfgs(
         (mac && plan.shared_settings, SHARED_SETTINGS),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.share_html, "exact_share_html"),
+        (plan.reveal_results, "exact_reveal_results"),
         (plan.selection_events, "exact_selection_events"),
         (plan.composition, "exact_composition"),
         (plan.sizing_titles, "exact_sizing_titles"),

@@ -39,7 +39,8 @@ component App:
 
 This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 
-- `a11y-merge=true` joins the text and `alt` into one label. With `role="group"` the first message appears in the browser's accessibility tree as a group named "Garden club, Picnic on Sunday, Unread". The button stays a separate stop.
+- `a11y-merge=true` joins the text and `alt` into one label. With `role="group"` the first message appears in the browser's accessibility tree as a group named "Garden club, Picnic on Sunday, Unread". On iOS that name is one text item in VoiceOver. On macOS it is a group with that name. The button stays a separate stop.
+- On iOS, a group that also holds a button or other visible content stays a container. VoiceOver reads its name on entering it, so put the button beside the group, as above, when the name must be a stop of its own.
 - Use a literal `true` or `false` for `a11y-merge`. Keep it inside the `for` and omit `aria-label` on the same element.
 - A child stays out of the label while its own `display` or `aria-hidden` attribute, or one on an element around it inside the group, hides it. With `text "Answer" display=(shown ? "flex" : "none")`, a screen reader reads the answer only while `shown` is true. `aria-hidden=(!shown)` does the same for the label but leaves the text on screen.
 - Write that `display` as an attribute (or in a `style` with parameters). Text hidden by `visibility`, `opacity`, `@media` or a `style` without parameters stays in the label.
@@ -58,7 +59,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 - These hosts ignore an `id` that they cannot match, without a message. A field then has no name unless it also has an `aria-label` or a `label` around it with a title.
 - `aria-description` adds a hint on the web and on iOS. macOS and Android accept it without using it, and Linux and Windows refuse it.
 - `aria-describedby` describes a control with the text of another element on the web, Linux and Windows. For example, `button "Save" press=save aria-describedby="help"` takes its description from `text "Saves a copy" id="help"`. iOS, macOS and Android accept the attribute without using it.
-- On Linux, `aria-describedby` works on buttons, links, checkboxes, switches, sliders and single-line text fields. A `select` and a date, time or file input keep a description of their own, such as the current value. A `textarea` accepts the attribute, but a screen reader gets no description from it.
+- On Linux, `aria-describedby` works on buttons, links, checkboxes, switches, sliders and text fields, including `textarea`. A `select` and a date, time or file input keep a description of their own, such as the current value.
 - Put help that everyone needs in visible text.
 
 ## Read a title before the label above it
@@ -90,6 +91,7 @@ component App:
 The source is drawn above the title. VoiceOver reads the title, the source and the button as three stops, then moves to the next row.
 
 - `order` takes a whole number and works among the children of one `row`, `column`, flex or grid box. Lower numbers come first, and the default is 0. It cannot move an element out of its row.
+- Where two of them overlap, the one with the higher `order` is drawn on top and takes the touch. A `z-index` still decides first.
 - On the web and macOS, Tab also follows the order in the view, so moving a button with `order` does not change when Tab reaches it.
 - On macOS, give a `popover` an `aria-label`. Without a name, AppKit reads its texts in the order they are drawn.
 - Keep the two orders the same unless the reading order makes better sense on its own. A sighted person who uses a screen reader or Tab sees the focus jump where they differ.
@@ -102,7 +104,7 @@ A state that a host does not pass on is silent there, even though `exact check` 
 | --- | --- | --- | --- | --- | --- | --- |
 | `disabled` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `aria-selected`, `aria-checked`, `aria-pressed` | Yes | As "selected" | Yes | Yes | On the matching role | Selected and checked on matching roles |
-| `aria-expanded` | Yes | No | No | Android 16 and later | Yes | On pressable controls |
+| `aria-expanded` | Yes | No | On a button | Android 16 and later | Yes | On pressable controls |
 | `aria-invalid` | Yes | No | No | Yes | On fields | No (refused outside fields) |
 | `aria-busy` | Yes | No | No | No | Yes | No |
 | `aria-current`, `aria-required`, `aria-disabled` | Yes | No | No | No | Refused | Refused |
@@ -112,7 +114,7 @@ A state that a host does not pass on is silent there, even though `exact check` 
 | `aria-roledescription` | Yes | No | No | No | Refused | Refused |
 
 - Use `disabled`, not `aria-disabled`.
-- For a section that opens, change the button's text too, such as "Show options" and "Hide options". On iOS and macOS, `aria-expanded` alone says nothing.
+- For a section that opens, change the button's text too, such as "Show options" and "Hide options". On iOS, `aria-expanded` alone says nothing.
 - On Linux, use `input type="checkbox" switch` for a switch. A `button role="switch"` says whether it is on only in an app that [draws its own window](platforms/linux.md#run-and-build-the-app), and is silent about it in a GTK window.
 
 See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web) for examples of buttons and fields that change with state.
@@ -123,7 +125,7 @@ On the web, a `list virtualized=true` with no role numbers its rows for you. So 
 
 Write the positions yourself when the app has loaded only part of the set, in a virtualized list of sections with a `listStyle`, or when you build a partial list from other elements. Give each item its position in the full set. This web listbox shows the third of 200 options.
 
-```contract
+```text
 column role="listbox" aria-label="Fruits" aria-multiselectable=true aria-readonly=false:
   row role="option" aria-selected=true aria-posinset=3 aria-setsize=200:
     text "Apple"
@@ -195,7 +197,7 @@ The hosts move the screen reader themselves when a screen changes:
 - On the web, iOS, macOS and Android, it hides that part from input and from the screen reader.
 - On Linux and Windows, it blocks input and reports the controls in that part as disabled. They stay in the accessibility tree.
 
-On iOS, macOS, Android, Linux and Windows, a modal `dialog` without a `popover` attribute still works inside an inert part, so an action in the dialog can lock the page behind it. An `inert` on the dialog itself, or on a part of it, still applies, and a popover is inert with the page around it. On the web, place the modal `dialog` beside the inert part instead. Inside it, form controls and some buttons in a `for` loop ignore input.
+A modal `dialog` without a `popover` attribute still works inside an inert part, so an action in the dialog can lock the page behind it. An `inert` on the dialog itself, or on a part of it, still applies, and a popover is inert with the page around it. On the web, controls, focus and keys work in such a dialog, but drags, swipes, video and audio that your app plays, views from native modules, block handles and Tab inside a popover do not. If the dialog needs one of those, place it beside the inert part.
 
 On macOS, buttons, links and form controls without text, such as a checkbox or a select, follow the system Keyboard Navigation setting. Set `host.macos.keyboardNavigation` to `true` in `app.json` to include them even when that setting is off. Tab and Shift-Tab then leave a text area. Set `tabindex=0` on one button or link to make it a stop without either setting. An explicit `tabindex=-1` still skips a control.
 
@@ -232,7 +234,28 @@ component App:
 - **Swipe to delete.** Give the row a visible delete button too. The web, Linux and Windows refuse `delete` on a row.
 - **Sliders.** VoiceOver on iOS and TalkBack on Android adjust an `input type="range"`. TalkBack moves it by one step, or by a twentieth of its range with `step="any"`. It reads `aria-valuetext` if you give one, and the number otherwise.
 
-You cannot add custom actions of your own.
+### Offer a button's press on another element
+
+A screen reader's user can act on an item without first finding its button. Give the item `aria-actions` with the `id` of the button, or several ids separated by spaces:
+
+```contract
+component App:
+  state playing = false
+  action play:
+    playing = !playing
+  view:
+    column:
+      text "Example sentence" aria-actions="listen"
+      button "Listen" id="listen" press=play
+      text (playing ? "Playing" : "Paused")
+```
+
+With VoiceOver on "Example sentence", "Listen" is in the Actions rotor on iOS and in the actions menu (VO-Command-Space) on macOS. It presses the button and leaves VoiceOver on the sentence.
+
+- The action has the button's name. It goes away while the button is disabled or not shown.
+- Each id is a literal `id` of a `button` with `press` in the same component. In a list, put both in the same row.
+- Use the attribute on a `text`, a `button`, a `link` or an element with a widget role. Keep the button visible for everyone else.
+- Browsers are still adding support, so a web reader may have only the button. Android, Linux and Windows refuse the attribute, and `exact check` names the line to change.
 
 ## Adapt to the reader's settings
 
@@ -278,7 +301,7 @@ A terminal app is characters on a grid. A screen reader reads what the terminal 
 
 Save this test in `app.test.contract` beside the inbox example. Run `exact test` to check the button's name and the text of the live region.
 
-```contract
+```contract-test
 test "archiving a message says so":
   expect name "archive-m1" == "Archive Picnic on Sunday"
   tap "archive-m1"

@@ -525,6 +525,35 @@ fn distinguishes_computed_touch_action_from_other_computed_styles() {
 }
 
 #[test]
+fn native_checks_warn_about_settings_that_only_the_web_uses() {
+    let source = br#"routes nav:
+  home "/"
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      text "Trips"
+"#;
+    let manifest = br#"{
+      "app": {"id": "com.example.trips", "name": "Trips"},
+      "shortcuts": [{"name": "Trips", "url": "/"}],
+      "file_handlers": []
+    }"#;
+    let files: super::Files = &[("app.contract", source), ("app.json", manifest)];
+    for host in ["ios", "android", "macos"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        let [warning] = out.findings.as_slice() else {
+            panic!("{host}: {:?}", out.findings);
+        };
+        assert_eq!(warning.id, "check.warning");
+        assert_eq!(warning.actual.as_deref(), Some("shortcuts"));
+    }
+    assert!(run("exact check web", files).0.findings.is_empty());
+}
+
+#[test]
 fn ios_warns_only_for_purposes_missing_from_the_selected_providers() {
     let source = br#"use allowed from "local/where"
 use scan from "local/camera"
@@ -886,7 +915,7 @@ pub(super) const ACCOUNT: Files = &[
 ];
 
 #[test]
-fn passkeys_answer_on_apple_hosts_and_the_web() {
+fn passkeys_answer_on_apple_hosts_android_and_the_web() {
     fn says(op: &str, files: Files, correction: &str) {
         let (out, _) = run(op, files);
         assert!(
@@ -903,14 +932,16 @@ fn passkeys_answer_on_apple_hosts_and_the_web() {
         ("exact check ios", ACCOUNT),
         ("exact check macos", ACCOUNT),
         ("exact check web", ACCOUNT),
-        // A page belongs to its own domain.
+        ("exact check android", ACCOUNT),
+        // Only an Apple app names its domain.
         ("exact check web", &page),
+        ("exact check android", &page),
         ("exact test", ACCOUNT),
     ] {
         let (out, _) = run(op, files);
         assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
     }
-    for host in ["android", "linux", "windows"] {
+    for host in ["linux", "windows"] {
         let op = format!("exact check {host}");
         says(&op, ACCOUNT, "Offer another way to sign in");
     }
@@ -956,6 +987,70 @@ test "{status}":
     let report = format!("{:?} {}", out.findings, out.result);
     assert!(report.contains("cancelled") && report.contains("other"));
     assert!(!report.contains(secret), "{report}");
+}
+
+#[test]
+fn local_auth_answers_on_supported_hosts() {
+    let entry = include_bytes!("../../../modules/packages/local-auth/tests/unlock/app.contract");
+    let manifest = include_bytes!("../../../modules/packages/local-auth/tests/unlock/app.json");
+    let tests =
+        include_bytes!("../../../modules/packages/local-auth/tests/unlock/app.test.contract");
+    let files = [
+        ("app.json", &manifest[..]),
+        ("app.contract", &entry[..]),
+        ("app.test.contract", &tests[..]),
+    ];
+    for op in [
+        "exact check ios",
+        "exact check android",
+        "exact check macos",
+        "exact test",
+    ] {
+        let (out, _) = run(op, &files);
+        assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+    }
+    for host in ["web", "linux", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        let id = "contract-module-target-unsupported";
+        // The web names the finding itself; the other hosts report the compiler's.
+        let refused =
+            out.findings.iter().any(|f| f.id == id) || finding(&out, &format!("[{id}]")).is_some();
+        assert!(refused, "{host}: {:?}", out.findings);
+    }
+    // Touch ID needs no explanation.
+    let silent = String::from_utf8_lossy(manifest)
+        .replace("NSFaceIDUsageDescription", "NSCameraUsageDescription");
+    let (out, _) = run(
+        "exact check macos",
+        &[("app.json", silent.as_bytes()), files[1]],
+    );
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    for (host, from, to, code) in [
+        ("ios", r#"["local-auth"]"#, "[]", "manifest-grant-missing"),
+        (
+            "ios",
+            "NSFaceIDUsageDescription",
+            "NSCameraUsageDescription",
+            "manifest-usage-description-missing",
+        ),
+        (
+            "android",
+            "android.permission.USE_BIOMETRIC",
+            "android.permission.CAMERA",
+            "manifest-android-permission-missing",
+        ),
+    ] {
+        let lacking = String::from_utf8_lossy(manifest).replace(from, to);
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.json", lacking.as_bytes()), files[1]],
+        );
+        assert!(
+            finding(&out, &format!("[{code}]")).is_some(),
+            "{host} {code}: {:?}",
+            out.findings
+        );
+    }
 }
 
 #[test]

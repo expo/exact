@@ -663,6 +663,15 @@ impl Emitter<'_> {
                 *span,
             ));
         }
+        let receives = |m: &&contract_syntax::MutationDecl| {
+            m.mode == contract_syntax::MutationMode::Parallel && m.then.is_some()
+        };
+        if let Some(m) = self.root.mutations.iter().find(receives) {
+            return Err(refuse(
+                "Lean cannot represent `then` on a `parallel` mutation. Check the action with a hostless test",
+                m.span,
+            ));
+        }
         Ok(())
     }
 
@@ -1263,6 +1272,9 @@ impl Emitter<'_> {
             }
             Stmt::Assign { target, expr, .. } => {
                 format!("(.assign {} {})", string(target), self.expr(expr)?)
+            }
+            Stmt::Command { args, .. } if contract_lower::expr::reveal_then(args).is_some() => {
+                return Err(refuse("the end of a scroll is outside the model", s.span()))
             }
             Stmt::Command { name, args, .. } => {
                 // The arguments in the order the runner receives them, `none`

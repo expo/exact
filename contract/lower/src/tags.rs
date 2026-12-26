@@ -84,13 +84,7 @@ pub fn tag(name: &str) -> Option<Tag> {
             ],
             &[(PropId::SemanticTag, "widget-surface")],
         ),
-        "column" => view(
-            &[
-                (StyleId::Display, "flex"),
-                (StyleId::FlexDirection, "column"),
-            ],
-            &[],
-        ),
+        "column" => view(COLUMN, &[]),
         "row" => view(
             &[(StyleId::Display, "flex"), (StyleId::FlexDirection, "row")],
             &[],
@@ -683,6 +677,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "-exact-accessibility-default-focus" => Prop(AccessibilityDefaultFocus),
         "action" => Prop(Action),
         "aria-label" => Prop(AccessibilityLabel),
+        "aria-actions" => Prop(AccessibilityActions),
         "-exact-menu" => Prop(MenuPlacement),
         "-exact-menu-remove" => Prop(MenuRemove),
         "-exact-menu-keys" => Prop(MenuKeys),
@@ -997,6 +992,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "tabIndex" => "tabindex",
         "hint" | "accessibilityHint" => "aria-description",
         "headingLevel" => "aria-level",
+        "accessibilityActions" | "accessibilityCustomActions" => "aria-actions",
         "accessibilityDefaultFocus" => "-exact-accessibility-default-focus",
         "neutralValue" => "-exact-neutral-value",
         "inputMode" | "keyboardType" => "inputmode",
@@ -1422,3 +1418,9 @@ impl crate::Lowerer<'_> {
         })
     }
 }
+
+/// The layout of a `column`.
+pub(crate) const COLUMN: &[(StyleId, &str)] = &[
+    (StyleId::Display, "flex"),
+    (StyleId::FlexDirection, "column"),
+];

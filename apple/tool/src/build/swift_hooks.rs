@@ -244,6 +244,27 @@ pub(super) fn fades_disabled(plan: &exact_plan::Plan) -> bool {
     })
 }
 
+/// The engine gives the next far rows of a new page to a take that finds nothing else. One
+/// take a frame lets a transition start, and run, between them. While rows wait, at most one
+/// take in a row finds nothing.
+const LATER_ROWS_HOOK: &str = r#"@MainActor final class LaterRows: NSObject {
+  private weak var view: SessionView?
+  private var empty = 0
+  init(_ view: SessionView) { self.view = view }
+  @objc func frame(_ link: CADisplayLink) {
+    guard let view, empty < 2 else { return link.invalidate() }
+    guard view.acknowledgement == nil else { return }
+    view.take()
+    empty = view.acknowledgement == nil ? empty + 1 : 0
+  }
+}
+@MainActor func takeLaterRowsHook(_ view: SessionView, _ revision: Revision) {
+  guard !revision.entries.isEmpty else { return }
+  CADisplayLink(target: LaterRows(view), selector: #selector(LaterRows.frame))
+    .add(to: .main, forMode: .common)
+}
+"#;
+
 /// Optional Swift host hooks emitted into generated `Links.swift`.
 ///
 /// Unselected features and acceptance suites compile to `@inline(__always)` empty
@@ -273,16 +294,20 @@ pub(super) struct SwiftHooks {
     pub shortcuts: bool,
     pub press_detail: bool,
     pub popover_side: bool,
+    pub popover_anchor: bool,
     pub background_layers: bool,
     pub menu_commands: bool,
     pub button_hints: bool,
     pub textarea: bool,
     pub field_selection: bool,
+    pub smart_typing: bool,
     pub field_decorations: bool,
     pub field_atoms: bool,
+    pub field_presses: bool,
     pub decoration_checks: bool,
     pub atom_checks: bool,
     pub field_atom_checks: bool,
+    pub atom_press_checks: bool,
     pub growing_textarea: bool,
     pub markdown: bool,
     pub native_hints: bool,
@@ -300,6 +325,7 @@ pub(super) struct SwiftHooks {
     pub images: bool,
     pub image_companion: bool,
     pub image_events: super::images::ImageEvents,
+    pub later_rows: bool,
     pub image_data: bool,
     pub image_cache_only: bool,
     pub image_edges: bool,
@@ -415,6 +441,7 @@ pub(super) struct SwiftHooks {
     pub gestures: bool,
     pub gesture_commits: bool,
     pub tap_positions: bool,
+    pub percent_knees: bool,
     pub layout_pan: Option<LayoutPan>,
     pub window_host: bool,
     pub back_history: bool,
@@ -523,6 +550,7 @@ impl SwiftHooks {
             decoration_checks, "decorations", "DecorationChecks";
             atom_checks, "atoms", "AtomChecks";
             field_atom_checks, "field-atoms", "FieldAtomChecks";
+            atom_press_checks, "press-atoms", "AtomPressChecks";
             fields_acceptance, "fields", "FieldChecks";
             image_acceptance, "image", "ImageProductChecks";
             list_acceptance, "list", "ListChecks";
@@ -829,7 +857,7 @@ struct HistoryPop {
                 }
             }
             if self.native_hints {
-                out.push_str(&text_input_hints(self.field_selection));
+                out.push_str(&text_input_hints(self.field_selection, self.smart_typing));
             }
             out.when(self.text_styles, TEXT_INPUT_ALIGNMENT);
             out.when(self.typography, TEXT_INPUT_DIRECTION);
@@ -1118,6 +1146,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.image_edges => [super::images::IMAGE_EDGES];
         }
         self.image_events.emit(out);
+        out.when(self.later_rows, LATER_ROWS_HOOK);
         out.when(self.worker_engine, row_raster::WORKER_ENGINE_HOOKS);
         if self.row_raster {
             row_raster::emit_row_raster_hooks(out, self);
