@@ -161,10 +161,20 @@ fn a_forest_knows_from_its_plan_which_rows_can_pass_on_their_children() {
         let row = node(None, 0);
         let leaf = node(Some(row), 0);
         node(Some(row), 1);
-        let passes = match order % 3 {
+        let passes = match order % 5 {
             0 => false,
             1 => {
+                node(None, 1);
+                false
+            }
+            2 => {
                 node(Some(leaf), 0);
+                true
+            }
+            3 => {
+                let second = node(None, 1);
+                let inner = node(Some(second), 0);
+                node(Some(inner), 0);
                 true
             }
             _ => {

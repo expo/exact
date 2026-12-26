@@ -514,3 +514,28 @@ fn direct_field_and_resource_ops_match_evaluator_without_growing_exec_body() {
         assert_eq!(body.run(&p, &mut scope), run(&steps, &p, &mut scope));
     }
 }
+
+#[test]
+fn checking_an_arm_across_a_word_boundary_does_not_mark_it_scoped() {
+    let mut b = PlanBuilder::new(1, 1);
+    let root = b.node(0, None, None, 0, &[], &[], None);
+    let on = b.constant(&Value::Bool(true));
+    for order in 0..45 {
+        b.region(RegionKind::When, Some(root), None, order, on, on, 2);
+    }
+    let p = b.finish().unwrap();
+    let forest = Template::declared(
+        &p,
+        Vec::new(),
+        None,
+        |_, _| Some(LayoutKind::Container),
+        |_, _| Ok(None),
+    )
+    .unwrap()
+    .lower_forest(&p, exact_core_eval::lower)
+    .unwrap();
+    for arm in (0..p.arms.len()).rev() {
+        forest.check_arm(&p, arm as u32).unwrap();
+    }
+    assert!(!(0..p.arms.len()).any(|i| forest.scoped(i)));
+}
