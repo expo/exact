@@ -228,6 +228,7 @@ fn paragraph_handlers(p: &Plan, node: &NodesRow, menus: bool) -> bool {
     node.handlers.iter().all(|h| match p.handler(h).event {
         EventKind::Selectionchange => true,
         EventKind::Contextmenu => menus,
+        EventKind::Atompress => support::ATOM_PRESS,
         _ => false,
     }) && !binds_focus_or_link(p, node)
 }
