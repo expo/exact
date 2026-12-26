@@ -143,6 +143,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.uikit.watch_state, "exact_watch_state"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.uikit.page, "exact_page"),
+        (plan.uikit.activities, "exact_activities"),
     ]));
     if product {
         // An update can bring what the app does not have yet.
@@ -194,6 +195,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.atom_press, "exact_atom_press"),
             (plan.uikit.orientationlock, "exact_orientationlock"),
             (plan.playback.audio, "exact_audio"),
+            (plan.playback.audio_level, "exact_audio_level"),
             (
                 plan.playback.audio_reports || plan.playback.drives_video(),
                 "exact_audio_reports",
@@ -365,6 +367,8 @@ pub struct UIKitFeatures {
     pub(super) section_rows: bool,
     /// The plan reads the scene's visibility or focus, or polls while it is visible.
     pub(super) page: bool,
+    /// The plan reads the push-to-start token.
+    pub(super) activities: bool,
     pub(super) button_metrics: bool,
     pub(super) sheet_return: bool,
     pub(super) modal_blur: bool,

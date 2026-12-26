@@ -163,9 +163,15 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
     },
     CompileAttr {
         name: crate::row_look::ROW_LOOK,
-        accepts: "`-exact-row-look=\"platform\"`",
+        accepts: "`-exact-row-look=\"platform\"`, or `\"count\"` on the `text` that `Count` of `exact:content` draws",
         only: "an element; takes effect when it is a grouped list's row",
         note: "Yields background, border, padding and box-shadow rows to the grouped list's platform row. Elsewhere the element keeps its own look.",
+    },
+    CompileAttr {
+        name: "selected",
+        accepts: "true or false",
+        only: "an `option` of `select multiple`, on web",
+        note: "Whether the option is chosen. The select's `change` hands its action the values of all chosen options as a `string[]`, in the order they are written, and the state it sets decides what stays chosen.",
     },
 ];
 

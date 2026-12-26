@@ -1158,6 +1158,61 @@ test("web push policy allows the published worker on a live Markdown page", asyn
   }
 }, 60_000);
 
+test("the web refuses a badge count that other hosts refuse", async () => {
+  const {implementation} = await import("../../packages/notifications/web/badge.mjs");
+  for (const count of [1.5, -1, 2 ** 31, undefined]) {
+    await expect(implementation().setAppBadge({count})).rejects.toThrow("invalidArgument");
+  }
+});
+
+test("the icon of an installed web app shows and clears its number", async () => {
+  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
+  const app = join(ROOT, "modules/packages/notifications/tests/badge");
+  const dir = mkdtempSync(join(tmpdir(), "exact-badge-"));
+  const site = join(dir, "site");
+  const browser = await suiteBrowser();
+  try {
+    const build = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"]);
+    expect(build.exitCode, build.stdout.toString()).toBe(0);
+    writeFileSync(site + ".json", build.stdout);
+    await withStaticHandler(site, async origin => {
+      const open = async setup => {
+        const page = await browser.newPage();
+        await page.addInitScript(() => {
+          window.badges = [];
+          for (const name of ["setAppBadge", "clearAppBadge"]) {
+            const own = Navigator.prototype[name];
+            Navigator.prototype[name] = function (...args) {
+              window.badges.push([name, ...args]);
+              return own.apply(this, args);
+            };
+          }
+        });
+        if (setup) await page.addInitScript(setup);
+        await page.goto(origin);
+        return page;
+      };
+      const page = await open();
+      await page.getByText("Three", {exact: true}).click();
+      await page.getByText("Clear", {exact: true}).click();
+      await page.getByText("Twelve", {exact: true}).click();
+      await page.getByText("Shown 12").waitFor();
+      expect(await page.evaluate(() => window.badges)).toEqual([["setAppBadge", 3], ["clearAppBadge"], ["setAppBadge", 12]]);
+      const refused = await open(() => {
+        Navigator.prototype.setAppBadge = async () => { throw new DOMException("Off", "NotAllowedError"); };
+      });
+      await refused.getByText("Twelve", {exact: true}).click();
+      await refused.getByText("PermissionDenied").waitFor();
+      const missing = await open(() => { delete Navigator.prototype.setAppBadge; });
+      await missing.getByText("Twelve", {exact: true}).click();
+      await missing.getByText("Unavailable").waitFor();
+    });
+  } finally {
+    await browser.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+}, 60_000);
+
 test("published web push registers on demand and forwards receipt and click", async () => {
   const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
   const app = join(ROOT, "modules/packages/notifications/tests/alerts");

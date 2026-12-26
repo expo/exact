@@ -2259,6 +2259,7 @@ grow = [
   [2, "Show a page or a Mac window full screen from a press."],
   [30, "Match the corners and footers of UIKit's inset-grouped lists."],
   [4079, "Send all pointer input to an app's own canvas and exchange messages with it, animate SVG drawings, put symbols and edges on inline elements, keep the line height that mixed fonts ask for, list page commands in the app icon's menu, and answer scrollMetrics."],
+  [13, "Open an app's first app.ts, copied text, sound or fully shaped text in a macOS development host that is already compiled, and say why a host compiles again (LLP 1172.008.002 D1)."],
 ]
 
 [[piece]]
@@ -3535,6 +3536,8 @@ grow = [
   [27, "A guard that refuses a person's tab from the start leaves the open screen and the other tabs alone (LLP 1212.001 D1)."],
   [16, "End a kept answer when the server refuses it."],
   [3004, "Read the language around an element, report row swipes and scroll metrics, select list rows one at a time, keep rows beside changing content, share a module stream, and add text functions to Contract."],
+  [28, "A `reset` deletes every kept answer on native platforms, and an answer to a request from before it is not kept (LLP 1240.004 D2)."],
+  [26, "a `reset` in any window ends the kept answers of the app, and its host stores that at once"],
 ]
 
 [[piece]]
@@ -6832,6 +6835,7 @@ grow = [
   [2, "Complete the controls of the search field in an iOS header."],
   [32, "Show a page or a Mac window full screen from a press."],
   [1896, "Give buttons the accent and a second line, report display settings, put symbols on inline elements, complete the tab sidebar, show tabs as a segmented control, and give headings their role."],
+  [73, "Open an app's first app.ts, copied text, sound or fully shaped text in a macOS development host that is already compiled, and say why a host compiles again (LLP 1172.008.002 D1)."],
   [12, "Record which elements VoiceOver reads by their name, so that no attribute query asks a text for its role (LLP 1172.015 E3)."],
 ]
 

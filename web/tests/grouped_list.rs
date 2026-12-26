@@ -274,6 +274,35 @@ component App:
 "#
             .into(),
         );
+        emit(
+            format!("counts-{development}"),
+            r#"use Badge, Count from "exact:content"
+routes nav:
+  home "/"
+  notes "/notes"
+component App:
+  state unread = 128
+  state open = 0
+  action change:
+    unread = 0
+    open = 1
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button "Change" press=change
+      list listStyle="inset-grouped":
+        section:
+          link href="/notes" testId="notes":
+            text "Notes about the garden and all that grows in it"
+            Count(value=unread)
+          link href="/notes" testId="tasks":
+            text "Tasks"
+            Count(value=open)
+          link href="/notes" testId="badge":
+            text "Drafts" flex=1 min-width=0
+            Badge(label="0", tint=none)
+"#
+            .into(),
+        );
         let spacing = app.join("app.forma");
         std::fs::write(&spacing, "forma gaps\n\ntheme\n  space = 40px\n").unwrap();
         emit(
