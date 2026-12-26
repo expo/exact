@@ -75,24 +75,24 @@ fn a_loop_ends_with_the_page_that_started_it() {
     const APP: &str = r#"sound "assets/tick.wav"
 routes nav:
   home "/":
-song "/song"
-more "/more" modal
+    song "/song"
+    more "/more" modal
 component App:
   action loop:
-playSound("assets/tick.wav", loop=true)
+    playSound("assets/tick.wav", loop=true)
   action once:
-playSound("assets/tick.wav")
+    playSound("assets/tick.wav")
   action open(path: string):
-nav = push(nav, path)
+    nav = push(nav, path)
   action leave:
-nav = back(nav)
+    nav = back(nav)
   view:
-main navigationBack="leave":
-  button "Loop" press=loop testId="loop"
-  button "Once" press=once testId="once"
-  button "Song" press=open("/song") testId="song"
-  button "More" press=open("/more") testId="more"
-  button "Back" press=leave testId="back"
+    main navigationBack="leave":
+      button "Loop" press=loop testId="loop"
+      button "Once" press=once testId="once"
+      button "Song" press=open("/song") testId="song"
+      button "More" press=open("/more") testId="more"
+      button "Back" press=leave testId="back"
 "#;
     let dir = tempfile::tempdir().unwrap();
     let tick = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
