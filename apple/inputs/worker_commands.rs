@@ -28,11 +28,7 @@ pub(super) struct Sounds {
 impl WorkerCore {
     pub(super) fn publish_host_commands(&mut self) -> bool {
         #[allow(unused_mut)]
-        let mut wake = false;
-        #[cfg(any(exact_host_appkit, test))]
-        {
-            wake |= std::mem::take(&mut self.deadline_changed);
-        }
+        let mut wake = std::mem::take(&mut self.deadline_changed);
         #[cfg(exact_wakelock)]
         {
             // The held bit can change on a turn that publishes no scene.

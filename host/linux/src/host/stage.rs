@@ -103,6 +103,12 @@ impl<
         self.asked_window.take()
     }
 
+    /// `true` when the app wants its window to fill the display, `false` when it wants it back.
+    #[cfg(feature = "full-screen")]
+    pub fn take_screen(&mut self) -> Option<bool> {
+        self.asked_screen.take()
+    }
+
     /// Refill a locally drawn list before resolving the press. Only the
     /// final state is frozen. The list program excludes scroll handlers.
     #[cfg(feature = "desktop")]
@@ -303,6 +309,10 @@ impl<
             ("hideWindow", _) => self.asked_window = Some(false),
             #[cfg(feature = "kept-window")]
             ("focus", None) => self.asked_window = Some(true),
+            #[cfg(feature = "full-screen")]
+            ("requestFullscreen" | "exitFullscreen", _) => {
+                self.asked_screen = Some(name == "requestFullscreen");
+            }
             #[cfg(feature = "web-links")]
             ("setScheme", Some(scheme)) => {
                 self.scheme = match scheme {
@@ -312,26 +322,26 @@ impl<
                 };
                 self.recolour();
             }
-            #[cfg(feature = "pages")]
+            #[cfg(any(feature = "pages", feature = "reader"))]
             ("postMessage", Some(text)) => {
                 if let [_, id, _] = arguments {
                     let id = id.as_str().unwrap_or_default();
-                    self.asks.push((id.into(), pages::Ask::Post(text.into())));
+                    self.asks.push((id.into(), asks::Ask::Post(text.into())));
                 }
             }
-            #[cfg(feature = "pages")]
+            #[cfg(any(feature = "pages", feature = "reader"))]
             ("reload", Some(id)) => {
                 let whole = arguments.get(1) == Some(&Value::Bool(true));
-                self.asks.push((id.into(), pages::Ask::Reload { whole }));
+                self.asks.push((id.into(), asks::Ask::Reload { whole }));
             }
             #[cfg(feature = "pages")]
             ("navigate", Some(id)) => {
                 let address = arguments.get(1).and_then(Value::as_str).unwrap_or_default();
                 match exact_core_link::reader::page_address(address) {
-                    Some(address) => self.asks.push((id.into(), pages::Ask::Navigate(address))),
+                    Some(address) => self.asks.push((id.into(), asks::Ask::Navigate(address))),
                     None => {
                         eprintln!("navigate takes an http or https address or about:blank, not {address:?}");
-                        self.asks.push((id.into(), pages::Ask::Refused));
+                        self.asks.push((id.into(), asks::Ask::Refused));
                     }
                 }
             }
@@ -339,11 +349,11 @@ impl<
             ("traverseHistory", Some(id)) => {
                 if let Some(Value::Number(delta)) = arguments.get(1) {
                     self.asks
-                        .push((id.into(), pages::Ask::Traverse(*delta as i32)));
+                        .push((id.into(), asks::Ask::Traverse(*delta as i32)));
                 }
             }
             #[cfg(feature = "pages")]
-            ("stopLoading", Some(id)) => self.asks.push((id.into(), pages::Ask::Stop)),
+            ("stopLoading", Some(id)) => self.asks.push((id.into(), asks::Ask::Stop)),
             ("blur", _) => {
                 self.blur = self.editor.as_ref().map(|e| e.field);
                 self.stale |= self.blur.is_some();

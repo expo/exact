@@ -640,6 +640,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // @ref LLP 1075.003 §3.5 — the route's content scroll view, by HTML id.
         "navigationScroll" => Prop(NavigationScroll),
         "searchResultsPlacement" => Prop(SearchResultsPlacement),
+        "searchScopeActivation" => Prop(SearchScopeActivation),
+        "searchBarPlacement" => Prop(SearchBarPlacement),
         // @ref LLP 1116.004 D1.2 — a wide window's split: "none", or the list column's width.
         "navigationSplit" => Prop(NavigationSplit),
         // @ref LLP 1075.003.000 — the node the app's native code receives.

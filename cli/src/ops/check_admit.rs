@@ -178,8 +178,9 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "select.child" => "Return only option elements inside a select.",
         _ if picture_in_picture(key) => "Keep the video inline on this host. Remove the picture-in-picture commands and listeners.",
         "command.requestFullscreen" | "handlers.event.fullscreenchange" => "Remove this use from the native entry. Only the web can show an individual element full screen.",
-        "command.exitFullscreen" => "Remove this call from this entry. Only the web and macOS support it.",
+        "command.requestFullscreen.window" | "command.exitFullscreen" => "Remove this call from this entry. Only the web, macOS and Windows can show a whole page or window full screen.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
+        "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => "Only the web answers what is under a point. Put the handler on each element that can be under it, or compare the point with `frame(id)`.",
         "command.format" => FORMAT_REPAIR,
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
         "style.fit" => "Omit `text-fit`. `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"` cuts off a long line at its font size.",
@@ -191,6 +192,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "style.control_size" => "Omit `-exact-control-size` to use the default size for this control.",
         "style-binding.control-inheritance" => "Give this control a fixed `direction` and `appearance`. A native text field follows the direction of the words in it.",
         "handlers.event.paste" => "Use `input` or `change` to read the updated field value, including pasted text.",
+        exact_core_plan::presentation::CANCEL_PRESS => "Omit `cancel-press`. A drag on this host cancels the press after a few pixels.",
         "prop.decorations" => "Omit `decorations` to keep the plain editable text on this host.",
         "value.SwipeActions" => "Use explicit action buttons on this host. SwipeActions requires iOS or macOS.",
         "node.Audio" => "Omit audio from this entry. Use audio on the web, on Android or in a standalone iOS app. On Android, omit `currentTime`.",
@@ -696,6 +698,11 @@ fn span_to_range(
 
 #[test]
 fn select_repairs_distinguish_host_support_from_invalid_children() {
+    for name in ["elementFromPoint", "elementsFromPoint"] {
+        assert!(binding_repair(&format!("stdlib.{name}"))
+            .unwrap()
+            .contains("Only the web"));
+    }
     assert!(binding_repair("select.options")
         .unwrap()
         .contains("button for each choice"));

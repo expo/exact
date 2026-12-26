@@ -205,23 +205,26 @@ fn window_links(plan: &Plan, appkit: bool, opens: impl Fn(&str) -> bool) -> bool
 }
 
 pub fn plan_uses_menu_placement(plan: &Plan, token: &str) -> bool {
-    plan.bindings.iter().any(|binding| {
-        if !binding.is_prop(PropId::MenuPlacement) {
-            return false;
-        }
-        let Some(value) = literal_string(plan, binding.expr) else {
-            return true;
-        };
-        // A custom title can itself contain a placement token.
-        let (before, after) = match value.split_once("menu(") {
-            Some((head, title)) => (head, title.split_once(')').map_or("", |(_, tail)| tail)),
-            None => (value, ""),
-        };
-        before
-            .split_whitespace()
-            .chain(after.split_whitespace())
-            .any(|id| id == token)
-    })
+    let mut bindings = plan.bindings.iter();
+    bindings.any(|binding| binding_uses_menu_placement(plan, &binding, token))
+}
+
+pub fn binding_uses_menu_placement(plan: &Plan, binding: &BindingsRow, token: &str) -> bool {
+    if !binding.is_prop(PropId::MenuPlacement) {
+        return false;
+    }
+    let Some(value) = literal_string(plan, binding.expr) else {
+        return true;
+    };
+    // A custom title can itself contain a placement token.
+    let (before, after) = match value.split_once("menu(") {
+        Some((head, title)) => (head, title.split_once(')').map_or("", |(_, tail)| tail)),
+        None => (value, ""),
+    };
+    before
+        .split_whitespace()
+        .chain(after.split_whitespace())
+        .any(|id| id == token)
 }
 
 #[derive(Default)]
@@ -241,7 +244,10 @@ pub fn listeners(plan: &Plan, event: EventKind) -> impl Iterator<Item = (NodesId
 
 pub fn key_listeners(plan: &Plan) -> KeyListeners {
     let mut keys = KeyListeners::default();
-    for (_, node) in listeners(plan, EventKind::Key) {
+    let hears = |node: &NodesRow| {
+        crate::handles(plan, node, EventKind::Key) || crate::handles(plan, node, EventKind::Keyup)
+    };
+    for node in plan.nodes.iter().filter(hears) {
         keys.editor |= node.node_type == NodeType::TextInput as u8;
         // Even one listener under a repeated template can have several instances.
         keys.multiple = keys.any
@@ -489,7 +495,7 @@ const DIALOG: u8 = 16;
 const DIALOG_PART: u8 = 32;
 const SNAP: u8 = 64;
 #[cfg(not(exact_core_no_std))]
-const PRESENTATION: u8 = 128;
+pub const PRESENTATION: u8 = 128;
 
 fn view_root(plan: &Plan) -> Option<NodesRow> {
     plan.nodes.iter().find(|node| {
@@ -517,7 +523,9 @@ pub(crate) fn uikit_scene(host: crate::AdmissionHost, column: Option<crate::Styl
 
 pub(crate) fn handlers(plan: &Plan, selection: bool) -> u8 {
     #[cfg(not(exact_core_no_std))]
-    if crate::presentation::hears_pan(plan) || (selection && crate::uses_selection_group(plan)) {
+    if crate::presentation::hears_pan(plan)
+        || (selection && crate::uses_selection_group(plan, false))
+    {
         return PRESENTATION;
     }
     let _ = (plan, selection);
@@ -679,6 +687,7 @@ native_readers! {
         "scroll-spacing" => [scroll_spacing],
         "web-links" => [web_links],
         "kept-window" => [kept_window],
+        "full-screen" => [full_screen],
         "frame-moves" => [frame_moves],
         "before-unload" => [before_unload],
         "gtk-live" => [live_delivery],
@@ -764,6 +773,8 @@ impl NativeTables {
             "command.openURL" => self.web_links,
             #[cfg(feature = "kept-window")]
             "command.hideWindow" => self.kept_window,
+            #[cfg(feature = "full-screen")]
+            "command.requestFullscreen.window" | "command.exitFullscreen" => self.full_screen,
             #[cfg(feature = "frame-moves")]
             "command.navigate"
             | "command.traverseHistory"
@@ -860,6 +871,13 @@ impl NativeTables {
     #[cfg(feature = "kept-window")]
     pub const fn with_kept_window(mut self) -> Self {
         self.kept_window = true;
+        self
+    }
+
+    /// A portable presenter whose window can fill its display.
+    #[cfg(feature = "full-screen")]
+    pub const fn with_full_screen(mut self) -> Self {
+        self.full_screen = true;
         self
     }
 
@@ -1021,7 +1039,6 @@ fn check_sheet(
         _ => return,
     };
     use crate::AdmissionHost::{Portable, UIKit};
-    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
     // A portable document keeps its popover and validates the optional sheet metadata.
     let panel = sheet_host == UIKit || (!cfg!(exact_native) && sheet_host == Portable);
     let dialog = supports_sheets(sheet_host) && sheet_dialog(plan, node)
@@ -1029,10 +1046,7 @@ fn check_sheet(
     let routed = binding.id == PropId::NavigationGrabber as u16
         && !crate::sites::dialog_block(plan, node)
         && node_bindings(plan, node).any(|b| b.is_prop(PropId::NavigationKey))
-        && plan
-            .routes
-            .iter()
-            .any(|r| matches!(r.presentation, Sheet | ModalOnCompact));
+        && crate::route_sheets(plan);
     if !dialog && !routed {
         let key = crate::binding_name(binding);
         *admission.missing.entry(key).or_default() += 1;

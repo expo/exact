@@ -134,7 +134,7 @@ enum Running {
     Module(ModuleAsk),
     /// Answers on the session's thread.
     Inline(ModuleWorker, ModuleNotice),
-    /// The functions of an authored test, whose replies the session can hold.
+    /// The functions of `app.ts`, whose requests the session answers.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Script(crate::scripts::Scripts),
 }
@@ -177,6 +177,11 @@ pub(crate) fn failed(source: &str, why: &str) -> Reply {
     let kind = CallFailureKind::Unavailable;
     let message = format!("{source}: {why}");
     Reply::Called(Err(CallFailure::new(kind, message)))
+}
+
+/// The answer to a call of a session actor that a reset has ended.
+pub(crate) fn retired(source: &str) -> Reply {
+    failed(source, "[js:retired]")
 }
 
 impl<C> Carried<C> {
@@ -643,7 +648,7 @@ fn compile_module(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
     build: Option<crate::cli::AppBuilder>,
-    hostless: bool,
+    keeps_secrets: bool,
 ) -> Result<Module, String> {
     use exact_js_ibex_compile::{compile_app_entry, AppEntry};
 
@@ -656,7 +661,10 @@ fn compile_module(
         return Ok(Module::Process);
     }
     let settings = map.app_settings()?;
-    let reason = if settings.is_empty() {
+    let actor = actor(map);
+    let reason = if !actor.is_empty() {
+        "with dataActor".into()
+    } else if settings.is_empty() {
         let source =
             std::fs::read_to_string(app.join("app.ts")).map_err(|e| format!("read app.ts: {e}"))?;
         match compile_app_entry(&source).map_err(|e| format!("compile app.ts: {e}"))? {
@@ -674,7 +682,7 @@ fn compile_module(
         .ok_or("missing TypeScript declarations for app.ts")?;
     let sources =
         exact_core_plan::app_sources(declarations.widget_sources.as_ref().unwrap_or(plan));
-    let secrets = hostless
+    let secrets = keeps_secrets
         .then(|| -> Result<_, String> {
             Ok(crate::cli::ReservedSecrets {
                 auth: contract::Manifest::read(app)?.auth()?.map(|a| a.secret),
@@ -689,9 +697,16 @@ fn compile_module(
         settings,
         api_bases: map.api_bases(),
         secrets,
+        actor: &actor,
     })
     .map_err(|e| format!("compile app.ts {reason}: {e}"))?;
     Ok(Module::TypeScript(bytes))
+}
+
+/// The sources that `dataActor` names.
+fn actor(map: &contract::SourceMap) -> Vec<String> {
+    map.admitted_manifest()
+        .map_or_else(Vec::new, |(manifest, _)| manifest.data_actor())
 }
 
 /// Every name a `{secret:name}` header of the plan's requests uses.
@@ -719,9 +734,9 @@ impl crate::startup::SuiteBuild {
         app: &Path,
         plan: &exact_plan::Plan,
         map: &contract::SourceMap,
-        hostless: bool,
+        keeps_secrets: bool,
     ) -> Result<Module, String> {
-        let compile = || compile_module(app, plan, map, self.bundle, hostless);
+        let compile = || compile_module(app, plan, map, self.bundle, keeps_secrets);
         match &self.cache {
             Some(cell) => cell.get_or_init(compile).clone(),
             None => compile(),
@@ -736,20 +751,11 @@ impl crate::startup::SuiteBuild {
         faults: Option<&Faults>,
         mode: CompileMode,
     ) -> Result<Option<ModuleWorker>, String> {
-        Ok(match self.module(app, plan, map, hostless(faults, mode))? {
-            Module::Process => None,
-            Module::Fixed(answers) => Some(Box::new(move |_, source, args| {
-                let key = (source, args);
-                Some(match answers.get(&key) {
-                    Some(bytes) => Reply::Called(Ok(bytes.clone())),
-                    None => failed(&key.0, "Missing Rust answer for these arguments"),
-                })
-            })),
-            Module::TypeScript(bytes) => Some(script_worker(plan, bytes, faults, mode)?),
-        })
+        let module = self.module(app, plan, map, keeps_secrets(faults, mode))?;
+        answers(module, plan, faults, mode)
     }
 
-    /// Answer calls on the session's thread. An authored test also answers their requests.
+    /// Answer calls on the session's thread, which also answers their requests to a server.
     pub(super) fn carrier(
         &self,
         app: &Path,
@@ -759,22 +765,44 @@ impl crate::startup::SuiteBuild {
         mode: CompileMode,
         tell: Tell,
     ) -> Result<Option<Hostless>, String> {
+        let module = self.module(app, plan, map, keeps_secrets(faults, mode))?;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        if let (Some(_), CompileMode::Authored | CompileMode::Development) = (faults, mode) {
-            if let Module::TypeScript(bytes) = self.module(app, plan, map, true)? {
+        if !matches!(mode, CompileMode::Verification) {
+            if let Module::TypeScript(bytes) = module {
                 let script = script(plan, bytes, faults)?;
-                let run = |hear| Running::Script(crate::scripts::Scripts::new(script, hear));
+                let actor = actor(map);
+                let run = |hear| Running::Script(crate::scripts::Scripts::new(script, actor, hear));
                 return Ok(Some(inline_carrier(run, tell)));
             }
         }
-        let worker = self.worker(app, plan, map, faults, mode)?;
+        let worker = answers(module, plan, faults, mode)?;
         Ok(worker.map(|worker| inline_carrier(|hear| Running::Inline(worker, hear), tell)))
     }
 }
 
+/// What answers the calls of an app whose module is built, or `None` for a data process.
+fn answers(
+    module: Module,
+    plan: &exact_plan::Plan,
+    faults: Option<&Faults>,
+    mode: CompileMode,
+) -> Result<Option<ModuleWorker>, String> {
+    Ok(match module {
+        Module::Process => None,
+        Module::Fixed(answers) => Some(Box::new(move |_, source, args| {
+            let key = (source, args);
+            Some(match answers.get(&key) {
+                Some(bytes) => Reply::Called(Ok(bytes.clone())),
+                None => failed(&key.0, "Missing Rust answer for these arguments"),
+            })
+        })),
+        Module::TypeScript(bytes) => Some(script_worker(plan, bytes, faults, mode)?),
+    })
+}
+
 /// Whether an authored test or the verifier's walk runs the script, and so answers its HTTP
 /// requests and keeps its secrets.
-fn hostless(faults: Option<&Faults>, mode: CompileMode) -> bool {
+fn keeps_secrets(faults: Option<&Faults>, mode: CompileMode) -> bool {
     faults.is_some() || matches!(mode, CompileMode::Verification)
 }
 
@@ -797,7 +825,7 @@ fn script_worker(
     }))
 }
 
-/// `faults` answers the module operations a function calls.
+/// A test's `faults` answer the module operations a function calls. Nothing else does.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn script(
     plan: &exact_plan::Plan,
@@ -812,12 +840,18 @@ fn script(
         );
         names.insert(key, plan.str(plan.source(m.source).name).to_owned());
     }
-    let local = faults.filter(|_| !names.is_empty()).cloned().map(|table| {
+    let table = faults.cloned();
+    let local = (!names.is_empty()).then(|| {
         Box::new(move |request: exact_js_ibex::LocalRequest| {
             let key = (request.package, request.operation);
             let name = names.get(&key).ok_or_else(|| {
                 CallFailure::new(CallFailureKind::UnknownSource, "undeclared local operation")
             })?;
+            let Some(table) = &table else {
+                let (package, operation) = key;
+                let why = format!("this session has no host whose `{package}` can answer `{operation}`; answer it in `exact test`, or run the app on a host");
+                return Err(CallFailure::new(CallFailureKind::Unavailable, why));
+            };
             table.lock().local_reply(name)
         }) as _
     });
@@ -846,10 +880,11 @@ pub(crate) fn ask<E: crate::Carries + crate::Resolved + crate::Provenance>(
     loop {
         let mut moved = faults.is_some_and(|f| state.serve_fetches(f));
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        if let Some(faults) = faults {
+        {
             moved |= crate::scripts::run(state, carried, faults);
         }
         if let Some(faults) = faults {
+            state.subscribe_asked(faults);
             state.record_met(faults);
         }
         let asked = state.take_asked();
@@ -882,6 +917,10 @@ pub(crate) fn ask<E: crate::Carries + crate::Resolved + crate::Provenance>(
                     let why = "no app carrier is configured; start the session with the app's data carrier";
                     return vec![(capability, failed(&asked.source, why))];
                 };
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                if (carrier.scripts()).is_some_and(|scripts| scripts.shares(&asked.source)) {
+                    state.ask_actor(asked.ticket, &asked.source);
+                }
                 *key += 1;
                 let ready = carrier.ask(*key, capability, asked.issued, asked.source, asked.args);
                 if let Some((_, ticket)) = carrier.withheld.take() {

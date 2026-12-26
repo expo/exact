@@ -442,6 +442,7 @@ impl Slice<'_> {
                 writes,
                 keyed: &section.rows[index],
                 index,
+                charged: 0,
             };
             let links = &self.program.links;
             let row = (links.occurrence)(

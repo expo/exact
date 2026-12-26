@@ -59,7 +59,7 @@ pub mod lean;
 pub use exact_module_schema::local::{
     app_owned as app_owned_module, linked::module as module_folder, test_permission,
 };
-pub use lowered::{answers_in_tests, compile_native, compile_path_for_authored_test};
+pub use lowered::{answers_in_tests, compile_native};
 mod lowered;
 use lowered::{
     compile_file_inline, compile_file_once, compile_loaded, compile_path_warned,
@@ -70,7 +70,7 @@ mod migration;
 pub use contract_syntax::migrate::migrate as migrate_source;
 pub use migration::migration_refusals;
 mod preflight;
-pub use preflight::{module_findings, preflight, PreflightDiagnostic};
+pub use preflight::{module_findings, preflight, undeclared_host, PreflightDiagnostic};
 /// Multi-file preview listing and hostless layout + a11y verification (`LLP 1223.003` D3).
 pub mod previews;
 pub use previews::{previews_path_json, verify_previews_path_json};
@@ -78,6 +78,7 @@ mod fact_enums;
 mod image_sources;
 mod map;
 mod scrolling;
+mod search_controls;
 pub use scrolling::target_links;
 mod midi;
 mod module_events;
@@ -106,12 +107,14 @@ mod publication;
 pub use publication::{publish_plan, publish_plan_output};
 mod reach;
 mod rust;
+mod shader;
 mod sources;
 mod strings;
 mod surface;
 pub use surface::SURFACE_ARGUMENTS_FILE;
 mod symbols;
 mod termination;
+mod text_ranges;
 pub use contract_analyze::{split_chord, SuggestionCheck};
 pub use properties::{
     app_tests, check_properties_path, check_suggestions_path, load_program,
@@ -144,8 +147,8 @@ pub use contract_types::strings::Strings;
 pub use exact_data_seam::DataSource;
 pub use image_sources::uses_image_data;
 pub use manifest::{
-    admit_external_paths, external_paths, reserved_literals_refusal, separate_routes, web_auth,
-    Activity, AuthManifest, CapturedManifest, Configuration, EventStream, Manifest, Parameter,
+    admit_external_paths, external_paths, separate_routes, shared_urls_refusal, web_auth, Activity,
+    AuthManifest, CapturedManifest, Configuration, EventStream, Manifest, Parameter,
     ResolvedStream, TooltipPlacement, TooltipSettings, WatchEntry, WebAuth, Widget, WEB_FIX,
     WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };

@@ -1,16 +1,20 @@
 //! Images that load, or change, after a layout.
+use super::wrapping_columns::Uneven;
 use super::*;
 
 /// The source of an image that has not loaded.
 const UNLOADED: i32 = 1000;
 
 /// The source of an image of tens of these sizes.
-const fn loaded(width: i32, height: i32) -> i32 {
+pub const fn loaded(width: i32, height: i32) -> i32 {
     UNLOADED + 100 * width + height
 }
 
-/// [`Words`], or an image from [`UNLOADED`] on.
+/// [`Words`], [`Uneven`] ones, or an image from [`UNLOADED`] on.
 pub fn source(n: i32) -> Option<Rc<dyn MeasureLeaf>> {
+    if let Some(uneven) = Uneven::of(n) {
+        return Some(Rc::new(uneven));
+    }
     if n < UNLOADED {
         return Some(Rc::new(Words(n)));
     }
@@ -181,4 +185,56 @@ fn an_image_of_a_percentage_width_adds_its_whole_maximum_to_a_wrapping_row() {
     let widths: Vec<_> = boxes[0].iter().map(|b| (b.1.x, b.2.width)).collect();
     let expected = [(0, 320), (0, 70), (0, 30), (30, 40)];
     assert_eq!(widths, expected.map(|(x, w)| (units(x), units(w))));
+}
+
+/// A row that shrinks an image holds it to the width that its ratio gives a definite height (CSS
+/// Flexbox 1 §4.5). Stretching the row, or a column around a row of a maximum height, makes its
+/// height definite and changes nothing else. The widths are Chromium's.
+#[test]
+fn a_stretched_row_shrinks_an_image_to_another_width() {
+    for (natural, width, in_column, [content, stretched]) in [
+        (loaded(1, 4), 100., false, [12.5, 16.]),
+        (loaded(1, 4), 60., false, [10., 28.]),
+        (loaded(2, 2), 100., false, [20., 40.]),
+        (loaded(4, 2), 60., false, [40., 40.]),
+        (loaded(1, 4), 60., true, [10., 7.5]),
+        (loaded(4, 2), 100., true, [40., 20.]),
+    ] {
+        let mut picture = sized(px(40.), LengthValue::Auto);
+        picture.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: true,
+        };
+        let picture = Node(picture, natural, vec![]);
+        let mut row = flex(FlexDirection::Row);
+        let mut around = column();
+        let sized = if in_column { &mut around } else { &mut row };
+        sized.size[0] = px(width);
+        let words = text(style(Display::Block), 7);
+        let item = if in_column {
+            row.max_size[1] = px(10.);
+            node(around, vec![node(row, vec![picture, words])])
+        } else {
+            node(row, vec![picture, words])
+        };
+        let [start, stretch] =
+            [AlignItems::FlexStart, AlignItems::Stretch].map(|align_items| BoxStyle {
+                align_items,
+                ..flex(FlexDirection::Row)
+            });
+        let edits = [stretch, start.clone()].map(|s| Edit::Style(0, s));
+        let root = node(start, vec![item]);
+        assert_fresh(root.clone(), &edits);
+        let space = ConstraintSpace::root(
+            [Available::Definite(units(320)), Available::MaxContent],
+            EnvRevision(0),
+        );
+        let widths: Vec<_> = (turns(&space, &root, &edits, Lay::Edited).0.iter())
+            .map(|boxes| boxes[2 + usize::from(in_column)].2.width.raw() as f32 / 64.)
+            .collect();
+        assert_eq!(
+            widths,
+            [content, stretched, content],
+            "{natural} {width} {in_column}"
+        );
+    }
 }

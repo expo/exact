@@ -9,6 +9,7 @@ component App:
   state level = 2
   state alerts = false
   state count = 1
+  state saves = 0
   state day = "2027-01-08"
   state heard = 0
   resource account = exactAccount() as shape Account
@@ -17,6 +18,8 @@ component App:
     heard = heard + 1
   action take(value: number):
     count = value
+  action save(value: number):
+    saves = saves + value
   action mark(value: string):
     day = value
   view:
@@ -24,8 +27,8 @@ component App:
       text `Account ${account.state}`
       text `Level ${level}, heard ${heard > 0 ? "yes" : "no"}`
       input type="range" min=0 max=10 step=1 value=level input=slide aria-label="Level"
-      text `Count ${count}`
-      input type="range" appearance="-exact-stepper" min=0 max=9 step=1 value=count input=take aria-label="Count"
+      text `Count ${count}, saved ${saves}`
+      input type="range" appearance="-exact-stepper" min=0 max=5 step=1 value=count input=take change=save aria-label="Count"
       text (alerts ? "Alerts on" : "Alerts off")
       input type="checkbox" switch bind=alerts aria-label="Alerts"
       text `Day ${day}`

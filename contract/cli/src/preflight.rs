@@ -300,6 +300,7 @@ impl PackageRequirements {
 pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
     package.starts_with("local/")
         || group == "views" && local::standard_view(package).is_some_and(|v| v.name == name)
+        || (package, group, name) == (local::shader::PACKAGE_ID, "views", local::shader::SURFACE)
         || group == "streams"
             && matches!(
                 (package, name),
@@ -420,11 +421,32 @@ pub(crate) fn selected_targets<'a>(manifest: &Value, target: Option<&'a str>) ->
     )
 }
 
+/// Says that the `host` in the app's `app.json` names platforms and leaves out `target`.
+pub fn undeclared_host(app: &Path, target: &str) -> Option<String> {
+    let (manifest, ..) = Manifest::inspect(app);
+    let named = selected_targets(&manifest.json, None);
+    (!named.is_empty() && !named.contains(&target)).then(|| {
+        format!(
+            "`host` in app.json names {}, not {target}. If the app ships there, add \"{target}\": {{}} to `host`",
+            named.join(", ")
+        )
+    })
+}
+
 #[derive(Clone)]
 pub(crate) struct PackageUse<'a> {
     pub(crate) name: &'a str,
     pub(crate) metadata: Option<&'a PackageRequirements>,
     pub(crate) operations: BTreeMap<&'a str, Option<(&'a Path, Span)>>,
+}
+
+/// The listed packages outside `used`. A `local/` package can be listed without a use.
+pub(crate) fn unused_packages(manifest: &Manifest, used: &BTreeSet<&str>) -> BTreeSet<String> {
+    let packages = roster(&manifest.json["packages"]).into_keys();
+    packages
+        .filter(|name| !name.starts_with("local/") && !used.contains(name))
+        .map(str::to_owned)
+        .collect()
 }
 
 pub(crate) fn check_packages<'a>(
@@ -434,7 +456,7 @@ pub(crate) fn check_packages<'a>(
     target: Option<&str>,
     used: &[PackageUse<'a>],
     saved: &[PackageUse<'a>],
-    complete: bool,
+    unused: &BTreeSet<String>,
 ) {
     let json = &manifest.json;
     let packages = roster(&json["packages"]);
@@ -449,7 +471,7 @@ pub(crate) fn check_packages<'a>(
             if let Err(why) = exact_module_schema::local::slug(name) {
                 issues.named("contract-use-local", &entry.pointer, name, why);
             }
-        } else if complete && !names.contains(name) {
+        } else if unused.contains(*name) {
             issues.named(
                 "manifest-package-unused",
                 &entry.pointer,
@@ -941,7 +963,7 @@ fn check_grant(
 ) {
     match grant {
         GrantSpec::Capability { name } => {
-            if !has_grant(manifest, name) {
+            if !exact_module_schema::local::approves(manifest, name) {
                 issues.named(
                     "manifest-grant-missing",
                     "/grants/-",

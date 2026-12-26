@@ -14,6 +14,8 @@ fn movement((_, dx, dy): Offset) -> Effect {
         dx,
         dy,
         background: None,
+        #[cfg(feature = "frames")]
+        opacity: None,
     }
 }
 

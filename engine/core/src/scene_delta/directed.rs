@@ -293,7 +293,7 @@ mod tests {
         set.set(Pane, 3, true).unwrap();
         set.set(Named, 4, true).unwrap();
         assert_eq!(slots(&held, Pane), [2]);
-        assert_eq!(slots(&held, Named), []);
+        assert!(slots(&held, Named).is_empty());
         assert_eq!(slots(&set, Pane), [2, 3]);
         assert_eq!(slots(&set, Named), [4]);
         assert_eq!(slots(&set, Directed), [1]);

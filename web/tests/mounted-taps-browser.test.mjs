@@ -278,6 +278,126 @@ test('preview publication checks origin and sandbox before emitting a page', () 
   }
 });
 
+test('a preview keeps its messages until the page has attached their action', async () => {
+  const app = mkdtempSync(resolve(tmpdir(), 'exact-preview-early-'));
+  const site = resolve(app, 'out');
+  const messages = {
+    ready: ['ready'],
+    order: ['one', 'two'],
+    count: Array.from({length:40}, (_, i) => `${i}`),
+    size: ['a', 'b', 'c'].map(name => name.repeat(30000)),
+    long: ['x'.repeat(65537)],
+    before: Array(40).fill('old'),
+    after: ['new'],
+    gone: ['old'],
+    // This document sends one message and moves the frame to `after`.
+    hop: ['old'],
+  };
+  let editor, preview, release, released, held, script;
+  try {
+    editor = Bun.serve({hostname:'127.0.0.1', port:0, async fetch(request) {
+      const path = new URL(request.url).pathname.slice(1);
+      if (path.startsWith('regions/')) { held++; await released; }
+      if (path.startsWith('exact-preview.') && script) return new Response(Bun.file(script));
+      return new Response(Bun.file(resolve(site, path === 'page/one' ? 'page/one/index.html' : path)));
+    }});
+    preview = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
+      const name = new URL(request.url).pathname.slice(1);
+      return new Response(`<!doctype html><script>
+        addEventListener('message', ({data, ports:[port]}) => {
+          if (data !== 'exact-preview-connect') return;
+          for (const text of ${JSON.stringify(messages[name])}) port.postMessage(text);
+          ${name === 'hop' ? "location.href = '/after';" : ''}
+        });
+      </script>`, {headers:{'content-type':'text/html'}});
+    }});
+    const {origin} = preview.url;
+    writeFileSync(resolve(app,'app.json'), JSON.stringify({name:'Editor', app:{id:'dev.exact.early',name:'Editor'}, web_previews:{origin}}));
+    const frames = ['ready', 'order', 'count', 'size', 'long', 'before', 'gone', 'hop'];
+    const each = part => frames.map(part).join('');
+    // State of the root component lets the documents share the page's script in a module.
+    writeFileSync(resolve(app,'app.contract'), `routes nav:
+  home "/" render=build
+  page "/page/:slug" render=build pages=["one", "two"]
+  notfound render=build
+
+component App:
+  state url = "${origin}/before"
+  state shown = true
+${each(name => `  state ${name} = ""
+  action ${name}Loaded:
+    ${name} = ${name} + "load "
+  action ${name}Hear(value: string):
+    ${name} = ${name} + value + " "
+`)}  action next:
+    url = "${origin}/after"
+    shown = false
+  view:
+    column:
+      button "Next" press=next
+      if top(nav).name == "page":
+${each(name => `        if ${name === 'gone' ? 'shown' : 'true'}:
+          iframe src=${name === 'before' ? 'url' : `"${origin}/${name}"`} sandbox="allow-scripts allow-same-origin" title="${name}" load=${name}Loaded message=${name}Hear
+        text ${name} testId="${name}"
+`)}`);
+    const cli = webPublisher(process.env.EXACT_BIN);
+    const development = resolve(app, 'development');
+    await Promise.all([[site], [development, '--dev']].map(async ([out, ...flags]) => {
+      const build = Bun.spawn([cli,'--static-web','build',app,'--out',out,'--json',...flags], {cwd:root});
+      const said = await new Response(build.stdout).text();
+      expect(await build.exited, said).toBe(0);
+    }));
+    // A development page has its script inline, so only its preview script can report here.
+    const reporting = scriptIn(development, 'exact-preview.*.mjs');
+    for (const engine of ['chromium', 'firefox', 'webkit']) {
+      const browser = await suiteBrowser(engine);
+      try {
+        for (script of [undefined, reporting]) {
+          const page = await browser.newPage();
+          const dropped = [];
+          page.on('console', message => dropped.push(...message.text().match(/(?<=dropped the oldest )\d+/) ?? []));
+          // The page's module waits until the preview script has received every early message.
+          released = new Promise(resolve => { release = resolve; });
+          held = 0;
+          await page.addInitScript(() => {
+            window.received = 0;
+            const Channel = MessageChannel;
+            window.MessageChannel = function() {
+              const channel = new Channel();
+              channel.port1.addEventListener('message', () => window.received++);
+              return channel;
+            };
+          });
+          await page.goto(editor.url.href + 'page/one', {waitUntil:'commit'});
+          const early = Object.entries(messages).reduce((sum, [, sent]) => sum + sent.length, 0);
+          await page.waitForFunction(early => window.received === early, early, {timeout:10000});
+          expect(held, engine).toBeGreaterThan(0);
+          // The boot holds this press. Its action replaces one source and removes a frame before their messages arrive.
+          await page.getByRole('button', {name:'Next'}).click();
+          release();
+          const heard = name => page.getByTestId(name).textContent();
+          await page.waitForFunction(() => document.querySelector('[data-testid=before]').textContent.includes('new'), null, {timeout:10000});
+          expect(await heard('ready'), engine).toBe('load ready ');
+          expect(await heard('order'), engine).toBe('load one two ');
+          expect(await heard('count'), engine).toBe(`load ${messages.count.slice(8).join(' ')} `);
+          expect(await heard('size'), engine).toBe(`load ${messages.size.slice(1).join(' ')} `);
+          expect(await heard('long'), engine).toBe('load ');
+          expect(await heard('gone'), engine).toBe('load ');
+          expect(await heard('hop'), engine).toBe('load load new ');
+          expect(await heard('before'), engine).toBe('load load new ');
+          // The frame of `before` lost its messages with its source, so it reports nothing.
+          expect(dropped.sort(), engine).toEqual(script ? ['1', '1', '8'] : []);
+          await page.close();
+        }
+      } finally { release?.(); await browser.close(); }
+    }
+  } finally {
+    preview?.stop(true);
+    editor?.stop(true);
+    rmSync(app, {recursive:true, force:true});
+  }
+}, 60000);
+
 test('sandboxed previews size and deliver readiness only from the current document', async () => {
   const app = mkdtempSync(resolve(tmpdir(), 'exact-previews-'));
   let site = resolve(app, 'out');
@@ -693,3 +813,78 @@ ${inner === tap ? '  action tap:\n    presses = presses + 10\n' : ''}  view:
     expect(await button.textContent()).toBe('2 presses, 2 drags');
   });
 }, 60000);
+
+test('hover gives the box of an inline element in the line under the pointer', async () => {
+  await withPhoto(`component App:
+  state over = ""
+  action hear(inside: bool, e: HoverEvent):
+    over = \`\${inside} \${e.x} \${e.y} \${e.width} \${e.height} \${e.pointerType}\`
+  action tapped:
+    over = "tapped"
+  view:
+    column width=190 gesture="tap(taps=2)" dblclick=tapped:
+      text:
+        text "Run "
+        text "a command that goes on in a second line" border="2px solid #0000ff" hover=hear testId="run"
+      text over testId="over"
+`, async page => {
+    const lines = await page.getByTestId('run').evaluate(el =>
+      [...el.getClientRects()].map(q => [q.x, q.y, q.width, q.height]));
+    expect(lines.length).toBeGreaterThan(1);
+    const over = page.getByTestId('over');
+    for (const [x, y, width, height] of [lines[0], lines.at(-1)]) {
+      await page.mouse.move(x + width / 2, y + height / 2);
+      await over.getByText(`true ${x} ${y} ${width} ${height} mouse`).waitFor({timeout: 5000});
+      await page.mouse.move(350, 500);
+      await over.getByText('false 0 0 0 0 mouse').waitFor({timeout: 5000});
+    }
+  });
+}, 60000);
+
+for (const [name, outer, clauses] of [
+  ['around a button', true, 'swipe(both, knee=64, cancel-press=knee)'],
+  ['on a button', false, 'tap(taps=2); swipe(both, cancel-press=knee, knee=25%)'],
+]) {
+  test('a swipe ' + name + ' with cancel-press=knee takes the press at its knee', async () => {
+    const swipe = ` gesture="${clauses}"` + ' swipeleft=grade("Again") swiperight=grade("Good")';
+    await withPhoto(`component App:
+  state log = "-"
+  action show:
+    log = log + " Answer"
+  action grade(value: string):
+    log = log + " " + value
+  view:
+    column padding-left=100:
+      box width=300 height=120${outer ? swipe : ''}:
+        button "Show answer" press=show width=300 height=120${outer ? '' : swipe}
+      text log testId="log"
+`, async (page, card) => {
+      const {x, y} = await card.boundingBox();
+      const cdp = await page.context().newCDPSession(page);
+      const lift = (x, y) => cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', x, y, button: 'left', clickCount: 1});
+      let log = '-';
+      // The drag counts from its first move past 4 px, which is 5 px on either side.
+      for (const [way, added, up] of [
+        [[], ' Answer'],
+        [[5, 45], ' Answer'],
+        // The release itself can be the first sample past the knee, or short of it.
+        [[5, 45], ' Good', 95],
+        [[-5, -45], ' Again', -95],
+        [[5, 95], '', 25],
+        [[5, 95, 25], ''],
+        [[-5, -95, -5], ''],
+        [[5, 95], ' Good'],
+        [[-5, -95], ' Again'],
+        [[], ' Answer'],
+      ]) {
+        await page.mouse.move(x + 150, y + 60);
+        await page.mouse.down();
+        for (const at of way) await page.mouse.move(x + 150 + at, y + 60);
+        await lift(x + 150 + (up ?? way.at(-1) ?? 0), y + 60);
+        log += added;
+        expect(await page.getByTestId('log').textContent(), way.join()).toBe(log);
+        await card.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+      }
+    });
+  }, 60000);
+}

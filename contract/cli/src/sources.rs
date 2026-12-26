@@ -58,6 +58,8 @@ thread_local! {
 #[derive(Clone)]
 pub(crate) struct Sources {
     pub(crate) allow_web_options: bool,
+    /// Compiled for a session that has neither a host nor a target.
+    pub(crate) hostless: bool,
     /// Watch plans share GUI lowering but have their own root and tools.
     pub(crate) watch_entry: bool,
     paths: Vec<PathBuf>,
@@ -89,6 +91,8 @@ pub(crate) struct Sources {
     pub(crate) api_bases: std::collections::BTreeMap<String, String>,
     pub(crate) package_admission: Vec<crate::module_targets::SavedPackage>,
     pub(crate) linked_locals: std::collections::BTreeSet<String>,
+    /// The listed packages that only the files of other targets use.
+    pub(crate) used_elsewhere: std::collections::BTreeSet<String>,
     pub(crate) absent_package_designs: HashSet<PathBuf>,
     pub(crate) endorsed: HashMap<usize, Vec<crate::declaration::Endorsed>>,
     pub(crate) admission_importer: PathBuf,
@@ -384,8 +388,8 @@ impl Loader<'_, '_> {
                 file.library_packages = library.packages;
                 file.design = design;
                 file.package_designs = package_designs;
-                // A test session answers `exactPage().platform` with the platform it runs on.
-                let tested = (self.cx.authored_test).then_some(exact_plan::page::HOST_PLATFORM);
+                // A test without a target answers `exactPage().platform` as the web.
+                let tested = self.cx.authored_test.then_some("web");
                 let selected = self
                     .cx
                     .page_target
@@ -736,6 +740,7 @@ impl<'a, 'b> Loader<'a, 'b> {
             .cache
             .as_deref()
             .map_or_else(Default::default, |cache| cache.file_load());
+        let hostless = cx.hostless && cx.page_target.is_none();
         Loader {
             cx,
             file_load,
@@ -744,6 +749,7 @@ impl<'a, 'b> Loader<'a, 'b> {
             root_given: path.to_path_buf(),
             sources: Sources {
                 allow_web_options: false,
+                hostless,
                 watch_entry: false,
                 paths: vec![first],
                 origins: vec![Origin::App],
@@ -756,6 +762,7 @@ impl<'a, 'b> Loader<'a, 'b> {
                 api_bases: Default::default(),
                 package_admission: Vec::new(),
                 linked_locals: Default::default(),
+                used_elsewhere: Default::default(),
                 absent_package_designs: HashSet::new(),
                 endorsed: HashMap::new(),
                 admission_importer: PathBuf::new(),

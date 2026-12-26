@@ -31,6 +31,7 @@ pub(crate) mod expect;
 pub(crate) mod fetch;
 mod input;
 pub(crate) mod launch;
+pub(crate) mod layout;
 pub use launch::stored;
 mod request;
 pub(crate) mod secrets;
@@ -43,10 +44,53 @@ use calls::*;
 pub enum CompileMode {
     Development,
     Authored,
+    /// Authored tests on a platform's own files, still without its host.
+    AuthoredFor(&'static str),
     Verification,
 }
 
 impl CompileMode {
+    /// The mode of authored tests for `platform`, or without one.
+    pub(crate) fn authored(platform: Option<&'static str>) -> Self {
+        platform.map_or(Self::Authored, Self::AuthoredFor)
+    }
+
+    pub(crate) fn is_authored(self) -> bool {
+        matches!(self, Self::Authored | Self::AuthoredFor(_))
+    }
+
+    /// A compiler session for an engine of this mode.
+    pub(crate) fn compiler(self) -> contract::CompileSession {
+        match self {
+            Self::Development | Self::Verification => contract::CompileSession::for_target(None),
+            Self::Authored => contract::CompileSession::for_test(None),
+            Self::AuthoredFor(platform) => contract::CompileSession::for_test(Some(platform)),
+        }
+    }
+
+    pub(crate) fn compile(
+        self,
+        entry: &Path,
+    ) -> Result<(Plan, contract::SourceMap), contract::CompileError> {
+        let mut session = self.compiler();
+        match self {
+            Self::Verification => session.compile_path_for_verification(entry),
+            _ => session.compile_path_mapped(entry),
+        }
+    }
+
+    /// Compile `entry` with the collection port.
+    pub(crate) fn compile_ported(
+        self,
+        entry: &Path,
+    ) -> Result<contract::PortCompiled, contract::CompileError> {
+        let capture = match self {
+            Self::Verification => contract_lower::CaptureSites::Verification,
+            _ => contract_lower::CaptureSites::WithOmissions,
+        };
+        self.compiler().compile_path_captured(entry, capture)
+    }
+
     pub(crate) fn compiled(self, app: &Path) -> Result<Compiled, String> {
         self.compiled_with_refusal(app, |error| error.to_string())
     }
@@ -57,15 +101,12 @@ impl CompileMode {
         refuse: impl FnOnce(contract::CompileError) -> String,
     ) -> Result<Compiled, String> {
         let entry = entry(app);
-        match self {
-            Self::Development => Compiled::with_refusal(&entry, refuse),
-            Self::Authored => {
-                let (plan, map) =
-                    contract::compile_path_for_authored_test(&entry).map_err(refuse)?;
-                Compiled::mapped(plan, &map, app.to_owned())
-            }
-            Self::Verification => Compiled::verification_with_refusal(&entry, refuse),
-        }
+        let (plan, map) = self.compile(&entry).map_err(refuse)?;
+        let directory = match self.is_authored() {
+            true => app.to_owned(),
+            false => (entry.parent().unwrap_or(app).canonicalize()).map_err(|e| e.to_string())?,
+        };
+        Compiled::mapped(plan, &map, directory)
     }
 
     /// Start a source-backed engine with this mode's development records.
@@ -77,7 +118,7 @@ impl CompileMode {
         match self {
             Self::Development => CoreEngine::compiled(app, session),
             Self::Verification => CoreEngine::compiled_for_verification(app, session),
-            Self::Authored => {
+            Self::Authored | Self::AuthoredFor(_) => {
                 let plan = app.plan();
                 let accounts = plan.account_call().is_some()
                     || plan.fetches.iter().any(|row| {
@@ -121,6 +162,8 @@ pub struct TestApp<'a> {
     pub fixtures: &'a Path,
     pub carrying: &'a Carrying,
     pub suite: Option<&'a SuitePlan<'a>>,
+    /// The platform whose files the tests run on. Without one they run on the shared files.
+    pub platform: Option<&'static str>,
 }
 
 impl<'a> TestApp<'a> {
@@ -134,6 +177,7 @@ impl<'a> TestApp<'a> {
             },
             carrying,
             suite: None,
+            platform: None,
         }
     }
 
@@ -185,7 +229,8 @@ impl<'a> TestApp<'a> {
 
     /// Keep the input record across reloads, including replies served by fixtures.
     pub fn authored(self, test: &TestDecl) -> CaseResult<TestResult> {
-        self.run(test, CompileMode::Authored, |client, mut result| {
+        let mode = CompileMode::authored(self.platform);
+        self.run(test, mode, |client, mut result| {
             result.turns.extend(recorded(client, Range::Since(None))?);
             result.checkpoint = Some(client.checkpoint());
             Ok(result)
@@ -241,11 +286,7 @@ pub fn check_calls(
     plan: Option<&Plan>,
 ) -> Result<(), String> {
     let compiled = std::cell::LazyCell::new(|| {
-        let capture = match mode {
-            CompileMode::Verification => contract_lower::CaptureSites::Verification,
-            _ => contract_lower::CaptureSites::Mapped,
-        };
-        contract::PortCompiled::captured(&entry(app), capture).map_err(|e| e.to_string())
+        (mode.compile_ported(&entry(app))).map_err(|error| error.to_string())
     });
     let plan = || -> Result<&Plan, String> {
         match plan {
@@ -497,7 +538,6 @@ fn run_case<T>(
     read: impl FnOnce(&mut Client, TestResult) -> Result<T, String>,
 ) -> Result<(T, Vec<String>), String> {
     let lines @ (initial, _) = Step::split_launch(&test.steps);
-    let roots = (app.path, app.fixtures);
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let at_line = |(span, why): (Span, String)| {
         faults.lock().active_step = span;
@@ -545,7 +585,7 @@ fn run_case<T>(
     let mut client = launch(initial, 0.)?;
     let mut result = TestResult::default();
     let restart = |elapsed| launch(&[], elapsed);
-    let steps = run_lines(&mut client, lines, faults, roots, &mut result, restart);
+    let steps = run_lines(&mut client, lines, faults, &app, &mut result, restart);
     let Some(handle) = handle else {
         return Err(steps.expect_err("only a failed reload leaves no live session"));
     };
@@ -577,8 +617,8 @@ fn run_case<T>(
     Ok((value, warnings))
 }
 
-fn authored_test_ids(app: &Path) -> Vec<String> {
-    let Ok(sources) = crate::authored::Sources::read(app) else {
+fn authored_test_ids(app: &Path, platform: Option<&str>) -> Vec<String> {
+    let Ok(sources) = crate::authored::Sources::read(app, platform) else {
         return Vec::new();
     };
     let mut ids = std::collections::BTreeSet::new();
@@ -620,7 +660,7 @@ fn run_lines(
     client: &mut Client,
     (launch, steps): (&[Step], &[Step]),
     faults: &Faults,
-    (app, fixtures): (&Path, &Path),
+    app: &TestApp<'_>,
     result: &mut TestResult,
     mut restart: impl FnMut(f64) -> Result<Client, String>,
 ) -> Result<(), String> {
@@ -676,8 +716,9 @@ fn run_lines(
     }
     launch(client, viewport, edges, fold, &environment)?;
     let has_request_assertions = checks_requests(steps);
-    let known_ids = std::cell::LazyCell::new(|| authored_test_ids(app));
+    let known_ids = std::cell::LazyCell::new(|| authored_test_ids(app.path, app.platform));
     let mut held_events = emit::Held::default();
+    let mut layouts = layout::Layouts::default();
     let mut jars = BTreeMap::<&str, cookies::Jar>::new();
     for step in steps {
         {
@@ -933,19 +974,33 @@ fn run_lines(
                     fail(format!("{label}: {why}"));
                 }
             }
-            Step::ExpectLayout { span, .. } => {
-                let Answer::Layout(read) = call(client, Op::Layout(expect::measures(step)))? else {
-                    return Err("the session did not return layout measurements".into());
-                };
-                let read = match read {
-                    Err(Unmeasured::Unknown(reason)) => {
-                        result.unknown = Some((*span, format!("line {}: {reason}", span.line)));
+            Step::RememberLayout { span, .. } | Step::ExpectLayout { span, .. } => {
+                let found = layouts.run(step, |measures| {
+                    match call(client, Op::Layout(measures)).map_err(layout::Stop::Failed)? {
+                        Answer::Layout(Ok(values)) => Ok(Ok(values)),
+                        Answer::Layout(Err(Unmeasured::Absent(why))) => Ok(Err(why)),
+                        Answer::Layout(Err(Unmeasured::Unknown(why))) => {
+                            Err(layout::Stop::Unknown(why))
+                        }
+                        _ => Err("the session did not return layout measurements"
+                            .to_string()
+                            .into()),
+                    }
+                });
+                match found {
+                    Ok(None) => {}
+                    Ok(Some(why)) => {
+                        fail(why);
+                        if matches!(step, Step::RememberLayout { .. }) {
+                            break;
+                        }
+                    }
+                    Err(layout::Stop::Unknown(why)) => {
+                        result.unknown = Some((*span, format!("line {}: {why}", span.line)));
                         break;
                     }
-                    Err(Unmeasured::Absent(reason)) => Err(reason),
-                    Ok(values) => Ok(values),
-                };
-                expect::layout(step, read)?.into_iter().for_each(fail);
+                    Err(layout::Stop::Failed(why)) => return Err(why),
+                }
             }
             Step::ExpectText { target, value, .. } => {
                 let Some(node) = find(client, target)? else {
@@ -1006,7 +1061,7 @@ fn run_lines(
             _ => input::run(
                 client,
                 step,
-                Some((fixtures, &mut *result)),
+                Some((app.fixtures, &mut *result)),
                 Some(faults),
                 has_request_assertions,
                 |target| missing_hint(target, &known_ids),

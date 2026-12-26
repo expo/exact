@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {afterAll, beforeAll, test} from 'bun:test';
 import {createHash} from 'node:crypto';
 import {get as httpGet} from 'node:http';
-import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {checkAppHead, checkResponsePolicy, importMap, policyOf, refusesToListen, refusesUnopenedContinuation, withPublicationHost,
   withStaticHandler} from './publication-host.mjs';
@@ -307,6 +307,14 @@ test('relative envelope paths resolve from another working directory', async () 
   assert.equal(envelope.receipt.input.out, 'relative-site');
   assert.ok(envelope.artifacts.every(artifact => artifact.path.startsWith('relative-site/')));
   await withPublicationHost(out, origin => checkResponsePolicy(origin, regions.policies['index.html']));
+}, 60000);
+
+test('a publication serves from another folder, and only beside the record of its own build', async () => {
+  const out = join(work, 'delivered', 'web'), other = publishSite('other', contract.replace('Open item', 'Open one'), true);
+  for (const end of ['', '.json']) cpSync(site.out + end, out + end, {recursive: true});
+  await withPublicationHost(out, origin => checkResponsePolicy(origin, site.regions.policies['index.html']));
+  cpSync(other.out + '.json', out + '.json');
+  await refusesToListen(out, /delivered\/web\/regions\/\S+ is missing/);
 }, 60000);
 
 test('ordinary directories ignore sibling publication records', async () => {

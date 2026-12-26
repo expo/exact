@@ -118,6 +118,16 @@ fn the_page_scroller_of_the_web_is_an_ordinary_scroller() {
     assert_eq!(refused(&page), "");
 }
 
+#[test]
+fn a_list_of_each_style_is_accepted() {
+    for style in ["plain", "grouped", "inset-grouped"] {
+        let list = view(&format!(
+            "list listStyle=\"{style}\" height=90:\n        section:\n          row:\n            text \"Row\""
+        ));
+        assert_eq!(refused(&list), "", "{style}");
+    }
+}
+
 /// Each construct used to be accepted without being performed.
 /// A page that names the element it grows out of opens as usual here.
 #[test]
@@ -473,13 +483,24 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
         admit(&plan(&page), &App::default()).unwrap()
     };
     assert_eq!(runner("focus(\"a\")"), Runner::Plain);
-    for call in ["blur()", "focus()", "close()"] {
+    for call in [
+        "blur()",
+        "focus()",
+        "close()",
+        "requestFullscreen()",
+        "exitFullscreen()",
+    ] {
         assert_eq!(runner(call), Runner::Standard, "{call}");
     }
     let row = using("scrollIntoView(\"rows\", 4, block=\"nearest\")");
     assert_eq!(
         row,
         "Windows does not run `scrollIntoView` with these arguments yet."
+    );
+    let element = using("requestFullscreen(\"rows\")");
+    assert_eq!(
+        element,
+        "Windows does not run `requestFullscreen` with these arguments yet."
     );
     // Nobody could bring back the window of an app that does not keep running.
     let hidden = using("hideWindow()");
@@ -620,6 +641,15 @@ fn seeded_an_app_id_cannot_leave_its_folder() {
         std::fs::write(dir.path().join("app.json"), json.to_string()).unwrap();
         assert!(describe(dir.path(), false).is_err(), "{id}");
     }
+}
+
+#[test]
+fn an_app_surface_is_refused_by_the_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = r#"{"app": {"id": "a.b"}, "surfaces": {"meter": "meter_view::Meter"}}"#;
+    std::fs::write(dir.path().join("app.json"), app).unwrap();
+    let why = describe(dir.path(), false).unwrap_err();
+    assert_eq!(why, "Windows does not draw app surfaces yet. Build this app for iOS or macOS, or leave the canvas out.");
 }
 
 #[test]

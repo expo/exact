@@ -7,7 +7,7 @@ use crate::{build::select_for_plan, MacosAppConfig};
 pub use exact_apple_tool::admit::format_refusal_guidance;
 use exact_apple_tool::build::{account_origin, clipboard::clipboard_writer, native_views::local};
 use exact_apple_tool::{reject_if, selection};
-use exact_core_plan::AdmissionSite;
+use exact_core_plan::{hosts_spinbutton, AdmissionSite};
 use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -66,7 +66,7 @@ pub(crate) fn collection_product(
         || dir.join("app.ts").exists()
         || config.store
         || crate::build::app_has_worlds(dir)? =>
-        "Remove delivery.json, app.ts, worlds and host.macos.store from the macOS account collection `{name}`.");
+        "Remove delivery.json, app.ts, worlds, surfaces and host.macos.store from the macOS account collection `{name}`.");
     reject_if!(selected.native_events
         || selected.host_commands
         || selected.custom_fonts
@@ -113,6 +113,7 @@ pub(super) fn plan_refusals(
 ) -> (Vec<MacosAdmissionRefusal>, bool) {
     use exact_apple_tool::admit::{
         date_time_picker_supported, inactive_site, last_prop, unkept_step, DATE_TIME_REPAIR,
+        SPINBUTTON_REPAIR,
     };
     use exact_core_plan::native_tables::{literal_string, unsupported_field_type};
     use exact_scene::{Host, Role};
@@ -218,8 +219,15 @@ pub(super) fn plan_refusals(
             continue;
         };
         let repair = "Choose a role presented by AppKit in scene/tables/scene.json.";
-        let role = native.map(exact_scene::Kind::role);
+        let role = native
+            .map(exact_scene::Kind::role)
+            .or_else(|| hosts_spinbutton(plan, &node).then_some(Role::Spinbutton));
         let check = |word: &str| match Role::authored(word) {
+            Ok(Some(Role::Spinbutton)) if role != Some(Role::Spinbutton) => refuse(
+                "host.macos.unpresented-role.spinbutton".into(),
+                "AppKit cannot adjust this `role=\"spinbutton\"`.".into(),
+                SPINBUTTON_REPAIR,
+            ),
             Ok(Some(r)) if !r.presented(Host::Appkit) && role != Some(r) => refuse(
                 format!("host.macos.unpresented-role.{}", r.name()),
                 format!("AppKit cannot present role={:?}", r.name()),
@@ -332,6 +340,17 @@ pub(super) fn plan_refusals(
             .err()
             .map(|message| keyed("prop.atomFaces", message)),
     );
+    if crate::build::app_has_worlds(app_dir).unwrap_or(false) {
+        let rows = contract::Manifest::read(app_dir).and_then(|manifest| {
+            exact_apple_tool::build::check_worlds(app_dir, &manifest.json)
+                .map_err(|finding| finding.message)
+        });
+        let why = rows.map_or_else(
+            |why| vec![why],
+            |(rows, _)| exact_apple_tool::build::canvas_refusals(plan, &rows),
+        );
+        out.extend(why.into_iter().map(|message| keyed("surfaces", message)));
+    }
     for (required, key, missing, fix) in [
         (
             exact_core_plan::wakelock_required(plan),

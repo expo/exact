@@ -649,7 +649,7 @@ fn expression_records_match_the_apple_builder_fixtures() {
             let Ok(links) = exact_core_link::emit_uikit(&plan, true, true, true, true) else {
                 continue;
             };
-            let keys = LinkedValues::collect(&plan, true).unwrap();
+            let keys = LinkedValues::collect(&plan, true, false).unwrap();
             launch_link_tests::check_expression_record(&links, &keys.bodies);
             check_style_record(&links, &keys);
             checked += 1;
@@ -723,7 +723,7 @@ component App:
     let build = |source: &str| {
         let plan = contract::compile(source).unwrap();
         let links = exact_core_link::emit_uikit(&plan, false, true, true, false).unwrap();
-        let keys = LinkedValues::collect(&plan, false).unwrap();
+        let keys = LinkedValues::collect(&plan, false, false).unwrap();
         check_style_record(&links, &keys);
         (links, keys.styles)
     };
@@ -798,6 +798,28 @@ fn an_ios_update_brings_the_drawings_of_its_own_plan() {
         let error = check_ios_update(Some(&old), &plan, &stale).unwrap_err();
         assert!(error.contains("no vectors.bin of its own plan"), "{error}");
     }
+}
+
+#[test]
+fn an_ios_update_that_moves_a_drawing_needs_an_app_that_can() {
+    let source = |transition: &str| {
+        format!("component App:\n  state r = 4\n  action go:\n    r = 9\n  view:\n    column:\n      button \"Go\" press=go\n      svg width=24 height=24:\n        circle cx=12 cy=12 r=(r){transition}\n")
+    };
+    let (still, installed) = drawing(&source(""));
+    let (plan, mut update) = drawing(&source(" transition=\"r 200ms\""));
+    let mut new = update
+        .linked_capabilities
+        .difference(&installed.linked_capabilities);
+    assert_eq!(new.next().unwrap(), "host.ios.v1.vectors-motion");
+    assert!(new.next().is_none());
+    check_ios_update(None, &plan, &update).unwrap();
+    update.linked_capabilities = installed.linked_capabilities;
+    check_ios_update(Some(&plan), &plan, &update).unwrap();
+    let error = check_ios_update(Some(&still), &plan, &update).unwrap_err();
+    assert!(
+        error.contains("lists no host.ios.v1.vectors-motion"),
+        "{error}"
+    );
 }
 
 #[test]

@@ -131,18 +131,20 @@ impl Package {
     }
 }
 
+pub(super) fn print_protocol(provider: api::Provider) {
+    let tray = cfg!(feature = "tray").then_some(api::TRAY);
+    let reader = cfg!(feature = "reader").then_some(api::READER);
+    let linked: String = tray.into_iter().chain(reader).collect();
+    println!("{}{linked}", provider.protocol());
+}
+
 pub(super) fn package_for<const MOTION: bool>(
     provider: api::Provider,
 ) -> Result<Option<(Package, bool, LaunchUrl)>, String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (entry, args) = LaunchUrl::split(&args)?;
     if args.len() == 1 && args[0] == "--protocol" {
-        let tray = if cfg!(feature = "tray") {
-            api::TRAY
-        } else {
-            ""
-        };
-        println!("{}{tray}", provider.protocol());
+        print_protocol(provider);
         return Ok(None);
     }
     let dev = args.len() == 1 && args[0] == "--dev";
@@ -243,8 +245,11 @@ pub(super) fn back_button(
     Some(back)
 }
 
-pub(super) fn launch(url: &str, parent: Option<&gtk4::Window>) {
-    gtk4::UriLauncher::new(url).launch(parent, None::<&gtk4::gio::Cancellable>, |result| {
+/// GTK gets no parent window. It would use the window again when the program has started, and by
+/// then the window can be closed.
+pub(super) fn launch(url: &str) {
+    let cancel = None::<&gtk4::gio::Cancellable>;
+    gtk4::UriLauncher::new(url).launch(None::<&gtk4::Window>, cancel, |result| {
         if let Err(error) = result {
             eprintln!("Could not open link: {error}");
         }

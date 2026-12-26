@@ -14,6 +14,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[cfg(unix)]
+#[path = "carrier_http/download.rs"]
+mod download;
+#[cfg(unix)]
 #[path = "carrier_http/upload.rs"]
 mod upload;
 
@@ -24,6 +27,8 @@ struct Recorded {
 }
 
 const SHORT_LIMIT: Duration = Duration::from_millis(300);
+
+const COOKIES: [&str; 2] = ["a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT", "b=2"];
 
 /// Every byte value, so a lossy text conversion anywhere on the way changes it.
 fn every_byte() -> Vec<u8> {
@@ -62,6 +67,8 @@ impl HttpTransport for Recorded {
                     trace.map_or(String::new(), |(_, v)| v.clone()),
                 ),
                 ("x-echo".into(), "second".into()),
+                ("Set-Cookie".into(), COOKIES[0].into()),
+                ("set-cookie".into(), COOKIES[1].into()),
             ],
             body: Box::new(std::io::Cursor::new(every_byte())),
         })
@@ -89,8 +96,8 @@ function upload(url) {
     const headers = { Authorization: "Bearer t", "Content-Type": "application/octet-stream", "x-trace": "abc", "x-tab": "a\tb" };
     try {
         const r = request(url, { method: "PUT", headers, body: bytes });
-        if (!Object.isFrozen(r) || !Object.isFrozen(r.headers)) return "mutable response";
-        return [r.status, r.headers["content-type"], r.headers["x-echo"], new Uint8Array(r.body).join(",")].join("|");
+        if (!Object.isFrozen(r) || !Object.isFrozen(r.headers) || !Object.isFrozen(r.setCookies)) return "mutable response";
+        return [r.status, r.headers["content-type"], r.headers["x-echo"], ...r.setCookies, new Uint8Array(r.body).join(",")].join("|");
     } catch (e) { return "refused:" + (e.reason || e.message); }
 }
 function parts(url) {
@@ -305,7 +312,8 @@ fn the_options_form_carries_headers_and_bytes_both_ways() {
     assert_eq!(
         call(&mut carrier, "uploaded", "upload", vec![url]),
         format!(
-            "201|application/octet-stream|abc, second|{}",
+            "201|application/octet-stream|abc, second|{}|{}",
+            COOKIES.join("|"),
             every.join(",")
         )
     );
@@ -570,10 +578,6 @@ async function rotate(url) {
     return [++count, r.status, r.headers["content-type"], new Uint8Array(r.body)[255]].join("/");
 }
 async function session(url) {
-    if (url === "overlap") {
-        try { await rotate("https://api.example.test/blob"); return "sent"; }
-        catch (e) { return e.message; }
-    }
     if (!rotation) rotation = rotate(url).finally(() => { rotation = undefined; });
     try { return await rotation; } catch (e) { return e.reason || e.message; }
 }
@@ -606,14 +610,6 @@ export { session };"#;
     let second = start(&mut actor, allowed);
     assert!(actor.take_replies().is_empty());
     let answer = |s: &str| Reply::Called(Ok(Value::str(s).to_bytes()));
-    let overlap = start(&mut actor, "overlap");
-    assert_eq!(
-        actor.take_replies(),
-        [(
-            overlap,
-            answer("Await the pending actor fetch before starting another")
-        )]
-    );
     assert!(actor.take_fetch().is_none());
     actor.complete_fetch(pending.send(transport.clone()));
     let ok = answer("1/201/application/octet-stream/255");
@@ -656,117 +652,187 @@ export { session };"#;
     assert_eq!(actor.take_replies(), [(fresh, ok)]);
 }
 
-#[test]
-fn exact_body_to_streams_response_to_file_and_requires_fs_write_grant() {
-    struct DownloadTransport {
-        dir: std::path::PathBuf,
-        created: Mutex<Vec<String>>,
-    }
-    impl Drop for DownloadTransport {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
-        }
-    }
-    impl HttpTransport for DownloadTransport {
-        fn resolve_ips(&self, _: &str) -> Result<Vec<IpAddr>, String> {
-            Ok(vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))])
-        }
-        fn create_file(&self, path: &str) -> Result<std::fs::File, String> {
-            self.created.lock().unwrap().push(path.to_owned());
-            let rel = path.strip_prefix("app:/").ok_or("bad path")?;
-            let full = self.dir.join(rel);
-            if let Some(parent) = full.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            std::fs::File::create(full).map_err(|e| e.to_string())
-        }
-        fn send_hop(
-            &self,
-            _: &HttpRequest,
-            _: IpAddr,
-            _: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
-        ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
-            Ok(HttpResponse {
-                status: 200,
-                headers: vec![("content-type".into(), "application/octet-stream".into())],
-                body: Box::new(std::io::Cursor::new(every_byte())),
-            })
-        }
-    }
+/// Answers with the last part of the path, or with as many bytes as it says. Below `/cookies/`
+/// it adds 200 cookies.
+struct Echo;
 
-    let source = r#"import { fetch } from "exact:http";
-function download(dest) {
-    try {
-        const r = fetch("https://api.example.test/blob", { exactBodyTo: dest });
-        return r.status + "/" + r.body.byteLength + "/" + r.exactBodyTo + "/" + Object.isFrozen(r);
-    } catch (e) {
-        return "err:" + (e.reason || e.name + ":" + e.message);
+impl HttpTransport for Echo {
+    fn resolve_ips(&self, _: &str) -> Result<Vec<IpAddr>, String> {
+        Ok(vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))])
+    }
+    fn send_hop(
+        &self,
+        req: &HttpRequest,
+        _: IpAddr,
+        _: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+    ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
+        let name = req.url.rsplit('/').next().unwrap();
+        let body = match name.strip_prefix("bytes-") {
+            Some(length) => vec![b'x'; length.parse().unwrap()],
+            None => name.into(),
+        };
+        let cookie = ("set-cookie".to_owned(), "c".repeat(200));
+        let cookies = if req.url.contains("/cookies/") {
+            200
+        } else {
+            0
+        };
+        Ok(HttpResponse {
+            status: 200,
+            headers: vec![cookie; cookies],
+            body: Box::new(std::io::Cursor::new(body)),
+        })
     }
 }
-export { download };"#;
 
-    let build = |grants: &[&str], dir_name: &str| {
-        let mut b = PlanBuilder::new(0, 0);
-        let text = b.primitive(TypeKind::String);
-        b.source("download", &[text], text);
-        let maybe = b.option(text);
-        let none = b.constant(&Value::Option(None));
-        let dest = b.str("app:/tmp/out.bin");
-        let slot = b.slot("downloaded", maybe, none);
-        let target = b.mutation("downloaded", slot, text);
-        let src = b.str("download");
-        let mut send = Asm::new();
-        send.op(exact_plan::Opcode::Str, &[exact_plan::asm::Arg::Str(dest)])
-            .send(target, src, 1);
-        let send = b.code(send);
-        b.action("download", &[], &[], send);
-        let plan = b.finish().unwrap();
-        let range = source.rfind("export {").unwrap()..source.len();
-        let bindings = [("download".to_owned(), "download".to_owned())];
-        let input = exact_js_ibex_compile::BundleInput::admit(source, range.clone(), &bindings)
+/// An actor whose `get(name)` answers with the length and first byte of the reply to `name`.
+fn getter(
+    config: EngineConfig,
+) -> (
+    exact_js_ibex::IbexActorRuntime,
+    impl Fn(&mut exact_js_ibex::IbexActorRuntime, &str) -> exact_js_ibex::actor::ActorTicket,
+) {
+    use exact_js_api::ExecutionMode;
+    let mut plan = PlanBuilder::new(0, 0);
+    let text = plan.primitive(TypeKind::String);
+    plan.source("get", &[text], text);
+    let source = r#"import { fetch } from "exact:http";
+const kept = [];
+async function get(name) {
+    try {
+        const { body } = await fetch("https://api.example.test/" + name, {});
+        if (name.startsWith("bytes")) kept.push(body);
+        return name + ":" + body.byteLength + String.fromCharCode(new Uint8Array(body)[0]);
+    } catch (e) { return e.name + ": " + e.message; }
+}
+export { get };"#;
+    let range = source.rfind("export").unwrap()..source.len();
+    let names = [("get".into(), "get".into())];
+    let input = exact_js_ibex_compile::BundleInput::admit(source, range.clone(), &names)
+        .unwrap()
+        .with_http();
+    let code = exact_js_ibex_compile::compile_bundle("app.bundle.mjs", &input, Some(range))
+        .unwrap()
+        .with_fetch_grants(&["net.fetch https://api.example.test".into()]);
+    let app = IbexAppCarrier::from_plan(plan.finish().unwrap(), code.bytes, config.clone())
+        .unwrap()
+        .with_http_transport(Arc::new(Echo))
+        .unwrap();
+    let mode = ExecutionMode::StatefulActor;
+    let mut actor = exact_js_ibex::IbexActorRuntime::new(config, 0, mode, []).unwrap();
+    actor.enable_http();
+    let start = move |actor: &mut exact_js_ibex::IbexActorRuntime, name: &str| {
+        let args = Value::list(vec![Value::str(name)]).to_bytes();
+        let instance = actor.instance();
+        actor
+            .start_local_call(&instance, &app, "get", &args)
             .unwrap()
-            .with_http();
-        let module =
-            exact_js_ibex_compile::compile_bundle("app.bundle.mjs", &input, Some(range)).unwrap();
-        let lines: Vec<String> = grants.iter().map(|g| g.to_string()).collect();
-        let bytes = module.with_fetch_grants(&lines).bytes;
-        let dir = std::env::temp_dir().join(format!("exact-body-to-{}-{dir_name}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let transport = Arc::new(DownloadTransport {
-            dir,
-            created: Default::default(),
-        });
-        let carrier = IbexAppCarrier::from_plan(plan, bytes, EngineConfig::default())
-            .unwrap()
-            .with_http_transport(transport.clone())
-            .unwrap();
-        (carrier, transport)
     };
+    (actor, start)
+}
 
-    // With fs.write grant: streams bytes to file, returns empty body and exactBodyTo.
-    let (mut app, transport) = build(
-        &["net.fetch https://api.example.test", "fs.write app:/tmp"],
-        "ok",
+#[test]
+fn seeded_actor_has_eight_requests_out_and_takes_their_replies_in_any_order() {
+    let (mut actor, start) = getter(Default::default());
+    let answer = |s: &str| Reply::Called(Ok(Value::str(s).to_bytes()));
+    let send = |fetch: exact_js_ibex::actor::http::Fetch| fetch.send(Arc::new(Echo));
+    let names = ["a", "bb", "ccc", "d", "ee", "fff", "g", "hh"];
+    let mut out: Vec<_> = names
+        .iter()
+        .map(|name| {
+            let ticket = start(&mut actor, name);
+            (*name, ticket, actor.take_fetch().unwrap())
+        })
+        .collect();
+    let ninth = start(&mut actor, "ninth");
+    let full = "TypeError: dataActor has 8 requests out. Await one before starting another";
+    assert_eq!(actor.take_replies(), [(ninth, answer(full))]);
+    assert!(actor.take_fetch().is_none());
+
+    // A reply settles its own request, and its place can be taken again.
+    let (_, last, fetch) = out.pop().unwrap();
+    actor.complete_fetch(send(fetch));
+    assert_eq!(actor.take_replies(), [(last, answer("hh:2h"))]);
+    let ticket = start(&mut actor, "iiii");
+    out.push(("iiii", ticket, actor.take_fetch().unwrap()));
+    while let Some((name, ticket, fetch)) = out.pop() {
+        actor.complete_fetch(send(fetch));
+        let expected = format!("{name}:{}{}", name.len(), &name[..1]);
+        assert_eq!(actor.take_replies(), [(ticket, answer(&expected))]);
+    }
+
+    // Retiring the actor ends all of them, and none of their replies reaches the next one.
+    let old = [start(&mut actor, "a"), start(&mut actor, "bb")];
+    let late: Vec<_> = std::iter::from_fn(|| actor.take_fetch())
+        .map(send)
+        .collect();
+    assert_eq!(late.len(), 2);
+    actor.retire();
+    let ended = actor.take_replies();
+    assert_eq!(
+        ended.iter().map(|(t, _)| t).collect::<Vec<_>>(),
+        [&old[0], &old[1]]
     );
-    let out = call(&mut app, "downloaded", "download", vec![Value::str("app:/tmp/out.bin")]);
-    assert_eq!(out, "200/0/app:/tmp/out.bin/true");
-    assert_eq!(*transport.created.lock().unwrap(), ["app:/tmp/out.bin"]);
-    assert_eq!(std::fs::read(transport.dir.join("tmp/out.bin")).unwrap(), every_byte());
+    let fresh = start(&mut actor, "ccc");
+    late.into_iter()
+        .for_each(|reply| actor.complete_fetch(reply));
+    assert!(actor.take_replies().is_empty());
+    actor.complete_fetch(send(actor.take_fetch().unwrap()));
+    assert_eq!(actor.take_replies(), [(fresh, answer("ccc:3c"))]);
+}
 
-    // Invalid non-app:/ path is rejected with TypeError before hitting transport.
-    let bad = call(&mut app, "downloaded", "download", vec![Value::str("/etc/passwd")]);
-    assert!(bad.starts_with("err:TypeError:"), "unexpected: {bad}");
-    assert_eq!(transport.created.lock().unwrap().len(), 1);
-
-    // Without fs.write grant: denied before create_file is called.
-    let (mut app_denied, transport_denied) =
-        build(&["net.fetch https://api.example.test"], "denied");
-    let denied = call(
-        &mut app_denied,
-        "downloaded",
-        "download",
-        vec![Value::str("app:/tmp/out.bin")],
-    );
-    assert_eq!(denied, "err:outside_grant");
-    assert!(transport_denied.created.lock().unwrap().is_empty());
+#[test]
+fn an_actor_reply_that_does_not_fit_beside_another_fails_alone() {
+    let run = |names: [&str; 3]| {
+        let config = EngineConfig {
+            memory_limit_bytes: 4 << 20,
+            ..Default::default()
+        };
+        let (mut actor, start) = getter(config);
+        for name in names {
+            start(&mut actor, name);
+        }
+        let fetches: Vec<_> = std::iter::from_fn(|| actor.take_fetch()).collect();
+        for fetch in fetches {
+            actor.complete_fetch(fetch.send(Arc::new(Echo)));
+        }
+        actor.take_replies().into_iter().map(|(_, reply)| reply)
+    };
+    let answers = |all: [&str; 3]| all.map(|s| Reply::Called(Ok(Value::str(s).to_bytes())));
+    let kept = run(["bytes-2500000", "bytes-2400000", "small"]);
+    let one_refused = answers([
+        "bytes-2500000:2500000x",
+        "RangeError: response exceeds VM heap headroom",
+        "small:5s",
+    ]);
+    assert_eq!(kept.collect::<Vec<_>>(), one_refused);
+    // The module drops these bodies, so the second has room once the first is reclaimed.
+    let dropped = run(["a/bytes-2500000", "b/bytes-2400000", "small"]);
+    let expected = answers([
+        "a/bytes-2500000:2500000x",
+        "b/bytes-2400000:2400000x",
+        "small:5s",
+    ]);
+    assert_eq!(dropped.collect::<Vec<_>>(), expected);
+    // Near the limit there can be room for the body but not for the objects around it.
+    let [_, too_large, _] = one_refused;
+    for path in ["bytes", "cookies/bytes"] {
+        let beside = |size: usize| -> Vec<_> {
+            run(["bytes-2500000", &format!("{path}-{size}"), "small"]).collect()
+        };
+        let (mut fits, mut refused) = (1_000_000, 2_000_000);
+        while refused - fits > 1 {
+            let size = (fits + refused) / 2;
+            if beside(size)[1] == too_large {
+                refused = size;
+            } else {
+                fits = size;
+            }
+        }
+        for size in (fits - 4096..=fits).step_by(32) {
+            let answers = beside(size);
+            let alive = |reply: &Reply| matches!(reply, Reply::Called(Ok(_)));
+            assert!(answers.iter().all(alive), "{size} of {fits}: {answers:?}");
+        }
+    }
 }

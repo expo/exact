@@ -79,6 +79,11 @@ fn letter_spacing_links_only_the_editor_that_draws_it() {
             r#"textarea aria-label="Note" letter-spacing=2"#,
             (false, true),
         ),
+        // A named font can have a line gap, which the control's own lines leave out.
+        (
+            r#"textarea aria-label="Note" font-family="Georgia, serif""#,
+            (false, true),
+        ),
         // A control takes no spacing from its parents.
         (
             "column letter-spacing=2:\n      input aria-label=\"Code\"",
@@ -379,6 +384,55 @@ fn seeded_host_commands_work_with_a_plan_that_has_no_commands_yet() {
         );
         let file = crate::root().join("apple/swift/FieldCommands.swift");
         assert_eq!(bindings.required_sources.contains(&file), command_drain);
+    }
+}
+
+#[test]
+fn a_focus_command_for_a_box_needs_the_command_drain() {
+    let plan = contract::compile(
+        r#"component App:
+  state last = ""
+  action hear(key: string):
+    last = key
+  action go:
+    focus("box")
+  view:
+    column:
+      button "Go" press=go
+      view id="box" tabindex=0 keydown=hear
+"#,
+    )
+    .unwrap();
+    let missing = refusals(host_without("command_drain"), &plan);
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert_eq!(missing[0].0, "command_drain");
+    let bindings = host_without("").emit(&plan).unwrap();
+    for file in [
+        "apple/keyboard/KeySurface.swift",
+        "apple/swift/TakeFocus.swift",
+    ] {
+        let path = crate::root().join(file);
+        let linked = bindings.required_sources.iter().filter(|f| **f == path);
+        assert_eq!(linked.count(), 1, "{file}");
+    }
+}
+
+#[test]
+fn a_box_that_voiceover_adjusts_keeps_its_keys() {
+    for (role, base) in [("spinbutton", "KeyBox"), ("separator", "PlatformBox")] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state n = 1
+  action adjust(key: string):
+    n = key == "ArrowUp" ? n + 1 : n - 1
+  view:
+    box role="{role}" tabindex=0 keydown=adjust aria-label="Boxes" aria-valuenow=n
+"#
+        ))
+        .unwrap();
+        let bindings = host_without("").emit(&plan).unwrap();
+        let alias = format!("typealias SeparatorBase = {base}\n");
+        assert!(bindings.swift.contains(&alias), "{role}");
     }
 }
 

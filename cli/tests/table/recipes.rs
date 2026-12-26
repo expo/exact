@@ -161,6 +161,9 @@ fn recipe_app(blocks: &[Block], block: &Block, source: &str) -> Scratch {
         if b.info == "json app.json" && b.contract.as_deref() == Some(source) {
             manifest = serde_json::from_str(&b.body).unwrap();
         }
+        if let Some(shader) = b.info.strip_prefix("wgsl ") {
+            examples::write(&dir.0, shader, &b.body);
+        }
         if b.language() == "ts" && b.contract.as_deref() == Some(source) {
             fs::write(dir.0.join("app.ts"), &b.body).unwrap();
         }

@@ -268,19 +268,13 @@ pub(crate) fn selected(plan: &Plan, pointer: exact_plan::StrId, value: &str) -> 
         format!("$pointer({value},{})", quote(pointer))
     }
 }
-const HELPERS: &str = "function $kind(v){return v===null?'null':Array.isArray(v)?'an array':({boolean:'a bool',number:'a number',string:'a string',object:'an object'})[typeof v]}function $scalar(v,t){if(typeof v!==t)throw Error('expected '+({boolean:'a bool',number:'a number',string:'a string'})[t]+', got '+$kind(v));if(t==='number'&&!Number.isFinite(v))throw Error('a number out of range');return v}function $array(v){if(!Array.isArray(v))throw Error('expected an array, got '+$kind(v));return v}function $record(v,fields){if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+$kind(v));return fields.map(([n,f,o])=>{if(!Object.hasOwn(v,n)){if(o)return null;throw Error('field `'+n+'` is missing')}try{return f(v[n])}catch(e){throw Error('field `'+n+'`: '+e.message)}})}function $pointer(v,p){for(const t of p.slice(1).split('/')){const k=t.replaceAll('~1','/').replaceAll('~0','~');if(v===null||typeof v!=='object'||!Object.hasOwn(v,k)||(Array.isArray(v)&&! /^(0|[1-9][0-9]*)$/.test(k)))throw Error('the reply has nothing at `'+p+'`');v=v[k]}return v}";
+const HELPERS: &str = "function $kind(v){return v===null?'null':Array.isArray(v)?'an array':({boolean:'a bool',number:'a number',string:'a string',object:'an object'})[typeof v]}function $scalar(v,t){if(typeof v!==t)throw Error('expected '+({boolean:'a bool',number:'a number',string:'a string'})[t]+', got '+$kind(v));if(t==='number'&&!Number.isFinite(v))throw Error('a number out of range');return v}function $array(v){if(!Array.isArray(v))throw Error('expected an array, got '+$kind(v));return v}function $record(v,fields){if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+$kind(v));return fields.map(([n,f,o])=>{if(!Object.hasOwn(v,n)){if(o)return null;throw Error('field `'+n+'` is missing')}try{return f(v[n])}catch(e){throw Error('field `'+n+'`: '+e.message)}})}";
+const POINTER: &str = "function $pointer(v,p){for(const t of p.slice(1).split('/')){const k=t.replaceAll('~1','/').replaceAll('~0','~');if(v===null||typeof v!=='object'||!Object.hasOwn(v,k)||(Array.isArray(v)&&! /^(0|[1-9][0-9]*)$/.test(k)))throw Error('the reply has nothing at `'+p+'`');v=v[k]}return v}";
 
 pub(crate) fn helpers(plan: &Plan) -> String {
-    let decode = if has_pointers(plan) {
-        HELPERS
-    } else {
-        HELPERS.split_once("function $pointer").unwrap().0
-    };
-    if request_helpers(plan) {
-        format!("{decode}{REQUEST_HELPERS}")
-    } else {
-        decode.into()
-    }
+    let pointer = pick(has_pointers(plan), POINTER);
+    let requests = pick(request_helpers(plan), REQUEST_HELPERS);
+    format!("{HELPERS}{pointer}{requests}")
 }
 
 const APPLY_FAILURE: &str = "apply({failure:['error',turn.error.message,'']})();";
@@ -441,6 +435,12 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
             .any(|row| !bypasses_request(plan, row));
     let admission = pick(requests, "if(!r.isConnected)return 'OwnerGone';");
     let mut runtime = replace_once(template, "/*resource.mount*/", admission)?;
+    if template.contains("/*request.decode*/") {
+        runtime.patch(
+            "['shape',source+': '+",
+            &format!("['shape',source+': {}'+", misfit(plan)),
+        )?;
+    }
     if plan.fetches.is_empty() || !failures(plan).payload {
         return Ok(runtime);
     }
@@ -474,8 +474,11 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
         }
         runtime.push_str("};\n");
     }
-    let failure = include_str!("http-failure.js");
-    runtime.push_str(&select_template(failure, "refusal", fallback));
+    let paths = (plan.refusals.iter()).any(|row| plan.str(row.field).starts_with('/'));
+    // The decoders already carry the reader when a source selects its answer with `pointer`.
+    runtime.push_if(paths && !has_pointers(plan), POINTER);
+    let failure = select_template(include_str!("http-failure.js"), "refusal-path", paths);
+    runtime.push_str(&select_template(&failure, "refusal", fallback));
     Ok(runtime)
 }
 
@@ -514,6 +517,21 @@ pub(crate) fn failures<'a>(plan: &'a Plan) -> &'a Failures {
         });
         readers
     })
+}
+
+/// Whether a view may read a failure's message. Without writes, pages and streams, a page can
+/// take the resource script, which has none.
+pub(crate) fn has_messages(plan: &Plan) -> bool {
+    !plan.mutations.is_empty()
+        || !plan.resource_pages.is_empty()
+        || plan.facts.replies.has_streams()
+}
+
+/// What the engine says before it names the place where an answer leaves its declared type.
+/// A page that reads no failure has no use for the words.
+pub(crate) fn misfit(plan: &Plan) -> &'static str {
+    let read = failures(plan).payload && has_messages(plan);
+    pick(read, "the answer does not fit its type: ")
 }
 
 fn replace_section(runtime: &mut String, from: &str, to: &str, body: &str) -> Checked<()> {
@@ -662,6 +680,9 @@ pub(crate) fn wire(
             app,
             crate::admission::auth::declared(plan),
         )?;
+        if app {
+            runtime.patch("/*misfit*/", misfit(plan))?;
+        }
     } else if context {
         runtime.push_str(pages::SCALAR);
     }
@@ -798,7 +819,7 @@ pub(crate) fn drops_answers(plan: &Plan) -> bool {
 }
 
 /// The call that asks what the turn needs.
-fn gate_call(runtime: &str) -> &'static str {
+pub(crate) fn gate_call(runtime: &str) -> &'static str {
     choose(
         runtime.contains("routeGates();"),
         "routeGates();",

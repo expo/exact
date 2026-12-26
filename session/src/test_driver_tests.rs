@@ -54,10 +54,16 @@ mod menu_tests;
 mod mutation_guide_tests;
 #[path = "test_driver_tests/off_screen_tests.rs"]
 mod off_screen_tests;
+#[path = "test_driver_tests/opened_http_tests.rs"]
+mod opened_http_tests;
+#[path = "test_driver_tests/script_actor_tests.rs"]
+mod script_actor_tests;
 #[path = "test_driver_tests/script_http_tests.rs"]
 mod script_http_tests;
 #[path = "test_driver_tests/script_secrets_tests.rs"]
 mod script_secrets_tests;
+#[path = "test_driver_tests/shared_stream_tests.rs"]
+mod shared_stream_tests;
 #[path = "test_driver_tests/source_error_code_tests.rs"]
 mod source_error_code_tests;
 #[path = "test_driver_tests/state_literal_tests.rs"]
@@ -75,6 +81,8 @@ mod unusable_reply_tests;
 mod back_guard_tests;
 #[path = "test_driver_tests/reload_tests.rs"]
 mod reload_tests;
+#[path = "test_driver_tests/remember_layout_tests.rs"]
+mod remember_layout_tests;
 
 #[path = "test_driver_tests/scrollend_tests.rs"]
 mod scrollend_tests;
@@ -89,6 +97,8 @@ mod refusal_tests;
 mod select_text_tests;
 #[path = "test_driver_tests/setting_address_tests.rs"]
 mod setting_address_tests;
+#[path = "test_driver_tests/target_tests.rs"]
+mod target_tests;
 #[path = "test_driver_tests/timeout_tests.rs"]
 mod timeout_tests;
 #[path = "test_driver_tests/toggle_tap_tests.rs"]
@@ -174,7 +184,7 @@ fn verification_replay_opens_the_origin_notes_collection() {
         call(&client, Op::DragOffer("add".into())).unwrap(),
         Answer::DragOffer(Err(_))
     ));
-    let sources = crate::authored::Sources::read(&app).unwrap();
+    let sources = crate::authored::Sources::read(&app, None).unwrap();
     let source_revision = sources.publication_contract_revision().unwrap();
     let refusal = client
         .call(Op::MountedAtRevision {
@@ -650,7 +660,7 @@ fn request(cwd: &Path, file: &str) -> exact_op::Request {
         target: Some(file.into()),
         more: vec![],
         flags: Default::default(),
-        args: Default::default(),
+        args: [("target", None)].into(),
         argv: vec![],
         cwd: cwd.into(),
     }

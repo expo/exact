@@ -8,6 +8,7 @@ description = "The core engine over a plan with an origin collection (LLP 1172.0
 
 [features]
 default = []
+context-input = ["exact-core-engine/context-input"]
 development = ["exact-core-engine/development"]
 state-schema = ["development", "exact-core-engine/state-schema"]
 

@@ -24,6 +24,9 @@ mod isolated;
 #[path = "../../tests/desktop/process.rs"]
 mod process;
 #[cfg(feature = "standard")]
+#[path = "support/screen.rs"]
+mod screen;
+#[cfg(feature = "standard")]
 #[path = "support/taskbar.rs"]
 mod taskbar;
 #[cfg(feature = "standard")]
@@ -329,6 +332,10 @@ fn seeded_the_smallest_program_names_its_page_and_takes_a_press() -> Result<()> 
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-plain"), PAGE, check)
 }
+
+#[cfg(feature = "standard")]
+#[path = "support/scroll.rs"]
+mod scroll;
 
 #[cfg(feature = "standard")]
 #[path = "../../tests/desktop/range.rs"]

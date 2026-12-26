@@ -248,8 +248,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let button = if phase == TouchPhase::Move { -1. } else { 0. };
         let buttons = if phase == TouchPhase::Up { 0. } else { 1. };
-        let character = self.plan.names_character();
-        let character = character.then_some(Value::Option(None));
+        let primary = self.plan.names_primary().then_some(Value::Bool(true));
+        let character = self.plan.names_character().then_some(Value::Option(None));
         let record = crate::input::pointer_record(
             "touch",
             local,
@@ -258,7 +258,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             buttons,
             buttons / 2.,
             0,
-            character,
+            [primary, character],
         );
         self.deliver_action_args(id, kind, &[record], writes)
     }

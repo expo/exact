@@ -1,5 +1,5 @@
 import {afterAll, beforeAll, expect, test} from 'bun:test';
-import {copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
@@ -35,7 +35,7 @@ export function publishedPages() {
   function publish(name, source, ...flags) {
     const app = join(dir, name), out = join(app, flags.join('') || 'release');
     mkdirSync(app, {recursive: true});
-    copyFileSync(join(root, 'apps/hello/app.json'), join(app, 'app.json'));
+    if (!existsSync(join(app, 'app.json'))) copyFileSync(join(root, 'apps/hello/app.json'), join(app, 'app.json'));
     writeFileSync(join(app, 'app.contract'), source);
     const build = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app,
       '--out', out, '--json', ...flags], {cwd: root});

@@ -261,7 +261,7 @@ selection_flags! {
         file_picker: true from selection::native(plan, "File"),
         file_cancel: true [hint] from exact_core_plan::file_inputs(plan)
             .any(|id| exact_core_plan::handles(plan, &plan.node(id), Cancel)),
-        slider_text: false,
+        slider_text: true from exact_core_plan::own_spinbutton(plan),
         slider_neutral: true from exact_core_plan::slider_neutral(plan),
         vector_clips: false,
         vector_gradients: false,
@@ -273,7 +273,7 @@ selection_flags! {
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
         live_options: true from exact_core_plan::select_mounts(plan).next().is_some(),
-        switch_control: false,
+        switch_control: true from exact_core_plan::needs_switch(plan),
         system_spacing: true from exact_core_plan::needs_system_spacing(plan),
         grouped_rows: false,
         section_reorder: false,
@@ -283,13 +283,17 @@ selection_flags! {
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
         button_metrics: false,
         reveal_results: true [input] from !plan.reveal_actions().is_empty(),
+        text_ranges: true [input] from plan.uses_text_ranges(),
         sheet_return: false,
         modal_blur: false,
         share_html: true from exact_core_plan::share_html_required(plan),
         root_settings: true from plan.root_settings_required(),
         watch_state: false,
+        // The scene's entry is for iOS; this host publishes its window itself.
+        page: false,
         shared_settings: true derived(base.multi_window && base.archive_plan.root_settings),
-        timer_delays: true from plan.has_timer_delays(),
+        timer_delays: true from plan.has_timer_delays() || config.any_expression,
+        any_expression: false from config.any_expression,
     }
     swift(plan, config, release, local_views, app_modules) deriving_from base {
         worker_engine: false,
@@ -329,7 +333,9 @@ selection_flags! {
         grouped_rows: true [hint] from presentation::has_grouped_rows(plan),
         viewport: true [hint],
         screen_reader: true from selection::reads_resource(plan, "exactViewport", &["screenReader"]),
-        system_scheme: true derived(base.screen_reader || selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"])),
+        fullscreen: true from selection::reads_resource(plan, "exactViewport", &["displayMode", "fullscreen"]),
+        system_scheme: true derived(base.screen_reader || base.fullscreen
+            || selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"])),
         default_focus: true from exact_core_plan::default_focus(plan),
         access_actions: true from exact_core_plan::access_actions(plan),
         stepper: true from exact_core_plan::needs_stepper(plan),
@@ -470,6 +476,8 @@ selection_flags! {
         paragraph_links: true derived(base.archive_plan.markdown_runs && presentation::uses_paragraph_links(plan, AdmissionHost::AppKit)),
         inline_paragraphs: true derived(base.archive_plan.markdown_runs || selection::inline_paragraphs(plan)),
         inline_pills: true => "macosHasInlinePills" from selection::appkit::inline_pills(plan),
+        run_room: true from exact_core_plan::pads_runs(plan),
+        run_symbol: true from exact_core_plan::symbol_runs(plan),
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
         scale_keyframes: true => "macScaleKeyframes" derived(base.fades && exact_core_link::appkit_scale_keyframes(plan)),
@@ -477,6 +485,8 @@ selection_flags! {
         transitions: true,
         layout_transitions: true,
         hover: true [input] => "macosHasHover" from handles(plan, &[Hover]),
+        hover_record: true from plan.takes_event_record(Hover, 1),
+        run_hover: true from selection::appkit::hovered_runs(plan),
         pointer: true [input],
         reorder: false,
         swipes: false => "macosHasSwipes" from handles(plan, &[Swipeleft, Swiperight]),
@@ -490,7 +500,8 @@ selection_flags! {
                 && (base.tier2 || !exact_core_plan::paragraph_context_menu(plan, &node)))),
         character_ranges: true from plan.names_character(),
         focus_events: true => "macFocusEvents" from handles(plan, &[Focusin, Focusout]),
-        field_keys: true [input] derived(base.key_capture || base.focus_events || handles(plan, &[Key, Focus, Blur])),
+        field_keys: true [input] derived(base.key_capture || base.focus_events || handles(plan, &[Key, Keyup, Focus, Blur])),
+        key_releases: true from handles(plan, &[Keyup]),
         editor_keys: true,
         key_capture: true from handles(plan, &[Keycapture]),
         focus_ring_override: true [hint] from config.store || exact_core_plan::uses_focus_ring_override(plan),
@@ -690,10 +701,12 @@ pub(crate) fn select_with_modules(
         exact_core_plan::native_tables::listeners(plan, Selectionchange)
             .any(|(_, node)| node.node_type == kind as u8)
     };
-    s.replace_text = s.field && (command("setRangeText") || command("format"));
+    let text_ranges = plan.uses_text_ranges();
+    s.replace_text = s.field && (command("setRangeText") || command("format") || text_ranges);
     s.textarea_input = s.textarea && selection::textarea_input(plan);
     s.field_selection = s.field
         && (s.range_frame
+            || text_ranges
             || command("setSelectionRange")
             || listens(NodeType::TextInput)
             || (command("setRangeText") && plan.takes_event_record(Input, 1)));

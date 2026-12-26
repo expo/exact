@@ -7,20 +7,23 @@
 //! caption under a native button), a removal that promotes children or a caption to
 //! roots, a removal of a whole subtree, a restyle, a text, a kind that turns between
 //! text and absent text, between field and text area and between box and dialog, a
-//! viewport, and a keyed row inserted, moved and deleted. In every other sequence a host
-//! covers boxes and sets pages aside too (`pages`). The layout is read once a turn
-//! or after every edit, and done whole or in steps. Half the sequences measure with the
-//! core's monospace grid, whose answer depends on the offered width, and half with a grid
-//! that also moves a first line. `Coverage` counts what was generated, and its check fails
-//! for a kind, an edit or a property never produced.
+//! viewport, and a keyed row inserted, moved and deleted. In some sequences a host covers
+//! boxes and sets pages aside too (`pages`), and some start from a long list (`lists`).
+//! The layout is read once a turn or after every edit, and done whole or in steps. Half the
+//! sequences, and all that start from a list, measure with the core's own monospace grid,
+//! whose answer depends on the offered width. The others measure with a grid that also moves
+//! a first line. That one is a custom measurer, whose answers the solvers' short paths do not
+//! take; those of the core's grid and of a platform's text they do. `Coverage` counts what
+//! was generated, and its check fails for a kind, an edit or a property never produced.
 #![allow(dead_code)]
+pub mod lists;
 pub mod pages;
 use exact_core::{
     codec::{FieldDesc, TypeDesc, WireKind},
     keyed::{KeyedEdit, KeyedReceipt, RowBinding, RowSchema, Scalar},
     layout_seam::{
         Constraints, DriverStats, Grid, GridMeasure, LayoutDelta, LayoutDriver, LayoutFlush,
-        LayoutKind, LayoutRefusalKey, MeasureFont, Measurement, TextSource, MONOSPACE,
+        LayoutKind, LayoutRefusalKey, MeasureFont, Measurement, TextSource,
     },
     scene_delta::StringProperty,
     style_ir::*,
@@ -44,6 +47,16 @@ pub enum Seed {
     StaleScroll,
     /// Every seventh flush is refused by name, where a fresh session lays out.
     RefusesAlone,
+}
+
+/// What a sequence draws from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Draw {
+    Boxes,
+    /// Boxes that a host also covers and sets aside as pages.
+    Pages,
+    /// A long list, most of whose edits set a text.
+    Lists,
 }
 
 /// The edits a generated turn makes, by name.
@@ -409,7 +422,7 @@ pub fn session(seed: Seed, measurer: usize) -> (CoreSession, Rc<RefCell<Seen>>) 
     let seen = Rc::new(RefCell::new(Seen::default()));
     seen.borrow_mut().coverage.measurers[measurer] += 1;
     let mut s = if measurer == 0 {
-        CoreSession::with_text_measurer(1, Box::new(MONOSPACE))
+        CoreSession::new(1)
     } else {
         CoreSession::with_text_measurer(1, Box::new(Grid(Host)))
     };
@@ -925,15 +938,29 @@ fn declarations(
     style
 }
 
+/// The kind drawn for a child of `parent`. The compiler lets a table hold another only in its
+/// caption or its cells.
+fn within(parent: LayoutKind, kind: LayoutKind) -> LayoutKind {
+    let holds = [LayoutKind::TableCaption, LayoutKind::TableCell].contains(&parent);
+    if kind == LayoutKind::Table && parent.is_table_part() && !holds {
+        return LayoutKind::Container;
+    }
+    kind
+}
+
 /// One to three edits of a generated turn, each against the state the last one left,
 /// with each state before its edit.
 pub fn generate(
     bits: &mut Bits,
     items: &[Item],
     table: &[(StylePropId, StyleValue)],
-    pages: bool,
+    draw: Draw,
     coverage: &mut Coverage,
 ) -> (Vec<(Op, Vec<Item>)>, Vec<Item>) {
+    if draw == Draw::Lists && items.is_empty() {
+        return lists::mount(bits);
+    }
+    let pages = draw == Draw::Pages;
     let mut after = items.to_vec();
     let mut replay = Vec::new();
     for _ in 0..1 + bits.next(3) {
@@ -977,6 +1004,8 @@ pub fn generate(
         let choices = if pages { 26 } else { 20 };
         let choice = if alive.len() < 3 {
             0
+        } else if draw == Draw::Lists && bits.next(8) != 0 {
+            10
         } else {
             bits.next(choices)
         };
@@ -1001,7 +1030,7 @@ pub fn generate(
                 Some(Op::Add(after.len()))
             }
             0..=3 => pick(&holders, bits).map(|parent| {
-                let kind = kind(bits);
+                let kind = within(after[parent].kind, kind(bits));
                 let caption = after[parent].kind == LayoutKind::Button;
                 coverage.edits[usize::from(caption)] += 1;
                 made = Some(Item {
@@ -1025,8 +1054,9 @@ pub fn generate(
                     LayoutKind::TableBody,
                     LayoutKind::TableRow,
                 ];
+                let kind = *tables.get(bits.next(6)).unwrap_or(&LayoutKind::Container);
                 made = Some(Item {
-                    kind: *tables.get(bits.next(6)).unwrap_or(&LayoutKind::Container),
+                    kind: within(after[parent].kind, kind),
                     style: shape([0, 1, 10][bits.next(3)]),
                     text: 0,
                     parent: Some(parent),
@@ -1158,19 +1188,21 @@ pub fn generate(
 /// One generated sequence of `turns` turns from `seed_bits`, every turn compared with a
 /// fresh session in the state it leaves. With `prefixes`, each turn is first rolled
 /// back after every proper prefix of its edits, laid out or not, and the driver and
-/// its job are compared whole with what they were before it. With `pages`, a host covers
-/// boxes and sets pages aside as well.
+/// its job are compared whole with what they were before it.
 pub fn sequence(
     seed_bits: u64,
     seed: Seed,
     turns: usize,
     prefixes: bool,
-    pages: bool,
+    draw: Draw,
     coverage: &mut Coverage,
 ) -> Result<Counts, String> {
-    let measurer = (seed_bits as usize >> 3) & 1;
+    let measurer = match draw {
+        Draw::Lists => 0,
+        Draw::Boxes | Draw::Pages => (seed_bits as usize >> 3) & 1,
+    };
     let (live, seen) = session(seed, measurer);
-    let how = (turns, prefixes, pages);
+    let how = (turns, prefixes, draw);
     let result = run(seed_bits, live, &seen, measurer, how, coverage);
     coverage.add(&seen.borrow().coverage);
     result
@@ -1181,7 +1213,7 @@ fn run(
     mut live: CoreSession,
     seen: &Rc<RefCell<Seen>>,
     measurer: usize,
-    (turns, prefixes, pages): (usize, bool, bool),
+    (turns, prefixes, draw): (usize, bool, Draw),
     coverage: &mut Coverage,
 ) -> Result<Counts, String> {
     let table = admitted::layout_values();
@@ -1198,7 +1230,7 @@ fn run(
         format!("sequence {seed_bits:#x} turn {turn_index}: {what}")
     };
     for turn_index in 0..turns {
-        let (replay, after) = generate(&mut bits, &items, &table, pages, coverage);
+        let (replay, after) = generate(&mut bits, &items, &table, draw, coverage);
         let items_before = items.clone();
         // An unequal row already sent to the host and still parented in the
         // reader has an unsent update before this turn starts.

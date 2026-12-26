@@ -157,6 +157,12 @@ private struct ChromeBarSignature: Equatable {
   let tools: [ChromeBarItemKey]
 }
 
+/// A page's own colour under its bar, and the title's colour where the system's is hard to read.
+struct BarGround: Equatable {
+  let color: UIColor
+  let ink: UIColor?
+}
+
 // Keep title styling local to the item. A controller can outlive the heading
 // that supplied its font, or change between transparent and standard edges.
 @MainActor
@@ -167,6 +173,7 @@ private final class ChromeTitle {
   // 2 clears the background at the top of the page only, 3 always. 4 never lets the page through.
   private var mode: UInt32 = 0
   private var large = false
+  private(set) var ground: BarGround?
   private weak var edge: UIScrollView?
   private(set) var subtitle: UInt32 = 0
   var projected = false
@@ -182,7 +189,8 @@ private final class ChromeTitle {
   }
 
   func apply(
-    _ row: ExactSceneChrome?, in scene: Snapshot, traits: UITraitCollection, on bar: UINavigationBar
+    _ row: ExactSceneChrome?, in scene: Snapshot, traits: UITraitCollection,
+    on bar: UINavigationBar, over page: BarGround?
   ) {
     let previous = subtitle
     subtitle = row?.subtitle ?? 0
@@ -191,10 +199,11 @@ private final class ChromeTitle {
     let look = row?.mode ?? 0
     let big = row?.title_mode == 1
     if look != 3 { clearEdge(nil) }
-    if next != weight || look != mode || big != large || needsAppearance {
+    if next != weight || look != mode || big != large || page != ground || needsAppearance {
       weight = next
       mode = look
       large = big
+      ground = page
       updateAppearance(traits, on: bar)
     }
   }
@@ -229,14 +238,35 @@ private final class ChromeTitle {
       var opaque = mode == 4
       // From iOS 26 UIKit draws this background over a large title.
       if #available(iOS 26.0, tvOS 26.0, *), large, index == 2 { opaque = false }
-      if !clear && !opaque && weight == 0 { return saved[index] }
+      if !clear && !opaque && weight == 0 && ground?.ink == nil { return saved[index] }
       let appearance: UINavigationBarAppearance
       if clear {
         appearance = UINavigationBarAppearance()
         appearance.configureWithTransparentBackground()
       } else {
         appearance = (saved[index] ?? base ?? bar.standardAppearance).copy()
-        if opaque { appearance.configureWithOpaqueBackground() }
+        if opaque {
+          appearance.configureWithOpaqueBackground()
+          if let ground { appearance.backgroundColor = ground.color }
+        } else if index >= 2, weight == 0, saved[index] ?? base == nil {
+          // A bar without an appearance of its own is clear at the edge.
+          appearance.configureWithTransparentBackground()
+        }
+      }
+      // Before iOS 26 a scrolled bar has the system's material between the page and the title.
+      var onPage = clear || opaque || index >= 2
+      if #available(iOS 26.0, tvOS 26.0, *) { onPage = true }
+      if onPage, let ink = ground?.ink {
+        appearance.titleTextAttributes[.foregroundColor] = ink
+        #if !os(tvOS)
+          appearance.largeTitleTextAttributes[.foregroundColor] = ink
+        #endif
+        #if os(iOS)
+          if #available(iOS 26.0, *) {
+            appearance.subtitleTextAttributes[.foregroundColor] = ink
+            appearance.largeSubtitleTextAttributes[.foregroundColor] = ink
+          }
+        #endif
       }
       #if TEXT_STYLES
         if weight != 0 {
@@ -256,7 +286,7 @@ private final class ChromeTitle {
     item.compactAppearance = face(1, bar.compactAppearance)
     item.scrollEdgeAppearance = face(2, bar.scrollEdgeAppearance)
     item.compactScrollEdgeAppearance = face(3, bar.compactScrollEdgeAppearance)
-    updateLeadingTitleFont(item)
+    updateLeadingTitleStyle(item)
   }
 }
 
@@ -786,13 +816,26 @@ extension SessionView {
     prepareLeadingTitle(c, arranged ? nil : row)
     let key = ObjectIdentifier(c)
     let prior = ChromeBarCache.attached(to: self)?.titles[key]
-    let styled = row.map { $0.mode > 1 || $0.subtitle != 0 || $0.title_weight != 0 } ?? false
+    let ground = barGround(self, c, node, bar, opaque: row?.mode == 4)
+    let styled =
+      ground != nil
+      || row.map { $0.mode > 1 || $0.subtitle != 0 || $0.title_weight != 0 } ?? false
     guard styled || prior != nil else { return row }
     let title = prior.flatMap { $0.controller === c ? $0 : nil } ?? ChromeTitle(c)
     title.projected = true
-    title.apply(row, in: scene, traits: traitCollection, on: bar)
+    title.apply(row, in: scene, traits: traitCollection, on: bar, over: ground)
     ChromeBarCache.ensure(on: self).titles[key] = styled ? title : nil
     return row
+  }
+
+  // A page can change its colour, or the app its scheme, without a change to the bar.
+  func refreshBarGround(_ c: UIViewController, _ node: UInt32) {
+    guard let scene = snapshot, let bar = c.navigationController?.navigationBar else { return }
+    let title = ChromeBarCache.attached(to: self)?.titles[ObjectIdentifier(c)]
+    let next = barGround(self, c, node, bar, opaque: chrome(node)?.mode == 4)
+    guard next != title?.ground else { return }
+    projectChromeTitle(c, node, in: scene, on: bar)
+    notifyNavigationObservers(c)
   }
 
   func notifyNavigationObservers(_ controller: UIViewController) {
@@ -968,6 +1011,9 @@ extension SessionView {
 private func projectNativeNavigationItem<T: UIView>(_: T, _: UIViewController) {}
 private func restoreBarEdge(_: some UIViewController) {}
 private func dimTop<T: UIView>(_: T?, _: Bool) {}
+private func barGround(
+  _: some UIView, _: UIViewController, _: UInt32, _: UINavigationBar, opaque: Bool
+) -> BarGround? { nil }
 private func refreshPopGuard(_: some UIViewController) {}
 private func tabBarContentRectHook(_: some UIView) -> CGRect? { nil }
 private func scheduleModalBoundsSyncHook(_: some UIView) {}
@@ -1000,7 +1046,7 @@ func syncBlankLargeTitle(_ host: SessionView, _ c: UIViewController, _ node: UIn
   -> UInt32?
 { nil }
 @MainActor private func prepareLeadingTitle(_: some UIViewController, _: ExactSceneChrome?) {}
-@MainActor private func updateLeadingTitleFont(_: some UINavigationItem) {}
+@MainActor private func updateLeadingTitleStyle(_: some UINavigationItem) {}
 @MainActor private func leadingTitleItem(_: some UINavigationItem)
   -> (button: UIBarButtonItem?, changed: Bool)
 { (nil, false) }

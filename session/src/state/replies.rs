@@ -9,6 +9,14 @@ pub(super) struct Deferred {
     replies: Vec<Pending>,
 }
 
+/// A request from `app.ts` that waits for `exact answer`.
+pub(super) struct Asking {
+    id: u64,
+    work: Seen,
+    /// Whether a command has reported it.
+    reported: bool,
+}
+
 enum Pending {
     Carrier(CapabilityInfo, Reply),
     Fixture(CapabilityInfo, Reply),
@@ -22,7 +30,19 @@ impl<E: Carries + crate::Resolved + crate::Provenance> crate::scripts::Door for 
         self.test_live(ticket)
     }
 
-    fn request(&mut self, work: Seen, id: u64, faults: &Faults) -> Option<Reply> {
+    fn epoch(&self) -> u64 {
+        self.engine.read_engine().navigation_epoch()
+    }
+
+    fn request(&mut self, work: Seen, id: u64, faults: Option<&Faults>) -> Option<Reply> {
+        let Some(faults) = faults else {
+            self.asking = Some(Asking {
+                id,
+                work,
+                reported: false,
+            });
+            return None;
+        };
         let reply = faults.lock().send(&work);
         self.work.push(work.clone());
         let reply = match reply {
@@ -76,6 +96,17 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     }
 
     pub(super) fn land(&mut self, ticket: Ticket, held: E::Capability, reply: Reply) -> Verdict {
+        if matches!(reply, Reply::Response { .. } | Reply::Failed { .. }) {
+            let of_call = |asking: &mut Asking| asking.work.capability.ticket == ticket;
+            if let Some(Asking { id, work, .. }) = self.asking.take_if(of_call) {
+                self.released.push_back(Ready {
+                    capability: work.capability,
+                    reply,
+                    request: Some(id),
+                });
+                return Verdict::Accepted;
+            }
+        }
         if self.test_work.is_some() && self.test_live(ticket) {
             let work = &self.books.held[&ticket].1;
             if let Some(ready) = self.sends.replies(&work.target) {
@@ -90,6 +121,12 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 return Verdict::Delayed;
             }
         }
+        let epoch = self.engine.read_engine().navigation_epoch();
+        let reply = match self.actor_calls.remove(&ticket) {
+            // A reset can overtake an answer of the actor, and it fails the call.
+            Some((asked, source)) if asked != epoch => crate::carried::retired(&source),
+            _ => reply,
+        };
         let mut saved = None;
         let landed = self
             .engine
@@ -153,7 +190,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 }
             }
             let live = self.test_live(ticket);
-            if live && !self.subscribe(ticket, &table) {
+            if live && !self.subscribe(ticket, &mut table) {
                 served |= table.deliver(Release::Fetch(&work), |reply, fixture| {
                     self.test_delivery(ticket, reply, fixture)
                 });
@@ -166,19 +203,22 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             self.work.push(work);
         }
-        if self.asked.is_empty() && self.streams.is_empty() {
-            return served;
-        }
+        self.subscribe_asked(faults);
+        served | self.serve_stream(&mut faults.lock())
+    }
+
+    /// Start the schedules of the streams that the engine asked for, and leave other calls. An
+    /// event or a released reply can open another stream, and no carrier answers one.
+    pub fn subscribe_asked(&mut self, faults: &Faults) {
         let mut table = faults.lock();
         if !table.streams.is_empty() {
             for ticket in std::mem::take(&mut self.asked) {
-                if self.test_live(ticket) && !self.subscribe(ticket, &table) {
+                if self.test_live(ticket) && !self.subscribe(ticket, &mut table) {
                     self.asked.push(ticket);
                 }
             }
-            served |= self.serve_stream(&mut table);
+            self.check_joined(&mut table);
         }
-        served
     }
 
     pub fn test_live(&self, ticket: Ticket) -> bool {
@@ -187,13 +227,20 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
 
     /// A second delivery can clear this failure before the driver reads the next step.
     pub(super) fn record_test_failure(&mut self, ticket: Ticket, verdict: Verdict) {
+        if matches!(verdict, Verdict::Accepted | Verdict::ReplyRefused) {
+            let target = self.books.held[&ticket].1.target.clone();
+            self.record_stream_failure(ticket, target);
+        }
+    }
+
+    /// Record the failure of `target`, one of the resources that read the call `ticket`.
+    pub(super) fn record_stream_failure(&mut self, ticket: Ticket, target: String) {
         let Some(Ok(events)) = &mut self.pending_failures else {
             return;
         };
-        if !matches!(verdict, Verdict::Accepted | Verdict::ReplyRefused) {
-            return;
-        }
-        match self.engine.test_failure(&self.books.held[&ticket].1) {
+        let mut work = self.books.held[&ticket].1.clone();
+        work.target = target;
+        match self.engine.test_failure(&work) {
             Ok(Some(failure)) => events.push(failure),
             Ok(None) => {}
             Err(why) => self.pending_failures = Some(Err(why)),
@@ -213,18 +260,40 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.withheld.insert(ticket);
     }
 
-    /// Leave the calls that `app.ts` has not answered pending, and forget the held replies to
-    /// requests that no function waits for.
-    pub fn wait_for_scripts(&mut self, calls: BTreeSet<Ticket>, waits: impl Fn(u64) -> bool) {
-        self.withheld = calls;
+    /// Remember a call of the session actor, which a reset of navigation ends.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub fn ask_actor(&mut self, ticket: Ticket, source: &str) {
+        let epoch = self.engine.read_engine().navigation_epoch();
+        self.actor_calls.insert(ticket, (epoch, source.into()));
+    }
+
+    /// Leave the `calls` that `app.ts` has not answered pending, and forget all but the
+    /// `requests` it waits for, with their held replies.
+    pub fn wait_for_scripts(&mut self, calls: BTreeSet<Ticket>, requests: BTreeSet<u64>) {
+        let waits = |id| requests.contains(&id);
+        let outstanding = &self.books.outstanding;
+        (self.actor_calls).retain(|ticket, _| outstanding.contains(ticket));
+        self.waited.extend(&calls);
+        self.scripted = calls;
+        self.asking.take_if(|asking| !waits(asking.id));
         self.held_replies.retain_requests(waits);
+        self.requests = requests;
+    }
+
+    /// The request that `app.ts` waits for, if no command has reported it yet.
+    pub(super) fn new_asking(&mut self) -> Option<Seen> {
+        let asking = self.asking.as_mut().filter(|asking| !asking.reported)?;
+        asking.reported = true;
+        Some(asking.work.clone())
     }
 
     /// Withheld calls wait for HTTP, so a replay reads them as outstanding too.
     pub(super) fn outstanding(&self) -> Vec<Seen> {
         let calls = self.withheld.intersection(&self.books.outstanding);
         let calls = calls.map(|ticket| self.books.held[ticket].1.clone());
-        self.books.outstanding().into_iter().chain(calls).collect()
+        let work = self.books.outstanding().into_iter();
+        let asking = self.asking.iter().map(|asking| asking.work.clone());
+        work.chain(calls).chain(asking).collect()
     }
 
     pub fn hold_browser(&mut self, ticket: Ticket) -> bool {
@@ -285,8 +354,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.released.pop_front()
     }
 
-    pub fn land_released(&mut self, ready: Ready, faults: &Faults) {
-        if let Err(why) = self.land_held(vec![ready]) {
+    pub fn land_released(&mut self, ready: Ready, faults: Option<&Faults>) {
+        if let (Err(why), Some(faults)) = (self.land_held(vec![ready]), faults) {
             faults.lock().error(why);
         }
     }
@@ -332,6 +401,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                     && !self.streams.contains_key(t)
                     && !self.browsers.contains(t)
                     && !self.withheld.contains(t)
+                    && !self.scripted.contains(t)
                     && !self.sends.holds(&self.books.held[t].1)
                     && !self.held_replies.holds(t)
             })
@@ -398,7 +468,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         Err(why) => table.error(why),
                     }
                 }
-                Pending::Request(work, reply, id) if self.test_live(work.capability.ticket) => {
+                Pending::Request(work, reply, id) if self.requests.contains(&id) => {
                     if let Err(reply) = self.held_replies.hold(&work, reply, Some(id)) {
                         self.released.push_back(Ready {
                             capability: work.capability,

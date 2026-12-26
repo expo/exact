@@ -1,5 +1,6 @@
 //! Resolve app source ownership before compiling a desktop TypeScript module.
 use super::*;
+pub use exact_js_admit::secrets::Reservations;
 use native::Publication;
 
 /// Include transitive imports and probes for package resolution in development.
@@ -37,7 +38,7 @@ fn build_mode(release: bool) -> BuildMode {
     }
 }
 
-/// Linux and interactive sessions use the portable product.
+/// Linux uses the portable product.
 pub fn compile(
     dir: &Path,
     declarations: &str,
@@ -57,28 +58,27 @@ pub fn compile(
     .map(|(bytes, _)| bytes)
 }
 
-/// Hostless tests and verification run calls in the stateless Ibex carrier.
-/// The bytecode carries only `secret.keep` names that auth and headers leave free.
-pub fn compile_keeping_secrets(
+/// For a session without a host. Exact's own Ibex carrier runs the calls there, and it
+/// enforces stateless confinement (LLP 1192.001 D2). With `kept`, the session has a store for
+/// `exact:secrets`, and the bytecode carries the `secret.keep` names that `kept` leaves free.
+/// The module of a session actor cannot keep secrets, here or on a device.
+pub fn compile_hostless(
     dir: &Path,
     declarations: &str,
     sources: &[String],
     env: &PublicEnv,
-    auth_secret: Option<String>,
-    header_secrets: std::collections::BTreeSet<String>,
+    kept: Option<&Reservations>,
+    actor: &[String],
 ) -> Result<Vec<u8>, String> {
-    let reserved = exact_js_admit::secrets::Reservations {
-        auth: auth_secret,
-        headers: header_secrets,
-    };
+    let publication = publication(sources, actor)?;
     app_bytecode_with_env(
         dir,
         declarations,
         sources,
         build_mode(false),
         env,
-        Publication::Stateless,
-        Some(&reserved),
+        publication,
+        kept.filter(|_| actor.is_empty()),
     )
     .map(|(bytes, _)| bytes)
 }
@@ -107,6 +107,17 @@ pub fn compile_windows(
     Ok(bytes)
 }
 
+fn publication(sources: &[String], actor: &[String]) -> Result<Publication, String> {
+    if let Some(name) = actor.iter().find(|name| !sources.contains(name)) {
+        return Err(format!("dataActor requires app.ts to own `{name}`. Remove the native provider for this source."));
+    }
+    Ok(if actor.is_empty() {
+        Publication::Stateless
+    } else {
+        Publication::Actor
+    })
+}
+
 /// The iOS and macOS carriers can enforce stateless confinement.
 pub fn compile_app(
     dir: &Path,
@@ -116,14 +127,7 @@ pub fn compile_app(
     env: &PublicEnv,
     actor: &[String],
 ) -> Result<Vec<u8>, String> {
-    if let Some(name) = actor.iter().find(|name| !sources.contains(name)) {
-        return Err(format!("dataActor requires app.ts to own `{name}`. Remove the native provider for this source."));
-    }
-    let publication = if actor.is_empty() {
-        Publication::Stateless
-    } else {
-        Publication::Actor
-    };
+    let publication = publication(sources, actor)?;
     app_bytecode_with_env(
         dir,
         declarations,

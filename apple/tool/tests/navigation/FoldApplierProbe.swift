@@ -258,6 +258,11 @@ func hasRefreshControl(_: SessionView, _: UIScrollView) -> Bool { false }
 @MainActor func syncListSelection(_: SessionView, _: Set<UInt32>, _: Set<UInt32>) {}
 @MainActor func detachGestureBridge(_ id: UInt32) {}
 @MainActor func openKeyboardMinY(in view: UIView) -> CGFloat? { nil }
+@MainActor func placeFieldAgain(in owner: SessionView, framing: Set<UInt32>) -> (() -> Void)? {
+  guard framing.contains(1), let scroll = owner.views[1] as? UIScrollView else { return nil }
+  owner.fieldRooms = [scroll.bounds.height]
+  return { owner.fieldRooms.append(scroll.bounds.height) }
+}
 
 extension FoldHost {
   static func divisions(of view: UIView) -> [(frame: CGRect, active: Bool)]? {
@@ -283,6 +288,7 @@ final class SessionView: UIView {
   var containerAccess: Set<ObjectIdentifier> = []
   var bodyFont: UIFont?
   var probeDivisions: [(frame: CGRect, active: Bool)] = []
+  var fieldRooms: [CGFloat] = []
   var objectIDs: [UInt32] { Array(views.keys) }
 
   func scheduleViewportUpdate() {}
@@ -747,6 +753,13 @@ struct FoldApplierProbeMain {
         scroll.contentSize.height == 330 - b && scroll.contentOffset.y == 50,
         "border missed the retained document")
     }
+    let taller = SceneRevision()
+    taller.header.whole = 0
+    taller.children = [1, 2]
+    taller.nodes = [mount.nodes[0]]
+    taller.nodes[0].height = 140
+    _ = try! port.apply(taller)
+    check(port.fieldRooms == [80, 140], "a taller port did not place its field again")
     print("FOLD_APPLIER_PASSED")
     exit(0)
   }
