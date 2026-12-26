@@ -787,7 +787,8 @@ fn web_tests_refuse_every_other_step_before_launch() {
     use std::collections::BTreeSet;
 
     // ExpectPerf must follow Perf. A refusal names the enclosing block.
-    let refused = r#"tap "id" drag 10 0
+    let refused = r#"tap "id" drag 10 0 into keyboard
+tap "id" drag 10 0 during "tree"
 tap "@browser" dismissed
 prefer visibility-state hidden
 stored secret "auth.token" "fixture-canary"
@@ -819,8 +820,6 @@ tap midi "keys" 90 00 08
 perf
     tap "id"
   expect perf built "id" <= 1
-tap "id" dragenter text "A"
-tap "id" drop text "A"
 tap "id" pinch 2
 tap "id" pinch 2 expect refusal
 tap "id" mediasession "play"

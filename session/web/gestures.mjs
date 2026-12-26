@@ -1,4 +1,4 @@
-// The pointer, keyboard, clipboard and file steps of `exact test web`, sent as the browser's own input.
+// The pointer, keyboard, clipboard, file and drag steps of `exact test web`, sent as the browser's own input.
 
 const bits={Alt:1,Control:2,Meta:4,Shift:8};
 const codes={Backspace:8,Tab:9,Enter:13,Shift:16,Control:17,Alt:18,Escape:27,PageUp:33,PageDown:34,End:35,Home:36,
@@ -30,7 +30,7 @@ function begin(host,watch,{form,target,at},type){
   if(!node)return {reason:'use a mounted test id',missing:true};
   if(!node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return {reason:'reveal the element first'};
   if(node.closest('[inert]'))return {disabled:'the element is inert'};
-  if(!['hover','wheel'].includes(form)&&(node.matches(':disabled')||node.closest('[aria-disabled="true"]')))
+  if(!['hover','wheel','dragenter','drop'].includes(form)&&(node.matches(':disabled')||node.closest('[aria-disabled="true"]')))
     return {disabled:'the control is disabled'};
   if(['type','paste'].includes(form)&&node.readOnly)return {disabled:'the field is read-only'};
   const box=node.getBoundingClientRect();
@@ -45,6 +45,15 @@ function begin(host,watch,{form,target,at},type){
   }
   // A pointer that was already there sends no event.
   watch(type,at=>node.contains(at),()=>form==='hover'&&node.matches(':hover'));
+  return {x,y};
+}
+// Where a drag ends. Its own element often covers the place, so the place need only be in view.
+function place(host,watch,{to,at}){
+  const node=host.node(to);
+  if(!node)return {reason:'the drag ends on '+JSON.stringify(to)+', which is not mounted'};
+  const box=node.getBoundingClientRect();
+  const x=box.x+(at?at[0]:box.width/2),y=box.y+(at?at[1]:box.height/2);
+  if(x<0||y<0||x>=innerWidth||y>=innerHeight)return {reason:'the drag ends outside the viewport'};
   return {x,y};
 }
 // Keys go to the element with the focus. Without one, the page's `main` hears them.
@@ -72,9 +81,14 @@ function reveal(host,watch,{target,key}){
   return true;
 }
 
-/** The input of one page. `browser` is the helper's own access to that page. */
+/** The input of one page: a function that runs one step, and `withdraw`, which ends a drag from outside. */
 export function gestures({cdp,call,evaluate,surface,observe,traverse,inputBox,requireFocus,typeText,InputRefusal}){
   let modifiers=0;
+  // The pointer that is down: its point, whether it is a mouse, and the data of a drag that the
+  // browser took over, as it does for a link or a picture.
+  let held;
+  // The offer that another app's drag holds over the page.
+  let offered;
   const page=(run,...args)=>evaluate(`(${run})(${[surface,watch,...args.map(arg=>JSON.stringify(arg))].join()})`);
   const mouse=(type,point,more)=>call('Input.dispatchMouseEvent',{type,...point,modifiers,...more});
   const keyboard=(type,more)=>call('Input.dispatchKeyEvent',{type,modifiers,...more});
@@ -99,6 +113,56 @@ export function gestures({cdp,call,evaluate,surface,observe,traverse,inputBox,re
   async function click(point,button='left',clickCount=1){
     for(const type of ['mousePressed','mouseReleased'])await mouse(type,point,{button,clickCount});
   }
+  const drag=(type,point,data)=>call('Input.dispatchDragEvent',{type,x:point.x,y:point.y,data,modifiers});
+  const touch=(type,point)=>call('Input.dispatchTouchEvent',{type,modifiers,touchPoints:point?[{x:point.x,y:point.y}]:[]});
+  const intercept=({method,params})=>{if(held&&method==='Input.dragIntercepted')held.data=params.data;};
+  async function down(point,mouses){
+    held={...point,mouse:mouses};
+    if(!mouses)return touch('touchStart',point);
+    cdp.listeners.push(intercept);
+    await call('Input.setInterceptDrags',{enabled:true});
+    await mouse('mousePressed',point,{button:'left',buttons:1,clickCount:1});
+  }
+  // A person's pointer passes the points between.
+  async function move(to,ms){
+    const from={x:held.x,y:held.y},start=performance.now(),count=Math.max(4,Math.ceil(ms/16));
+    for(let n=1;n<=count;n++){
+      const point={x:from.x+(to.x-from.x)*n/count,y:from.y+(to.y-from.y)*n/count};
+      await sleep(start+ms*n/count-performance.now());
+      if(held.data)await drag('dragOver',point,held.data);
+      else if(held.mouse){
+        await mouse('mouseMoved',point,{button:'left',buttons:1});
+        if(held.data)await drag('dragEnter',point,held.data);
+      }else await touch('touchMove',point);
+      Object.assign(held,point);
+    }
+  }
+  async function up(){
+    const {mouse:mouses,data,x,y}=held;
+    held=undefined;
+    if(!mouses)return touch('touchEnd');
+    if(data)await drag('drop',{x,y},data);
+    else await mouse('mouseReleased',{x,y},{button:'left',clickCount:1});
+    cdp.listeners.splice(cdp.listeners.indexOf(intercept),1);
+    await call('Input.setInterceptDrags',{enabled:false});
+  }
+  // Hold the offer over the point. The same offer moves there. Another one is a new drag.
+  async function over(point,offer){
+    const key=JSON.stringify(offer);
+    if(offered!==key){
+      await withdraw();
+      await drag('dragEnter',point,offer);
+    }
+    offered=key;
+    await drag('dragOver',point,offer);
+  }
+  async function withdraw(){
+    if(!offered)return;
+    const outside={x:-1,y:-1},offer=JSON.parse(offered);
+    offered=undefined;
+    await drag('dragOver',outside,offer);
+    await drag('dragCancel',outside,offer);
+  }
   // The event that shows the input arrived, and how to send it.
   const forms={
     press:['click',async(point,{held=[]})=>{
@@ -110,6 +174,13 @@ export function gestures({cdp,call,evaluate,surface,observe,traverse,inputBox,re
     dblclick:['dblclick',async point=>{await click(point);await click(point,'left',2);}],
     contextmenu:['contextmenu',point=>click(point,'right')],
     wheel:['wheel',(point,{by:[deltaX,deltaY]})=>mouse('mouseWheel',point,{deltaX,deltaY})],
+    down:['pointerdown',(point,{mouse})=>down(point,mouse)],
+    dragenter:['dragenter',(point,{offer})=>over(point,offer)],
+    drop:['drop',async(point,{offer})=>{
+      await over(point,offer);
+      await drag('drop',point,offer);
+      offered=undefined;
+    }],
     type:['input',async(point,{target,text,append,refused})=>{
       const before=append?await evaluate(`${surface}.node(${JSON.stringify(target)}).value`):'';
       await enter(target,append?'moveToEndOfDocument':'selectAll');
@@ -142,9 +213,24 @@ export function gestures({cdp,call,evaluate,surface,observe,traverse,inputBox,re
       }
     }],
   };
-  return async step=>{
+  const run=async step=>{
     const {form,target,refused}=step,fail=(reason,missing=false)=>{throw new InputRefusal(form,target,reason,missing);};
     if(form==='wait')return sleep(step.ms);
+    if(form==='move'){
+      const to=step.to===undefined?{x:held.x+step.by[0],y:held.y+step.by[1]}:await page(place,step);
+      if(to.reason)fail(to.reason);
+      await move(to,step.ms);
+      return observe('gesture');
+    }
+    if(form==='up'){
+      await evaluate(`(${watch})('pointerup',()=>true)`);
+      await up();
+      await observe('gesture');
+      const {refusal}=await evaluate('exactGesture()');
+      if(refusal)fail('the app refused the input: '+refusal);
+      return;
+    }
+    if(form!=='dragenter'&&form!=='drop')await withdraw();
     if(form==='key'){
       if(!physical(step.key))fail('use a DOM key name, such as "Escape", "ArrowLeft" or "j"');
       const {reason,missing}=await page(focused,step);
@@ -174,12 +260,17 @@ export function gestures({cdp,call,evaluate,surface,observe,traverse,inputBox,re
     const [type,perform]=forms[form],point=await page(begin,step,type);
     if(point.disabled&&refused)return;
     if(!('x' in point))fail(point.disabled??point.reason,point.missing);
-    await mouse('mouseMoved',point);
+    if(!step.offer&&step.mouse!==false)await mouse('mouseMoved',point);
     await perform(point,{...step,fail});
     await observe('gesture');
     const {received,refusal}=await evaluate('exactGesture()');
-    if(!received)fail('the browser sent no `'+type+'` to the element');
+    if(form==='drop'&&refused){
+      if(received)fail('the element took the offer');
+      return;
+    }
+    if(!received)fail(form==='drop'?'the element does not take this offer':'the browser sent no `'+type+'` to the element');
     if(refused&&!refusal)fail('the app accepted the input');
     if(refusal&&!refused)fail('the app refused the input: '+refusal);
   };
+  return Object.assign(run,{withdraw});
 }

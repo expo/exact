@@ -1,7 +1,7 @@
 //! Steps that the page's helper sends as several browser events (LLP 1172.025.000 §1.7).
 use super::{Browser, Move, Problem, Requests};
 use crate::hosts::journal::TestJournal;
-use contract_syntax::{Step, TapForm};
+use contract_syntax::{DragLeg, DragOffer, Step, TapForm};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -12,6 +12,8 @@ enum Event {
     Send(Value),
     /// Time passes for the person and on the page's clock.
     Wait(f64),
+    /// Time passes on the page's clock. The next move takes as long for the person.
+    Clock(f64),
 }
 
 pub(super) struct Gesture {
@@ -63,6 +65,7 @@ pub(super) fn read(step: &Step, root: &Path) -> Option<Result<Gesture, String>> 
             text,
             ..
         } => return Some(Ok(edit(kind, target, json!({ "text": text })))),
+        Step::Drag { .. } => return drag(step),
         Step::Pick { target, paths, .. } => {
             let files = files(paths, root);
             return Some(files.map(|files| one("pick", target, json!({ "files": files }))));
@@ -93,10 +96,17 @@ pub(super) fn read(step: &Step, root: &Path) -> Option<Result<Gesture, String>> 
         TapForm::Wheel { dx, dy } => ("wheel", json!({"by":[dx, dy]})),
         TapForm::Into(key) => ("into", json!({ "key": key })),
         TapForm::History(by) => ("history", json!({ "by": by })),
-        TapForm::DragEnter(_)
-        | TapForm::Drop { .. }
-        | TapForm::Pinch { .. }
-        | TapForm::MediaSession { .. } => return None,
+        TapForm::DragEnter(offer) => match offered(offer, root) {
+            Ok(offer) => ("dragenter", json!({ "offer": offer })),
+            Err(why) => return Some(Err(why)),
+        },
+        TapForm::Drop { offer, refused } => {
+            let offer = offered(offer, root);
+            return Some(
+                offer.map(|offer| one("drop", target, json!({"offer":offer,"refused":refused}))),
+            );
+        }
+        TapForm::Pinch { .. } | TapForm::MediaSession { .. } => return None,
     };
     if refused && matches!(form, TapForm::Into(_) | TapForm::History(_)) {
         return None;
@@ -136,6 +146,73 @@ fn wait(word: &str, ms: f64) -> Result<Event, String> {
     Err(format!(
         "`{word}` takes from 0 to {LONGEST_MS} milliseconds in a browser"
     ))
+}
+
+/// The [`DragData`](https://chromedevtools.github.io/devtools-protocol/tot/Input/#type-DragData)
+/// of an offer.
+fn offered(offer: &DragOffer, root: &Path) -> Result<Value, String> {
+    let item = |(kind, data): (&str, &String)| json!({"mimeType":kind,"data":data});
+    let text = offer.text.iter().map(|text| ("text/plain", text));
+    let url = offer.url.iter().map(|url| ("text/uri-list", url));
+    let typed = (offer.items.iter()).map(|(kind, data)| (kind.as_str(), data));
+    let items: Vec<_> = text.chain(url).chain(typed).map(item).collect();
+    Ok(json!({"items":items,"files":files(&offer.files, root)?,"dragOperationsMask":1}))
+}
+
+/// `None` for the forms that need a phone's keyboard or a driver's reads.
+fn drag(step: &Step) -> Option<Result<Gesture, String>> {
+    let Step::Drag {
+        target,
+        dx,
+        dy,
+        to,
+        from,
+        mouse,
+        into: None,
+        press,
+        over,
+        hold,
+        during,
+        path,
+        ..
+    } = step
+    else {
+        return None;
+    };
+    if !during.is_empty() || path.iter().any(|leg| !leg.during.is_empty()) {
+        return None;
+    }
+    let mut gesture = one("down", target, json!({"at":from,"mouse":mouse}));
+    gesture.name = format!("drag {target}");
+    let first = DragLeg {
+        dx: *dx,
+        dy: *dy,
+        over: *over,
+        hold: *hold,
+        during: Vec::new(),
+    };
+    let events = || {
+        let mut events = Vec::new();
+        events.extend(press.map(|ms| wait("press", ms)).transpose()?);
+        for (index, leg) in std::iter::once(&first).chain(path).enumerate() {
+            let ms = leg.over.unwrap_or(0.);
+            wait("over", ms)?;
+            events.push(Event::Clock(ms));
+            let mut to_there = json!({"form":"move","target":target,"by":[leg.dx, leg.dy],"ms":ms});
+            if let Some((to, at)) = to.as_ref().filter(|_| index == 0) {
+                to_there["to"] = json!(to);
+                to_there["at"] = json!(at);
+            }
+            events.push(Event::Send(to_there));
+            events.extend(leg.hold.map(|ms| wait("hold", ms)).transpose()?);
+        }
+        events.extend(one("up", target, json!({})).events);
+        Ok(events)
+    };
+    Some(events().map(|events| {
+        gesture.events.extend(events);
+        gesture
+    }))
 }
 
 /// Paths are relative to the test file, and the browser needs whole ones.
@@ -195,8 +272,10 @@ impl Gesture {
                         false => event.to_string(),
                     });
                 }
-                Event::Wait(ms) => {
-                    ask(browser, &json!({"form":"wait","ms":ms}))?;
+                Event::Wait(ms) | Event::Clock(ms) => {
+                    if let Event::Wait(_) = event {
+                        ask(browser, &json!({"form":"wait","ms":ms}))?;
+                    }
                     requests.clock(browser, journal, Move::By(*ms))?;
                 }
             }

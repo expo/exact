@@ -1,6 +1,8 @@
 //! Each input step in a real browser, over an app that writes the events it receives into `seen`.
 use super::{only_the_wrong_lines_fail, run, wrong_lines};
 
+const PICKS: &str = "export const implementation = () => ({pickFiles: files =>
+    Array.from(files, f => ({path: f.name, name: f.name, type: f.type, size: f.size}))});";
 /// Its browser module may hold state and listen to the document.
 const SOURCES: &str = r#"{"app":{"id":"example.test","name":"Test"},"modules":["app-sources"]}"#;
 const MANIFEST: &str = r#"{"app":{"id":"example.test","name":"Test"}}"#;
@@ -234,6 +236,9 @@ fn seeded_web_keys_and_clipboard_reach_the_page() {
     let module = r#"let copies = 0;
 document.addEventListener("copy", () => copies++);
 document.addEventListener("cut", () => copies += 10);
+let since = Infinity;
+document.addEventListener("keydown", event => { since = event.timeStamp; }, true);
+document.addEventListener("keyup", event => { if (event.timeStamp - since > 190) copies += 100; }, true);
 export const copyCount = (): number => copies;
 "#;
     let keys = r#"test "a key needs the focus":
@@ -259,6 +264,12 @@ test "a held key":
   tap "game" at 5 5
   type "game" key " " for 200
   expect text "seen" == "down   Space false;up  ;"
+test "a key is held in real time":
+  tap "ask"
+  tap "game" at 5 5
+  type "game" key "a" for 200
+  tap "ask"
+  expect text "size" == "1e+308 100"
 "#;
     let edits = r#"test "append":
   type "draft" " and bread" append
@@ -335,16 +346,9 @@ test "no picker":
 "#;
     check(
         &[
-            (
-                "app.json",
-                SOURCES.as_bytes(),
-            ),
+            ("app.json", SOURCES.as_bytes()),
             ("app.contract", app.as_bytes()),
-            (
-                "modules/web/index.mjs",
-                b"export const implementation = () => ({pickFiles: files => \
-                Array.from(files, f => ({path: f.name, name: f.name, type: f.type, size: f.size}))});",
-            ),
+            ("modules/web/index.mjs", PICKS.as_bytes()),
             ("a.txt", b"Tea"),
         ],
         suite,
@@ -375,4 +379,114 @@ test "no focus":
     let stale = app.replace("&& current", "&& copied");
     let suite = suite.replace("selected == 1", "selected == 1 // wrong");
     only_the_wrong_lines_fail(MANIFEST, &stale, module, &suite);
+}
+
+#[test]
+#[ignore = "real browser drags"]
+fn seeded_web_drags_and_drops_reach_the_page() {
+    let app = r#"component App:
+  state seen = ""
+  state order = ["a", "b", "c", "d"]
+  state over = false
+  state moves = 0
+  action down(e: PointerEvent):
+    seen = seen + `down ${e.pointerType} ${e.offsetX},${e.offsetY};`
+  action move:
+    moves = moves + 1
+  action up(e: PointerEvent):
+    seen = seen + `up ${e.offsetX},${e.offsetY};`
+  action drop(item: string, before: string?):
+    seen = seen + item + "/" + (match before { case some(b) => b, case none => "end" }) + ";"
+  action held:
+    seen = seen + "held;"
+  action enter:
+    over = true
+  action leave:
+    over = false
+  action receive(e: DragEvent):
+    over = false
+    seen = seen + `drop ${e.files.length} ${e.types.join("+")};`
+  view:
+    column width=400:
+      text seen testId="seen" height=20
+      text `${moves > 3} ${over}` testId="facts"
+      box testId="pad" width=200 height=100 touch-action="none" pointerdown=down pointermove=move pointerup=up
+      box testId="long" width=200 height=20 gesture="long-press(duration=0.5)" longpress=held
+      list id="rows" virtualized=true reorderdrop=drop height=160 estimated-item-height=40:
+        for id in order key=id:
+          row height=40 testId=`row-${id}`:
+            column reorderFor="rows" touch-action="none" testId=id width=32 aria-label=id:
+              text id
+      column testId="inbox" width=200 height=40 dragenter=enter dragleave=leave drop=receive:
+        text "Inbox"
+      box testId="plain" width=200 height=20
+      link "Home" href="https://example.com/" testId="link"
+      button "Go" testId="go" press=held
+"#;
+    let drags = r#"test "a mouse drag":
+  tap "pad" drag 40 20 mouse from 10 10
+  expect text "seen" == "down mouse 10,10;up 50,30;"
+  expect text "facts" == "true false"
+test "a finger":
+  tap "pad" drag 40 20 from 10 10
+  expect text "seen" == "down touch 10,10;up 50,30;"
+test "several moves":
+  tap "pad" drag 40 20 mouse from 10 10 over 60 then -20 0 hold 100
+  expect text "seen" == "down mouse 10,10;up 30,30;"
+test "a press before the move":
+  tap "long" drag 0 0 mouse press 600
+  expect text "seen" == "held;"
+"#;
+    let rows = r#"test "a row to another":
+  tap "c" drag to "row-a" at 16 2 mouse
+  expect text "seen" == "c/a;"
+test "a row to the end by finger":
+  tap "a" drag to "row-d" at 16 38 over 100
+  expect text "seen" == "a/end;"
+test "a missing end":
+  tap "a" drag to "row-z" mouse // wrong: "row-z", which is not mounted
+test "a link starts the browser's own drag":
+  tap "link" drag to "inbox" mouse
+  expect text "seen" == ""
+  tap "pad" at 5 5
+  expect text "seen" == "down mouse 5,5;up 5,5;"
+"#;
+    let drops = r#"test "files":
+  tap "inbox" dragenter file "a.txt"
+  expect text "facts" == "false true"
+  tap "inbox" drop file "a.txt" file "app.json"
+  expect text "facts" == "false false"
+  expect text "seen" == "drop 2 Files;"
+test "a drag that leaves":
+  tap "inbox" dragenter file "a.txt"
+  expect text "facts" == "false true"
+  tap "plain" hover
+  expect text "facts" == "false false"
+test "a press after a drag":
+  tap "inbox" dragenter file "a.txt"
+  tap "go"
+  expect text "facts" == "false false"
+test "a declined offer":
+  tap "inbox" drop text "Soup" url "https://example.com/" item "x-exact/card" "42" refused
+  tap "plain" drop file "a.txt" refused
+  tap "inbox" drop file "a.txt" refused // wrong: took the offer
+test "an offer nobody takes":
+  tap "plain" drop file "a.txt" // wrong: does not take this offer
+"#;
+    let run = |suite: &str| {
+        check(
+            &[
+                ("app.json", SOURCES.as_bytes()),
+                ("app.contract", app.as_bytes()),
+                ("modules/web/index.mjs", PICKS.as_bytes()),
+                ("a.txt", b"Tea"),
+            ],
+            suite,
+        )
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| run(drags));
+        scope.spawn(|| run(rows));
+        run(drops);
+    });
 }

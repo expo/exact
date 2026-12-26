@@ -1006,6 +1006,7 @@ async function act(record,receipt){
       throw Error('The screenshot region changed during capture. Wait for a stable frame.');
     return {screenshot:data};
   }
+  if(['press','type','enter'].includes(op))await gesture?.withdraw();
   if(authored&&op==='enter'){
     await inputBox(op,value);
     await requireFocus(op,value);
