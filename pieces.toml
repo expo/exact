@@ -3428,6 +3428,7 @@ grow = [
   [10, "Send a command to the element on the open screen when covered screens repeat its id, and name a reveal that finds none."],
   [50, "A declared sound repeats without a gap until it is stopped or its page is left, on the web, iOS, macOS and Android."],
   [776, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
+  [1, "Keep the box of a refused layout behind one pointer in the session. Every session held 72 bytes for the box that a solver refused last, and every host outside a product 24 more for the id that a reveal did not find."],
 ]
 
 [[piece]]
