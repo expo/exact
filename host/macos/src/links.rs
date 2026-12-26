@@ -535,6 +535,7 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
         ));
     }
     swift.push_str("func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? {\n");
+    swift_sources!(swift; selected.archive_plan.switch_control => ["  _ = macSwitchSize\n  return"]);
     if worker_fonts {
         header.push_str("void *exact_worker_create_mac_fonts(const uint8_t *, size_t, uint64_t, float, float, float, void *, ExactWorkerCtxDrop, ExactWorkerStyledMeasure, void *);\n");
         swift.push_str("  exact_worker_create_mac_fonts(b, n, id, w, h, font, Unmanaged.passRetained(makeMacFontSeed()).toOpaque(), dropMacFontSeed, measureMacFontSeed, appLinks(openAtCreation))\n");

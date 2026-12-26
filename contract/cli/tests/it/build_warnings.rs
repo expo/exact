@@ -314,9 +314,9 @@ component Desk(rows: string[200], terms: string[450]):
     // Each is full at its worst place and names the others, a named one before the view's.
     assert_eq!((whole.span.line, pairs.span.line), (15, 16), "{bounds:#?}");
     for part in [
-        "derive `found` takes 180,450 list steps, 3 times the limit",
+        "derive `found` takes 180,450 list steps. The limit is 65,536.",
         "Derive `whole` is charged again for each item",
-        " Also over the limit: app.contract:19:7 render loop (3 times).",
+        " Also over the limit: app.contract:19:7 render loop (180,450 steps).",
     ] {
         assert!(whole.message.contains(part), "missing {part:?}: {whole}");
     }
