@@ -2151,6 +2151,7 @@ grow = [
   [7, "Move three more groups out of files near the line limit."],
   [2, "A box with a swipe gesture moves under a click-drag on macOS and sends its action, and apps without one link none of it"],
   [5, "The device table feeds the module grants of both Apple hosts, with a Bluetooth row, its background rule and a test for each host."],
+  [1, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
 ]
 
 [[piece]]
@@ -4655,6 +4656,7 @@ grow = [
   [9, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
   [3, "Android serves the passkeys package: the build stages its adapter and checks the grant."],
   [50, "The device table feeds the module grants of both Apple hosts, with a Bluetooth row, its background rule and a test for each host."],
+  [67, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
 ]
 
 [[piece]]
@@ -4843,6 +4845,7 @@ grow = [
   [4, "Log an event of a module's view that does not match its declaration (LLP 1172.008.003)."],
   [16, "A page grows out of the element that opened it as a part of the preview of Back; apps without navigationSource link none of it."],
   [5, "Scale a box by a factor for each axis on Android."],
+  [38, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
 ]
 
 [[piece]]
@@ -4918,6 +4921,7 @@ grow = [
   [9, "An app on Android can bundle its reminders under a summary that it posts, replaces and removes itself. One press posts such a bundle, so the provider lets the calls wait for one permission request, and the declarations, the compiler rule and the tests that hold them together belong to the same behaviour."],
   [98, "Run the Android packaging tests in one Python. The packaging scripts for the libraries of an Android app are Python, and the tests start one of them about 140 times."],
   [8, "Android serves the passkeys package: the build stages its adapter and checks the grant."],
+  [9, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
 ]
 
 [[piece]]
