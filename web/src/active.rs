@@ -1067,12 +1067,21 @@ pub(crate) fn handler_roots(plan: &Plan, include: impl Fn(EventKind) -> bool) ->
 
 pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
     plan.facts.writable.get_or_init(|| {
-        let mut bodies = handler_roots(plan, |_| true);
-        bodies.extend(plan.facts.replies.actions().map(|id| plan.action(id).body));
-        bodies.extend(plan.timers.iter().map(|t| plan.action(t.action).body));
-        bodies.extend(plan.eventless_actions().map(|id| plan.action(id).body));
-        stores(plan, bodies, false)
+        let nodes = plan.view_nodes();
+        written_by(plan, nodes.flat_map(|(_, node)| node.handlers.iter()))
     })
+}
+
+/// The slots that these handlers, or an action without a handler, can write.
+pub(crate) fn written_by(plan: &Plan, handlers: impl Iterator<Item = HandlersId>) -> BTreeSet<u32> {
+    let actions = handlers
+        .map(|id| plan.handler(id).action)
+        .chain(plan.component_use_actions.iter().map(|a| a.target))
+        .chain(plan.facts.replies.actions())
+        .chain(plan.timers.iter().map(|t| t.action))
+        .chain(plan.eventless_actions());
+    let bodies = actions.map(|id| plan.action(id).body).collect();
+    stores(plan, bodies, false)
 }
 
 pub(crate) fn stores(plan: &Plan, bodies: Vec<Code>, mutations: bool) -> BTreeSet<u32> {
@@ -1095,7 +1104,11 @@ pub(crate) fn stores(plan: &Plan, bodies: Vec<Code>, mutations: bool) -> BTreeSe
 }
 
 pub(crate) fn depends(plan: &Plan, code: Code) -> bool {
-    !access(plan, code, Opcode::LoadSlot).is_disjoint(writable(plan))
+    reads_any(plan, code, writable(plan))
+}
+
+pub(crate) fn reads_any(plan: &Plan, code: Code, slots: &BTreeSet<u32>) -> bool {
+    !access(plan, code, Opcode::LoadSlot).is_disjoint(slots)
 }
 
 pub(crate) fn depends_on_route(plan: &Plan, code: Code) -> bool {
@@ -1234,6 +1247,24 @@ pub(crate) fn placement<'a>(plan: &'a Plan) -> impl Iterator<Item = Code> + 'a {
         .flat_map(|r| [r.subject, r.key])
 }
 
+/// A shared component's prop reads the corresponding argument at each call.
+fn prop_arguments<'a>(plan: &'a Plan) -> &'a BTreeMap<u32, Vec<Code>> {
+    plan.facts.route_arms.arguments.get_or_init(|| {
+        #[cfg(test)]
+        crate::census::record_visit(&plan.facts.publication_work.argument_tables);
+        let mut args = BTreeMap::<_, Vec<_>>::new();
+        for site in &plan.component_uses {
+            if crate::regions::included(plan, site.parent, site.arm) {
+                let props = plan.component_def(site.def).props;
+                for (prop, arg) in props.iter().zip(site.args.iter()) {
+                    args.entry(prop.0).or_default().push(plan.arg(arg).expr);
+                }
+            }
+        }
+        args
+    })
+}
+
 pub(crate) fn view_inputs(
     plan: &Plan,
     inputs: Vec<Code>,
@@ -1243,21 +1274,17 @@ pub(crate) fn view_inputs(
     if inputs.is_empty() {
         return;
     }
-    // A shared component's prop reads the corresponding argument at each call.
-    let mut args = BTreeMap::<_, Vec<_>>::new();
-    for site in &plan.component_uses {
-        if crate::regions::included(plan, site.parent, site.arm) {
-            let props = plan.component_def(site.def).props;
-            for (prop, arg) in props.iter().zip(site.args.iter()) {
-                args.entry(prop.0).or_default().push(plan.arg(arg).expr);
-            }
-        }
-    }
+    let args = prop_arguments(plan);
+    let mut entered = BTreeSet::new();
     visit(plan, inputs, |ops, pending| {
         for op in ops {
             let id = op.args[0] as u32;
             match op.op {
-                Opcode::LoadDerive => pending.extend(args.remove(&id).unwrap_or_default()),
+                Opcode::LoadDerive => {
+                    if let Some(args) = args.get(&id).filter(|_| entered.insert(id)) {
+                        pending.extend(args);
+                    }
+                }
                 Opcode::LoadSlot if initializers => {
                     read(op.op, id);
                     pending.push(plan.slots[id as usize].init);

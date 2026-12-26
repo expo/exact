@@ -38,6 +38,8 @@ fn date_picker_release_links_only_for_date_inputs() {
 "#,
     )
     .unwrap();
+    let color = dir.path().join("color.contract");
+    fs::write(&color, include_str!("color_well.contract")).unwrap();
     for (name, entry) in [
         (
             "date-plain",
@@ -47,6 +49,7 @@ fn date_picker_release_links_only_for_date_inputs() {
         ("time-control", time),
         ("moment-control", moment),
         ("file-control", picker),
+        ("color-control", color),
     ] {
         build::compile_app_from(
             Options {
@@ -90,6 +93,8 @@ fn date_picker_release_links_only_for_date_inputs() {
             ("UIDatePicker", wheel),
             ("SceneTimePicker", wheel),
             ("SceneDateTimePicker", &["moment-control"]),
+            ("SceneColorWell", &["color-control"]),
+            ("UIColorPickerViewController", &["color-control"]),
         ] {
             assert_eq!(
                 symbols.contains(symbol),
@@ -324,6 +329,17 @@ fn a_time_wheel_offers_only_its_steps() {
         "component App:\n  state quarter = \"08:07\"\n  view:\n    column padding=80 gap=20:\n      input type=\"time\" min=\"08:00\" max=\"18:00\" step=\"900\" bind=quarter aria-label=\"Quarter\"\n      text `Quarter at ${quarter}`\n",
         "testQuarter",
         include_str!("ReminderPicker.swift"),
+    );
+}
+
+#[test]
+#[ignore = "chooses colours in a release app on an iOS Simulator"]
+fn a_color_well_previews_while_open_and_saves_once() {
+    tap_release_app(
+        "color-well",
+        include_str!("color_well.contract"),
+        "testColor",
+        include_str!("ColorWell.swift"),
     );
 }
 

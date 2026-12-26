@@ -1251,6 +1251,10 @@ mod scheme;
 #[path = "session/scroll_end.rs"]
 mod scroll_end;
 
+#[cfg(all(exact_native, exact_dynamic_colours))]
+#[path = "session/swipe_toggle.rs"]
+mod swipe_toggle;
+
 /// TalkBack reads a pressable row's texts as one name, so the count must be a text of the link
 /// and nothing that it stops at by itself.
 #[cfg(all(exact_canvas_images, exact_typography))]

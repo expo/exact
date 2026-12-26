@@ -632,6 +632,11 @@ impl Report<'_> {
                                 attr.name
                             )
                         }
+                        None if prop == PropId::WritingSuggestions => {
+                            exact_core_plan::lists::repair_for("prop.writingSuggestions")
+                                .expect("a repair")
+                                .into()
+                        }
                         None => format!("Windows does not support the property {prop:?} yet."),
                     },
                     Some(site),
@@ -813,11 +818,19 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 .nodes
                 .iter()
                 .position(|n| n.handlers.iter().any(|id| id.0 == index as u32));
+            let swipe = handler.event == EventKind::Toggle
+                && owner.is_some_and(|n| {
+                    let node = plan.node(NodesId(n as u32));
+                    exact_core_plan::presentation::has_swipe(plan, &node)
+                });
             report.refuse(
-                format!(
-                    "Windows does not deliver the event {:?} yet.",
-                    handler.event
-                ),
+                if swipe {
+                    "Windows does not support `toggle` on a row with swipe actions. Only Android reports it. Use explicit action buttons.".into()
+                } else if handler.event == EventKind::Compositionstart {
+                    "Windows does not deliver `compositionstart` yet. Use `input`, which also runs while an input method composes.".into()
+                } else {
+                    format!("Windows does not deliver the event {:?} yet.", handler.event)
+                },
                 owner.map(|n| AdmissionSite::Node(NodesId(n as u32))),
             );
         }
@@ -865,7 +878,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 None,
             );
         }
-        if !COMMANDS.contains(&(name, arity)) {
+        if let Some(action) = exact_plan::command_result(name) {
+            report.refuse(
+                format!("Windows does not run `{action}` when a command names it in `then=` yet."),
+                None,
+            );
+        } else if !COMMANDS.contains(&(name, arity)) {
             let known = COMMANDS.iter().any(|(command, _)| *command == name);
             let message = match known {
                 true => format!("Windows does not run `{name}` with these arguments yet."),

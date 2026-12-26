@@ -230,7 +230,6 @@ fn a_call_names_its_file_and_learns_its_size() {
     assert_eq!(files.counts(), before);
 }
 
-/// The actor runs only where no host writes a reply to a file.
 #[test]
 fn a_host_that_writes_no_file_says_what_to_do() {
     let why =
@@ -239,28 +238,50 @@ fn a_host_that_writes_no_file_says_what_to_do() {
     let code = module(SOURCE, &[ORIGIN, FILES]);
     let mut app = app_of(code, &transport, EngineConfig::default());
     let name = vec![Value::str("save")];
-    assert_eq!(call(&mut app, "sent", "send", name.clone()), why);
+    assert_eq!(call(&mut app, "sent", "send", name), why);
     assert!(transport.requests.lock().unwrap().is_empty());
-
-    let mode = ExecutionMode::StatefulActor;
-    let mut actor = IbexActorRuntime::new(Default::default(), 0, mode, []).unwrap();
-    actor.enable_http();
-    let args = Value::list(name).to_bytes();
-    (actor.start_local_call(&actor.instance(), &app, "send", &args)).unwrap();
-    let (_, Reply::Called(Ok(said))) = actor.take_replies().remove(0) else {
-        panic!("the actor did not answer")
-    };
-    assert_eq!(Value::from_bytes(&said).unwrap(), Value::str(why));
+    let (mut actor, start) = actor_of(app);
+    start(&mut actor, "save");
+    assert_eq!(said(&mut actor), why);
     assert!(actor.take_fetch().is_none());
 }
 
+/// An actor whose source `send` awaits the call that its argument names.
+fn actor_of(app: IbexAppCarrier) -> (IbexActorRuntime, impl Fn(&mut IbexActorRuntime, &str)) {
+    let mode = ExecutionMode::StatefulActor;
+    let mut actor = IbexActorRuntime::new(Default::default(), 0, mode, []).unwrap();
+    actor.enable_http();
+    let start = move |actor: &mut IbexActorRuntime, name: &str| {
+        let args = Value::list(vec![Value::str(name)]).to_bytes();
+        (actor.start_local_call(&actor.instance(), &app, "send", &args)).unwrap();
+    };
+    (actor, start)
+}
+
+fn said(actor: &mut IbexActorRuntime) -> String {
+    let (_, Reply::Called(Ok(said))) = actor.take_replies().remove(0) else {
+        panic!("the actor did not answer")
+    };
+    Value::from_bytes(&said).unwrap().as_str().unwrap().into()
+}
+
 #[test]
-fn a_build_for_such_a_host_is_refused() {
-    let refused = |grants: &[&str]| exact_js_ibex::refuse_reply_files(&module(SOURCE, grants));
-    let why = refused(&[ORIGIN, FILES]).unwrap_err();
-    assert!(
-        why.contains("`exactBodyTo` works on Linux and Windows"),
-        "{why}"
-    );
-    assert_eq!(refused(&[ORIGIN, "fs.read app:/tmp"]), Ok(()));
+fn an_actor_saves_a_reply_while_it_answers_others() {
+    let files = Files::answering(&[(200, "", large), (404, "", hello), (200, "", cut)]);
+    let source = SOURCE
+        .replace("function send", "async function send")
+        .replace("= fetch(", "= await fetch(");
+    let code = module(&source, &[ORIGIN, FILES]);
+    let (mut actor, start) = actor_of(app_of(code, &files, EngineConfig::default()));
+    let mut save = || {
+        start(&mut actor, "save");
+        let sent = actor.take_fetch().unwrap().send(files.clone());
+        assert!(actor.take_replies().is_empty());
+        actor.complete_fetch(sent);
+        said(&mut actor)
+    };
+    assert_eq!(save(), "200 0 0 true app:/tmp/clip 3145728 true");
+    assert_eq!(save(), "404 5 0 true false");
+    assert_eq!(save(), "TypeError: connection lost");
+    assert!(files.clip() == vec![7; 3 << 20]);
 }

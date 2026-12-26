@@ -396,6 +396,7 @@ impl CoreLayoutDriver {
                 | LayoutKind::Time
                 | LayoutKind::Date
                 | LayoutKind::DateTimeLocal
+                | LayoutKind::Color
                     if native && !style.written(StylePropId::BOX_SIZING) =>
                 {
                     out.box_sizing = BoxSizing::BorderBox;

@@ -976,7 +976,10 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         if let Some(columns) = links.selected_columns::<SELECT>() {
             (columns.store.lines)(turn, &mut journal);
         }
-        if p.router.is_some() && used.contains_key("prop.navigationPresentation") {
+        if p.router.is_some()
+            && (used.contains_key("prop.navigationPresentation")
+                || !p.route_splits.is_empty() && used.contains_key("prop.navigationSplit"))
+        {
             state.split_saved_styles.requests = Some(Default::default());
         }
         if let Some(slot) = p.router {

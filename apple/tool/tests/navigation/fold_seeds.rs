@@ -10,6 +10,7 @@ pub const CLOCK: &str = include_str!("FoldClock.swift");
 pub const STRIPS: &str = concat!(
     include_str!("../../../swift/ScrollPositionAxes.swift"),
     include_str!("../../../swift/ScrollPosition.swift"),
+    include_str!("../../../swift/NoLeftwardScrolls.swift"),
     include_str!("../../../swift/Reveal.swift"),
     include_str!("../../../reveal/RevealOffset.swift"),
     include_str!("../ScrollPositionScene.swift"),
