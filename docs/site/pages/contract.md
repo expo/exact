@@ -897,6 +897,8 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 
 ### Read a resource
 
+A request that follows a form field, such as a search, lives in the root together with the field's `state`. Pass the state and the answer to the form as props. A component in a tab panel, an `if` or a `for` row cannot ask with its own state (`syntax-child-request-place`, `syntax-child-request-state`). A [route's screen](#routes-and-overlays) can, unless the request also reads another resource. A task that waits until the person stops typing also lives in the root: neither a tab panel nor a route's screen can own one.
+
 `resource name = source(args)` asks the source when the app starts and again when an argument changes. It does not ask again by itself: a change on the server stays unseen, and a request that failed offline stays failed when the connection is back. To ask again, use one of these:
 
 - `live` in the source, which [keeps the answer up to date](#keep-a-resource-up-to-date) and tries again after a lost connection.
