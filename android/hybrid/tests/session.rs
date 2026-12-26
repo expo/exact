@@ -1005,12 +1005,12 @@ fn a_solid_border_clears_its_pattern() {
 
 #[test]
 #[cfg(all(exact_native, exact_canvas_images))]
-fn an_image_blur_arrives_before_hit_slop_and_clears() {
-    let image = r#"      image "assets/a.png" testId="photo" filter=(on ? "blur(6px)" : "none") -exact-hit-slop="4px"
-"#;
+fn an_image_blur_arrives_after_the_shadow_and_returns_to_zero() {
+    let image = r##"      image "assets/a.png" testId="photo" box-shadow="0 1px 2px #000000" filter=(on ? "blur(6px)" : "none")
+"##;
     let frames = frames_of("photo", "", image);
-    assert!(frames.iter().all(|n| n.hit_slop == Some([4.; 4])));
-    assert_eq!(frames.map(|n| n.image_blur), [Some(6.), None, Some(6.)]);
+    assert!(frames.iter().all(|n| n.shadows.len() == 1));
+    assert_eq!(frames.map(|n| n.image_blur), [Some(6.), Some(0.), Some(6.)]);
 }
 
 #[cfg(all(exact_native, exact_scene_admission))]

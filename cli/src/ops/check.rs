@@ -779,6 +779,10 @@ fn check_report(
                         Some(CANVAS_ROTATION.into())
                     }
                     (_, "android", "value.style.filter") => Some(ANDROID_FILTER.into()),
+                    (_, "android", "style-binding.computed") => {
+                        exact_core_link::uikit_filter_repair(&plan, count, remaining?)
+                            .map(|_| ANDROID_FILTER.into())
+                    }
                     (_, "android", "prop.navigationDetent") => Some(ANDROID_DETENT.into()),
                     _ => exact_macos::format_refusal_guidance(k).1,
                 },

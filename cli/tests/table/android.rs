@@ -887,11 +887,13 @@ fn a_filter_is_one_blur_on_a_picture() {
         ] {
             let out = check(command, node);
             assert_eq!(out.findings.len(), 1, "{node}: {:?}", out.findings);
-            assert_eq!(
-                finding_sites(&out, "value.style.filter"),
-                [("app.contract", 5)]
-            );
-            let error = finding(&out, "value.style.filter").unwrap();
+            let key = if node.contains(" ? ") {
+                "style-binding.computed"
+            } else {
+                "value.style.filter"
+            };
+            assert_eq!(finding_sites(&out, key), [("app.contract", 5)], "{node}");
+            let error = finding(&out, key).unwrap();
             assert!(error.message.contains("only on an `image`"), "{error:?}");
         }
     }
