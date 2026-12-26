@@ -37,7 +37,7 @@ On **iOS, Android, macOS and Linux**, Contract can call
   Canvas drawers and `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
   can also record video with sound through [`@exact/media`](#exactmedia)
-  and call `scheduleLocal`, `subscribePush` and `unsubscribePush`
+  and call `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
 - Standalone iOS apps without collections, Canvas drawers or `worlds`, and web
   apps, can scan codes with the camera through
@@ -49,7 +49,7 @@ On **iOS, Android, macOS and Linux**, Contract can call
   [`@exact/dictionary`](#exactdictionary). On iOS, the app must also omit
   Canvas drawers and `worlds`.
 - Standalone macOS and Android apps without collections can call
-  `scheduleLocal`. Those Android apps can also call `cancelLocal`,
+  `scheduleLocal` and `cancelLocal`. Those Android apps can also call
   `subscribePush` and `unsubscribePush`.
 - On Linux, ordinary apps and device-local collections can call
   `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
@@ -131,9 +131,9 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus` and `hasDefinition` |
+| iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus` and `hasDefinition` |
 | Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush` |
-| macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `translate`, `translationStatus` and `hasDefinition` |
+| macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `translate`, `translationStatus` and `hasDefinition` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
@@ -142,7 +142,8 @@ Contract. On iOS,
 Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
 dismiss reminders there too. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
-`requestPermission: true` needs a press. `tapUrl` is a Contract option.
+`requestPermission: true` needs a press. `tapUrl`, `at` and `daily` are
+Contract options.
 
 If a platform refuses one of a package's operations in `app.ts`, import the
 others by name. `exact check` refuses `const m = media` after
@@ -1177,8 +1178,8 @@ the `src`. Other hosts refuse `playbackLevel`.
 ### `@exact/notifications`
 
 The web supports local reminders and Web Push. Standalone macOS and Android
-apps without collections support `scheduleLocal`, and Android `cancelLocal`
-and [push through Firebase](#push-on-android). Linux also supports device-local
+apps without collections support `scheduleLocal` and `cancelLocal`, and Android
+[push through Firebase](#push-on-android). Linux also supports device-local
 collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.package`,
 `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
 calls such as `startActivity`. Linux reminder windows also exclude command
@@ -1186,13 +1187,13 @@ controls such as checkboxes and shortcuts, clipboard writes, `exactPage`,
 network requests, remote images and other native modules or views. Without
 collections or `app.ts`, they can use [`readText`](#exactclipboard).
 Standalone iOS apps without
-collections, Canvas drawers or `worlds` support both `scheduleLocal` and
-registration with Apple Push Notification service (APNs).
+collections, Canvas drawers or `worlds` support `scheduleLocal`, `cancelLocal`
+and registration with Apple Push Notification service (APNs).
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `tapUrl: string` (Android and Linux), and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
-| `cancelLocal` | `id: string` (Android and Linux) | none | `notifications.deliver` |
+| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS and macOS), `tapUrl: string` (Android and Linux), and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
+| `cancelLocal` | `id: string` (iOS, macOS, Android and Linux) | none | `notifications.deliver` |
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
 
@@ -1216,9 +1217,52 @@ without asking. The person can change a prior denial in system or site
 settings. On the web, use a [secure context](https://developer.mozilla.org/en-US/docs/Web/API/Notification/requestPermission_static)
 with support for page notifications. Apple uses the app's
 [notification authorization](https://developer.apple.com/documentation/usernotifications/unusernotificationcenter/requestauthorization%28options%3Acompletionhandler%3A%29).
-The notification belongs to the current session. On Android and in apps
-installed on Linux, reminders with a destination stay on screen after the
-session ends.
+A reminder without a time belongs to the current session. On Android and in
+apps installed on Linux, one with a destination stays on screen after the
+session ends. Use an id for one reminder at a time: a later call with the id
+replaces it.
+
+#### Remind at a set time
+
+On iOS and macOS, pass `at` to show a reminder once, as epoch milliseconds, or
+`daily` to show it every day at a local time.
+
+```contract
+use scheduleLocal, cancelLocal from "@exact/notifications"
+shape Clock:
+  epochAtZero: number
+component App:
+  resource time = exactTime() as shape Clock
+  action start(epochAtZero: number):
+    scheduleLocal(id="end", title="Fast complete", at=epochAtZero + performanceNow() + 16 * 3600000, requestPermission=true)
+  action everyMorning:
+    scheduleLocal(id="morning", title="Time to start your fast", daily="08:30", requestPermission=true)
+  action stop:
+    cancelLocal(id="end")
+  view:
+    column:
+      match time:
+        ready clock:
+          button "Start a fast" press=start(clock.epochAtZero)
+      button "Remind me every morning" press=everyMorning
+      button "End early" press=stop
+```
+
+The system keeps a reminder with a time after the window closes and after the
+app ends. It waits until it shows, or until any window or a later run of the app
+calls `cancelLocal` with its id or `scheduleLocal` with the same id. A reminder
+also shows while the app is in front.
+
+- A time in `at` that has passed shows the reminder at once.
+- `daily` takes hours and minutes from `"00:00"` to `"23:59"`, as an `input`
+  with `type="time"` gives them. It follows the device's clock, so the
+  reminder stays at 08:30 when the time zone or daylight saving time changes.
+- iOS keeps [the 64 reminders](https://developer.apple.com/documentation/uikit/uilocalnotification)
+  of an app that are due first. One with `daily` counts once.
+
+`exact check` refuses `at` and `daily` for Android, Linux, Windows and the web.
+There a reminder shows when the call runs. In an app that also ships for one of
+them, make the call under `if page.platform == "ios":`.
 
 For `scheduleLocal` on Android, explain `android.permission.POST_NOTIFICATIONS`
 under `permissions` in `app.json`. Android 13 and later show the
@@ -1327,11 +1371,13 @@ keeps up to 128 of the newest targets across exits. If an upgrade removed the
 destination, the app launches at its start page. On exit, the app withdraws
 reminders without a destination and all reminders from uninstalled builds.
 
-To dismiss a reminder on Android or Linux, import `cancelLocal` from the
-same package and call `cancelLocal(id="review")`. It uses the same grant. On
-Android it also removes a reminder that an earlier run of the app posted. On
-Linux it withdraws only the current session's post. An unknown or already
-withdrawn id has no effect. The app can reuse the id to post again.
+To dismiss a reminder on iOS, macOS, Android or Linux, import `cancelLocal`
+from the same package and call `cancelLocal(id="review")`. It uses the same
+grant and removes a reminder that waits or shows. On Android it also removes a
+reminder that an earlier run of the app posted, and on iOS and macOS one [with
+a time](#remind-at-a-set-time). On Linux it withdraws only the current
+session's post. An unknown or already withdrawn id has no effect. The app can
+reuse the id to post again.
 
 In `exact test`, put `prefer permission.notifications granted` or
 `prefer permission.notifications denied` before the step that calls

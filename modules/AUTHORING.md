@@ -3535,7 +3535,8 @@ Registration events for these modules are deferred to 1.0. For one
 registration result on iOS or Android, remove the requirement, keep the app grant and call
 `subscribePush()` from [`@exact/notifications`](PACKAGES.md#exactnotifications).
 
-Local reminders need no push grant. On iOS and macOS, use `scheduleLocal`
+Local reminders need no push grant. On iOS and macOS, use `scheduleLocal`,
+also for a [set time](PACKAGES.md#remind-at-a-set-time),
 with `notifications.deliver` or request authorization directly from
 `UNUserNotificationCenter` in your provider. A standalone Android app
 without collections can use `scheduleLocal` with the same grant.

@@ -41,7 +41,9 @@
           "optional": true,
           "type": "option<number>",
           "wire": {
-            "kind": "float"
+            "kind": "float",
+            "max": null,
+            "min": null
           }
         },
         "body": {
