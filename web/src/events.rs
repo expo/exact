@@ -97,7 +97,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
     match kind {
         E::Press => Disposition::Lowered(Lowered { dom: "click", inline: true, carried: Carried::Fixed(MOUSE_ARGS), attachment: Attachment::Listener }),
         E::Change => Disposition::Lowered(Lowered { dom: "change", inline: false, carried: Carried::Control, attachment: Attachment::Listener }),
-        E::Hover => Disposition::Lowered(Lowered { dom: "pointerenter", inline: false, carried: Carried::Fixed(&["e.type==='pointerenter'"]), attachment: Attachment::Hover }),
+        E::Hover => Disposition::Lowered(Lowered { dom: "pointerenter", inline: false, carried: Carried::Fixed(&["e.type==='pointerenter'", "hoverBox(e)"]), attachment: Attachment::Hover }),
         E::Focus => Disposition::Lowered(Lowered { dom: "focus", inline: false, carried: Carried::Focus, attachment: Attachment::Listener }),
         E::Blur => Disposition::Lowered(Lowered { dom: "blur", inline: false, carried: Carried::Focus, attachment: Attachment::Listener }),
         E::Key => Disposition::Lowered(Lowered { dom: "keydown", inline: false, carried: Carried::Key, attachment: Attachment::Listener }),
@@ -539,6 +539,11 @@ pub(crate) fn drag_record(plan: &Plan) -> bool {
     })
 }
 
+/// Whether an action takes the box under the pointer.
+pub(crate) fn hover_record(plan: &Plan) -> bool {
+    plan.takes_event_record(EventKind::Hover, 1)
+}
+
 pub(crate) fn keyboard(kind: EventKind) -> bool {
     matches!(
         kind,
@@ -634,6 +639,7 @@ pub(crate) fn runtime_for_plan(
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             character: plan.names_character(),
             drag_record: drag_record(plan),
+            hover_record: hover_record(plan),
             paste_html: exact_core_plan::paste_html_required(plan),
             early_media: early,
             page_events: crate::page_scroll::events(plan),
@@ -1022,6 +1028,7 @@ fn runtime_for(
     );
     if hover {
         removal.push_str(include_str!("hover.js"));
+        removal.push_if(hooks.hover_record, include_str!("hover-box.js"));
         out.push_str(&format!("if(row.event[1]==='Hover'){{const deliver=e=>{call}?.call(n,e),sample=e=>queueHover(n,deliver,e);n.addEventListener(row.event[0],sample);n.addEventListener('pointerleave',sample);return;}}"));
     }
     removal.push_if(

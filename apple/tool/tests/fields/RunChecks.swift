@@ -1,6 +1,11 @@
 import UIKit
 
-/// Measures, presses, speaks and copies paragraphs whose elements have padding.
+private final class HoverSample: UIEvent {
+  override var type: UIEvent.EventType { .hover }
+}
+
+/// Measures, presses, speaks and copies paragraphs whose elements have padding, a border or a
+/// `hover`.
 @MainActor final class RunChecks {
   private weak var host: SessionView?
   private var failures: [String] = []
@@ -41,19 +46,22 @@ import UIKit
     return (bytes, width, height)
   }
 
-  /// The boxes in which a paragraph paints red, line by line.
-  private func red(_ name: String) -> [CGRect] {
+  /// The boxes in which a paragraph paints pure red or blue, line by line.
+  private func red(_ name: String, blue: Bool = false) -> [CGRect] {
+    let (ink, other) = blue ? (2, 0) : (0, 2)
     let (bytes, width, height) = pixels(view(name))
     return (0..<max(1, height / 88)).compactMap { line in
       var box = CGRect.null
       for y in line * 88..<min(height, line * 88 + 88) {
-        for x in 0..<width where bytes[(y * width + x) * 4] > 200 {
-          guard bytes[(y * width + x) * 4 + 1] < 90 else { continue }
+        for x in 0..<width where bytes[(y * width + x) * 4 + ink] > 200 {
+          let at = (y * width + x) * 4
+          guard bytes[at + 1] < 90, bytes[at + other] < 90 else { continue }
           box = box.union(CGRect(x: x, y: y, width: 1, height: 1))
         }
       }
       return box.isNull
-        ? nil : CGRect(x: box.minX / 4, y: box.minY / 4, width: box.width / 4, height: 0)
+        ? nil
+        : CGRect(x: box.minX / 4, y: box.minY / 4, width: box.width / 4, height: box.height / 4)
     }
   }
 
@@ -101,6 +109,18 @@ import UIKit
       let speech = label(name).accessibilityLabel
       check(speech == "Run npm run check now", "\(name) says \(speech ?? "nothing")")
     }
+    // A symbol stands on the baseline of its line, in the pill of its element.
+    let (icon, star, chip) = (label("icon"), view("star"), width("chip", body))
+    let place = star.convert(star.bounds, to: icon)
+    let baseline = (22 - body.lineHeight) / 2 + body.ascender
+    check(
+      near(place.minX, width("Uses ", body) + 4) && near(place.width, 12)
+        && near(place.maxY, baseline) && near(place.height, 10), "a symbol stands at \(place)")
+    let pill = red("icon")
+    check(pill.count == 1 && near(pill[0].width, 4 + 12 + chip + 4), "its pill is \(pill)")
+    check(
+      icon.accessibilityLabel == "Uses Starchip now",
+      "a symbol is \(icon.accessibilityLabel ?? "silent")")
     let copied = copy(view("group"))
     check(copied == "Run npm run check now", "a group copies \(copied ?? "nothing")")
     press("room") { self.press("wrapped") { self.press("cut") { self.select() } } }
@@ -120,7 +140,74 @@ import UIKit
     check(
       lines[0].count > 2 && lines[0].count == lines[1].count
         && zip(lines[0], lines[1]).allSatisfy(near), "the lines are at \(lines)")
-    press("selected") { self.finish() }
+    press("selected") { self.border() }
+  }
+
+  /// The border of an element stands around its padding, and a wrap leaves it open.
+  private func border() {
+    let (fills, edges) = (red("edged"), red("edged", blue: true))
+    guard fills.count == 2, edges.count == 2 else {
+      check(false, "a border in two lines paints \(edges) around \(fills)")
+      return finish()
+    }
+    for (line, sides) in [(left: 2.0, right: 0.0), (0, 2)].enumerated() {
+      let (fill, edge) = (fills[line], edges[line])
+      check(
+        [
+          fill.minX - edge.minX - sides.left, edge.maxX - fill.maxX - sides.right,
+          fill.minY - edge.minY - 2, edge.maxY - fill.maxY - 2,
+        ].allSatisfy { abs($0) <= 0.75 }, "line \(line) has the border \(edge) around \(fill)")
+    }
+    hover(edges)
+  }
+
+  /// A pointer over an element hands over its box in that line.
+  private func hover(_ boxes: [CGRect]) {
+    let text = label("edged")
+    guard let host,
+      let pointer = text.gestureRecognizers?.first(where: {
+        $0 is UIHoverGestureRecognizer
+      })
+    else {
+      check(false, "the paragraph hears no pointer")
+      return finish()
+    }
+    // No test can place a pointer on an iPhone, so its two readings are written here.
+    var (at, state) = (CGPoint.zero, UIGestureRecognizer.State.began)
+    let place: @convention(block) (AnyObject, UIView?) -> CGPoint = { text.convert(at, to: $1) }
+    let phase: @convention(block) (AnyObject) -> Int = { _ in state.rawValue }
+    for (name, block, types) in [
+      ("locationInView:", place as Any, "{CGPoint=dd}@:@"), ("state", phase as Any, "q@:"),
+    ] {
+      class_addMethod(
+        type(of: pointer), NSSelectorFromString(name), imp_implementationWithBlock(block), types)
+    }
+    func move(_ point: CGPoint, _ next: UIGestureRecognizer.State) {
+      (at, state) = (point, next)
+      host.perform(NSSelectorFromString("runHoverChanged:"), with: pointer)
+    }
+    func over() -> [String] { (label("over").text ?? "").components(separatedBy: ",") }
+    let box = text.convert(boxes[1], to: host)
+    for (x, hears) in [(boxes[1].midX, true), (boxes[1].maxX + 20, false)] {
+      let point = text.convert(CGPoint(x: x, y: boxes[1].midY), to: nil)
+      let hit = host.window?.hitTest(point, with: HoverSample())
+      check((hit === text) == hears, "a pointer at \(x) reaches \(String(describing: hit))")
+    }
+    move(CGPoint(x: boxes[1].midX, y: boxes[1].midY), .began)
+    wait({ over().first == "true" }) {
+      let found = over()
+      let numbers = found.dropFirst().dropLast().compactMap { Double($0) }
+      let wanted = [box.minX, box.minY, box.width, box.height]
+      self.check(
+        found.last == "mouse" && numbers.count == 4
+          && zip(numbers, wanted).allSatisfy { self.near($0, $1) },
+        "a pointer over \(box) says \(found)")
+      move(CGPoint(x: 2, y: 11), .changed)
+      self.wait({ over().first == "false" }) {
+        self.check(over() == ["false", "0", "0", "0", "0", "mouse"], "it leaves with \(over())")
+        self.finish()
+      }
+    }
   }
 
   /// Where each line of ink begins, in points from the top.

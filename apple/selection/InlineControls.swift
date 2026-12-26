@@ -13,6 +13,17 @@ func inlineTextType(_ host: SessionView, _ node: ExactSceneNode, _ type: UIView.
   return type is UILabel.Type && holds ? InlineLabel.self : type
 }
 
+/// The part of a control in the line under the pointer.
+@MainActor func inlineBox(_ view: UIView, _ pointer: UIGestureRecognizer) -> CGRect? {
+  let point = pointer.location(in: view)
+  return (view as? InlineControl)?.fragments.first { $0.contains(point) }
+}
+
+// A paragraph with a symbol inside it links the concrete overload.
+@inline(__always) private func laySymbols<T>(
+  _: T, _: NSAttributedString, _: (NSAttributedString.Key, UInt32, NSRange) -> [CGRect]
+) {}
+
 // Pills that hear a press link the concrete overloads.
 @inline(__always) private func holdsAtomControls<T>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func layAtoms<T>(_: some UIView, _: T) -> [CGRect] { [] }
@@ -139,6 +150,12 @@ final class InlineLabel: TypographyLabel {
     }
     exclusions.removeAll(keepingCapacity: true)
     exclusions.append(contentsOf: layAtoms(self, text))
+    var held: SelectionLayout?
+    laySymbols(self, text) { _, _, range in
+      let layout = held ?? SelectionLayout(self, text)
+      held = layout
+      return layout.rectangles(range)
+    }
     guard !controls.isEmpty else { return }
     let layout = SelectionLayout(self, text)
     var pieces: [Int: [CGRect]] = [:]

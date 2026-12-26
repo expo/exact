@@ -233,10 +233,10 @@ fn event(name: &str) -> Option<Event> {
     if handlers.is_empty() {
         return None;
     }
-    // The compiler declares TapEvent and PanEvent only for a handler that takes one.
-    let probe = r#"component G(tap: action(TapEvent), pan: action(number, number, PanEvent)):
+    // The compiler declares TapEvent, PanEvent and HoverEvent only for a handler that takes one.
+    let probe = r#"component G(tap: action(TapEvent), pan: action(number, number, PanEvent), over: action(bool, HoverEvent)):
   view:
-    column gesture="tap(taps=2); pan" dblclick=tap panrelease=pan
+    column gesture="tap(taps=2); pan" dblclick=tap panrelease=pan hover=over
 "#;
     let shapes = contract_syntax::parse(probe)
         .ok()

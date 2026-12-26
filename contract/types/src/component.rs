@@ -1033,7 +1033,7 @@ fn refine_element_handlers(
                             _ => false,
                         };
                     if fits
-                        && matches!(event, "dblclick" | "panrelease")
+                        && matches!(event, "dblclick" | "panrelease" | "hover")
                         && shapes.declared.contains(record)
                     {
                         return err(

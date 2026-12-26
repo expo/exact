@@ -23,6 +23,15 @@ pub fn single_list_reorder(plan: &Plan) -> bool {
 pub fn links(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| is_link(plan, &node))
         || exact_core_link::plan_uses_inline_controls(plan)
+        || hovered_runs(plan)
+        || exact_core_plan::symbol_runs(plan)
+}
+
+/// Whether an element inside a paragraph hears the pointer.
+pub fn hovered_runs(plan: &Plan) -> bool {
+    exact_core_plan::any_run(plan, |node| {
+        exact_core_plan::handles(plan, node, EventKind::Hover)
+    })
 }
 
 pub fn titled_links(plan: &Plan) -> bool {
@@ -48,9 +57,20 @@ pub fn plan_uses_form_controls(plan: &Plan) -> bool {
     })
 }
 
-/// Whether a run inside a paragraph has a background.
+/// Whether a run inside a paragraph has a background or a border.
 pub fn inline_pills(plan: &Plan) -> bool {
-    exact_core_plan::run_binds(plan, |b| b.is_style(StyleId::BackgroundColor))
+    use StyleId::*;
+    exact_core_plan::run_binds(plan, |b| {
+        [
+            BackgroundColor,
+            BorderWidthTop,
+            BorderWidthRight,
+            BorderWidthBottom,
+            BorderWidthLeft,
+        ]
+        .iter()
+        .any(|&style| b.is_style(style))
+    })
 }
 
 pub fn motion(plan: &Plan) -> (bool, bool, bool) {

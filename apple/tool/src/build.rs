@@ -1056,6 +1056,8 @@ fn build_at(
             development && matches!(app, "apple-fields" | "phase-field-composition");
         sources.swift(hooks.field_keys, "keyboard/FieldKeys");
         sources.swift(hooks.hover, "swift/Hover");
+        let hover_event = reloadable || plan.takes_event_record(exact_plan::EventKind::Hover, 1);
+        sources.swift(hooks.hover && hover_event, "hover/HoverBox");
         let character = reloadable || plan.names_character();
         swift_link::context_sources(&mut sources, &hooks, character, own.is_tier2());
         sources.swift(hooks.fields_acceptance, "tool/tests/fields/Checks");

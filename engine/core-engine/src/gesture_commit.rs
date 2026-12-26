@@ -72,6 +72,18 @@ pub(super) fn mouse(value: &str, edge: [f64; 2]) -> Option<Value> {
     ))
 }
 
+/// Whether the pointer is over an element, and the `HoverEvent`: the box under the pointer, or
+/// zeros once it has left, and whether the pointer is a pen.
+pub(super) fn hover_args(entered: bool, value: &str) -> Option<[Value; 2]> {
+    let nums = match value {
+        "" => vec![0.; 5],
+        _ => parse_n(value, 5)?,
+    };
+    let mut record: Vec<_> = nums[..4].iter().map(|&n| Value::Number(n)).collect();
+    record.push(Value::str(if nums[4] == 1. { "pen" } else { "mouse" }));
+    Some([Value::Bool(entered), Value::record(record)])
+}
+
 pub(super) fn parse_core_gesture_commit(
     kind: exact_scene::NativeEvent,
     value: &str,

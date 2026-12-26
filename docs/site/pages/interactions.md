@@ -857,6 +857,29 @@ Declare the gesture on the element that handles it. For a left swipe, use `gestu
 
 See [Motion and gestures](motion.md#gestures) for the gesture clauses, their defaults and examples of drag handles.
 
+### Place a card beside the hovered element
+
+On the web, iOS and macOS, an action for `hover` can take a `HoverEvent` after the boolean. `x`, `y`, `width` and `height` are the element's box, measured from the viewport. An element inside a paragraph can wrap, so its box is the part in the line under the pointer. When the pointer leaves, the four numbers are zero.
+
+```contract
+component Task:
+  state open = false
+  state left = 0
+  state top = 0
+  action point(inside: bool, e: HoverEvent):
+    open = inside
+    if inside:
+      left = e.x
+      top = e.y + e.height + 4
+  view:
+    column:
+      text:
+        text "Waits for "
+        text "Review" padding="0 6px" border="1px solid #8e8e93" border-radius=6 hover=point
+      if open:
+        text "Two people have it open." position="fixed" left=left top=top
+```
+
 ### Track one hold
 
 On the web, Exact sends `pointerdown`, `pointermove` and `pointerup` only for the primary pointer. With two fingers down, lifting the first ends the hold. The second finger doesn't take over. Contract's `PointerEvent` has no `isPrimary` field, and both touches can report `button == 0`.

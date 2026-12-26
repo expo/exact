@@ -746,7 +746,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     if let pill = atomHit(self, point) { return pill }
     if acceptsWheel { return super.hitTest(point) }
     guard MacParagraph.reader(self)?.isSelectable == true else {
-      return appContextTextHit(self, point) ? self : padHit(point)
+      return appContextTextHit(self, point) || hoverHit(self, point) ? self : padHit(point)
     }
     let hit = super.hitTest(point)
     return hit === self ? nil : hit
@@ -761,6 +761,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     }
     inlineToolTips.sync(self)
     layAtoms(self)
+    laySymbols(self)
   }
 
   // Scrolling can move the cached image without drawing the glyphs again.
@@ -1166,9 +1167,14 @@ class SceneBitmapView: SceneDrawingView {
 @inline(__always) func macName<T>(_: @autoclosure () -> T) -> String? { nil }
 // Pills that hear a press link these.
 @inline(__always) private func layAtoms<T>(_: T) {}
+// A paragraph with a symbol inside it links the concrete overload.
+@inline(__always) private func laySymbols<T>(_: T) {}
 @inline(__always) private func atomsChanged<T>(_: T) {}
 @inline(__always) private func atomHit<T>(_: T, _: NSPoint) -> NSView? { nil }
 @inline(__always) private func waitsForAtoms<T>(_: T) -> Bool { false }
 @inline(__always) private func placeAtoms<T>(_ text: T, _: NSView) -> T { text }
 @inline(__always) private func atomLines<T>(_ text: T, _: NSView, _: CGRect) -> T { text }
 @inline(__always) private func drawAtoms<T>(_: T, _: CGRect, _: CGContext) {}
+
+// A paragraph with an element that hears the pointer links the concrete overload.
+@MainActor @inline(__always) private func hoverHit<T>(_: T, _: NSPoint) -> Bool { false }

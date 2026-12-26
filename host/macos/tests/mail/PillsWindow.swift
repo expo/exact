@@ -16,7 +16,9 @@ extension ExactMacAppDelegate {
       return view
     }
     /// In points from the top left corner of the line, and which upper corners are round.
-    func pills(_ name: String) -> [(box: CGRect, left: Bool, right: Bool)] {
+    func pills(
+      _ name: String, blue: Bool = false
+    ) -> [(box: CGRect, left: Bool, right: Bool)] {
       let view = paragraph(name)
       guard let image = (view.trimInk ?? view.layer)?.contents
       else { fatalError("\(name) drew nothing") }
@@ -24,7 +26,9 @@ extension ExactMacAppDelegate {
       let scale = CGFloat(bitmap.pixelsHigh) / view.bitmapHeight
       func red(_ x: Int, _ y: Int) -> Bool {
         guard let color = bitmap.colorAt(x: x, y: y) else { return false }
-        return color.alphaComponent > 0.9 && color.redComponent > 0.9 && color.greenComponent < 0.2
+        let (ink, other) = (color.redComponent, color.blueComponent)
+        return color.alphaComponent > 0.9 && (blue ? other : ink) > 0.9
+          && (blue ? ink : other) < 0.2 && color.greenComponent < 0.2
       }
       return (0..<max(1, Int(view.bounds.height / 22))).compactMap { line in
         var box = CGRect.null
@@ -145,6 +149,50 @@ extension ExactMacAppDelegate {
     else { fatalError("a pill that goes on in a hidden line has a round end: \(cut)") }
     guard pills("hidden").isEmpty else { fatalError("a hidden pill shows \(pills("hidden"))") }
 
+    func over() -> [String] {
+      let id = host.testIds.first { $0.value == "over" }!.key
+      return (host.snapshot?.text(id) ?? "").components(separatedBy: ",")
+    }
+    if !window.isKeyWindow { window.becomeKey() }
+    for name in ["edged", "edged-reader"] {
+      // The border of an element stands around its room, and a wrap leaves it open.
+      let (fills, edges) = (pills(name), pills(name, blue: true))
+      guard fills.count == 2, edges.count == 2,
+        near(fills[0].box.width, width("exact check and", mono) + 6),
+        near(fills[1].box.width, width("then build", mono) + 10)
+      else { fatalError("\(name) paints \(fills) and \(edges)") }
+      for (line, sides) in [(left: 2.0, right: 0.0), (0, 2)].enumerated() {
+        let (fill, edge) = (fills[line].box, edges[line].box)
+        for gap in [
+          fill.minX - edge.minX - sides.left, edge.maxX - fill.maxX - sides.right,
+          fill.minY - edge.minY - 2, edge.maxY - fill.maxY - 2,
+        ] where abs(gap) > 0.5 {
+          fatalError("line \(line) of \(name) has the border \(edge) around \(fill)")
+        }
+      }
+      // A pointer over an element hands over its box in that line.
+      func point(_ x: CGFloat, _ y: CGFloat) {
+        host.updatePointerTarget(
+          windowPoint: paragraph(name).convert(NSPoint(x: x, y: y), to: nil))
+        let limit = Date().addingTimeInterval(8)
+        let inside = over().first
+        while over().first == inside, Date() < limit {
+          _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+      }
+      let last = edges[1].box
+      point(last.midX, 22 + last.midY)
+      let shown = paragraph(name).convert(last.offsetBy(dx: 0, dy: 22), to: host.pointerRoot)
+      let found = over()
+      let numbers = found.dropFirst().dropLast().compactMap { Double($0) }
+      guard found.first == "true", found.last == "mouse", numbers.count == 4,
+        zip(numbers, [shown.minX, shown.minY, shown.width, shown.height]).allSatisfy(near)
+      else { fatalError("a pointer over \(shown) of \(name) says \(found)") }
+      point(2, 11)
+      guard over() == ["false", "0", "0", "0", "0", "mouse"]
+      else { fatalError("a pointer leaves \(name) with \(over())") }
+    }
+
     // Room at both ends of an element belongs to its pill, and a wrap leaves none at the cut:
     // "Run exact check and" / "then exact build macos" / "--release now"
     let macos = width("exact build macos", mono)
@@ -185,6 +233,16 @@ extension ExactMacAppDelegate {
         near(paragraph(name).bounds.width, wanted + after)
       else { fatalError("\(name) is \(paragraph(name).bounds) with \(shown), wanted \(wanted)") }
     }
+    // A symbol stands on the baseline of its line, in the pill of its element.
+    let star = host.testIds.first { $0.value == "star" }.flatMap { host.views[$0.key] }!
+    let place = star.convert(star.bounds, to: paragraph("icon"))
+    let baseline = (22 - (body.ascender - body.descender)) / 2 + body.ascender
+    guard near(place.minX, width("Uses ", body) + 4), near(place.width, 12),
+      near(place.maxY, baseline), near(place.height, 10)
+    else { fatalError("a symbol stands at \(place), not on \(baseline)") }
+    guard case let pill = pills("icon"), pill.count == 1,
+      near(pill[0].box.width, 4 + 12 + width("chip", body) + 4)
+    else { fatalError("the pill of a symbol is \(pills("icon"))") }
     let words = "Run exact check and then exact build macos --release now"
     guard
       paragraph("padded").accessibilityValue() as? String == words

@@ -401,6 +401,7 @@ component Wrap:
       text "a  b" white-space="pre"@
       text "pill" background-color="red" border-radius=4 padding="0 4px"@
       text "start" padding-inline-start=4@
+      text "edge" border="1px solid red"@
       text "tap" role="button" press=go"#;
     let called = r#"      text "Read "@
       Mark(url="https://example.org/")"#;
@@ -421,7 +422,7 @@ component Wrap:
             r#" user-select="none""#,
             r#" overflow-wrap="anywhere""#,
             r#" display="none""#,
-            r#" border="1px solid red""#,
+            r#" border-left="1px dashed red""#,
             r#" role="heading""#,
         ] {
             if runs == called {
