@@ -31,6 +31,8 @@ path = "tests/wake_allocations.rs"
 [features]
 # A vector takes the platform colours that its host resolves.
 vector-roles = []
+# The rows of a drawing hold what state gives its shapes, for a host in the engine's process.
+shape-values = ["dep:exact-vector"]
 desktop-audio = ["exact-core-plan/desktop-audio"]
 display-list-seek = []
 shortcut-menu = []
@@ -75,6 +77,7 @@ exact-plan-observe = { path = "../../plan/observe", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
 exact-canvas = { path = "../../canvas", optional = true }
+exact-vector = { path = "../../vector", optional = true }
 
 [target.'cfg(exact_field_decorations)'.dependencies]
 serde_json = "1"

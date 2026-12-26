@@ -520,17 +520,23 @@ fn seeded_vector_catalogue_requires_bound_geometry_and_paint() {
     info.vectors.clear();
     assert!(decode(&encode(&info, &plan).unwrap()).is_err());
 
-    let bound = contract::compile(
-        r#"component App:
-  state label = "Food"
-  view:
-    svg width=30 height=30 aria-label=label:
-      circle cx=15 cy=15 r=10
-"#,
-    )
-    .unwrap();
-    let error = describe(&root, &bound, false).unwrap_err();
-    assert!(error.contains("accessible name"), "{error}");
+    let ring = |circle: &str| {
+        let app = format!(
+            "component App:\n  state part = 25\n  view:\n    svg width=30 height=30 aria-label=`${{part}} percent`:\n      circle cx=15 cy=15 r=10 stroke=\"red\" {circle}\n"
+        );
+        contract::compile(&app).unwrap()
+    };
+    let bound = ring("pathLength=100 stroke-dasharray=`${part} 100`");
+    let mut info = describe(&root, &bound, false).unwrap();
+    decode(&encode(&info, &bound).unwrap()).unwrap();
+    // A runner without this reader keeps the installed release.
+    let drawing = info.vectors.values_mut().next().unwrap();
+    assert!(exact_vector::record::decode_runtime(drawing).is_err());
+    drawing.pop();
+    assert!(decode(&encode(&info, &bound).unwrap()).is_err());
+    let moving = ring("transition=\"r 1s\"");
+    let error = describe(&root, &moving, false).unwrap_err();
+    assert!(error.contains("transition"), "{error}");
 }
 
 #[test]

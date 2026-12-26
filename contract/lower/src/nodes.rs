@@ -316,7 +316,13 @@ impl Lowerer<'_> {
             scope,
             (*span, *instance),
         )?;
-        decorations::check_field(tag, expanded)?;
+        if let (Some(decorations), Some(sites), "input") = (
+            decorations::check_field(tag, expanded)?,
+            &mut self.sites,
+            tag.as_str(),
+        ) {
+            sites.input_decorations.get_or_insert(decorations);
+        }
         let in_text = matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"));
         if let Some(atoms) = atoms::check_field(tag, expanded)? {
             if let Some(sites) = &mut self.sites {
@@ -486,6 +492,8 @@ impl Lowerer<'_> {
         let children: &[Node] = parted.as_deref().unwrap_or(children);
         let closedby = menus::implied_closedby(tag, expanded, *span, alert);
         let expanded = closedby.as_deref().unwrap_or(expanded);
+        let menu_only = menus::menu_only(tag, expanded, *span)?;
+        let expanded = menu_only.as_deref().unwrap_or(expanded);
         let sheet = scroll_bounds::sheet_column(tag, expanded, children, *span);
         let expanded = sheet.as_deref().unwrap_or(expanded);
         let numeric = controls::range_attrs(tag, control, expanded);
@@ -893,7 +901,10 @@ impl Lowerer<'_> {
                 continue;
             }
             let own;
-            let a = match disclosure::own(tag, a, self.cx.native_scene) {
+            let native = self.cx.native_scene;
+            let a = match disclosure::own(tag, a, native)
+                .or_else(|| crate::a11y_merge::details(a, native))
+            {
                 Some(None) => continue,
                 Some(Some(renamed)) => {
                     own = renamed;

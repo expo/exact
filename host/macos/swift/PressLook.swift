@@ -1,7 +1,7 @@
 import AppKit
 
 /// Draws the `:active` look of the control that is held. The view stays at rest below it, so the
-/// control keeps its pointer area, and a change made meanwhile shows on release.
+/// control keeps its pointer area, and a change made meanwhile is still there after the release.
 @MainActor struct MacPress {
   private weak var held: SceneControlView?
   private var keyLoss: NSObjectProtocol?
@@ -19,8 +19,8 @@ import AppKit
     Self.draw(control, true, on: host, animated: true)
   }
 
-  private mutating func release(_ host: SessionView) {
-    if let control = letGo() { Self.draw(control, false, on: host, animated: true) }
+  private mutating func release(_ host: SessionView, animated: Bool = true) {
+    if let control = letGo() { Self.draw(control, false, on: host, animated: animated) }
   }
 
   private mutating func letGo() -> SceneControlView? {
@@ -29,9 +29,14 @@ import AppKit
     return held
   }
 
-  /// A new revision can change the look, or disable the control.
-  func refresh(_ host: SessionView) {
-    if let held { Self.draw(held, true, on: host, animated: false) }
+  /// A new revision or appearance can change the look, disable the control or hide it.
+  mutating func refresh(_ host: SessionView) {
+    guard let held else { return }
+    if held.window == nil || held.isHiddenOrHasHiddenAncestor {
+      release(host, animated: false)
+    } else {
+      Self.draw(held, true, on: host, animated: false)
+    }
   }
 
   /// A reused view starts without the look of the control it showed before.
@@ -55,19 +60,21 @@ import AppKit
       row.flatMap { $0.flags & flag != 0 ? read($0) : nil }
     }
     let animated = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    let alpha = value(MotionPressFlag.hasOpacity) {
-      let rest = $0.flags & MotionPressFlag.opacityAbsolute != 0 ? 1 : control.alphaValue
-      return NSNumber(value: Double($0.opacity) * rest)
+    let rest = control.alphaValue
+    let fade = value(MotionPressFlag.hasOpacity) {
+      let whole = $0.flags & MotionPressFlag.opacityAbsolute != 0 ? 1 : rest
+      return CGFloat($0.opacity) * whole - rest
     }
     let factor = value(MotionPressFlag.hasScale) { CGFloat($0.scale) }
     let centre = CGPoint(x: control.bounds.midX, y: control.bounds.midY)
     // An outer shadow is a sibling, so it moves and fades with the control.
     for view in [control] + appOuterShadowCarriers(host, id) {
       guard let layer = view.layer else { continue }
-      show(alpha, "opacity", opacity, on: layer, animated)
+      add(fade ?? 0, rest: 0, "opacity", opacity, on: layer, animated) { $0 }
       let point = view.convert(centre, from: control)
-      let pose = factor.map { NSValue(caTransform3D: scaled(layer, by: $0, around: point)) }
-      show(pose, "transform", scale, on: layer, animated)
+      add(factor ?? 1, rest: 1, "transform", scale, on: layer, animated) {
+        NSValue(caTransform3D: scaled(layer, by: $0, around: point))
+      }
     }
     let ground = value(MotionPressFlag.hasBg) {
       packedCGColor(macViewIsDark(control) ? $0.bg_dark : $0.bg_light)
@@ -79,41 +86,99 @@ import AppKit
     if fill !== layer { layer.removeAnimation(forKey: background) }
   }
 
-  /// Holds `target` over the layer's own value, or without one lets go of it.
+  /// Adds `end` to whatever the layer shows, so that a transition or an animation goes on below
+  /// the press. `rest` changes nothing.
+  private static func add(
+    _ end: CGFloat, rest: CGFloat, _ path: String, _ key: String, on layer: CALayer,
+    _ animated: Bool, _ value: (CGFloat) -> Any
+  ) {
+    let running = layer.animation(forKey: key) as? CABasicAnimation
+    guard end != rest || running != nil else { return }
+    guard end != rest || animated else { return layer.removeAnimation(forKey: key) }
+    var (from, time) = (animated ? rest : end, duration)
+    if let running, let first = running.value(forKey: "exactFrom") as? CGFloat,
+      let last = running.value(forKey: "exactTo") as? CGFloat
+    {
+      let left = remaining(running, layer)
+      let now = first + (last - first) * eased(1 - left / running.duration)
+      if last == end {
+        (from, time) = (now, left)
+      } else if animated {
+        from = now
+      }
+    }
+    let animation = CABasicAnimation(keyPath: path)
+    (animation.fromValue, animation.toValue) = (value(from), value(end))
+    animation.setValue(from, forKey: "exactFrom")
+    animation.setValue(end, forKey: "exactTo")
+    animation.isAdditive = true
+    install(animation, key, on: layer, held: end != rest, for: time)
+  }
+
+  private static func remaining(_ running: CABasicAnimation, _ layer: CALayer) -> Double {
+    let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+    return min(max(0, running.beginTime + running.duration - now), running.duration)
+  }
+
+  /// Core Animation applies animations in the order in which they begin. Each revision begins
+  /// the rest of the press again, so that it stays above what the revision has started.
+  private static func install(
+    _ animation: CABasicAnimation, _ key: String, on layer: CALayer, held: Bool, for time: Double
+  ) {
+    animation.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil)
+    // Core Animation takes 0 for its default duration.
+    animation.duration = max(time, 0.001)
+    animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+    animation.fillMode = held ? .both : .backwards
+    animation.isRemovedOnCompletion = !held
+    layer.add(animation, forKey: key)
+  }
+
+  /// The way that `CAMediaTimingFunction(name: .easeOut)`, a curve with the points (0, 0) and
+  /// (0.58, 1), has gone after a part of its time.
+  private static func eased(_ time: Double) -> CGFloat {
+    var (low, high) = (0.0, 1.0)
+    for _ in 0..<20 {
+      let middle = (low + high) / 2
+      if middle * middle * (1.74 - 0.74 * middle) < time { low = middle } else { high = middle }
+    }
+    return CGFloat(low * low * (3 - 2 * low))
+  }
+
+  /// Holds a colour over the layer's own, or without one lets go of it.
   private static func show(
-    _ target: AnyObject?, _ path: String, _ key: String, on layer: CALayer, _ animated: Bool
+    _ target: CGColor?, _ path: String, _ key: String, on layer: CALayer, _ animated: Bool
   ) {
     let running = layer.animation(forKey: key) as? CABasicAnimation
     guard target != nil || running != nil else { return }
     guard target != nil || animated else { return layer.removeAnimation(forKey: key) }
-    // A revision that keeps the look leaves its animation running.
-    if let target, let end = running?.toValue, CFEqual(end as AnyObject, target) { return }
+    var (moves, time) = (animated, duration)
+    if let running, let target, CFEqual(running.toValue as AnyObject, target) {
+      time = remaining(running, layer)
+      moves = time > 0
+    }
     let animation = CABasicAnimation(keyPath: path)
     animation.toValue = target ?? layer.value(forKeyPath: path)
     animation.fromValue =
-      animated ? (layer.presentation() ?? layer).value(forKeyPath: path) : animation.toValue
-    animation.duration = 0.12
-    animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
-    if target != nil {
-      animation.fillMode = .forwards
-      animation.isRemovedOnCompletion = false
-    }
-    layer.add(animation, forKey: key)
+      moves ? (layer.presentation() ?? layer).value(forKeyPath: path) : animation.toValue
+    install(animation, key, on: layer, held: target != nil, for: time)
   }
 
-  /// The layer's own transform with its content scaled around a point of its bounds.
+  /// Scales a layer around a point of its bounds. The window server applies an additive
+  /// transform after the layer's own, so the centre is where that one puts the point.
   private static func scaled(_ layer: CALayer, by factor: CGFloat, around point: CGPoint)
     -> CATransform3D
   {
     let x = point.x - layer.bounds.minX - layer.bounds.width * layer.anchorPoint.x
     let y = point.y - layer.bounds.minY - layer.bounds.height * layer.anchorPoint.y
-    var pose = CATransform3DMakeTranslation(x, y, 0)
+    let centre = CGPoint(x: x, y: y).applying(layer.affineTransform())
+    var pose = CATransform3DMakeTranslation(centre.x, centre.y, 0)
     pose = CATransform3DScale(pose, factor, factor, 1)
-    pose = CATransform3DTranslate(pose, -x, -y, 0)
-    return CATransform3DConcat(pose, layer.transform)
+    return CATransform3DTranslate(pose, -centre.x, -centre.y, 0)
   }
 }
 
+private let duration = 0.12
 private let scale = "exact.press.transform"
 private let opacity = "exact.press.opacity"
 private let background = "exact.press.background"

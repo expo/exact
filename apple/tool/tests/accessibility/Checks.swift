@@ -1,3 +1,4 @@
+import Accessibility
 import UIKit
 
 // The product screen's accessibility acceptance (apple/tool/tests/accessibility.rs): after
@@ -332,6 +333,47 @@ final class AccessibilityChecks {
       failures.append("Boxes reads \(values) and offers \(named)")
     }
   }
+  /// A name with `<>` around the letters that VoiceOver spells and `{}` around the punctuation
+  /// that it says.
+  private func speech(_ element: NSObject) -> String {
+    guard let label = element.accessibilityAttributedLabel else { return "" }
+    var said = ""
+    let all = NSRange(location: 0, length: label.length)
+    label.enumerateAttributes(in: all) { attributes, range, _ in
+      let words = (label.string as NSString).substring(with: range)
+      if attributes[.accessibilitySpeechSpellOut] != nil {
+        said += "<\(words)>"
+      } else if attributes[.accessibilitySpeechPunctuation] != nil {
+        said += "{\(words)}"
+      } else {
+        said += words
+      }
+    }
+    return said
+  }
+  /// The list reuses the view of the spelled word for the sentence of the next step. The card
+  /// loses its history in the last step.
+  private func checkSpeech(_ objects: [NSObject]) {
+    let said = objects.map(speech)
+    let word = step == 1 ? "A cat sat" : "<cat>"
+    for name in [word, "Let’s eat, {Grandma!}"] where !said.contains(name) {
+      failures.append("\(name) is not said at step \(step)")
+    }
+    let card = objects.first { $0.accessibilityLabel == "猫, Cat" }
+    let content = (card as? AXCustomContentProvider)?.accessibilityCustomContent ?? []
+    let details = content.map { "\($0.label): \($0.value)" }
+    if card.map(speech) != (step == 1 ? "猫, Cat" : "猫, <Cat>")
+      || details != [["Seen: 12 times"], ["Seen: 13 times"], []][step]
+      || objects.contains(where: { $0.accessibilityLabel == "Seen" })
+    {
+      failures.append("the card reads \(card.map(speech) ?? "-") with \(details) at step \(step)")
+    }
+    // Only the speech of this box changes. It stays in its place, so its name is not written again.
+    let box = objects.first { $0.accessibilityLabel == "Say cat" }.map(speech)
+    if box != (step == 1 ? "Say cat" : "<Say cat>") {
+      failures.append("the box reads \(box ?? "-") at step \(step)")
+    }
+  }
   private func checkInline(_ host: SessionView, _ snapshot: Snapshot) {
     guard let window = host.window else { return poll() }
     window.layoutIfNeeded()
@@ -345,6 +387,7 @@ final class AccessibilityChecks {
     }
     if step == 2 && plot?.accessibilityHint != nil { failures.append("held plot has stale hint") }
     let objects = (host.accessibilityElements ?? []).compactMap { $0 as? NSObject }
+    checkSpeech(objects)
     let charts = objects.filter { $0.accessibilityLabel == "Chart" }
     if charts.count != 1 || !charts[0].isAccessibilityElement
       || !charts[0].accessibilityTraits.contains(.image)

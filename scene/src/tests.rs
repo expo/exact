@@ -867,7 +867,8 @@ fn motion_tables_append_after_glyph_lines_preserving_base_discriminants_across_c
     assert_eq!(pos("FieldDecorations"), 74);
     assert_eq!(pos("RouteSource"), 75);
     assert_eq!(pos("AccessActions"), 76);
-    assert_eq!(pos("ColourRoles"), 77);
+    assert_eq!(pos("AccessDetails"), 77);
+    assert_eq!(pos("ColourRoles"), 78);
     assert_eq!(tables[pos("KeyframeAnim")]["text_codec"].as_str(), Some("exka"));
 
     // The runtime catalogue includes the selected tables. The vectors header always

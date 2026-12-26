@@ -218,6 +218,7 @@ selection_flags! {
         popover_anchor: true from selection::mac_popover_anchor(plan),
         background_layers: true from exact_core_link::plan_uses_background_layers(plan),
         mac_split_resize: false,
+        pane_choice: true from plan.pane_slots().next().is_some(),
         mac_replacements: false,
         mac_focus: true derived(base.focus_events),
         mac_characters: true derived(base.character_ranges),
@@ -252,7 +253,8 @@ selection_flags! {
         file_picker: true from selection::native(plan, "File"),
         file_cancel: true [hint] from exact_core_plan::file_inputs(plan)
             .any(|id| exact_core_plan::handles(plan, &plan.node(id), Cancel)),
-        slider_text: true from exact_core_plan::own_spinbutton(plan),
+        slider_text: true from exact_core_plan::own_spinbutton(plan)
+            || exact_core_plan::needs_slider_text(plan),
         slider_neutral: true from exact_core_plan::slider_neutral(plan),
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
@@ -329,7 +331,11 @@ selection_flags! {
             || base.color_differentiation || base.show_borders),
         default_focus: true from exact_core_plan::default_focus(plan),
         access_actions: true from exact_core_plan::access_actions(plan),
+        access_details: true from exact_core_plan::access_details(plan),
+        speak_as: true from exact_core_plan::speak_as(plan),
         stepper: true from exact_core_plan::needs_stepper(plan),
+        range_text: true from exact_core_plan::needs_slider_text(plan),
+        own_spinbutton: true from exact_core_plan::own_spinbutton(plan),
         live_regions: true from selection::native_property(plan, &[PropId::AccessibilityLive])
             || selection::has_role(plan, &["alert", "status"]),
         window_content_insets: true,
@@ -871,7 +877,8 @@ pub(crate) fn select_with_modules(
                 && exact_core_plan::any_command(plan, |name, _| {
                     matches!(name, "focus" | "blur" | "setRangeText" | "format")
                 })));
-    s.archive_plan.mac_split_resize = s.worker_engine && !s.route_dividers.is_empty();
+    s.archive_plan.mac_split_resize =
+        s.worker_engine && (!s.route_dividers.is_empty() || s.archive_plan.pane_choice);
     s.archive_plan.mac_replacements = s.worker_engine && s.replace_text;
     s.archive_plan.mac_reader = s.worker_engine && s.webview;
     s.archive_plan.worker_haptics = s.worker_engine && s.haptic_commands;

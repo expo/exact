@@ -1276,7 +1276,10 @@ extension SessionView {
         reordered(target)
         moved = true
       }
-      if framing { worked("framed", id) }
+      if framing {
+        worked("framed", id)
+        hideWithoutBox(self, object, id)
+      }
       if framing && !placed {
         var backing = runFrame(object, labelFrame(self, id, object, frame))
         let scale = traitCollection.displayScale
@@ -1460,6 +1463,7 @@ private func syncArrangements(_: some UIView, _: Revision) {}
 private func arrangedParent(_: some UIView, _: UInt32) -> UIView? { nil }
 private func syncControllerMargins(_: some UIView, _: Revision, _: Bool) {}
 private func applyViewMargins(_: some UIView, _: UIView, _: UInt32) {}
+private func hideWithoutBox(_: some UIView, _: UIView, _: UInt32) {}
 private func followVisibleCaret(in _: some UIView, framing _: Set<UInt32>) -> (() -> Void)? { nil }
 private func placeFieldAgain(in _: some UIView, framing _: Set<UInt32>) -> (() -> Void)? { nil }
 @MainActor @inline(__always)

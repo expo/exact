@@ -55,6 +55,12 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "-exact-accessibility-default-focus" => Some(
             "Where VoiceOver starts when a window opens on iOS or macOS. The first marked element in the window's opening scene is suggested once. Keyboard focus stays where it is.",
         ),
+        "speak-as" => Some(
+            "How a screen reader reads a `text`, or a `text` inside one: \"spell-out\" letter by letter, \"literal-punctuation\" with the names of the punctuation, \"normal\" as usual. The shown and the copied words stay the same. iOS and macOS support it. The web writes the CSS property, which few browsers follow yet. Android, Linux and Windows refuse it.",
+        ),
+        "aria-details" => Some(
+            "The `id` of a `dl` in the same component, or several, whose terms and descriptions VoiceOver offers on this element under More Content on iOS and macOS. On a box with `role=\"group\" a11y-merge=true` the list can stand inside the box and stays out of its name. In a browser the attribute points at the list. Android, Linux and Windows refuse it.",
+        ),
         "-exact-neutral-value" => Some(
             "Where the fill of an `input type=\"range\"` starts on iOS and macOS 26, such as 1 for a playback speed from 0.5 to 2. The fill runs from there to the value, and at the neutral value there is none. The value, its bounds, its step and what VoiceOver reads stay the same. Earlier systems fill from `min`.",
         ),

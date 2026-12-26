@@ -352,6 +352,8 @@ pub(crate) fn can_wait_for_input(plan: &Plan) -> bool {
         && plan.sequences.is_empty()
         // Upgrade the initial textarea before the first gesture.
         && !plan.facts.replies.upgrades()
+        // The first gesture is too late to paint the text it opens with.
+        && !crate::decorations::used(plan)
         && !plan.facts.drawings.enabled()
         && !plan.facts.media.enabled()
         && !plan.facts.modules.enabled()

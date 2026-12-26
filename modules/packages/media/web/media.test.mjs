@@ -83,6 +83,8 @@ function makeMediaEnv(clockRef, { delayGetUserMedia = false, delayPhoto = false,
     releaseGetUserMedia() {
       if (releaseGUM) releaseGUM();
     },
+    /** The answer to the latest request alone, for a test with several. */
+    takeRelease: () => releaseGUM,
     releasePhoto() {
       if (releasePhoto) releasePhoto();
     },
@@ -213,6 +215,35 @@ describe("@exact/media web adapters (P9 slices + combined)", () => {
     await expect(late).rejects.toMatchObject({ code: "SESSION_DESTROYED" });
     expect(harness.recorders.length).toBe(1);
     expect(harness.tracks[2].stopped).toBe(true);
+  });
+
+  test("a cancelled photo frees the session at once and closes its late camera", async () => {
+    const harness = makeMediaEnv({ now: 0 }, { delayGetUserMedia: true });
+    const { takePhoto, destroy } = createMediaSession(harness.env), call = new AbortController();
+    const first = takePhoto({}, call.signal), releaseFirst = harness.takeRelease();
+    call.abort();
+    const next = takePhoto({}, new AbortController().signal);
+    releaseFirst();
+    await expect(first).rejects.toMatchObject({ code: "Cancelled" });
+    expect(harness.tracks[0].stopped).toBe(true);
+    await expect(Promise.race([takePhoto(), Bun.sleep(500)])).rejects.toMatchObject({ code: "Busy" });
+    harness.releaseGetUserMedia();
+    await next;
+    expect(harness.createdUrls).toHaveLength(1);
+    destroy();
+  });
+
+  test("a photo cancelled while the camera delivers it closes the camera and leaves no URL", async () => {
+    const harness = makeMediaEnv({ now: 0 }, { delayPhoto: true });
+    const camera = createCameraMediaSession(harness.env), call = new AbortController();
+    const photo = camera.takePhoto({}, call.signal);
+    await new Promise((r) => setTimeout(r, 0));
+    call.abort();
+    expect(harness.tracks[0].stopped).toBe(true);
+    harness.releasePhoto();
+    await expect(photo).rejects.toMatchObject({ code: "Cancelled" });
+    expect(harness.createdUrls).toEqual([]);
+    camera.destroy();
   });
 
   test("camera destroy() during pending takePhoto capture stops the capture stream's tracks at once", async () => {

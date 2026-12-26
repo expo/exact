@@ -145,6 +145,8 @@ pub struct Sites {
     pub dialog_bind: Option<Span>,
     /// First query of a split decision.
     pub split_read: Option<Span>,
+    /// First use of the choice to hide a split's pane, and its spelling.
+    pub pane_choice: Option<(String, Span)>,
     /// First preferred width requested by a form sheet.
     pub form_width: Option<Span>,
     /// The `files=` of each share request and its literal file paths, keyed as `commands`, for
@@ -158,6 +160,8 @@ pub struct Sites {
     pub undrawn_atoms: Option<Span>,
     /// First node whose atoms no Android canvas draws: a `textarea`, or a `text` inside another.
     pub apple_atoms: Option<Span>,
+    /// First `input` with decorations, which iOS paints on a `textarea` alone.
+    pub input_decorations: Option<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
     /// First drop that needs a host with section-local row positions.
@@ -166,6 +170,10 @@ pub struct Sites {
     pub textarea_dismissal: Option<Span>,
     /// First element suggested to a window's screen reader.
     pub default_focus: Option<Span>,
+    /// First text that says how a screen reader reads its words.
+    pub speak_as: Option<Span>,
+    /// First element whose details a screen reader offers on demand.
+    pub access_details: Option<Span>,
     /// First slider whose fill starts at a neutral value.
     pub neutral_value: Option<Span>,
     /// First range drawn as a stepper.

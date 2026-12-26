@@ -32,6 +32,25 @@ fn only_translucent_glass_selects_the_backdrop_renderer() {
 }
 
 #[test]
+fn only_a_decorated_field_selects_its_paint() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let spans = r#" decorations=TextDecorations(value=note, spans=[])"#;
+    for field in ["input", "textarea"] {
+        for paint in ["", spans] {
+            let source = format!("component App:\n  state note = \"\"\n  action typed(value: string):\n    note = value\n  view:\n    {field} value=note input=typed aria-label=\"Note\"{paint}\n");
+            let plan = contract::compile(&source).unwrap();
+            let sources = Features::for_plan(&plan)
+                .kotlin_sources(&root, dir.path())
+                .unwrap();
+            let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+            assert_eq!(has("fields/FieldDecorations.kt"), !paint.is_empty());
+            assert_eq!(has("FieldDecorationsStub.kt"), paint.is_empty());
+        }
+    }
+}
+
+#[test]
 fn only_a_drag_listener_selects_the_drag_reports() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -287,6 +306,21 @@ fn a_button_that_names_its_titles_selects_their_layout() {
         let plan = hello_plan(dir.path(), &format!(r#"button "Show"{titles}"#));
         let flags = Features::for_plan(&plan).link_flags;
         assert_eq!(flags.contains(&"--cfg=exact_sizing_titles"), selected);
+    }
+}
+
+#[test]
+fn only_changing_options_link_support_for_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let option = r#"option "Small" value="s""#;
+    let changing = format!("if shown:\n        {option}");
+    for (options, selected) in [(option, false), (&changing, true)] {
+        let body = format!("select aria-label=\"Size\":\n      {options}");
+        let source = format!("component App:\n  state shown = true\n  view:\n    {body}\n");
+        write_contract(dir.path(), &source);
+        let plan = android::compile(dir.path(), Some(dir.path()), false).unwrap();
+        let flags = Features::for_plan(&plan).link_flags;
+        assert_eq!(flags.contains(&"--cfg=exact_live_options"), selected);
     }
 }
 

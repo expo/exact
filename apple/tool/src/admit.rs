@@ -580,6 +580,7 @@ pub fn check_ios_plan(
         ));
         check(exact_apple_stamp::classify::unlinked_atom_faces(plan));
         check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
+        check(exact_apple_stamp::classify::unlinked_pane_choice(plan));
         refusals.extend(
             exact_module_schema::local::standalone_ios_refusals(plan)
                 .map(|(message, fix)| app_error(Some("modules.send".into()), message, Some(fix))),
@@ -722,7 +723,7 @@ pub fn check_ios_plan(
         refusals.push(app_error(None, message, None));
     }
     if standalone && !check_links {
-        if let Err(message) = link::check_uikit_decorations(plan) {
+        if let Err(message) = link::check_decorations(plan, exact_core_plan::AdmissionHost::UIKit) {
             refusals.push(app_error(Some("prop.decorations".into()), message, None));
         }
         if let Err(message) = link::check_atoms(plan) {

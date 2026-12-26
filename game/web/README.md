@@ -102,7 +102,8 @@ and gesture retries, 5 for device bindings, 17 for startup and frame pacing,
 2 for input timestamps, 2 for GPU features, 1 for gamepad polling, 2 for
 pointer capture, 3 for text, 19 for render scale, 8 for optional pipeline
 hints, 12 for retiring a worker with pending requests, 7 for typed input
-refusals and 14 for capacity signals. The combined limit is 582 lines.
+refusals, 14 for capacity signals and 10 for multi-touch. The combined limit
+is 592 lines.
 The build and embed tests read both the combined and shipped script
 limits from `runtimeCeilings`.
 
@@ -128,6 +129,7 @@ limits from `runtimeCeilings`.
 | Standalone game paths and proof-only exports using 15 spare Rust lines (LLP 1183.009 O1, O4) | 14 | | 2 + 1 |
 | Game bindings, page input and export checks | 118 | 49 | 3 |
 | Held actions, rebinding errors, pointer buttons, key releases and key target | 13 | 24 | 1 |
+| A slot for each contact on a page with `multiTouch` | 11 | 28 | 1 |
 | Removing device code entirely on pages without bindings | | 2 | 1 |
 | Pointer capture and release, relative travel, wheel steps and device resume | 76 | 68 | |
 | Scaled bindings, wheel exports, capture cleanup and notifications | 20 | 20 | 2 |

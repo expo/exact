@@ -398,6 +398,7 @@ impl<'a> Lowerer<'a> {
                     })
                     .collect();
                 self.local_write(a, instance, &mut writes);
+                self.pane_writes(&a.body, &mut writes)?;
                 writes.sort_unstable_by_key(|s| s.0);
                 writes.dedup();
                 let action_name = format!("{def_name}::{}", a.name);

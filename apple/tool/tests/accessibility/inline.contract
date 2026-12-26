@@ -23,6 +23,8 @@ component App:
     count = count + 1
   view:
     column padding=32 gap=16:
+      column role="group" a11y-merge=true height=12 overflow="hidden" background-color="#dbe7ff":
+        text "Say cat" speak-as=(count == 1 ? "normal" : "spell-out")
       scroll testId="reader" width=280 height=36 overflow-y="scroll":
         text testId="line" width=280 font-size=17:
           text (count == 0 ? "Read the   " : "See ")
@@ -79,6 +81,25 @@ component App:
         if count == 1:
           button "Open" press=increment
       column role="img" aria-label="Plot" aria-description=hint height=12 box-shadow="0 1px 2px #112233" background-color=(count == 1 ? "#112233" : "transparent")
+      list virtualized=true width=180 height=24 estimated-item-height=24:
+        for row in [count] key=row:
+          row height=24:
+            if row == 1:
+              text "A cat sat"
+            else:
+              text "cat" speak-as="spell-out"
+      text width=280 font-size=17:
+        text "Let’s eat, "
+        text "Grandma!" speak-as="literal-punctuation"
+      column role="group" a11y-merge=true aria-details="history" aria-actions="listen" height=12 overflow="hidden":
+        text "猫"
+        text "Cat" speak-as=(count == 1 ? "normal" : "spell-out")
+        if count < 2:
+          dl id="history":
+            dt:
+              text "Seen"
+            dd:
+              text `${count + 12} times`
       list virtualized=true width=180 height=32 estimated-item-height=32:
         for row in [count] key=row:
           row height=32:

@@ -46,8 +46,12 @@ component App:
 {example}
 "#
     );
-    let (out, _) = run("exact check ios", &[("app.contract", repaired.as_bytes())]);
-    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let app = br#"{"app":{"id":"org.example.chart","name":"Chart"}}"#;
+    let files = &[("app.contract", repaired.as_bytes()), ("app.json", app)];
+    for host in ["ios", "linux", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
 
     let (original, text) = repair(&grouped);
     assert_eq!(
@@ -273,6 +277,31 @@ theme
     for host in ["ios", "macos", "android", "linux", "windows", "web"] {
         let (report, _) = run(&format!("exact check {host}"), files);
         assert_eq!(report.exit_code, 0, "{host}: {:?}", report.findings);
+    }
+}
+
+#[test]
+fn a_ring_that_follows_state_passes_on_apple_and_the_desktops() {
+    let source = r##"component App:
+  state percent = 25
+  view:
+    svg width=120 height=120 viewBox="0 0 120 120" aria-label=`${percent} percent`:
+      circle cx=60 cy=60 r=54 fill="none" stroke="#1f6feb" stroke-width=8
+        pathLength=100 stroke-dasharray=`${percent} 100`
+        transform="rotate(-90 60 60)"
+"##;
+    let app = br#"{"app":{"id":"org.example.ring","name":"Ring"}}"#;
+    let files = &[("app.contract", source.as_bytes()), ("app.json", app)];
+    for host in ["ios", "macos", "linux", "windows"] {
+        let (report, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(report.exit_code, 0, "{host}: {:?}", report.findings);
+    }
+    // A desktop would show the change at once.
+    let moving = source.replace("svg ", "svg transition=\"r 1s\" ");
+    let files = &[("app.contract", moving.as_bytes()), ("app.json", app)];
+    for host in ["linux", "windows"] {
+        let (report, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(report.exit_code, 1, "{host}: {:?}", report.findings);
     }
 }
 

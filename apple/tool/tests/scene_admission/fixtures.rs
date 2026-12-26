@@ -144,7 +144,11 @@ fn literal_fixture_refuses_a_role_revision() -> Result<()> {
                 background: ColourRole::Fill,
                 ..ColourRoles::default()
             };
-            tables.sides.colour_roles.insert(1, (row, String::new()));
+            tables
+                .sides
+                .sparse
+                .colour_roles
+                .insert(1, (row, String::new()));
         }
         Producer::new(1, 1).unwrap().next(tables).unwrap().unwrap()
     };

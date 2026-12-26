@@ -684,6 +684,122 @@ component Row(name: string, step: number):
 }
 
 #[test]
+#[cfg(exact_invokers)]
+fn element_details_follow_the_list_of_their_row() {
+    use exact_scene::{state, AccessDetails, Authored};
+    let mut host = presented(
+        r#"component App:
+  state old = false
+  state years = [2026]
+  action more:
+    years = [2025, 2026]
+    old = true
+  action change:
+    years = [2026, 2024]
+  view:
+    column:
+      button "More" press=more testId="more"
+      button "Change" press=change testId="change"
+      for word in ["cat", "dog"] key=word:
+        column role="group" a11y-merge=true aria-details="history" testId=word:
+          text word
+          if word == "cat" || old:
+            dl id="history" testId=`list-${word}`:
+              dt testId=`seen-${word}`:
+                text "Seen"
+              dt testId=`read-${word}`:
+                text "Read"
+              dd testId=`times-${word}`:
+                text "Twice"
+              for year in years key=year:
+                row:
+                  dt testId=`${word}-${year}`:
+                    text `${year}`
+                  dd testId=`${word}-in-${year}`:
+                    text "Once"
+"#,
+    );
+    let check = |host: &mut Host, word: &str, years: &[u32]| {
+        let mut node = |name: String| host.node(&name);
+        let mut items = vec![format!(
+            "{},{}:{}",
+            node(format!("seen-{word}")),
+            node(format!("read-{word}")),
+            node(format!("times-{word}"))
+        )];
+        for year in years {
+            let (term, about) = (format!("{word}-{year}"), format!("{word}-in-{year}"));
+            items.push(format!("{}:{}", node(term), node(about)));
+        }
+        let (card, list) = (node(word.into()), node(format!("list-{word}")));
+        let (_, details) = host.scene.row::<AccessDetails>(card).unwrap();
+        assert_eq!(*details, items.join(" "), "{word}");
+        assert_eq!(host.scene.name(card).unwrap(), word);
+        let (list, _) = host.scene.row::<Authored>(list).unwrap();
+        assert_ne!(
+            list.state & state::HIDDEN,
+            0,
+            "a reader reaches the list as well"
+        );
+    };
+    check(&mut host, "cat", &[2026]);
+    let dog = host.node("dog");
+    assert!(host.scene.row::<AccessDetails>(dog).is_none());
+    host.apply(&Op::Press("more"));
+    host.apply(&Op::Present);
+    for word in ["cat", "dog"] {
+        check(&mut host, word, &[2025, 2026]);
+    }
+    host.apply(&Op::Press("change"));
+    host.apply(&Op::Present);
+    for word in ["cat", "dog"] {
+        check(&mut host, word, &[2026, 2024]);
+    }
+}
+
+#[test]
+#[cfg(exact_invokers)]
+fn a_merged_element_hides_only_the_list_that_it_offers() {
+    use exact_scene::{state, AccessDetails, Authored};
+    let mut host = presented(
+        r#"component App:
+  state away = false
+  action turn:
+    away = !away
+  view:
+    column role="group" a11y-merge=true aria-details="history" testId="card":
+      text "Cat"
+      button "Turn" press=turn testId="turn"
+      dl id="history" aria-hidden=away testId="list":
+        dt testId="term":
+          text "Seen"
+        dd testId="value":
+          text "Twice"
+      Note()
+component Note:
+  view:
+    dl id="history" testId="other":
+      dt:
+        text "Note"
+      dd:
+        text "Mine"
+"#,
+    );
+    for turn in 0..3 {
+        for (list, hidden) in [("list", true), ("other", false)] {
+            let node = host.node(list);
+            let state = host.scene.row::<Authored>(node).map_or(0, |(a, _)| a.state);
+            assert_eq!(state & state::HIDDEN != 0, hidden, "{list} {turn}");
+        }
+        host.apply(&Op::Press("turn"));
+        host.apply(&Op::Present);
+    }
+    let (card, term, value) = (host.node("card"), host.node("term"), host.node("value"));
+    let (_, details) = host.scene.row::<AccessDetails>(card).unwrap();
+    assert_eq!(*details, format!("{term}:{value}"));
+}
+
+#[test]
 fn only_modal_dialogs_interrupt_inert_inheritance() {
     use exact_engine_api::DialogCommands;
     let mut host = presented(

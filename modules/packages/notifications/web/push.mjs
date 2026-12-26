@@ -44,26 +44,33 @@ export function implementation(context) {
   /*local{*/const local = reminders(context);
   /*}else{*//*}local*/
   let destroyed = false;/*events{*/
-  const stops = new Set();/*}else{*//*}events*/
-  function active() {
-    if (destroyed) refusal("Cancelled", "The notification session closed");
+  const stops = new Set();/*}else{*//*}events*//*push{*/
+  // One push call at a time: a person can turn push off again while the browser still asks.
+  let last = Promise.resolve();
+  function inTurn(run) {
+    const call = last.then(run);
+    last = call.catch(() => {});
+    return call;
+  }/*}else{*//*}push*/
+  function active(signal) {
+    if (destroyed || signal?.aborted) refusal("Cancelled", "The call or its notification session ended");
   }
 
   return {
     /*local{*/...local,
     /*}else{*//*}local*/
-    /*push{*/async subscribePush() {
-      active();
+    /*push{*/subscribePush: (_, signal) => inTurn(async () => {
+      active(signal);
       requirePush();
       const applicationServerKey = context.config["web.vapidPublicKey"];
       let permission = Notification.permission;
       if (permission === "default" && navigator.userActivation?.isActive !== false) {
         permission = await Notification.requestPermission();
       }
-      active();
+      active(signal);
       if (permission !== "granted") refusal("PermissionDenied", "Allow notifications in site settings");
       const manager = await registration(true);
-      active();
+      active(signal);
       try {
         const sub = await manager.subscribe({userVisibleOnly: true, applicationServerKey});
         active();
@@ -75,15 +82,15 @@ export function implementation(context) {
         if (error.name === "InvalidAccessError") refusal("InvalidVapidKey", error.message);
         throw error;
       }
-    },
-    async unsubscribePush() {
+    }),
+    unsubscribePush: () => inTurn(async () => {
       active();
       requirePush();
       const manager = await registration(false);
       const sub = await manager?.getSubscription();
       active();
       if (!sub || !await sub.unsubscribe()) refusal("NotSubscribed", "No active push subscription");
-    },
+    }),
     /*}else{*//*}push*/
     /*events{*/async *pushEvents({signal}) {
       active();
