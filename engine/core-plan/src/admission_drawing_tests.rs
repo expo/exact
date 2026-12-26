@@ -19,6 +19,8 @@ fn vector_hosts_admit_literal_transforms_only_on_svg_groups_and_shapes() {
         AdmissionHost::UIKit,
         AdmissionHost::AppKit,
         AdmissionHost::AndroidCanvas,
+        AdmissionHost::Gtk,
+        AdmissionHost::Portable,
     ] {
         for controls in [0, CONTROLS] {
             let mut sites = Vec::new();

@@ -380,14 +380,17 @@ impl CoreLayoutDriver {
                 return Err(LayoutRefusalKey::UNSTABLE_INSETS);
             }
         }
-        for (i, &slot) in dirty_emit.iter().enumerate() {
+        let mut i = 0;
+        while let Some(&slot) = dirty_emit.get(i) {
             if i % 32 == 0 {
                 slices.charge().await;
             }
-            let key = slot_key(slot);
+            let (at, key) = (i, slot_key(slot));
+            i += 1;
             let Some(meta) = self.nodes.find(&key) else {
                 continue;
             };
+            let left = meta.travel_left().is_some();
             let delta = if meta.participates {
                 let offset = self.placed_box_offset(slot, meta);
                 let first_line = meta.first_baseline;
@@ -407,13 +410,23 @@ impl CoreLayoutDriver {
                     shrunk,
                     participates: true,
                     interior: meta.interior.clone(),
+                    left,
                 }
             } else {
                 PublishedDelta::default()
             };
             if meta.last_delta.as_ref() != Some(&delta) {
+                // The children of such a scroll container move with the end of its content.
+                if left || meta.last_delta.as_ref().is_some_and(|last| last.left) {
+                    let boxes = meta.key.map(|key| self.job.tree().children(key));
+                    for child in boxes.into_iter().flatten() {
+                        if let Some(child) = self.scene_slot((*child, 0)) {
+                            dirty_seen.push(&mut dirty_emit, child);
+                        }
+                    }
+                }
                 let output = delta.to_delta(slot);
-                if !saved.contains(&i) {
+                if !saved.contains(&at) {
                     self.save_meta(slot);
                 }
                 self.nodes.find_mut(&key).unwrap().last_delta = Some(delta);

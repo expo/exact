@@ -23,7 +23,11 @@ fn placed_buttons_select_menu_commands_independently_of_shortcuts() {
             source.contains("UIMenuSystem.main.setNeedsRebuild()"),
             commands
         );
-        (commands, source.contains("ExactSceneMenuCommand"))
+        assert_eq!(
+            source.contains("class IconMenu") && source.contains("updateIconMenu(self"),
+            reloadable || crate::selection::icon_rows(plan)
+        );
+        (commands, source.contains("class MenuBindings"))
     };
     assert!(!crate::selection::native_hints(&keys));
     assert!(!crate::selection::window_keys(&keys));
@@ -46,6 +50,32 @@ fn placed_buttons_select_menu_commands_independently_of_shortcuts() {
         assert_eq!(links(&study, navigation, false), (true, true));
         assert_eq!(links(&plain, navigation, true), (true, true));
     }
+}
+
+#[test]
+fn only_a_button_with_the_undo_chord_links_an_undo_manager() {
+    let links = |keys: &str, reloadable| {
+        let plan = contract::compile(&format!(
+            "component App:\n  state keys = \"\"\n  action undo:\n    keys = \"\"\n  view:\n    button \"Undo\" {keys} press=undo\n"
+        ))
+        .unwrap();
+        let mut hooks = super::super::SwiftHooks::default();
+        hooks.configure_window_hosts(&plan, false, false, false, false, reloadable);
+        let mut source = String::new();
+        hooks.emit(&mut source);
+        source.contains("class UndoButtons: UndoManager")
+    };
+    for (keys, linked) in [
+        ("", false),
+        (r#"aria-keyshortcuts="Meta+s""#, false),
+        (r#"aria-keyshortcuts="z Control+z Meta+Alt+z""#, false),
+        (r#"aria-keyshortcuts="Control+z Meta+z""#, true),
+        (r#"aria-keyshortcuts="Meta+Shift+Z""#, true),
+        ("aria-keyshortcuts=keys", true),
+    ] {
+        assert_eq!(links(keys, false), linked, "{keys}");
+    }
+    assert!(links("", true));
 }
 
 #[test]

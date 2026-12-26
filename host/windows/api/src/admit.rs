@@ -64,6 +64,7 @@ impl From<String> for Refusal {
 const ANY: &[StyleId] = {
     use StyleId::*;
     &[
+        Mode,
         Width,
         Height,
         MinWidth,
@@ -390,6 +391,8 @@ const COMMANDS: &[(&str, u64)] = &[
     ("openURL", 1),
     ("saveFile", 4),
     ("setScheme", 1),
+    // The engine runs it, so no host sees the command.
+    ("setMode", 2),
     ("setLocale", 1),
     // The third argument says that it goes to an `iframe`.
     ("postMessage", 3),
@@ -415,6 +418,7 @@ const STANDARD: &[&str] = &[
     "text-fit",
     "hints",
     "textarea",
+    "shapes that follow state",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -619,6 +623,13 @@ impl Report<'_> {
                         self.refuse(CHORD.into(), Some(site));
                     }
                 }
+                Some(PropId::Decorations) => self.refuse(
+                    "Windows does not support `decorations`. Omit it to keep the plain editable field. The web and Android paint it in a `textarea` and an `input`, and a standalone iOS app in a `textarea`."
+                        .into(),
+                    Some(site),
+                ),
+                // The compiler adds this table to a field with `decorations`.
+                Some(PropId::DecorationStyles) => (),
                 Some(prop) if PROPS.contains(&prop) => (),
                 Some(prop) if on == NodeType::TextInput && FIELD.contains(&prop) => (),
                 Some(prop) if on == NodeType::Image && IMAGE.contains(&prop) => (),
@@ -631,6 +642,11 @@ impl Report<'_> {
                                 "Windows does not support `{}`. Remove it for Windows.",
                                 attr.name
                             )
+                        }
+                        None if prop == PropId::WritingSuggestions => {
+                            exact_core_plan::lists::repair_for("prop.writingSuggestions")
+                                .expect("a repair")
+                                .into()
                         }
                         None => format!("Windows does not support the property {prop:?} yet."),
                     },
@@ -801,6 +817,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     for (index, node) in plan.nodes.iter().enumerate() {
         report.node(NodesId(index as u32), &node, &leaf);
     }
+    for id in exact_core_plan::option_groups(plan) {
+        report.refuse(
+            "Windows does not support headings in a select (select.optgroup). Put the options directly in the select.".into(),
+            Some(AdmissionSite::Node(id)),
+        );
+    }
     for id in exact_core_plan::select_mounts(plan).collect::<BTreeSet<_>>() {
         report.refuse(
             "Windows does not support changing options in a select (select.options). Use fixed options or put a button for each choice in a column.".into(),
@@ -813,11 +835,21 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 .nodes
                 .iter()
                 .position(|n| n.handlers.iter().any(|id| id.0 == index as u32));
+            let swipe = handler.event == EventKind::Toggle
+                && owner.is_some_and(|n| {
+                    let node = plan.node(NodesId(n as u32));
+                    exact_core_plan::presentation::has_swipe(plan, &node)
+                });
             report.refuse(
-                format!(
-                    "Windows does not deliver the event {:?} yet.",
-                    handler.event
-                ),
+                if swipe {
+                    "Windows does not support `toggle` on a row with swipe actions. Only Android reports it. Use explicit action buttons.".into()
+                } else if handler.event == EventKind::Compositionstart {
+                    "Windows does not deliver `compositionstart` yet. Use `input`, which also runs while an input method composes.".into()
+                } else if matches!(handler.event, EventKind::Scrolldragstart | EventKind::Scrolldragend) {
+                    format!("Windows does not deliver the event {:?} yet. Nothing on Windows reports a finger on a list. To load more rows, use `reachend` on a virtualized `list`.", handler.event)
+                } else {
+                    format!("Windows does not deliver the event {:?} yet.", handler.event)
+                },
                 owner.map(|n| AdmissionSite::Node(NodesId(n as u32))),
             );
         }
@@ -865,7 +897,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 None,
             );
         }
-        if !COMMANDS.contains(&(name, arity)) {
+        if let Some(action) = exact_plan::command_result(name) {
+            report.refuse(
+                format!("Windows does not run `{action}` when a command names it in `then=` yet."),
+                None,
+            );
+        } else if !COMMANDS.contains(&(name, arity)) {
             let known = COMMANDS.iter().any(|(command, _)| *command == name);
             let message = match known {
                 true => format!("Windows does not run `{name}` with these arguments yet."),
@@ -875,6 +912,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         }
         false
     });
+    if let Some(refusal) = exact_core_plan::modes::refusal(plan) {
+        report.refuse(refusal, None);
+    }
     for resource in &plan.resources {
         let name = plan.str(resource.source);
         if exact_plan::host_owned_source(name)

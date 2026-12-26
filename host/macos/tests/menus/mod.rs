@@ -152,6 +152,8 @@ fn menu_names_and_sections_keep_the_existing_placement_rules() {
         "file separator separator",
         "dock dock menu(Message)",
         "dock search",
+        "icon dock",
+        "icon search",
         "search file",
     ] {
         let bad = source.replace("separator menu(Message)", invalid);
@@ -167,6 +169,9 @@ fn dock_callback_follows_the_placement_token() {
     };
     for (placement, dock) in [
         ("dock", true),
+        ("icon", true),
+        ("separator menu(Move icon here) icon", true),
+        ("menu(Move icon here)", false),
         ("file dock", true),
         ("dock menu(Move To…)", true),
         ("menu(Move To…) dock", true),
@@ -729,5 +734,37 @@ fn tab_leaves_a_module_for_the_control_beside_it() {
         "macos-module-tab",
         include_str!("ModuleTabWindow.swift"),
         true,
+    );
+}
+
+#[test]
+#[ignore = "opens a second window of an app with a menu bar item offscreen"]
+fn a_status_button_takes_no_room_in_any_window() {
+    let app = tempfile::tempdir().unwrap();
+    let source = r#"routes nav:
+  home "/"
+  other "/other" window=new
+
+component App:
+  action another:
+    openWindow(path("other"))
+  view:
+    column gap=8:
+      text "First" height=20
+      button "Item" press=another -exact-menu="status" width=30 height=30 testId="item"
+      text "Next" height=20 testId="next"
+"#;
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Room","id":"org.example.room"}}"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-status-room"),
+        "Room",
+        include_str!("RoomWindow.swift"),
+        false,
     );
 }

@@ -35,7 +35,7 @@ use crate::projection::{
 };
 use crate::sanitize::escape_inline_script;
 use exact_kernel_style::{NodeType, PropId};
-use exact_plan::EventKind::{Change, Compositionend, Input, Press, Submit};
+use exact_plan::EventKind::{Change, Compositionend, Compositionstart, Input, Press, Submit};
 
 /// A request kernel adopts the published models without replaying the source document's input.
 pub(crate) const COLD_MODELS: &str = "for(const [n,v]of controlEarly)n.model=v;controlEarly=null;";
@@ -120,6 +120,8 @@ pub(crate) struct ColdControls {
     pub control_press: bool,
     pub press_point: bool,
     pub reader: bool,
+    /// A field hears `compositionstart`.
+    pub starts: bool,
     pub submit: bool,
     pub login: bool,
     pub mounted_reader: bool,
@@ -346,6 +348,7 @@ pub(crate) fn readonly(plan: &Plan, site: usize, node: &exact_plan::NodesRow) ->
 pub(crate) struct Hooks {
     input_detail: bool,
     completion: bool,
+    starts: bool,
     selected: bool,
     retired_events: bool,
     unread: bool,
@@ -393,6 +396,7 @@ pub(crate) struct Hooks {
     text_multi: bool,
     select_change: bool,
     select_default: bool,
+    option_groups: bool,
     input: bool,
     development: bool,
     /// A managed control is not mounted unconditionally: a region (`if`, `match`, `for`), a list
@@ -567,6 +571,7 @@ impl Hooks {
                     reads && props::literal(plan, site, PropId::Type).as_deref() == Some("number");
                 let completion = events().any(|event| event == Compositionend);
                 hooks.completion |= completion;
+                hooks.starts |= events().any(|event| event == Compositionstart);
                 let offered =
                     !reads && bound_value(plan, &node) && editable(plan, site, completion);
                 hooks.editable |= offered;
@@ -603,6 +608,7 @@ impl Hooks {
                     hooks.select = true;
                     hooks.select_change |= change;
                     hooks.select_default |= !props::has_prop(plan, site, PropId::Value);
+                    hooks.option_groups = exact_core_plan::option_groups(plan).next().is_some();
                 }
                 _ => {}
             }
@@ -720,14 +726,25 @@ impl Hooks {
         self.shared_activation(adopting)
     }
 
-    fn settled_value(&self) -> &'static str {
+    fn settled_value(&self) -> String {
         // A final input can precede the DOM end. Only the DOM end has the segment.
-        pick(
-            self.completion,
-            "if(n._composition){if(e.type==='input'){const c=n._composition;\
-             setTimeout(()=>{if(n._composition===c){n._composition=null;finish({})}});return}\
-             if(e.type==='compositionend'&&e.target)n._composition.end(e);}",
-        )
+        optional(self.completion, || {
+            let lost = choose(
+                self.starts,
+                crate::control_emission::LOST_END,
+                "n._composition=null",
+            );
+            format!(
+                "if(n._composition){{if(e.type==='input'){{const c=n._composition;\
+                 setTimeout(()=>{{if(n._composition===c){{{lost};finish({{}})}}}});return}}\
+                 if(e.type==='compositionend'&&e.target)n._composition.end(e);}}"
+            )
+        })
+    }
+
+    /// Delivers the start of a composition that began before the page was ready.
+    fn early_start(&self) -> &'static str {
+        pick(self.starts, "n._begin?.();")
     }
 
     fn editor_input(&self, observed: &str) -> String {
@@ -897,7 +914,12 @@ impl Hooks {
         ])).transpose()?.unwrap_or_default();
         #[rustfmt::skip]
         let choices = self.select.then(|| compact_parts(include_str!("select.js"), &[
-                ("default", pick(self.select_default, "if(!o.disabled&&!c.has())c.set(undefined,i);")),
+                ("default", match (self.select_default, self.option_groups) {
+                    (false, _) => "",
+                    (true, false) => "if(!o.disabled&&!c.has())c.set(undefined,i);",
+                    // `disabled` is the option's own state, without its group's.
+                    (true, true) => "if(!o.matches(':disabled')&&!c.has())c.set(undefined,i);",
+                }),
                 ("disabled", pick(self.select_default, "n.disabled&&n.model===undefined?0:")),
                 ("shown", shown),
         ])).transpose()?.unwrap_or_default();
@@ -1005,7 +1027,7 @@ impl Hooks {
             ("hold-start", hold_clear),
             ("hold-end", if self.ordinary { hold_clear } else { pick(hold, "if(n._hold?.value!==n.value)n._hold=false;") }),
             ("prior", &format!("{}{prior}", pick(self.text, if !self.ordinary && self.routed { "n._ending=false;n._heard=n.value;" } else { "n._ending=false;n._heard=undefined;" }))),
-            ("settled", self.settled_value()),
+            ("settled", &self.settled_value()),
             ("commit", &commit),
             ("debt", &debt),
             ("settle", &settle),

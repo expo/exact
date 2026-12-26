@@ -81,7 +81,8 @@ pub(crate) fn carries(function: Stdlib) -> bool {
         | Measure | At | Slice | ReplaceAll | EscapeHtml | ToLowerCase | Concat | Split
         | ElementFromPoint | ElementsFromPoint | QuerySelectorAll | ParseNumber | Ceil | Round
         | CalendarDiff | CalendarAdd | UtcOffsetAt | TimestampAt | ToFixed | FormatDecimal
-        | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes | Sum
+        | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes
+        | CanonicalLocale | LangOf | Normalize | FoldAccents | Graphemes | IsIdeographic | Sum
         | SortBy | ToUpperCase | Range | Flat | RangeFrame | SharedFiles | Fragment => true,
     }
 }

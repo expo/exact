@@ -22,6 +22,9 @@ pub struct LayoutOutput {
     /// nothing and still change which of two overlapping items is on top.
     #[cfg(exact_item_order)]
     pub(super) order: i32,
+    /// The box's mode, outside the layout wire format: its paint can read it.
+    #[cfg(exact_theme_modes)]
+    pub mode: u8,
     pub text: crate::style_ir::TextPresentation,
     pub appearance: u8,
     pub relative: bool,

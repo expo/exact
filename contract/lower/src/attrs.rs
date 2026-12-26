@@ -233,7 +233,7 @@ impl Lowerer<'_> {
         font: &[FontUse],
     ) -> Result<(), LowerError> {
         match a.name.as_str() {
-            "decorations" => return self.bind_decorations(tag, a, scope, locals, bindings),
+            "decorations" => return self.bind_decorations(a, scope, locals, bindings),
             "markup"
                 if tag == "textarea"
                     && siblings.iter().any(|a| a.name == "atoms")
@@ -334,7 +334,15 @@ impl Lowerer<'_> {
             }
             _ => {}
         }
-        let Some(mut target) = tags::attr_valued(&a.name, &a.value) else {
+        let heading = tag == "optgroup" && a.name == "label";
+        let known = if heading {
+            Some(tags::AttrTarget::Prop(
+                exact_kernel_style::PropId::AccessibilityLabel,
+            ))
+        } else {
+            tags::attr_valued(&a.name, &a.value)
+        };
+        let Some(mut target) = known else {
             return Err(lint::unknown_attr(tag, a));
         };
         // A reset that writes no row (`tags::attr_valued`).
@@ -345,9 +353,13 @@ impl Lowerer<'_> {
             return Ok(());
         }
         crate::var_tokens::carried(&mut self.cx, a)?;
-        if a.name == "-exact-menu" {
-            crate::menus::check_menu_placement(tag, a)?;
-        }
+        let placed;
+        let a = if a.name == "-exact-menu" {
+            placed = crate::menus::menu_placement(tag, a)?;
+            &placed
+        } else {
+            a
+        };
         // HTML's global `title` on any element but `head`: advisory text, the platform's
         // tooltip; `head`'s is the document's.
         if a.name == "title" && tag != "head" {
@@ -688,6 +700,25 @@ impl Lowerer<'_> {
                         sites.default_focus.get_or_insert(a.span);
                     }
                 }
+                if prop == PropId::AccessibilitySpeakAs {
+                    let text = tags::tag(tag)
+                        .is_some_and(|t| t.node_type == exact_kernel_style::NodeType::Text);
+                    if !text {
+                        return err(
+                            "lower-attr-tag",
+                            format!("`speak-as` says how the words of a `text` are read. Write it on the `text`, not on `{tag}`."),
+                            a.span,
+                        );
+                    }
+                    if let Some(sites) = &mut self.sites {
+                        sites.speak_as.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::Lang {
+                    if let Some(sites) = &mut self.sites {
+                        sites.text_language.get_or_insert(a.span);
+                    }
+                }
                 if prop == PropId::NeutralValue {
                     if let Some(sites) = &mut self.sites {
                         sites.neutral_value.get_or_insert(a.span);
@@ -722,7 +753,10 @@ impl Lowerer<'_> {
                 use values::PropSyntax;
                 if matches!(
                     prop,
-                    PropId::SmartQuotes | PropId::SmartDashes | PropId::TextReplacement
+                    PropId::SmartQuotes
+                        | PropId::SmartDashes
+                        | PropId::TextReplacement
+                        | PropId::WritingSuggestions
                 ) && control != Some("field")
                     && tag != "textarea"
                 {
@@ -826,6 +860,10 @@ impl Lowerer<'_> {
             tags::AttrTarget::DataTransfer => self.bind_transfer(a, scope, locals, bindings)?,
             // `check_required_row` has read it, before the row's other attributes.
             tags::AttrTarget::RequiredLayout => {}
+            // `bar_words` has taken it from a header button.
+            tags::AttrTarget::FallbackTitle => {
+                return err("lower-attr-tag", crate::bar_words::NEEDS_ROLE, a.span)
+            }
             tags::AttrTarget::MediaMetadata => self.media_metadata(a, scope, locals, bindings)?,
         }
         Ok(())
@@ -917,10 +955,16 @@ pub(super) fn check_owner_clearance(expanded: &[Attr]) -> Result<(), LowerError>
 }
 
 pub(super) fn check_layout_pan(attrs: &[Attr]) -> Result<(), LowerError> {
-    if let Some(cancel) = attrs.iter().find(|a| a.name == "pancancel") {
-        if !attrs.iter().any(|a| a.name == "pan") || attrs.iter().any(|a| a.name == "gesture") {
-            return err("lower-layout-pan-cancel",
-                "`pancancel` needs a layout `pan` handler on the same element. Keep a gesture program on a separate element.", cancel.span);
+    let has = |name| attrs.iter().any(|a| a.name == name);
+    if has("pan") && !has("gesture") {
+        return Ok(());
+    }
+    for (name, id) in [
+        ("pancancel", "lower-layout-pan-cancel"),
+        (crate::dataset::PAN_START, "lower-layout-pan-start"),
+    ] {
+        if let Some(a) = attrs.iter().find(|a| a.name == name) {
+            return err(id, format!("`{name}` needs a layout `pan` handler on the same element. Keep a gesture program on a separate element."), a.span);
         }
     }
     Ok(())

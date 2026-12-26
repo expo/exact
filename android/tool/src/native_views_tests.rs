@@ -1190,6 +1190,16 @@ fn location_through_generated_calls() {
     run_generated_calls("location", "nearby", "exact.android.LocationTestKt");
 }
 
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn nearby_services_through_generated_calls() {
+    run_generated_calls(
+        "local-network",
+        "speakers",
+        "exact.android.LocalNetworkTestKt",
+    );
+}
+
 /// Writes the types that the host's calls take from the activity.
 fn activity_types(dir: &std::path::Path) -> std::path::PathBuf {
     let host = dir.join("Host.kt");
@@ -1305,6 +1315,12 @@ fn only_an_app_that_asks_links_the_permission_request() {
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn contacts_through_generated_calls() {
     run_generated_calls("contacts", "invite", "exact.android.ContactsTestKt");
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn clipboard_through_generated_calls() {
+    run_generated_calls("clipboard", "paste", "exact.android.ReadTextTestKt");
 }
 
 #[test]

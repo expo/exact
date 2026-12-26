@@ -32,6 +32,48 @@ fn only_translucent_glass_selects_the_backdrop_renderer() {
 }
 
 #[test]
+fn only_a_decorated_field_selects_its_paint() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let spans = r#" decorations=TextDecorations(value=note, spans=[])"#;
+    for field in ["input", "textarea"] {
+        for paint in ["", spans] {
+            let source = format!("component App:\n  state note = \"\"\n  action typed(value: string):\n    note = value\n  view:\n    {field} value=note input=typed aria-label=\"Note\"{paint}\n");
+            let plan = contract::compile(&source).unwrap();
+            let sources = Features::for_plan(&plan)
+                .kotlin_sources(&root, dir.path())
+                .unwrap();
+            let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+            assert_eq!(has("fields/FieldDecorations.kt"), !paint.is_empty());
+            assert_eq!(has("FieldDecorationsStub.kt"), paint.is_empty());
+        }
+    }
+}
+
+#[test]
+fn only_a_drag_listener_selects_the_drag_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (event, drags) in [
+        ("scrollend", false),
+        ("scrolldragstart", true),
+        ("scrolldragend", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component Hello:\n  state moves = 0\n  action moved:\n    moves = moves + 1\n  view:\n    scroll height=80 {event}=moved:\n      text \"Hello\"\n"
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("scroll/ScrollDrags.kt"), drags, "{event}");
+        assert_eq!(has("ScrollDragsStub.kt"), !drags, "{event}");
+        let flag = "--cfg=exact_scroll_drags";
+        assert_eq!(features.link_flags.contains(&flag), drags, "{event}");
+    }
+}
+
+#[test]
 fn only_a_text_with_faces_selects_the_pills() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -195,6 +237,31 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
 }
 
 #[test]
+fn a_language_selects_its_scene_row_and_the_paint_that_reads_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (body, selected) in [(r#"text "骨" lang="ja""#, true), (r#"text "骨""#, false)] {
+        let features = Features::for_plan(&hello_plan(dir.path(), body));
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        for (flag, with) in [
+            ("--cfg=exact_text_language", selected),
+            ("--cfg=exact_typography", selected),
+            // A language brings no colour roles, which this build could not draw.
+            ("--cfg=exact_no_scene_colours", true),
+        ] {
+            assert_eq!(features.link_flags.contains(&flag), with, "{body} {flag}");
+        }
+        for name in ["TextLanguage", "Paragraph"] {
+            let has = |file: String| sources.iter().any(|p| p.ends_with(&file));
+            assert_eq!(has(format!("{name}.kt")), selected, "{body} {name}");
+            assert_eq!(has(format!("{name}Stub.kt")), !selected, "{body} {name}");
+        }
+    }
+    // The scene calls a function of this file, so its class belongs in the package.
+    assert!(!compile_only_classes(&root).any(|name| name == "TextLanguageKt"));
+}
+
+#[test]
 fn set_scheme_selects_its_bridge_in_kotlin_and_rust() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -243,6 +310,21 @@ fn a_button_that_names_its_titles_selects_their_layout() {
 }
 
 #[test]
+fn only_changing_options_link_support_for_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let option = r#"option "Small" value="s""#;
+    let changing = format!("if shown:\n        {option}");
+    for (options, selected) in [(option, false), (&changing, true)] {
+        let body = format!("select aria-label=\"Size\":\n      {options}");
+        let source = format!("component App:\n  state shown = true\n  view:\n    {body}\n");
+        write_contract(dir.path(), &source);
+        let plan = android::compile(dir.path(), Some(dir.path()), false).unwrap();
+        let flags = Features::for_plan(&plan).link_flags;
+        assert_eq!(flags.contains(&"--cfg=exact_live_options"), selected);
+    }
+}
+
+#[test]
 fn only_a_section_that_closes_selects_the_host_code_that_puts_its_editors_away() {
     use crate::hybrid_fixture::compile_android_plan_bytes;
     let dir = tempfile::tempdir().unwrap();
@@ -272,6 +354,18 @@ fn only_a_section_that_closes_selects_the_host_code_that_puts_its_editors_away()
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("fields/Disclosure.kt"), closes, "{view}");
         assert_eq!(has("DisclosureStub.kt"), !closes, "{view}");
+    }
+}
+
+#[test]
+fn only_a_row_that_hears_its_swipe_links_the_report() {
+    for (toggle, selected) in [("", false), (" toggle=swiped", true)] {
+        let source = format!(
+            "component App:\n  state shown = true\n  action remove:\n    shown = false\n  action swiped(e: ToggleEvent):\n    shown = e.newState == \"open\"\n  view:\n    column:\n      row delete=remove{toggle}:\n        text `${{shown}}`\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let flags = Features::for_plan(&plan).link_flags;
+        assert_eq!(flags.contains(&"--cfg=exact_swipe_toggles"), selected);
     }
 }
 
@@ -548,6 +642,21 @@ fn only_a_select_ships_its_menu() {
 }
 
 #[test]
+fn only_a_refresh_ships_its_indicator() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (attributes, ships) in [("", false), ("refreshing=true ", true)] {
+        let body = format!("scroll {attributes}height=200:\n      text \"Hello\"");
+        let sources = Features::for_plan(&hello_plan(dir.path(), &body))
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("PullRefreshStub.kt"), !ships);
+        assert_eq!(has("scroll/PullRefresh.kt"), ships);
+    }
+}
+
+#[test]
 fn only_a_field_selects_keyboard_motion() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -575,6 +684,8 @@ fn only_a_field_selects_keyboard_motion() {
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("KeyboardMotionStub.kt"), !moves);
         assert_eq!(has("keyboard/KeyboardMotion.kt"), moves);
+        assert_eq!(has("order/NodeViews.kt"), moves);
+        assert_eq!(has("NodeViewsStub.kt"), !moves);
         assert_eq!(has("KeyboardDismissalStub.kt"), body != chat);
         assert_eq!(has("keyboard/KeyboardDismissal.kt"), body == chat);
         assert_eq!(has("FieldSchemeStub.kt"), !scheme);

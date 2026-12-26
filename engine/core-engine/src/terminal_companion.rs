@@ -73,7 +73,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .update_terminal_surface(sample)
             .map_err(|e| format!("terminal surface update failed: {e:?}"))?;
         if changed {
-            self.view.status.changed(false);
+            self.publish_turn(false);
         }
         Ok(changed)
     }
@@ -247,7 +247,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let frame = reader.host_frame(row);
             let paint = reader.paint(site.declaration, row, [frame[2], frame[3]]);
             let declaration = (&*self.plan, site.declaration);
-            if self.view.sites.moves
+            if self.view.moves
                 && crate::terminal_motion::read(session, row.id, declaration, paint.as_ref())
                     != prev.motion
             {
@@ -318,7 +318,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     TextExport(..) => continue,
                     #[cfg(all(exact_native, any(exact_android_frames, exact_mac_frames)))]
                     Frame(..) => continue,
-                    #[cfg(any(not(exact_core_product), exact_audio_reports))]
+                    #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
                     SeekMedia(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_video_picture))]
                     FloatVideo(_) => continue,
@@ -690,11 +690,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if self.session.is_none() {
             return;
         }
-        let routed = self.router_changed(changed) || self.requests_changed();
-        if routed {
-            self.reproject(self.window.split_geometry());
-        }
-        self.view.status.changed(routed);
+        self.publish_turn(self.router_changed(changed));
     }
 
     /// Drain only editor requests. Dialog effects still belong to the modal presenter.
@@ -892,7 +888,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         Some(paint.as_ref().and_then(|p| p.translate).unwrap_or_default());
                 }
             }
-            let moves = site_info.filter(|_| sites.moves);
+            let moves = site_info.filter(|_| self.view.moves);
             meta.motion = moves.and_then(|(_, site)| {
                 let declaration = (&*self.plan, site.declaration);
                 crate::terminal_motion::read(session, slot_id, declaration, paint.as_ref())

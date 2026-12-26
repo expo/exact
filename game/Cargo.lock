@@ -640,6 +640,7 @@ dependencies = [
  "exact-game-bake",
  "exact-game-core",
  "exact-game-data",
+ "exact-game-dice",
  "exact-game-drift",
  "exact-game-greybox",
  "exact-game-host",
@@ -911,6 +912,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-dice"
+version = "0.1.0"
+dependencies = [
+ "exact-game-2d",
+ "exact-game-bake",
+ "exact-game-core",
+ "exact-game-hosted",
+ "exact-game-input",
+ "exact-game-render-core",
+ "exact-game-replay",
+ "exact-game-session",
+ "exact-game-web",
+ "exact-gpu-device",
+]
+
+[[package]]
 name = "exact-game-drift"
 version = "0.1.0"
 dependencies = [
@@ -1018,6 +1035,7 @@ dependencies = [
  "exact-game-web",
  "exact-game-web-sound",
  "exact-gpu-device",
+ "exact-gpu-manifest",
  "exact-gpu-wgpu",
  "pollster",
  "serde_json",

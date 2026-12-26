@@ -118,11 +118,39 @@ fn changed_input<'a>(old: &'a Inputs, new: &'a Inputs) -> Option<&'a str> {
     longer.get(common).map(|(name, _)| name.as_str())
 }
 
-/// A single pre-signing executable, private to one interactive launcher.
+/// The files of each resource bundle that a Swift package added to the app, by path.
+fn package_resources(app: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
+    let mut files = BTreeMap::new();
+    let mut pending = vec![app.to_owned()];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(&dir)? {
+            let path = entry?.path();
+            if dir == app && path.extension().is_none_or(|e| e != "bundle") {
+                continue;
+            }
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let name = path.strip_prefix(app).map_err(|e| e.to_string())?;
+                files.insert(name.to_owned(), fs::read(&path)?);
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// What one link wrote to the app before signing.
+struct Linked {
+    inputs: Inputs,
+    executable: Vec<u8>,
+    resources: BTreeMap<PathBuf, Vec<u8>>,
+}
+
+/// A single link, private to one interactive launcher.
 /// The launcher fixes the compiler options and environment for the run.
 #[derive(Default)]
 pub struct SimulatorLink {
-    previous: RefCell<Option<(Inputs, Vec<u8>)>>,
+    previous: RefCell<Option<Linked>>,
 }
 
 impl SimulatorLink {
@@ -130,18 +158,24 @@ impl SimulatorLink {
         link_app(input, Some(self)).map_err(|e| StampError::new("stamp.module-link", e.to_string()))
     }
 
-    fn restore(&self, inputs: &Inputs, executable: &Path) -> Result<bool> {
+    fn restore(&self, inputs: &Inputs, bundle: &Path, name: &str) -> Result<bool> {
         let previous = self.previous.borrow();
-        let Some((old, bytes)) = previous.as_ref() else {
+        let Some(old) = previous.as_ref() else {
             eprintln!("exact dev (iOS): linking Swift modules without a cached executable");
             return Ok(false);
         };
-        if let Some(name) = changed_input(old, inputs) {
+        if let Some(name) = changed_input(&old.inputs, inputs) {
             eprintln!("exact dev (iOS): relinking because {name} changed");
             return Ok(false);
         }
-        exact_apple_stamp::fs_confined::write_file_mode(executable, bytes, true)
-            .map_err(|e| e.to_string())?;
+        let write = |path: &Path, bytes: &[u8], executable| {
+            exact_apple_stamp::fs_confined::write_file_mode(&bundle.join(path), bytes, executable)
+                .map_err(|e| e.to_string())
+        };
+        write(Path::new(name), &old.executable, true)?;
+        for (path, bytes) in &old.resources {
+            write(path, bytes, false)?;
+        }
         eprintln!("exact dev (iOS): reusing the linked simulator executable");
         Ok(true)
     }
@@ -271,7 +305,7 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
                 ),
                 ("linker".into(), sha256_hex(&fs::read(linker)?)),
             ]);
-            if cache.restore(&inputs, &executable)? {
+            if cache.restore(&inputs, bundle, &plist.executable_name)? {
                 packages.write_receipt(&ctx)?;
                 fs::remove_dir_all(&work)?;
                 return Ok(());
@@ -314,7 +348,11 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
     fs::remove_dir_all(&work)?;
     if let Some(cache) = reuse {
         cache.previous.replace(match pending {
-            Some(inputs) => Some((inputs, fs::read(executable)?)),
+            Some(inputs) => Some(Linked {
+                inputs,
+                executable: fs::read(executable)?,
+                resources: package_resources(bundle)?,
+            }),
             None => None,
         });
     }

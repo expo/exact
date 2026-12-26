@@ -460,6 +460,8 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
 
 #[path = "navigation/bar_item_seeds.rs"]
 mod bar_item_seeds;
+#[path = "navigation/panes.rs"]
+mod panes;
 #[path = "navigation/shortcuts.rs"]
 mod shortcuts;
 #[path = "navigation/sidebar.rs"]
@@ -513,6 +515,8 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "../confirmation/BarConfirmation.swift",
         "../scroll-edge/ClearBar.swift",
         "LeadingTitle.swift",
+        "../title/TitleView.swift",
+        "../title/TitleSegments.swift",
         "Control.swift",
         "NoTestIdentifiers.swift",
     ]

@@ -98,7 +98,8 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     pub(super) fn offset_across(&self, scroller: u32) -> f32 {
         let saved = self.across.get(&scroller).copied().unwrap_or(0.0);
         self.snapshot.item(scroller).map_or(saved, |item| {
-            saved.min(crate::paint::scroll_width(&self.snapshot, &item.node))
+            let most = crate::paint::scroll_width(&self.snapshot, &item.node);
+            crate::paint::from_start(&item.node, saved.min(most), most)
         })
     }
 
@@ -111,7 +112,8 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         let most = crate::paint::scroll_width(&self.snapshot, &item.node);
         let next = wanted.clamp(0., most);
         if next != self.offset_across(scroller) {
-            self.across.insert(scroller, next);
+            let saved = crate::paint::from_start(&item.node, next, most);
+            self.across.insert(scroller, saved);
             self.stale = true;
         }
     }

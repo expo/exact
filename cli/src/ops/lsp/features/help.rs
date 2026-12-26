@@ -320,7 +320,7 @@ impl Server {
                         .map(|r| r.name())
                         .collect::<Vec<_>>()
                         .join(", "),
-                    AttrTarget::RequiredLayout => "string".into(),
+                    AttrTarget::RequiredLayout | AttrTarget::FallbackTitle => "string".into(),
                     AttrTarget::Surface => "surface binding".into(),
                     AttrTarget::DataTransfer | AttrTarget::MediaMetadata => "record".into(),
                     AttrTarget::Styles([]) => return None,

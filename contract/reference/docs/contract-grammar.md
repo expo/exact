@@ -66,6 +66,7 @@ others are called as functions.
 | `text.trim()` | String, JavaScript whitespace/line-terminator trimming | `"  milk ".trim()` is `"milk"` |
 | `text.slice(start, end?)` | String; JavaScript's `slice` over UTF-16 code units: fractions truncate, NaN is 0, a negative index counts from the end, an omitted `end` is the end; a cut surrogate half is U+FFFD | `"Tuesday".slice(0, 3)` is `"Tue"` |
 | `firstGraphemes(text, n)` | String; Exact's own, not the web's: the first `n` characters as people see them (Unicode's extended grapheme clusters), in the text's own spelling. `""` for `n` of 0 or less, the whole text when it has fewer. A computed `n` truncates; a literal one is a whole number | `firstGraphemes("👩‍💻A", 1)` is `"👩‍💻"` |
+| `canonicalLocale(tag)` | String; the language tag in the order and case of [RFC 5646](https://www.rfc-editor.org/rfc/rfc5646#section-4.5), `""` for text that is no language tag. The web's `Intl.getCanonicalLocales(tag)[0]`, except that an outdated code keeps its spelling on every host: `iw` stays `iw`, not `he` | `canonicalLocale("EN-us")` is `"en-US"` |
 | `xs.slice(start, end?)` | `T[]`; the items, the indices clamped as text's are | `[1, 2, 3, 4].slice(1)` is `[2, 3, 4]` |
 | `xs.concat(T[])` | `T[]`; both lists' items in order (`[...xs, x]` is `xs.concat([x])`) | `[1, 2].concat([3])` is `[1, 2, 3]` |
 | `xs.flat()` | `T[]`; a list of lists' items in order, one level, as the web's `flat()`. It takes no depth (`flat(2)` is refused): two levels are `xs.flat().flat()`, and the web's `flatMap` is `xs.map(x => …).flat()` when the callback returns a list (`xs.map(x => …)` when it returns one value) | `[[1], [2, 3]].flat()` is `[1, 2, 3]` |
@@ -76,6 +77,10 @@ others are called as functions.
 | `escapeHtml(text)` | String for HTML text or a quoted attribute. Escapes `&`, `<`, `>`, `"` and `'` as `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&#39;`. Other characters pass through. The result must fit the expression string limit in UTF-8 bytes. | `escapeHtml("A&B")` is `"A&amp;B"` |
 | `text.toLowerCase()` | String; Unicode's default lowercase, final sigma kept, no locale (the web core links the case tables by use) | `"Milk".toLowerCase()` is `"milk"` |
 | `text.toUpperCase()` | String; Unicode's default uppercase through the same tables, its full mappings included (`"ß"` is `"SS"`), no locale. Text on screen is uppercased by `text-transform="uppercase"`, which each platform applies as it draws; `toUpperCase` is for a string handed elsewhere: a native view's argument, `share`, a value stored or sent | `"Straße".toUpperCase()` is `"STRASSE"` |
+| `text.normalize(form?)` | String; the web's `String.prototype.normalize`: `"NFC"` (also when omitted), `"NFD"`, `"NFKC"` or `"NFKD"`, written as a literal. `"NFKC"` makes half-width kana, full-width letters and ligatures ordinary letters and joins a separate voicing mark or accent to its letter | `"ｶﾞ".normalize("NFKC")` is `"ガ"` |
+| `foldAccents(text)` | String; Exact's own, not the web's: `text` without its accents, a key to match on and not text to show. It is canonical decomposition (NFD) with every nonspacing mark (`Mn`) removed and Hangul syllables as written, with no locale and no change of case. Letters without a decomposition (`ß`, `ø`, `ł`, `æ`) and compatibility forms (`ﬁ`) stay. Every nonspacing mark goes: `が` folds to `か`, and Arabic and Hebrew points and some Thai and Devanagari vowel signs are removed too | `foldAccents("Café".toLowerCase())` is `"cafe"` |
+| `graphemes(text)` | List of `Grapheme { segment: string, index: number }`: the characters of `text` as people see them, in order. The fields have the names of the web's `Intl.Segmenter`: `segment` is the character in the text's own spelling and `index` is where it starts in UTF-16 units, as `slice` counts. `g.segment.length` is its length in the same units. One list step for each character, so bound a long text as for `split` | `graphemes("か\u{3099}𠮷")` has the indexes 0 and 2 |
+| `isIdeographic(text)` | `true` when a character of `text` has Unicode's `Ideographic` property: Han characters, `〇` and `〆`, and not kana or `々` | `isIdeographic("葛")` is `true` |
 | `first(T[])` | `option<T>` | `first([4, 5])` is `some(4)` |
 | `xs.at(index)` | `option<T>`; truncates index toward zero, negative from end | `[4, 5, 6].at(-1)` is `some(6)` |
 | `xs.map(callback)` | `U[]`; callback returns one value | `[1, 2].map(x => x * 10)` is `[10, 20]` |
@@ -85,10 +90,10 @@ others are called as functions.
 | `encodeURIComponent(text)` | String | `encodeURIComponent("a b&c")` is `"a%20b%26c"` |
 | `encodeRouteSegment(text)` | String; routing's checked segment encoding | `encodeRouteSegment("a b")` is `"a%20b"` |
 | `open(router, location)` | Router | `top(open(nav, "/item/7")).name` is `"item"` |
-| `push(router, location)` | Router; same top URL does not add a visit | `depth(push(nav, "/item/7"))` is `2` |
+| `push(router, location)` | Router; same top URL does not add a visit. On every host but the web, `push(nav, path(...), result=action)` names the action that receives a value from `back(nav, result=value)`. It must be the only statement in its action. See [Move between screens](../../../docs/site/pages/contract.md#move-between-screens). | `depth(push(nav, "/item/7"))` is `2` |
 | `replace(router, location)` | Router. Changes the top location. A different route, path parameter or query value marked `identity` creates a new visit. At the root, a different route is refused and the router stays unchanged. On the web a new visit resets positions. In the same visit and tab the router leaves scrolling alone. If the app reads `fragment(entry)`, a new fragment can request a jump. See [Move between screens](../../../docs/site/pages/contract.md#move-between-screens) for filters and welcome screens. | `top(replace(push(nav, "/item/7"), "/item/8")).url` is `"/item/8"` |
 | `reset(router, location)` | Router; replaces the whole active stack with the canonical chain for `location` | `depth(reset(push(nav, "/item/7"), "/"))` is `1` |
-| `back(router)` | Router | `depth(back(push(nav, "/item/7")))` is `1` |
+| `back(router)` | Router. On every host but the web, `back(nav, result=value)` returns a value to the screen that pushed this one with `result=`. It must be the only statement in its action. | `depth(back(push(nav, "/item/7")))` is `1` |
 | `select(router, tabName)` | Router | `nav = select(nav, "search")`, in an action, shows the `search` tab |
 | `go(router, location)` | Router; the top, a pop to it on the selected stack, another tab whose top it is, or else a push onto the selected stack, whatever tab declares its route (into the route's declared tab: `open`) | `top(go(nav, "/item/7")).name` is `"item"` |
 | `stack(router)` | `Entry[]` | `stack(push(nav, "/item/7")).length` is `2` |
@@ -100,9 +105,10 @@ others are called as functions.
 | `sharedFiles(entry, name)` | `SharedFiles`: `{files: Picked[], dropped, pending}`, the files a received share carried, by the token in the entry's `name` parameter; `pending` counts those still being copied, and a token the host did not set this launch answers no files | `sharedFiles(top(nav), "files").files.length` is the count of shared files that have landed |
 | `t("key", name=value, …)` | Looks up text in the selected table. A web page opens with the base text and changes it once the table has loaded. An entry can give one text for each plural form (`contract vocab plural`). In native apps and live standalone web pages, an action can select another table with [`setLocale`](#formatting-by-locale). | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
 | `frame(id)` | `Geometry`, actions only; last layout where the viewer sees it, as `getBoundingClientRect`: in the viewport, every scroll offset and transform applied | `frame("card").height`, in an action, is the card's height as drawn |
-| `rangeFrame(id, start, end)` | `Geometry` (actions only). The web host reads `start` and `end` as UTF-16 offsets in a text control such as a `textarea` and returns the range's bounding rectangle. Equal offsets give the caret's rectangle. A missing control or a range past the text sets `unavailable`. Browsers without `createValueRange` measure a temporary text node and set `provisional`. | `rangeFrame("composer", caret, caret)`, in an action, is where a mention popover goes |
+| `rangeFrame(id, start, end)` | `Geometry` (actions only). `start` and `end` are UTF-16 offsets in a text control such as a `textarea`, and the answer is the range's bounding rectangle. Equal offsets give the caret's rectangle. A missing control, a password field or a range past the text sets `unavailable`. Browsers without `createValueRange` measure a temporary text node and set `provisional`. | `rangeFrame("composer", caret, caret)`, in an action, is where a mention popover goes |
 | `measure("id")` | `Geometry`, actions only; literal id, the border box as if `height` were `auto`, other styles kept (padding, border, `min-height`, `max-height`, insets): 0 for a bare box whose children are all absolutely positioned (a navigation root). The web measures this natural height. The other hosts and `exact test` give the height the element has now, as `frame` does | `measure("note").height`, in an action, is the note's natural height on the web |
-| `scrollMetrics(id)` | `option<ScrollMetrics>`, actions only: `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` of the scroller with this `id`, as its `scroll` event reports them. A virtualized list answers its whole extent and mounts no row to answer. `none` when no shown element with this `id` scrolls | `scrollMetrics("feed")`, in an action, is `some(m)`; there is more below while `m.scrollTop + m.clientHeight < m.scrollHeight` |
+| `scrollMetrics(id)` | `option<ScrollMetrics>`, actions only: `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` of the scroller with this `id`. On iOS and macOS the part behind a bar or the keyboard counts as neither content nor client size; the `scroll` event counts it in both. A virtualized list answers its whole extent and mounts no row to answer. `none` when no shown element with this `id` scrolls | `scrollMetrics("feed")`, in an action, is `some(m)`; there is more below while `m.scrollTop + m.clientHeight < m.scrollHeight` |
+| `langOf(id)` | String, actions only: the `lang` of the element with this `id`, or of the nearest element around it that has one, at the last layout. The element may be hidden or `inert`. Give each row an `id` of its own: which of several elements with one `id` answers depends on the host. `""` where that `lang` is empty, which says that the language is unknown. Where there is none, and when no element has the `id`, the page's language: the tag of the strings table that `t` reads, with `lang` in `app.json` in place of the base table's, and `en` in an app with neither | `langOf("quote")`, in an action, is `"ja"` inside `column lang="ja"` |
 | `elementFromPoint(x, y)` | `option<string>`, actions only; the `id` of the front-most of `frame`'s boxes at the viewport point, or of its nearest ancestor with one (DOM's `elementFromPoint(x, y)?.closest("[id]")?.id`): a box reaches as far as its `-exact-hit-slop`, ancestors' overflow clips apply, `pointer-events: none` and hidden boxes are passed over. The front modal's host-reported backdrop also hits where it accepts input, beneath later top-layer content | `elementFromPoint(x, y)`, in a pointer action, is `some("card-3")` over that card |
 | `elementsFromPoint(x, y)` | `string[]`, actions only; own ids of every hit box, including hit ancestors, front to back; id-less boxes skipped, with `elementFromPoint`'s clips, transforms and skips. The front modal's host-reported backdrop includes its own id once where it accepts input, beneath later top-layer content | `elementsFromPoint(e.clientX, e.clientY)` sees through an Inspect overlay |
 | `querySelectorAll(selector)` | `string[]`, actions only; only `[data-word~="value"]` for a declared `data-*` word; own ids of mounted, displayed, non-inert matches in tree order, excluding covered routes and unselected tabs; any other dynamic selector gives `[]` | `querySelectorAll("[data-paint~=\"accent\"]")` lists the accent nodes |
@@ -148,6 +154,12 @@ The function also works on macOS, Linux, standalone iOS builds and apps with
 their own Windows host. Android, tvOS, `exact check windows` and
 `exact build windows` refuse it.
 
+On iOS and macOS, `paneHidden(router, "split")` returns whether the person has
+hidden the first column of that split. The commands `showPane("split")` and
+`hidePane("split")` change the choice, and so do the system's own controls. The
+names and places are those of `splitCollapsed`. The other targets refuse all
+three.
+
 For a 500-scalar limit, write `Array.from(text).length <= 500`. It counts
 Unicode scalars without normalizing the string or building a list. `𠮷` counts
 as one, `か` followed by U+3099 as two and `が` as one. Both `text.length` and
@@ -162,6 +174,13 @@ takes one UTF-16 code unit. The compiler and the native hosts use Unicode 18's
 boundary rules and the web uses the browser's `Intl.Segmenter`. For a character
 or a joined emoji newer than the browser's Unicode version, the page can end
 the prefix at another place.
+
+`normalize`, `===` and `includes` never change the text they are given, so an app can
+compare `reading.normalize("NFKC")` and still show `reading` as it was typed. The
+compiler and the native hosts use Unicode 18's data, and the web uses the
+browser's. They can differ only for a character newer than the browser's Unicode
+version. A native app carries the data only when it calls one of the functions that
+read it: `normalize`, `foldAccents` or `isIdeographic`.
 
 `<`, `<=`, `>` and `>=` take two numbers or two strings. Two strings compare as
 JavaScript's do, by UTF-16 code units in order with a proper prefix first, no
@@ -205,7 +224,7 @@ Compiler intrinsics and special forms additionally include:
 | `failed(subject)` | Boolean for a resource, mutation, collection or named write. A one-shot resource reports whether its latest request failed, even when it still shows a previous answer. Starting another request clears the flag. | `failed(cards)` covers both a failed first load and a failed refresh |
 | `failure(subject)` | `option<Failure>` for a resource, mutation, collection or named write. It is `none` until a failure, then `some({ code, message, reason })`. A one-shot resource reports a failed refresh alongside the previous answer. A new request clears the failure, even with identical arguments. `code` is the nonempty source `reason` when supplied, otherwise one of the infrastructure codes below, the same on every host. `message` is the detail shown in `state.failed` and can differ by host. `reason` is the source's refusal string (such as `SLOT_FULL` or `E_RULE`), else `""`. | `match failure(cards) { case some(e) => e.code, case none => "" }` |
 | `path("route", args…)` | Checked encoded route location | `path("item", "7")` is `"/item/7"` |
-| `localId("field")` | Private focus target for one component instance. Use a nonempty string literal once per component. Write the binding on exactly one element, even across `if` branches. In a loop or repeated slot, put the declaration and binding in the component that repeats. | `derive fieldID = localId("field")`, `input id=fieldID aria-label=title`, `focus(fieldID)` |
+| `localId("field")` | Private target for one component instance, for `focus` and `langOf`. Use a nonempty string literal once per component. Write the binding on exactly one element, even across `if` branches. In a loop or repeated slot, put the declaration and binding in the component that repeats. | `derive fieldID = localId("field")`, `input id=fieldID aria-label=title`, `focus(fieldID)`, `langOf(fieldID)` |
 | `empty(field=value, …)` | Resource placeholder's zero record with overrides | `resource days = loadDays() as shape Days else empty()` shows `Days`' zero until the answer |
 | `some(expr)` | Construct an option | `some(3)` is an `option<number>` holding 3 |
 | `DeclaredShape(field=value, …)` | Construct a record. Omitted fields take their declared defaults, such as `ml: number = 0`. | `Day(key="mon", ml=0)` is a `Day` |
@@ -474,9 +493,13 @@ The Contract compiler accepts every function in the table above, while individua
 Exact 3 runtimes do not yet execute all of them:
 
 - **Native core evaluator (`engine/core-eval/` and `engine/core-plan/`):**
-  `elementFromPoint`, `elementsFromPoint`, `querySelectorAll`, `scrollMetrics` and
-  `sharedFiles` are not yet wired into the core evaluator. `rangeFrame` answers on macOS only,
-  for the current selection. `frame` and `measure` answer on every host.
+  `elementFromPoint`, `elementsFromPoint`, `querySelectorAll` and `sharedFiles` are not yet
+  wired into the core evaluator. `rangeFrame` and `scrollMetrics` answer on iOS and macOS.
+  `frame`, `measure` and `langOf` answer on every host. On the web, Android and Linux,
+  `langOf` reads the nearest
+  [`lang`](../../../docs/site/pages/contract-grammar.md#the-language-of-a-text). `exact check`
+  refuses `lang` for iOS, macOS and Windows. Leave it out for those hosts, where `langOf`
+  then gives the page's language.
   `formatTime`, `formatDate`, `formatDateRange`, `formatDuration`, `formatNumber`, `formatDay`
   and `relativeTime` use the selected table on every host.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
@@ -508,8 +531,12 @@ first available table among `de-AT`, `de` and the base table. In a native app
 the switch takes effect when the action commits, and the app keeps the tag where it
 keeps persisted root state, so the first frame of the next launch is in that
 language. An app that cannot save persisted state keeps the choice for the session.
-A web page saves the tag when local storage is available
-and switches when the table is ready. Use `setLocale("")` to follow the system or browser language again.
+
+A web page switches when the table is ready. When browser storage is available,
+the page saves the tag, and a tab keeps its language when it reloads, whatever
+other tabs choose. A new tab normally starts in the language last chosen in the
+app. A new window that `openWindow` can reuse starts in the language of the tab
+that opened it. Use `setLocale("")` to follow the system or browser language again.
 
 The compiler prepares locale data for `formatTime`, `formatDate`, `formatDateRange`,
 `formatDuration`, `formatDay`, `formatNumber` and `relativeTime` (ICU 78.1, CLDR 48). The runtime limits above still apply.
@@ -581,6 +608,10 @@ A role expression can have several results. At least one must allow the attribut
 
 `aria-actions` takes the literal ids of one or more buttons, separated by spaces. Each is a `button` with `press` in the same component. Use the attribute on a `text`, a `button`, a `link` or an element with a widget role. iOS, macOS and Android offer each press as an accessibility action on that element, the web writes the attribute, and the other targets refuse it.
 
+`aria-details` takes the literal ids of one or more `dl` elements in the same component, separated by spaces. It goes on the same elements and on a box with `role="group" a11y-merge=true`, which also takes `aria-actions`. iOS and macOS offer each term with its description on demand, the web writes the attribute, and the other targets refuse it.
+
+`speak-as` on a `text`, or on a `text` inside one, takes `"spell-out"`, `"literal-punctuation"` or `"normal"`. iOS and macOS tell the screen reader, the web writes the CSS property, and the other targets refuse it.
+
 ## Authored tests
 
 `app.test.contract` holds the tests and [properties](#properties) of the app beside it.
@@ -611,7 +642,7 @@ the first component on its own. It must take no props.
 | --- | --- |
 | `exact test` | Each test without `on` in a fresh hostless session. It accepts every step below except [those that need a host](#steps-that-need-a-host). |
 | `exact verify` | The same tests in `app.test.contract`, under the same rules, as one claim each. |
-| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. At launch it accepts `at`, `size`, `epoch`, `time-zone`, `locale`, `prefer prefers-color-scheme`, `prefer prefers-reduced-motion`, `stored NAME JSON` and `before data`. It runs `tap`, `scroll`, `type`, `pick`, `burst`, `back` and [the pointer, key and drag steps that only a browser runs](#steps-that-need-a-host), `answer fetch`, `fail fetch`, `pass fetch`, `answer call`, `fail call`, the `defer` and `release` steps for sends, fetches and calls, `clock data`, `clock settle`, `clock +MS`, `resize`, `reload`, `expect fetch`, `expect request`, `expect no requests`, `expect text`, `expect tree`, `expect state`, `expect sent`, `expect layout`, `remember layout`, `expect name`, `expect focused`, `expect enabled`, `expect disabled`, `expect refusal`, `expect no failures` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
+| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. At launch it accepts `at`, `size`, `epoch`, `time-zone`, `locale`, `prefer prefers-color-scheme`, `prefer prefers-reduced-motion`, `prefer pointer`, `stored NAME JSON` and `before data`. It runs `tap`, `scroll`, `type`, `pick`, `burst`, `back` and [the pointer, key and drag steps that only a browser runs](#steps-that-need-a-host), `answer fetch`, `fail fetch`, `pass fetch`, `answer call`, `fail call`, the `defer` and `release` steps for sends, fetches and calls, `clock data`, `clock settle`, `clock +MS`, `resize`, `reload`, `expect fetch`, `expect request`, `expect no requests`, `expect text`, `expect tree`, `expect state`, `expect sent`, `expect layout`, `remember layout`, `expect name`, `expect focused`, `expect enabled`, `expect disabled`, `expect refusal`, `expect no failures` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
 
 In this example, `exact test web` runs both tests. The tap opens a detail page so the
 browser has a page to go back to. The two hostless commands report the first test as
@@ -638,7 +669,7 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | `epoch "<date>"`, `epoch MS`, `epoch now` | Sets the date at clock zero to an ISO date (optionally with a time and offset), whole Unix milliseconds or the current time. Use an instant on or after 1970-01-01 UTC. | `epoch "2026-09-21T12:00:00Z"` |
 | `time-zone "<zone>"` | An IANA time zone. | `time-zone "Asia/Tokyo"` |
 | `locale "<tag>"` | A BCP 47 language tag. The app chooses among the languages it ships as it does on a device. | `locale "fr-FR"` |
-| `prefer NAME VALUE` | `prefers-color-scheme` (`dark`, `light`), `prefers-reduced-motion` (`reduce`, `no-preference`), `visibility-state` (`hidden`, `visible`), `root-font-size`, `safe-area`, `hinge` or `permission.notifications` (`granted`, `denied`). Quote a value that holds a number. | `prefer safe-area "47 0 34 0"` |
+| `prefer NAME VALUE` | `prefers-color-scheme` (`dark`, `light`), `prefers-reduced-motion` (`reduce`, `no-preference`), `pointer` (`coarse`, `fine`; only in `exact test web`), `visibility-state` (`hidden`, `visible`), `root-font-size`, `safe-area`, `hinge` or `permission.notifications` (`granted`, `denied`). Quote a value that holds a number. | `prefer safe-area "47 0 34 0"` |
 | `answer events "<resource>" with [at MS JSON, …] [close at MS or error at MS]` | Supply an ordered list, optionally empty, for each subscription to a declared HTTP or local module stream. Resources that share a call share its list. Times are whole milliseconds since subscription. Omit the end to keep the stream open. | `answer events "message" with [at 99 {"text":"Hi"}, at 100 {"text":"!"}] close at 101` |
 | `answer fetch "<prefix>" [method METHOD] with STATUS [header "<name>" "<value>"]… [BODY]` | Answers matching requests. The longest matching prefix wins. At the same prefix, a rule for the method wins over one for all methods. The status is from 200 through 599, without the redirects 301, 302, 303, 307 and 308. The body is quoted text or JSON, up to 64 KiB, and empty for 204, 205 and 304. | `answer fetch "https://api.example.com/meals" method GET with 200 header "ETag" "1" [{"id": 1}]` |
 | `answer call "<name>" with JSON`, `answer source "<name>" with JSON` | Supplies up to 64 KiB of JSON matching the return type of the named source or module operation. | `answer call "loadMeals" with "Soup"` |

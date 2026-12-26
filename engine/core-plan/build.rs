@@ -18,7 +18,13 @@ fn properties() -> impl Iterator<Item = PropId> {
     PropId::ALL
         .into_iter()
         .filter(move |&id| interest || id != PropId::Interestfor)
-        .filter(move |&id| invokers || id != PropId::AccessibilityActions)
+        .filter(move |&id| {
+            invokers
+                || !matches!(
+                    id,
+                    PropId::AccessibilityActions | PropId::AccessibilityDetails
+                )
+        })
 }
 
 /// Builds that are not made for one plan always resolve the buttons an element names.
@@ -129,6 +135,7 @@ macro_rules! admission {
                 paint_field::field::<false>
             };
             let appkit = env::var_os("CARGO_CFG_EXACT_HOST_APPKIT").is_some();
+            let modes = product::marked("exact_theme_modes", product::code_links::THEME_MODES);
             for &id in styles {
                 let name = id.name();
                 // Mounting reads this table without a host, so only an AppKit build parses it.
@@ -142,6 +149,7 @@ macro_rules! admission {
                     StyleId::FontStyle => Some("FONT_STYLE"),
                     StyleId::FontVariantNumeric => Some("FONT_VARIANT_NUMERIC"),
                     StyleId::FontFamily => Some("FONT_FAMILY"),
+                    StyleId::Mode if modes => Some("MODE"),
                     _ => None,
                 };
                 if let Some(prop) = text {
@@ -170,6 +178,11 @@ macro_rules! admission {
                 && (clips || gradients || $key != "node.SvgDefs") {
                 emit($key, stringify!($lower));
             })*
+            if modes {
+                for key in ["command.setMode", "table.axes", "table.theme_slices"] {
+                    emit(key, "Metadata");
+                }
+            }
             if native { $(emit($native, "Metadata");)* }
             if metadata || !native {
                 $(emit(&format!("node.{}", NodeType::$node.name()), concat!("Node(LayoutKind::", stringify!($kind), ")"));)*
@@ -260,6 +273,25 @@ fn binding_index(out: &mut String, keys: &[String], kind: &str, rows: &[(u16, &s
     writeln!(out, "const {table}_RULES: &[u16] = &{index:?};").unwrap();
 }
 
+/// Only a release that takes any expression compares an update's kinds with its own. The
+/// build of its core or of a tool reads the list, and every other product stays as it is.
+fn update_kinds() {
+    println!("cargo:rustc-check-cfg=cfg(exact_update_kinds)");
+    println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
+    let linked = match env::var_os("EXACT_CORE_LINKS").map(PathBuf::from) {
+        Some(links) => {
+            println!("cargo:rerun-if-changed={}", links.display());
+            fs::read_to_string(links)
+                .expect("read the generated core links")
+                .contains(product::code_links::KINDS)
+        }
+        None => env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none(),
+    };
+    if linked {
+        println!("cargo:rustc-cfg=exact_update_kinds");
+    }
+}
+
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_android_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
@@ -269,6 +301,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_live_options)");
     product::marked("exact_format_hours", product::code_links::FORMAT_HOURS);
     product::marked("exact_first_day", product::code_links::FIRST_DAY);
+    update_kinds();
     println!("cargo:rustc-check-cfg=cfg(exact_localized)");
     println!("cargo:rustc-check-cfg=cfg(exact_locale_choice)");
     if localized() {
@@ -314,9 +347,13 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_composition)");
     println!("cargo:rustc-check-cfg=cfg(exact_paste)");
     println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
+    println!("cargo:rustc-check-cfg=cfg(exact_media_seek)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_picture)");
     println!("cargo:rustc-check-cfg=cfg(exact_reveal_results)");
+    println!("cargo:rustc-check-cfg=cfg(exact_swipe_toggles)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_ranges)");
+    println!("cargo:rustc-check-cfg=cfg(exact_scroll_metrics)");
+    println!("cargo:rustc-check-cfg=cfg(exact_range_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");

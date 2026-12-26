@@ -219,6 +219,7 @@ extension SessionView {
     let recycle = prepareRowRecycle(snapshot, revision, removed)
     if rootsChanged { containers.insert(-1) }
     #if SCROLL || NOTES
+      var leftward = LeftwardScrolls(self, snapshot, revision, replaced)
       func scrollPort(_ view: UIView?) -> UIScrollView? {
         guard let scroll = view as? UIScrollView, !(scroll is UITextView) else { return nil }
         return scroll
@@ -398,7 +399,10 @@ extension SessionView {
       }
     }
     #if REPORTS
-      resetRenewedViews(touched)
+      let renewed = resetRenewedViews(touched)
+      #if SCROLL || NOTES
+        leftward.restart(renewed)
+      #endif
     #endif
     #if COLOUR_SCOPES
       // Raster preparation can change the mount list after the scene moves are known.
@@ -652,6 +656,11 @@ extension SessionView {
       syncScrollExtents(&scrolls, removals: removals, snapshot: snapshot) {
         resizeScroll($0, $1, listSizeHook(self, $0, $1, $2))
       }
+      leftward.restore(self, snapshot) { id, scroll in
+        #if VIEWPORT && SCROLL
+          positions[id] = positions[id].map { .init(horizontal: .init(scroll), vertical: $0) }
+        #endif
+      }
       syncListSelection(self, touched, ancestors)
     #endif
     let movedSubtrees = snapshot.subtree(movedChildren)
@@ -759,10 +768,12 @@ extension SessionView {
         navChanged || !replaced.isEmpty || !revision.chrome.isEmpty || nativeScrollChanged
         || removals.contains { $0.table == SceneTable.chrome.rawValue }
       itemRoutes.formUnion(readoutRoutes)
-      // A wrapper can change groups without changing any button row.
+      // A wrapper can change groups, or the name of a tab list, without changing any button row.
       if !chromeChanged,
-        !reordered.isEmpty || !revision.roles.isEmpty
-          || removals.contains(where: { $0.table == SceneTable.authored.rawValue })
+        !reordered.isEmpty || !revision.roles.isEmpty || !revision.labels.isEmpty
+          || removals.contains(where: {
+            $0.table == SceneTable.authored.rawValue || $0.table == SceneTable.label.rawValue
+          })
       {
         for route in ancestors where entryByNode[route] != nil {
           if let header = chrome(route)?.header, header != 0,
@@ -1016,7 +1027,7 @@ extension SessionView {
         : n.flags & SceneFlag.scrolls != 0
           ? PlatformScroll.self
           : (n.kind == SceneKind.box.rawValue ? PlatformBox.self : PlatformLabel.self)
-      if n.kind == SceneKind.canvas.rawValue { type = canvasViewType() ?? type }
+      if n.kind == SceneKind.canvas.rawValue { type = canvasViewType(id) ?? type }
       if n.kind == SceneKind.video.rawValue { type = videoViewType(self, id) ?? type }
       if n.kind == SceneKind.nativeview.rawValue { type = nativeViewType(self) ?? type }
       if n.kind == SceneKind.text.rawValue { type = tier2TextViewType(id) ?? type }
@@ -1265,7 +1276,10 @@ extension SessionView {
         reordered(target)
         moved = true
       }
-      if framing { worked("framed", id) }
+      if framing {
+        worked("framed", id)
+        hideWithoutBox(self, object, id)
+      }
       if framing && !placed {
         var backing = runFrame(object, labelFrame(self, id, object, frame))
         let scale = traitCollection.displayScale
@@ -1449,6 +1463,7 @@ private func syncArrangements(_: some UIView, _: Revision) {}
 private func arrangedParent(_: some UIView, _: UInt32) -> UIView? { nil }
 private func syncControllerMargins(_: some UIView, _: Revision, _: Bool) {}
 private func applyViewMargins(_: some UIView, _: UIView, _: UInt32) {}
+private func hideWithoutBox(_: some UIView, _: UIView, _: UInt32) {}
 private func followVisibleCaret(in _: some UIView, framing _: Set<UInt32>) -> (() -> Void)? { nil }
 private func placeFieldAgain(in _: some UIView, framing _: Set<UInt32>) -> (() -> Void)? { nil }
 @MainActor @inline(__always)

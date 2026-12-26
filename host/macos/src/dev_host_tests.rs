@@ -36,11 +36,13 @@ fn the_shared_host_restores_persisted_state() {
         "exact_composition",
         "exact_field_length",
         "exact_date_input",
+        "exact_color_input",
         "exact_file_input",
         "exact_file_cancel",
         "exact_interest",
         "exact_text_popover",
         "exact_geometry_observers",
+        "exact_advisory",
     ] {
         assert_eq!(
             flags.matches(&format!("'{flag}'")).count(),
@@ -48,7 +50,7 @@ fn the_shared_host_restores_persisted_state() {
             "{flag} in {flags}"
         );
     }
-    for ios in ["advisory", "key_routes", "section_reorder"] {
+    for ios in ["key_routes", "section_reorder"] {
         assert!(!flags.contains(&format!("exact_{ios}")), "{flags}");
     }
     assert!(!flags.contains("EXACT_CORE_LINKS"));
@@ -176,21 +178,32 @@ fn a_passkey_app_runs_in_development_without_its_entitlement() {
 #[test]
 #[ignore = "typechecks all the Swift of the shared development host"]
 fn the_shared_host_typechecks() {
+    typechecks(&dynamic_dev_selection(crate::DEFAULT_MIN_OS));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "typechecks all the Swift of the development host with the full text engine"]
+fn the_host_of_an_app_with_the_full_text_engine_typechecks() {
+    let view = "text \"unbreakable\" overflow-wrap=\"anywhere\" width=40";
+    let mut host = select("", view);
+    assert!(host.tier2);
+    host.widen(crate::DEFAULT_MIN_OS);
+    typechecks(&host);
+}
+
+#[cfg(target_os = "macos")]
+fn typechecks(host: &SelectedPlan) {
     let work = tempfile::tempdir().unwrap();
     let work = work.path();
-    let host = dynamic_dev_selection(crate::DEFAULT_MIN_OS);
-    super::write_host_headers(work, &host, emit_links(&host), true).unwrap();
+    super::write_host_headers(work, host, emit_links(host), true).unwrap();
     let sdk = super::strings(&["--sdk", "macosx", "--show-sdk-path"]);
     let sdk = super::sdk_tool("xcrun", &sdk).unwrap();
     let triple = super::swift_target_triple(crate::DEFAULT_MIN_OS);
     let mut args = super::swift_driver(&triple, &sdk);
     args.extend(super::swift_imports(work));
-    args.extend(super::strings(&[
-        "-typecheck",
-        "-suppress-warnings",
-        "-D",
-        "CAPTURED_SHOWN",
-    ]));
-    args.extend(super::path_args(super::host_sources(&host, work, false)));
+    args.extend(super::strings(&["-typecheck", "-suppress-warnings"]));
+    args.extend(super::swift_defines(host));
+    args.extend(super::path_args(super::host_sources(host, work, false)));
     super::run_swift(&args, work).unwrap();
 }

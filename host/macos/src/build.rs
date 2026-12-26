@@ -11,7 +11,9 @@ use publish::{copy_dir_recursive, directory_bytes};
 
 pub use crate::links::emit_links;
 use crate::package::{self, run_tool, MacosPackage, ReleaseOptions};
-pub use crate::select::{macos_target_triple, select_for_plan, swift_target_triple, SelectedPlan};
+pub use crate::select::{
+    macos_target_triple, select_for_plan, swift_defines, swift_target_triple, SelectedPlan,
+};
 use crate::{plist::render_plan_plist, select, MacosAppConfig, MacosBuildOptions, MacosProduct};
 use exact_apple_tool::{
     build::{
@@ -283,6 +285,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (s.native_views, "apple/native-views/NativeViewHost.swift"),
         (s.worker_engine, "apple/worker/CoreTextMeasure.swift"),
         (s.tier2, "apple/selection/GlyphLayout.swift"),
+        (s.tier2, "apple/selection/GlyphInks.swift"),
         (
             s.tier2 && s.character_ranges,
             "apple/selection/GlyphCharacter.swift",
@@ -292,7 +295,10 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
             "modules/packages/webview/swift/ExactWebView.swift",
         ),
         (
-            s.archive_plan.images || s.video || s.archive_plan.app_upload,
+            s.archive_plan.images
+                || s.video
+                || s.archive_plan.app_upload
+                || s.archive_plan.app_download,
             "apple/image-pipeline/ExactAppFiles.swift",
         ),
         (s.video_picture, "apple/video/VideoPicture.swift"),
@@ -300,10 +306,12 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (s.worlds, "apple/world/swift/WorldAudio.swift"),
         (s.worlds, "apple/world/swift/WorldGamepads.swift"),
         (s.surfaces, "apple/surface/swift/SurfaceView.swift"),
+        (s.surfaces, "apple/surface/swift/MouseInput.swift"),
         (
             s.vectors || s.template_icons,
             "apple/vectors/swift/VectorRecord.swift",
         ),
+        (s.vector_dashes, "apple/vectors/swift/VectorDashes.swift"),
         (s.transport, "apple/transport/Carrier.swift"),
     ] {
         if enabled {
@@ -770,6 +778,7 @@ fn build_compiled(
     let mut selected = compiled.select(&mut config, options.release);
     selected.archive_plan.app_http = exact_apple_tool::build::app_http(ibc.as_deref());
     selected.archive_plan.app_upload = exact_apple_tool::build::app_upload(ibc.as_deref());
+    selected.archive_plan.app_download = exact_apple_tool::build::app_download(ibc.as_deref());
     selected.archive_plan.data_actor = manifest.data_actor();
     if config.store {
         selected.archive_plan.mac_store = Some(app_dir.join("store.rs"));
@@ -823,6 +832,7 @@ fn build_compiled(
             build_world(app_dir, &calls, macos_target_triple(), &work_dir, options.release, !options.release));
         world.map(|(archive, rows)| {
             selected.surfaces = exact_apple_tool::build::has_drawer(&rows);
+            selected.world_selector += &exact_apple_tool::build::drawn_selector(&rows);
             archive
         })
     };
@@ -837,6 +847,7 @@ fn build_compiled(
     if !ordinary_core || use_pack || generation.is_some() {
         selected.worker_engine = false;
         selected.archive_plan.mac_split_resize = false;
+        selected.archive_plan.worker_haptics = false;
     }
     // Origin, stores, worlds and signed updates can supply app-specific host inputs.
     let local_dev = !options.release && ordinary_core && manifest.data_actor().is_empty();
@@ -929,6 +940,9 @@ fn build_compiled(
     if selected.archive_plan.app_upload {
         swift_sources.push(ws.join("apple/native-views/HttpUpload.swift"));
     }
+    if selected.archive_plan.app_download {
+        swift_sources.push(ws.join("apple/native-views/HttpDownload.swift"));
+    }
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);
@@ -984,9 +998,7 @@ fn build_compiled(
     swift_args.extend_from_slice(&clipboard_args);
     swift_args.extend(swift_imports(work_dir));
     swift_args.extend(swift_job_flags(work_dir, options.release, &help));
-    if selected.captured.is_some_and(|c| c.shown) {
-        swift_args.extend(strings(&["-D", "CAPTURED_SHOWN"]));
-    }
+    swift_args.extend(swift_defines(&selected));
     if reuse_host {
         swift_args.extend(strings(&["-module-name", "ExactHost"]));
         let object = apple_tool!("compile macOS Swift development host" =>
@@ -1173,6 +1185,7 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "transport/Carrier.h",
         "transport/Carrier.swift",
         "vectors/swift/VectorRecord.swift",
+        "vectors/swift/VectorDashes.swift",
         "image-pipeline/ExactAppFiles.swift",
     ] {
         let path = apple.join(source);
@@ -1337,7 +1350,7 @@ pub fn build_dev_generation_observing(
             let mut args = swift_driver(&swift_triple, &sdk);
             args.extend(swift_imports(&work_dir));
             args.extend(development_flags());
-            args.extend(strings(&["-D", "CAPTURED_SHOWN"]));
+            args.extend(swift_defines(&dynamic_selected));
             args.extend(frameworks(&dynamic_selected));
             let sources = host_sources(&dynamic_selected, &work_dir, false);
             args.extend(path_args(sources));

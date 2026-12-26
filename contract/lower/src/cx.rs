@@ -28,6 +28,10 @@ pub enum StopMode {
     FirstRefusal,
 }
 
+/// The platform whose shortcut labels a plan without a host gives. No browser reports a keyboard, so
+/// `Mod` is Control as on one that is not Apple's.
+pub const HOSTLESS_KEYBOARD: &str = "linux";
+
 /// Optional controls passed into a lowering run (`LLP 1243.003` D1).
 #[derive(Clone, Default)]
 pub struct LowerOptions {
@@ -165,6 +169,8 @@ pub(crate) struct LowerCx {
     pub icon_paths: Option<Vec<PathBuf>>,
     /// The files lowering read ([`LowerCapture::reads`]), when recorded.
     pub reads: Option<LowerReads>,
+    /// The manifest's `lang`.
+    pub page_language: Option<String>,
     /// Shipped targets for the app being lowered.
     pub targets: Vec<IconTarget>,
     /// Icons named by literal sources, and whether any `symbol:` source was computed.

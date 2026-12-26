@@ -230,7 +230,7 @@ impl Host {
         need.appearance = need.select_appearance(plan, false, &mut sources)
             || host.select_appearance(plan, false, &mut sources);
         let (inline, text) =
-            swift_link::text_sources(&mut sources, true, need.typography, plan, false);
+            swift_link::text_sources(&mut sources, true, need.typography, plan, None);
         let presses = need.button
             || need.control_label
             || inline
@@ -328,6 +328,7 @@ impl Host {
         hooks.smart_typing = hooks.field && selection::smart_typing(plan);
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
         hooks.line_room = selection::line_room(plan);
+        hooks.scrolls_left = exact_core_plan::lists::scrolls_left(plan);
         hooks.key_releases = hooks.field_keys && selection::listens(plan, Keyup);
         let carrier = CapturedInputs::CLOCK_SHOWN;
         hooks.captured_shown = carrier.shown;
@@ -361,6 +362,7 @@ impl Host {
         files.swift(hooks.button, "glass/ButtonConfiguration");
         let prominent_glass = hooks.button && exact_core_link::plan_uses_prominent_glass(plan);
         files.swift(prominent_glass, "glass/ButtonInk");
+        files.swift(hooks.button, "swift/BoxlessControl");
         files.swift(hooks.alerts, "swift/AlertUpdate");
         files.swift(hooks.line_room, "fonts/LineRoom");
         files.swift(hooks.key_releases, "keyboard/KeyRelease");
@@ -406,7 +408,7 @@ impl Host {
             player: self.command_drain,
             ..commands
         };
-        let answers = commands.reveal_results || commands.text_ranges;
+        let answers = commands.reveal_results || commands.selection_results || commands.text_ranges;
         sharing::emit(Some(carrier), commands, files, header, swift);
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);

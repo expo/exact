@@ -3,10 +3,11 @@ package android.graphics;
 public class Paint {
     public static final int ANTI_ALIAS_FLAG = 1;
 
-    public enum Cap { ROUND }
+    public enum Cap { ROUND, SQUARE }
     public enum Join { ROUND }
     public void setStrokeCap(Cap cap) {}
     public void setStrokeJoin(Join join) {}
+    public void setShadowLayer(float radius, float x, float y, int color) {}
     public Shader setShader(Shader shader) { return null; }
 
     public enum Style { FILL, STROKE, FILL_AND_STROKE }

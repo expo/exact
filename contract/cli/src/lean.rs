@@ -1028,7 +1028,7 @@ impl Emitter<'_> {
             {
                 format!("(.member {} {})", self.expr(&args[0])?, string(name))
             }
-            Expr::Call(name, args, _) => {
+            Expr::Call(name, args, span) => {
                 let mut parts = args
                     .iter()
                     .map(|a| self.expr(a))
@@ -1048,6 +1048,12 @@ impl Emitter<'_> {
                             }
                             exact_plan::StdlibDefault::Str(s) => format!("(.str {})", string(s)),
                         });
+                    }
+                    if f.paged() {
+                        return Err(refuse(
+                            "a read of the mounted tree is outside the model",
+                            *span,
+                        ));
                     }
                     if f.platform() {
                         parts.push(format!(
@@ -1284,8 +1290,11 @@ impl Emitter<'_> {
             Stmt::Assign { target, expr, .. } => {
                 format!("(.assign {} {})", string(target), self.expr(expr)?)
             }
-            Stmt::Command { args, .. } if contract_lower::expr::reveal_then(args).is_some() => {
-                return Err(refuse("the end of a scroll is outside the model", s.span()))
+            Stmt::Command { args, .. } if contract_lower::expr::command_then(args).is_some() => {
+                return Err(refuse(
+                    "the result of a command is outside the model",
+                    s.span(),
+                ))
             }
             Stmt::Command { name, args, .. } => {
                 // The arguments in the order the runner receives them, `none`

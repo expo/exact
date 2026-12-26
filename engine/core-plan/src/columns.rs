@@ -27,8 +27,9 @@ pub struct ColumnLink {
     /// Write one node's column from a binding's value through the store given; `false`
     /// where the value was of another kind and the column is unset.
     pub publish: Publish,
+    /// What a name of a field's `decorationStyles` table paints.
     #[cfg(exact_field_decorations)]
-    pub decoration: fn(&str, &str) -> Option<[u32; 5]>,
+    pub decoration: fn(&Plan, &str, &str) -> Option<[u32; 5]>,
     #[cfg(exact_inline_atoms)]
     pub atoms: crate::AtomLink,
     /// An authored test leaves a style at its initial value while the core cannot read
@@ -69,7 +70,7 @@ pub const COLUMNS: ColumnLink = ColumnLink {
         ..link(exact_num::push_js)
     },
     #[cfg(exact_field_decorations)]
-    decoration: |_, _| None,
+    decoration: |_, _, _| None,
     #[cfg(exact_inline_atoms)]
     atoms: crate::AtomLink::NONE,
     #[cfg(not(exact_core_product))]
@@ -194,6 +195,14 @@ fn publish(
             StylePropId::BUTTON_STYLE,
             ordinal.map(|i| StyleOperand::Value(StyleValue::Keyword(i as u16 + 1))),
         )?;
+    }
+    if exact_core::style_ir::TEXT_LANGUAGE && column == crate::vocab::PropId::Lang as u16 {
+        use exact_core::style_ir::{Language, StyleOperand, StylePropId, StyleValue};
+        let language = value.and_then(Value::as_str).map(|tag| {
+            let language = exact_schema::Language::parse(tag).bytes();
+            StyleOperand::Value(StyleValue::Language(Language::new(language)))
+        });
+        turn.set_style_value(id, StylePropId::LANGUAGE, language)?;
     }
     // A view has the popover's own layout kind. Text keeps its kind and leaves the flow here.
     // Without the start edges, its place beside the button would limit its width.

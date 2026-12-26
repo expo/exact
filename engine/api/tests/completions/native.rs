@@ -115,6 +115,7 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::ControlChange
             | NativeEvent::FileCancel
             | NativeEvent::MarkedInput
+            | NativeEvent::CompositionStart
             | NativeEvent::CompositionEnd
             | NativeEvent::AtomPress
             | NativeEvent::Load
@@ -142,6 +143,7 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::LocalLeave
             | NativeEvent::Refresh
             | NativeEvent::ScrollDragStart
+            | NativeEvent::ScrollDragEnd
             | NativeEvent::Play
             | NativeEvent::Pause
             | NativeEvent::Ended

@@ -364,9 +364,8 @@ component App:
   resource title = localTitle() as shape string
   resource feed = catalog(cursor)
     pages cursor: string
-    next page => page.token
+    next page => pending(title) || failed(title) ? none : page.token
     limit 3
-    when !pending(title) && !failed(title)
   action advance:
     more feed
   view:
@@ -389,10 +388,12 @@ component App:
     assert_eq!(key.next().unwrap().unwrap().op, Opcode::List);
 
     let varying = source
-        .replace("    when !pending(title) && !failed(title)\n", "")
         .replace("localTitle()", "localTitle(hasMore(feed))")
         .replace("catalog(cursor)", "catalog(some(\"fixed\"))")
-        .replace("page => page.token", "page => some(\"next\")");
+        .replace(
+            "page => pending(title) || failed(title) ? none : page.token",
+            "page => some(\"next\")",
+        );
     let compiled = contract::compile(&varying).unwrap();
     let refusal = rust_plan::Entry::new(&compiled).err().unwrap();
     assert_eq!(refusal.id, "web.rust-bake-carrier");

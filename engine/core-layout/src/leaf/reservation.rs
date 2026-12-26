@@ -6,6 +6,7 @@ use super::*;
 pub(super) struct LeafExtras {
     pub(super) reservation: Option<Rc<str>>,
     pub(super) natural: Option<(f32, f32)>,
+    pub(super) native_baseline: Option<LayoutUnit>,
     pub(super) button_chrome: Option<ButtonChrome>,
     pub(super) authored_ratio: Option<f64>,
     pub(super) subtitle: Option<super::subtitle::Subtitle>,
@@ -38,10 +39,11 @@ impl CoreLeaf {
     }
 
     /// The natural ratio, else the one `aspect-ratio: auto <ratio>` names (CSS Sizing 4
-    /// §5.1): it holds an image's place until the image loads.
+    /// §5.1): it holds an image's place until the image loads. The height of a document
+    /// gives its frame no ratio.
     pub(super) fn ratio(&self) -> Option<f64> {
         self.natural()
-            .filter(|&(w, h)| w > 0. && h > 0.)
+            .filter(|&(w, h)| w > 0. && h > 0. && self.kind != LayoutKind::WebView)
             .map(|(w, h)| f64::from(w) / f64::from(h))
             .or(self.extras.as_deref()?.authored_ratio)
     }
@@ -114,6 +116,36 @@ pub(super) fn titles(reservation: &str) -> impl Iterator<Item = &str> {
 }
 
 impl crate::CoreLayoutDriver {
+    #[cfg(any(not(exact_core_product), exact_native))]
+    pub(crate) fn set_leaf_baseline(
+        &mut self,
+        id: SlotId,
+        baseline: Option<f32>,
+    ) -> Result<(), CoreFault> {
+        let Some(meta) = self.nodes.find(&crate::slot_key(id)) else {
+            return Ok(());
+        };
+        if meta.kind != LayoutKind::NativeView {
+            return Err(CoreFault::TypeMismatch);
+        }
+        let units = |b: f32| {
+            (b >= 0.)
+                .then(|| LayoutUnit::from_f64(f64::from(b), Rounding::NearestAway).ok())
+                .flatten()
+                .ok_or(CoreFault::MalformedStyle)
+        };
+        let baseline = baseline.map(units).transpose()?;
+        if meta.native_baseline == baseline {
+            return Ok(());
+        }
+        let key = meta.key.ok_or(CoreFault::StaleSlot)?;
+        self.save_meta(id);
+        let meta = self.nodes.find_mut(&crate::slot_key(id)).unwrap();
+        meta.native_baseline = baseline;
+        self.refresh_leaf(id, key);
+        Ok(())
+    }
+
     /// Other reservations, such as a placeholder's, are no reason to search for a button's.
     #[inline(always)]
     pub(crate) fn looks_for_titles(&self) -> bool {

@@ -14,6 +14,8 @@ use std::{
 
 /// `module.rs` of the crate, which the generated interface needs.
 pub const MODULE: &str = include_str!("../../../../rust-runtime/module.rs");
+/// `stream.rs`, for a module with a stream.
+pub const STREAM: &str = include_str!("../../../../rust-runtime/stream.rs");
 /// `json.rs`, for a host that sends a call as text.
 pub const JSON: &str = include_str!("../../../../rust-runtime/json.rs");
 

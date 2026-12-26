@@ -145,6 +145,23 @@ pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
             }
         }
     }
+    for (i, name) in value["multiTouchWorlds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        if let Some(name) = name
+            .as_str()
+            .filter(|name| value["worlds"].get(name).is_none())
+        {
+            issues.add(
+                "manifest-value",
+                format!("/multiTouchWorlds/{i}"),
+                format!("Declare `{name}` in `worlds` or remove it from `multiTouchWorlds`."),
+            );
+        }
+    }
     if value.pointer(super::Manifest::ANDROID_MINIMUM).is_some() {
         let world = value.pointer("/worlds/world").is_some();
         if let Err(why) = super::Manifest::android_minimum(value, world, None) {
@@ -643,6 +660,47 @@ fn native_identifiers_reject_misspellings_and_invalid_labels_at_their_keys() {
                 assert!(errors[0].remedy.contains(&format!("host.{platform}.{key}")));
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn seeded_only_macos_grants_a_local_mcp_listener() {
+    let errors = |host: &str, value: Value| {
+        let mut errors = Vec::new();
+        let manifest = serde_json::json!({
+            "app": {"id": "org.sample", "name": "Sample"},
+            "host": { (host): { "mcpHttp": value } }
+        });
+        let path = std::path::Path::new("app.json");
+        check(&manifest, &mut Issues::new(path, &mut errors));
+        errors
+    };
+    let url = |port: &str| Value::from(format!("http://localhost:{port}/mcp"));
+    for port in ["1024", "7391", "65535"] {
+        assert!(errors("macos", url(port)).is_empty(), "{port}");
+    }
+    let refused = ["80", "1023", "07391", "65536"].map(url);
+    let other = ["http://0.0.0.0:7391/mcp", "http://localhost:7391"].map(Value::from);
+    for value in refused.into_iter().chain(other).chain([true.into()]) {
+        let errors = errors("macos", value.clone());
+        assert_eq!(errors.len(), 1, "{value}: {errors:?}");
+        assert_eq!(errors[0].pointer, "/host/macos/mcpHttp");
+    }
+    for (host, works) in [
+        ("web", "with intents"),
+        ("ios", "no local MCP server"),
+        ("android", "no local MCP server"),
+        ("tvos", "no local MCP server"),
+        ("watchos", "no local MCP server"),
+        ("linux", "over stdio"),
+        ("windows", "over stdio"),
+    ] {
+        let errors = errors(host, url("7391"));
+        assert_eq!(errors.len(), 1, "{host}: {errors:?}");
+        assert_eq!(errors[0].pointer, format!("/host/{host}/mcpHttp"));
+        assert!(errors[0].remedy.contains("host.macos.mcpHttp"));
+        assert!(errors[0].remedy.contains(works), "{host}: {errors:?}");
     }
 }
 
