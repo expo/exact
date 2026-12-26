@@ -327,7 +327,7 @@ fn link_product<const EMIT: bool>(
     if any || has("style.fit") {
         out.push_str(exact_plan::code_links::TEXT_FIT);
     }
-    if module_development || exact_core_plan::text_language(p) {
+    if reach == Reach::Development || exact_core_plan::text_language(p) {
         out.push_str(exact_plan::code_links::TEXT_LANGUAGE);
     }
     let labels = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
