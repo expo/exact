@@ -32,7 +32,7 @@ internal class FrameDrag(private val canvas: ExactCanvasView, private val page: 
                 if (event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()) {
                     down = null
                 } else if (ExactCanvasView.exceededTouchSlop(dx, dy, canvas.touchSlop.toFloat())) {
-                    if (!pageScrolls(dx, dy) && appScrolls(start) && toCanvas(start)) {
+                    if (!pageScrolls(dx, dy) && appScrolls(start, dx, dy) && toCanvas(start)) {
                         handed = true
                         event.dispatchCancel { toPage(it) }
                     }
@@ -52,8 +52,9 @@ internal class FrameDrag(private val canvas: ExactCanvasView, private val page: 
         if (horizontalDrag(dx, dy)) page.canScrollHorizontally(if (dx < 0f) 1 else -1)
         else page.canScrollVertically(if (dy < 0f) 1 else -1)
 
-    private fun appScrolls(start: MotionEvent) = onCanvas(start) {
-        canvas.hitTest(it.x / canvas.density, it.y / canvas.density).scrollId != 0
+    private fun appScrolls(start: MotionEvent, dx: Float, dy: Float) = onCanvas(start) {
+        val axis = if (horizontalDrag(dx, dy)) ExactCanvasView.SCROLL_AXIS_X else ExactCanvasView.SCROLL_AXIS_Y
+        canvas.hitTest(it.x / canvas.density, it.y / canvas.density).choose(canvas.scene, dx, dy).axis == axis
     }
 
     private fun toCanvas(event: MotionEvent) =

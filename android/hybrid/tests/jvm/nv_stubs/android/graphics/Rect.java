@@ -58,4 +58,5 @@ public final class Rect {
         res = 31 * res + bottom;
         return res;
     }
+    public boolean contains(int x, int y) { return x >= left && x < right && y >= top && y < bottom; }
 }
