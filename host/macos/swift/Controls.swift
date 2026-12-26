@@ -20,7 +20,7 @@ class SceneBoxView: SceneLayerNode {
   var hasAuthoredPaint: Bool { paint != nil }
 
   private var hasLayerExtras: Bool {
-    NativeGradient.current(self) != nil || backgroundTransition.active || groupedLines.shape != nil
+    NativeGradient.current(self) != nil || backgroundTransition.active || groupedLines.active
   }
   var canReusePaint: Bool { painted != nil && !headerFace.pinned && !hasLayerExtras }
   func invalidateLayer() { painted = nil }

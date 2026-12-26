@@ -315,8 +315,15 @@ selection_flags! {
         viewport: true [hint],
         screen_reader: true from selection::reads_resource(plan, "exactViewport", &["screenReader"]),
         fullscreen: true from selection::reads_resource(plan, "exactViewport", &["displayMode", "fullscreen"]),
-        system_scheme: true derived(base.screen_reader || base.fullscreen
-            || selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"])),
+        color_scheme: true from selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"]),
+        reduced_motion: true from selection::reads_resource(plan, "exactViewport", &["prefersReducedMotion"]),
+        reduced_transparency: true from selection::reads_resource(plan, "exactViewport", &["prefersReducedTransparency"]),
+        contrast: true from selection::reads_resource(plan, "exactViewport", &["prefersContrast"]),
+        color_differentiation: true from selection::reads_resource(plan, "exactViewport", &["differentiateWithoutColor"]),
+        show_borders: true from selection::reads_resource(plan, "exactViewport", &["showBorders"]),
+        system_scheme: true derived(base.screen_reader || base.fullscreen || base.color_scheme
+            || base.reduced_motion || base.reduced_transparency || base.contrast
+            || base.color_differentiation || base.show_borders),
         default_focus: true from exact_core_plan::default_focus(plan),
         access_actions: true from exact_core_plan::access_actions(plan),
         stepper: true from exact_core_plan::needs_stepper(plan),
@@ -642,6 +649,22 @@ fn double_clicks_unpressed(plan: &Plan) -> bool {
 
 fn has_style(plan: &Plan, id: StyleId) -> bool {
     plan.bindings.iter().any(|b| b.is_style(id))
+}
+
+impl SelectedPlan {
+    /// The display settings that the app reads, in the bits of the preference report.
+    pub(crate) fn display_preferences(&self) -> u32 {
+        [
+            (self.reduced_motion, 0),
+            (self.reduced_transparency, 1),
+            (self.contrast, 2),
+            (self.color_differentiation, 19),
+            (self.show_borders, 20),
+        ]
+        .into_iter()
+        .map(|(reads, bit)| u32::from(reads) << bit)
+        .sum()
+    }
 }
 
 /// Whether a button can have a style that AppKit draws as `look`.

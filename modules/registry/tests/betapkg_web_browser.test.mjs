@@ -323,6 +323,87 @@ component App:
   }
 }, 30000);
 
+for (const engine of ["chromium", "firefox", "webkit"]) test(`a published app signs in again after its window was closed or cancelled in ${engine}`, async () => {
+  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
+  const app = mkdtempSync(join(tmpdir(), "exact-sign-in-window-"));
+  const browser = await suiteBrowser(engine);
+  const callback = "https://app.example/callback", idp = `${server.url.origin}/idp/hold`;
+  const source = `use openAuthSession, AuthResult from "@exact/auth-session"
+use getInfo, DeviceInfo from "@exact/device"
+component App:
+  mutation signed as shape AuthResult
+  mutation other as shape AuthResult
+  mutation info as shape DeviceInfo
+  action sign:
+    send signed = openAuthSession(url="${idp}", callback="${callback}", state="one")
+  action again:
+    send other = openAuthSession(url="${idp}", callback="${callback}", state="other")
+  action stop:
+    signed = none
+  action read:
+    send info = getInfo()
+  view:
+    column:
+      button "Sign in" press=sign
+      button "Other" press=again
+      button "Cancel" press=stop
+      button "Read" press=read
+      text (match failure(signed) { case some(why) => why.code, case none => pending(signed) ? "waiting" : "idle" }) testId="signed"
+      text (match failure(other) { case some(why) => why.message, case none => pending(other) ? "waiting" : "idle" }) testId="other"
+      text (match info { case some(_) => "read", case none => "none" }) testId="info"
+`;
+  try {
+    writeFileSync(join(app, "app.contract"), source);
+    writeFileSync(join(app, "app.json"), JSON.stringify({
+      app: {id: "dev.exact.signin", name: "Sign in"}, packages: ["@exact/auth-session", "@exact/device"],
+      grants: ["auth.callback", "auth.callback " + callback],
+    }));
+    const site = join(app, "site");
+    const built = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"], {cwd: ROOT});
+    expect(built.exitCode, built.stdout.toString()).toBe(0);
+    writeFileSync(site + ".json", built.stdout);
+    await withStaticHandler(site, async origin => {
+      const context = await browser.newContext();
+      try {
+        const page = await context.newPage();
+        await page.goto(origin);
+        const press = name => page.getByRole("button", {name, exact: true}).click();
+        const shows = (id, text) => page.getByTestId(id).filter({hasText: text}).waitFor({timeout: 5000});
+        const opened = async name => {
+          const [window] = await Promise.all([context.waitForEvent("page", {timeout: 5000}), press(name)]);
+          await window.getByText("waiting").waitFor();
+          return window;
+        };
+        let window = await opened("Sign in");
+        // The other packages answer while a person signs in.
+        await press("Read");
+        await shows("info", "read");
+        await press("Other");
+        await shows("other", "a sign-in window is already open");
+        await window.close();
+        window = await opened("Other");
+        await shows("signed", "Cancelled");
+        await window.close();
+        window = await opened("Sign in");
+        await shows("signed", "waiting");
+        await Promise.all([window.waitForEvent("close", {timeout: 5000}), press("Cancel")]);
+        await shows("signed", "idle");
+        // A second press replaces the call, and with it the window.
+        window = await opened("Sign in");
+        const next = await opened("Sign in");
+        expect(window.isClosed()).toBe(true);
+        await shows("signed", "waiting");
+        expect(next.isClosed()).toBe(false);
+      } finally {
+        await context.close();
+      }
+    });
+  } finally {
+    await browser.close();
+    rmSync(app, {recursive: true, force: true});
+  }
+}, 60000);
+
 test("a published app makes a passkey, signs in with it and keeps the derived value from its server", async () => {
   const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
   const app = mkdtempSync(join(tmpdir(), "exact-passkeys-"));

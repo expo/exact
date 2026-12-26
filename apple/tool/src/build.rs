@@ -503,6 +503,9 @@ fn build_at(
             sources.push(root().join("apple/fold/FoldHost.swift"));
             let preferences = enabled(selection::viewport_preferences);
             sources.swift(preferences, "swift/ViewportPreferences");
+            let color = enabled(selection::color_differentiation);
+            sources.swift(color, "swift/ColorDifferentiation");
+            sources.swift(enabled(selection::show_borders), "swift/VisibleBorders");
             sources.push(fold_sdk_source(&sdk)?);
         }
         own.config.uikit.leading_titles =

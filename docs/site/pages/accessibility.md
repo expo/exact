@@ -329,6 +329,33 @@ component App:
 - `accessibilityTextSize` is `true` on iOS once the reader picks one of the large accessibility sizes. Use it to stack a row that no longer fits.
 - `screenReader` is `"on"` or `"off"` on iOS and macOS and `"unknown"` everywhere else. Treat `"unknown"` as "maybe".
 - [Respect reduced motion](motion.md#respect-reduced-motion) covers `prefersReducedMotion`.
+- `prefersContrast` and `prefersReducedTransparency` follow Increase Contrast and Reduce Transparency on iOS and macOS, and the browser's media features on the web.
+- `differentiateWithoutColor` and `showBorders` follow the settings of those names on iOS and macOS. They are `false` everywhere else, so an app for other hosts should not depend on colour alone there. Show Borders needs iOS 26.1 or macOS 26.1.
+
+Each preference is a setting of its own. This line gets a dash pattern from Differentiate Without Color only, and the button gets an edge from Show Borders only:
+
+```contract
+type Media = {
+  differentiateWithoutColor: bool,
+  showBorders: bool,
+}
+
+component App:
+  resource media = exactViewport() as shape Media
+  state answers = 0
+  action answer:
+    answers = answers + 1
+  view:
+    column padding=16 gap=12:
+      svg viewBox="0 0 100 40" width=200 height=80:
+        if media.differentiateWithoutColor:
+          path d="M 0 30 L 40 12 L 100 22" fill="none" stroke="#b42318" stroke-width=2 stroke-dasharray="6 4"
+        else:
+          path d="M 0 30 L 40 12 L 100 22" fill="none" stroke="#b42318" stroke-width=2
+      button "Answer" press=answer padding=12 border-radius=8 border="1px solid CanvasText" border-width=(media.showBorders ? 1 : 0)
+```
+
+On macOS, the cards of a list with `listStyle="inset-grouped"` or `"grouped"` get an outline by themselves while Show Borders is on. No row moves, and a section with a transparent background gets none.
 
 **Text size.** Text set in `rem` or in a named font, such as `font="-exact-body"`, follows the reader's text size on iOS, Android and the web. A plain number does not. macOS and Linux keep one size. [Font sizes](styles.md#font-sizes) says how large `1rem` is on each host.
 

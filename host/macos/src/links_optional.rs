@@ -194,7 +194,10 @@ let macKeyFlags = SceneFlag.fieldKey
         if selected.system_scheme || selected.window_content_insets || selected.screen_insets {
             let prefix = selected.session_prefix();
             let scheme = optional(selected.system_scheme, "_and_preferences");
-            let flags = optional(selected.system_scheme, ", bool, bool, bool, bool, bool");
+            let flags = optional(
+                selected.system_scheme,
+                ", bool, bool, bool, bool, bool, uint32_t",
+            );
             header.push_str(
                 "typedef struct { float x, y, width, height; } ExactWindowRect;\n\
                  typedef struct { ExactWindowRect session, content, display; ExactSafeAreaInsets content_safe; double page_zoom; ExactWindowRect auxiliary[2]; bool reads_auxiliary; } ExactWindowFrames;\n"
@@ -212,13 +215,17 @@ let macKeyFlags = SceneFlag.fieldKey
             ] {
                 writeln!(swift, "private let {name} = {enabled}").unwrap();
             }
+            let display = selected.display_preferences();
             if selected.system_scheme {
-                writeln!(
-                    swift,
-                    "private let readsScreenReader = {}",
-                    selected.screen_reader
-                )
-                .unwrap();
+                for (name, enabled) in [
+                    ("readsColorScheme", selected.color_scheme),
+                    ("readsScreenReader", selected.screen_reader),
+                ] {
+                    writeln!(swift, "private let {name} = {enabled}").unwrap();
+                }
+            }
+            if display != 0 {
+                writeln!(swift, "private let readsDisplay: UInt32 = {display}").unwrap();
             }
             if selected.native_chain
                 && (selected.route_sheets || selected.dialog_sheets)
@@ -236,6 +243,12 @@ let macKeyFlags = SceneFlag.fieldKey
             swift.push_str(include_str!("../swift/WindowInsets.swift"));
             swift_sources!(swift; selected.system_scheme => [include_str!("../swift/SystemScheme.swift")]
                 else include_str!("../swift/GeometryOnly.swift"));
+            swift_sources!(swift; display != 0 => [include_str!("../swift/DisplayPreferences.swift")]);
+            swift_sources!(swift; display == 0 && selected.system_scheme => [r#"extension WindowSource { @inline(__always) func followDisplay() {} }
+"#]);
+            swift_sources!(swift; display != 0 && !selected.show_borders && !selected.grouped_rows => [r#"@inline(__always) func macShowsBorders() -> Bool { false }
+@inline(__always) func observeMacBorders(_: @escaping @MainActor () -> Void) -> NSObject? { nil }
+"#]);
         } else {
             swift.push_str(include_str!("../swift/ViewInsets.swift"));
         }
@@ -512,12 +525,13 @@ fn emit_scroll_and_recycle_links(selected: &SelectedPlan, header: &mut String, s
     }
     swift_sources!(swift; selected.grouped_rows => [include_str!("../swift/GroupedLines.swift")]
         else r#"struct MacGroupedLines {
-  var shape: CAShapeLayer? { nil }
+  var active: Bool { false }
   @inline(__always) func clear() {}
   @inline(__always) func paint(_ layer: CALayer, _ fill: CALayer?, _ dark: Bool) {}
 }
 @inline(__always) func applyMacGroupedLines(_ host: SessionView, _ snapshot: Snapshot, _ ids: [UInt32]) {}
 "#);
+    swift_sources!(swift; selected.grouped_rows || selected.show_borders => [include_str!("../swift/ShowBorders.swift")]);
     swift_sources!(swift; selected.pinned_headers => [
         include_str!("../../../apple/list-placement/SectionPinning.swift"),
         include_str!("../swift/SectionHeaders.swift")

@@ -63,15 +63,13 @@ pub extern "C" fn parse(
             let pieces = exact_markdown::pieces_with(text, &atoms);
             #[cfg(not(read))]
             let pieces = exact_markdown::pieces(text);
-            if pieces.len() > 512
-                || pieces.iter().any(|p| {
-                    if p.atom.is_some() {
-                        return !cfg!(read);
-                    }
-                    (cfg!(mapped) || mode == 0)
-                        && (!p.href.is_empty() || p.role == exact_markdown::Role::Link)
-                })
-            {
+            if pieces.iter().any(|p| {
+                if p.atom.is_some() {
+                    return !cfg!(read);
+                }
+                (cfg!(mapped) || mode == 0)
+                    && (!p.href.is_empty() || p.role == exact_markdown::Role::Link)
+            }) {
                 return std::ptr::null();
             }
             // A caption and a field read runs without elements.

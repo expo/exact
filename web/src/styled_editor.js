@@ -5,9 +5,9 @@ function editorRuns(field){
   field._pairs=[];field._lines=field._indents=null;
   if(!source)return [];
   if(!liveReader/*atoms{*/?.parse||field._atoms?.plain/*}else{*//*}atoms*/)return plain();
-  const rows=liveMarkdown(source,'editor',3);
+  const value=readerPart(source,65536),rows=value!==undefined&&liveMarkdown(value,'editor',3);
   if(!rows)return plain();
-  const [syntax,pairs,content]=editorFacts({value:source},'projection');
+  const [syntax,pairs,content]=editorFacts({value},'projection');
   const pieces=[
     ...syntax.h.map(([a,b])=>[a,b,'','']),
     ...syntax.r.map(([a,b,k,t])=>[a,b,['•','☐','☑','────────',t][k],'']),
@@ -15,7 +15,7 @@ function editorRuns(field){
       [a,b,source.slice(a,b),attrs.style+(attrs.href?'text-decoration:underline;':'')])
   ].sort((a,b)=>a[0]-b[0]);
   const runs=[];
-  let last=0;
+  let last=0,next=0;
   // The level of an item draws its indentation in place of the spaces after any quote markers.
   const indents=syntax.p.filter(isItem).map(([a,b])=>{
     const [all,quote]=source.slice(a,b).match(/^((?:\s*>)*(?<=>) ?|)\s*/);
@@ -24,9 +24,9 @@ function editorRuns(field){
   // Each line break is a run of its own.
   function literal(to){
     while(last<to){
-      const indent=indents.find(([i,j])=>i<=last&&last<j);
-      if(indent){last=Math.min(indent[1],to);continue}
-      const next=source.indexOf('\n',last),b=next===last?last+1:next<0?to:Math.min(next,to);
+      while(indents[next]?.[1]<=last)next++;
+      if(indents[next]?.[0]<=last){last=Math.min(indents[next][1],to);continue}
+      const lf=source.indexOf('\n',last),b=lf===last?last+1:lf<0?to:Math.min(lf,to);
       runs.push([last,b,source.slice(last,b),'']);
       last=b;
     }

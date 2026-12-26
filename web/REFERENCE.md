@@ -972,6 +972,8 @@ media queries, and `anyPointer: string[]` lists the `any-pointer` keywords that 
 from `window.visualViewport` at most once a frame. A page with no read adds no listener.
 `accessibilityTextSize: bool` is always false. Browsers have no native text size categories.
 `arrangementAvailable: bool` is false. Use the authored pane layout in a browser.
+`differentiateWithoutColor: bool` and `showBorders: bool` are false. Browsers have no such
+media features, so give a chart its patterns and a control its edge without asking.
 `screenReader: string` is always `"unknown"`. A browser document does not
 report whether a screen reader is running.
 The baked size is 390 × 844 CSS pixels, from the runner's default viewport.
