@@ -851,6 +851,16 @@ impl Lowerer<'_> {
             &mut bindings,
         );
         self.heading_style(tag, expanded, scope, locals, &mut bindings)?;
+        // CSS Overflow 4 §5.1.1: a clamped text ends in an ellipsis. A browser draws it, and a
+        // native host reads it from this row.
+        if self.cx.native_scene && crate::shorthands::clamped(tag, expanded) {
+            let end = self.fixed(true, "ellipsis");
+            bindings.push(style_row(
+                exact_kernel_style::StyleId::TextOverflow,
+                end,
+                IMPLIED,
+            ));
+        }
         if tag == "time" && expanded.iter().any(|a| a.name == "format" && matches!(&a.value, Expr::Str(v, _) if matches!(v.as_str(), "relative" | "timer" | "countdown"))) {
             bindings.push(style_row(exact_kernel_style::StyleId::FontVariantNumeric, self.fixed(true, "tabular-nums"), IMPLIED));
         }

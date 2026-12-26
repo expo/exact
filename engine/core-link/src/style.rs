@@ -767,8 +767,8 @@ pub(super) fn appkit_metric(
     value: &Value,
     column: Column,
 ) -> Option<Declaration> {
-    // A grouped card uses the Mac surface and the gap between rows.
-    // Its list still shares the other Apple layout metrics.
+    // A grouped card uses the Mac surface and the gap between rows, and a row keeps its value
+    // beside its title. The list still shares the other Apple layout metrics.
     let column = match (column, b.written, value.as_str()) {
         (Column::Web, false, Some(text)) if text.starts_with("-exact-grouped-row-inset") => {
             Column::Mac
@@ -786,6 +786,7 @@ pub(super) fn appkit_metric(
                 | "-exact-grouped-row-padding-end"
                 | "-exact-grouped-row-padding-block"
                 | "-exact-grouped-row-min-height"
+                | "-exact-grouped-value-wrap"
                 | "-exact-grouped-page-ground"
                 | "-exact-grouped-ground",
             ),
