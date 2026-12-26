@@ -44,6 +44,9 @@ final class Observe: XCTestCase {
     point("box").tap()
     press("x", "y")
     expect("Box x|y|")
+    point("stepper").tap()
+    app.typeKey(XCUIKeyboardKey.upArrow, modifierFlags: [])
+    expect("Box x|y|ArrowUp|")
     expect("Log")
   }
 

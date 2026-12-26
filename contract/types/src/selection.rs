@@ -76,6 +76,7 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "pointerdown" | "pointerup" | "pointermove" | "contextmenu" => Some("PointerEvent"),
         "dblclick" => Some("TapEvent"),
         "panrelease" => Some("PanEvent"),
+        "hover" => Some("HoverEvent"),
         "wheel" => Some("WheelEvent"),
         "drop" | "dragenter" | "dragover" | "dragleave" => Some("DragEvent"),
         "atompress" => Some("AtomEvent"),
@@ -113,6 +114,8 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "framenavigate" | "currententrychange" | "navigatesuccess" | "navigateerror" => {
             Some("FrameNavigation")
         }
+        // An iframe's `message` with `messageOrigins`.
+        "framemessage" => Some("FrameMessage"),
         // @ref LLP 1020.002 D5 — a guest's request for a window, by Chrome's `<webview>`
         // event and disposition names; and a download it started, by `DownloadItem` states.
         "newwindow" => Some("FrameNewWindow"),
@@ -155,6 +158,13 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("message".into(), Ty::String),
             ("recovering".into(), Ty::Bool),
         ],
+    );
+    // The engine's `input::frames::message` builds it in this order.
+    shapes.map.insert(
+        "FrameMessage".into(),
+        ["data", "origin", "id"]
+            .map(|f| (f.into(), Ty::String))
+            .to_vec(),
     );
     // @ref LLP 1020.002 D7 — the runner's `frame_navigation::other` builds it
     // in this order: the `app:/` path the command named, the PNG's size in
@@ -633,6 +643,13 @@ pub(super) fn declare_host_shapes(file: &File, shapes: &mut Shapes) {
         ("dblclick", 0, "TapEvent", &["offsetX", "offsetY"][..]),
         // The order of `GestureCommitKind::PanRelease`'s wire payload.
         ("panrelease", 2, "PanEvent", &["dx", "dy", "clause"]),
+        // The box under the pointer, from the viewport as `clientX` is, and DOM's `pointerType`.
+        (
+            "hover",
+            1,
+            "HoverEvent",
+            &["x", "y", "width", "height", "pointerType"],
+        ),
         // The image's own `naturalWidth` and `naturalHeight`, in CSS pixels.
         (
             "load",
@@ -645,7 +662,10 @@ pub(super) fn declare_host_shapes(file: &File, shapes: &mut Shapes) {
             && !shapes.tagged_enums.contains_key(record)
             && takes_record(file, event, scalars)
         {
-            let fields = fields.iter().map(|f| (f.to_string(), Ty::Number));
+            let fields = fields.iter().map(|&field| {
+                let text = field == "pointerType";
+                (field.into(), if text { Ty::String } else { Ty::Number })
+            });
             shapes.map.insert(record.into(), fields.collect());
         }
     }

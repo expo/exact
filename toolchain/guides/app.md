@@ -212,11 +212,15 @@ native modules the build links (such as a `local/` module or `@exact/maps`)
 and for [the `app.json` settings the build
 records](#values-that-an-update-cannot-change).
 
-The list can also hold two names that start with `host.ios.v1.`:
+The list can also hold three names that start with `host.ios.v1.`:
 
 - `host.ios.v1.vectors`, for an app with an `svg` or an icon drawn from a
   template. The installed app then refuses every update without a
   `vectors.bin`.
+- `host.ios.v1.vectors-motion`, for an app with a transition or a changing
+  `stroke-dashoffset` inside an `svg`. Only such an app has the code that
+  moves a drawing. Another installed app refuses the update and keeps its
+  current release.
 - `host.ios.v1.file:font-stacks.json#<sha256>`, for an app with its own
   `font-family` lists. An update cannot bring fonts, so the installed app
   refuses an update with another list and keeps its current release. Ship a

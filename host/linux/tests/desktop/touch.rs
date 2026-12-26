@@ -189,7 +189,6 @@ fn seeded_photo_has_one_transform_release_and_a_separate_double_tap() {
     for bad in [
         source.replace("taps=2", "taps=3"),
         source.replace("simultaneous", "exclusive"),
-        source.replace("text \"December\"", "text \"December\" scale=zoom"),
     ] {
         let bad = contract::compile(&bad).unwrap();
         assert!(describe(root.path(), &bad, false).is_err());

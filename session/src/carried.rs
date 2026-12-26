@@ -767,7 +767,7 @@ impl crate::startup::SuiteBuild {
     ) -> Result<Option<Hostless>, String> {
         let module = self.module(app, plan, map, keeps_secrets(faults, mode))?;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        if matches!(mode, CompileMode::Authored | CompileMode::Development) {
+        if !matches!(mode, CompileMode::Verification) {
             if let Module::TypeScript(bytes) = module {
                 let script = script(plan, bytes, faults)?;
                 let actor = actor(map);

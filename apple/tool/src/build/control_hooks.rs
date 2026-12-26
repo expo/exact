@@ -245,7 +245,7 @@ impl SwiftHooks {
             };
             let _ = writeln!(
                 out,
-                "@MainActor @inline(__always) func resetRecycledSelectHook(_ view: SessionView, _ child: UIView) {{ view.resetRecycledSelect(child)\n{reset} }}\n                 extension SessionView {{ @discardableResult func deliverSelectValue(_ id: UInt32, _ value: String, completion: ((Bool) -> Void)? = nil) -> Bool {{ guard let session, let snapshot, let n = snapshot.node(id), snapshot.acceptsTarget(id, generation: n.generation), n.flags & SceneFlag.disabled == 0 else {{ return false }}; let target = ExactSceneTarget(revision: snapshot.header.revision, node: n.node, generation: n.generation); {deliver}\n  }} }}"
+                "@MainActor @inline(__always) func resetRecycledSelectHook(_ view: SessionView, _ child: UIView) {{ (child as? SceneSelect)?.removeOptions()\n{reset} }}\n                 extension SessionView {{ @discardableResult func deliverSelectValue(_ id: UInt32, _ value: String, completion: ((Bool) -> Void)? = nil) -> Bool {{ guard let session, let snapshot, let n = snapshot.node(id), snapshot.acceptsTarget(id, generation: n.generation), n.flags & SceneFlag.disabled == 0 else {{ return false }}; let target = ExactSceneTarget(revision: snapshot.header.revision, node: n.node, generation: n.generation); {deliver}\n  }} }}"
             );
         }
         enum Face {

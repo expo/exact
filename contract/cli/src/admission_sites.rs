@@ -563,8 +563,19 @@ impl SourceMap {
                 format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web, iOS or macOS."),
             ));
         }
-        if matches!(target, "ios" | "macos") {
-            errors.extend(sites.undrawn_atoms.map(|span| {
+        let apple_atoms = sites.apple_atoms.filter(|_| target == "android");
+        if let Some(span) = apple_atoms {
+            errors.push(refusal(
+                "lower-atom-field",
+                span,
+                "`android` draws inline atoms in a `text` that is not inside another, and not in a `textarea`. Move the `text` out, or remove `atoms` and `atomFaces` to show the source.".into(),
+            ));
+        }
+        if matches!(target, "ios" | "macos" | "android") {
+            let undrawn = sites
+                .undrawn_atoms
+                .filter(|_| sites.undrawn_atoms != apple_atoms);
+            errors.extend(undrawn.map(|span| {
                 refusal(
                     "lower-atom-field",
                     span,
@@ -574,7 +585,7 @@ impl SourceMap {
         } else if let Some(span) = sites.atoms {
             errors.push(refusal(
                 "lower-atom-field", span,
-                format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web."),
+                format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source, or target web, iOS, macOS or Android."),
             ));
         }
         for (tag, uses) in &sites.svg_filters {
@@ -614,12 +625,12 @@ impl SourceMap {
                 ));
             }
         }
-        let plays_axes = matches!(target, "ios" | "macos");
+        let plays_axes = matches!(target, "ios" | "macos" | "linux");
         if let Some(span) = sites.scale_pair.filter(|_| !plays_axes) {
             errors.push(refusal(
                 "lower-keyframes",
                 span,
-                format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS or macOS."),
+                format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS, macOS or Linux."),
             ));
         }
         if let Some((span, name)) = sites.transform.as_ref().filter(|_| target != "web") {

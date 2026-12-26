@@ -366,6 +366,7 @@ internal class ExactFieldHost(
 
     fun sync(darkMode: Boolean) {
         if (rootLayout is FieldScrollLayout) rootLayout.refreshPendingContact()
+        if (DISCLOSURES) dropClosed()
         if (scene.editableIds.isEmpty() && bindings.isEmpty()) return
         val density = context.resources.displayMetrics.density
         val rootOverride = canvasView?.renderRootOverride ?: 0
@@ -439,6 +440,7 @@ internal class ExactFieldHost(
             if (!place(node, rootOverride, density)) continue
             val axHidden = scene.isEffectivelyAxHidden(id)
             live.add(id)
+            if (DISCLOSURES) reopen(id)
             val existingBinding = bindings[id]
             val isNewBinding = existingBinding == null
             val binding = existingBinding ?: createBinding(id, node, axHidden)
@@ -478,7 +480,10 @@ internal class ExactFieldHost(
             syncVisualStyle(binding, node, axHidden, darkMode, density)
             syncTraitsAndPolicy(binding, node, forceApply = isNewBinding)
             if (EXACT_FIELD_SIZING_ENABLED) syncGrowingField(node, binding.view, density)
-            if (SINGLE_LINE_INPUTS || binding.isMultiline) syncFieldInsets(binding, node.fieldHints, density)
+            if (SINGLE_LINE_INPUTS || binding.isMultiline) {
+                val above = if (FONT_LINES) syncFontLines(node, binding.view, density) else 0
+                syncFieldInsets(binding, node.fieldHints, density, above)
+            }
             reconcileEngineText(binding, node.text)
 
             if (isNewBinding) {
@@ -486,6 +491,7 @@ internal class ExactFieldHost(
             }
         }
 
+        if (DISCLOSURES && !promptOnly) closeEditors(live, canvasView)
         retireExcept(live, rootOverride, promptOnly)
         pruneStaleFocusScopes()
         if (ExactPredictiveBack.ENABLED && !promptOnly && predictiveBackFrame != null) {
@@ -1047,22 +1053,24 @@ internal class ExactFieldHost(
         }
     }
 
-    private fun syncFieldInsets(binding: FieldBinding, field: FieldHints?, density: Float) {
+    private fun syncFieldInsets(binding: FieldBinding, field: FieldHints?, density: Float, above: Int) {
         val edit = binding.view
         if (SINGLE_LINE_INPUTS && !binding.isMultiline) edit.syncOutline(binding)
         val left = ((field?.left ?: 0f) * density).roundToInt()
         val top = ((field?.top ?: 0f) * density).roundToInt()
         // Round each pair once so two half-pixel edges cannot take a pixel from the text.
         val right = if (field == null) 0 else ((field.left + field.right) * density).roundToInt() - left
-        val bottom = if (field == null) 0 else ((field.top + field.bottom) * density).roundToInt() - top
-        if (edit.paddingLeft != left || edit.paddingTop != top ||
+        // The room above the first line comes out of the bottom inset, as far as there is one.
+        val inset = if (field == null) 0 else ((field.top + field.bottom) * density).roundToInt() - top
+        val bottom = (inset - above).coerceAtLeast(0)
+        if (edit.paddingLeft != left || edit.paddingTop != top + above ||
             edit.paddingRight != right || edit.paddingBottom != bottom
         ) {
-            edit.setPadding(left, top, right, bottom)
+            edit.setPadding(left, top + above, right, bottom)
         }
         if (!edit.isLayoutRequested || (SINGLE_LINE_INPUTS && !binding.isMultiline)) return
         // Let EditText use extended padding to hide a partial second line.
-        val limit = textareaLineLimit(edit, binding.heightPx - top - bottom)
+        val limit = textareaLineLimit(edit, binding.heightPx - top - inset)
         if (edit.maxLines != limit) edit.maxLines = limit
     }
 
@@ -1258,6 +1266,7 @@ internal class ExactFieldHost(
         canvasView?.fieldHost = null
         clearPredictiveBackTransform()
         savedFocusByScope.clear()
+        if (DISCLOSURES) dropClosed(all = true)
         retireExcept(emptySet(), 0, promptOnly = true)
     }
 

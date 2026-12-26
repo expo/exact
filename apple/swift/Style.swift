@@ -95,12 +95,8 @@ final class SceneScroll: SceneScrollBase {
     sceneHit(self, point, event)
   }
   private var searchesForFocus: Bool {
-    if hasReorderGrips(self) { return true }
-    guard hasFocusableChildren else { return false }
-    if #available(iOS 15.0, *), window?.windowScene?.focusSystem?.focusedItem == nil {
-      return false
-    }
-    return true
+    hasReorderGrips(self)
+      || hasFocusableChildren && window?.windowScene?.focusSystem?.focusedItem != nil
   }
   override var preferredFocusEnvironments: [any UIFocusEnvironment] {
     searchesForFocus ? super.preferredFocusEnvironments : []
@@ -113,13 +109,6 @@ final class SceneScroll: SceneScrollBase {
 #if BOX_PAINT && SCROLL
   @MainActor func scrollBorder(_ view: UIView?) -> CGFloat {
     (view as? SceneScroll)?.portBorder ?? 0
-  }
-
-  extension SessionView {
-    func portBorder(_ scroll: UIScrollView) -> CGFloat { scrollBorder(scroll) }
-    func retainedBorder(_ id: UInt32, whole: Bool) -> CGFloat {
-      whole ? 0 : scrollBorder(views[id])
-    }
   }
 
   @MainActor func scrollBacking(_ view: UIView, _ rect: CGRect) -> CGRect {
@@ -286,7 +275,7 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
       if view is SceneBox || view is UILabel, ignoresTouch(node) { return nil }
     }
   #endif
-  if isInlineLabel(view) { return nil }
+  if isInlineLabel(view) { return hoverHit(view, point, event) }
   if let box = view as? SceneBox, let node = box.host?.snapshot?.node(UInt32(box.tag)) {
     return ignoresTouch(node) ? nil : hitSelf()
   }
@@ -608,9 +597,7 @@ extension SessionView {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return }
     // Last, over all that the box paints.
     defer { scrollGroundHook(self, id) }
-    defer { paintGroupedLines(self, id) }
-    defer { paintFitSheet(self, id) }
-    defer { paintInspectorSheet(self, id) }
+    defer { refreshDirectPaint(id) }
     defer { syncGradient(self, id, snapshot) }
     defer { boxShadowFaceHook(self, id) }
     let z = applyPaintOrder(id, snapshot)
@@ -675,11 +662,7 @@ extension SessionView {
     {
       removePaintLayer(id)
       let r = min(CGFloat(max(0, p.top_left_x)), min(n.frame.width, n.frame.height) / 2)
-      if let fill {
-        directBackground(fill, r)
-      } else {
-        directBackground(dynamicColor(p.background_light, p.background_dark), r)
-      }
+      directBackground(fill ?? dynamicColor(p.background_light, p.background_dark), r)
       clipMaterialCornersHook(self, id, r > 0 ? view.layer : nil)
       return
     }
@@ -765,17 +748,13 @@ extension SessionView {
     return result
   }
   func refreshDirectPaint(_ id: UInt32) {
-    paintGroupedLines(self, id)
-    paintFitSheet(self, id)
     paintInspectorSheet(self, id)
+    paintFitSheet(self, id)
+    paintGroupedLines(self, id)
   }
   func refreshStyles() {
     for id in Set(views.keys).union(layers.keys) { style(id) }
-    refreshRadioGroups(self)
-    refreshHeaderGrounds(self)
-    refreshMaterialAppearanceHook(self)
-    refreshBoxShadowAppearanceHook(self)
-    refreshMotionAppearanceHook(self)
+    refreshLinkedStyles(self)
   }
   func paint(
     _ p: ExactScenePaint, _ size: CGSize, on layer: CALayer, fill: UIColor? = nil,
@@ -928,19 +907,14 @@ extension SessionView {
 @MainActor func opaqueGroundColor(of layer: CALayer, in traits: UITraitCollection) -> UIColor? {
   if let view = layer.delegate as? UIView, let bg = view.backgroundColor {
     let style = view.overrideUserInterfaceStyle
-    let effective: UITraitCollection
     if style == .unspecified {
       let light = bg.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)).cgColor
       let dark = bg.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)).cgColor
       if light.alpha == 1 && dark.alpha == 1 { return bg }
-      effective = traits
-    } else if #available(iOS 17, *) {
-      effective = traits.modifyingTraits { $0.userInterfaceStyle = style }
-    } else {
-      effective = UITraitCollection(traitsFrom: [
-        traits, UITraitCollection(userInterfaceStyle: style),
-      ])
     }
+    let effective =
+      style == .unspecified
+      ? traits : UITraitCollection(traitsFrom: [traits, .init(userInterfaceStyle: style)])
     let resolved = bg.resolvedColor(with: effective).cgColor
     return resolved.alpha == 1 ? UIColor(cgColor: resolved) : nil
   }
@@ -1037,20 +1011,19 @@ private func hasGlassRoom(_: (some UIView)?) -> Bool { false }
 private func clipMaterialCornersHook(_: some UIView, _: UInt32, _: CALayer?) {}
 private func paintInspectorSheet(_: some UIView, _: UInt32) {}
 private func paintFitSheet(_: some UIView, _: UInt32) {}
-private func refreshRadioGroups(_: some UIView) {}
-private func refreshHeaderGrounds(_: some UIView) {}
-private func refreshMaterialAppearanceHook(_: some UIView) {}
+private func refreshLinkedStyles(_: some UIView) {}
 private func presentsTransforms(_: some UIView) -> Bool { false }
 private func boxShadowFaceHook(_: some UIView, _: UInt32) {}
 private func cornerCurveHook(_: some UIView, _: UInt32) -> CALayerCornerCurve { .circular }
 private func scrollGroundHook(_: some UIView, _: UInt32) {}
 private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
-private func refreshBoxShadowAppearanceHook(_: some UIView) {}
-private func refreshMotionAppearanceHook(_: some UIView) {}
 private func notifyScrollRebalanceImages(_: some UIView) {}
 private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
 private func isNativeViewContainer(_: some UIView) -> Bool { false }
 private func isInlineLabel(_: some UIView) -> Bool { false }
+
+// A paragraph with an element that hears the pointer links the concrete overload.
+@inline(__always) private func hoverHit<T>(_: T, _: CGPoint, _: UIEvent?) -> UIView? { nil }
 private func menuHitHook(_: some UIView, _ hit: UIView?) -> UIView? { hit }
 private func localDropHit(_: some UIView, clipped: Bool) -> Bool? { nil }
 private func resolvingLocalDrop(_: some UIView) -> Bool { false }

@@ -106,7 +106,8 @@ impl GestureDsl {
 ///
 /// Clauses are separated by `;` (or top-level commas outside parentheses).
 /// Supported clause forms:
-/// - `swipe(right|left|both [, knee=64] [, resistance=0.2] [, commit=200] [, scroll=...])`
+/// - `swipe(right|left|both [, knee=64] [, resistance=0.2] [, commit=200] [, cancel-press=knee]
+///   [, scroll=...])`
 /// - `detents(translate|height, d0, d1, ... [, resistance=0.2] [, scroll=...])`
 /// - `height-drag(min=100, max=500, detents=120 300 480 [, scroll=...])`
 /// - `photo-transform([min-scale=1] [, max-scale=4] [, cx=0] [, cy=0] [, scroll=...])`
@@ -342,6 +343,7 @@ fn parse_swipe(args: &[&str]) -> Result<GestureProgram, GestureError> {
     let mut percent = None;
     let mut resistance = SWIPE_RESISTANCE;
     let mut committed_target = None;
+    let mut press_ends_at_knee = false;
     let mut scroll = ScrollPolicy::DirectionalLock;
 
     for (idx, &arg) in args.iter().enumerate() {
@@ -350,6 +352,12 @@ fn parse_swipe(args: &[&str]) -> Result<GestureProgram, GestureError> {
                 "knee" => (knee, percent) = parse_knee(v.trim())?,
                 "resistance" => resistance = parse_f64(v.trim())?,
                 "commit" => committed_target = Some(parse_f64(v.trim())?),
+                "cancel-press" if cfg!(feature = "cancel-press") => {
+                    if v.trim() != "knee" {
+                        return Err(GestureError::InvalidSpec("cancel-press takes only knee"));
+                    }
+                    press_ends_at_knee = true;
+                }
                 "scroll" => scroll = parse_scroll(v.trim())?,
                 _ => return Err(GestureError::InvalidSpec("unknown swipe parameter")),
             }
@@ -373,6 +381,7 @@ fn parse_swipe(args: &[&str]) -> Result<GestureProgram, GestureError> {
     let mut program = GestureProgram::swipe(0, dir, knee, resistance, committed_target);
     if let GestureProgram::Single(swipe) = &mut program {
         swipe.knee_percent = percent;
+        swipe.press_ends_at_knee = press_ends_at_knee;
     }
     Ok(with_scroll(program, scroll))
 }

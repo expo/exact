@@ -21,6 +21,7 @@ pub fn sources() -> Vec<&'static str> {
         include_str!("../../swift/DeferredDisplays.swift"),
         include_str!("../../../../apple/list-placement/SectionPinning.swift"),
         include_str!("../../swift/SectionHeaders.swift"),
+        include_str!("../../../../apple/reveal/RevealOffset.swift"),
         include_str!("../../swift/Reveal.swift"),
         include_str!("../../swift/MacRefresh.swift"),
         include_str!("../../swift/Hover.swift"),

@@ -322,13 +322,9 @@ extension SessionView: UITextFieldDelegate {
       let caret = field.caretRect(for: field.selectedTextRange?.end ?? field.endOfDocument)
       if !field.bounds.intersects(field.convert(caret, from: canvas)) {
         field.layoutIfNeeded()
-        var ancestor: UIView? = canvas
-        while let view = ancestor, view !== field {
-          if let scroll = view as? UIScrollView {
-            scroll.scrollRectToVisible(scroll.convert(caret, from: canvas), animated: false)
-            break
-          }
-          ancestor = view.superview
+        let inside = sequence(first: canvas, next: \.superview).prefix { $0 !== field }
+        if let scroll = inside.lazy.compactMap({ $0 as? UIScrollView }).first {
+          scroll.scrollRectToVisible(scroll.convert(caret, from: canvas), animated: false)
         }
       }
     } else {

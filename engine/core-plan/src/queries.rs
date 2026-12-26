@@ -24,7 +24,10 @@ pub const FRAME_EVENTS: [EventKind; 5] = [
 pub fn frame_command(name: &str, arity: usize) -> bool {
     matches!(
         (name, arity),
-        ("navigate" | "traverseHistory" | "reload", 2) | ("stopLoading", 1)
+        (
+            "navigate" | "traverseHistory" | "reload" | "replyMessage",
+            2
+        ) | ("stopLoading", 1)
     )
 }
 
@@ -109,6 +112,19 @@ pub fn needs_dialogs(plan: &Plan) -> bool {
             let closed = crate::closed_words(plan, &b, |value| possible |= value == word);
             possible || !closed
         })
+}
+
+/// Whether a page can open as a sheet, as its route declares or as the page itself requests.
+pub fn route_sheets(plan: &Plan) -> bool {
+    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
+    let declared = |r: &exact_plan::RoutesRow| matches!(r.presentation, Sheet | ModalOnCompact);
+    plan.routes.iter().any(declared)
+        || plan.router.is_some()
+            && plan.bindings.iter().any(|b| {
+                let mut sheet = false;
+                b.is_prop(PropId::NavigationPresentation)
+                    && (!crate::closed_words(plan, &b, |word| sheet |= word == "modal") || sheet)
+            })
 }
 
 /// Name the command or status field that requires a linked update checker.

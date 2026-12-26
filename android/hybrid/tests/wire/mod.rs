@@ -62,6 +62,8 @@ pub struct Node {
     pub hit_slop: Option<[f32; 4]>,
     /// Whether a long press runs an action, and the menu it opens or zero.
     pub context: Option<(bool, u32)>,
+    /// The buttons whose presses the element offers.
+    pub actions: Vec<u32>,
     pub press: Option<(u8, [f32; 2], u32)>,
     pub backdrop: f32,
     pub solid: u32,
@@ -145,6 +147,9 @@ pub struct Mirror {
     pub glyph_lines: HashMap<u32, String>,
     #[cfg(all(exact_native, exact_gradients))]
     pub gradients: Option<gradients::GradientTail>,
+    /// The removals and the rows of the last `ATOM` tail: node, dark scheme and runs with pills.
+    #[cfg(all(exact_native, exact_inline_atoms))]
+    pub atoms: Option<(Vec<u32>, Vec<(u32, bool, String)>)>,
     #[cfg(all(exact_native, exact_android_placement))]
     pub placements: HashMap<u32, [u32; 5]>,
     #[cfg(all(exact_native, exact_dialogs))]
@@ -422,6 +427,11 @@ impl Mirror {
                     has_hints = r.u8();
                     press
                 });
+                node.actions = Vec::new();
+                if has_hints == 0x23 {
+                    node.actions = r.ids();
+                    has_hints = r.u8();
+                }
                 let has_limit = matches!(has_hints, 9 | 11 | 13 | 14);
                 node.max_length = has_limit.then(|| r.u32());
                 if has_limit {
@@ -708,6 +718,18 @@ impl Mirror {
                     .expect("valid EXGR gradient tail");
                 self.gradients = Some(tail);
                 r.at += consumed;
+            }
+        }
+        #[cfg(all(exact_native, exact_inline_atoms))]
+        {
+            self.atoms = None;
+            if bytes[r.at..].starts_with(b"ATOM") {
+                r.u32();
+                let removals = (0..r.u32()).map(|_| r.u32()).collect();
+                let rows = (0..r.u32())
+                    .map(|_| (r.u32(), r.u8() != 0, r.string()))
+                    .collect();
+                self.atoms = Some((removals, rows));
             }
         }
         #[cfg(all(exact_native, exact_dialogs))]

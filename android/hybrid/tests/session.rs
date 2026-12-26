@@ -1107,6 +1107,52 @@ fn hit_slop_arrives_with_each_mount() {
     assert_eq!(mirror.nodes[&icon].hit_slop, edges);
 }
 
+#[cfg(exact_native)]
+#[test]
+fn element_actions_follow_their_buttons() {
+    let plan = compile_plan(
+        r#"component App:
+  state quantity = 2
+  state clearable = true
+  action reset:
+    quantity = 2
+  action toggle:
+    clearable = !clearable
+  view:
+    column:
+      text "Order" aria-actions="clear" testId="order"
+      text `${quantity} boxes` aria-actions="clear reset" testId="boxes"
+      button "Reset" id="reset" press=reset testId="reset"
+      if clearable:
+        button "Clear" id="clear" press=toggle testId="clear"
+      button "Toggle" press=toggle testId="toggle"
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let [order, boxes, toggle] =
+        ["order", "boxes", "toggle"].map(|name| mirror.by_test_id(name).unwrap());
+    let generation = mirror.nodes[&toggle].generation;
+    for time in 1..=3 {
+        let reset = mirror.by_test_id("reset").unwrap();
+        let clear = mirror.by_test_id("clear");
+        assert_eq!(clear.is_some(), time != 2);
+        let clear = Vec::from_iter(clear);
+        assert_eq!(mirror.nodes[&order].actions, clear, "{time}");
+        assert_eq!(mirror.nodes[&boxes].actions, [clear, vec![reset]].concat());
+        assert!(session.press(mirror.revision, toggle, generation, time));
+        let delta = mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert!(!delta.whole && [order, boxes].iter().all(|id| delta.masks[id] & 0x80 != 0));
+    }
+}
+
 #[path = "session/scheme.rs"]
 mod scheme;
 

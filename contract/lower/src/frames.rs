@@ -1,16 +1,17 @@
 //! A browser shell's `iframe` (@ref LLP 1020.002 D1, D6, §9): the words only
 //! an `iframe` takes, and what a `partition` refuses beside it. A
 //! partitioned frame is a top-level page with its own storage, so nothing
-//! may reach the app from it: no `sandbox` (WebKit cannot sandbox a
-//! top-level page, so the host would have to fail open), no message bridge,
-//! and no bundled or `app:/` source (the `exact-app` scheme a remote page
-//! must never reach).
+//! may reach the app from it unless the app names the origins it trusts: no
+//! `sandbox` (WebKit cannot sandbox a top-level page, so the host would have
+//! to fail open), no `message` without `messageOrigins`, and no bundled or
+//! `app:/` source (the `exact-app` scheme a remote page must never reach).
 use crate::{err, LowerError};
 use contract_syntax::{Attr, Expr};
 
 /// What only an `iframe` takes.
-const FRAME_ONLY: [&str; 12] = [
+const FRAME_ONLY: [&str; 13] = [
     "partition",
+    "messageOrigins",
     "zoom",
     "currententrychange",
     "navigatesuccess",
@@ -73,10 +74,11 @@ pub(crate) fn check(tag: &str, positional: &[Expr], attrs: &[Attr]) -> Result<()
             a.span,
         );
     }
-    if let Some(a) = attrs.iter().find(|a| a.name == "message") {
+    let origins = attrs.iter().any(|a| a.name == "messageOrigins");
+    if let Some(a) = attrs.iter().find(|a| a.name == "message" && !origins) {
         return err(
             "lower-iframe-partition-message",
-            "an `iframe` with a `partition` has no `message`: a partitioned guest has no way to the app that a browser tab lacks",
+            "an `iframe` with a `partition` hears only the origins that the app trusts: name them, as in `messageOrigins=\"https://pay.example.com\"`, or remove `message`",
             a.span,
         );
     }
