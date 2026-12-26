@@ -1155,8 +1155,8 @@ of the device. It is 0 at a pause, at the end and while the sound waits for
 its file. A slow view gets the latest value. In a list, give the `audio` of
 each row its own `id`, such as `id=note.id`.
 
-An iOS app measures the sound that the player decodes. For a live stream (HLS)
-the resource fails, and the sound plays on.
+An iOS app that reads a level measures each of its sounds as the player decodes
+it. For a live stream (HLS) the resource fails, and the sound plays on.
 
 When a sound starts to play, a web page also reads its file for the level. Until
 it has the file, the level is 0. The resource fails, and the sound plays on, if

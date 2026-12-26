@@ -15,6 +15,8 @@ private final class AudioPeaks: Sendable {
   }
   private struct State {
     var floats = false
+    /// Where the last look was, and the place that the player went to last.
+    var (last, from) = (0, 0)
     // Twenty seconds, since a fast player reads far ahead.
     var peaks = [Peak](repeating: Peak(), count: 2000)
   }
@@ -78,13 +80,16 @@ private final class AudioPeaks: Sendable {
     }
   }
 
-  /// The highest peak of the 60 ms before a time, or of more of the file at a higher rate.
+  /// The highest peak of the 60 ms before a time, or of more of the file at a higher rate. What
+  /// lies before the place that the player went to was not heard.
   func level(at seconds: Double, rate: Float) -> Double {
     guard seconds.isFinite else { return 0 }
     let end = max(0, Int(seconds * Self.perSecond))
     let start = max(0, end - Int((6 * rate).rounded(.up)) + 1)
     return state.withLock { state in
-      (start...end).reduce(0) { level, at in
+      if end < state.last || end > state.last + Int(Self.perSecond) { state.from = end }
+      state.last = end
+      return (max(start, state.from)...end).reduce(0) { level, at in
         let peak = state.peaks[at % state.peaks.count]
         return peak.at == at ? max(level, Double(peak.value)) : level
       }
@@ -110,9 +115,11 @@ extension AudioPlayer {
     }
   }
 
+  fileprivate var isHeard: Bool { phase == .foreground && player.map { $0.rate != 0 } == true }
+
   /// How loud the player is now, or nil while it is stopped or the app is in the background.
   fileprivate func level() throws -> Double? {
-    guard let player, player.rate != 0, phase == .foreground else { return nil }
+    guard isHeard, let player else { return nil }
     guard let tap = player.currentItem?.audioMix?.inputParameters.first?.audioTapProcessor else {
       throw ModuleCallError.declaredRefusal(reason: "The sound has no track to measure.")
     }
@@ -123,8 +130,8 @@ extension AudioPlayer {
 }
 
 extension SessionView: ExactPlaybackLevels {
-  /// Looks every 60 ms while a sound with this id plays and the app shows. Otherwise it waits for
-  /// a player to start or for the app to return.
+  /// Looks every 60 ms while the app shows and one of its sounds plays, since that sound can get
+  /// this id. Otherwise it waits for a player to start or for the app to return.
   func playbackLevels(_ id: String) -> AsyncThrowingStream<Double, any Error> {
     AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { levels in
       let reading = Task { @MainActor [weak self] in
@@ -156,7 +163,8 @@ extension SessionView: ExactPlaybackLevels {
     }
   }
 
-  /// If several sounds have this id, the one that plays counts.
+  /// If several sounds have this id, the one that plays counts. Without one the level is 0, and
+  /// nil while no sound plays.
   private func playbackLevel(_ id: String) throws -> Double? {
     guard let session else { return nil }
     var nodes: [UInt32] = []
@@ -170,6 +178,6 @@ extension SessionView: ExactPlaybackLevels {
     for node in nodes {
       if let level = try (views[node] as? SceneAudioView)?.audio.level() { return level }
     }
-    return nil
+    return views.values.contains { ($0 as? SceneAudioView)?.audio.isHeard == true } ? 0 : nil
   }
 }

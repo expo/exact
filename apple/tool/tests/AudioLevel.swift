@@ -8,6 +8,7 @@ final class SessionView: UIView {
   var views: [UInt32: UIView] = [:]
 }
 @MainActor private var looks = 0
+@MainActor private var names = [(1, "spare"), (2, "note"), (3, "none"), (1, "both"), (2, "both")]
 @MainActor func exact_app_modules_elements(
   _: UnsafeMutableRawPointer, _ id: UnsafePointer<UInt8>?, _ count: Int,
   _ context: UnsafeMutableRawPointer,
@@ -15,8 +16,7 @@ final class SessionView: UIView {
 ) {
   looks += 1
   let id = String(decoding: UnsafeBufferPointer(start: id, count: count), as: UTF8.self)
-  for (node, name) in [(1, "spare"), (2, "note"), (3, "none"), (1, "both"), (2, "both")]
-  where name == id { each(context, UInt32(node)) }
+  for (node, name) in names where name == id { each(context, UInt32(node)) }
 }
 
 /// A file with one loudness for each quarter of a second. Only its last channel sounds.
@@ -204,6 +204,29 @@ struct AudioLevel {
     NotificationCenter.default.post(name: UIScene.didActivateNotification, object: nil)
     wait("no level after the return") { either.levels.contains { $0 > 0 } }
 
+    let renamed = Heard()
+    Task { await renamed.read(view.playbackLevels("late")) }
+    wait("no first level of a later id") { renamed.levels == [0] }
+    turn(0.2)
+    names.append((2, "late"))
+    wait("a playing sound that gets the id has no level") { renamed.levels.contains { $0 > 0 } }
+
+    audio.configure(source: first, flags: 1, volume: 1, rate: 1, bundle: bundle)
+    audio.configure(source: first, flags: 0, volume: 1, rate: 1)
+    wait("the sound does not reach its pause") { audio.player!.currentTime().seconds > 0.6 }
+    audio.seek(to: 0.51)
+    var silent = 0
+    wait("the sound does not go on") {
+      let level = try! audio.level() ?? 0
+      let time = audio.player!.currentTime().seconds
+      if time < 0.7 {
+        precondition(level == 0, "\(level) at \(time) of the part before the jump")
+        silent += 1
+      }
+      return level > 0
+    }
+    precondition(silent > 5, "\(silent) looks after the jump")
+
     try Data("no sound".utf8).write(to: assets.appendingPathComponent("bad.wav"))
     let missing = Heard()
     Task { await missing.read(view.playbackLevels("none")) }
@@ -212,6 +235,16 @@ struct AudioLevel {
     Task { await failing.read(view.playbackLevels("note")) }
     audio.configure(source: "app:/assets/bad.wav", flags: 0, volume: 1, rate: 1, bundle: bundle)
     wait("a file without a track has a level") { failing.failure != nil }
+
+    try FileManager.default.copyItem(
+      atPath: "clip.mp4", toPath: assets.appendingPathComponent("film.mp4").path)
+    let film = Heard()
+    Task { await film.read(view.playbackLevels("note")) }
+    audio.configure(source: "app:/assets/film.mp4", flags: 2, volume: 1, rate: 1, bundle: bundle)
+    wait("a film without a sound track has a level") { film.failure != nil }
+    turn(0.1)
+    let time = audio.player!.currentTime()
+    wait("a sound without a track to tap stops") { audio.player!.currentTime() != time }
     print("audio level passed")
   }
 }
