@@ -81,7 +81,7 @@ pub fn warnings(checked: &Checked<'_>, platform: Option<&'static str>) -> Vec<Lo
     with_text_styles(&cx, checked, &TextStyles::new(), Vec::new())
 }
 
-pub(crate) use text_styles::{TextStyle, TextStyles};
+pub(crate) use text_styles::TextStyles;
 
 pub(crate) fn with_text_styles(
     cx: &crate::cx::LowerCx,

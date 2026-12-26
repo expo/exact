@@ -3,6 +3,7 @@
 use super::*;
 
 use crate::class::omitted_style_rows;
+use crate::state_looks::StateLooks;
 
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
@@ -1104,237 +1105,27 @@ impl Lowerer<'_> {
             );
         }
         if t.node_type.is_text_leaf() {
-            // Regions have no node of their own: a `for`, `if` or `match`
-            // among a paragraph's runs produces only its runs (LLP 1011.002
-            // D1). An image in the text is the paragraph's own child, never
-            // a run's: its box is placed in the paragraph.
-            fn run(c: &Node, images: bool) -> bool {
-                match c {
-                    Node::Element { tag, .. } => {
-                        matches!(tag.as_str(), "text" | "strong" | "em" | "time")
-                            || images && tag == "image"
-                    }
-                    Node::Use { .. } | Node::Children { .. } => false,
-                    region => region.children().all(|c| run(c, images)),
-                }
-            }
-            // A `text` that holds runs, not a string or a `time` value.
-            let paragraph = !in_text
-                && tags::paragraph(tag)
-                && positional.is_empty()
-                && !expanded.iter().any(|a| a.name == "text");
-            // Columns lay a paragraph's lines out apart, which an image's
-            // place is not read from (LLP 1011.002, "Not built").
-            fn has_image(c: &Node) -> bool {
-                match c {
-                    Node::Element { tag, .. } => tag == "image",
-                    Node::Use { .. } | Node::Children { .. } => false,
-                    region => region.children().any(has_image),
-                }
-            }
-            let columns = vertical.or_else(|| {
-                expanded.iter().find(|a| {
-                    matches!(a.name.as_str(), "columns" | "column-count" | "column-width")
-                })
-            });
-            if let Some(a) = columns.filter(|_| children.iter().any(has_image)) {
-                if a.name == "writing-mode" {
-                    return err(
-                        "lower-attr-tag",
-                        "Move the inline `image` outside the `text` or remove `writing-mode`.",
-                        a.span,
-                    );
-                }
-                return err(
-                    "lower-attr-tag",
-                    format!(
-                        "`{}`: a multi-column `text` holds no `image` in its text",
-                        a.name
-                    ),
-                    a.span,
-                );
-            }
-            if let Some(bad) = children.iter().find(|c| !run(c, paragraph)) {
-                return err(
-                    "lower-leaf-children",
-                    if paragraph {
-                        "a text paragraph holds `text`, `strong`, `em` or `time` runs and `image`s"
-                    } else {
-                        "this holds `text`, `strong`, `em` or `time` runs; an `image` is the child of a `text` paragraph that holds runs alone"
-                    },
-                    bad.span(),
-                );
-            }
+            text_children::check(tag, in_text, positional, expanded, vertical, children)?;
         }
-        if let Some(styles) = &mut self.text_styles {
-            let mut style = warnings::TextStyle {
-                native: native_font,
-                parent_horizontal_flex: self.parent_horizontal_flex,
-                font: expanded
-                    .iter()
-                    .rev()
-                    .find(|a| matches!(a.name.as_str(), "font" | "font-size"))
-                    .cloned(),
-                layout: expanded
-                    .iter()
-                    .filter(|a| {
-                        matches!(
-                            a.name.as_str(),
-                            "width"
-                                | "min-width"
-                                | "max-width"
-                                | "display"
-                                | "position"
-                                | "flex"
-                                | "flex-direction"
-                                | "flex-basis"
-                                | "flex-grow"
-                                | "popover"
-                        )
-                    })
-                    .cloned()
-                    .collect(),
-            };
-            styles
-                .entry((*span, *instance, tag.clone()))
-                .and_modify(|known| {
-                    // A shared slot can have different parents but the same own style.
-                    if let Some(previous) = known.as_mut() {
-                        if previous.parent_horizontal_flex != style.parent_horizontal_flex {
-                            previous.parent_horizontal_flex = None;
-                            style.parent_horizontal_flex = None;
-                        }
-                    }
-                    if known.as_ref() != Some(&style) {
-                        *known = None;
-                    }
-                })
-                .or_insert(Some(style));
-        }
-        // @ref LLP 1121 D8 — its host-known states' looks, each row lowered
-        // as the node's own literal rows are (before the node is made: a
-        // refusal leaves no node behind).
-        let (mut look_rows, mut look_sites, mut look_omissions) =
-            (Vec::new(), Vec::new(), Vec::new());
-        for (state, attrs) in states.as_ref().map_or(&[][..], |s| s.looks.as_slice()) {
-            let mut bindings = Vec::new();
-            // Each row's origin, for the map: its part's place, the class's
-            // (by its span, as a base row's: a rewrite moves rows across
-            // `class_len`, never their spans) or the node's.
-            let mut origins = Vec::new();
-            let named = match state.as_str() {
-                "hover" => "hover",
-                _ => "focus-visible",
-            };
-            for a in attrs {
-                if capture_omissions && self.inherited_attr(a) {
-                    look_omissions.extend(omitted_style_rows(a));
-                }
-                let (mut handlers, mut surface) = (Vec::new(), None);
-                self.attr(
-                    tag,
-                    None,
-                    (a, attrs),
-                    scope,
-                    locals,
-                    &mut bindings,
-                    &mut handlers,
-                    &mut surface,
-                    None,
-                    &font,
-                )?;
-                if self.sites.is_none() {
-                    continue;
-                }
-                let of = match &class_label {
-                    Some(label) if class_spans.contains(&a.span) => {
-                        Origin::Class(label.clone(), None)
-                    }
-                    _ => Origin::Own(None),
-                };
-                origins.resize(
-                    bindings.len(),
-                    Origin::State {
-                        of: Box::new(of),
-                        state: named,
-                        span: a.span,
-                    },
-                );
-            }
-            if bindings.is_empty() {
-                continue;
-            }
-            if self.sites.is_some() {
-                look_sites.push((named, sites::style_rows(&bindings, &origins)));
-            }
-            let state = match state.as_str() {
-                "hover" => 1,
-                _ => 2,
-            };
-            look_rows.push((state, bindings));
-        }
+        self.record_text_style(tag, native_font, expanded, *span, *instance);
+        // Before the node is made: a refusal leaves no node behind.
+        let looks = states.as_ref().map_or(&[][..], |s| s.looks.as_slice());
+        let class = class_label.as_deref().map(|label| (label, &class_spans));
+        let StateLooks {
+            rows: mut look_rows,
+            sites: look_sites,
+            omissions: mut look_omissions,
+        } = self.state_looks(tag, looks, class, scope, locals, &font)?;
         look_rows.extend(from_around);
-        // Synthesize navigation IR props from declarative `routes` when not authored explicitly (LLP 1212 D2/D3).
-        let is_first_root = parent_tag.is_none() && arm.is_none() && order == 0;
-        let has_prop = |rows: &[BindingsRow], prop: exact_kernel_style::PropId| {
-            rows.iter()
-                .any(|b| b.kind == BindingKind::Prop && b.id == prop as u16)
-        };
-        if is_first_root {
-            if let Some(meta) = self.declared_routes.clone() {
-                if !has_prop(&bindings, exact_kernel_style::PropId::NavigationKey) {
-                    let key_expr = routes::top_id_expr(&meta.slot, *span);
-                    let key_code = self.expr_code(&key_expr, scope, locals)?;
-                    bindings.push(prop_row(
-                        exact_kernel_style::PropId::NavigationKey,
-                        key_code,
-                        IMPLIED,
-                    ));
-                }
-                if !has_prop(&bindings, exact_kernel_style::PropId::NavigationBack) {
-                    let back_code = self.b.constant(&Value::str(&meta.back));
-                    bindings.push(prop_row(
-                        exact_kernel_style::PropId::NavigationBack,
-                        back_code,
-                        IMPLIED,
-                    ));
-                }
-                if let Some(origins) = &mut origins {
-                    origins.resize(bindings.len(), Origin::Tag);
-                }
-            }
-        } else if let Some(entry_var) = self.route_entry_var.as_deref() {
-            let nav_exprs = self.declared_routes.as_ref().map(|meta| {
-                let arm_name = self.route_arm_name.as_deref();
-                (
-                    routes::entry_id_expr(entry_var, *span),
-                    meta.scroll_expr(entry_var, arm_name, *span),
-                )
-            });
-            if let Some((key_expr, scroll_expr)) = nav_exprs {
-                if !has_prop(&bindings, exact_kernel_style::PropId::NavigationKey) {
-                    let key_code = self.expr_code(&key_expr, scope, locals)?;
-                    bindings.push(prop_row(
-                        exact_kernel_style::PropId::NavigationKey,
-                        key_code,
-                        IMPLIED,
-                    ));
-                }
-                if let Some(scroll_expr) = scroll_expr {
-                    if !has_prop(&bindings, exact_kernel_style::PropId::NavigationScroll) {
-                        let scroll_code = self.expr_code(&scroll_expr, scope, locals)?;
-                        bindings.push(prop_row(
-                            exact_kernel_style::PropId::NavigationScroll,
-                            scroll_code,
-                            IMPLIED,
-                        ));
-                    }
-                }
-                if let Some(origins) = &mut origins {
-                    origins.resize(bindings.len(), Origin::Tag);
-                }
-            }
-        }
+        let first_root = parent_tag.is_none() && arm.is_none() && order == 0;
+        self.bind_navigation(
+            first_root,
+            *span,
+            scope,
+            locals,
+            &mut bindings,
+            &mut origins,
+        )?;
         let group = if tag == "fieldset" {
             self.group_scope(children, scope, arm, *span, &mut bindings, &mut origins)?
         } else {
