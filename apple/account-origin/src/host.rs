@@ -267,14 +267,14 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             user_info,
         } = launch;
         self.profile = user_info.map(|url| (config.auth.issuer.clone(), url));
-        let opened = store
-            .backend()
-            .trying(|| W::launch(config, product, store, directories, wake));
+        // The windows that wait open here too: the primed read goes with the scope.
+        let opened = store.backend().trying(|| {
+            let mut door = W::launch(config, product, store, directories, wake)?;
+            W::opened(&mut door, &self.shown);
+            Ok(door)
+        });
         match opened {
-            Ok(mut door) => {
-                W::opened(&mut door, &self.shown);
-                self.door = Some(door);
-            }
+            Ok(door) => self.door = Some(door),
             Err(why) => self.failure = Some(why),
         }
         self.loaded()
@@ -515,13 +515,18 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             );
             door.deliver(&call.capability, Reply::Called(Err(failure)));
         }
-        let open = door.attempt().cloned();
         self.cancel(|flight| {
             (flight.asked.as_ref()).is_some_and(|asked| cancelled.contains(asked))
         });
-        // A token exchange for an attempt that ended, or that another replaced, stops.
-        self.cancel(|flight| flight.attempt.is_some() && flight.attempt != open);
+        self.cancel_ended_exchange();
         self.follow_engine()
+    }
+
+    /// A token exchange for an attempt that ended, or that another replaced, stops.
+    fn cancel_ended_exchange(&mut self) {
+        let door = self.door.as_ref();
+        let open = door.and_then(|door| door.attempt().cloned());
+        self.cancel(|flight| flight.attempt.is_some() && flight.attempt != open);
     }
 
     /// Count a new mount for each window whose engine the door replaced, or took away:
@@ -692,6 +697,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountOrigin<B, D
             return;
         }
         self.cancel(|flight| (flight.asked.as_ref()).is_some_and(|(window, _)| *window == id));
+        self.cancel_ended_exchange();
         self.wake();
     }
 

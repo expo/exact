@@ -3,6 +3,7 @@
 use super::*;
 use crate::carrier::{Request, SendDone};
 use crate::view::{exact_account_view_error, exact_account_view_free, exact_account_view_run};
+use crate::windows::Mount;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -145,7 +146,7 @@ impl App {
     }
 
     fn notes(&mut self) -> Vec<Vec<String>> {
-        self.each(|engine| support::titles(engine))
+        self.each(support::titles)
     }
 
     fn each<T>(&mut self, read: impl Fn(&mut AccountEngine) -> T) -> Vec<T> {
@@ -167,6 +168,20 @@ impl App {
         // SAFETY: each scenario frees its views before the origin goes.
         unsafe { AccountOrigin::view_in((&mut self.origin).into(), id) }
     }
+}
+
+/// A view whose engine is no longer shown is refused; then it is freed.
+fn refused(view: *mut c_void) {
+    let mut len = 0;
+    // SAFETY: the origin made the view and is live; the text is lent until its next call.
+    let why = unsafe {
+        assert!(!exact_account_view_run(view));
+        let why = exact_account_view_error(view, &mut len);
+        std::str::from_utf8(std::slice::from_raw_parts(why, len)).unwrap()
+    };
+    assert!(why.starts_with("StaleGeneration"), "{why}");
+    // SAFETY: nothing calls the view again.
+    unsafe { exact_account_view_free(view) };
 }
 
 /// `scenario` passes as built, and fails under each of `seeds` for the reason beside it.
@@ -228,12 +243,14 @@ fn a_closed_window_ends_its_requests_and_leaves_the_others() {
             let mut app = App::signed_in(&world, seed);
             app.add(A, "from A");
             let (a, _) = app.asked(A);
+            let view = app.view(A);
             app.close(A);
             assert_eq!(
                 app.carrier.cancels(),
                 [a],
                 "the requests of the closed window"
             );
+            refused(view);
             app.carrier.release();
             app.open(5);
             app.settle();
@@ -279,20 +296,68 @@ fn every_window_leaves_at_a_sign_out_and_a_late_answer_reaches_no_one() {
             );
             assert_eq!(app.notes(), [[""; 0]; 2]);
             // A menu can keep a view on the stack past its login: it is freed later.
-            for view in old {
-                let mut len = 0;
-                // SAFETY: the origin made the view and is live; the text is lent until its
-                // next call.
-                let why = unsafe {
-                    assert!(!exact_account_view_run(view));
-                    let why = exact_account_view_error(view, &mut len);
-                    std::str::from_utf8(std::slice::from_raw_parts(why, len)).unwrap()
-                };
-                assert!(why.starts_with("StaleGeneration"), "{why}");
-                // SAFETY: nothing calls the view again.
-                unsafe { exact_account_view_free(view) };
-            }
+            old.into_iter().for_each(refused);
         },
         &[(Seed::LeavesOneOut, "a window keeps its view")],
     );
+}
+
+#[test]
+fn windows_that_wait_for_the_start_open_from_its_read() {
+    let world = World::local();
+    let mut app = App::launch(&world);
+    app.carrier.pick("acct-a");
+    app.press(A, "sign-in");
+    app.add(B, "first");
+    drop(app);
+    world.let_go();
+    let here = std::thread::current().id();
+    let calls = || {
+        let all = world.keychain.threads.lock().unwrap();
+        all.iter().filter(|(_, thread)| *thread == here).count()
+    };
+    let before = calls();
+    let (mut origin, _carrier, signal) = world.begins::<Many>(None);
+    for id in [A, B] {
+        origin.open_window(id, "/");
+    }
+    let deadline = Instant::now() + BOUND;
+    while !origin.active() {
+        let seen = signal.count();
+        origin.pump();
+        if !origin.active() {
+            signal.after(seen, deadline);
+        }
+        assert!(Instant::now() < deadline, "the origin never opened");
+    }
+    assert!(origin.partition().is_some());
+    assert_eq!(calls(), before, "Keychain calls on the pumping thread");
+}
+
+#[test]
+fn a_window_that_closes_ends_its_sign_in_at_once() {
+    let world = World::local();
+    let mut app = App::launch(&world);
+    app.carrier.hold_tokens.store(true, SeqCst);
+    app.carrier.pick("acct-a");
+    app.press(A, "sign-in");
+    let held = app.carrier.held_tokens();
+    assert_eq!(held.len(), 1);
+    app.origin.close_window(A);
+    assert_eq!(app.carrier.cancels(), held);
+}
+
+#[test]
+fn a_window_whose_partition_is_refused_shows_its_engine_again() {
+    let (mut mount, mut count) = (Mount::default(), 0);
+    let (outside, inside) = (Some((7, Phase::Outside)), Some((7, Phase::Inside)));
+    assert!(mount.follow(outside, false, &mut count));
+    assert_eq!(mount.id, 1);
+    assert!(mount.follow(inside, false, &mut count));
+    assert_eq!(mount.id, 0, "its first read has not landed");
+    assert!(!mount.follow(inside, false, &mut count));
+    assert!(mount.follow(outside, false, &mut count));
+    assert_eq!(mount.id, 2);
+    assert!(mount.follow(inside, true, &mut count));
+    assert_eq!(mount.id, 3);
 }

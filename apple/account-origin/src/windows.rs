@@ -26,11 +26,18 @@ impl Mount {
     /// partition's engine is shown once its first read `landed`, so the first revision a view
     /// presents of it holds its rows, whatever a refresh or a request waits on. Until then
     /// none is shown, and a view of the engine before it is refused.
-    fn follow(&mut self, of: Option<(u64, Phase)>, landed: bool, mounts: &mut u64) -> bool {
+    pub(crate) fn follow(
+        &mut self,
+        of: Option<(u64, Phase)>,
+        landed: bool,
+        mounts: &mut u64,
+    ) -> bool {
         if of == self.of {
             return false;
         }
         if matches!(of, Some((_, Phase::Inside))) && !landed {
+            // The engine before may come back, when the partition refuses: a mount of its own.
+            self.of = None;
             return std::mem::take(&mut self.id) != 0;
         }
         self.of = of;
@@ -211,7 +218,8 @@ impl Shows for Many {
     ) -> bool {
         let (of, mut changed) = ((door.generation(), door.phase()), false);
         for (&id, (_, mount)) in &mut mounts.windows {
-            let of = door.window_mut(id).is_some().then_some(of);
+            let open = !door.leaving() && door.window(id).is_some();
+            let of = open.then_some(of);
             #[cfg(test)]
             if mounts.seed == crate::host::tests::Seed::LeavesOneOut && of.is_none() && id != 3 {
                 continue;
