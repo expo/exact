@@ -323,6 +323,7 @@ extension UIButton {
     tintAdjustmentMode = .automatic
     configurationUpdateHandler = nil
     configuration = nil
+    if isPointerInteractionEnabled { isPointerInteractionEnabled = false }
     if image(for: .normal) != nil { setImage(nil, for: .normal) }
     if title(for: .normal) != nil { setTitle(nil, for: .normal) }
   }
@@ -336,6 +337,11 @@ extension UIButton {
       setImage(nil, for: .normal)
     }
     configuration = face
+    // UIKit draws the highlight of an iPad pointer only for a button that asks for it.
+    // A button without a window already has the device's traits.
+    if traitCollection.userInterfaceIdiom == .pad, !isPointerInteractionEnabled {
+      isPointerInteractionEnabled = true
+    }
     if configurationUpdateHandler != nil { setNeedsUpdateConfiguration() }
   }
 }

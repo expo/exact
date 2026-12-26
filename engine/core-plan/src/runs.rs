@@ -1,0 +1,148 @@
+//! The elements inside a paragraph, and the paragraphs that a native text view can show.
+use crate::sites::{node_bindings, press_handler, styles, BindingKey};
+use crate::vocab::{NodeType, PropId, StyleId};
+use alloc::vec::Vec;
+use exact_plan::{BindingKind, BindingsRow, NodesId, NodesRow, Plan};
+
+/// Whether the test holds for an element inside a paragraph.
+pub fn any_run(p: &Plan, test: impl Fn(&NodesRow) -> bool) -> bool {
+    let text = |node: &NodesRow| node.node_type == NodeType::Text as u8;
+    let mut cache = Default::default();
+    let mounts = crate::Mounts::new(p, &mut cache);
+    p.nodes.iter().any(|node| {
+        text(&node) && test(&node) && (mounts.ancestors(&node).iter()).any(|&id| text(&p.node(id)))
+    })
+}
+
+/// Whether an element inside a paragraph has such a binding.
+pub fn run_binds(p: &Plan, test: impl Fn(&BindingsRow) -> bool) -> bool {
+    any_run(p, |node| node_bindings(p, node).any(|b| test(&b)))
+}
+
+/// Whether an element inside a paragraph has padding beside its text.
+pub fn pads_runs(p: &Plan) -> bool {
+    run_binds(p, |b| {
+        b.kind == BindingKind::Style
+            && crate::support::binding(b.kind, b.id)
+                .and_then(|rule| rule.style()?.padding_side())
+                .is_some_and(|side| side % 2 == 1)
+    })
+}
+
+/// The text view must own a single paragraph and be the one drawing its lines.
+pub(super) fn native_paragraph<const SELECT: u32>(
+    mounts: &crate::Mounts<'_, SELECT>,
+    id: NodesId,
+    uikit: bool,
+    glyph_sites: &mut Option<alloc::collections::BTreeSet<u32>>,
+) -> bool {
+    use NodeType::{Control, Pressable, Text, TextInput};
+    let p = mounts.plan;
+    let promoted = glyph_sites.get_or_insert_with(|| {
+        p.nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| crate::tier2::promotions(p, n).next().is_some())
+            .map(|(i, _)| i as u32)
+            .collect()
+    });
+    for at in mounts.ancestors_until(Some(id), None, None, |_, _, _| false) {
+        let node = p.node(at);
+        // UIKit can wrap a long token in the frame the inline solver measured.
+        let native_wrap = uikit
+            && at == id
+            && crate::tier2::promotions(p, &node).all(|(style, _)| style == StyleId::OverflowWrap);
+        if (promoted.contains(&at.0) && !native_wrap)
+            || (at != id
+                && matches!(
+                    NodeType::from_wire(node.node_type),
+                    Some(Control | Pressable | Text | TextInput)
+                ))
+        {
+            return false;
+        }
+        if !promoted.is_empty()
+            && styles(p, &node).any(|(id, b)| {
+                matches!(id, StyleId::OverflowWrap | StyleId::TextAlign)
+                    && b.direct_text(p).is_none()
+            })
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// The paragraphs with nested text that a native reader cannot show and copy as one text. An
+/// element with text beside its runs is one of them. Once a plan needs the glyph renderer, it draws
+/// every paragraph with runs.
+pub(super) fn split_paragraphs<const SELECT: u32>(
+    mounts: &crate::Mounts<'_, SELECT>,
+) -> alloc::collections::BTreeSet<NodesId> {
+    let p = mounts.plan;
+    let nodes = || p.nodes.iter().enumerate();
+    if nodes().any(|(_, n)| crate::tier2::promotions(p, &n).next().is_some()) {
+        return nodes().map(|(i, _)| NodesId(i as u32)).collect();
+    }
+    let text = |id| p.node(id).node_type == NodeType::Text as u8;
+    let mut split = alloc::collections::BTreeSet::new();
+    for (_, n) in nodes() {
+        let above: Vec<_> = mounts
+            .ancestors_until(n.parent, n.arm, Some(&text), |id, _, _| !text(id))
+            .into_iter()
+            .collect();
+        let beside = |&id: &NodesId| text(id) && !crate::reads_runs(p, id);
+        if !reader_run(p, &n) || above.iter().any(beside) {
+            split.extend(above);
+        }
+    }
+    split
+}
+
+/// AppKit's reader knows the text, font, colour, press and horizontal padding of a run, and shows
+/// the run's background behind its text. It cannot hide a run.
+fn reader_run(p: &Plan, n: &NodesRow) -> bool {
+    use PropId::{AccessibilityRole, FontShorthand, Href, SemanticTag, TestId, Text};
+    use StyleId::*;
+    let mut events = n.handlers.iter().map(|h| p.handler(h).event);
+    n.node_type == NodeType::Text as u8
+        && events.all(|event| event == exact_plan::EventKind::Press)
+        && node_bindings(p, n).all(|b| match b.style_id() {
+            None => {
+                b.is_prop(Text)
+                    || b.is_prop(Href)
+                    || b.is_prop(TestId)
+                    || b.is_prop(FontShorthand)
+                    || b.is_prop(AccessibilityRole)
+                        && (!b.written
+                            || press_handler(p, n)
+                                && matches!(b.direct_text(p), Some("button" | "link")))
+                    || b.is_prop(SemanticTag) && matches!(b.direct_text(p), Some("strong" | "em"))
+            }
+            Some(UserSelect) => crate::selection_binding(p, &b),
+            Some(
+                FontSize
+                | FontWeight
+                | FontStyle
+                | FontFamily
+                | FontVariantNumeric
+                | LetterSpacing
+                | TextColor
+                | TextDecorationLine
+                | TextTransform
+                | WhiteSpace
+                | PaddingTop
+                | PaddingRight
+                | PaddingBottom
+                | PaddingLeft
+                | PaddingInlineStart
+                | PaddingInlineEnd
+                | BackgroundColor
+                | BorderRadiusTopLeft
+                | BorderRadiusTopRight
+                | BorderRadiusBottomRight
+                | BorderRadiusBottomLeft,
+            ) => true,
+            _ => false,
+        })
+}

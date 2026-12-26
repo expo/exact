@@ -7,6 +7,8 @@ use exact_engine_api::{Deadline, TestClock};
 use exact_js_value::Shape;
 use std::sync::Arc;
 
+const MAX_STARTS: u32 = 1000;
+
 #[derive(Clone)]
 enum Provider {
     Http(contract::ResolvedStream),
@@ -165,7 +167,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.engine.test_matches(path, comparison)
     }
 
-    pub(super) fn subscribe(&mut self, ticket: Ticket, table: &Table) -> bool {
+    /// Whether `ticket` belongs to a stream of the test. Two streams can close and open each
+    /// other without end, so past a limit of starts at one time a stream stays without events.
+    pub(super) fn subscribe(&mut self, ticket: Ticket, table: &mut Table) -> bool {
         let (cap, work) = &self.books.held[&ticket];
         let Some(fixture) = table.streams.get(&work.target) else {
             return false;
@@ -175,11 +179,23 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Provider::Module(_) if work.method == CALL => None,
             _ => return false,
         };
+        let mut fixture = fixture.clone();
         let start = self.engine.read_engine().now_ms();
+        if self.stream_starts.0 != start {
+            self.stream_starts = (start, 0);
+        }
+        self.stream_starts.1 += 1;
+        if self.stream_starts.1 > MAX_STARTS {
+            fixture.events = Arc::default();
+            table.error(format!(
+                "Streams started more than {MAX_STARTS} times without the clock moving, the last one for {:?}. An event opens its own stream again, or two streams open each other.",
+                work.target
+            ));
+        }
         self.streams.insert(
             ticket,
             Subscription {
-                fixture: fixture.clone(),
+                fixture,
                 start,
                 open,
                 next: 0,

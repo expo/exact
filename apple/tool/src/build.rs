@@ -129,6 +129,7 @@ pub fn app_upload(ibc: Option<&[u8]>) -> bool {
     })
 }
 
+mod page;
 mod products;
 pub(crate) use products::build_preparing;
 use products::{app_product, app_product_at};
@@ -483,6 +484,7 @@ fn build_at(
             || owner.route_bar
             || search
             || selection::uikit_navigation_chrome(&plan)
+            || selection::headers::presented(&plan)
             || hooks.native_tab_bar
             || (owner.enabled && owner.insets.routed);
         sources.swift(hooks.hrefs, "controls/LinkFeedbackControl");
@@ -538,6 +540,13 @@ fn build_at(
         sources.swift(hooks.field_atom_checks, "tool/tests/fields/FieldAtomChecks");
         hooks.atom_press_checks = simulator && app == "press-atoms" && own.config.atom_press;
         sources.swift(hooks.atom_press_checks, "tool/tests/fields/AtomPressChecks");
+        hooks.run_checks = simulator && app == "inline-runs" && enabled(exact_core_plan::pads_runs);
+        sources.swift(hooks.run_checks, "tool/tests/fields/RunChecks");
+        hooks.selected_run_checks = simulator && app == "selected-runs";
+        sources.swift(
+            hooks.selected_run_checks,
+            "tool/tests/fields/SelectedRunChecks",
+        );
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
@@ -643,10 +652,6 @@ fn build_at(
             || hooks.needs_native_hints(&plan)
             || own.config.hatches
             || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
-        // The native engine takes each header out of its page, and an observer selects it too.
-        flags.nav_chrome |=
-            (native_hints || own.config.geometry_observers) && selection::headers::presented(&plan);
-        native_hints |= flags.nav_chrome;
         sources.swift(flags.nav_chrome, "swift/Chrome");
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.shortcut_rows = !native_hints && shortcuts;
@@ -862,6 +867,10 @@ fn build_at(
             );
         }
         own.emit_wall_clock(session_archive, worker_engine, &mut header, &mut registry);
+        let page = is_resident
+            || session_archive.is_some_and(|archive| archive.page)
+            || canvas_config.is_some_and(|canvas| canvas.page);
+        own.emit_page(page, worker_engine, &mut header, &mut registry);
         registry += frame_health;
         own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);
         let captured_inputs = selected_inputs.filter(|_| origin.is_none());

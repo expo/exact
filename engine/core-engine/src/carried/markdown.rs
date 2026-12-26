@@ -57,6 +57,7 @@ fn styled(pieces: Vec<exact_markdown::Piece>, style: &ComputedStyle) -> Vec<Owne
                 decorations: decorations | if piece.strike { 2 } else { 0 },
                 color_rgba: 0,
                 language: typography.language,
+                ..Default::default()
             }
         })
         .collect()

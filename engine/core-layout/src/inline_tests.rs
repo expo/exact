@@ -395,6 +395,7 @@ fn tier2_multi_run_inline_spans_and_env_revision_invalidation() {
                     overflow_wrap: 0,
                     color_rgba: 0x007A_FFFF,
                     decorations: 1, // underline
+                    ..Default::default()
                 },
                 OwnedTextRun {
                     whitespace: 0,
@@ -412,6 +413,7 @@ fn tier2_multi_run_inline_spans_and_env_revision_invalidation() {
                     overflow_wrap: 0,
                     color_rgba: 0xFF3B_30FF,
                     decorations: 2, // line-through
+                    ..Default::default()
                 },
             ])),
         )

@@ -570,8 +570,8 @@ impl Selected {
             self.config.context_events = crate::selection::context_events(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
             self.config.localized = exact_origin_state::time::reads_region(plan);
-            self.config.wall_clock =
-                exact_origin_state::time::reads_wall_clock(plan) || plan.has_live_sources();
+            self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
+            self.config.page = exact_core_plan::host_facts::reads_window_visibility(plan);
             self.config.root_settings = plan.root_settings_required();
             self.config.later_rows = exact_core_plan::lists::opens_long_pages(plan);
             let mut gaps = exact_core_link::ProductGaps::default();
@@ -757,7 +757,7 @@ pub fn link_wall_clock(header: &mut String, swift: &mut String, worker: bool, or
 #[path = "core_product_tests.rs"]
 mod tests;
 #[cfg(test)]
-pub(super) use tests::command;
+pub(super) use tests::{command, registered_product};
 
 #[cfg(test)]
 #[path = "menu_hooks_tests.rs"]

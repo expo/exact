@@ -428,6 +428,15 @@ pub(crate) struct PackageUse<'a> {
     pub(crate) operations: BTreeMap<&'a str, Option<(&'a Path, Span)>>,
 }
 
+/// The listed packages outside `used`. A `local/` package can be listed without a use.
+pub(crate) fn unused_packages(manifest: &Manifest, used: &BTreeSet<&str>) -> BTreeSet<String> {
+    let packages = roster(&manifest.json["packages"]).into_keys();
+    packages
+        .filter(|name| !name.starts_with("local/") && !used.contains(name))
+        .map(str::to_owned)
+        .collect()
+}
+
 pub(crate) fn check_packages<'a>(
     app: &Path,
     issues: &mut Issues<'_>,
@@ -435,7 +444,7 @@ pub(crate) fn check_packages<'a>(
     target: Option<&str>,
     used: &[PackageUse<'a>],
     saved: &[PackageUse<'a>],
-    complete: bool,
+    unused: &BTreeSet<String>,
 ) {
     let json = &manifest.json;
     let packages = roster(&json["packages"]);
@@ -450,7 +459,7 @@ pub(crate) fn check_packages<'a>(
             if let Err(why) = exact_module_schema::local::slug(name) {
                 issues.named("contract-use-local", &entry.pointer, name, why);
             }
-        } else if complete && !names.contains(name) {
+        } else if unused.contains(*name) {
             issues.named(
                 "manifest-package-unused",
                 &entry.pointer,

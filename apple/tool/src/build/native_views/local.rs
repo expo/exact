@@ -48,6 +48,8 @@ pub struct Packages {
     pub views: bool,
     pub calls: bool,
     pub background_calls: bool,
+    /// Swift that runs the providers granted `app.launch`.
+    launch: String,
     pub hatches: Vec<String>,
 }
 
@@ -343,6 +345,9 @@ fn resolve_packages(
             let folder = provider.directory.with_file_name("rust");
             Some(Library::new(&schema, target, folder, provider.library)?)
         };
+        let launches = access.names.iter().any(|name| name == local::LAUNCH);
+        reject_if!(launches && library.is_some() =>
+            "{id} requires {}, which needs a provider written in Swift", local::LAUNCH);
         let mut bindings = if let Some(library) = &library {
             library.swift(&module)
         } else {
@@ -364,6 +369,19 @@ fn resolve_packages(
             super::views::emit(&schema, &module, &provider_type, &mut bindings);
             bindings
         };
+        if launches {
+            // A provider without `launch()` fails to compile here.
+            writeln!(
+                bindings,
+                "@MainActor public func {module}Launch(_ module: ExactModule) {{ (module as? {provider_type})?.launch() }}"
+            )
+            .unwrap();
+            writeln!(
+                result.launch,
+                "  if let module = host.module({module}Provider()) {{ {module}Launch(module) }}"
+            )
+            .unwrap();
+        }
         // Updates may use any public sibling of this package. Generate the
         // complete dispatch table while keeping unselected packages absent.
         result.views |= !schema.views.is_empty();
@@ -755,7 +773,7 @@ impl Packages {
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
         reject_if!(!self.can_register() =>
-            "the installed host supports only local providers without temporary files");
+            "the installed host supports only local providers without temporary files or app.launch");
         fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
         let mode = Composition::Installed(sdk_dir);
         let mut flags = development_flags(ctx.sdk_name, ctx.cache, "");
@@ -875,7 +893,10 @@ impl Packages {
     }
 
     fn can_register(&self) -> bool {
-        !self.temporary_files && self.legacy.is_empty() && self.legacy_root.is_none()
+        !self.temporary_files
+            && self.launch.is_empty()
+            && self.legacy.is_empty()
+            && self.legacy_root.is_none()
     }
 
     /// SwiftPM keeps its own checkout and build directory with the app.
@@ -1035,6 +1056,14 @@ impl Packages {
             }
             registry.push_str("  }\n}\n");
         }
+        if !self.launch.is_empty() {
+            writeln!(
+                registry,
+                "@MainActor func launchAppModules(_ host: AppModuleHost) {{\n{}}}",
+                self.launch
+            )
+            .unwrap();
+        }
         if self.has_hatches() {
             registry.push_str(
                 "@MainActor func exactAppHatch(_ name: String) -> ExactModule.Type? {\n  switch name {\n",
@@ -1043,6 +1072,24 @@ impl Packages {
                 writeln!(registry, "  case {word:?}: return exactModule").unwrap();
             }
             registry.push_str("  default: return nil\n  }\n}\n");
+        }
+    }
+
+    /// Only the parts of the module host that a selected provider uses.
+    fn add_host_sources(&self, sdk: &str, sources: &mut Vec<PathBuf>) {
+        let host = root().join("apple/native-views");
+        sources.push(host.join("NativeProviders.swift"));
+        if self.calls {
+            sources.push(host.join("NativeCalls.swift"));
+        }
+        if !self.launch.is_empty() {
+            sources.push(host.join("ModuleLaunch.swift"));
+        }
+        if self.views {
+            sources.push(host.join("NativeMount.swift"));
+        }
+        if !self.legacy.is_empty() && sdk != "macosx" {
+            sources.push(host.join("ExactHatchProvider.swift"));
         }
     }
 
@@ -1145,17 +1192,7 @@ impl Packages {
                 args.push("-lExactModules".into());
             }
         }
-        let host = root().join("apple/native-views");
-        sources.push(host.join("NativeProviders.swift"));
-        if self.calls {
-            sources.push(host.join("NativeCalls.swift"));
-        }
-        if self.views {
-            sources.push(host.join("NativeMount.swift"));
-        }
-        if !self.legacy.is_empty() && ctx.sdk_name != "macosx" {
-            sources.push(host.join("ExactHatchProvider.swift"));
-        }
+        self.add_host_sources(ctx.sdk_name, sources);
         sources.extend(self.legacy.iter().cloned());
         self.emit_registration(&mut registry, mode);
         if separate {

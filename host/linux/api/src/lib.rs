@@ -176,23 +176,37 @@ fn command_control(name: &str) -> bool {
 }
 
 fn interactions(plan: &Plan, drawing: bool) -> Interactions {
-    use exact_core_plan::BindingKey;
+    use exact_core_plan::{native_tables::binding_uses_menu_placement, BindingKey};
     use PropId::*;
     let mut motion = false;
     let commands = presenter::commands(plan);
     let mut collection_commands = commands.editor;
+    let mut placed = false;
     let other_commands = commands.open_window || reads_page(plan);
     for b in plan.bindings.iter().filter(|b| b.kind == BindingKind::Prop) {
         match PropId::from_wire(b.id) {
             Some(Dataset) => motion |= exact_core_link::literal_gesture(plan, &b).is_some(),
             Some(ReorderFor | ReorderGroup | HeightDragFor) => motion = true,
             Some(AccessibilityKeyShortcuts) => collection_commands |= !drawing,
+            Some(MenuPlacement | MenuRemove | Title) if cfg!(feature = "tray") => placed = true,
             Some(MenuPlacement | MenuRemove | MenuKeys | Title) => collection_commands = true,
             Some(SemanticTag) => collection_commands |= b.direct_text(plan) == Some("label"),
             Some(Type) => collection_commands |= b.direct_text(plan).is_some_and(command_control),
             _ => {}
         }
     }
+    // The panel shows a status item with its `title` and Quit. None of them needs a menu bar.
+    collection_commands |= cfg!(feature = "tray")
+        && placed
+        && plan.nodes.iter().any(|n| {
+            let bindings = || n.bindings.iter().map(|id| plan.binding(id));
+            let item = bindings().any(|b| binding_uses_menu_placement(plan, &b, "status"));
+            let quit = |s: &str| s.split_whitespace().eq(["status-quit"]);
+            bindings().any(|b| {
+                !item && (b.is_prop(MenuPlacement) || b.is_prop(Title))
+                    || b.is_prop(MenuRemove) && !b.direct_text(plan).is_some_and(quit)
+            })
+        });
     collection_commands |= plan.nodes.iter().any(|n| {
         NodeType::from_wire(n.node_type) == Some(NodeType::TextInput)
             && n.bindings
@@ -208,10 +222,10 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
 }
 
 pub use presenter::{
-    context_menus, field_groups, unsupported, DataWindow, MotionWindow, HIDE_REPAIR, TRAY,
+    context_menus, field_groups, menus, unsupported, DataWindow, MotionWindow, HIDE_REPAIR, TRAY,
     TRAY_REPAIR, VIDEO_REFUSAL,
 };
-use presenter::{package_protocol, viewport_only};
+use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
 
 pub fn describe(root: &Path, plan: &Plan, dev: bool) -> Result<App, String> {
@@ -562,14 +576,14 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     } else {
         collection
     };
-    if context_menus(p) && (collection || !presenter.context_menus()) {
+    if context_menus(p) && (collection && !COLLECTION_MENUS || !presenter.context_menus()) {
         return Err("This Linux window has no context menus. Remove contextmenu and contextPopover and put the actions on buttons.".into());
     }
     if status_item(p) {
         if cfg!(not(feature = "tray")) {
             return Err(TRAY_REPAIR.into());
         }
-        if collection || !presenter.status_items() {
+        if !presenter.context_menus() {
             return Err(presenter::STATUS_REFUSAL.into());
         }
     }
@@ -699,16 +713,22 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             if command != prop_value(PropId::Commandfor).is_some() || (command && !button) {
                 return Err("A collection dialog command needs a button and commandfor".into());
             }
-            if (prop_value(PropId::MenuPlacement).is_some()
-                || prop_value(PropId::AccessibilityKeyShortcuts).is_some())
+            let placement = prop_value(PropId::MenuPlacement);
+            let status = COLLECTION_MENUS
+                && placement.as_ref().is_some_and(|b| {
+                    exact_core_plan::native_tables::binding_uses_menu_placement(p, b, "status")
+                });
+            if (placement.is_some() || prop_value(PropId::AccessibilityKeyShortcuts).is_some())
                 && (!button
                     || (!command
+                        && !(COLLECTION_MENUS && target)
+                        && !status
                         && !n
                             .handlers
                             .iter()
                             .any(|i| p.handler(i).event == exact_plan::EventKind::Press)))
             {
-                return Err("A collection menu item or shortcut needs a button with a press action or dialog command".into());
+                return Err("A collection menu item or shortcut needs a button with an action, menu or dialog command".into());
             }
         }
         if let Some(b) = prop_value(PropId::Popovertarget).filter(|_| !hints.is_empty()) {
@@ -735,7 +755,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             checked_bindings.extend(n.bindings.iter().filter(surface).map(|k| k.0));
         }
         if root || target || action || popup || named || (area.is_some() && !hint) {
-            if collection {
+            if collection && !COLLECTION_MENUS {
                 return Err("Use buttons without popover menus in a Linux collection.".into());
             }
             if presenter == Provider::Regions

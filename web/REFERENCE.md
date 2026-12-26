@@ -455,7 +455,7 @@ before its page's view loads, so the browser requests no view that a guard
 refuses. The file of that view stays public. The first page of a tab loads
 when the tab first shows. A list that shows every tab at once needs all of
 them at the start. Shells with cookie sign-in, a drawing, a world, a height
-drag or no qualifying views keep one script. So do shells whose `outlet` has
+drag, a tool for the browser's assistant or no qualifying views keep one script. So do shells whose `outlet` has
 a guard that waits for a resource. So does an app whose own module or
 installed provider has code that can start a worker, run Wasm or `eval`, or
 load a script. An app with a live Markdown reader splits in that case too,
@@ -927,6 +927,10 @@ if id != "":
 
 A standalone document can read `width`, `height`, `pointer`, `devicePosture`,
 `horizontalViewportSegments` and `verticalViewportSegments` from `exactViewport()`.
+`hover: string` and `anyHover: string` follow the `(hover: hover)` and `(any-hover: hover)`
+media queries, and `anyPointer: string[]` lists the `any-pointer` keywords that match.
+`visualViewport` is a record of `width`, `height`, `offsetLeft`, `offsetTop` and `scale`, read
+from `window.visualViewport` at most once a frame. A page with no read adds no listener.
 `accessibilityTextSize: bool` is always false. Browsers have no native text size categories.
 `arrangementAvailable: bool` is false. Use the authored pane layout in a browser.
 `screenReader: string` is always `"unknown"`. A browser document does not
