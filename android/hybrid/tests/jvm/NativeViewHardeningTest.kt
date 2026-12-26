@@ -642,6 +642,7 @@ internal object NativeViewHardeningTest {
                     object : ExactNativeInstance(emitter) {
                         override val view = View(ctx)
                         override fun setProps(props: Map<String, String>) {}
+                        override fun command(name: String, arguments: Map<String, Any?>) = "$name ${arguments["count"]}"
                         override fun destroy() { destroyed++ }
                     }.also { mounted.add(it) }
                 },
@@ -683,7 +684,14 @@ internal object NativeViewHardeningTest {
         binding.isHidden = true
         requireTrue(key !in host.captureCommandTargets()) { "hidden targets must not shadow a visible command" }
         binding.isHidden = false
-        val token = host.captureCommandTargets().getValue(key).first
+        val (token, command) = host.captureCommandTargets().getValue(key)
+        requireEquals("undo 2", command("undo", mapOf("count" to 2)), "a command returns the answer of its view")
+        fun refusesCommand(why: String) = requireTrue(
+            runCatching { command("undo", emptyMap()) }.exceptionOrNull() is ExactTargetGone
+        ) { why }
+        binding.isHidden = true
+        refusesCommand("a queued command must not reach a view that was hidden")
+        binding.isHidden = false
         fun props(json: String) {
             host.applyTail(encodeExnvTail(false, listOf(Triple(1, "camera", json))), deltaWhole = false)
             host.sync(failClosed = true)
@@ -692,6 +700,7 @@ internal object NativeViewHardeningTest {
         requireTrue(key !in host.captureCommandTargets()) { "removed command target" }
         props("""{"@exact:id":"preview"}""")
         requireTrue(host.captureCommandTargets().getValue(key).first !== token) { "reused ID must get a fresh token" }
+        refusesCommand("a queued command must not reach a view that took over its ID")
         host.onDestroy()
     }
 

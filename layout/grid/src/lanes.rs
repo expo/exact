@@ -466,7 +466,7 @@ impl GridFrame {
                 let style = tree.style(placement.items[index].node);
                 let own_axis = stack ^ usize::from(geometry.space.orthogonal_flow);
                 let stretches = geometry.align[stack] == AlignSelf::Stretch;
-                let grows = style.size[own_axis] == LengthValue::Auto;
+                let grows = style.size[own_axis].is_auto();
                 if free > 0 && lanes.aligned && (grows || !stretches) {
                     geometry.size[stack] = unit(i64::from(size.raw()) + free);
                     if stretches {

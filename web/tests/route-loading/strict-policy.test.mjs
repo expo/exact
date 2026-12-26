@@ -317,6 +317,17 @@ test('a publication serves from another folder, and only beside the record of it
   await refusesToListen(out, /delivered\/web\/regions\/\S+ is missing/);
 }, 60000);
 
+test('the record of `exact build web` serves its site under the recorded policy', async () => {
+  const app = join(work, 'app'), out = join(work, 'verb-site'), cli = await publicationCLI();
+  const built = Bun.spawnSync([cli, 'build', 'web', '--release', '--out', out, '--json'], {cwd: app});
+  assert.equal(built.exitCode, 0, built.stdout.toString() + built.stderr.toString());
+  writeFileSync(out + '.json', built.stdout);
+  const {regions} = JSON.parse(built.stdout).result;
+  await withPublicationHost(out, origin => checkResponsePolicy(origin, regions.policies['index.html']));
+  writeFileSync(join(out, 'index.html'), 'edited');
+  await refusesToListen(out, /Publication file has changed: index.html/);
+}, 60000);
+
 test('ordinary directories ignore sibling publication records', async () => {
   const out = join(work, 'origin');
   mkdirSync(out);

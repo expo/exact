@@ -67,6 +67,28 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 - On Linux, `aria-describedby` works on buttons, links, checkboxes, switches, sliders and text fields, including `textarea`. A `select` and a date, time or file input keep a description of their own, such as the current value.
 - Put help that everyone needs in visible text.
 
+### Give a button other names for Voice Control
+
+A person who uses Voice Control says "Tap" and the name of a button. A long name is hard to say, and a symbol has no visible name to read. On iOS and macOS, list the names that a person may say:
+
+```contract
+component App:
+  state playing = false
+  action toggle:
+    playing = !playing
+  view:
+    main:
+      button (playing ? "Stop" : "Play Japanese pronunciation") press=toggle -exact-input-labels=(playing ? ["Stop"] : ["Play Japanese pronunciation", "Listen", "Replay"])
+```
+
+- Put the best name first. Voice Control shows it when a person asks for the names on the screen, and accepts all of them.
+- Include the words on the button, because a person says what they see. A list replaces the name of the button for Voice Control.
+- VoiceOver still reads the button's own name.
+- Translate each name like any other text of your app. A name can hold any character.
+- An empty list gives Voice Control the button's own name again.
+- macOS reads the list from version 14.
+- The web, Android, Linux and Windows refuse the attribute. Give the button one short `aria-label` there.
+
 ## Read a title before the label above it
 
 A screen reader follows the order of the elements in the view, not where they are drawn. Write a row in the order it should be read, then use CSS `order` to move an element on screen:
@@ -302,6 +324,33 @@ With VoiceOver on "Example sentence", "Listen" is in the Actions rotor on iOS an
 - Each id is a literal `id` of a `button` with `press` in the same component. In a list, put both in the same row.
 - Use the attribute on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role. Put the named button beside a merged box, not inside it: on iOS and Android, a box that holds a visible button is not a single stop. Keep the button visible for everyone else.
 - Browsers are still adding support, so a web reader may have only the button. Linux and Windows refuse the attribute, and `exact check` names the line to change.
+
+### Choose where VoiceOver's touch starts
+
+On iOS, a person can double-tap and hold with VoiceOver, then drag. The app gets an ordinary touch that starts in the middle of the element. In a recording's waveform, that would move the playhead to the middle. Let the touch start at the playhead instead:
+
+```contract
+component App:
+  state progress = 80
+  state width = 0
+  action sized(w: number, h: number):
+    width = w
+  action seek(e: PointerEvent):
+    progress = width > 0 ? max(0, min(100, e.offsetX * 100 / width)) : progress
+  action restart:
+    progress = 0
+  view:
+    main:
+      column role="button" aria-label="Recording" height=80 resize=sized press=restart pointerdown=seek -exact-accessibility-activation-point=`${progress}% 50%`:
+        box width=`${progress}%` height="100%" background-color="AccentColor"
+```
+
+- The value is a point in the element, written as in `transform-origin`: a distance from the left edge, then one from the top edge. Use percentages, lengths in `px`, or words such as `right top`. The left edge is the left one in a right-to-left layout too.
+- Give a box a `role` and a name, so that VoiceOver can reach it. A `text` or a control needs neither.
+- The point follows the element as the page scrolls or the element changes its size.
+- A double tap without holding still runs `press`, without a pointer.
+- iOS uses the point from version 17. Before that, and for a computed text that is no point, the touch starts in the middle.
+- Every other host refuses the attribute.
 
 ### Keep details behind a short name
 

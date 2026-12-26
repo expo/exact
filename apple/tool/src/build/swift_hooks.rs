@@ -317,6 +317,7 @@ pub(super) struct SwiftHooks {
     /// `host.ios.infoPlist` gives that menu items of its own.
     pub icon_items: bool,
     pub button_hints: bool,
+    pub access_options: bool,
     pub textarea: bool,
     pub field_selection: bool,
     pub smart_typing: bool,
@@ -850,15 +851,17 @@ struct HistoryPop {
             self.document_head, "updateDocumentTitle(contextChanged: Bool, revision: Revision)";
             self.accessibility, "presentAccess(_ view: UIView, _ id: UInt32, inert: @autoclosure () -> Bool? = nil)";
             self.accessibility, "retireAccess(_ id: UInt32)";
-            self.button_hints, "controlHint(_ id: UInt32, _ scene: Snapshot) -> String?" => r"
+            self.button_hints, "controlHint(_ id: UInt32, _ scene: Snapshot) -> String?" =>
+                swift(self.access_options, "accessAdvice(scene, id).hint", r"
     let hint = stringBytes { exact_snapshot_side_text(scene.raw, SceneTable.advisorytitle.rawValue, UInt64(id), $0) }
     return hint.isEmpty ? nil : hint
-  ", "nil";
-            self.button_hints, "applyControlHint(_ view: NSObject, _ node: ExactSceneNode, _ scene: Snapshot)" => r"
+  "), "nil";
+            self.button_hints, "applyControlHint(_ view: NSObject, _ node: ExactSceneNode, _ scene: Snapshot)" =>
+                swift(self.access_options, "applyAccessAdvice(view, node, scene)", r"
     if node.kind != SceneKind.nativeview.rawValue {
       view.accessibilityHint = controlHint(node.node, scene)
     }
-  ";
+  ");
             self.accessibility && self.button_hints, "applyViewlessHint(_ node: ExactSceneNode, _ scene: Snapshot)" => r"
     if let element = accessObjects[node.node]?.1 { applyControlHint(element, node, scene) }
   ";

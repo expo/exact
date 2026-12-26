@@ -62,7 +62,7 @@ internal inline fun computeUnderlayStackZ(
     @Suppress("UNUSED_PARAMETER") rootOverride: Int = 0,
 ): Map<Int, Float> = emptyMap()
 
-internal typealias CommandTargets = Map<Pair<String, String>, Pair<Any, (String, Map<String, Any?>) -> Unit>>
+internal typealias CommandTargets = Map<Pair<String, String>, Pair<Any, (String, Map<String, Any?>) -> Any?>>
 internal inline fun NativeViewHostSlot.captureCommandTargets(): CommandTargets? = null
 
 internal inline fun NativeViewHostSlot.observeNativeUpdates(

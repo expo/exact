@@ -105,7 +105,7 @@ pub fn unlinked_wakelock(plan: &Plan) -> Option<(&'static str, &'static str)> {
     ))
 }
 
-/// A shared host has no sound player (LLP 1096 D8).
+/// Of the shared hosts, only that of `exact dev ios` has a sound player (LLP 1096 D8).
 pub fn unlinked_sounds(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::sounds_required(plan).then_some((
         "table.sounds",
