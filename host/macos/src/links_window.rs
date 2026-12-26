@@ -266,6 +266,16 @@ pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, sw
             include_str!("../swift/PlainReplacement.swift")
         }
     ] else "struct MacTextReplacement {\n  init(_ host: SessionView, _ ids: @autoclosure () -> [UInt32]) {}\n  func owns(_ id: UInt32, _ generation: UInt32) -> Bool { false }\n  @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false }\n}\n");
+    swift_sources!(swift; selected.archive_plan.text_ranges => [
+        include_str!("../../../apple/selection/EditorText.swift"),
+        include_str!("../swift/RangeCommits.swift")
+    ] else r#"@inline(__always) func macTextChanged<T>(_: T) {}
+@inline(__always) func macTextName<T>(_: T) -> String { "" }
+@MainActor @inline(__always) func addMacPressRange(_ host: SessionView, _ button: UInt32, to value: inout String) {}
+struct MacRangeCommits {
+  @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false }
+}
+"#);
     hooks! { swift, selected.select_text;
         @MainActor "selectMacFieldText(_ host: SessionView, _ id: UInt32)" => [r#"{
   guard let field = appSearchField(host, id) ?? host.views[id], macFieldNodeId(field) == id,
@@ -507,7 +517,7 @@ extension ExactWindow {
   @inline(__always) func postKey(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ event: NSEvent, composing: Bool = false) -> Bool {
     postAppNativeEvent(session, target, 6, macKeyboardPayload(event, composing: composing), snapshot)
   }
-  @inline(__always) func post(_ host: SessionView, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ activation: UInt64 = 0) -> Bool {
+  @inline(__always) func post(_ host: SessionView, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ activation: UInt64 = 0, _ value: String = "") -> Bool {
     postAppPress(host.session!, target, snapshot)
   }
 }

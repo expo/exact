@@ -1,6 +1,8 @@
 //! Project only the app approvals used by a selected Apple provider.
 use super::*;
-use exact_plan_analysis::device::{Device, DEVICES};
+use exact_plan_analysis::device::{
+    cloudkit_container, Device, CLOUDKIT_CONTAINERS, CLOUDKIT_ENVIRONMENT, DEVICES,
+};
 
 #[derive(Default, serde::Serialize)]
 pub struct AppleAccess {
@@ -17,6 +19,9 @@ pub struct AppleAccess {
     pub live_activities: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub passkey_domain: Option<String>,
+    /// The CloudKit container that the grant names. Without one it follows the iOS bundle ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icloud_container: Option<String>,
     /// iOS `Info.plist` keys set to true. A release pins them through `names`.
     #[serde(skip)]
     pub flags: BTreeSet<&'static str>,
@@ -61,6 +66,7 @@ impl From<String> for AppleAccessError {
 
 pub(super) const CALLS: &str = "device.calls";
 pub(super) const PUSH: &str = "device.calls-push";
+pub const CLOUDKIT: &str = "device.cloudkit";
 const LIVE_ACTIVITIES: &str = "device.live-activities";
 pub(super) const NO_PUSH: &str =
     "Remove device.calls-push. Exact cannot wake the app for a VoIP push. \
@@ -99,6 +105,13 @@ pub(super) fn check_background_requirements(
             ));
         }
     }
+    if requires(CLOUDKIT) && target != Target::Ios {
+        return Err(format!(
+            "{CLOUDKIT} is iOS only. On {}, select a module without it. \
+             That module can reach the container through CloudKit Web Services.",
+            target.as_str()
+        ));
+    }
     let rows: Vec<_> = capabilities(grants)
         .filter_map(|name| Some((name, row(name)?)))
         .collect();
@@ -135,6 +148,51 @@ fn row(name: &str) -> Option<&'static Device> {
             .filter(|name| !name.starts_with("geolocation"))?,
     };
     DEVICES.iter().find(|row| row.name == name)
+}
+
+/// The row of a device whose iOS entitlements the build signs. Both signers check these.
+fn signed_row(name: &str) -> Option<&'static Device> {
+    row(name).filter(|row| matches!(row.name, "health-read" | "health-write" | "cloudkit"))
+}
+
+/// Whether this grant line of `app.json` can add an iOS signing entitlement.
+pub fn signs_entitlements(line: &str) -> bool {
+    line.split_whitespace()
+        .next()
+        .and_then(signed_row)
+        .is_some()
+}
+
+/// What a device's capability signs on iOS.
+pub fn ios_entitlements(
+    name: &str,
+    app_id: &str,
+    container: Option<&str>,
+    development: bool,
+) -> BTreeMap<String, Value> {
+    let Some(row) = signed_row(name) else {
+        return BTreeMap::new();
+    };
+    let value = |key: &str| match key {
+        CLOUDKIT_CONTAINERS => {
+            vec![container.map_or_else(|| format!("iCloud.{app_id}"), str::to_owned)].into()
+        }
+        CLOUDKIT_ENVIRONMENT if development => "Development".into(),
+        CLOUDKIT_ENVIRONMENT => "Production".into(),
+        _ => (row.ios_entitlement_values.iter())
+            .find(|(name, _)| *name == key)
+            .map_or(Value::Bool(true), |(_, values)| (*values).into()),
+    };
+    (row.ios_entitlements.iter())
+        .map(|key| ((*key).into(), value(key)))
+        .collect()
+}
+
+/// The container named by the CloudKit grant in `app.json`.
+pub fn icloud_container(manifest: &Value) -> Result<Option<String>, String> {
+    let container = cloudkit_container(grant_lines(manifest))
+        .map_err(|errors| format!("app.json grants: {}", errors.join("; ")))?;
+    Ok(container.map(str::to_owned))
 }
 
 fn mac_location(name: &str) -> Option<&'static Device> {
@@ -377,6 +435,10 @@ pub fn apple_access(
             }
             passkeys::GRANT => {
                 result.passkey_domain = Some(passkeys::rp_id(&manifest)?.into());
+                continue;
+            }
+            CLOUDKIT => {
+                result.icloud_container = icloud_container(&manifest)?;
                 continue;
             }
             LIVE_ACTIVITIES => {

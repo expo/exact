@@ -42,6 +42,7 @@ pub(crate) struct Features {
     text_selection: bool,
     border_patterns: bool,
     box_shadows: bool,
+    image_blur: bool,
     hit_slop: bool,
     press: bool,
     tier2: bool,
@@ -127,6 +128,7 @@ impl Features {
             text_selection,
             border_patterns: link::plan_uses_border_patterns(plan),
             box_shadows: link::plan_uses_box_shadow(plan),
+            image_blur: link::plan_uses_foreground_blur(plan),
             hit_slop: link::plan_uses_hit_slop(plan),
             press: link::plan_uses_press_feedback(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
@@ -195,6 +197,7 @@ impl Features {
             (self.select, "pickers", "SelectMenu"),
             (self.border_patterns, "paint", "BorderPattern"),
             (self.box_shadows, "paint", "BoxShadow"),
+            (self.image_blur, "paint", "ImageBlur"),
             (self.hit_slop, "geometry", "HitSlop"),
             (self.press, "press", "PressFeedback"),
             (self.gradients, "gradients", "ExactGradients"),
@@ -212,6 +215,7 @@ impl Features {
             (self.images, "images", "AppFiles"),
             (self.images, "images", "AppImages"),
             (self.images, "images", "ImageDiskCache"),
+            (self.images, "images", "ImageShrink"),
             (self.images, "images", "ImageStore"),
             (self.image_data, "images", "ImageData"),
             (self.images && self.image_sizes, "images", "ImageSizes"),
@@ -470,6 +474,7 @@ pub(crate) fn compile_rust(
                     .then_some("--features=border-patterns"),
             )
             .args(features.box_shadows.then_some("--features=box-shadows"))
+            .args(features.image_blur.then_some("--features=image-blur"))
             .args(features.hit_slop.then_some("--features=hit-slop"))
             .args(features.press.then_some("--features=press"))
             .args(["--target", RUST_TARGET])

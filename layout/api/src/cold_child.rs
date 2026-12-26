@@ -180,6 +180,7 @@ impl ColdObs {
             measure_unconstrained_block: false,
             intrinsic_sizes: None,
             max_content_only: false,
+            allows: false,
             held: false,
         }
     }

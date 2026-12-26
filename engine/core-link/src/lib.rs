@@ -45,19 +45,22 @@ use links::{
 mod native;
 pub use native::{
     admit_appkit, admit_appkit_with_sites, admit_ios, admit_ios_account, admit_ios_with_sites,
-    android_presenter_refusals, app_clipboard_writer, check_android_commands,
+    android_presenter_refusals, android_target, app_clipboard_writer, check_android_commands,
     check_android_source_plan, clipboard_writer, each_uikit_style, emit, emit_android, emit_appkit,
     emit_appkit_development, emit_apple_with_sites, emit_images, emit_images_tier2,
     emit_module_development, emit_native, emit_native_with_colours, emit_tier2, emit_uikit,
     emit_uikit_development, enable_plan_updates, length_refusals, linked_styles, paint_refusal,
     refused_filter, uikit_filter_repair, uikit_paint_repair, unlinked_uikit_paint, AppkitGaps,
     IosArchive, PaintGap, PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal,
-    ProductGaps, ANDROID_STYLES, COMPUTED, FILTER_VALUE, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
+    ProductGaps, ANDROID_FILTER_REPAIR, ANDROID_STYLES, COMPUTED, FILTER_VALUE,
+    UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod post_stream;
 pub use post_stream::PostStream;
 mod predicates;
+mod reach;
+pub use reach::{instruction, kinds, Reach};
 pub mod reader;
 mod style;
 mod style_entries;
@@ -277,7 +280,7 @@ fn link_product<const EMIT: bool>(
     tier2: bool,
     native_target: Option<NativeTarget>,
     literal_colours: bool,
-    module_development: bool,
+    reach: Reach,
     sites: &mut ProductGaps,
 ) -> Result<(String, bool, u32), String> {
     let _batch = style::theme_batch::enter(p);
@@ -312,55 +315,57 @@ fn link_product<const EMIT: bool>(
         return Err("Android openURL and share require --cfg exact_android_open_url".into());
     }
     native::require_presenters(p, native_target)?;
-    let session = exact_core_plan::needs_session(p, used, base_links.opcodes);
-    let mut out = native::body_links(p, session, module_development)?;
-    if module_development || has("style.grid_template_rows") {
+    let any = reach != Reach::Plan;
+    let session =
+        reach == Reach::Expressions || exact_core_plan::needs_session(p, used, base_links.opcodes);
+    let mut out = native::body_links(p, session, any)?;
+    if any || has("style.grid_template_rows") {
         out.push_str(exact_plan::code_links::GRID_ROWS);
     }
-    if module_development || has("style.order") {
+    if any || has("style.order") {
         out.push_str(exact_plan::code_links::ITEM_ORDER);
     }
-    if module_development || has("style.fit") {
+    if any || has("style.fit") {
         out.push_str(exact_plan::code_links::TEXT_FIT);
     }
     let labels = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
-    if labels && (module_development || exact_core_plan::pads_runs(p)) {
+    if labels && (reach == Reach::Development || exact_core_plan::pads_runs(p)) {
         out.push_str(exact_plan::code_links::RUN_ROOM);
     }
-    if module_development || p.has_http_context() {
+    if any || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
     }
-    if module_development || has("table.route_results") {
+    if any || has("table.route_results") {
         out.push_str(exact_plan::code_links::ROUTE_RESULTS);
     }
-    if module_development || p.shares_answers() {
+    if any || p.shares_answers() {
         out.push_str(exact_plan::code_links::SHARED_ANSWERS);
     }
-    if module_development || has("table.send_keys") {
+    if any || has("table.send_keys") {
         out.push_str(exact_plan::code_links::SEND_KEYS);
     }
-    if module_development || has("table.date_styles") {
+    if any || has("table.date_styles") {
         out.push_str(exact_plan::code_links::DATE_STYLES);
     }
-    if module_development || p.has_full_dates() {
+    if any || p.has_full_dates() {
         out.push_str(exact_plan::code_links::FULL_DATES);
     }
-    if module_development || prints_file_sizes(p) {
+    if any || prints_file_sizes(p) {
         out.push_str(exact_plan::code_links::FILE_SIZES);
     }
-    if module_development || uses_format_hours(p) {
+    if any || uses_format_hours(p) {
         out.push_str(exact_plan::code_links::FORMAT_HOURS);
     }
-    if module_development || exact_origin_state::time::reads_first_day(p) {
+    if any || exact_origin_state::time::reads_first_day(p) {
         out.push_str(exact_plan::code_links::FIRST_DAY);
     }
-    if module_development || p.chooses_locale() {
+    if any || p.chooses_locale() {
         out.push_str(exact_plan::code_links::LOCALE_CHOICE);
     }
-    if module_development || plan_uses_family_headings(p) {
+    if any || plan_uses_family_headings(p) {
         out.push_str(exact_plan::code_links::FAMILY_HEADINGS);
     }
-    if module_development
+    if any
         || p.bindings.iter().any(|b| {
             use exact_core_plan::BindingKey;
             b.style_id()
@@ -381,7 +386,7 @@ fn link_product<const EMIT: bool>(
     let (layout, layout_mask) = if terminal_surface {
         ("Some(exact_core_layout::driver_terminal)", 0)
     } else {
-        driver(p, flex, grid, buttons, tier2)
+        driver(p, flex, grid, buttons, tier2, reach != Reach::Expressions)
     };
     let uses_data = exact_core_plan::uses_data(p, used);
     let routes = match (p.router.is_some(), uses_data) {
@@ -407,7 +412,10 @@ fn link_product<const EMIT: bool>(
     // The rows of the admission table with no unit that the plan declares: the product
     // selects those, in its table and in each link that walks a node's style bindings.
     let unread = exact_core_plan::unread_rows(p);
-    let choices = native::style_choices(p);
+    let mut choices = native::style_choices(p);
+    if reach == Reach::Expressions {
+        choices |= exact_core_plan::GUARD_CALLS;
+    }
     let has_components = !p.component_defs.is_empty();
     let mut rows = unread | (choices & exact_core_plan::GUARD_CALLS);
     if exact_core_plan::visibility::selected(used) {
@@ -489,14 +497,20 @@ fn link_product<const EMIT: bool>(
     if host == AdmissionHost::UIKit && !sites.paint.is_empty() {
         return Err(native::paint_refusal(p, &sites.paint).0);
     }
+    let unread_filter = (sites.paint.iter()).any(|(_, site)| native::is_filter(p, site));
+    if android && unread_filter {
+        return Err(ANDROID_FILTER_REPAIR.into());
+    }
     let mut data = "None".to_owned();
     if uses_data {
         let local = p
             .package_extensions()
             .values()
             .any(|pkg| pkg.starts_with("local/"));
-        let activity =
-            has("send.startActivity") || has("send.updateActivity") || has("send.endActivity");
+        let activity = has("send.startActivity")
+            || has("send.updateActivity")
+            || has("send.endActivity")
+            || has("send.commitTextRange");
         let link = if local || public_account {
             "SOURCES"
         } else if !has("opcode.Send") {
@@ -566,7 +580,7 @@ fn link_product<const EMIT: bool>(
         }
     };
     let mut theme = linked_theme(p);
-    if module_development {
+    if reach == Reach::Development {
         native::read_values(host, with_images, &mut styles, &mut theme);
     }
     use exact_core_plan as plan;
@@ -661,6 +675,7 @@ fn link_product<const EMIT: bool>(
                     "command.fastSeek",
                     "command.requestPictureInPicture",
                     "command.exitPictureInPicture",
+                    "send.commitTextRange",
                 ]
                 .into_iter()
                 .any(has)
@@ -668,7 +683,7 @@ fn link_product<const EMIT: bool>(
                 && (has("command.saveFile.text") || plan::document_commands_required(p)),
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));
-    let decoder = native::decoder_link(p, property_mask);
+    let decoder = native::decoder_link(p, property_mask, reach);
     writeln!(
         out,
         "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    clipboard: {clipboard},\n    property_mask: {property_mask},\n    decoder: exact_core_plan::Decoder::{decoder},\n    style_column: {style_column},\n    uikit_row_inset: None,\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n}}\n}}"

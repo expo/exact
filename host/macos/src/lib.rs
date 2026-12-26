@@ -155,6 +155,9 @@ pub struct MacosAppConfig {
     /// In a mixed app only these calls run in the native store.
     #[serde(default)]
     pub store_sources: Vec<String>,
+    /// Link every expression for signed updates. The build sets it, not `app.json` alone.
+    #[serde(skip)]
+    pub any_expression: bool,
     #[serde(default)]
     pub transport_security: TransportSecurity,
     /// Literal keys from `host.macos.infoPlist`.
@@ -344,6 +347,7 @@ impl MacosAppConfig {
             mcp_relay: false,
             rust_package: None,
             store_sources: Vec::new(),
+            any_expression: false,
             transport_security: TransportSecurity::default(),
             info_keys: BTreeMap::new(),
             launch: Vec::new(),

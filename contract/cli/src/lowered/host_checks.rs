@@ -3,7 +3,7 @@
 use super::*;
 
 /// The attribute's value if it is a literal string.
-fn word<'a>(attrs: &'a [contract_syntax::Attr], name: &str) -> Option<&'a str> {
+pub(crate) fn word<'a>(attrs: &'a [contract_syntax::Attr], name: &str) -> Option<&'a str> {
     match &attrs.iter().rev().find(|a| a.name == name)?.value {
         contract_syntax::Expr::Str(s, _) => Some(s),
         _ => None,

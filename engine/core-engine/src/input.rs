@@ -769,6 +769,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if kind == NativeEvent::RevealEnd {
             return self.finish_reveal(request, value, writes);
         }
+        #[cfg(any(not(exact_core_product), exact_text_ranges))]
+        if kind == NativeEvent::RangeCommit {
+            return self.finish_range_commit(request, value, writes);
+        }
         let Some(event_kind) = native_kind(kind) else {
             return self.dispatch_native_size(target, request, value);
         };
@@ -1158,23 +1162,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::Dropped;
         };
         #[cfg(all(exact_canvas_pans, exact_dialogs, not(exact_core_no_std)))]
-        if event == EventKind::Cancel
-            && self.view.dialogs.live_request == Some(request)
-            && !self.begin_pan_request(false)
+        if let Some((_, popover)) = self
+            .view
+            .dialogs
+            .live_request
+            .filter(|&(live, _)| event == EventKind::Cancel && live == request)
         {
-            return Verdict::Dropped;
-        }
-        #[cfg(all(exact_canvas_pans, exact_dialogs, not(exact_core_no_std)))]
-        if event == EventKind::Cancel && self.view.dialogs.live_request == Some(request) {
+            if !self.begin_pan_request(false) {
+                return Verdict::Dropped;
+            }
             self.view.dialogs.live_request = None;
-            if !self
-                .with_input_scene(|scene| {
-                    scene
-                        .row::<exact_scene::Dialog>(target.node)
-                        .is_some_and(|(row, _)| row.commanded != 0 && row.closedby != 0)
-                })
-                .unwrap_or(false)
-            {
+            if !self.takes_live_request(target.node, popover) {
                 return Verdict::Dropped;
             }
         }
@@ -1182,7 +1180,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.collect_before_cancel(event);
         let session = self.session.as_mut().expect("displayed document");
         let has = session.handler(id, event).is_some();
+        // The host cannot see which record a selection action takes, so the range follows the mouse.
+        #[cfg(any(not(exact_core_product), exact_text_ranges))]
+        let (value, range) = match value.split_once(' ').filter(|_| event == EventKind::Press) {
+            Some(_) if !has => {
+                return self.dispatch(&mut Event::Press { node: target.node }, writes)
+            }
+            Some((mouse, range)) => {
+                let range = range_commits::parse(range);
+                (mouse, range.filter(|_| self.takes_text_range(id, event)))
+            }
+            None => (value, None),
+        };
+        let session = self.session.as_mut().expect("displayed document");
         let (payload, prior_commands, dialog_cmds_before) = match event {
+            #[cfg(any(not(exact_core_product), exact_text_ranges))]
+            EventKind::Press if range.is_some() => (range, None, 0),
             EventKind::Press
                 if cfg!(any(exact_host_appkit, exact_press_detail)) && !value.is_empty() =>
             {

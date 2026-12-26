@@ -365,13 +365,16 @@ extension SessionView {
       mouseValue =
         "\(p.x),\(p.y),\(macMouseModifiers(mouse)),\(mouse.clickCount),\(local.x - box.minX),\(local.y - box.minY)"
     }
+    addMacPressRange(self, id, to: &mouseValue)
     if macosHasDialogs && handleAppDialogPress(self, id, snapshot, mouseValue) { return done() }
     if macosHasHrefs && followAppHref(self, id, snapshot) { return done() }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: id, generation: node.generation)
     let activation = editorData.textExport.activation(self)
-    if shortcut && (activation == 0 || macOrderedKeys) {
-      guard shortcutInput.post(self, target, snapshot, activation) else { return false }
+    if shortcut && (macOrderedKeys || activation == 0 && mouseValue.isEmpty) {
+      guard shortcutInput.post(self, target, snapshot, activation, mouseValue) else {
+        return false
+      }
     } else if let kind = macMouseActivation, !mouseValue.isEmpty || activation != 0 {
       guard postAppNativeEventWithRequest(session, target, kind, activation, mouseValue, snapshot)
       else { return false }
