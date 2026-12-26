@@ -259,7 +259,10 @@ impl Roles {
             Self::Accent { macos } => {
                 accent_use(id, macos).is_some()
                     && !recoloured(plan, id)
-                    && super::plan_uses_accent_color(plan)
+                    && plan
+                        .bindings
+                        .iter()
+                        .any(|b| b.is_style(StyleId::AccentColor))
             }
         }
     }
