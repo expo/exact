@@ -4664,6 +4664,7 @@ grow = [
   [50, "The device table feeds the module grants of both Apple hosts, with a Bluetooth row, its background rule and a test for each host."],
   [64, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
   [64, "Bring back an unsaved package after the app stops. A document of a Swift module that was never saved now comes back at the next launch if the app stopped."],
+  [430, "@exact/barcode-scanner: a live camera view for iOS with its schema, provider, sightings rule and declaration, requested in a public issue"],
 ]
 
 [[piece]]
