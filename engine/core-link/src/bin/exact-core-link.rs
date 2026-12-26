@@ -6,6 +6,7 @@ use std::{env, fs, process};
 const QUERIES: &[&str] = &[
     "--has-accent-color",
     "--has-access-actions",
+    "--has-access-sets",
     "--has-app-sources",
     "--has-atom-faces",
     "--has-atom-press",
@@ -80,6 +81,7 @@ const QUERIES: &[&str] = &[
     "--has-set-scheme",
     "--has-share",
     "--has-shared-elements",
+    "--has-shared-settings",
     "--has-sizing-titles",
     "--has-slider",
     "--has-sounds=<app.json>",
@@ -128,6 +130,10 @@ fn main() {
                 "--has-share" => exact_core_plan::share_required(&plan),
                 "--has-wakelock" => exact_core_plan::wakelock_required(&plan),
                 "--has-root-settings" => plan.root_settings_required(),
+                "--has-shared-settings" => {
+                    plan.root_settings_required()
+                        && exact_core_link::plan_opens_android_windows(&plan)
+                }
                 "--has-clock" => {
                     // A sound has a time on the session's clock.
                     !exact_core_plan::never_wakes(&plan) || exact_core_plan::sounds_required(&plan)
@@ -203,6 +209,7 @@ fn main() {
                 "--has-color-scheme" => exact_core_link::plan_uses_color_scheme(&plan),
                 "--has-caret-color" => bindings.iter().any(|b| b.is_style(StyleId::CaretColor)),
                 "--has-access-actions" => exact_core_plan::access_actions(&plan),
+                "--has-access-sets" => exact_core_plan::access_sets(&plan),
                 "--has-accent-color" => exact_core_link::plan_uses_accent_color(&plan),
                 "--has-head" => exact_core_link::plan_uses_head(&plan),
                 "--has-colour-roles" => exact_core_link::plan_uses_android_palette(&plan),

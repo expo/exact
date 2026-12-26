@@ -592,8 +592,8 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
         throw ModuleCallError.cancelled(requestId: context.requestId)
       }
       claimed = lock.withLock { claim(args.id, lasting: time != nil) }
-      guard try await target.requestAuthorization(options: [.alert, .sound]) else {
-        throw ModuleCallError.custom(code: "PermissionDenied", message: "Notifications are off.")
+      guard try await target.requestAuthorization(options: [.alert, .sound, .badge]) else {
+        throw ModuleCallError.permissionDenied(detail: "Notifications are off.")
       }
       try Task.checkCancellation()
     }

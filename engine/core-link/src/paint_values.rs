@@ -293,13 +293,13 @@ pub(super) fn timeline(
     timeline::link();
     let mut patch = StyleProps::default();
     let id = super::set_binding_style(&mut patch, binding, value, p).ok()?;
-    let key = |name: &str| {
-        p.strings
-            .iter()
-            .flat_map(|s| s.split(','))
-            .position(|s| s.trim() == name)
+    let position = |found: &dyn Fn(&str) -> bool| {
+        let mut parts = p.strings.iter().flat_map(|s| s.split(','));
+        parts
+            .position(found)
             .and_then(|i| u32::try_from(i + 1).ok())
     };
+    let key = |name: &str| position(&|s| s.trim() == name);
     Some(match id {
         StyleId::AnimationTimeline => {
             let t = &patch.rare.animation_timeline;
@@ -319,6 +319,16 @@ pub(super) fn timeline(
         }
         StyleId::ScrollTimelineAxis => {
             Timeline::Horizontal(timeline::reads_x(patch.rare.scroll_timeline_axis))
+        }
+        StyleId::DragTimeline => {
+            let t = &patch.rare.drag_timeline;
+            let id = match &t.name {
+                // Without a consumer, the name stands only in front of its axis.
+                Some(n) => key(n)
+                    .or_else(|| position(&|s| s.split_ascii_whitespace().next() == Some(n)))?,
+                None => 0,
+            };
+            Timeline::Drag(id, t.axis == timeline::Axis::X)
         }
         StyleId::TimelineScope => Timeline::Scope(match &patch.rare.timeline_scope {
             TimelineScope::None => Box::new([]),

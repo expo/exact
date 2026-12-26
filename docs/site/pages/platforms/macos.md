@@ -28,7 +28,7 @@ sudo xcode-select -s /Applications/Xcode.app
 exact dev macos
 ```
 
-The first run can take a few minutes to compile a development host. Exact reuses a compatible host across apps. An app that needs more than that host has, such as `app.ts`, its own Swift or `wakelock`, takes a few minutes once to compile a host of its own. After that, edits to Contract or `app.ts` take seconds. Run `exact why macos/publication` in the app directory to see what the last build reused.
+The first run can take a few minutes to compile a development host. Exact reuses a compatible host across apps, and a first `app.ts`, `copyText` or sound compiles nothing. An app that needs more than that host has, such as its own Swift, `store.rs`, `wakelock` or `overflow-wrap="anywhere"`, takes a few minutes once to compile another host, and the command names what the shared one lacks. After that, edits to Contract or `app.ts` take seconds. Run `exact why macos/publication` in the app directory to see what the last build reused.
 
 The app opens in its own window and relaunches after each saved change. The keys from [Run the app](../start.md#run-the-app) work here too. Press `w` to serve the web build or `i` to add the iOS Simulator.
 
@@ -170,7 +170,7 @@ Write each `testId` as a literal, and use it once. `exact check macos` names a `
 exact build macos
 ```
 
-The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it. Pass `--out <dir>` to write it elsewhere. The compiled host is kept in `work` inside that directory, so keep the directory between builds. If you remove it, the next build takes minutes again. The app's icon is the largest PNG in `icons` of `app.json`, taking one with the `any` purpose first. macOS 26 and later round the corners of a full square. Earlier versions show the picture as drawn.
+The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it. It also carries features that the app does not use, so that a later edit compiles nothing. Measure the size of a `--release` build, and give others only that one. Pass `--out <dir>` to write it elsewhere. The compiled host is kept in `work` inside that directory, so keep the directory between builds. If you remove it, the next build takes minutes again. The app's icon is the largest PNG in `icons` of `app.json`, taking one with the `any` purpose first. macOS 26 and later round the corners of a full square. Earlier versions show the picture as drawn.
 
 To share the app, build a release signed with a Developer ID and notarize it:
 

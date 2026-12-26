@@ -373,7 +373,7 @@ pub(super) fn content_matcher(name: &Expr) -> impl Fn(&[Attr]) -> bool {
 /// `swipeContent` names one of its children. That child is styled as the
 /// row and the scroll takes the row's box in the card, the sheet's rows
 /// under the author's; `None` for any other node.
-fn written(node: &Node, row: &dyn Fn(&Node) -> Node) -> Option<Node> {
+pub(crate) fn written(node: &Node, row: &dyn Fn(&Node) -> Node) -> Option<Node> {
     let Node::Element {
         tag,
         positional,

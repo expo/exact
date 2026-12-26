@@ -780,10 +780,10 @@ open class ExactActivity : ShortcutActivity() {
         }
     }
 
-    /** Take the answers of workers and the sign-in state of other windows. */
+    /** Take the answers of workers, and a sign-out or a saved setting of other windows. */
     private fun wakeSession(h: Long): Boolean {
         val answered = APP_HTTP && wakeAppHttp(h, nowMs())
-        return (if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)) || answered
+        return (if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h, nowMs())) || answered
     }
 
     private fun syncAuthFenceAsync() {

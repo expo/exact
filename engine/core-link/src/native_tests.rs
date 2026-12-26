@@ -902,6 +902,39 @@ component App
 }
 
 #[test]
+fn ios_drag_timeline_shares_its_name_with_the_animation_it_drives() {
+    use exact_core_plan::{paint::Timeline, Declaration};
+    let source = r#"keyframes fade
+  from opacity=0
+  to opacity=1
+component App
+  view
+    box gesture="swipe(right)" -exact-drag-timeline="--grade x"
+      text "Good" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px"
+"#;
+    let parsed = |source: &str, id| {
+        let plan = contract::compile(source).unwrap();
+        admit_ios(&plan, false).unwrap();
+        let b = plan.bindings.iter().find(|b| b.is_style(id)).unwrap();
+        let value = exact_core_plan::literal_value(&plan, &b).unwrap();
+        crate::parse_style(&plan, &b, &value).unwrap()
+    };
+    for (axis, horizontal) in [(" x", true), (" y", false), ("", false)] {
+        let source = source.replace(" x\"", &format!("{axis}\""));
+        let Declaration::Timeline(Timeline::Consumer(name)) =
+            parsed(&source, StyleId::AnimationTimeline)
+        else {
+            panic!("missing name")
+        };
+        assert_eq!(
+            parsed(&source, StyleId::DragTimeline),
+            Declaration::Timeline(Timeline::Drag(name, horizontal)),
+            "{axis}"
+        );
+    }
+}
+
+#[test]
 fn non_hex_forma_tokens_reach_native_products() {
     let src = r#"theme:
   divider="light-dark(oklch(1 0 0 / 50%), oklch(0 0 0))"

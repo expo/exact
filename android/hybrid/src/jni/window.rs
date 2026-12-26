@@ -375,9 +375,9 @@ session_jni!(Java_exact_android_Native_restoreNav(
 });
 
 session_jni!(Java_exact_android_Native_syncAuthFence(
-    _env, session: &mut Session
+    _env, session: &mut Session, now_ms: JLong,
 ) -> JBoolean, fallback(0) {
-    u8::from(session.sync_auth_fence())
+    u8::from(session.wake_window(now_ms.max(0) as u64))
 });
 
 #[cfg(exact_rust_sources)]

@@ -803,6 +803,9 @@ impl Table {
     }
 
     pub fn arm(&mut self, step: &Step) -> bool {
+        if crate::test_driver::activities_answer(step).is_some() {
+            return false;
+        }
         if let Step::Prefer { name, value, span } = step {
             if self.permission.as_ref().is_some_and(|p| p.name == name) {
                 self.granted = match value.as_str() {
@@ -948,13 +951,12 @@ impl Table {
     }
 
     fn default_call(&mut self, source: &str) -> Result<Option<Reply>, String> {
-        if let Some((permission, granted)) = self
-            .permission
-            .as_ref()
-            .zip(self.granted)
-            .filter(|(p, _)| p.source == source)
-        {
-            let answer = if granted {
+        let permission = self.permission.as_ref().zip(self.granted);
+        if let Some((permission, granted, fails)) = permission.and_then(|(p, granted)| {
+            let (_, fails) = p.calls.iter().find(|(name, _)| name == source)?;
+            Some((p, granted, *fails))
+        }) {
+            let answer = if granted || !fails {
                 Ok(exact_plan::Value::Unit.to_bytes())
             } else {
                 Err(CallFailure::new(
