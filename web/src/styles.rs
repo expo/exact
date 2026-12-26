@@ -12,7 +12,7 @@ pub(crate) use super::style_insets::*;
 use crate::control_emission::choose;
 use crate::events::Template;
 use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
-use exact_kernel_style::{Dimension, RowValue, StyleId, StyleMask, StyleProps};
+use exact_kernel_style::{ColorValue, Dimension, RowValue, StyleId, StyleMask, StyleProps};
 use std::borrow::Cow;
 
 pub(crate) enum HtmlCss {
@@ -113,7 +113,10 @@ pub(crate) fn node_styles(
             let value = exact_plan::Value::str(&value);
             crate::mode::view_mode(plan, site, &scope)
                 .and_then(|(_, tuples)| crate::mode::leaf(plan, &binding, &value, &tuples, census))
-                .map(|(css, _)| css.text)
+                .map(|(css, _)| {
+                    census.paired_paint |= css.paired;
+                    css.text
+                })
         } else {
             declaration(node.style, id, plan)
         };
@@ -259,8 +262,11 @@ pub(crate) struct LayoutDefaults {
     description: bool,
     summary: bool,
     disabled: bool,
+    area: bool,
 }
 
+// A browser draws a `textarea` in a monospaced font of its own.
+const AREA: &str = "textarea{font-family:inherit}";
 // Browsers drop the block margins of a list inside another list.
 const DESCRIPTION: &str = "[data-exact-layout=d]{margin-block:1em}";
 // A block would start below the marker of a `summary`, and so would the box of a line clamp.
@@ -285,6 +291,10 @@ impl crate::census::Census {
             let rule = format!("@layer{{{rules}}}");
             plan.facts.part_rules.borrow_mut().insert(rule);
         };
+        if tag == "textarea" {
+            self.layout_defaults.area |= !shared;
+            shared.then(|| share(AREA));
+        }
         let node = plan.node(site);
         if crate::disclosure::label(plan, &node) {
             if shared {
@@ -346,12 +356,14 @@ impl LayoutDefaults {
         self.description |= other.description;
         self.summary |= other.summary;
         self.disabled |= other.disabled;
+        self.area |= other.area;
     }
 
     pub fn css(&self) -> String {
         let mut css = String::new();
         css.push_if(self.heading, "[data-exact-layout=h]{margin-block:0}");
         css.push_if(self.button, "[data-exact-layout=b]{box-sizing:content-box}");
+        css.push_if(self.area, AREA);
         css.push_if(self.disabled, "button:disabled{opacity:.45}");
         css.push_if(self.rule, "[data-exact-layout=r]{width:100%}");
         css.push_if(self.description, DESCRIPTION);
@@ -397,16 +409,27 @@ pub(crate) fn paired_shadow(style: &StyleProps) -> bool {
     paired_value(style.get(StyleId::BoxShadow))
 }
 
-pub(crate) fn paired_value(value: RowValue<'_>) -> bool {
-    use exact_kernel_style::{
-        svg::{Paint, PaintFallback},
-        ColorValue::{LightDark, Wide},
-    };
-    let paired = |color| match color {
-        LightDark(..) => true,
-        Wide(id) => exact_kernel_style::style::wide::wide(id).is_some_and(|v| v.dark.is_some()),
+/// Whether the CSS of a colour has a side for each scheme. The document answers for `AccentColor`.
+/// The default colour of a link and CSS's system colours must not turn a page dark that chose no
+/// other pair.
+fn paired(color: ColorValue) -> bool {
+    use exact_kernel_style::style::{roles, wide::wide};
+    match roles::painted_override(color).unwrap_or(color) {
+        ColorValue::LightDark(..) => true,
+        ColorValue::Wide(id) => wide(id).is_some_and(|v| v.dark.is_some()),
+        ColorValue::Platform(id) => roles::platform(id).is_some_and(|p| match &p.web {
+            Some(css) => css.contains("light-dark("),
+            None => paired(p.fallback),
+        }),
+        ColorValue::Role(id) => {
+            roles::role_of(id).is_some_and(|r| !roles::is_css_system(r) && !roles::web_accent(r))
+        }
         _ => false,
-    };
+    }
+}
+
+pub(crate) fn paired_value(value: RowValue<'_>) -> bool {
+    use exact_kernel_style::svg::{Paint, PaintFallback};
     match value {
         RowValue::ColorValue(color) => paired(color),
         RowValue::Paint(Paint::Color(color) | Paint::Url(_, PaintFallback::Color(color))) => {
@@ -758,6 +781,13 @@ pub(crate) fn value(
         }
         (Printer::Number, RowValue::Number(0.)) if id == StyleId::ColumnCount => "auto".into(),
         (Printer::Number, RowValue::Number(n)) => crate::css_sheet::fmt_css_num(n),
+        // One factor sets both axes.
+        (Printer::Number, RowValue::Vec2(v)) if v.x == v.y => crate::css_sheet::fmt_css_num(v.x),
+        (Printer::Number, RowValue::Vec2(v)) => format!(
+            "{} {}",
+            crate::css_sheet::fmt_css_num(v.x),
+            crate::css_sheet::fmt_css_num(v.y)
+        ),
         (Printer::Px, RowValue::Number(0.)) if id == StyleId::Perspective => "none".into(),
         (Printer::Px, RowValue::Number(n)) => format!("{}px", crate::css_sheet::fmt_css_num(n)),
         (Printer::Percent, RowValue::Number(n)) => format!("{}%", crate::css_sheet::fmt_css_num(n)),

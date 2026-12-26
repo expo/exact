@@ -1,5 +1,11 @@
 use super::{examples, run, Scratch};
 
+#[path = "web_tests/replies.rs"]
+mod replies;
+
+const MANIFEST: &str =
+    r#"{"app":{"id":"example.test","name":"Test"},"grants":["net.fetch https://api.example.com"]}"#;
+
 #[test]
 fn fullscreen_commands_and_changes_name_their_supported_hosts() {
     let app = br#"component App:
@@ -53,7 +59,7 @@ fn web_tests_preflight_the_whole_case_before_launch() {
   tap "go" at 3 5
   clock settle
 test "fault"
-  fail call "undeclared" as unavailable times 1
+  clock +5 real
 test "device" on ios
   back
 "#;
@@ -63,7 +69,7 @@ test "device" on ios
     );
     assert_eq!(out.exit_code, 1, "{out:?}");
     assert_eq!(out.findings.len(), 3);
-    for (i, (line, reason)) in [(3, "tap"), (6, "fail"), (7, "ios")]
+    for (i, (line, reason)) in [(3, "tap"), (6, "clock"), (7, "ios")]
         .into_iter()
         .enumerate()
     {
@@ -298,145 +304,316 @@ test "invalid zone":
     }
 }
 
+/// Both commands report the lines marked `// wrong`, and no others.
+fn only_the_wrong_lines_fail(manifest: &str, app: &str, module: &str, suite: &str) {
+    let files: super::Files = &[
+        ("app.json", manifest.as_bytes()),
+        ("app.contract", app.as_bytes()),
+        ("app.ts", module.as_bytes()),
+        ("app.test.contract", suite.as_bytes()),
+    ];
+    // A committed suite names the line of a failure in the title of its test.
+    let named = |line: &str| {
+        let (line, _) = line.strip_prefix("test \"fails at ")?.split_once(':')?;
+        line.parse().ok()
+    };
+    let wrong: Vec<_> = (1..)
+        .zip(suite.lines())
+        .filter_map(|(n, line)| line.contains("// wrong").then_some(n).or(named(line)))
+        .map(|line| ("verify.false", line))
+        .collect();
+    for command in ["exact test", "exact test web"] {
+        let (out, _) = run(command, files);
+        let lines: Vec<_> = (out.findings.iter())
+            .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
+            .collect();
+        assert_eq!(lines, wrong, "{command}: {:#?}", out.findings);
+    }
+}
+
 #[test]
 #[ignore = "compares a browser publication with the hostless driver"]
-fn seeded_web_replies_and_requests_match_the_hostless_driver() {
-    let app = r#"type Meal = { id: string, title: string }
-source meals(term: string) -> Meal[]:
-  url "https://api.example.com/meals?q={term}"
-  header "X-Client" "exact"
-source save(id: string, title: string) -> Meal:
-  method "PUT"
-  url "https://api.example.com/meals/{id}"
-  body json
+fn seeded_web_clock_and_checks_match_the_hostless_driver() {
+    let app = r#"type Note = { id: string, title: string }
+source note(id: string) -> Note:
+  url "https://api.example.com/notes/{id}"
+api store:
+  url "https://api.example.com"
+  timeout 20000
+  source save(id: string, title: string) -> Note:
+    post "/notes"
+    body json
 component App:
-  state term = "a"
-  resource shown = meals(term) as shape Meal[]
-  mutation saved as shape Meal
-  action next:
-    term = "b"
+  state draft = "a" persist
+  state ticks = 0
+  state running = false
+  state waited = false
+  state rows = [Note(id="1", title="a"), Note(id="2", title="b")]
+  state picked: Note? = none
+  derive double = ticks * 2
+  resource first = note("1") as shape Note
+  resource greeting = greet(draft) as shape string else empty()
+  mutation saved as shape Note
+  mutation marked as shape string
+  task beat when running:
+    every(1000, tick)
+  task late when draft == "b" key=draft:
+    after(300, wait)
+  action tick:
+    ticks = ticks + 1
+  action wait:
+    waited = true
+  action start:
+    running = !running
+  action edit(value: string):
+    draft = value
   action keep:
-    send saved = save("1", "Kürbis")
+    send saved = store.save("1", draft)
+  action mark:
+    send marked = stamp(Note(id="7", title=draft))
   view:
     column:
-      match shown:
-        Pending:
-          text "loading" testId="meals"
-        Failed(e):
-          text "failed" testId="meals"
-        Ok(all):
-          text `${all.length}` testId="meals"
-      text (failed(saved) ? "not saved" : pending(saved) ? "saving" : match saved { case some(m) => m.title, case none => "" }) testId="saved"
-      button "Next" testId="next" press=next
-      button "Keep" testId="keep" press=keep
+      input value=draft input=edit aria-label="Title" testId="title"
+      text `${ticks} ${double} ${waited}` testId="ticks"
+      text greeting testId="greeting"
+      text (failed(saved) ? "failed" : pending(saved) ? "saving" : "ready") testId="saved"
+      row:
+        box width=40 height=20 testId="left"
+        box width=60 height=20 margin-left=8 testId="right"
+      button "Start" testId="start" press=start
+      button "Keep" testId="keep" press=keep disabled=(draft == "")
+      button "Mark" testId="mark" press=mark aria-label="Mark the note"
 "#;
-    let feed = r#"type News = { title: string }
-source news() -> News?:
-  url "https://api.example.com/news"
-component App:
-  state live = false
-  resource latest = news() when live as shape News?
-  action listen:
-    live = !live
-  action heard:
-    live = true
-  view:
-    column:
-      text (pending(latest) ? "listening" : "off") testId="news"
-      button "Listen" testId="listen" press=listen
-"#;
-    // Each test has one wrong line.
-    let suite = r#"answer fetch "https://api.example.com/meals" method GET with 200 header "ETag" "1" [{"id":"1","title":"Kürbis"}]
-test "answer":
-  expect text "meals" == "1"
-  expect request GET "https://api.example.com/meals?q=a"
-  expect no requests
-  expect fetch "https://api.example.com/" has header "x-client"
-  tap "next"
-  expect fetch "https://api.example.com/meals" method GET times == 2
-  expect fetch "https://api.example.com/meals" times == 1
-test "send":
-  answer fetch "https://api.example.com/meals/" method PUT with 201 {"id":"1","title":"Kürbis"}
-  tap "keep"
-  expect text "saved" == "Kürbis"
-  expect request PUT "https://api.example.com/meals/1" {"id":"1","title":"Kürbis"}
-  tap "keep"
-  expect request PUT "https://api.example.com/meals/1" {"id":"1","title":"Suppe"}
-test "status":
-  answer fetch "https://api.example.com/meals/" with 500 "broken"
-  tap "keep"
-  expect text "saved" == "not saved"
-  expect fetch "https://api.example.com/meals/" has header "Authorization"
-test "lost connection":
-  fail fetch "https://api.example.com/meals?q=a" times 1
-  expect text "meals" == "failed"
-  tap "next"
-  expect text "meals" == "1"
-  expect no requests
-test "timeout":
-  fail fetch "https://api.example.com/meals?q=a" as timeout times 1
-  expect text "meals" == "1"
-test "refused":
-  fail fetch "https://api.example.com/meals?q=a" as refused times 1
-  expect text "meals" == "1"
-test "unread reply":
-  fail fetch "https://api.example.com/meals?q=a" as decode times 1
-  expect text "meals" == "1"
-test "unused failure":
-  fail fetch "https://api.example.com/meals/" times 1
-  expect text "meals" == "1"
-test "no reply":
-  tap "keep"
+    // Each test has at most one wrong line, marked with a comment.
+    let suite = r#"answer fetch "https://api.example.com/notes/1" with 200 {"id":"1","title":"Tea"}
+test "timers":
+  tap "start"
+  clock +999
+  expect state ticks == 0
+  clock +1
+  expect state double == 2
+  clock +2500
+  expect text "ticks" == "3 6 false"
+  clock settle
+  expect state ticks == 4 // wrong
+test "debounce":
+  type "title" "b"
+  clock +299
+  expect state waited == false
+  clock +1
+  expect state waited == false // wrong
+test "limit":
+  tap "keep" // wrong: nothing answers it
+  clock +19999
   expect text "saved" == "saving"
-test "cleared":
-  pass fetch "https://api.example.com/meals"
-  tap "next"
-  expect text "meals" == "loading"
-  expect request GET "https://api.example.com/meals?q=b"
-  expect text "meals" == "1"
-test "first replies":
+  clock +1
+  expect text "saved" == "failed"
+test "first data":
   before data
-  expect text "meals" == "loading"
-  tap "next"
-  expect text "meals" == "loading"
+  expect text "greeting" == ""
+  expect state first.title == ""
+  clock data
+  expect text "greeting" == "hello a"
+  expect state first.title == "Tea"
+  expect state first.id == "1"
+  expect state rows.length == 2
+  expect state rows.1.title in "a" "b"
+  expect state picked == none
+  expect state first.id == state draft // wrong
+test "sent":
+  tap "mark"
+  expect sent stamp times == 1
+  expect sent stamp.0.title == "a"
+  expect sent store__save times == 0
+  expect sent stamp times == 2 // wrong
+test "sent over HTTP":
+  answer fetch "https://api.example.com/notes" method POST with 200 {"id":"1","title":"a"}
+  tap "keep"
+  expect sent store__save times == 1
+  expect sent store__save.1 == "a"
+  expect no failures
+  tap "keep"
+  expect sent store__save times == 3 // wrong
+test "layout":
+  size 400x600
+  expect layout "left" width == 40
+  expect layout "right" left == layout "left" right + 8
+  expect layout "right" height >= 21 // wrong
+test "missing box":
+  expect layout "nothing" width == 40 // wrong
+test "focus":
+  tap "title"
+  expect focused "title"
+  expect focused "keep" // wrong
+test "enabled":
+  expect enabled "keep"
+  type "title" ""
+  expect disabled "keep"
+  expect enabled "keep" // wrong
+test "name":
+  expect name "mark" == "Mark the note"
+  expect name "title" == "Title"
+  expect name "start" == "Stop" // wrong
+test "failures":
+  expect no failures
+  answer fetch "https://api.example.com/notes" method POST with 200 "unreadable"
+  tap "keep"
+  expect refusal "saved"
+  expect no failures // wrong
+test "arranged failure":
+  fail fetch "https://api.example.com/notes"
+  tap "keep"
+  expect no failures
+  expect refusal "saved"
+  expect refusal "saved" // wrong
+test "reload":
+  epoch 1000
+  stored draft "kept"
+  tap "start"
+  clock +1000
+  expect state ticks == 1
+  type "title" "typed"
+  reload
+  expect state ticks == 0
+  expect state draft == "typed"
+  expect fetch "https://api.example.com/notes/1" times == 2
+  expect request GET "https://api.example.com/notes/1"
+  expect state draft == "kept" // wrong
 "#;
-    let listening = r#"test "stream":
-  tap "listen"
-  expect request GET "https://api.example.com/news"
-  expect text "news" == "listening"
-  tap "listen"
-  expect text "news" == "off"
-  tap "listen"
-  expect fetch "https://api.example.com/news" times == 1
+    let module = r#"export async function greet(name: string): Promise<string> { return "hello " + name }
+export function stamp(note: { id: string, title: string }): string { return note.title }
 "#;
-    let grants = r#""app":{"id":"example.test","name":"Test"},"grants":["net.fetch https://api.example.com"]"#;
-    let streams = r#""event_streams":{"latest":{"on_open":"heard","on_event":"heard","on_end":"heard","idle_ms":60000}}"#;
-    for (manifest, app, suite, wrong) in [
-        (
-            format!("{{{grants}}}"),
-            app,
-            suite,
-            &[9, 16, 21, 27, 30, 33, 36, 38, 41, 48, 53][..],
-        ),
-        (format!("{{{grants},{streams}}}"), feed, listening, &[8]),
-    ] {
-        for command in ["exact test", "exact test web"] {
-            let (out, _) = run(
-                command,
-                &[
-                    ("app.json", manifest.as_bytes()),
-                    ("app.contract", app.as_bytes()),
-                    ("app.test.contract", suite.as_bytes()),
-                ],
-            );
-            let lines: Vec<_> = (out.findings.iter())
-                .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
-                .collect();
-            let wrong: Vec<_> = wrong.iter().map(|&line| ("verify.false", line)).collect();
-            assert_eq!(lines, wrong, "{command}: {:?}", out.findings);
-            assert_eq!(out.result["tests"].as_array().unwrap().len(), wrong.len());
-        }
-    }
+    only_the_wrong_lines_fail(MANIFEST, app, module, suite);
+}
+
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn seeded_web_timers_and_dates_match_the_hostless_driver() {
+    let app = r#"type Item = { title: string }
+type Clock = { epochAtZero: number }
+source item(id: string) -> Item:
+  url "https://api.example.com/items/{id}"
+source feed() -> Item:
+  url "https://api.example.com/feed"
+  live
+component App:
+  state mode = ""
+  state shown = "1"
+  state copied = ""
+  state read = 0
+  state beats = 0
+  resource news = feed() as shape Item else empty(title="none")
+  resource wall = exactTime() as shape Clock
+  resource one = item(shown) as shape Item else empty(title="Loading")
+  task ask when mode == "copy":
+    after(300, next)
+  task copy when mode == "copy":
+    after(600, take)
+  task soon when mode == "soon":
+    after(1, beat)
+  task pulse when mode == "pulse":
+    every(1, beat)
+  action next:
+    shown = "2"
+  action take:
+    copied = one.title
+    read = wall.epochAtZero + performanceNow()
+  action beat:
+    beats = beats + 1
+  action choose(next: string):
+    mode = next
+  view:
+    column:
+      button "Copy" testId="copy" press=choose("copy")
+      button "Soon" testId="soon" press=choose("soon")
+      button "Pulse" testId="pulse" press=choose("pulse")
+"#;
+    let suite = r#"answer fetch "https://api.example.com/items/1" with 200 {"title":"one"}
+answer fetch "https://api.example.com/items/2" with 200 {"title":"two"}
+answer fetch "https://api.example.com/feed" with 200 {"title":"old"}
+test "a reply lands before the next timer":
+  tap "copy"
+  clock +1000
+  expect state copied == "two"
+test "settle":
+  tap "soon"
+  expect state beats == 0
+  clock settle
+  expect state beats == 1
+test "settle without end":
+  tap "pulse"
+  clock settle // wrong: a timer is always due
+test "date":
+  epoch 1000
+  tap "copy"
+  clock +900
+  expect state read == 1600
+  reload
+  expect state wall.epochAtZero == 1900
+test "live":
+  expect state news.title == "old"
+  answer fetch "https://api.example.com/feed" with 200 {"title":"new"}
+  clock +999
+  expect state news.title == "old"
+  clock +1
+  expect state news.title == "new"
+"#;
+    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
+}
+
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn seeded_web_refused_and_nested_turns_match_the_hostless_driver() {
+    let app = r#"type Item = { title: string }
+source load() -> Item:
+  url "https://api.example.com/item"
+component App:
+  state top = 1e308
+  state broken = false
+  state draft = ""
+  resource item = load() as shape Item else empty(title="Loading")
+  mutation marked as shape string
+  mutation titled as shape string
+  mutation noted as shape string
+  derive score = (failed(item) || broken) ? top + top : 1
+  task fault mount:
+    after(300, damage)
+  action damage:
+    broken = true
+  action edit(value: string):
+    draft = value
+  action keep:
+    send marked = stamp("kept")
+    send titled = label("kept")
+    focus("next")
+  action enter:
+    send noted = stamp("entered")
+  view:
+    column:
+      text `${score}` testId="score"
+      input id="next" value=draft input=edit focus=enter aria-label="Next" testId="next"
+      button "Keep" testId="keep" press=keep
+      button "Dimmed" testId="dimmed" press=keep aria-disabled=true
+"#;
+    let suite = r#"test "one refused turn":
+  answer fetch "https://api.example.com/item" with 200 {"title":"Tea"}
+  clock +300 // wrong: the app cannot show the timer's change
+test "the same refusal twice":
+  fail fetch "https://api.example.com/item" as decode times 1
+  expect tree has "score"
+  clock +300 // wrong
+test "a send that moves the focus":
+  tap "keep"
+  expect sent label times == 1
+  expect sent stamp times == 2
+  expect sent stamp.0 == "entered"
+test "aria-disabled":
+  expect enabled "dimmed"
+  expect disabled "dimmed" // wrong
+"#;
+    let module = "export function stamp(note: string): string { return note }
+export function label(note: string): string { return note }";
+    only_the_wrong_lines_fail(MANIFEST, app, module, suite);
 }
 
 #[test]
@@ -460,6 +637,8 @@ fn seeded_web_dark_paint_and_before_data() {
   remember screenshot "tile" at 4 4 size 8 8 as dark
   tap "compare"
   expect screenshot "tile" at 4 4 size 8 8 matches dark
+  expect layout "status" baseline >= layout "status" top + 5
+  expect layout "status" baseline <= layout "status" bottom
 test "light":
   prefer prefers-color-scheme light
   expect text "status" == "ready"
@@ -483,7 +662,7 @@ test "light":
         ],
     );
     assert_eq!(out.findings.len(), 1, "{out:?}");
-    assert_eq!(out.findings[0].range.as_ref().unwrap().line, 13);
+    assert_eq!(out.findings[0].range.as_ref().unwrap().line, 15);
     assert!(out.findings[0].message.contains("crop pixel"), "{out:?}");
 }
 
@@ -535,6 +714,67 @@ component App:
 }
 
 #[test]
+#[ignore = "real browser and routes that redirect"]
+fn a_web_test_follows_the_redirect_of_its_opening_address() {
+    let app = br#"routes nav:
+  home "/":
+    when open else redirect login
+  account "/account":
+    when open else redirect login
+  login "/login"
+  redirect "/old" -> login
+component App:
+  state open = false persist
+  view:
+    column:
+      text top(nav).name testId="route"
+"#;
+    let suite = br#"test "guard at the root":
+  expect text "route" == "login"
+test "guard":
+  at "/account"
+  expect text "route" == "login"
+test "redirect":
+  at "/old"
+  expect text "route" == "login"
+  reload
+  expect text "route" == "login"
+test "no redirect":
+  at "/account"
+  stored open true
+  expect text "route" == "account"
+"#;
+    // The server answers `/` with the redirect, before any page of the app.
+    let served = br#"routes nav:
+  home "/home"
+  login "/login"
+  redirect "/" -> home
+  notfound render=build
+component App:
+  view:
+    column:
+      text top(nav).name testId="route"
+"#;
+    let at_root = br#"test "redirect at the root":
+  expect text "route" == "home"
+"#;
+    for (app, suite) in [(&app[..], &suite[..]), (served, at_root)] {
+        let files: super::Files = &[
+            (
+                "app.json",
+                br#"{"app":{"id":"example.test","name":"Test"}}"#,
+            ),
+            ("app.contract", app),
+            ("app.test.contract", suite),
+        ];
+        for command in ["exact test", "exact test web"] {
+            let (out, _) = run(command, files);
+            assert_eq!(out.exit_code, 0, "{command}: {:#?}", out.findings);
+        }
+    }
+}
+
+#[test]
 fn web_tests_refuse_every_other_step_before_launch() {
     use contract_syntax::Step;
     use std::collections::BTreeSet;
@@ -544,22 +784,11 @@ fn web_tests_refuse_every_other_step_before_launch() {
 tap "id" drag 10 0
 scroll "id"
 tap "@browser" dismissed
-expect sent save times == 0
-expect state x == state y
 prefer visibility-state hidden
 stored secret "auth.token" "fixture-canary"
 expect stored secret "auth.token" none
 fail secret "auth.token" as unavailable
 answer events "message" with [at 99 {}]
-answer call "op" with 1
-fail call "op" as unavailable times 1
-fail call "op" as error "closed" times 1
-defer send saved
-release send saved
-defer fetch "/a" method GET
-release fetch "/a" method GET times 1
-defer call "op"
-release call "op" times 1
 emit "id" done with 1
 release emit first
 request POST "/a" {}
@@ -570,22 +799,17 @@ type "id" key "Escape"
 pick "id" cancel
 authorize cancel
 type "id" copy
-clock settle
+clock +5 real
+clock held
+clock until state x == 1 within 5
 rotate portrait
 fold 130
 keyboard height 100
 await keyboard overlap
 resize 500x700
 screenshot "file.png"
-expect refusal "edit"
-expect disabled "id"
-expect focused "id"
-expect layout "id" left == 0
-expect name "id" == "A"
 expect drag "id" has "text/plain" == "A"
-reload
 close
-expect state x == 0
 expect mediasession title == "Song"
 expect mediasession has "play"
 expect sound has "note"
@@ -596,7 +820,6 @@ burst
 perf
     tap "id"
   expect perf built "id" <= 1
-expect no failures
 type "id" "x" append
 tap "id" modifiers "Shift"
 tap "id" at 3 5
@@ -631,12 +854,29 @@ tap "id" mediasession "play"
         "AnswerFetch",
         "FailFetch",
         "PassFetch",
+        "AnswerCall",
+        "FailCall",
+        "DeferSend",
+        "ReleaseSend",
+        "DeferFetch",
+        "ReleaseFetch",
+        "DeferCall",
+        "ReleaseCall",
         "ExpectFetch",
         "ExpectRequest",
         "ExpectNoRequests",
         "Back",
         "ExpectText",
         "ExpectTree",
+        "ExpectState",
+        "ExpectSent",
+        "ExpectLayout",
+        "ExpectName",
+        "ExpectFocused",
+        "ExpectDisabled",
+        "ExpectRefusal",
+        "ExpectNoFailures",
+        "Reload",
         "ScreenshotRegion",
         "Tap",
         "Type",
@@ -657,28 +897,10 @@ tap "id" mediasession "play"
             assert!(finding.message.contains(word));
             assert!(!finding.message.contains("fixture-canary"));
         }
-        if matches!(
-            case.steps[0],
-            Step::DeferSend { .. }
-                | Step::ReleaseSend { .. }
-                | Step::DeferFetch { .. }
-                | Step::ReleaseFetch { .. }
-                | Step::DeferCall { .. }
-                | Step::ReleaseCall { .. }
-                | Step::Emit { .. }
-                | Step::ReleaseEmit { .. }
-                | Step::FailCall { .. }
-        ) {
-            assert!([
-                "send saved",
-                "fetch \"/a\" method GET",
-                "call \"op\"",
-                "emit \"id\" done with 1",
-                "release emit first",
-                "fail call",
-            ]
-            .iter()
-            .any(|words| finding.message.contains(words)));
+        if matches!(case.steps[0], Step::Emit { .. } | Step::ReleaseEmit { .. }) {
+            assert!(["emit \"id\" done with 1", "release emit first"]
+                .iter()
+                .any(|words| finding.message.contains(words)));
             assert!(finding.message.contains("`exact test` without a host"));
         }
         assert_eq!(
@@ -1066,13 +1288,13 @@ fn check_accepts_a_test_file_beside_its_app() {
 }
 
 #[test]
-fn host_checks_and_the_browser_refuse_a_failed_call() {
+fn host_checks_refuse_a_failed_call() {
     let suite = br#"test "payment"
   fail call "pay" as error "card_declined" times 1
   fail call "refund" as unavailable times 1
 "#;
     let files: super::Files = &[("app.contract", b"broken"), ("app.test.contract", suite)];
-    for host in ["ios", "android", "macos", "linux", "windows", "web"] {
+    for host in ["ios", "android", "macos", "linux", "windows"] {
         let (out, _) = run(&format!("exact check {host} app.test.contract"), files);
         assert_eq!(out.findings.len(), 2, "{out:?}");
         for (line, refusal) in (2..).zip(&out.findings) {
@@ -1082,11 +1304,4 @@ fn host_checks_and_the_browser_refuse_a_failed_call() {
             }
         }
     }
-    let (out, _) = run("exact test web", files);
-    let row = &out.result["tests"][0];
-    assert!(
-        row["unknown"].as_str().unwrap().contains("fail call"),
-        "{out:?}"
-    );
-    assert_eq!(row["inputs"], serde_json::json!([]));
 }

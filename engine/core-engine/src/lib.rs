@@ -86,8 +86,17 @@ pub mod drag;
 pub mod forms;
 #[cfg(not(exact_core_no_std))]
 mod host_commands;
-#[cfg(all(exact_native, exact_android_frames, not(exact_core_no_std)))]
+#[cfg(all(
+    exact_native,
+    any(exact_android_frames, exact_mac_frames),
+    not(exact_core_no_std)
+))]
 pub use host_commands::FrameCommand;
+#[cfg(all(
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_reveal_results)
+))]
+pub use host_commands::TicketTarget;
 #[cfg(not(exact_core_no_std))]
 pub use host_commands::{
     EditorCommand, HostCommand, RangeMode, ReplacementSelection, RevealPosition, ShareRequest,
@@ -101,6 +110,8 @@ mod journal;
 mod lifecycle;
 #[cfg(not(exact_core_no_std))]
 pub use lifecycle::{CoreLifecycle, Lifecycle, LifecycleDialogs, LifecyclePublisher};
+#[cfg(all(exact_native, exact_popover_anchor))]
+mod anchors;
 #[cfg(exact_native)]
 mod native;
 #[cfg(any(exact_orientationlock, feature = "development"))]
@@ -114,6 +125,8 @@ mod publisher;
 mod refusal;
 #[cfg(any(exact_native, not(exact_core_no_std)))]
 mod reorder;
+#[cfg(any(not(exact_core_product), exact_reveal_results))]
+mod reveal_results;
 #[cfg(all(
     not(exact_core_no_std),
     any(not(exact_core_product), exact_shared_settings)

@@ -50,6 +50,9 @@ component App
   To restore after remount, save `ScrollEvent.firstVisibleKey` and
   `firstVisibleOffset` in the app, then call `scrollIntoView("list-id", key, offset=within)`.
   The optional key is text; the offset is signed CSS pixels into the row on the list's axis.
+- On iOS and macOS, `then=finished(ticket)` runs `action finished(ticket: number, outcome:
+  string)` once when the scroll is over. The outcome is `"arrived"`, `"unchanged"`,
+  `"interrupted"`, `"superseded"` or `"removed"`.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
   nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`).
 - To rest on a card or a page, use `scroll-snap-type` and `scroll-snap-align`
@@ -509,10 +512,12 @@ More: docs/recipes/navigation-stack.md, docs/recipes/error-alert.md
 names: day, today, clock, time, Date, exactTime
 
 With `resource time = exactTime()`, read `time.epochAtZero + performanceNow()` when
-writing an entry. A display clock can be a minute behind at midnight. For an imported
-UTC timestamp, `utcOffsetAt(at, time.timeZone)` gives the reader’s offset at that
-instant in minutes east of UTC. It returns `none` for an unknown zone or invalid instant.
-Use the result in `formatDate(at, offset, "iso")` for a day key such as `"2026-03-14"`.
+writing an entry. A display clock can be a minute behind at midnight. `time.utcOffset`
+is the offset now. For a stored or imported time, `utcOffsetAt(at, time.timeZone)` gives
+the reader’s offset at that instant in minutes east of UTC, so a time in July reads the
+same in December. It returns `none` for an unknown zone or invalid instant. Use the
+result in `formatTime(at, offset, "short")`, and in `formatDate(at, offset, "iso")` for
+a day key such as `"2026-03-14"`.
 
 ```contract
 component App
@@ -1735,8 +1740,12 @@ names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker
 `share(title=, text=, html=, url=, files=)` opens the system share sheet. Pass
 `text=` for a message or `url=` for a link. On iOS and macOS, each
 `"#id"` in `files=` shares a picture of that element as it appears on
-screen. The web and Android reject `files=` outside
+screen. The web and Android reject a picture outside
 `if page.canSharePictures`, where `page` is an `exactPage()` resource.
+On the web, `files=` takes the `app:/` paths of files that the app holds:
+enable `app-sources` in `app.json` and export `shareFiles(paths)` from
+`app.ts`, which returns a `File` for each path. Its `name` is what the
+receiver sees. Share files only where `page.canShareFiles` is true.
 `html=` beside `text=` is a formatted version of the same text, for
 receivers such as Mail and Notes. The web and Android share `text=` only.
 
@@ -1759,10 +1768,10 @@ of `exactPage()` is true, and a `copyText` button elsewhere. When a host
 refuses a share, nothing opens and its log says why. Closing the sheet is
 not an error.
 
-On iOS and macOS, `exactPage().canShareFiles` is false even with an
-`fs.read` grant. The host check rejects a literal `app:/` path in
-`files=`. If a computed entry is a path, the host refuses the whole
-request at run time.
+On iOS, macOS and Android, `exactPage().canShareFiles` is false even with
+an `fs.read` grant. The host check rejects a literal `app:/` path in
+`files=` outside `if page.canShareFiles`. If a computed entry is a path,
+iOS and macOS refuse the whole request at run time.
 
 ## use: an app in several `.contract` files
 names: import, imports, export, exports, require, include, multiple files, several files, split, by platform, platform-specific file

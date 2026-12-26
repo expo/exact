@@ -10,7 +10,7 @@ A `style` block names a set of attribute rows, written as on an element. A line 
 - `style Badge(urgent: bool):` takes parameters, and a row can compute from them.
 - `style=[Card, Badge(true)]` applies several styles, with arguments for a parameterized one. A later style wins over an earlier one, and the element's own attributes win over every style.
 - `use Card from "./styles.contract"` brings in a style that another file declares.
-- `with style(...)` gives the elements inside it attributes that children inherit: `color`, `font-size`, `font-weight`, `font-family`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `color-scheme`, `direction` and `accent-color`. As in a browser, an `input` or `textarea` does not inherit `letter-spacing`. Set it on the field itself.
+- `with style(...)` gives the elements inside it attributes that children inherit: `color`, `font-size`, `font-weight`, `font-family`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `color-scheme`, `direction` and `accent-color`. As in a browser, an `input` or `textarea` does not inherit `letter-spacing`. Set it on the field itself. On the web, a `textarea` takes the font family around it but not the size. An `input`, a `select` and a button with the browser's look keep the browser's font. Give any of them `font-family` and `font-size` to change it.
 
 ```contract
 style Card:
@@ -442,6 +442,23 @@ A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `t
 ## Font sizes
 
 A plain number, such as `font-size=14`, is the same size on every host and ignores the reader's text size. A size in `rem` follows it, where the host has one. `1rem` is the platform's body size: 16 on the web and Android, 17 on iOS and 13 on macOS, before the reader changes it. The same `rem` text is therefore smaller on a Mac, like the text of other Mac apps. To set a floor, write `font-size="max(14px, 0.875rem)"`.
+
+## Font smoothing on a Mac
+
+macOS thickens the strokes of text as it smooths them. To draw text without that, set `-webkit-font-smoothing="antialiased"` on the text or on a box around it. Set `"auto"` on a box inside to bring the thicker strokes back.
+
+```contract
+component App:
+  state note = ""
+  view:
+    column -webkit-font-smoothing="antialiased" padding=20 gap=12:
+      text "Thinner strokes"
+      input bind=note placeholder="Thinner too" aria-label="Note"
+      column -webkit-font-smoothing="auto":
+        text "As the system draws it"
+```
+
+On the web and in a macOS app this covers text, inputs, text areas and their placeholders. The titles of native macOS buttons and selects keep the system's drawing. iOS, Android, Linux and Windows accept the property and draw text the same with or without it.
 
 ## Bundled fonts
 

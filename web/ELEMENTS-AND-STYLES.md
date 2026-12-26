@@ -8,19 +8,23 @@ Use `clip-path="inset(50%)"` to clip a whole box while preserving its layout siz
 
 To animate a sibling as a card scrolls into view, set `timeline-scope="--card"` on a common ancestor, `view-timeline="--card block 20px"` on the card and `animation-timeline="--card"` on the sibling with the animation. The inset moves both edges of the visible range inward by 20 CSS pixels.
 
-A `scale` keyframe can give separate horizontal and vertical factors, as in `scale="0.4 0.55"`. A single factor applies to both axes. With `animation`, the browser runs the rule as CSS.
+A `scale` can give separate horizontal and vertical factors, as in `scale="0.4 0.55"`, on a box and in a keyframe. A single factor applies to both axes. With `animation`, the browser runs the rule as CSS.
 
 Use `-exact-exit-animation="fade 200ms linear both"` with a `keyframes fade` rule that ends at `opacity=0`. Use a literal or choose between complete strings.
 
 A finite exit works in nested `if` branches, keyed rows, routed pages and embedded views. Exit keyframes take the same properties as entry keyframes, including border colors, `box-shadow` and `font-variation-settings`.
 
-The replacement takes input at once. An inert copy plays the outermost exit at the old position. In a `scroll` or `list` the copy scrolls with the content. It disappears if the row returns. Reduced motion and page transitions skip exits.
+The replacement takes input at once. An inert copy plays the outermost exit at the old position, inside the same parent. The parent's clip, opacity, filter, mask, material and transform apply to it, and in a `scroll` or `list` it scrolls with the content. It disappears if the row returns. Reduced motion and page transitions skip exits.
 
 An exit on a `dialog` or a `popover` plays when it closes. The dialog stays modal and takes no input until the exit ends. Then the browser sends `close` and returns focus. A popover closes at once and leaves only its picture.
 
-Keep the box and its parents free of transforms and the box free of video, canvas, embedded frames and custom views. A parent with a clip, mask, filter, opacity or `backgroundMaterial` can change how a copy looks. In these cases the element disappears immediately and `web.motion-ignored` identifies the exit declaration.
+A parent that clips cuts the copy at its new edge. If the parent takes its height from the departing element, it shrinks at once and hides the copy. Give such a parent a size of its own.
 
-The web applies `-exact-layout-transition` immediately. Both styles establish a containing block for absolutely positioned descendants. Exact draws a default button with a layout transition or a color-changing exit. Passing either style through a prop expands the shared component for each use.
+Keep the box free of video, canvas, embedded frames and custom views. A copy cannot show them, so the element disappears immediately and `web.motion-ignored` identifies the exit declaration.
+
+`-exact-layout-transition="250ms ease-out"` plays when an update or typing gives the element another place in its parent or another size. The browser lays the page out once. The box moves by a transform, so its text never wraps again on the way. The background, border and shadow change size behind the content, and an element with `overflow="hidden"` clips its content to the visible box. An image or a drawing scales. A change in the middle goes on from the visible place, and a spring keeps its speed. Reduced motion, a resized window and an image that loads place the box immediately. A `dialog`, a popover and a row of a virtualized list also change immediately.
+
+Both styles establish a containing block for absolutely positioned descendants. Exact draws a default button with a layout transition or a color-changing exit. Passing either style through a prop expands the shared component for each use.
 
 On the web, define an SVG `filter id="raised"` inside `defs` and apply it with `filter="url(#raised)"`. A fixed filter needs no script. To move a shadow, bind its offset to numeric state with `feOffset dy=shift`. A horizontal path has a bounding box of zero height. Use `filterUnits="userSpaceOnUse"` and give the filter a region that covers the stroke, such as `x=0 y=0 width=160 height=80` for a `viewBox="0 0 160 80"` drawing.
 
@@ -56,7 +60,7 @@ component App:
 
 On the web, `listbox`, `menu`, `tree`, `tablist`, `radiogroup` and `feed` put `aria-posinset` and `aria-setsize` on each row. A `grid` or `treegrid` puts `aria-rowindex` on the row and `aria-rowcount` on the list. Positions start at 1. You can supply any of these values yourself, for example when the app has loaded just one page of results. An ordinary list keeps the position and size on the `listitem` wrapper. A list of sections with a `listStyle` has no generated positions, so write them on its rows if it needs them.
 
-Use `text markup="markdown"` for constant text or baked static `data` fields. When the publisher renders Markdown at build time, including text settled on a static page or rows baked at publication, headings become `<h1>` through `<h6>`, lists become `<ul>` or `<ol>` with `<li>` items, and quotations become `<blockquote>`. A numbered item keeps its source number. If the publisher cannot match the reader's paragraphs to their runs, it publishes the whole value without this structure.
+Use `text markup="markdown"` for constant text or baked static `data` fields. When the publisher renders Markdown at build time, including text settled on a static page or rows baked at publication, headings become `<h1>` through `<h6>`, lists become `<ul>` or `<ol>` with `<li>` items, and quotations become `<blockquote>`. A numbered item keeps its source number. If the publisher cannot match the reader's paragraphs to their runs, it publishes the whole value without this structure. [Markdown that changes](DATA.md#preview-a-selected-markdown-document) uses the same elements.
 
 In a resource row, standalone `text` with a fixed `role="heading"` renders as `<h2>` if you omit `aria-level`. With that role fixed, a constant `aria-level` from 1 to 6 selects `<h1>` through `<h6>` and a constant level above 6 fails the build.
 
@@ -69,6 +73,8 @@ To show a local date, bind epoch milliseconds with `time datetime=event.at`. Add
 Describe each file image and standalone symbol with `alt="A train approaching the station"` or `alt=caption`. Use `alt=""` for decoration. A named control already hides its unlabelled symbols. Local PNG, JPEG, WebP and GIF assets supply intrinsic dimensions and scale proportionally when you set one axis. Use `loading="eager"` for a hero image above the fold.
 
 For a local image that changes, give the publisher each complete path. For example, `image(name == "red" ? "assets/red.png" : "assets/blue.png", alt="Swatch")` publishes both files. A template such as `` `./assets/${name}.png` `` can also publish the file selected by the initial state. The publisher treats `assets/`, `./assets/` and `/assets/` as the same app directory. It checks images and video posters in the initial HTML. A path first computed after a press can still be missing.
+
+The name of a symbol can come from a record or a state, as in `image tab.icon alt=""`. The page carries a drawing for each symbol that the app's source names. Any other symbol name leaves an empty square.
 
 To change the color of a local image, name the file in `app.json` with `"web_image_templates": {"badge": "assets/badge.svg"}`. Use a PNG, or an SVG with a pixel `width` and `height`. Then write `image "badge" alt="Verified" width=24 height=24 object-fit="contain" -exact-tint-color="currentColor"`. Omit the tint, or set it to `"unset"`, to show the original colors. A tinted image can choose among declared names, as in `image (done ? "check" : "badge")`. For a tint that comes from state, write `color=ink -exact-tint-color="currentColor"`. Without a tint the name can also come from data. These images do not take `loading`, `decoding` or `fetchpriority`.
 
@@ -199,7 +205,6 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 
 | Contract style | Web projection |
 |---|---|
-| `-exact-layout-transition` | Accepted on ordinary elements. Layout changes are immediate |
 | `-exact-additional-safe-area`, `-exact-glass-tint`, `-exact-safe-area-ignore`, `-exact-safe-area-padding`, `-exact-safe-area`, `-exact-scroll-edge-effect-hidden`, `-exact-scroll-edge-effect-style`, `-exact-scroll-edge-effect` | Accepted without effect (a native host's behaviour, with no CSS property) |
 | `translate` | CSS `translate` for x and y offsets. Static pages refuse a nonzero z offset |
 | `--exact-safe-area-inset-bottom`, `--exact-safe-area-inset-left`, `--exact-safe-area-inset-right`, `--exact-safe-area-inset-top`, `-webkit-font-smoothing`, `-webkit-text-stroke-color`, `-webkit-text-stroke-width`, `accent-color`, `align-content`, `align-items`, `align-self`, `animation-range` | CSS property of the same name |
@@ -229,6 +234,7 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `-exact-hit-slop-bottom`, `-exact-hit-slop-left`, `-exact-hit-slop-right`, `-exact-hit-slop-top`, `-exact-hit-slop`, `-exact-press-opacity-to` | Literal value on the control’s CSS state or part |
 | `press_background_color`, `press_color`, `press_cursor`, `press_scale` | No direct style attribute |
 | `-exact-exit-animation` | Plays a finite animation on an inert copy of the departing element, or on a closing dialog or popover |
+| `-exact-layout-transition` | Plays when an ordinary element takes another place or size. A dialog or popover changes immediately |
 | `-exact-content-transition`, `-exact-control-size`, `-exact-corner-style`, `-exact-hover-effect`, `-exact-smart-invert`, `-exact-symbol-effect`, `-exact-symbol-palette`, `-exact-symbol-rendering`, `-exact-symbol-value`, `-exact-tint-adjustment` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
 | `-exact-press-opacity` | Refused by the CSS projector (a pressed look the host applies while a press is held) |
 | `shape-outside` | Refused by the CSS projector (a structured value needing a dedicated CSS printer and browser cases) |

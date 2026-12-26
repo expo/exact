@@ -49,16 +49,6 @@ private func checkLiveRecycleAndRetiredSubtreeLeaves() {
   let rowPaint = ExactScenePaint(
     background_light: 0xFFFF_FFFF, background_dark: 0x1E29_3BFF,
     bottom: 1, bottom_light: 0xE2E8_F0FF, bottom_dark: 0x3341_55FF)
-  let cardPaint = ExactScenePaint(
-    background_light: 0xE0F2_FEFF, background_dark: 0x0C4A_6EFF,
-    top: 1, right: 1, bottom: 1, left: 1,
-    top_light: 0x7DD3_FCFF, right_light: 0x7DD3_FCFF, bottom_light: 0x7DD3_FCFF,
-    left_light: 0x7DD3_FCFF,
-    top_dark: 0x0284_C7FF, right_dark: 0x0284_C7FF, bottom_dark: 0x0284_C7FF,
-    left_dark: 0x0284_C7FF,
-    top_left_x: 6, top_left_y: 6, top_right_x: 6, top_right_y: 6,
-    bottom_right_x: 6, bottom_right_y: 6, bottom_left_x: 6, bottom_left_y: 6)
-
   let box = SceneBoxView(nodeId: 10, frame: NSRect(x: 0, y: 0, width: 120, height: 40))
   box.paint = rowPaint
   box.needsDisplay = true
@@ -82,7 +72,7 @@ private func checkLiveRecycleAndRetiredSubtreeLeaves() {
   precondition(
     box.layer?.sublayers?.first === borderLayerBefore, "live recycle rebuilt unchanged border")
   box.resetForRecycle(newId: 12)
-  box.paint = cardPaint
+  box.paint = uniformRounded
   box.needsDisplay = true
   let afterChanged = captureRGBA(box)
   precondition(afterChanged != beforeSame, "live recycle failed to repaint changed paint")
@@ -95,8 +85,13 @@ private func checkLiveRecycleAndRetiredSubtreeLeaves() {
   host.shadows.sync(box, 12, snap, host)
   let layers = box.layer!.sublayers!
   precondition(layers.count == 4 && layers.first === face && layers.last === child)
-  precondition(layers[1].shadowOffset.width == -3 && layers[2].shadowOffset.width == 1)
-  precondition(box.isFlipped && layers[2].shadowOffset.height == 2, "inset shadow direction")
+  // Only the inset that is offset to the right covers the left edge of the box.
+  func covers(_ index: Int) -> Bool {
+    let shape = layers[index] as! CAShapeLayer
+    return shape.path!.contains(
+      CGPoint(x: 2 - shape.shadowOffset.width, y: 20), using: .evenOdd)
+  }
+  precondition(!covers(1) && covers(2), "inset shadow order")
   let carrier = host.shadows.outerCarriers(for: 12)[0]
   carrier.removeFromSuperview()
   host.shadows.sync(box, 12, snap, host)
@@ -109,7 +104,7 @@ private func checkLiveRecycleAndRetiredSubtreeLeaves() {
   box.removeFromSuperview()
 
   let ctrl = SceneControlView(nodeId: 20, frame: NSRect(x: 0, y: 0, width: 80, height: 30))
-  ctrl.paint = cardPaint
+  ctrl.paint = uniformRounded
   host.addSubview(ctrl)
   _ = captureRGBA(ctrl)
   ctrl.setPressed(true)
@@ -121,6 +116,51 @@ private func checkLiveRecycleAndRetiredSubtreeLeaves() {
       && ctrl.isFocusableNode)
   precondition(!ctrl.isAccessibilitySelected())
   ctrl.removeFromSuperview()
+
+  // A reused card leaves its children where they are. A borderless one takes them back.
+  let card = SceneBoxView(nodeId: 30, frame: NSRect(x: 0, y: 0, width: 80, height: 30))
+  let clip = ExactSceneClipRect(node: 30, x: 1, y: 1, width: 78, height: 28)
+  card.paint = uniformRounded
+  card.applyClip(clip)
+  let content = card.childContainer!
+  let label = NSView(frame: NSRect(x: 2, y: 2, width: 20, height: 10))
+  content.addSubview(label)
+  let leaf = SceneIdentifiedView(frame: label.frame)
+  let pad = SceneBoxView(nodeId: 33, frame: label.bounds)
+  leaf.addSubview(pad)
+  leaf.pad = pad
+  content.addSubview(leaf)
+  precondition(pad.enclosingBox === card, "a text's pad lost the clipped card around it")
+  card.resetForRecycle(newId: 31)
+  precondition(label.superview === content && content.layer?.mask == nil)
+  card.paint = uniformRounded
+  card.applyClip(clip)
+  precondition(card.childContainer === content && content.layer?.mask != nil)
+  card.frame.size = NSSize(width: 40, height: 15)
+  card.setBoundsSize(NSSize(width: 80, height: 30))
+  card.layoutSubtreeIfNeeded()
+  precondition(content.frame.size == card.bounds.size, "a scaled card shrank its content")
+  card.resetForRecycle(newId: 32)
+  card.applyClip(nil)
+  precondition(label.superview === card && card.childContainer == nil)
+
+  // A glass group holds the content. Without a border the clip covers the whole box.
+  let glass = NSView(frame: card.bounds)
+  glass.addSubview(card.makeContent())
+  card.addSubview(glass)
+  card.applyClip(clip)
+  precondition(card.layer?.mask != nil && card.childContainer?.layer?.mask == nil)
+  card.isPressable = true
+  func hit(_ x: CGFloat, _ y: CGFloat) -> NSView? {
+    card.hitTest(card.convert(NSPoint(x: x, y: y), to: card.superview))
+  }
+  precondition(hit(0.5, 15) == nil, "a clipped edge took a click")
+  card.paint = uniformRounded
+  card.applyClip(clip)
+  precondition(card.layer?.mask == nil && card.childContainer?.layer?.mask != nil)
+  precondition(card.childContainer?.superview === glass)
+  precondition(hit(0.5, 15) === card, "the border missed a click")
+  precondition(hit(0.2, 0.2) == nil, "a transparent corner took a click")
 
   var revNum: UInt64 = 0
   // Keep the style row when a visible child takes over from the native caption.
@@ -153,16 +193,13 @@ private func checkLiveRecycleAndRetiredSubtreeLeaves() {
         if open {
           add(2, .box, 0, 10, 12, 300, 200, [3])
           add(3, .box, 0, 8, 6, 280, 180, [4])
-          add(4, .box, 0, 4, 2, 260, 160, [base, base + 1, base + 2])
-          rev.paints[4] = cardPaint
+          add(4, .box, SceneFlag.nativeHover, 4, 2, 260, 160, [base, base + 1, base + 2])
+          rev.paints[4] = uniformRounded
           add(base, .box, 0, 0, 0, 100, 24, [])
           rev.paints[base] = rowPaint
           if collapsed { rev.transforms = [.init(node: base + 1, scale: 0)] }
-          if labelWidth == 0 {
-            add(base + 1, .text, 0, 0, 0, 0, 0, [])
-          } else {
-            add(base + 1, .text, 0, 0, 30, labelWidth, 20, [])
-          }
+          let visible = labelWidth > 0
+          add(base + 1, .text, 0, 0, visible ? 30 : 0, labelWidth, visible ? 20 : 0, [])
           add(base + 2, .box, SceneFlag.focusable, 0, 60, 100, 24, [])
           rev.paints[base + 2] = rowPaint
         } else {
@@ -181,6 +218,27 @@ private func checkLiveRecycleAndRetiredSubtreeLeaves() {
   let leafText = host.views[521]!
   let oldFrame = leafText.frame
   let focusableLeaf = host.views[522]!
+  // A child starts on the border. The padding clip delimits both paint and clicks.
+  let edge = NSPoint(x: 22.5, y: 92)
+  precondition(drawerView.hitTest(edge) === focusableLeaf)
+  try! host.apply(
+    makeRevision(&revNum, whole: false, roots: [1]) { rev, _ in
+      rev.presented = [4]
+      rev.clips = [.init(node: 4, x: 1, y: 1, width: 258, height: 158)]
+    })
+  drawerView.updateLayer()
+  guard drawerView.layer?.mask == nil, drawerView.layer?.borderWidth == 1,
+    let mask = leafBox.superview?.layer?.mask as? CAShapeLayer, mask.frame == drawerView.bounds,
+    let path = mask.path, path.boundingBox == drawerView.bounds.insetBy(dx: 1, dy: 1),
+    !path.contains(CGPoint(x: 2, y: 2)), path.contains(CGPoint(x: 2, y: 72))
+  else { fatalError("padding clip lost the border or exposed child paint") }
+  precondition(drawerView.hitTest(edge) === drawerView)
+  precondition(drawerView.hitTest(NSPoint(x: 24, y: 92)) === focusableLeaf)
+  try! host.apply(
+    makeRevision(&revNum, whole: false, roots: [1]) { rev, _ in
+      rev.removals.append(.init(table: SceneTable.cliprect.rawValue, key: 4))
+    })
+  precondition(drawerView.hitTest(edge) === focusableLeaf)
   mountDrawer(open: false, gen: 2, whole: false)
   precondition(!host.retiredViews.isEmpty, "clean nested drawer leaves must enter retiredViews")
   precondition(
@@ -289,8 +347,35 @@ final class ReferenceDrawShadowView: NSView {
   }
 }
 
+/// A soft inset falls from the top edge in a cached picture, whichever way the parent counts.
+@MainActor private func checkSoftInsets() {
+  for flip in [true, false] {
+    let host = SessionView(frame: NSRect(x: 0, y: 0, width: 80, height: 60))
+    host.wantsLayer = true
+    host.flip = flip
+    let snap = Snapshot()
+    (snap.wire, snap.shadows) = (softWire, [1])
+    snap.paints[1] = ExactScenePaint()
+    let box = SceneBoxView(nodeId: 1, frame: host.bounds)
+    host.addSubview(box)
+    let shadows = MacBoxShadowHost()
+    shadows.sync(box, 1, snap, host)
+    let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+    host.cacheDisplay(in: host.bounds, to: rep)
+    let scale = rep.pixelsWide / 80
+    let ink = (0..<60).map { rep.colorAt(x: 40 * scale, y: $0 * scale)!.alphaComponent }
+    precondition(ink[2] > 0.4 && ink[57] < 0.2, "soft inset upside down, flipped \(flip): \(ink)")
+    precondition(ink.max()! < 0.52, "the spread of a soft inset is opaque: \(ink)")
+    // Core Animation and cacheDisplay disagree on the sign of this height.
+    let shape = box.layer!.sublayers!.last as! CAShapeLayer
+    precondition(shape.shadowOffset.height == 0, "a soft inset has two directions")
+    shadows.retire(1)
+  }
+}
+
 @MainActor private func checkOuterShadows() {
   checkSharpInsets()
+  checkSoftInsets()
   func pixels(_ x: CGFloat, _ y: CGFloat) -> Data {
     let image = MacOuterShadowView.Raster(
       color: 20, offset: CGSize(width: x, height: y), blur: 2, corner: 6, inset: 12, spread: 0,

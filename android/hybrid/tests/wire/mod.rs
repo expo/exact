@@ -472,7 +472,7 @@ impl Mirror {
             r.take(4);
             let count = r.u32() as usize;
             for _ in 0..count {
-                r.take(28);
+                r.take(32);
                 let timing = r.u32();
                 for _ in 0..(1 + (timing & 14).count_ones()) {
                     let curve = r.u32();
@@ -525,6 +525,16 @@ impl Mirror {
                     presentation,
                     selected: flags & 1 != 0,
                 });
+            }
+        }
+        #[cfg(exact_native)]
+        if bytes[r.at..]
+            .starts_with(&exact_android::entries_delta::ROUTE_SOURCES_TAIL_MAGIC.to_le_bytes())
+        {
+            r.u32();
+            for _ in 0..r.u32() {
+                let (page, _source) = (r.u32(), r.u32());
+                assert!(self.entries.iter().any(|entry| entry.node == page));
             }
         }
         let mut seen_valued: HashSet<u32> = HashSet::new();

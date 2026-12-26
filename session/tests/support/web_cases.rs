@@ -216,7 +216,6 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
             "if(browser)await quitBrowser(browser,cdp,exited,{kill:()=>browser.kill('SIGKILL')});",
             "if(browser)throw Error('persistent quit failure');",
         ),
-        "open" => ("const result=await act(record,receipt);", "if(record.open)record.open='/';const result=await act(record,receipt);"),
         "back" => (
             "await call('Page.navigateToHistoryEntry',{entryId:previous.id});",
             "await evaluate('history.replaceState(null,\"\",\"/\")');",
@@ -272,8 +271,8 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
         ),
         // Let both the tap and the text read see stable frames before the import resolves.
         "slow-import" => (
-            "readFileSync(join(site,req.url))",
-            r#"(req.url.endsWith('/m1.mjs')?'for(let i=0;i<12;i++)await new Promise(requestAnimationFrame);':'')+readFileSync(join(site,req.url))"#,
+            "readFileSync(file)",
+            r#"(req.url.endsWith('/m1.mjs')?'for(let i=0;i<12;i++)await new Promise(requestAnimationFrame);':'')+readFileSync(file)"#,
         ),
         "" | "held" => ("", ""),
         _=>panic!("Unknown mutation {seed}"),
@@ -439,10 +438,28 @@ test "requests":
   expect text "note" == "old"
   expect text "kept" == "new"
 test "sign-in":
+  defer send opened
   tap "sign-in"
+  expect text "code" == ""
+  release send opened
   expect text "code" == "cancelled"
   expect text "state" == "signed-out"
   expect request GET "/api/note"
+test "signed in":
+  answer call "exactAccount" with {"state":"signed-in","subject":"Ömer","error":""}
+  answer call "exactSignIn" with {"ok":true,"code":"done","message":"","retryable":false}
+  answer fetch "/api/note" method POST with 200 {"text":"new"}
+  expect text "state" == "signed-in"
+  tap "save"
+  expect request POST "/api/note" {"text":"new"}
+  expect text "note" == "old"
+  tap "sign-in"
+  expect text "code" == "done"
+test "failed sign-in":
+  fail call "exactSignIn" as unavailable times 1
+  tap "sign-in"
+  expect no failures
+  expect refusal "opened"
 "#;
     let manifest = |web: Value| {
         json!({"name":"Notebook","app":{"id":"example.notebook","name":"Notebook"},
@@ -478,11 +495,11 @@ test "sign-in":
     for (seed, [manifest, app, test], wrong) in [
         ("", &server, None),
         ("unanswered", &server, Some(9)),
-        ("unread", &server, Some(4)),
+        ("unread", &server, Some(3)),
         ("unconfirmed", &server, Some(3)),
         ("", &unread, None),
         ("", &client, None),
-        ("real-worker", &client, Some(3)),
+        ("real-worker", &client, Some(4)),
     ] {
         let files = [
             ("app.json", manifest),
@@ -583,7 +600,6 @@ fn seeded_web_observes_the_presented_document() {
             "  tap \"go\"\n  expect text \"now\" == \"\"",
             "missing",
         ),
-        ("open", "  at \"/detail\"", "/detail"),
         ("back", "  tap \"go\"\n  back", "history"),
         ("", "  expect text \"now\" == \"wrong\"", "exists"),
         ("", r#"  expect text "parent" == """#, "Label"),

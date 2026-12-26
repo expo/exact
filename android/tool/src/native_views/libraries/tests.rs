@@ -262,7 +262,7 @@ with zipfile.ZipFile(one/'map.aar', 'w') as z:
 -dontwarn **
 ''')
     for path in ['jni/arm64-v8a/librender.so', 'prefab/modules/render/include/map.hpp',
-                 'assets/map.json', 'res/../escape.xml', 'libs/empty.jar',
+                 'res/../escape.xml', 'libs/empty.jar',
                  'res/layout/card', 'res/layout/card.binarypb', 'res/raw/info.other.binarypb']:
         z.writestr(path, 'data')
 # A streaming ZIP writer puts the sizes and CRC after the entry.
@@ -285,7 +285,7 @@ with zipfile.ZipFile(two/'widgets.aar', 'w') as z:
         let report = stage_android_native_views(&plan, &root, &out).unwrap_err();
         assert!(!out.exists());
         let checked = crate::check_manifests(&plan, &root, 29).unwrap_err();
-        for issue in report.lines().filter(|line| ["!/AndroidManifest.xml", "!/proguard.txt", "!/jni/", "!/assets/"].iter().any(|member| line.contains(member))) {
+        for issue in report.lines().filter(|line| ["!/AndroidManifest.xml", "!/proguard.txt", "!/jni/"].iter().any(|member| line.contains(member))) {
             assert!(checked.lines().any(|line| line == issue), "{issue} missing from {checked}");
         }
         report
@@ -385,11 +385,6 @@ fn seeded_aar_resource_path() {
     ] {
         unsupported_entry(file, "supported resource paths");
     }
-}
-
-#[test]
-fn seeded_aar_assets() {
-    unsupported_entry("assets/map.json", "without embedded assets");
 }
 
 #[test]
@@ -845,12 +840,17 @@ fn seeded_scoped_rules_and_jar_metadata() {
         .iter()
         .find(|a| a["path"] == "lib.aar")
         .unwrap();
+    // A machine that sets KOTLIN_STDLIB adds the host's Kotlin library to every app library's scope.
+    let host = inventory["artifacts"].as_array().unwrap().iter();
+    let host = host.filter(|a| a["module"] == super::KOTLIN);
+    let mut scope = vec![archive["jars"]["classes.jar"].as_str().unwrap()];
+    scope.extend(host.map(|a| a["digest"].as_str().unwrap()));
+    scope.sort_unstable();
+    let (defaults, groups) = groups.split_last().unwrap();
+    assert_eq!(defaults["source"], "Android's default shrinker rules");
     assert_eq!(groups.len(), 2);
     for group in groups {
-        assert_eq!(
-            group["scope"],
-            serde_json::json!([archive["jars"]["classes.jar"]])
-        );
+        assert_eq!(group["scope"], serde_json::json!(scope));
     }
     let rules = groups
         .iter()

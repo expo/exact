@@ -591,7 +591,7 @@ component App:
 
 ### Long lists
 
-`list virtualized=true` creates rows in and around the visible area. Limit its height with `height`, `max-height` or `flex` (`lower-collection-unbounded`). It holds exactly one `for` and nothing beside it (`lower-collection-template`), so a header or a loading row is an item of the list. `estimated-item-height` tells the list how tall a row is before it is drawn.
+`list virtualized=true` creates rows in and around the visible area. Limit its height with `height`, `max-height` or `flex` (`lower-collection-unbounded`). `height="auto"` and `height="max-content"` follow the content and don't count as a limit, so give the list one such as `height=400`. It holds exactly one `for` and nothing beside it (`lower-collection-template`), so a header or a loading row is an item of the list. `estimated-item-height` tells the list how tall a row is before it is drawn.
 
 Start with one page of rows so there is a last row to scroll to. Here `range(24)` gives the numbers 0 through 23. As you scroll near the end, `reachend=more` calls `more` to append the next 24 numbers, up to 1,000 rows.
 
@@ -901,7 +901,7 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 - `refreshes name` on each mutation that changes what the source returns.
 - `refresh name` in an action, such as the one behind a **Try again** button.
 
-Until the new answer arrives, `name` still reads the last one, which answered the earlier arguments. Where that would be wrong, as when one game opens after another, show the value only if `current(name)` is true:
+Until the new answer arrives, `name` still reads the last one, which answered the earlier arguments. (If another resource already holds the new answer, [`name` starts from that one](#keep-a-preview-while-the-selected-day-loads).) Where that would be wrong, as when one game opens after another, show the value only if `current(name)` is true:
 
 ```contract
   resource game = store.game(id)
@@ -1068,6 +1068,8 @@ A server that sends an `ETag` with its answer can hold the next request until th
 - If the current answer has another tag, reply with it at once.
 - If not, wait until the answer changes. After 7 seconds without a change, reply with the same `ETag` and any short body, such as `{}`. Exact does not read that body. For a `GET` you can send status 304 instead.
 
+Hold only a request that has `Prefer: wait`. A browser also sends `If-None-Match` by itself, for an answer that it stored, and that request must not wait.
+
 Exact asks again at once after a held reply. A server that ignores `Prefer` is asked about once a second, as before.
 
 If the web page and the server have different origins, the server also sends these headers with every reply:
@@ -1076,11 +1078,11 @@ If the web page and the server have different origins, the server also sends the
 - `Access-Control-Allow-Headers` with `If-None-Match` and `Prefer`
 - `Timing-Allow-Origin` with the page's origin, which lets the page see that the server uses HTTP/2 or HTTP/3
 
-The browser can also send an `OPTIONS` request before each one that is held.
+Chrome and Firefox also send an `OPTIONS` request before each one that is held. Safari does so less often.
 
 With [sign-in](sign-in.md) that uses a cookie, a 304 needs `Exact-Login` like any other answer.
 
-Over HTTP/2 or HTTP/3 a web page has your server hold every live resource. Otherwise it has it hold one, because a browser opens only six connections to a host. An iOS, Android or macOS app has it hold two. Exact asks for the others about once a second. Apps on Linux and Windows hold none.
+Over HTTP/2 or HTTP/3 a web page has your server hold every live resource. Otherwise it has it hold one, because a browser opens only six connections to a host. If six windows of one browser show the page over HTTP/1.1, the held requests can take all six. A write or another read then waits for several seconds, so use HTTP/2 there. An iOS, Android or macOS app has it hold two. Exact asks for the others about once a second. Apps on Linux and Windows hold none.
 
 ### Keep a long list up to date
 
@@ -1163,32 +1165,24 @@ test "A post that leaves the first page stays in the list":
 
 ### Keep a preview while the selected day loads
 
-When selecting a date removes it from a keyed resource, the resource
-drops that answer. Copy the matching day before changing the date.
-Include the account in the key so two accounts cannot share a preview.
+A diary loads the days beside the selected one. Call one function for both resources:
 
 ```contract
-  state preview: Day? = none
-  resource near = loadNear(account, d) for d in dates key=`${account}:${d}` as shape Day
+component App:
+  state date = "2026-12-23"
+  resource near = loadDay(account, d) for d in beside(date) key=`${account}:${d}` as shape Day
   resource selected = loadDay(account, date) as shape Day
-  action pick(next: string):
-    preview = near.find(d => d.account == account && d.date == next)
-    date = next
+  view:
+    column:
+      if current(selected):
+        text selected.title
+      else:
+        text "Loading"
 ```
 
-Use the selected answer as soon as it is current. A miss clears the
-preview. Clear it on sign-out or account change too. Only the selected
-answer should supply values for edits.
+When `date` moves to a neighbour, `selected` takes the answer that `near` holds for that day, in the same update. `current(selected)` is true at once. `pending(selected)` is also true, because `selected` still asks, and the new answer replaces the one it took. The day that was selected passes to `near` the same way.
 
-```contract
-if current(selected):
-  text selected.title
-else:
-  if pending(selected) && preview?.account == some(account) && preview?.date == some(date):
-    text (preview?.title ?? "Loading")
-  else:
-    text "Loading"
-```
+A resource takes an answer only from another resource of its component that calls the same function with equal arguments and has not failed. The answer must be on hand when the arguments change: Exact keeps no answers that no resource holds. Pass the account as an argument, as here, so that one account never shows the answer of another.
 
 ### Load more pages
 
@@ -1242,12 +1236,12 @@ component App:
 
 The value of `feed` is a list of pages, empty until the first one arrives. `feed.map(page => page.items).flat()` joins their rows.
 
-In an action, `more feed` asks for the next page. It does nothing while a request is in flight, after a failure, at the end of the list or at the limit. `retry feed` repeats the request that failed and keeps the pages already loaded. `refresh feed` asks for the first page again and shows the old pages until it arrives.
+In an action, `more feed` asks for the next page. It does nothing while a page is already on its way, after a failure, at the end of the list or at the limit. During a `refresh`, the request for the next page waits and follows the new first page. If the refresh fails, that request is dropped. `retry feed` repeats the request that failed and keeps the pages already loaded. `refresh feed` asks for the first page again and shows the old pages until it arrives.
 
 | Function | Result |
 | --- | --- |
 | `pending(feed)`, `failed(feed)`, `failure(feed)` | The state of the request for the first page. |
-| `pendingMore(feed)`, `failedMore(feed)`, `failureMore(feed)` | The same for a later page. `failureMore` returns `Failure?`. |
+| `pendingMore(feed)`, `failedMore(feed)`, `failureMore(feed)` | The same for a later page. `pendingMore` is also true while that request waits for a `refresh`. `failureMore` returns `Failure?`. |
 | `hasMore(feed)` | True when there is another page and the limit is not reached. |
 | `capped(feed)` | True when the limit stopped the list before its end. |
 
@@ -1461,16 +1455,28 @@ component App:
 
 The middle line shows “Today” because `formatDay` compares `shown` with itself. The last line gives the same date as an ISO day key.
 
+`time.utcOffset` is the offset now. When the clocks change during the year, it is wrong for part of the year: seen from December, 2:00 PM in July would show as 1:00 PM in New York. For a time that your app stored or received, ask for the offset at that time:
+
+```contract
+component Catch(at: number):
+  resource time = exactTime()
+  derive offset = utcOffsetAt(at, time.timeZone) ?? time.utcOffset
+  view:
+    text(formatDate(at, offset, "medium"))
+    text(formatTime(at, offset, "short"))
+```
+
 | Function | Result |
 | --- | --- |
 | `calendarAdd(day, n, unit)` | Shift a `YYYY-MM-DD` key by a signed whole number of `"days"`, `"months"` or `"years"` without a time zone. A missing day becomes the target month's last day. An invalid key, a fractional or non-finite count, or a result outside years 0000–9999 gives `none`. |
 | `calendarDiff(from, to, unit)` | Count whole `"days"`, `"months"` or `"years"` between two day keys. The count is negative for an earlier end date. An invalid key gives `none`. |
+| `utcOffsetAt(ms, timeZone)` | The offset of an IANA time zone at that time, in minutes east of UTC. `utcOffsetAt(at, time.timeZone) ?? time.utcOffset` uses the person’s zone. An unknown zone or an invalid time gives `none`. |
 | `timestampAt(day, "HH:MM", timeZone)` | The Unix milliseconds at which clocks in an IANA time zone show that 24-hour time on a `YYYY-MM-DD` day. `timestampAt(day, "05:00", time.timeZone) ?? 0` uses the person’s zone. An invalid argument, or a time that the clocks skip or show twice that day, gives `none`. |
 | `formatDate(msOrDayKey, offset, style)` | A timestamp uses the offset. A `YYYY-MM-DD` key keeps its day. Choose `"medium"`, `"month-year"`, `"month-day"` or `"iso"` (the day key). For a month menu, `formatDate("2026-12-24", 0, "month")` gives `December` in en-US and `prosinec` in Czech. Use `"month-short"` for `Dec` in en-US. For the same key, `"weekday"`, `"weekday-short"` and `"weekday-narrow"` give `Thursday`, `Thu` and `T` in en-US. Use `"full"` for the whole date with its weekday, `Thursday, December 24, 2026` in en-US. The app chooses the language. The offset is in minutes. |
 | `formatDateRange(start, end, style)` | Two day keys as one text: `"medium"` gives `Sep 3 – 9, 2026` in en-US and `2026/09/03～2026/09/09` with a `ja` table. Equal keys give one date. Styles: `"medium"`, `"month-year"` and `"month-day"`. |
 | `formatDuration(ms, style, units)` | A length of time in whole units. In en-US, `formatDuration(3660000, "short")` gives `1 hr 1 min` and `"long"` gives `1 hour, 1 minute`. Set `aria-label` to the long form of a short text. The optional units are `"hours-minutes"` (the default), `"hours-minutes-seconds"` and `"minutes"`. |
 | `formatDay(then, now, offset, style)` | "Today", "Yesterday", "Tomorrow" or the date. Styles: `"day"`, `"day-time"`, `"list"` and `"section"`. |
-| `formatTime(ms, offset, style)` | The time of day. Styles: `"short"` and `"2-digit"`. |
+| `formatTime(ms, offset, style)` | The time of day. The offset is `time.utcOffset` for the current time and `utcOffsetAt(ms, time.timeZone)` for any other. Styles: `"short"` and `"2-digit"`. |
 | `formatNumber(n, style, ...)` | `formatNumber(n, "decimal", 1)`, `formatNumber(n, "percent")`, `formatNumber(n, "compact")` or `formatNumber(n, "currency", "USD")`. `formatNumber(bytes, "file")` gives a file size: `42 bytes`, `1.5 MB`, and `1,5 Mo` with an `fr` table. Decimal and percent take an optional literal digit count from 0 to 100. In en-US, `formatNumber(249 / 250, "percent", 1)` gives `99.6%`. |
 
 In an app with [strings tables](#translated-text), every host writes dates, date ranges, times, lengths of time, day labels and numbers for the selected table.

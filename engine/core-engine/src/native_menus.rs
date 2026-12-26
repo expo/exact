@@ -38,7 +38,7 @@ fn route(reader: &ReaderProjection, node: u32) -> Option<u32> {
     }
 }
 
-fn parent(reader: &ReaderProjection, node: u32) -> Option<u32> {
+pub(super) fn parent(reader: &ReaderProjection, node: u32) -> Option<u32> {
     let slot = reader.get(reader.resolve(node)?)?.layout?.parent?;
     Some(reader.get(slot)?.number)
 }
