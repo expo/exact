@@ -21,6 +21,11 @@ struct WidgetContent: View {
     }
   }
 
+  /// These families are one target: a tap anywhere opens their only link.
+  private var small: Bool {
+    ![.systemMedium, .systemLarge, .systemExtraLarge].contains(family)
+  }
+
   private var bodySize: CGFloat {
     let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(textSize))
     return UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize
@@ -45,8 +50,12 @@ struct WidgetContent: View {
       } else {
         ZStack(alignment: .topLeading) {
           ForEach(items) { WidgetItemView(item: $0, date: entry.date) }
+          if !small {
+            ForEach(items.filter { $0.link != nil }) { WidgetLink(item: $0) }
+          }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .widgetURL(small ? items.lazy.compactMap(\.link).first : nil)
         .containerBackground(for: .widget) {
           if let ground = items.first?.paint,
             (ground.background_light | ground.background_dark) & 255 != 0
@@ -80,6 +89,17 @@ private struct WidgetItemView: View {
     ZStack(alignment: .topLeading) {
       // The system draws the first box's background to the widget's edge.
       if let paint = item.paint { WidgetPaint(paint: paint, ground: !item.root) }
+      if let picture = item.picture {
+        WidgetPictureView(picture: picture, size: item.frame.size)
+          .accessibilityLabel(Text(verbatim: item.name))
+          .accessibilityHidden(item.hidden || item.name.isEmpty)
+      }
+      if let progress = item.progress {
+        ProgressView(value: min(1, progress))
+          .accessibilityLabel(Text(verbatim: item.name))
+          .accessibilityHidden(item.hidden)
+          .frame(width: item.frame.width, height: item.frame.height)
+      }
       if let paragraph = item.paragraph {
         WidgetParagraphView(paragraph: paragraph, size: item.frame.size, date: date)
           .widgetAccentable()
@@ -93,6 +113,71 @@ private struct WidgetItemView: View {
     }
     .frame(width: item.frame.width, height: item.frame.height, alignment: .topLeading)
     .offset(x: item.frame.minX, y: item.frame.minY)
+  }
+}
+
+private struct WidgetLink: View {
+  let item: WidgetItem
+
+  var body: some View {
+    if let link = item.link {
+      Link(destination: link) { Color.clear.contentShape(Rectangle()) }
+        .accessibilityLabel(Text(verbatim: item.name))
+        .accessibilityHidden(item.hidden || item.name.isEmpty)
+        .frame(width: item.frame.width, height: item.frame.height)
+        .offset(x: item.frame.minX, y: item.frame.minY)
+    }
+  }
+}
+
+private struct WidgetPictureView: View {
+  let picture: WidgetPicture
+  let size: CGSize
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.displayScale) private var scale
+
+  var body: some View {
+    Group {
+      if picture.symbol {
+        let font = WidgetFont(size: size.height, weight: picture.weight).resolved
+        Image(systemName: picture.source).resizable().scaledToFit()
+          .font(Font(font as CTFont)).foregroundStyle(ink)
+      } else if let image = decoded {
+        // The compiler admits `fill`, which is also the default, `contain` and `cover`.
+        switch picture.style?.fit ?? 0 {
+        case 2: Image(uiImage: image).resizable().scaledToFit()
+        case 3: Image(uiImage: image).resizable().scaledToFill()
+        default: Image(uiImage: image).resizable()
+        }
+      }
+    }
+    .frame(width: size.width, height: size.height).clipped()
+  }
+
+  private var ink: Color {
+    guard let style = picture.style, style.tint == 1 else { return .primary }
+    return colour(style.light, style.dark, scheme)
+  }
+
+  /// The picture at the size of its box: the system gives the extension little memory.
+  private var decoded: UIImage? {
+    let app = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+    let file = app.appendingPathComponent(picture.source)
+    guard file.standardizedFileURL.path.hasPrefix(app.standardizedFileURL.path + "/assets/"),
+      let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+      let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+      let width = facts[kCGImagePropertyPixelWidth] as? CGFloat,
+      let height = facts[kCGImagePropertyPixelHeight] as? CGFloat, width > 0, height > 0
+    else { return nil }
+    let box = max(size.width / width, size.height / height) * scale
+    let options =
+      [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: max(1, max(width, height) * min(1, box)),
+      ] as CFDictionary
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+      .map { UIImage(cgImage: $0, scale: scale, orientation: .up) }
   }
 }
 

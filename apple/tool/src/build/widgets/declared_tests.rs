@@ -40,6 +40,11 @@ const CARD: &str = r##"component Card
         text "One two three four five six" width=60 font-size=10 line-height=12px
         row width=0
           text "One two" font-size=10 line-height=12px
+        link "Open" href="/kettles/1?from=widget" font-size=10 line-height=12px color="-exact-secondary-label"
+        row gap=4
+          image "symbol:sf/train" width=20 height=10 color="#ff0000"
+          image "assets/kettle.png" width=20 height=10 object-fit="cover" alt="A kettle"
+          progress value=3 max=4 width=40
 type CardProps = { title: string }
 component App
   view
@@ -87,6 +92,13 @@ import UIKit
           let light = String(text.colour?.light ?? 0, radix: 16)
           line += " \(text.text) \(Int(font.size))/\(font.weight) \(light)"
         }
+        if let link = item.link { line += " opens \(link)" }
+        if let picture = item.picture {
+          let light = String(picture.style?.light ?? 0, radix: 16)
+          line += " \(picture.symbol ? "symbol" : "picture") \(picture.source) \(light)"
+          line += " fit \(picture.style?.fit ?? 0) \(item.name)"
+        }
+        if let progress = item.progress { line += " done \(progress)" }
         print(line + (item.heading ? " heading" : "") + (item.hidden ? " hidden" : ""))
       }
     } catch {
