@@ -423,7 +423,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 return self.deliver_action(id, kind, Some(Value::Bool(*entered)), writes);
             }
-            #[cfg(feature = "shortcut-menu")]
+            #[cfg(feature = "context-input")]
             ContextMenu => {
                 let kind = exact_plan::EventKind::Contextmenu;
                 return match session.handler(id, kind) {

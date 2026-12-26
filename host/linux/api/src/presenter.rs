@@ -91,6 +91,12 @@ pub fn context_menus(plan: &Plan) -> bool {
         })
 }
 
+/// Whether this build admits menus in a window that shows a collection.
+pub(super) const COLLECTION_MENUS: bool = cfg!(all(
+    feature = "collections",
+    any(feature = "commands", feature = "providers")
+));
+
 /// Whether an app has a menu that no button of the page opens.
 pub(super) fn pointed_menus(plan: &Plan) -> bool {
     context_menus(plan) || (cfg!(feature = "tray") && super::status_item(plan))
@@ -274,7 +280,7 @@ impl Provider {
             Self::DrawingActivities => return true,
             #[cfg(feature = "wall-clock")]
             Self::TimedCommands => return true,
-            _ if self.collection() => return true,
+            _ if self.collection() => return COLLECTION_MENUS,
             _ => {}
         }
         match self.base() {

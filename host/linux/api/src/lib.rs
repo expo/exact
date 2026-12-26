@@ -220,7 +220,7 @@ pub use presenter::{
     context_menus, field_groups, menus, unsupported, DataWindow, MotionWindow, HIDE_REPAIR, TRAY,
     TRAY_REPAIR, VIDEO_REFUSAL,
 };
-use presenter::{package_protocol, viewport_only};
+use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
 
 pub fn describe(root: &Path, plan: &Plan, dev: bool) -> Result<App, String> {
@@ -568,7 +568,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     } else {
         collection
     };
-    if context_menus(p) && !presenter.context_menus() {
+    if context_menus(p) && (collection && !COLLECTION_MENUS || !presenter.context_menus()) {
         return Err("This Linux window has no context menus. Remove contextmenu and contextPopover and put the actions on buttons.".into());
     }
     if status_item(p) {
@@ -707,16 +707,16 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             }
             if (prop_value(PropId::MenuPlacement).is_some()
                 || prop_value(PropId::AccessibilityKeyShortcuts).is_some())
-                && !literal(PropId::MenuPlacement, "status")
+                && !(COLLECTION_MENUS && literal(PropId::MenuPlacement, "status"))
                 && (!button
                     || (!command
-                        && !target
+                        && !(COLLECTION_MENUS && target)
                         && !n
                             .handlers
                             .iter()
                             .any(|i| p.handler(i).event == exact_plan::EventKind::Press)))
             {
-                return Err("A collection menu item or shortcut needs a button with a press action, a menu or a dialog command".into());
+                return Err("A collection menu item or shortcut needs a button with an action, menu or dialog command".into());
             }
         }
         if let Some(b) = prop_value(PropId::Popovertarget).filter(|_| !hints.is_empty()) {
@@ -739,6 +739,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             checked_bindings.extend(n.bindings.iter().filter(surface).map(|k| k.0));
         }
         if root || target || action || popup || (area.is_some() && !hint) {
+            if collection && !COLLECTION_MENUS {
+                return Err("Use buttons without popover menus in a Linux collection.".into());
+            }
             if presenter == Provider::Regions
                 || (root
                     && (kind != NodeType::View
