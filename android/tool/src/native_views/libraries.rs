@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::Digest;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Deserialize)]
 pub(super) struct Pin {
@@ -577,14 +577,60 @@ impl Libraries {
         schema: &mut ModuleSchema,
         min_sdk: u32,
     ) -> Result<Vec<String>> {
-        let id = &schema.package_id;
-        let android = module.join("android");
+        let id = schema.package_id.clone();
+        let inputs = local::inputs(app, &id)?;
+        let requests = self.link(&id, &module.join("android"), &inputs, out, min_sdk)?;
+        local::android_permissions(app, schema, &requests)
+    }
+
+    /// Link the locked project of a standard package. The package approves what its libraries
+    /// declare, so the app does not have to.
+    pub(super) fn link_package(
+        &mut self,
+        id: &str,
+        android: &Path,
+        inputs: &[PathBuf],
+        out: &Path,
+        min_sdk: u32,
+    ) -> Result<()> {
+        let reviewed = exact_pkg_notifications::ANDROID_PUSH_MANIFEST;
+        let mut approvals = Approvals::default();
+        let mut allowed = Requests::new();
+        manifest(
+            (APP.into(), reviewed.into(), None),
+            0,
+            &mut allowed,
+            &mut self.refusals,
+            &mut approvals,
+        );
+        let keys = self.approvals.adopt(approvals);
+        self.natives
+            .allow(exact_pkg_notifications::ANDROID_PUSH_NATIVE);
+        for (name, source) in self.link(id, android, inputs, Some(out), min_sdk)? {
+            if !allowed.iter().any(|(known, _)| *known == name) {
+                self.refusals.push(format!(
+                    "{id} -> {source}: {name} is not in the package's reviewed manifest."
+                ));
+            }
+        }
+        self.approvals.complete(keys);
+        Ok(())
+    }
+
+    /// Return the permissions that the manifests request, each with its source.
+    fn link(
+        &mut self,
+        id: &str,
+        android: &Path,
+        inputs: &[PathBuf],
+        out: Option<&Path>,
+        min_sdk: u32,
+    ) -> Result<Requests> {
         let sdk = android.join("SDK");
-        let inputs = local::inputs(app, id)?;
         let artifact = |ext: &std::ffi::OsStr| ext != "kt";
         let artifacts: Vec<_> = inputs
             .iter()
-            .filter(|p| p.parent() == Some(&android) && p.extension().is_some_and(artifact))
+            .filter(|p| p.parent() == Some(android) && p.extension().is_some_and(artifact))
             .collect();
         let has_sdk = inputs.iter().any(|p| p.starts_with(&sdk));
         self.approvals.pending_sdk |= has_sdk && out.is_none();
@@ -600,7 +646,8 @@ impl Libraries {
                 .map_err(|e| e.to_string())?;
             let work = scratch.as_ref().map_or(Path::new(""), |dir| dir.path());
             if has_sdk && out.is_some() {
-                super::gradle::resolve(&sdk, &inputs, work).map_err(|e| format!("{id}: {e}"))?;
+                super::gradle::resolve(&sdk, inputs, work, local::app_owned(id))
+                    .map_err(|e| format!("{id}: {e}"))?;
             }
             let mut stage = std::process::Command::new("python3");
             stage
@@ -691,7 +738,7 @@ impl Libraries {
                 self.refusals.push(e);
             }
         }
-        local::android_permissions(app, schema, &requests)
+        Ok(requests)
     }
 }
 

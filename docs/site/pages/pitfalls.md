@@ -236,7 +236,7 @@ With many rows, a page that works on the web can keep its old rows on iOS, macOS
 
 ### A child component starts again when it comes back
 
-A child's state belongs to its place in the view. When an `if` hides the child and shows it again, the engine starts its state from the declared values. A child that declares a [`task`](contract.md#timers) keeps its state, and the static web build can keep it for any child. If a value must survive, keep it in the parent and pass it down. If it must start again, set it in the action that shows the child.
+A child's state belongs to its place in the view. When an `if` hides the child and shows it again, the engine starts its state from the declared values. A child that declares a [`task`](contract.md#timers) keeps its state, and the static web build can keep it for any child. If a value must survive that, keep it in the screen that holds the child and pass it down. Keep a form's text in [the form's own screen](forms.md) and not in the root, where the next person finds it. If a value must start again, set it in the action that shows the child.
 
 ## Input
 
