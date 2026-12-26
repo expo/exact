@@ -72,6 +72,15 @@ async fn until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// Wait for a condition in a page.
+async fn settles(tab: &Tab, condition: &'static str) {
+    let start = Instant::now();
+    while tab.run(condition).await != Some(1.) {
+        assert!(start.elapsed() < Duration::from_secs(10), "{condition}");
+        glib::timeout_future(Duration::from_millis(20)).await;
+    }
+}
+
 async fn says(expected: &str) {
     let start = expected.split(' ').next().unwrap();
     let mut last = None;
@@ -506,6 +515,105 @@ fn seeded_a_document_hears_a_text_with_every_character() {
     }));
     assert_eq!(heard.as_deref(), Some("heard a\0é"));
     tab.window.destroy();
+}
+
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool and WebKitGTK 6"]
+fn seeded_the_keyboard_opens_the_links_of_a_document_without_scripts() {
+    const LINKS: &str = r#"<p><a href="https://example.invalid/NAME/1">One</a> <a href="https://example.invalid/NAME/2">Two</a>"#;
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let list = opened.clone();
+    let app = Rc::new(App {
+        browse: Box::new(move |address| list.borrow_mut().push(address.to_owned())),
+        ..App::new(None)
+    });
+    let fixed = gtk4::Fixed::new();
+    let window = Window::builder().child(&fixed).build();
+    let button = |y| {
+        let button = gtk4::Button::with_label("App");
+        fixed.put(&button, 0., y);
+        button
+    };
+    let before = button(0.);
+    let documents = [("a", LINKS), ("b", LINKS), ("text", "Nothing to press")];
+    let mut y = 0.;
+    let tabs = documents.map(|(name, html)| {
+        y += 100.;
+        let page = Page::Document {
+            html: html.replace("NAME", name).into(),
+            scripts: false,
+        };
+        let tab = Tab::within(window.clone(), app.clone(), name, page);
+        fixed.put(&tab.mount.root, 0., y);
+        tab
+    });
+    let list = gtk4::ScrolledWindow::builder().height_request(20).build();
+    fixed.put(&list, 0., 270.);
+    let after = button(400.);
+    let page = Page::Document {
+        html: r#"<body data-keys="" onkeydown="this.dataset.keys += event.key">Type"#.into(),
+        scripts: true,
+    };
+    let typed = Tab::within(window.clone(), app.clone(), "typed", page);
+    fixed.put(&typed.mount.root, 0., 500.);
+    window.present();
+    let [a, b, text] = &tabs;
+    glib::MainContext::default().block_on(async {
+        until("the documents", || {
+            let loaded = tabs.iter().filter(|tab| tab.loads() == 1).count() == 3;
+            loaded && typed.loads() == 1 && a.view().can_focus() && b.view().can_focus()
+        })
+        .await;
+        let key = async |key: &str| {
+            input(&window, None, &["key", key]).await;
+        };
+        // Enter on the link that has the focus opens the address it leads to.
+        let opens = async |address: &str| {
+            let count = opened.borrow().len();
+            key("Return").await;
+            until(address, || opened.borrow().len() > count).await;
+            let last = opened.borrow().last().cloned().unwrap();
+            assert_eq!(last, format!("https://example.invalid/{address}"));
+        };
+        before.grab_focus();
+        for address in ["a/1", "a/2", "b/1", "b/2"] {
+            key("Tab").await;
+            opens(address).await;
+        }
+        key("Tab").await;
+        until("the list after a document", || list.has_focus()).await;
+        key("Tab").await;
+        until("the document without a link", || {
+            text.mount.root.has_focus()
+        })
+        .await;
+        key("Tab").await;
+        until("the end of the documents", || after.has_focus()).await;
+        key("shift+Tab").await;
+        until("the last document", || text.mount.root.has_focus()).await;
+        key("shift+Tab").await;
+        until("the list before it", || list.has_focus()).await;
+        for address in ["b/2", "b/1", "a/2", "a/1"] {
+            key("shift+Tab").await;
+            opens(address).await;
+        }
+        key("shift+Tab").await;
+        until("the start of the documents", || before.has_focus()).await;
+        // A press on another page moves the focus there. The last Tab stays behind.
+        key("Tab").await;
+        until("the first document", || a.view().has_focus()).await;
+        key("Tab").await;
+        settles(a, "Number(document.activeElement.textContent == 'Two')").await;
+        input(&window, Some((&typed.view(), 1., 1.)), &["click", "1"]).await;
+        until("the pressed page", || typed.view().has_focus()).await;
+        key("x").await;
+        settles(&typed, "Number(document.body.dataset.keys.endsWith('x'))").await;
+        assert_eq!(
+            typed.run("document.body.dataset.keys.length").await,
+            Some(1.)
+        );
+    });
+    window.destroy();
 }
 
 #[gtk4::test]

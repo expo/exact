@@ -242,10 +242,33 @@ impl Message {
 // Traverse adjacent document and scroll controls in the displayed
 // container. Keep GTK's usual key handling elsewhere.
 fn traversal(window: &gtk4::Window) {
+    use gtk4::gdk::{Event, Key, ModifierType};
+    let inside = |focus: &Widget| {
+        let parent = focus.parent();
+        parent.is_some_and(|parent| parent.has_css_class("exact-reader"))
+    };
+    // The last Tab of a page. When the page has nothing more to focus, WebKit moves the focus to
+    // the next widget, without a key. Another page there needs the key to reach its first field.
+    let passed = Rc::new(RefCell::new(None::<Event>));
+    let next = passed.clone();
+    window.connect_focus_widget_notify(move |window| {
+        let Some(focus) = gtk4::prelude::GtkWindowExt::focus(window) else {
+            return;
+        };
+        if let Some(event) = next.take().filter(|_| inside(&focus)) {
+            #[allow(deprecated)] // GTK has no other call for this.
+            WidgetExt::display(window).put_event(&event);
+        }
+    });
+    let pointer = gtk4::GestureClick::builder().button(0).build();
+    pointer.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let pressed = passed.clone();
+    pointer.connect_pressed(move |_, _, _, _| drop(pressed.take()));
+    window.add_controller(pointer);
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    keys.connect_key_pressed(|controller, key, _, modifiers| {
-        use gtk4::gdk::{Key, ModifierType};
+    keys.connect_key_pressed(move |controller, key, _, modifiers| {
+        passed.take();
         if !matches!(key, Key::Tab | Key::ISO_Left_Tab)
             || modifiers.intersects(
                 ModifierType::ALT_MASK | ModifierType::CONTROL_MASK | ModifierType::SUPER_MASK,
@@ -261,6 +284,9 @@ fn traversal(window: &gtk4::Window) {
         else {
             return glib::Propagation::Proceed;
         };
+        if inside(&focus) {
+            passed.replace(controller.current_event());
+        }
         let Some(parent) = focus.parent().and_downcast::<gtk4::Fixed>() else {
             return glib::Propagation::Proceed;
         };
@@ -459,7 +485,8 @@ impl Mount {
     }
 
     fn open(&mut self, grant: Grant, page: Option<Page>, size: Size) {
-        // A read-only document is one tab stop. The view of any other takes the focus itself.
+        // A read-only document is one tab stop until `stops` finds a link in it. The view of any
+        // other page takes the focus itself.
         self.root
             .set_focusable(matches!(page, Some(Page::Document { scripts: false, .. })));
         let load = Rc::new(Load {
@@ -677,7 +704,6 @@ async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()>
             };
             let view = prepare(&webkit, owner, guest)?;
             navigation(&webkit, &view, owner, "about:blank".into());
-            // WebKit's hidden text input traps Tab even on a page with nothing to focus.
             view.set_can_focus(scripts);
             // Standards mode keeps body metrics independent of the old viewport.
             webkit.load_html(
@@ -835,12 +861,31 @@ fn prepare(webkit: &Rc<WebKit>, owner: &Weak<Load>, guest: Guest<'_>) -> Option<
                 load.report(None);
             }
         } else if event == webkit::FINISHED && !load.ready.replace(true) {
-            measure(&values[0].get::<Widget>().unwrap(), &load);
+            let view = values[0].get::<Widget>().unwrap();
+            measure(&view, &load);
+            if load.root.is_focusable() {
+                glib::spawn_future_local(stops(committed.clone(), ready.clone(), view));
+            }
         }
         None
     });
     load.root.add_overlay(&view);
     Some(view)
+}
+
+/// Let Tab into a read-only document that has something to focus, such as a link.
+async fn stops(webkit: Rc<WebKit>, owner: Weak<Load>, view: Widget) {
+    const FIND: &str = "Number([...document.querySelectorAll('*')].some(e => e.tabIndex >= 0))";
+    let found = webkit.evaluate(&view, FIND, Some("exact.measure")).await;
+    let load = owner.upgrade().filter(|load| !load.failed.get());
+    if let Some(load) = load.filter(|_| found == Some(1.)) {
+        let focused = load.root.has_focus();
+        view.set_can_focus(true);
+        load.root.set_focusable(false);
+        if focused {
+            view.grab_focus();
+        }
+    }
 }
 
 /// The `scheme://host` or `scheme://host:port` of an address on the web.
