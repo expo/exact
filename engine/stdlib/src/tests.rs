@@ -205,3 +205,22 @@ fn a_chord_is_its_modifiers_in_any_order_and_its_key_without_case() {
         assert!(!same_chord(a, b) && !same_chord(b, a), "{a} {b}");
     }
 }
+
+/// Each tag and its canonical form, empty for text that is no language tag. The browser
+/// comparison in `web/tests/expr-browser.test.mjs` types the same tags.
+#[test]
+fn a_language_tag_has_one_order_and_case() {
+    let table = include_str!("language_tags.tsv");
+    for row in table.lines() {
+        let (tag, canonical) = row.split_once('\t').unwrap();
+        let expected = (!canonical.is_empty()).then_some(canonical);
+        assert_eq!(
+            crate::locale::canonical(tag).as_deref(),
+            expected,
+            "{tag:?}"
+        );
+        if !canonical.is_empty() {
+            assert_eq!(crate::locale::canonical(canonical).as_deref(), expected);
+        }
+    }
+}

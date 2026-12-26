@@ -1,0 +1,112 @@
+//! `langOf(id)`: the nearest `lang` on or around an element, else the page's language.
+use super::*;
+
+struct App {
+    engine: CoreEngine,
+    scene: Snapshot,
+}
+
+impl App {
+    fn open(plan: &Plan) -> Self {
+        let inputs = host(sample_at(402., 874.).viewport());
+        let mut engine = CoreEngine::new(plan, 1, inputs).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        Self { engine, scene }
+    }
+
+    fn press(&mut self, id: &str) -> String {
+        let node = node_id(&mut self.engine, id);
+        self.engine.post(exact_engine_api::Event::Press { node });
+        assert_eq!(self.engine.run(), Verdict::Accepted, "{id}");
+        sync_snapshot(&mut self.engine, &mut self.scene);
+        self.text("seen")
+    }
+
+    fn text(&mut self, id: &str) -> String {
+        let node = node_id(&mut self.engine, id);
+        match self.engine.sync(Question::Text { node }) {
+            Ok(Answered::Texts(texts)) => texts.join(""),
+            other => panic!("{id}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn an_action_reads_the_nearest_lang_as_it_was_last_laid_out() {
+    let source = include_str!("../../../../apps/web-fixture/expr/languages.contract");
+    let mut app = App::open(&compile(source));
+    let asked = [
+        "quote", "deep", "own", "title", "hidden", "missing", "still",
+    ];
+    let answers = asked.map(|id| app.press(&format!("ask-{id}")));
+    assert_eq!(answers, ["JA-jp", "fr", "de", "en", "es", "en", "it"]);
+    app.press("clear");
+    assert_eq!(app.press("ask-quote"), "");
+    assert_eq!(app.press("ask-deep"), "fr");
+    // A closed dialog holds its text.
+    assert_eq!(app.press("ask-noted"), "es");
+    app.press("open");
+    assert_eq!(app.press("ask-noted"), "es");
+}
+
+#[test]
+fn the_page_answers_with_the_table_on_show_or_the_declared_language() {
+    let source = r#"component App:
+  state seen = ""
+  action look:
+    seen = langOf("title")
+  action german:
+    setLocale("de")
+  view:
+    column:
+      text "Title" id="title"
+      button "Look" press=look testId="look"
+      button "German" press=german testId="german"
+      text seen testId="seen"
+      column lang="fr":
+        Place()
+
+component Place:
+  state seen = ""
+  derive own = localId("own")
+  action look:
+    seen = langOf(own)
+  view:
+    column id=own:
+      button "Look" press=look testId="place"
+      text seen testId="place-seen"
+"#;
+    let app = |tables: &[&str], members: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        for tag in tables {
+            std::fs::create_dir_all(dir.path().join("strings")).unwrap();
+            std::fs::write(dir.path().join(format!("strings/{tag}.json")), "{}").unwrap();
+        }
+        let manifest = format!(r#"{{"app":{{"id":"dev.test.language","name":"L"}}{members}}}"#);
+        std::fs::write(dir.path().join("app.json"), manifest).unwrap();
+        let path = dir.path().join("app.contract");
+        // An app without a second table has no language to choose.
+        let source = match tables {
+            [_, _, ..] => source.into(),
+            _ => source.replace("setLocale(\"de\")", "seen = \"\""),
+        };
+        std::fs::write(&path, source).unwrap();
+        App::open(&contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}")))
+    };
+    for (tables, members, base, german) in [
+        (&[][..], "", "en", "en"),
+        (&[], r#","lang":"fr""#, "fr", "fr"),
+        (&["de"], r#","strings":{"base":"de"}"#, "de", "de"),
+        (&["en", "de"], "", "en", "de"),
+        (&["en", "de"], r#","lang":"en-GB""#, "en-GB", "de"),
+    ] {
+        let mut app = app(tables, members);
+        assert_eq!(app.press("look"), base, "{tables:?} {members}");
+        app.press("german");
+        assert_eq!(app.press("look"), german, "{tables:?} {members}");
+        app.press("place");
+        assert_eq!(app.text("place-seen"), "fr");
+    }
+}

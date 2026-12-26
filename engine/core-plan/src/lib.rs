@@ -177,6 +177,8 @@ pub use state::hooks::{geometry_record, ActionHook, CanonicalPlanOptions, RootSe
 pub use state::DevelopmentLaunch;
 #[cfg(exact_host_appkit)]
 pub use state::HistoryStep;
+#[cfg(not(exact_core_no_std))]
+pub use state::LayoutReads;
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, geometry_auxiliary, geometry_bar,
     geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,

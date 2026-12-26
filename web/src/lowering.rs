@@ -428,6 +428,7 @@ fn callable(f: Stdlib) -> bool {
                 | IndexOf
                 | Slice
                 | FirstGraphemes
+                | CanonicalLocale
                 | Includes
         );
     (scalar || f.localized()) && matches!(expr::function(f), Disposition::Lowered(_))

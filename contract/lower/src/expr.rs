@@ -925,6 +925,9 @@ fn compile_call(
             None => asm.load_resource(l.keyboard()?).field(0),
         };
     }
+    if f.paged() {
+        l.push_page_language(asm)?;
+    }
     if f.localized() {
         if let (Stdlib::FormatDate, Some(Expr::Str(style, _))) = (f, args.get(2)) {
             l.format_fields.select(style);

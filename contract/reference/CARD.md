@@ -11,6 +11,7 @@ atan2(y, x) -> number
 back(router) -> Router
 calendarAdd(day, n, "days"|"months"|"years") -> string?  (YYYY-MM-DD)
 calendarDiff(from, to, "years"|"months"|"days") -> number?
+canonicalLocale(tag) -> string
 cbrt(x) -> number
 ceil(n) -> number
 xs.concat(ys) -> T[]
@@ -32,7 +33,7 @@ formatDate(msOrDay, offset|zone, "medium"|"month-year"|"month-day"|"iso"|"weekda
 formatDateRange(from, to, "medium"|"month-year"|"month-day") -> string
 formatDay(then, now, offset|zone, "day"|"day-time"|"list"|"section") -> string
 formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
-formatDuration(ms, "short" or "long", units) -> string
+formatDuration(ms, "short"|"long", units) -> string
 formatNumber(n, "compact"|"file"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
 formatShortcut(chord) -> string
 formatTime(ms, offset|zone, "short"|"2-digit") -> string  ("2:13 PM"; min east | IANA name)
@@ -43,6 +44,7 @@ s.includes(x) -> bool  (text|list)
 s.indexOf(x) -> number
 s.isEmpty() -> bool
 xs.join(sep) -> string
+langOf(id) -> string
 s.length -> number  (text|list)
 log(x) -> number
 xs.map(x => U) -> U[]
@@ -216,9 +218,9 @@ a test, and verify: Tests start empty. `clock data`/`settle` land replies/transi
     reload
     expect text "n" == "1"
 composing a screen: One primary action: `buttonStyle="filled"`. Put `input(type="search")` in `header`, forms in `grouped-form`. Indent an empty list's `button` under `EmptyState:`.
-  use SummaryCard from "exact:content"
+  use DoneMark from "exact:content"
   column(gap=16, padding=16):
-    SummaryCard(label="Streak", value="12", detail="days", progress=none, symbol=none)
+    DoneMark(caption="Mon", done=true)
     button("Log", buttonStyle="filled")
 
 rules

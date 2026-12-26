@@ -1874,6 +1874,12 @@ component A:
 ---
 == type-geometry-outside-action
 component A:
+  view:
+    column lang="ja" id="quote":
+      text langOf("quote")
+---
+== type-geometry-outside-action
+component A:
   derive hits = elementsFromPoint(10, 10)
   view:
     text hits.length.toString()

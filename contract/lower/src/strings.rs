@@ -155,6 +155,30 @@ impl<'a> Lowerer<'a> {
         std::iter::once(base).chain(others).collect()
     }
 
+    /// Pass the page's language: the strings table on show, with the manifest's `lang` in the
+    /// base table's place, as the web writes it on the document.
+    pub(crate) fn push_page_language(&mut self, asm: &mut Asm) -> Result<(), LowerError> {
+        let names = self.table_names();
+        let base = names.first().copied().unwrap_or("en");
+        let declared = self.cx.page_language.clone();
+        let own = self.b.str(declared.as_deref().unwrap_or(base));
+        if names.len() < 2 {
+            asm.str(own);
+            return Ok(());
+        }
+        let slot = self.locale_slot()?;
+        if declared.is_none_or(|lang| lang == base) {
+            asm.load_slot(slot);
+            return Ok(());
+        }
+        let (other, end) = (asm.label(), asm.label());
+        asm.load_slot(slot).str(self.b.str(base));
+        asm.simple(Opcode::Eq).jump_if_false(other);
+        asm.str(own).jump(end);
+        asm.place(other).load_slot(slot).place(end);
+        Ok(())
+    }
+
     /// Pass a format slot when a table differs from en-US, or the empty
     /// string for default formatting (LLP 1054.000.003 D6).
     pub(crate) fn push_format_locale(&mut self, asm: &mut Asm) -> Result<(), LowerError> {

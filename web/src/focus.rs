@@ -185,6 +185,20 @@ pub(crate) fn pages(plan: &Plan) -> Option<Pages> {
     })
 }
 
+/// The elements of `group` that an action with row key `key` can mean.
+fn targets(covers: bool) -> &'static str {
+    choose(
+        covers,
+        "commandTargets(group,key)",
+        "focusRowTargets(group.rows,key)||group.nodes",
+    )
+}
+
+/// The reader of the language around an element. An element that cannot take focus has one too.
+pub(crate) fn language(covers: bool) -> String {
+    include_str!("lang-of.js").replace("/*lang.targets*/", targets(covers))
+}
+
 pub(crate) fn runtime(
     development: bool,
     select_text: bool,
@@ -198,11 +212,7 @@ pub(crate) fn runtime(
 ) -> Result<String, String> {
     const APPLY: &str = "if(apply)return apply(node);";
     let covers = pages.is_some();
-    let targets = choose(
-        covers,
-        "commandTargets(group,key)",
-        "focusRowTargets(group.rows,key)||group.nodes",
-    );
+    let targets = targets(covers);
     let ambiguous = choose(
         covers,
         "return warnFocus(id,nodes.size?'ambiguous':'inert');",

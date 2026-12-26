@@ -105,6 +105,8 @@ struct StdlibEntry {
     locale: bool,
     #[serde(default)]
     platform: bool,
+    #[serde(default)]
+    page: bool,
     returns: String,
 }
 
@@ -129,7 +131,7 @@ fn fixed_signature(f: &StdlibEntry) -> Option<(String, &'static str)> {
         .params
         .iter()
         .map(String::as_str)
-        .chain((f.locale || f.platform).then_some("string"));
+        .chain((f.locale || f.platform || f.page).then_some("string"));
     for param in params.rev() {
         let pattern = match param {
             "bool" => "(Bool, _)",
@@ -735,11 +737,11 @@ fn main() {
             let _ = writeln!(w, "            _ => None,\n        }}\n    }}");
             let _ = writeln!(
                 w,
-                "    /// The plan's argument count: the declared parameters, then the\n    /// format locale or platform when the compiler supplies one."
+                "    /// The plan's argument count: the declared parameters, then the\n    /// format locale, platform or page language when the compiler supplies one."
             );
             let _ = writeln!(
                 w,
-                "    pub fn arity(self) -> usize {{ self.params().len() + usize::from(self.localized() || self.platform()) }}"
+                "    pub fn arity(self) -> usize {{ self.params().len() + usize::from(self.localized() || self.platform() || self.paged()) }}"
             );
             for (method, argument, select) in [
                 (
@@ -748,6 +750,7 @@ fn main() {
                     (|f: &StdlibEntry| f.locale) as fn(&StdlibEntry) -> bool,
                 ),
                 ("platform", "platform", |f| f.platform),
+                ("paged", "page language", |f| f.page),
             ] {
                 let names: Vec<_> = schema
                     .stdlib

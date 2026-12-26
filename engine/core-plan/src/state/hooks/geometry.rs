@@ -10,6 +10,9 @@ pub(in crate::state) struct Geometry {
     pub(super) frames: BTreeMap<String, Rect>,
     /// Only boxes whose visible bounds differ from layout need an entry.
     pub(super) transformed: BTreeMap<String, Rect>,
+    /// The nearest `lang` on or around each element with an `id`, in the order of the page.
+    /// The last element with an `id` answers for it, as in the maps above.
+    pub(super) langs: Vec<(String, Option<String>)>,
     #[cfg(any(exact_selection_events, not(exact_core_product)))]
     editor_revision: u64,
     #[cfg(any(exact_selection_events, not(exact_core_product)))]
@@ -41,6 +44,12 @@ impl Geometry {
             pc,
             op: Opcode::Call,
         };
+        if let (Stdlib::LangOf, [id, page]) = (op, args) {
+            let id = id.as_str().ok_or(mismatch)?;
+            let lang = self.langs.iter().rfind(|(name, _)| name == id);
+            let lang = lang.and_then(|(_, lang)| lang.as_deref());
+            return Ok(lang.map_or_else(|| page.clone(), Value::str));
+        }
         let rect = match (op, args) {
             (Stdlib::Frame | Stdlib::Measure, [id]) => {
                 let id = id.as_str().ok_or(mismatch)?;

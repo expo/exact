@@ -1555,6 +1555,28 @@ When an action succeeds, a web page saves its last choice. The tab keeps its lan
 
 If the page reads `clock.resolvedLocale` or `clock.direction`, keep `resource clock = exactTime()` active. When all clocks are idle, the language switch waits for one to open.
 
+#### The language of a section
+
+Give a part of the page its own `lang` when its text is in another language. A browser and a screen reader then treat it as that language. An action reads the language around an element with `langOf(id)`:
+
+```contract
+component App:
+  state quote = ""
+  state page = ""
+  action look:
+    quote = canonicalLocale(langOf("quote"))
+    page = langOf("title")
+  view:
+    column gap=8:
+      text "Words" id="title"
+      column lang="JA-jp":
+        text "ことば" id="quote"
+      button "Languages" press=look
+      text `${quote}, ${page}`
+```
+
+This shows `ja-JP, en`. `langOf` gives the nearest `lang` on the element or around it, as it is written. Without one it gives the page’s language: the tag of the strings table that `t` reads. `lang` in `app.json` takes the place of the base table’s tag, and an app with neither is `en`. A component finds its own place with `localId`: `derive own = localId("own")`, `column id=own` and `langOf(own)`. Give each row of a list an `id` of its own too. `canonicalLocale` writes a tag in its usual form and gives `""` for text that is no language tag. Linux and Windows have no `lang` attribute yet, so `langOf` gives the page’s language there.
+
 #### Plural forms
 
 When a text depends on a number, give one text for each form that the language has. `.input` declares the argument as a number, and `.match` chooses by it.
