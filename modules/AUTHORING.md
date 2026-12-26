@@ -4182,10 +4182,10 @@ export async function keepNights(): Promise<boolean> {
 [SleepProbe](../apple/tool/tests/fixtures/sleep-probe/) is the whole app. Its
 `read` returns the samples of the last day as JSON.
 
-- Declare the handler in Contract as an [iOS background
-  task](../contract/reference/APP-JSON.md#background-tasks-on-ios), for
-  example `resource kept = keepNights() as shape bool`. That line also runs
-  it when the app opens.
+- Declare the handler in Contract as an iOS background task, as
+  `contract/reference/APP-JSON.md` describes under "Background tasks on
+  iOS". For example, `resource kept = keepNights() as shape bool`. That
+  line also runs it when the app opens.
 - `runBackgroundTask` returns `true` when the handler completed its task.
   One handler runs at a time and a second call waits. After 30 seconds, or
   when iOS ends the app's time, pending calls are cancelled and the result is
