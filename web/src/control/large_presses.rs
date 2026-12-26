@@ -93,6 +93,13 @@ fn sort(plan: &Plan) -> Presses {
     presses
 }
 
+/// How a large page keeps an early choice of this control, unless the start can give its element
+/// to another item, value or use.
+pub(crate) fn picks(plan: &Plan, node: &NodesRow) -> Option<super::Picks> {
+    let still = presses(plan).still;
+    (still || !held(plan, node)).then_some(super::Picks { still })
+}
+
 /// The handlers as the source has them. A projection can turn a field's into a press.
 fn authored<'a>(plan: &'a Plan, node: &NodesRow) -> impl Iterator<Item = &'a HandlersRow> + 'a {
     let handlers = node.handlers.iter();
@@ -275,6 +282,26 @@ pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
     format!(
         "function drain(refused){{const log=r._log||[],site=k=>/^n?({kept})(?!\\d)/.exec(k)?.[1];{declared}r._log=r.onclick=r.oninput=null;for(const [n,e,k] of log){{{media}if(refused||log.off||!n)continue;const at=site(n._k??n.dataset.k??n.dataset.x);if(at{same}&&{open}&&n.onclick{first}){{{ran}n.onclick(e);}}}}}}"
     )
+}
+
+/// Delivers the last choice of each control, and the text typed beside them, in the order in which
+/// a person left the controls. The first turn has put the values of the state back.
+pub(super) fn deliver(plan: &Plan, picks: super::Picks) -> String {
+    let kept = optional(!picks.still, || {
+        let sites = plan.nodes.iter().enumerate();
+        let sites = sites
+            .filter(|(site, node)| super::row_kind(plan, *site, node) == 1 && !held(plan, node));
+        let sites = places(&sites.map(|(site, _)| site).collect());
+        format!("const site=k=>/^n?({sites})(?!\\d)/.exec(k)?.[1];")
+    });
+    let same = pick(
+        !picks.still,
+        "&&site(p.at)&&site(p.at)===site(n._k??n.dataset.k??n.dataset.x)",
+    );
+    let script = include_str!("deliver-picks.js")
+        .replace("/*control.site*/", &kept)
+        .replace("/*control.same*/", same);
+    script.lines().map(str::trim).collect()
 }
 
 /// What a page outside admission does with a press before its script runs.
@@ -673,6 +700,43 @@ component App:
         let queued = projected(COPY, true);
         assert!(queued.contains("const q=r._log=[];"));
         assert!(queued != projected(COPY, false));
+    }
+
+    #[test]
+    fn only_a_large_page_with_a_choice_outside_admission_keeps_choices() {
+        let choice = r#"component App:
+  state looks = 0 persist
+  state kind = "a"
+  state log = ""
+  action pick(value: string):
+    kind = value
+    log = log + value
+  view:
+    column:
+      select value=kind change=pick aria-label="Kind":
+        option "A" value="a"
+        option "B" value="b"
+      LOOP
+        select value=kind change=pick aria-label="Row":
+          option "A" value="a"
+          option "B" value="b"
+      text log
+"#;
+        let still = choice.replace("LOOP", "for row in range(2) key=row:");
+        let moving = choice.replace("LOOP", "for row in range(looks) key=row:");
+        for source in [&still, &moving] {
+            assert!(!projected(source, false).contains("_picks"));
+        }
+        let kept = projected(&still, true);
+        assert!(kept.contains("r._picks=new Map();") && !kept.contains("site(p.at)"));
+        // The start can give the select of a row to another row.
+        let kept = projected(&moving, true);
+        let sites = kept.split_once("const site=k=>/^n?(").unwrap().1;
+        assert_eq!(sites.split_once(')').unwrap().0.split('|').count(), 1);
+        // A choice that no action reads leaves with nothing to run.
+        let unread = still.replace(" change=pick", "");
+        assert!(!projected(&unread, true).contains("_picks"));
+        assert!(!projected(COPY, true).contains("_picks"));
     }
 
     #[test]
