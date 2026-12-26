@@ -90,6 +90,10 @@ quiet time of the feed, or have the service send a message in between. A ping
 from the server counts on no host, because the browser or the system answers it
 without telling the app.
 
+iOS suspends an app in the background, and its connections can end there. If more than
+`idle_ms` has passed when the app returns, the stream ends once.
+Connect again as described below.
+
 ## Reconnect after a drop
 
 Add `"reconnect": true` to the stream in `app.json`.

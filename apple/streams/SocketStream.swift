@@ -107,7 +107,10 @@ private final class SocketStream: NSObject, StreamConnection, URLSessionWebSocke
 
   func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     let code = self.task?.closeCode.rawValue ?? 0
-    if let error {
+    // The system closes the sockets of a suspended app, which can be why no message came.
+    if .now - heard >= idle {
+      owner?.end(id, .idle)
+    } else if let error {
       owner?.end(id, .failed, error.localizedDescription)
     } else if code == 1000 {
       owner?.end(id, .closed)
