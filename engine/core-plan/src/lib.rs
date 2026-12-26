@@ -187,7 +187,7 @@ pub use state::hooks::{geometry_record, ActionHook, CanonicalPlanOptions, RootSe
 #[cfg(not(exact_core_product))]
 pub use state::DevelopmentLaunch;
 #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
-pub use state::HeldCall;
+pub use state::OpenSwipe;
 #[cfg(exact_host_appkit)]
 pub use state::HistoryStep;
 #[cfg(not(exact_core_no_std))]
