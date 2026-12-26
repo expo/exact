@@ -181,6 +181,22 @@ export function notes(): string {
 
 Both sources use the same `store`. Bind them in Contract with `resource list = notes() as shape string else empty()` and `mutation saved as shape number refreshes list`. After `send saved = addNote("Milk")` in an action, `list` shows the new note. Only the named sources share their module state. Every other source starts fresh on each call.
 
+When a source answers a long list and few rows change, freeze each row and keep the unchanged ones. From its third reply in a row, a frozen row is copied from the last answer instead of being read again. Freeze the objects and arrays inside the row too, and do not use getters.
+
+```ts
+type Quote = { id: string; price: number }
+let rows: Quote[] = []
+
+export function setPrice(id: string, price: number): number {
+  rows = rows.map((row) => (row.id === id ? Object.freeze({ ...row, price }) : row))
+  return price
+}
+
+export function quotes(): Quote[] {
+  return rows
+}
+```
+
 To share one refresh between callers, name `session` in `dataActor.sources` and keep its promise in the module. Replace the example origin in both the grant and the request. Keep credentials out of the bundle.
 
 ```ts

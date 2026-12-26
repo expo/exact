@@ -5,8 +5,11 @@ use std::{
     net::{TcpListener, TcpStream},
 };
 
+/// The name of a mutation, the changed file, and the words of the check that refuses it.
+type Seed = (&'static str, String, &'static str);
+
 /// Mutations of the placement file with the check that refuses each.
-pub fn side_seeds(subject: &str) -> Vec<(&'static str, String, &'static str)> {
+fn side_seeds(subject: &str) -> Vec<Seed> {
     vec![
         (
             "any",
@@ -38,6 +41,59 @@ pub fn side_seeds(subject: &str) -> Vec<(&'static str, String, &'static str)> {
             "clipped",
             subject.replace("        popover.sourceView = nil\n", ""),
             "moved clipped word",
+        ),
+    ]
+}
+
+/// The changed file of each iPad app that a check must refuse.
+pub fn placement_seeds(read: impl Fn(&str) -> String) -> Vec<(&'static str, Seed)> {
+    let (side, named) = ("PopoverSide.swift", "PopoverAnchor.swift");
+    let sides = side_seeds(&read(side)).into_iter().map(|seed| (side, seed));
+    let boxes = named_box_seeds(&read(named)).into_iter();
+    sides.chain(boxes.map(|seed| (named, seed))).collect()
+}
+
+/// Mutations of the named box's file with the check that refuses each.
+fn named_box_seeds(subject: &str) -> Vec<Seed> {
+    vec![
+        (
+            "button",
+            subject.replace("part.part == 5", "part.part == 6"),
+            "opened at",
+        ),
+        (
+            "unwatched",
+            subject.replace(
+                "panel.follow(popover, box.view, container)",
+                "panel.follow(popover, panel.buttonView ?? box.view, container)",
+            ),
+            "watched",
+        ),
+        (
+            "stale",
+            subject.replace("    panel.follow(popover, box.view, container)\n", ""),
+            "revision",
+        ),
+        (
+            "stuck",
+            subject.replace("    standsAtBox = false\n    if", "    if"),
+            "box gone",
+        ),
+        (
+            "lost",
+            subject.replace(
+                "      DialogHost.centerPopover(popover, in: container)\n",
+                "",
+            ),
+            "centred",
+        ),
+        (
+            "jump",
+            subject.replace(
+                "    DispatchQueue.main.async { [weak panel] in panel?.leaveBox() }",
+                "    panel.leaveBox()",
+            ),
+            "closing panel",
         ),
     ]
 }
@@ -110,6 +166,94 @@ final class Observe: XCTestCase {{
         menu.identifier, panel.identifier
     );
     super::ui::run_xctest(&device, "testPositionArea", &test)
+}
+
+#[test]
+#[ignore = "drives a linked release app on the iOS simulator"]
+fn a_release_app_opens_a_panel_under_its_whole_field() -> Result<()> {
+    let source = r#"component App:
+  state shown = true
+  action drop:
+    shown = false
+  view:
+    column width="100%" height="100%" align-items="center" justify-content="center" gap=20:
+      column direction="ltr":
+        row anchor-name="--start" width=300 justify-content="space-between":
+          text "Start"
+          button "Choose start" text-align="center" popovertarget="start"
+        column id="start" popover="auto" position-anchor="--start" position-area="block-end" width=160 height=100 align-items="center":
+          text "Start calendar"
+      column direction="rtl":
+        row anchor-name="--end" width=300 justify-content="space-between":
+          text "End"
+          button "Choose end" text-align="center" popovertarget="end"
+        column id="end" popover="auto" position-anchor="--end" position-area="block-end" width=160 height=100 align-items="center":
+          text "End calendar"
+      row gap=120:
+        if shown:
+          row anchor-name="--late":
+            text "Late"
+        button "Open" popovertarget="leaving"
+      column id="leaving" popover="auto" position-anchor="--late" position-area="top" width=120 height=100 align-items="center":
+        button "Drop" press=drop
+"#;
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = dir.path().join("named-box.contract");
+    fs::write(&path, source).map_err(|e| e.to_string())?;
+    let options = build::Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let app = build::build_app_core_from(options, "named-box", &path)?;
+    let device = Simulator::named_for_automation(&format!("named-box-{}", std::process::id()))?;
+    device.install(&app)?;
+    let test = format!(
+        r#"import XCTest
+final class Observe: XCTestCase {{
+  @MainActor func testNamedBox() {{
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "{}")
+    app.launch()
+    let open = app.buttons["Open"]
+    XCTAssertTrue(open.waitForExistence(timeout: 10))
+    func holds(_ label: String, _ test: @escaping () -> Bool) {{
+      let met = NSPredicate {{ _, _ in test() }}
+      let wait = XCTWaiter.wait(for: [expectation(for: met, evaluatedWith: nil)], timeout: 10)
+      XCTAssertEqual(wait, .completed, label)
+    }}
+    func closePanel(_ content: XCUIElement) {{
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
+      XCTAssertTrue(content.waitForNonExistence(timeout: 10))
+    }}
+    for (name, right) in [("Start", true), ("End", false)] {{
+      let (label, choose) = (app.staticTexts[name], app.buttons["Choose " + name.lowercased()])
+      let panel = app.staticTexts[name + " calendar"]
+      XCTAssertEqual(label.frame.minX < choose.frame.minX, right)
+      let field = label.frame.union(choose.frame)
+      XCTAssertGreaterThan(abs(field.midX - choose.frame.midX), 60)
+      choose.tap()
+      XCTAssertTrue(panel.waitForExistence(timeout: 10))
+      holds(name) {{ panel.frame.minY >= field.maxY && abs(panel.frame.midX - field.midX) < 2 }}
+      closePanel(panel)
+    }}
+    let (late, drop) = (app.staticTexts["Late"], app.buttons["Drop"])
+    let (box, button) = (late.frame, open.frame)
+    XCTAssertGreaterThan(abs(box.midX - button.midX), 100)
+    open.tap()
+    XCTAssertTrue(drop.waitForExistence(timeout: 10))
+    holds("over the box") {{ drop.frame.maxY <= box.minY && abs(drop.frame.midX - box.midX) < 30 }}
+    drop.tap()
+    holds("over the button") {{
+      !late.exists && drop.frame.maxY <= open.frame.minY
+        && abs(drop.frame.midX - open.frame.midX) < 30
+    }}
+    closePanel(drop)
+  }}
+}}"#,
+        app.identifier
+    );
+    super::ui::run_xctest(&device, "testNamedBox", &test)
 }
 
 /// A dialog with its own background is laid out in the page's document. Each app starts that
