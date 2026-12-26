@@ -43,6 +43,11 @@ public class Paint {
         return text.length() * 10f;
     }
 
+    /** A capital letter is 8 pixels tall. */
+    public void getTextBounds(String text, int start, int end, Rect bounds) {
+        bounds.set(0, -8, 10 * (end - start), 0);
+    }
+
     /** The font has no line gap. */
     public FontMetrics getFontMetrics() {
         return new FontMetrics();

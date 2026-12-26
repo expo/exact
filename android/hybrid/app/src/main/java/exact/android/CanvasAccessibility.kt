@@ -843,6 +843,7 @@ internal class CanvasAccessibility(
         if (node.label.isNotEmpty()) {
             info.contentDescription = node.label
         }
+        if (INLINE_ATOMS && !node.isDisabled) node.describeAtoms(info)
         if (info.isClickable) {
             info.addAction(AccessibilityAction.ACTION_CLICK)
             when (expandCollapseActionOf(node)) {
@@ -974,6 +975,11 @@ internal class CanvasAccessibility(
             if (!node.isPressable) return false
             onPress(scene.revision, node.id, node.generation)
             sendVirtual(node.id, AccessibilityEvent.TYPE_VIEW_CLICKED)
+            return true
+        }
+        val atom = if (INLINE_ATOMS) node.atomNamed(action) else null
+        if (INLINE_ATOMS && atom != null) {
+            view.pressAtom(node.id, atom, 0)
             return true
         }
         if (!node.isReorderHandle || node.reorderHandleDisabled) return false

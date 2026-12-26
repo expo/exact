@@ -297,6 +297,7 @@ class SceneState : SelectionOwner() {
         if (BORDER_PATTERNS) removeBorderPattern(node)
         if (HIT_SLOP) removeHitSlop(node)
         if (PRESS_FEEDBACK) removePress(node)
+        if (INLINE_ATOMS) removeAtoms(node)
         if (nodePool.size < 512) {
             node.reset(0)
             node.renderNode = null
@@ -1019,6 +1020,7 @@ class SceneState : SelectionOwner() {
         if (EXACT_GRADIENTS_ENABLED && gradients.applyTail(buf, this, whole)) {
             if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
         }
+        if (INLINE_ATOMS) readAtoms(buf)
         applyEffectTails(buf, whole)
         dialogTailHook?.invoke(buf)
         val commands = if (LIST_REVEALS || FIELD_COMMANDS) readSceneCommands(buf) else null

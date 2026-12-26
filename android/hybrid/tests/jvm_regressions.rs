@@ -70,11 +70,11 @@ impl Drop for TempDir {
     }
 }
 
-fn native_event_tags() -> [u64; 3] {
+fn native_event_tags<const N: usize>(names: [&str; N]) -> [u64; N] {
     let scene: serde_json::Value =
         serde_json::from_str(include_str!("../../../scene/tables/scene.json")).unwrap();
     let events = scene["native_events"].as_array().unwrap();
-    ["pan", "pan-release", "pan-cancel"].map(|name| {
+    names.map(|name| {
         events
             .iter()
             .find(|row| row[0] == name)
@@ -211,6 +211,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/DialogSheetTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GradientCanvasTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/LayoutPanTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/AtomsTest.kt"));
     let full_cp = std::env::join_paths([&android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
         kotlinc()
@@ -547,6 +548,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("PressDetailStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactExternalLinkStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactGradientsStubKt.class")).unwrap();
+    fs::remove_file(android.join("AtomsStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
     fs::remove_file(android.join("TextDecorationStubKt.class")).unwrap();
     fs::remove_file(android.join("TextSelectionStubKt.class")).unwrap();
@@ -1121,8 +1123,16 @@ object PlainStubParityTest {
             .arg(&run_cp)
             .arg("exact.android.AndroidHybridRegressionTest")
             .arg(root.join("android/hybrid/app/proguard-rules.pro"))
-            .args(native_event_tags().map(|n| n.to_string())),
+            .args(native_event_tags(["pan", "pan-release", "pan-cancel"]).map(|n| n.to_string())),
         "java AndroidHybridRegressionTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&run_cp)
+            .arg("exact.android.AtomsTest")
+            .args(native_event_tags(["atom-press"]).map(|n| n.to_string())),
+        "java AtomsTest",
     );
     assert!(
         stdout.contains("AndroidHybridRegressionTest passed"),

@@ -76,7 +76,11 @@ printf '%s\n' "$has_pan" "$f" "$rustflags""#,
 fn android_pan_delivery_matches_the_native_event_table() {
     let pan = include_str!("../../app/src/main/java/exact/android/pan/LayoutPan.kt");
     let names = [(pan, "PAN"), (pan, "PAN_RELEASE"), (pan, "PAN_CANCEL")];
-    for ((source, name), tag) in names.into_iter().zip(native_event_tags()) {
+    for ((source, name), tag) in
+        names
+            .into_iter()
+            .zip(native_event_tags(["pan", "pan-release", "pan-cancel"]))
+    {
         let constant = format!("const val {name} = {tag}");
         assert!(
             source.lines().any(|line| line.ends_with(&constant)),

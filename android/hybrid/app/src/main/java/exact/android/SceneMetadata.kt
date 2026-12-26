@@ -58,7 +58,7 @@ const val FIT_COVER = 2
 const val FIT_NONE = 3
 const val FIT_SCALE_DOWN = 4
 
-class SceneNode(var id: Int) : ControlNode() {
+class SceneNode(var id: Int) : AtomNode() {
     var generation: Int = 0
     var kind: Int = KIND_BOX
     var role: Int = 0

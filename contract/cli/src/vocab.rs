@@ -790,10 +790,10 @@ const APPEARANCE: &str = "Explicit none on a header or root tablist keeps the au
 fn only_on(name: &str) -> Option<&'static str> {
     if name == "atoms" || name == "atomFaces" {
         return Some(
-            "a `textarea` on the web, iOS and macOS, or a Markdown `text` on iOS and macOS. Use `atoms=\"mention\"` with \
+            "a `textarea` on the web, iOS and macOS, or a Markdown `text` on iOS, macOS and Android. Use `atoms=\"mention\"` with \
              `atom mention prefix=\"@\" role=\"none\"` to read the label inline on the web. A prefix token needs a matching \
              `atomFaces` entry and trailing whitespace. Omit `markup` for literal text. Link atoms require `markup=\"markdown\"`. \
-             iOS and macOS need a standalone app and `atomFaces`. \
+             iOS, macOS and Android need a standalone app and `atomFaces`. \
              Other native targets refuse `atoms` and `atomFaces`.",
         );
     }

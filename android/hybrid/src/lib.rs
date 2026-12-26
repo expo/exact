@@ -17,6 +17,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[cfg(any(exact_app_scheme, not(exact_core_product)))]
 mod app_scheme;
+#[cfg(all(exact_native, exact_inline_atoms))]
+mod atoms;
 #[cfg(all(exact_native, exact_audio))]
 pub mod audio;
 #[cfg(all(exact_native, exact_backdrop_blur))]
@@ -275,6 +277,8 @@ pub struct Session {
     pub(crate) live_transforms: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_gradients))]
     pub(crate) gradient_schemes: BTreeMap<u32, bool>,
+    #[cfg(all(exact_native, exact_inline_atoms))]
+    pub(crate) atom_schemes: BTreeMap<u32, bool>,
     #[cfg(all(exact_native, exact_backdrop_blur))]
     pub(crate) sent_backdrops: Vec<(u32, f32)>,
     #[cfg(all(exact_native, exact_hrefs))]
@@ -599,6 +603,8 @@ impl Session {
             live_transforms: BTreeSet::new(),
             #[cfg(all(exact_native, exact_gradients))]
             gradient_schemes: BTreeMap::new(),
+            #[cfg(all(exact_native, exact_inline_atoms))]
+            atom_schemes: BTreeMap::new(),
             #[cfg(all(exact_native, exact_backdrop_blur))]
             sent_backdrops: Vec::new(),
             #[cfg(all(exact_native, exact_hrefs))]

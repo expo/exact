@@ -310,11 +310,15 @@ impl Lowerer<'_> {
             (*span, *instance),
         )?;
         decorations::check_field(tag, expanded)?;
+        let in_text = matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"));
         if let Some(atoms) = atoms::check_field(tag, expanded)? {
             if let Some(sites) = &mut self.sites {
                 sites.atoms.get_or_insert(atoms);
                 if !expanded.iter().any(|a| a.name == "atomFaces") {
                     sites.undrawn_atoms.get_or_insert(atoms);
+                }
+                if in_text || tag == "textarea" {
+                    sites.apple_atoms.get_or_insert(atoms);
                 }
             }
         }
@@ -366,7 +370,6 @@ impl Lowerer<'_> {
         };
         let expanded = boxed.as_deref().unwrap_or(expanded);
         self.check_svg(tag, parent_tag, expanded)?;
-        let in_text = matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"));
         let vertical =
             shorthands::check_writing_mode(expanded, tag == "text" && !in_text && !in_svg)?;
         if vertical.is_some() {

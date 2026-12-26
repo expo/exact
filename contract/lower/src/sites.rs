@@ -150,8 +150,10 @@ pub struct Sites {
     pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), (Span, Vec<Span>)>,
     /// First node with inline atoms, for host admission.
     pub atoms: Option<Span>,
-    /// First node whose atoms no Apple host draws: those without `atomFaces`.
+    /// First node whose atoms no native host draws: those without `atomFaces`.
     pub undrawn_atoms: Option<Span>,
+    /// First node whose atoms no Android canvas draws: a `textarea`, or a `text` inside another.
+    pub apple_atoms: Option<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
     /// First drop that needs a host with section-local row positions.
@@ -590,6 +592,7 @@ impl Sites {
             share_files: Default::default(),
             atoms: None,
             undrawn_atoms: None,
+            apple_atoms: None,
             backdrop: None,
             section_reorder: None,
             textarea_dismissal: None,
