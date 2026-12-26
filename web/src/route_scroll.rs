@@ -536,7 +536,7 @@ pub(crate) fn scroll_session(
         &capture,
         r#"}
 /*frame-walk{*/function routeHeading(within){return Array.from(r.querySelectorAll(within+/*headings*/)).find(routeVisible);}/*}else{*//*}frame-walk*/
-function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/()/*continuation{*//*route-scroll{*/,sameVisit/*}else{*//*}route-scroll*//*}else{*//*}continuation*/){let node=routeNode(record.focus/*frame-record{*/,record.focusVisit,record.focusFrame/*}else{*//*}frame-record*/);if(!routeVisible(node)){node=/*frame-walk{*/routeHeading('[/*frame*/]')||routeHeading('')/*}else{*/Array.from(r.querySelectorAll(/*headings*/)).find(routeVisible)/*}frame-walk*/;if(node)node.setAttribute('tabindex','-1');}node?.focus({preventScroll:true});"#,
+function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/()/*continuation{*//*route-scroll{*/,sameVisit/*}else{*//*}route-scroll*//*}else{*//*}continuation*/){/*focus-claim{*/const held=r._claim&&r.getRootNode().activeElement;r._claim=false;if(!held||held===r||!r.contains(held)||!routeVisible(held)){/*}else{*//*}focus-claim*/let node=routeNode(record.focus/*frame-record{*/,record.focusVisit,record.focusFrame/*}else{*//*}frame-record*/);if(!routeVisible(node)){node=/*frame-walk{*/routeHeading('[/*frame*/]')||routeHeading('')/*}else{*/Array.from(r.querySelectorAll(/*headings*/)).find(routeVisible)/*}frame-walk*/;if(node)node.setAttribute('tabindex','-1');}node?.focus({preventScroll:true});/*focus-claim{*/}/*}else{*//*}focus-claim*/"#,
         pick(direct, "if(r.isConnected&&record.scroll?.visit===routeTop()[0])routeScrollRestore(true,true);"),
         restore,
         if retained { "routeScrollConfirm(false,routeTop());" } else { "" },
@@ -560,6 +560,8 @@ function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}priv
     let source = select_template(&source, "focus-only", plain);
     let source = select_template(&source, "recent-push", plain || simple && single);
     let source = select_template(&source, "private-rows", paths.is_some());
+    let claims = crate::commands::selected(plan).claims_focus;
+    let source = select_template(&source, "focus-claim", claims);
     let source = select_template(&source, "shell-travel", shell_travel);
     let source = select_template(&source, "route-scroll", !kinds.is_empty());
     let repeats = plan.regions.iter().any(|row| row.kind == RegionKind::Each);

@@ -170,6 +170,7 @@ pub(super) fn hooks(
     row_hooks.primary = plan.names_primary();
     row_hooks.paste_outside = events::pastes_outside(plan);
     row_hooks.drag_record = events::drag_record(plan);
+    row_hooks.hover_record = events::hover_record(plan);
     row_hooks.paste_html = exact_core_plan::paste_html_required(plan);
     row_hooks.route_blur = route_blur;
     row_hooks.early_media = page.cold.sent() + crate::preview::attached(plan);

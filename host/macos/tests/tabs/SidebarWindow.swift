@@ -1,119 +1,3 @@
-/// Waits for the engine, which answers from its worker. A release build stops without a word, so
-/// the report names the check.
-@MainActor private func expect(
-  _ holds: @autoclosure () -> Bool, _ what: @autoclosure () -> String, line: Int = #line
-) {
-  let end = Date().addingTimeInterval(5)
-  while Date() < end {
-    if holds() { return }
-    _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
-  }
-  try! "line \(line) \(what())".write(toFile: "report.json", atomically: true, encoding: .utf8)
-  preconditionFailure()
-}
-
-@MainActor private struct SidebarChecks {
-  let window: NSWindow
-  let host: SessionView
-  let sidebar: MacTabSidebar
-  var list: NSOutlineView { sidebar.list }
-  var edge: CGFloat { host.convert(host.bounds, to: nil).minX }
-
-  func id(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
-  func view(_ name: String) -> NSView? { id(name).flatMap { host.views[$0] } }
-  func width(_ name: String) -> CGFloat {
-    CGFloat(id(name).flatMap { host.snapshot?.node($0)?.width } ?? -1)
-  }
-
-  func shows(_ page: String) -> Bool {
-    view("page-\(page)").map { !$0.isHiddenOrHasHiddenAncestor } ?? false
-  }
-
-  private var pages: [String] {
-    host.testIds.values.filter { $0.hasPrefix("page-") && shows(String($0.dropFirst(5))) }
-  }
-
-  func press(_ name: String) {
-    _ = host.performAccessiblePress(id(name)!)
-  }
-
-  /// The chosen tab, the page that shows and the width that the engine gave it.
-  func shows(_ row: Int, _ page: String, _ width: CGFloat, _ what: String, line: Int = #line) {
-    expect(
-      list.selectedRow == row && shows(page) && self.width("content") == width,
-      "\(what): row \(list.selectedRow), \(pages), \(self.width("content")) of \(width)",
-      line: line)
-  }
-
-  func send(_ event: NSEvent) {
-    NSApp.postEvent(event, atStart: true)
-    let mask = NSEvent.EventTypeMask(type: event.type)
-    guard
-      let next = NSApp.nextEvent(
-        matching: mask, until: .distantPast, inMode: .default, dequeue: true)
-    else { return }
-    window.sendEvent(next)
-  }
-
-  func key(
-    _ code: UInt16, _ character: Int, _ modifiers: NSEvent.ModifierFlags = [.numericPad, .function]
-  ) {
-    let text = String(UnicodeScalar(character)!)
-    for type in [NSEvent.EventType.keyDown, .keyUp] {
-      send(
-        NSEvent.keyEvent(
-          with: type, location: .zero, modifierFlags: modifiers,
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-          context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false,
-          keyCode: code)!)
-    }
-  }
-  func down() { key(125, NSDownArrowFunctionKey) }
-  func up() { key(126, NSUpArrowFunctionKey) }
-  func tab() { key(48, NSTabCharacter, []) }
-  func backTab() { key(48, NSBackTabCharacter, .shift) }
-
-  /// Whether the Tab key is in the list, or else in the page.
-  func focused(_ inList: Bool, _ what: String, line: Int = #line) {
-    expect(
-      inList
-        ? window.firstResponder === list
-        : (window.firstResponder as? NSView)?.isDescendant(of: host) == true,
-      "\(what): \(String(describing: window.firstResponder))", line: line)
-  }
-
-  /// The views that the Tab key visits.
-  func stops() -> [NSView] {
-    host.rebuildKeyViewLoopIfNeeded()
-    var found: [NSView] = []
-    var stop: NSView? = host
-    while let next = stop?.nextKeyView, !found.contains(where: { $0 === next }) {
-      found.append(next)
-      stop = next
-    }
-    return found
-  }
-
-  func click(_ row: Int) {
-    let box = list.convert(list.rect(ofRow: row), to: nil)
-    func mouse(_ type: NSEvent.EventType) -> NSEvent {
-      NSEvent.mouseEvent(
-        with: type, location: NSPoint(x: box.midX, y: box.midY), modifierFlags: [],
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-        context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)!
-    }
-    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-      NSApp.postEvent(mouse(type), atStart: false)
-    }
-    while let next = NSApp.nextEvent(
-      matching: [.leftMouseDown, .leftMouseUp], until: Date().addingTimeInterval(0.1),
-      inMode: .default, dequeue: true)
-    {
-      NSApp.sendEvent(next)
-    }
-  }
-}
-
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
@@ -140,11 +24,67 @@ extension ExactMacAppDelegate {
     expect(test.width("tabs") == 0, "the row is in the page too")
     let titles = (0..<3).map { row in
       let cell = list.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView
-      return (cell?.textField?.stringValue ?? "", cell?.imageView?.image != nil)
+      let icon = cell?.imageView
+      let size = icon?.isDescendant(of: cell!) == true ? icon?.image?.size ?? .zero : .zero
+      return (cell?.textField?.stringValue ?? "", size.width > 0 && size.height > 0)
     }
     expect(
       titles.map(\.0) == ["Library", "Review", "Archive"] && titles.allSatisfy(\.1), "\(titles)")
     _ = try! host.captureSnapshotPNG(to: URL(fileURLWithPath: "tabs.png"))
+
+    // The page begins under the toolbar, and the sidebar beside it.
+    let top = { (view: NSView) in view.convert(view.bounds, to: nil).maxY }
+    expect(
+      top(host) == window.contentLayoutRect.maxY && host.safeAreaInsets.top == 0
+        && top(list.enclosingScrollView!) == window.frame.height,
+      "page \(top(host)), sidebar \(top(list.enclosingScrollView!)) of \(window.frame.height)")
+    expect(
+      host.bounds.height == ExactWindow.openingRect.height, "the page opens at \(host.bounds)")
+    let frame = window.frame
+    let bar: [NSToolbarItem.Identifier] = [.toggleSidebar, .sidebarTrackingSeparator]
+    expect(test.items == bar, "\(test.items)")
+    expect(
+      test.buttons().count == 1 && test.buttons()[0].x < test.edge, "\(test.buttons())")
+
+    // A bundled image has the size and the colours of a symbol.
+    func mark(_ row: Int) -> NSImageView {
+      (list.view(atColumn: 0, row: row, makeIfNecessary: true) as! NSTableCellView).imageView!
+    }
+    func colour(_ row: Int) -> NSColor? {
+      let view = mark(row)
+      // The list of a window in front draws its selected row so.
+      list.rowView(atRow: row, makeIfNecessary: true)!.isEmphasized = true
+      let area = view.bounds
+      guard let bitmap = view.bitmapImageRepForCachingDisplay(in: area) else { return nil }
+      view.cacheDisplay(in: area, to: bitmap)
+      var found: NSColor?
+      for x in 0..<bitmap.pixelsWide {
+        for y in 0..<bitmap.pixelsHigh {
+          let next = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)
+          if let next, next.alphaComponent > found?.alphaComponent ?? 0 { found = next }
+        }
+      }
+      return found
+    }
+    func same(_ one: NSColor?, _ other: NSColor?) -> Bool {
+      guard let one, let other else { return false }
+      return zip(
+        [one.redComponent, one.greenComponent, one.blueComponent, one.alphaComponent],
+        [other.redComponent, other.greenComponent, other.blueComponent, other.alphaComponent]
+      ).allSatisfy { abs($0 - $1) < 0.05 }
+    }
+    let image = mark(1).image!
+    expect(image.size == NSSize(width: 16, height: 8) && image.isTemplate, "\(image)")
+    let (shown, other, off) = (colour(0), colour(1), colour(2))
+    test.click(1)
+    test.shows(1, "review", narrow, "the tab with an image")
+    expect(
+      same(colour(1), shown) && same(colour(0), other) && !same(shown, other)
+        && !same(off, other),
+      "shown \(String(describing: [shown, colour(1)])), other \(String(describing: [other, colour(0)])), off \(String(describing: off))"
+    )
+    test.click(0)
+    test.shows(0, "library", narrow, "the tab with a symbol")
 
     func badge() -> [String] {
       func labels(_ view: NSView) -> [String] {
@@ -232,10 +172,12 @@ extension ExactMacAppDelegate {
       test.width("tab-review") > 0 && test.view("tab-review")?.isHiddenOrHasHiddenAncestor == false,
       "the row does not show")
     expect(!sidebar.validateUserInterfaceItem(command), "an empty sidebar can open")
-    let covers = { window.styleMask.contains(.fullSizeContentView) }
-    expect(covers(), "the page does not reach below the title bar")
+    expect(window.toolbar == nil, "a window without a sidebar has \(test.items)")
+    expect(top(host) == window.frame.height, "the page does not reach below the title bar")
     test.press("change")
-    expect(!covers(), "the page stays below the title bar")
+    expect(top(host) == window.contentLayoutRect.maxY, "the page stays below the title bar")
+    expect(window.frame == frame, "the window went from \(frame) to \(window.frame)")
+    expect(test.items == bar, "\(test.items)")
     test.shows(0, "library", narrow, "the sidebar after the row")
 
     // The menu hides the sidebar. The page takes its room and keeps its tab.
@@ -250,10 +192,14 @@ extension ExactMacAppDelegate {
       sidebar.validateUserInterfaceItem(command) && command.title == "Show Sidebar",
       "command \(command.title)")
     expect(!test.stops().contains { $0 === list }, "a hidden list is a stop")
-    // AppKit ignores the command while the sidebar closes.
-    expect(list.isHiddenOrHasHiddenAncestor, "the sidebar still closes")
-    sidebar.toggleSidebar(nil)
+
+    // The button of the toolbar shows it again, and the menu shows what the button hid.
+    test.toggle()
     test.shows(1, "review", narrow, "with the sidebar again")
+    test.toggle()
+    test.shows(1, "review", full, "hidden by the button")
+    sidebar.toggleSidebar(nil)
+    test.shows(1, "review", narrow, "shown by the menu")
 
     // The rows have the names of the tabs.
     expect(test.stops().contains { $0 === list }, "\(test.stops())")

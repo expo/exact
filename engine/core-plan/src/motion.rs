@@ -184,6 +184,94 @@ fn convert_easing(e: &exact_motion::Easing) -> Option<AnimEasing> {
     }
 }
 
+/// The number an author wrote, without the digits that widening an `f32` adds.
+#[cfg(not(exact_core_no_std))]
+fn decimal(bits: u32) -> f64 {
+    let written = f32::from_bits(bits).to_string();
+    written.parse().expect("a printed number")
+}
+
+/// The inverse of [`convert_easing`].
+#[cfg(not(exact_core_no_std))]
+fn easing(e: &AnimEasing) -> exact_motion::Easing {
+    use exact_motion::{Easing, LinearStop};
+    match e {
+        AnimEasing::Linear => Easing::Linear,
+        AnimEasing::Ease => Easing::Ease,
+        AnimEasing::EaseIn => Easing::EaseIn,
+        AnimEasing::EaseOut => Easing::EaseOut,
+        AnimEasing::EaseInOut => Easing::EaseInOut,
+        AnimEasing::CubicBezier([x1, y1, x2, y2]) => Easing::CubicBezier {
+            x1: decimal(*x1),
+            y1: decimal(*y1),
+            x2: decimal(*x2),
+            y2: decimal(*y2),
+        },
+        AnimEasing::PiecewiseLinear(stops) => {
+            let stop = |[input, output]: &[u32; 2]| LinearStop {
+                input: decimal(*input),
+                output: decimal(*output),
+            };
+            Easing::PiecewiseLinear(stops.iter().map(stop).collect())
+        }
+    }
+}
+
+#[cfg(not(exact_core_no_std))]
+impl AnimEntry {
+    /// The animation again, for a host that samples it itself.
+    pub fn animation(&self) -> exact_motion::Animation {
+        use exact_motion::{animation::Keyframe, Animation, Direction, FillMode, Property, Value};
+        let color = |rgba: u32| {
+            let [r, g, b, a] = rgba.to_be_bytes();
+            Value::rgba8(r, g, b, a)
+        };
+        let keyframe = |stop: &AnimStop| {
+            let four = |v: [u32; 4]| {
+                let [x, y, z, w] = v.map(decimal);
+                Value::four(x, y, z, w)
+            };
+            let values = [
+                (Property::Opacity, stop.opacity.map(|v| four([v, 0, 0, 0]))),
+                (Property::Translate, stop.translate.map(four)),
+                (Property::Scale, stop.scale.map(|[x, y]| four([x, y, 0, 0]))),
+                (Property::Rotate, stop.rotate.map(|v| four([v, 0, 0, 0]))),
+                (
+                    Property::BackgroundColor,
+                    stop.background.map(|[light, _]| color(light)),
+                ),
+            ];
+            let dark = stop.background.filter(|[light, dark]| light != dark);
+            Keyframe {
+                offset: decimal(stop.offset),
+                easing: stop.easing.as_ref().map(easing),
+                // An entry with a `transform` list is refused when it is read.
+                transform: None,
+                values: (values.into_iter())
+                    .filter_map(|(property, value)| Some((property, value?)))
+                    .collect(),
+                dark: (dark.into_iter())
+                    .map(|[_, dark]| (Property::BackgroundColor, color(dark)))
+                    .collect(),
+            }
+        };
+        Animation {
+            name: self.name.to_string(),
+            duration: decimal(self.duration_ms) / 1000.,
+            delay: decimal(self.delay_ms) / 1000.,
+            easing: easing(&self.easing),
+            iterations: match self.infinite {
+                true => f64::INFINITY,
+                false => decimal(self.iterations),
+            },
+            direction: Direction::from_wire(self.direction).unwrap_or(Direction::Normal),
+            fill: FillMode::from_wire(self.fill_mode).unwrap_or(FillMode::None),
+            paused: self.paused,
+            keyframes: exact_motion::Keyframes(self.stops.iter().map(keyframe).collect()),
+        }
+    }
+}
+
 #[cfg(not(exact_core_no_std))]
 fn finite(value: f64) -> Option<f32> {
     let value = value as f32;
@@ -323,4 +411,30 @@ pub fn parse_keyframe_animation(
         entries.into_boxed_slice(),
         is_exit,
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exact_motion::{Animations, Keyframes};
+
+    #[test]
+    fn seeded_animation_entry_reads_back_as_the_author_wrote_it() {
+        let css = "0% { opacity: 0.1; background-color: light-dark(#102030, #405060cc); \
+                   animation-timing-function: ease-in } \
+                   30% { translate: 10% 4.7px } to { opacity: 1; scale: 1.1 2 }";
+        let text = "move 1.2s linear(0, 0.3 20%, 1) 0.3s 2.5 alternate both paused";
+        let mut builder = exact_plan::builder::PlanBuilder::new(1, 1);
+        builder.keyframes("move", css);
+        let plan = builder.finish().unwrap();
+        let value = exact_plan::Value::str(text);
+        let Some(crate::Declaration::KeyframeAnims(list)) =
+            parse_keyframe_animation(&plan, false, &value)
+        else {
+            panic!("the animation parses");
+        };
+        let mut wanted = Animations::parse(text).unwrap().0.remove(0);
+        wanted.keyframes = Keyframes::parse(css).unwrap();
+        assert_eq!(list.entries()[0].animation(), wanted);
+    }
 }

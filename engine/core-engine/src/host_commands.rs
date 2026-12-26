@@ -478,7 +478,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "removeAllRanges" => appkit,
             // Keep its place among the commands that show the window.
             "hideWindow" if cfg!(feature = "kept-window") => true,
-            "requestFullscreen" => appkit && n == 0,
+            "requestFullscreen" => n == 0 && (appkit || cfg!(feature = "full-screen")),
+            "exitFullscreen" if cfg!(feature = "full-screen") => true,
             _ => appkit && exact_core_plan::appkit_command(name),
         });
         let session_id = self.view.scene.session();

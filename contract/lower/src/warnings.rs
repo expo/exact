@@ -81,7 +81,7 @@ pub fn warnings(checked: &Checked<'_>, platform: Option<&'static str>) -> Vec<Lo
     with_text_styles(&cx, checked, &TextStyles::new(), Vec::new())
 }
 
-pub(crate) use text_styles::{TextStyle, TextStyles};
+pub(crate) use text_styles::TextStyles;
 
 pub(crate) fn with_text_styles(
     cx: &crate::cx::LowerCx,
@@ -324,7 +324,7 @@ fn computed(attrs: &[Attr], name: &str) -> bool {
 }
 
 /// The plain boxes a bar's walk looks inside (LLP 1075.003 §9.10).
-const BOXES: &[&str] = &[
+pub(crate) const BOXES: &[&str] = &[
     "view", "box", "column", "row", "header", "nav", "section", "footer", "article", "aside",
     "main",
 ];

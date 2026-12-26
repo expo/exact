@@ -8,6 +8,7 @@ let macosHasHrefs = false
 let macosHasLinks = false
 let macosHasRouter = false
 let macosHasDialogs = true
+let macKeyFlags = SceneFlag.fieldKey
 func appHasDialogSurfaces(_ host: SessionView) -> Bool { false }
 let macosHasTestIdentifiers = false
 let macosHasHeading = true
@@ -281,8 +282,7 @@ func appDialogRowsChanged(_ r: Revision) -> Bool { !r.dialogs.isEmpty }
 func appRemovesDialog(_ row: ExactSceneRemoval) -> Bool { row.table == SceneTable.sheet.rawValue }
 func isExternallyHostedAppDialog(_ h: SessionView, _ id: UInt32) -> Bool { false }
 func placeNewMacNativeView(_ v: NSView, _ f: CGRect, _ id: UInt32, _ s: Snapshot) -> Bool { false }
-@MainActor func applyAppBoxShadow(_ b: SceneBoxView, _ id: UInt32, _ s: Snapshot, _ h: SessionView)
-{
+@MainActor func applyAppBoxShadow(_ b: NSView, _ id: UInt32, _ s: Snapshot, _ h: SessionView) {
   h.shadows.sync(b, id, s, h)
 }
 @MainActor func macScrollDocumentContainer(_ v: NSView) -> NSView? {

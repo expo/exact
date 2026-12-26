@@ -119,7 +119,9 @@ fn page_zoom_preserves_the_scroll_anchor_native_geometry_and_window_insets() {
         "}",
         "@MainActor func toolbar(_ win: NSWindow, _ th: Toolbar, showBack: Bool) {",
         "let items: [Int] = [], search: Int? = nil, snapshot = 0",
-        "func installHeaderDefault(_: NSWindow, _: NSToolbar?, _: Int) {}", toolbar, "}",
+        "func installHeaderDefault(_: NSWindow, _: NSToolbar?, _: Int) {}",
+        "func macSidebarItems(_: Toolbar) -> [Int]? { nil }", toolbar, "}",
+        include_str!("../../swift/ToolbarFrame.swift"),
         "extension SceneNativeViewContainer {", prepare, "_ = (generation, deferMount)", "}", "}",
         include_str!("../PageSurfaces.swift"),
     ].join("\n")).unwrap();

@@ -1297,6 +1297,8 @@ component Notebook:
     pressed = "remove"
   action cover:
     showModal("cover")
+  action add:
+    write notes.add(Note(title="New"))
   view:
     column:
       button "Notes" -exact-menu="status" popovertarget="item"
@@ -1316,7 +1318,9 @@ component Notebook:
         button "Close" popovertarget="tools" popovertargetaction="hide"
       button "Turn" press=turn
       button "Cover" press=cover
+      button "Add" press=add
       text `Pressed ${pressed}`
+      text (pending(notes) ? "Reading" : "Read")
       dialog id="cover":
         text "Cover"
       list virtualized=true height=96 estimated-item-height=48:
@@ -1359,9 +1363,8 @@ impl Shown {
     }
 
     fn settle(&mut self) {
-        self.session.pump();
+        turn(&mut self.session);
         let engine = &mut self.session.engine.0;
-        while engine.run() != Verdict::Idle {}
         self.view.update(engine).unwrap();
         if let Some(revision) = self.view.revision.take() {
             engine.acknowledge(Acknowledgement {
@@ -1437,6 +1440,27 @@ fn seeded_a_collection_menu_opens_for_what_its_action_left() {
     shown.behind([turn, context(note)]);
     assert!(shown.find("Other").is_some());
     assert_eq!(menus(&shown), 0);
+}
+
+#[cfg(feature = "context-menus")]
+#[test]
+fn seeded_a_press_posts_its_edit_in_the_same_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let (channels, _pages) = channels(
+        LaunchUrl::default(),
+        #[cfg(feature = "commands")]
+        true,
+    );
+    let mut shown = Shown::open(root.path(), &channels);
+    let limit = Instant::now() + LIMIT;
+    while shown.find("Reading").is_some() {
+        assert!(Instant::now() < limit, "the first read has no answer");
+        std::thread::sleep(Duration::from_millis(10));
+        shown.settle();
+    }
+    shown.press("Add");
+    assert!(shown.find("New").is_some());
+    assert!(shown.session.engine.0.take_collection_work().is_empty());
 }
 
 #[cfg(all(feature = "context-menus", feature = "tray"))]

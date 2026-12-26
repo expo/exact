@@ -860,3 +860,50 @@ fn a_returning_row_measured_at_the_estimate_uses_its_new_height() {
     }
     assert_eq!(height(&s), 4060.);
 }
+
+#[test]
+fn a_page_at_the_start_goes_in_front_of_the_reader_and_behind_a_leading_row() {
+    let source = r#"component App
+  state first = 100
+  state leads = true
+  state asked = 0
+  action page
+    first = first - 20
+  action last
+    first = first - 20
+    leads = false
+  action drop
+    first = first + 1
+  action ask
+    asked = asked + 1
+  view
+    list listStyle="none" virtualized=true estimated-item-height=20 height=100 width=120 testId="list"
+      for i in range(50) key=(leads && i == 0 ? "status" : `${first + i - (leads ? 1 : 0)}`)
+        view height=TALL
+"#;
+    // Rows taller than their estimate are measured in a second pass.
+    for (option, height) in [("", 20.), ("reachstart=ask", 20.), ("reachstart=ask", 45.)] {
+        let source = source.replace("listStyle", &format!("{option} listStyle"));
+        let source = source.replace("TALL", &height.to_string());
+        // The leading row stays, goes with the last page, or stays while the row after it goes.
+        for (action, row) in [Some(21), Some(20), None].into_iter().enumerate() {
+            let mut s = boot(&source);
+            let id = s.target("list").unwrap();
+            settle(&mut s, id, 0.);
+            let (_, end) = s.window_position(id).unwrap();
+            s.report_list(id, 0., end, false, crate::PLACEMENT_PIXEL);
+            s.publish_list(id, crate::PLACEMENT_PIXEL, false);
+            s.action(exact_plan::ActionsId(action as u32), &[]).unwrap();
+            while let Some((at, target)) = s.list_preparation(id) {
+                s.measure_window(id, at, target).unwrap();
+            }
+            drain(&mut s);
+            let row = row.filter(|_| !option.is_empty());
+            // The reader's first row after the leading one stays where it was.
+            let index = s.list(id).unwrap().index.borrow();
+            let expected = row.map_or(0., |row| index.prefix(row).unwrap() - height);
+            let (offset, _) = s.window_position(id).unwrap();
+            assert_eq!(offset, expected, "{option} {height} action {action}");
+        }
+    }
+}
