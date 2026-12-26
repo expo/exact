@@ -68,8 +68,6 @@ final class VectorCatalogue {
     guard at == data.count else { throw VectorRecordError.truncated }
   }
 }
-/// An app with signed updates overrides this with the file of the release that runs.
-@inline(__always) private func deliveredVectors(_: some UIView) -> Data? { nil }
 
 final class SceneVectorView: UIView {
   struct RuntimeOverlayKey: Equatable {
@@ -104,6 +102,10 @@ final class SceneVectorView: UIView {
     paints.removeAll(keepingCapacity: true)
   }
 }
+
+/// An app with signed updates overrides this with the file of the release that runs.
+@inline(__always) private func deliveredVectors(_: some UIView) -> Data? { nil }
+
 #if IMAGES
   extension VectorCatalogue {
     @MainActor func templateImage(_ key: String, points: CGFloat, scale: CGFloat) -> UIImage? {

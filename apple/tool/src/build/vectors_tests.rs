@@ -1,4 +1,4 @@
-use super::super::swift_hooks::window_hooks::attach_effect_hosts;
+use super::super::swift_hooks::{window_hooks::attach_effect_hosts, SwiftHooks};
 
 /// Only a drawing that moves links the timings, and `TransformHost` is not part of them.
 #[test]
@@ -6,7 +6,11 @@ fn a_still_drawing_links_no_motion() {
     let links = |shape: &str, canvas, reloadable| {
         let source = format!("component App:\n  state n = 0\n  view:\n    svg width=9 height=9:\n      circle fill=(n == 0 ? \"red\" : \"blue\") {shape}\n");
         let plan = contract::compile(&source).unwrap();
-        let (mut hooks, mut sources) = Default::default();
+        let mut hooks = SwiftHooks {
+            uses_transform: crate::selection::uses_box_transforms(&plan),
+            ..Default::default()
+        };
+        let mut sources = Default::default();
         attach_effect_hosts(&mut hooks, &plan, canvas, reloadable, &mut sources);
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(hooks.vector_motion, has("vectors/Timing.swift"), "{shape}");

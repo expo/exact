@@ -165,7 +165,9 @@ fn a_shape_that_can_open_sends_its_closed_outline() {
     };
     let still = "rect width=9 height=n";
     assert_eq!(wire(still), (None, false));
-    assert_eq!(wire(&format!("{still} transition=\"none\"")), (None, false));
+    for none in ["none", " NONE ", ""] {
+        assert_eq!(wire(&format!("{still} transition=\"{none}\"")), (None, false), "{none:?}");
+    }
     assert_eq!(wire(&format!("{still} transition=\"height 1s\"")), (Some(4), true));
     // The outline waits for the host even when only a colour moves.
     assert_eq!(wire(&format!("{still} transition=\"fill 1s\"")), (Some(4), true));

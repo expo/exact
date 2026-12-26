@@ -9,7 +9,11 @@ pub(super) type PaintMotion = [Option<NativeTiming>; 2];
 
 /// Whether an element of a drawing has a `transition`, so that an outline without area keeps its place.
 pub(super) fn may_move(plan: &Plan, site: u32) -> bool {
-    declared(plan, site).is_some_and(|code| value(plan, code) != Value::Str("none"))
+    declared(plan, site).is_some_and(|code| match value(plan, code) {
+        // The engine asks this while the app runs, without the parser. Both spell an empty list.
+        Value::Str(list) => !list.trim().is_empty() && !list.trim().eq_ignore_ascii_case("none"),
+        _ => true,
+    })
 }
 
 fn declared(plan: &Plan, site: u32) -> Option<exact_plan::Code> {

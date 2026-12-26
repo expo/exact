@@ -275,8 +275,8 @@ const IOS_VECTORS_MOTION: &str = "host.ios.v1.vectors-motion";
 
 /// What an update with this plan needs of the installed iOS app: that the app takes
 /// [`exact_delivery::VECTORS`] from the release, that it can move the drawings that move, and
-/// that it bundles this very font table. A plan names both a drawing and a font stack by number, so another file of
-/// either kind shows the wrong shape or font (LLP 1172.014 E2).
+/// that it bundles this very font table. A plan names both a drawing and a font stack by
+/// number, so another file of either kind shows the wrong shape or font (LLP 1172.014 E2).
 pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> {
     let vectors = exact_apple_stamp::vectors::needed(plan);
     let vectors = vectors.then(|| exact_delivery::IOS_VECTORS.to_owned());
