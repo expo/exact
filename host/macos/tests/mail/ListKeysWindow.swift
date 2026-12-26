@@ -18,6 +18,11 @@ extension ExactMacAppDelegate {
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
       }
     }
+    func check(_ ok: Bool, _ label: String) {
+      guard !ok else { return }
+      let responder = String(describing: window.firstResponder)
+      fatalError("\(label): \(text("selected")) / \(text("destination")), focus \(responder)")
+    }
     func shows(_ row: String, in list: SceneScrollView) -> Bool {
       guard let view = find(row).flatMap({ host.views[$0] }) else { return false }
       let frame = view.convert(view.bounds, to: list.contentView)
@@ -59,7 +64,7 @@ extension ExactMacAppDelegate {
 
     click("A")
     until("click A") { text("selected") == "A" }
-    precondition(window.firstResponder === cards, "\(String(describing: window.firstResponder))")
+    check(window.firstResponder === cards, "a click focuses the list")
     down(.shift)
     until("Shift-Down leaves out B") { text("selected") == "A,C" }
     until("C is in view") { shows("C", in: cards) }
@@ -68,29 +73,29 @@ extension ExactMacAppDelegate {
     down()
     until("Down") { text("selected") == "C" && shows("C", in: cards) }
     let offset = cards.contentView.bounds.minY
-    precondition(selectAll())
+    check(selectAll(), "Select All has no target")
     until("Select All") { text("selected") == "A,C,D,E" }
-    precondition(cards.contentView.bounds.minY == offset)
+    check(cards.contentView.bounds.minY == offset, "Select All scrolled")
     up(.shift)
     until("Shift-Up after Select All") { text("selected") == "A,C,D" }
 
     // The search field keeps its keys, also after the list had the focus.
     let search = macFocusTargetView(host.views[find("search")!]!)
-    precondition(window.makeFirstResponder(search))
+    check(window.makeFirstResponder(search), "the search field")
     guard let editor = window.firstResponder as? NSTextView else { fatalError("no editor") }
-    precondition(selectAll() && editor.selectedRange() == NSRange(location: 0, length: 5))
+    check(selectAll() && editor.selectedRange().length == 5, "Select All in the search field")
     down()
     RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-    precondition(text("selected") == "A,C,D")
+    check(text("selected") == "A,C,D", "Down in the search field")
 
     // Tab goes from the field to each list, and out of the second one.
     key(.tab, 48)
-    precondition(window.firstResponder === cards, "\(String(describing: window.firstResponder))")
+    check(window.firstResponder === cards, "Tab to the cards")
     key(.tab, 48)
-    precondition(window.firstResponder === decks, "\(String(describing: window.firstResponder))")
+    check(window.firstResponder === decks, "Tab to the decks")
     key(.tab, 48)
-    precondition(window.firstResponder !== decks)
-    precondition(window.makeFirstResponder(decks))
+    check(window.firstResponder !== decks, "Tab out of the decks")
+    check(window.makeFirstResponder(decks), "the decks")
 
     // One optional key is a single selection.
     down()
@@ -101,11 +106,11 @@ extension ExactMacAppDelegate {
         text("destination") == "\(deck)" && shows("deck-\(deck)", in: decks)
       }
     }
-    precondition(selectAll())
+    check(selectAll(), "Select All with a single selection")
     let selected = { (deck: Int) in
       (host.views[find("deck-\(deck)")!] as! SceneControlView).isAccessibilitySelected()
     }
-    precondition(selected(5) && !selected(4))
+    check(selected(5) && !selected(4), "the selected state of deck 5")
     click("deck-4", .shift)
     until("Shift-click") { text("destination") == "4" && selected(4) && !selected(5) }
     // The other keys of a table only scroll.
@@ -115,7 +120,7 @@ extension ExactMacAppDelegate {
     until("Home") { shows("deck-0", in: decks) }
     key(.pageDown, 121)
     until("Page Down") { !shows("deck-0", in: decks) && !shows("deck-39", in: decks) }
-    precondition(text("destination") == "4")
+    check(text("destination") == "4", "Page Down selected")
     key(.home, 115)
     until("Home") { shows("deck-0", in: decks) }
     up()
