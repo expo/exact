@@ -284,10 +284,11 @@ pub(super) fn project<const MOTION: bool>(
             movers.insert(node);
         }
         // A label that moves keeps a widget of its own.
-        let labels_move = MOTION && item.children.iter().any(|&id| {
-            let label = companion.nodes.get(&id);
-            label.is_some_and(|m| m.motion.is_some())
-        });
+        let labels_move = MOTION
+            && item.children.iter().any(|&id| {
+                let label = companion.nodes.get(&id);
+                label.is_some_and(|m| m.motion.is_some())
+            });
         let raised = scene
             .row::<exact_scene::PaintOrder>(node)
             .is_some_and(|(r, _)| r.rank > 1);
