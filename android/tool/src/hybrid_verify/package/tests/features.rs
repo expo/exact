@@ -235,6 +235,10 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
         (r#"text "Price" line-height=24"#, false),
         (r#"text "Price" text-decoration="none""#, false),
         (r#"text "Price" user-select="text""#, false),
+        (
+            r#"text "Price" user-select="text" overflow-wrap="anywhere""#,
+            false,
+        ),
         (PARAGRAPH, false),
     ] {
         let features = Features::for_plan(&hello_plan(dir.path(), body));
@@ -257,6 +261,9 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
         );
         assert_eq!(has("TextSelection.kt"), selects, "{body}");
         assert_eq!(has("TextSelectionStub.kt"), !selects, "{body}");
+        let shaped = body.contains("overflow-wrap");
+        assert_eq!(has("ShapedSelection.kt"), shaped, "{body}");
+        assert_eq!(has("ShapedSelectionStub.kt"), !shaped, "{body}");
     }
 }
 

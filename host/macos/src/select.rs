@@ -530,7 +530,10 @@ selection_flags! {
                 && (base.tier2 || !exact_core_plan::paragraph_context_menu(plan, &node)))),
         character_ranges: true from plan.names_character(),
         definitions: false from local::shows_definitions(plan),
-        focus_events: true => "macFocusEvents" from handles(plan, &[Focusin, Focusout]),
+        focus_events: true => "macFocusEvents" from handles(plan, &[Focusin, Focusout])
+            // A field reports its own editing. Any other element is seen by the window alone.
+            || [Focus, Blur].iter().any(|&event| exact_core_plan::native_tables::listeners(plan, event)
+                .any(|(_, node)| node.node_type != NodeType::TextInput as u8)),
         field_keys: true [input] derived(base.key_capture || base.focus_events || handles(plan, &[Key, Keyup, Focus, Blur])),
         key_releases: true from handles(plan, &[Keyup]),
         editor_keys: true,

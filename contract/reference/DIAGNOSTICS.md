@@ -9565,6 +9565,20 @@ component A:
 `…` has no plan type
 ```
 
+### `lower-view-no-height`
+
+```contract
+component App:
+  view:
+    column flex=1:
+      text "Results"
+      result-rows width="100%" flex=1
+```
+
+```text
+5:7 warning [lower-view-no-height] this module's view grows in a parent that is as tall as its content, so there is no space to fill and nothing shows unless the module reports a size. Write a `height` in place of `flex`, or give each box around it a height, such as `height="100%"`
+```
+
 ### `lower-virtualized-list-slot`
 
 ```contract
@@ -12024,7 +12038,9 @@ rename the `…` router; the snapshot reader reserves that binding for entry dat
 
 ### `snapshot-refresh`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+widget …: `refresh` names `…` of the root component; give it the type `{ date: number, props: … }[]`, with the date in Unix milliseconds
+```
 
 ### `snapshot-request`
 

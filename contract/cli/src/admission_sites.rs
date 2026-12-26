@@ -606,7 +606,7 @@ fn route_result_refusal(
     sites: Option<&contract_lower::Sites>,
 ) -> Option<CompileError> {
     let row = plan.route_results.first()?;
-    (!matches!(target, "ios" | "macos" | "android" | "linux" | "windows")).then(|| contract_lower::LowerError {
+    (!matches!(target, "ios" | "macos" | "android" | "linux" | "windows" | "web")).then(|| contract_lower::LowerError {
         id: "route-result-target",
         message: format!("`{target}` cannot deliver `result=` on push or back. Open a visit-local `dialog` and pass the action directly."),
         span: sites.and_then(|s| s.actions.get(row.action.0 as usize)).map_or(Span::default(), |a| a.span),
@@ -771,7 +771,10 @@ impl SourceMap {
         for only in &crate::module_targets::APPLE_ONLY {
             errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));
         }
-        if let Some(span) = sites.dialog_bind.filter(|_| target != "web") {
+        if let Some(span) = sites
+            .dialog_bind
+            .filter(|_| !crate::module_targets::can_bind_dialog(target))
+        {
             errors.push(crate::module_targets::dialog_bind_refusal(target, span));
         }
         if let Some(error) = sites
