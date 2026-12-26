@@ -759,12 +759,11 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
           if(r.contains(node))trace(node);
           return path;
         }
-        const publication=routeScope.slice(0,-36);
         let left=r._left;
         r._left=false;
         if(left){
           const {key,node}=left;
-          left={key,publication,at:Date.now(),focus:routeTrace(node),focusVisit:routeTop()[0]",
+          left={key,publication:scopeKey,at:Date.now(),focus:routeTrace(node),focusVisit:routeTop()[0]",
     );
     tail_part.patch("focus=routePath(node)", "focus=routeTrace(node)")?;
     // Back can recreate a visit with a new ID. Its frame identifies which key to update.
@@ -812,7 +811,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         "let node=routeNode(record.focus",
         &format!(
             "const key=historyEntry().key,\
-from=left?.key===key?left:navigation.entries().map(e=>e.getState()?.left).filter(l=>l?.key===key&&l.publication===publication&&!(l.at<=record.at)).sort((a,b)=>b.at-a.at)[0];\
+from=left?.key===key?left:navigation.entries().map(e=>e.getState()?.left).filter(l=>l?.key===key&&l.publication===scopeKey&&!(l.at<=record.at)).sort((a,b)=>b.at-a.at)[0];\
 if(from){{const {{focus,focusVisit,focusFrame{scroll}}}=from;if(from===left)left=null;\
 {save}({{focus,focusVisit,focusFrame{scroll}}});record={read};}}\
 let node=routeNode(record.focus"

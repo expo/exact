@@ -261,6 +261,28 @@ const shown = `      if pending(words):
       else:
         text words testId="words"
 `;
+const paged = (declared, body, render) => `routes nav:
+  home "/" render=build
+  second "/second" render=${render}
+component App:
+  state count = 0
+${declared}  action next:
+    count = count + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+${body}      button "Next" press=next
+      text \`\${count}\` testId="count"
+      if top(nav).name == "home":
+        h1 "Home"
+        link "Second" href="/second"
+${prose}
+      if top(nav).name == "second":
+        h1 "Second"
+        link "Home" href="/"
+${prose}
+`;
 const plain = {
   resource: `${answered}component App:
   resource words = greeting()
@@ -277,55 +299,41 @@ ${shown}`,
 ${shown}      button "Next" press=next
       text \`\${count}\` testId="count"
 `,
-  routes: `${answered}routes nav:
-  home "/" render=build
-  second "/second" render=build
-component App:
-  state count = 0
-  resource words = greeting()
-  action next:
-    count = count + 1
-  action follow(url: string):
-    nav = go(nav, url)
-  view:
-    column navigationKey=\`\${top(nav).id}\` navigate=follow:
-${shown}      button "Next" press=next
-      text \`\${count}\` testId="count"
-      if top(nav).name == "home":
-        h1 "Home"
-        link "Second" href="/second"
-${prose}
-      if top(nav).name == "second":
-        h1 "Second"
-        link "Home" href="/"
-${prose}
-`,
+  routes: answered + paged('  resource words = greeting()\n', shown, 'build'),
+  deferred: paged('', '', 'build'),
+  split: paged('', '', 'request'),
 };
+// Without a resource, a release page loads its router with the first link, in one of two ways.
+// Its files hold this text.
+const late = {deferred: 'regionNavPath=', split: 'function regionCapture('};
 for (const engine of ['chromium', 'firefox', ...(process.platform === 'darwin' ? ['webkit'] : [])])
   test(`${engine}: a page opens over plain HTTP from another machine`, async () => {
     const browser = await suiteBrowser(engine);
-    for (const [name, source] of Object.entries(plain)) for (const flags of [[], ['--dev']]) {
-      const {site} = publish(`plain-http-${name}`, source, ...flags);
-      const page = await browser.newPage(), errors = [], what = [name, ...flags].join(' ');
-      page.setDefaultTimeout(5000);
-      page.on('pageerror', error => errors.push(error.message));
-      await page.route('https://words.example/greeting', route =>
-        route.fulfill({json: 'Hello', headers: {'access-control-allow-origin': '*'}}));
-      await page.route(lan + '/**', route => {
-        const {pathname} = new URL(route.request().url());
-        return route.fulfill({path: join(site, /\.\w+$/.test(pathname) ? pathname : join(pathname, 'index.html'))});
-      });
-      try {
+    try {
+      for (const [name, source] of Object.entries(plain)) for (const flags of late[name] ? [[]] : [[], ['--dev']]) {
+        const {site} = publish(`plain-http-${name}`, source, ...flags);
+        const page = await browser.newPage(), errors = [], what = [name, ...flags].join(' ');
+        if (late[name]) expect((await Promise.all([...new Bun.Glob('**/*.{html,js}').scanSync(site)]
+          .map(file => Bun.file(join(site, file)).text()))).join('')).toContain(late[name]);
+        page.setDefaultTimeout(5000);
+        page.on('pageerror', error => errors.push(error.message));
+        await page.route('https://words.example/greeting', route =>
+          route.fulfill({json: 'Hello', headers: {'access-control-allow-origin': '*'}}));
+        await page.route(lan + '/**', route => {
+          const {pathname} = new URL(route.request().url());
+          return route.fulfill({path: join(site, /\.\w+$/.test(pathname) ? pathname : join(pathname, 'index.html'))});
+        });
+        const shows = (id, text) => page.getByTestId(id).filter({hasText: text}).waitFor()
+          .catch(error => { throw Error(`${what}: ${errors.join() || error.message}`); });
+        const words = async () => { if (source.includes('greeting()')) await shows('words', /^Hello$/); };
         await page.goto(lan);
         expect(await page.evaluate(() => [isSecureContext, typeof crypto.randomUUID])).toEqual([false, 'undefined']);
-        const words = () => page.getByTestId('words').filter({hasText: /^Hello$/}).waitFor()
-          .catch(error => { throw Error(`${what}: ${errors.join() || error.message}`); });
         await words();
         if (name !== 'resource') {
           await page.getByRole('button', {name: 'Next'}).click();
-          await page.getByTestId('count').filter({hasText: '1'}).waitFor();
+          await shows('count', '1');
         }
-        if (name === 'routes') {
+        if (source.includes('routes nav:')) {
           await page.getByRole('link', {name: 'Second'}).click();
           await page.getByRole('heading', {name: 'Second'}).waitFor();
           await page.reload();
@@ -334,9 +342,9 @@ for (const engine of ['chromium', 'firefox', ...(process.platform === 'darwin' ?
           await page.getByRole('heading', {name: 'Home'}).waitFor();
         }
         expect(errors, what).toEqual([]);
-      } finally {
-        await page.close();
       }
+    } finally {
+      await browser.close();
     }
   }, 120000);
 
