@@ -2871,7 +2871,7 @@ hosts = []
 target = { name = "action", required = true, help = "Use new, install or inspect." }
 args = [
   { name = "name", type = "string", required = true, help = "Module name, or ios, android, macos or web for inspect.", positional = true },
-  { name = "receipt", type = "string", required = false, help = "For inspect: save a push candidate in this new file." },
+  { name = "receipt", type = "string", required = false, help = "New file for inspect's push candidate." },
   { name = "app", type = "string", required = false, help = "The app directory." },
 ]
 side_effects = ["writes-files"]
