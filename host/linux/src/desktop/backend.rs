@@ -77,6 +77,10 @@ pub(super) trait Backend {
     fn appearance(&mut self, _dark: bool, _accent: Option<u32>) -> Result<(), String> {
         Ok(())
     }
+    /// `prefers-reduced-motion`, from the desktop's own setting.
+    fn reduce_motion(&mut self, _reduced: bool) -> Result<(), String> {
+        Ok(())
+    }
     fn advance_height(&mut self, _ms: f64) -> Result<(), String> {
         Ok(())
     }
@@ -231,6 +235,9 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
         } else {
             self.settle()
         }
+    }
+    fn reduce_motion(&mut self, reduced: bool) -> Result<(), String> {
+        self.reduce_motion(reduced)
     }
     fn advance_height(&mut self, ms: f64) -> Result<(), String> {
         self.advance_height(ms)

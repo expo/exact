@@ -10,10 +10,10 @@ The Linux host is an alpha. It shows an app in a window on Wayland or X11, for L
 exact check linux
 ```
 
-For example, a keyframe animation produces this message.
+For example, a sound produces this message.
 
 ```text
-Linux alpha supports static controls without tools, embedded surfaces, sounds or animations
+Linux alpha supports static controls without tools, embedded surfaces or sounds
 ```
 
 Linux also refuses `looks` declarations and radio buttons. The presenters below support text fields, buttons, progress bars, selects, checkboxes, switches, sliders and date, time and file inputs. See [forms and events](../interactions.md) for examples.

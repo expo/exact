@@ -694,7 +694,7 @@ component App:
     session.set_contract_overlay(&path, source);
     for target in ["web", "ios", "macos", "android", "linux", "windows"] {
         let result = session.check_target(&path, Some(target), &mut Default::default());
-        if matches!(target, "web" | "ios" | "macos") {
+        if matches!(target, "web" | "ios" | "macos" | "linux") {
             result.unwrap();
         } else {
             let errors = result.err().expect(target);

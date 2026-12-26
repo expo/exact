@@ -280,6 +280,7 @@ pub struct TerminalNodeMeta {
     pub pointer_ignored: bool,
     pub paragraph: Option<ParagraphFacts>,
     pub snap: Option<SnapFacts>,
+    pub motion: Option<Box<crate::MotionStyle>>,
 }
 
 /// A scene command and the chords this owner wins on one desktop.

@@ -246,6 +246,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             };
             let frame = reader.host_frame(row);
             let paint = reader.paint(site.declaration, row, [frame[2], frame[3]]);
+            let declaration = (&*self.plan, site.declaration);
+            if crate::terminal_motion::read(session, row.id, declaration, paint.as_ref())
+                != prev.motion
+            {
+                return true;
+            }
             let control = self.view.sites.control(site);
             let colour = paint.as_ref().and_then(|p| p.placeholder);
             if preferences(row, control, colour) != prev.preferences
@@ -873,6 +879,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         Some(paint.as_ref().and_then(|p| p.translate).unwrap_or_default());
                 }
             }
+            meta.motion = site_info.and_then(|(_, site)| {
+                let declaration = (&*self.plan, site.declaration);
+                crate::terminal_motion::read(session, slot_id, declaration, paint.as_ref())
+            });
             meta.object_fit = paint.as_ref().map_or(0, |p| p.object_fit);
             meta.glass_tint = paint.as_ref().and_then(|p| p.glass_tint);
             (meta.tint, meta.tint_role) = tint(row, paint.as_ref(), meta.image_source.as_deref());

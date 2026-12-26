@@ -14,6 +14,8 @@ mod gestures;
 mod ground_fills;
 #[path = "hints.rs"]
 mod hints;
+#[path = "motion.rs"]
+mod motion;
 #[path = "row_program.rs"]
 mod row_program;
 #[path = "schemes.rs"]

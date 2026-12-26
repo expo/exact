@@ -179,8 +179,8 @@ fn binding(p: &Plan, kind: Option<NodeType>, b: &Binding) -> bool {
                     .iter()
                     .any(|v| literal(p, b, v)),
                 GlassTint | PositionArea | ScrollSnapType | ScrollSnapAlign | Transition
-                | TouchAction | Scale | Translate | TranslatePercent | TranslateZ | Hyphens
-                | Direction | CornerShape | CaretColor => false,
+                | TouchAction | Scale | Translate | TranslatePercent | TranslateZ | Rotate
+                | RotateAxis | Animation | Hyphens | Direction | CornerShape | CaretColor => false,
                 // The package check admits nothing else this cannot draw.
                 _ => true,
             }

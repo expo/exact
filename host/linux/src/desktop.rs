@@ -44,6 +44,7 @@ mod hint;
 mod layers;
 #[cfg(feature = "commands")]
 mod markdown;
+mod motion;
 mod native;
 mod photo;
 mod raster;
@@ -153,6 +154,7 @@ struct WindowState {
     #[cfg(feature = "tray")]
     tray: Option<tray::Tray>,
     gesture: Option<Gesture>,
+    motion: Option<Box<dyn motion::Play>>,
     reorder: Option<reorder::Update>,
     receipt: Rc<Cell<Receipt>>,
     name: String,
@@ -455,6 +457,9 @@ impl WindowState {
             } else if pending.is_none() {
                 place(container, &native.widget, c.rect);
             }
+            if let Some(motion) = &self.motion {
+                motion.place(&c, &native.widget);
+            }
             native::record(&mut siblings, container, &native.widget);
             if let Some(sticky) = c.sticky {
                 if let Some(port) = self
@@ -525,6 +530,9 @@ impl WindowState {
         let retiring = old.values().map(|n| &n.widget);
         native::restack(siblings, retiring, &self.layers.root, &self.editors);
         self.mounts.retire(&old, &self.widgets);
+        if let Some(motion) = &self.motion {
+            motion.commit();
+        }
         self.spare = recycle(old, self.widgets.len());
         self.sources.retire();
         for header in headers {
@@ -653,6 +661,7 @@ struct Options {
     /// The app's hover and focus delays for `interestfor`, in milliseconds.
     hint_delays: [Option<u16>; 2],
     gesture: Option<Gesture>,
+    motion: Option<fn(&Window) -> Box<dyn motion::Play>>,
     reorder: bool,
     drain_on_close: bool,
     settings: Option<settings::Store>,
@@ -687,6 +696,7 @@ impl Options {
     fn motion<const MOTION: bool>(&mut self, plan: &exact_plan::Plan) {
         if MOTION {
             self.gesture = Some(gesture::attach);
+            self.motion = Some(motion::install);
             self.reorder = plan.bindings.iter().any(|b| {
                 b.kind == exact_plan::BindingKind::Prop
                     && b.id == exact_core_plan::vocab::PropId::ReorderFor as u16
@@ -969,6 +979,7 @@ async fn session(
         #[cfg(feature = "commands")]
         commands,
         gesture: options.gesture,
+        motion: options.motion.map(|install| install(&window)),
         reorder: options
             .reorder
             .then(|| reorder::install(&root, input.clone())),
