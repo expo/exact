@@ -1,4 +1,6 @@
-use exact_core_link::{emit, emit_appkit, emit_uikit, emit_uikit_development};
+use exact_core_link::{
+    emit, emit_appkit, emit_appkit_development, emit_uikit, emit_uikit_development,
+};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -44,6 +46,10 @@ fn main() {
     for (name, links) in [
         ("themed", mac(&themed)),
         ("mac", mac(&form)),
+        (
+            "mac-development",
+            emit_appkit_development(&form, true, false, false, false),
+        ),
         ("ios", emit_uikit(&form, false, false, false, false)),
     ] {
         fs::write(output.join(format!("apple-form-{name}.rs")), links.unwrap()).unwrap();
@@ -96,6 +102,8 @@ fn main() {
         if name == "grouped-button" {
             let mac = emit_appkit(&plan, false, false, true, false).unwrap();
             fs::write(output.join("grouped-button.mac.rs"), mac).unwrap();
+            let mac = emit_appkit_development(&plan, false, false, true, false).unwrap();
+            fs::write(output.join("grouped-button.mac-development.rs"), mac).unwrap();
         }
         write(name, "links", plan, native);
     }

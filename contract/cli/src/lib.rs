@@ -106,6 +106,7 @@ mod publication;
 pub use publication::{publish_plan, publish_plan_output};
 mod reach;
 mod rust;
+mod shader;
 mod sources;
 mod strings;
 mod surface;

@@ -213,19 +213,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
     /// Pair the wall sample with the session's elapsed reading without advancing
-    /// the session clock or spending its armed deadline. iOS calls this when the app returns
-    /// and sends no page then, so the call also counts as the page coming back.
+    /// the session clock or spending its armed deadline.
     #[cfg(any(exact_wall_clock, feature = "development"))]
     pub fn refresh_wall_clock(&mut self) -> Result<(), &'static str> {
-        #[cfg(exact_live_reads)]
-        let page = self.window_page();
-        let Some(session) = &mut self.session else {
+        let Some(session) = &self.session else {
             return Ok(());
         };
-        #[cfg(exact_live_reads)]
-        for (hidden, focused) in [(true, false), (page.hidden, page.has_focus)] {
-            session.show_feeds(hidden, focused);
-        }
         let now = session.now();
         #[cfg(not(exact_core_no_std))]
         let now = self.read_live_now().unwrap_or(now);

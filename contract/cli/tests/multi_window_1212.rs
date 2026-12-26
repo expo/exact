@@ -1045,7 +1045,7 @@ component Other
 "#;
     let parsed = contract_syntax::parse(timer_src).expect("parse timer app");
     let checked = contract_types::check(&parsed, |_| false).expect("typecheck timer app");
-    let warnings = contract_lower::warnings(&checked);
+    let warnings = contract_lower::warnings(&checked, None);
     let blocked: Vec<_> = (warnings.iter())
         .filter(|w| w.id == "warn-open-window-activation")
         .collect();

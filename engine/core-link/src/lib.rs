@@ -66,7 +66,7 @@ use style_entries::style_entries;
 mod terminal;
 pub mod tier2;
 
-pub use development::{development, dynamic_window, split_readers};
+pub use development::{appkit_development, development, dynamic_window, split_readers};
 pub use fonts::*;
 pub use predicates::*;
 pub use style::paint_values::*;
@@ -126,6 +126,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         shared_answers: plan.shares_answers(),
         send_keys: plan.has_send_keys(),
         shared_derives: exact_core_eval::shares(plan),
+        run_room: exact_core_plan::pads_runs(plan),
     }
 }
 
@@ -321,6 +322,10 @@ fn link_product<const EMIT: bool>(
     }
     if module_development || has("style.fit") {
         out.push_str(exact_plan::code_links::TEXT_FIT);
+    }
+    let labels = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
+    if labels && (module_development || exact_core_plan::pads_runs(p)) {
+        out.push_str(exact_plan::code_links::RUN_ROOM);
     }
     if module_development || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
@@ -579,7 +584,9 @@ fn link_product<const EMIT: bool>(
     };
     let selection = has("style.user_select");
     let paragraphs = selection && exact_core_plan::uses_selectable_paragraph(p, host);
-    let groups = selection && exact_core_plan::uses_selection_group(p);
+    let groups =
+        selection && exact_core_plan::uses_selection_group(p, host == AdmissionHost::UIKit);
+    let native_mask = native_mask | u8::from(groups) * plan::native_tables::PRESENTATION;
     let native = if native_mask == 0 && !paragraphs && !groups && !sheet_headers {
         "None".to_owned()
     } else {

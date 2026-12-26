@@ -659,7 +659,7 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    // The list changes two root slots together. Its range anchor is a canonical
+    // The list changes two slots of one owner together. Its range anchor is a canonical
     // identity, so it can still name the same row after an insertion.
     pub(super) fn bind_selection(&mut self, a: &Attr) -> Result<exact_plan::ActionsId, LowerError> {
         let Expr::Ident(name, span) = &a.value else {
@@ -669,33 +669,27 @@ impl Lowerer<'_> {
                 a.span,
             );
         };
-        let Some(Ok(i)) = self.slot_names.get(name.as_str()) else {
+        let Some(&Ok(i)) = self.slot_names.get(name.as_str()) else {
             return err(
                 "lower-attr-type",
-                "Bind this list to state on the root component.",
+                "Bind this list to a state of its own component.",
                 *span,
             );
         };
-        let slot = self.slots[*i];
+        let slot = self.slots[i];
         let ty = self.b.plan().slot(slot).ty;
         let anchor = format!("@anchor_{name}");
-        if self.sharing.state_owners[*i] != contract_syntax::Owner::Root
-            || self
-                .b
-                .plan()
-                .slots
-                .iter()
-                .any(|s| self.b.plan().str(s.name) == anchor)
-        {
+        if self.list_anchors.iter().any(|(state, _)| *state == i) {
             return err(
                 "lower-attr-type",
-                "Give each list its own root state for `bind`.",
+                "Give each list its own state for `bind`.",
                 *span,
             );
         }
         let string = self.ty_id(&Ty::String)?;
         let empty = self.b.constant(&exact_plan::Value::str(""));
         let origin = self.b.slot(&anchor, string, empty);
+        self.list_anchors.push((i, origin));
         let mut body = exact_plan::asm::Asm::new();
         body.load_param(0)
             .store_slot(slot)
