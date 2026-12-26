@@ -5960,18 +5960,19 @@ component App:
 
 ```text
 An action sheet cannot take `-exact-return-presses="default"`. Remove it or use an alert with text, one cancel and at most three buttons
+An alert has room for one `image`, outside `for`. Remove this one, or use a plain `dialog`.
 An alert takes one direct checkbox before its buttons, outside `if`, `match` and `for`. Include a Cancel button and at most two actions. For other layouts use a plain `dialog`.
 Only one visible alert button can take `-exact-return-presses="default"`. Remove it from the other button
 Use a labelled, bound checkbox without `switch`, as in `input type="checkbox" bind=suppress aria-label="Do not ask again"`.
 `…` cannot show a checkbox in a native alert. …
 alertdialog `dialog` `…` cannot take `closedby="…"`: …
-alertdialog `…` cannot be presented as a native confirmation: a `…` row is not text, an action or the cancel; a modal you lay out yourself is a sheet, a route with `navigationPresentation="modal"` (docs/recipes/navigation-stack.md). Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: a cancel inside `for` can repeat, and there is at most one. Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: a second cancel; there is at most one. Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: a text field belongs to the alert's shape, a prompt: with it one cancel and at most three buttons in all, none under `for`. Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: this `button` has no `press` and does not hide it, so it is neither an action nor the cancel. Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: this action's `press` does not also hide it (…). Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: …. Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
+alertdialog `…` cannot be presented as a native confirmation: a `…` row is not text, an action or the cancel; a modal you lay out yourself is a sheet, a route with `navigationPresentation="modal"` (docs/recipes/navigation-stack.md). Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
+alertdialog `…` cannot be presented as a native confirmation: a cancel inside `for` can repeat, and there is at most one. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
+alertdialog `…` cannot be presented as a native confirmation: a second cancel; there is at most one. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
+alertdialog `…` cannot be presented as a native confirmation: a text field belongs to the alert's shape, a prompt: with it one cancel and at most three buttons in all, none under `for`. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
+alertdialog `…` cannot be presented as a native confirmation: this `button` has no `press` and does not hide it, so it is neither an action nor the cancel. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
+alertdialog `…` cannot be presented as a native confirmation: this action's `press` does not also hide it (…). Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
+alertdialog `…` cannot be presented as a native confirmation: …. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
 alertdialog `…` has no action: give it a `button` with `press` and …, or make it an alert that tells, with explanatory `text` and its one closing `button`
 alertdialog has a second text field; a prompt asks one thing (one `input`, or one on each arm of an `if` or `match`)
 alertdialog has a text field inside `for`, which can repeat, and a prompt has one

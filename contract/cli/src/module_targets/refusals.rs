@@ -17,7 +17,7 @@ pub(crate) struct AppleOnly {
     message: &'static str,
 }
 
-pub(crate) const APPLE_ONLY: [AppleOnly; 11] = [
+pub(crate) const APPLE_ONLY: [AppleOnly; 12] = [
     AppleOnly {
         hosts: APPLE,
         used: exact_core_plan::button_role,
@@ -65,6 +65,12 @@ pub(crate) const APPLE_ONLY: [AppleOnly; 11] = [
         used: exact_core_plan::critical_alert,
         site: |sites| sites.severity,
         message: "has no caution symbol for an alert. Remove `-exact-severity`",
+    },
+    AppleOnly {
+        hosts: APPLE_AND_WEB,
+        used: exact_core_plan::alert_icon,
+        site: |sites| sites.alert_icon,
+        message: "has no place for a picture in an alert. Remove the `image`",
     },
     AppleOnly {
         hosts: APPLE_AND_WEB,
