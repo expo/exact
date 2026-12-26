@@ -49,6 +49,7 @@ plan_answers \
     --has-list-reveals \
     --has-markdown \
     --has-media-artwork \
+    --has-media-seek \
     --has-own-spinbutton \
     --has-page \
     --has-pan \
@@ -140,6 +141,7 @@ read -r \
     has_list_reveals \
     has_markdown \
     has_media_artwork \
+    has_media_seek \
     has_own_spinbutton \
     has_page \
     has_pan \

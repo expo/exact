@@ -289,7 +289,12 @@ impl Session {
         {
             return false;
         }
-        #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
+        #[cfg(any(
+            exact_list_reveals,
+            exact_field_commands,
+            exact_android_frames,
+            exact_media_seek
+        ))]
         if !self.host_commands.is_empty() {
             return false;
         }

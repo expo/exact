@@ -1105,11 +1105,13 @@ test('a press is told to each element that hears it, and only a drag takes the p
       const {left, right, top, height} = range.getBoundingClientRect();
       return {left, right, y: top + height / 2};
     });
+    // Firefox numbers the mouse 0, the others 1.
+    await page.evaluate(() => addEventListener('pointerdown', event => { globalThis.pressed = event.pointerId; }, true));
     await page.mouse.move(words.left, words.y);
     await page.mouse.down();
     for (const x of [10, 20, 30]) await page.mouse.move(words.left + x, words.y);
     await page.mouse.move(words.right, words.y);
-    expect(await id('words').evaluate(node => node.parentElement.hasPointerCapture(1))).toBe(false);
+    expect(await id('words').evaluate(node => node.parentElement.hasPointerCapture(pressed))).toBe(false);
     await page.mouse.up();
     expect(await page.evaluate(() => getSelection().toString())).toBe('words');
     await heard('page+ page- ', 'a selection');
@@ -1148,7 +1150,7 @@ test('a press is told to each element that hears it, and only a drag takes the p
     await heard('quiet ', 'a press that is stopped');
 
     await down(id('words'));
-    await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointercancel', {pointerId: 1, bubbles: true})));
+    await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointercancel', {pointerId: pressed, bubbles: true})));
     await heard('page+ page- ', 'a cancelled press');
     await page.mouse.up();
 

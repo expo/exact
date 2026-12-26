@@ -441,17 +441,15 @@ fn keyboard_policy_reads_the_plan_once_including_an_absent_declaration() {
 
 #[cfg(all(exact_native, exact_host_appkit))]
 #[test]
-fn selection_only_accepts_the_current_editor_and_measured_range() {
+fn selection_only_accepts_the_current_editor() {
     use super::*;
     use crate::failure_tests::{Host, Op};
     use HostCommand::{Format, RemoveAllRanges, ReplaceText, TextRange};
     let plan = contract::compile(
         r#"component App:
-  state width = 0
+  state reports = 0
   action report(e: InputEvent):
-    width = rangeFrame("draft", e.selectionStart, e.selectionEnd).width
-  action inspect:
-    width = rangeFrame("draft", 1, 3).width
+    reports = reports + e.selectionEnd
   action select:
     setSelectionRange("draft", 1, 3, "backward")
     setRangeText("draft", "é", 1, 3, "select")
@@ -467,8 +465,7 @@ fn selection_only_accepts_the_current_editor_and_measured_range() {
       input id="draft" testId="draft" value="a🌊" aria-label="Draft" selectionchange=report
       input id="other" testId="other" value="ab" aria-label="Other"
       button "Select" testId="select" press=select
-      button "Inspect" testId="inspect" press=inspect
-      text width
+      text reports
 "#,
     )
     .unwrap();
@@ -502,13 +499,12 @@ fn selection_only_accepts_the_current_editor_and_measured_range() {
         (node, "bold", "")
     );
     assert_eq!(link[..], ["link", "/plan"]);
-    let change = "change 4 2 12 18 3 20 8 18";
-    let send = |host: &mut Host, target, request, sample: &str| {
+    let send = |host: &mut Host, target, request| {
         let event = Event::Native {
             target,
             kind: exact_scene::NativeEvent::SelectionChange,
             request,
-            value: format!("1 3 backward {sample}\na🌊"),
+            value: "1 3 backward change\na🌊".into(),
         };
         assert_eq!(host.engine.post(event), Verdict::Queued);
         host.engine.run()
@@ -521,22 +517,21 @@ fn selection_only_accepts_the_current_editor_and_measured_range() {
                 ..target
             },
             1,
-            change,
         ),
         Verdict::Dropped
     );
-    assert_eq!(send(&mut host, target, 3, change), Verdict::Accepted);
-    let width = |host: &Host| {
+    assert_eq!(send(&mut host, target, 3), Verdict::Accepted);
+    let reports = |host: &Host| {
         host.engine
             .session
             .as_ref()
             .unwrap()
-            .slot_by_name("width")
+            .slot_by_name("reports")
             .cloned()
     };
-    assert_eq!(width(&host), Some(exact_plan::Value::Number(13.)));
-    assert_eq!(send(&mut host, target, 2, change), Verdict::Dropped);
-    // An unfocused field reports saved offsets without any glyphs.
+    assert_eq!(reports(&host), Some(exact_plan::Value::Number(3.)));
+    assert_eq!(send(&mut host, target, 2), Verdict::Dropped);
+    // Another field shares the order of the reports.
     let other = host.node("other");
     let saved = Event::Native {
         target: Target::new(
@@ -550,28 +545,12 @@ fn selection_only_accepts_the_current_editor_and_measured_range() {
     };
     assert_eq!(host.engine.post(saved), Verdict::Queued);
     assert_eq!(host.engine.run(), Verdict::Accepted);
-    assert_eq!(host.apply(&Op::Press("inspect")), "(Queued, Accepted)");
-    assert_eq!(width(&host), Some(exact_plan::Value::Number(13.)));
+    assert_eq!(send(&mut host, target, 4), Verdict::Dropped);
     host.apply(&Op::Present);
-    // The selection still names the same text, but the rectangles belong to the old scene.
+    // An older scene's report still names the same text.
     assert!(host.scene.header.revision > target.revision);
-    assert_eq!(
-        send(&mut host, target, 5, "change 4 2 50 18"),
-        Verdict::Accepted
-    );
-    assert_eq!(width(&host), Some(exact_plan::Value::Number(0.)));
-    host.apply(&Op::Present);
-    let live = Target {
-        revision: host.scene.header.revision,
-        ..target
-    };
-    assert_eq!(
-        send(&mut host, live, 6, "measure 4 2 12 18 3 20 8 18"),
-        Verdict::Accepted
-    );
-    assert_eq!(width(&host), Some(exact_plan::Value::Number(0.)));
-    assert_eq!(host.apply(&Op::Press("inspect")), "(Queued, Accepted)");
-    assert_eq!(width(&host), Some(exact_plan::Value::Number(13.)));
+    assert_eq!(send(&mut host, target, 5), Verdict::Accepted);
+    assert_eq!(reports(&host), Some(exact_plan::Value::Number(6.)));
 }
 
 #[cfg(all(exact_native, exact_host_appkit))]

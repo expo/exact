@@ -1,0 +1,187 @@
+//! A colour that follows a dial while the app runs (LLP 1172.020 E3): the
+//! numbers left when a design folds, the colour they give at a value of the
+//! dial, and their one CSS text.
+
+use crate::{Space, Wide};
+use exact_num::{css_f64, js, push_js};
+
+/// An `oklch()` colour whose hue, and perhaps chroma, follow a dial.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Formula {
+    /// The lightness, 0–1.
+    pub l: f64,
+    /// The alpha, 0–1.
+    pub a: f64,
+    /// The chroma where the lobe is 0. Neither it nor `c0 + c1` is negative.
+    pub c0: f64,
+    /// What the lobe adds to the chroma at its peak. A chroma that does not
+    /// follow the dial has 0 here, a `peak` of 0 and an `n` of 1.
+    pub c1: f64,
+    /// The dial's value at the lobe's peak, in degrees.
+    pub peak: f64,
+    /// The lobe's power, 1–8.
+    pub n: u8,
+    /// The hue.
+    pub hue: Hue,
+}
+
+/// How a [`Formula`]'s hue follows the dial, in degrees.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Hue {
+    /// The dial's value plus this.
+    Own(f64),
+}
+
+/// The custom property that holds a dial's value, before the dial's name. A
+/// dial's name is a letter or `_`, then letters, digits, `_` and `-`, which
+/// CSS needs no escape for here.
+const PROPERTY: &str = "var(--exact-dial-";
+
+impl Formula {
+    /// The colour where the dial is `v`.
+    pub fn at(&self, v: f64) -> Wide {
+        let mut c = self.c0;
+        if self.c1 != 0.0 {
+            let lobe = libm::cos((v - self.peak).to_radians()).max(0.0);
+            c += self.c1 * (0..self.n).fold(1.0, |p, _| p * lobe);
+        }
+        let Hue::Own(k) = self.hue;
+        Wide::new(Space::Oklch, [self.l, c, (v + k).rem_euclid(360.0)], self.a)
+    }
+
+    /// The canonical CSS text, which [`Formula::parse`] reads back to the
+    /// same bits: the dial `hue` is written `var(--exact-dial-hue)`.
+    pub fn css(&self, dial: &str) -> String {
+        let value = format!("{PROPERTY}{dial})");
+        let mut out = String::from("oklch(");
+        push_js(self.l, &mut out);
+        out.push(' ');
+        if self.c1 == 0.0 {
+            push_js(self.c0, &mut out);
+        } else {
+            let mut lobe = format!("max(0, cos(({value} - {}) * 1deg))", js(self.peak));
+            if self.n != 1 {
+                lobe = format!("pow({lobe}, {})", self.n);
+            }
+            out += &format!("calc({} + {} * {lobe})", js(self.c0), js(self.c1));
+        }
+        out.push(' ');
+        match self.hue {
+            Hue::Own(0.0) => out += &value,
+            Hue::Own(k) if k < 0.0 => out += &format!("calc({value} - {})", js(-k)),
+            Hue::Own(k) => out += &format!("calc({value} + {})", js(k)),
+        }
+        if self.a < 1.0 {
+            out.push_str(" / ");
+            push_js(self.a, &mut out);
+        }
+        out.push(')');
+        out
+    }
+
+    /// The formula and the dial's name in a text [`Formula::css`] wrote of a
+    /// formula within its fields' bounds; no other text is read.
+    pub fn parse(text: &str) -> Option<(Formula, &str)> {
+        let mut rest = text;
+        let (formula, dial) = oklch(&mut rest)?;
+        // Whatever the reading above passed over makes the text another's.
+        (formula.bounded() && is_name(dial) && formula.css(dial) == text).then_some((formula, dial))
+    }
+
+    fn bounded(&self) -> bool {
+        let unit = 0.0..=1.0;
+        unit.contains(&self.l)
+            && unit.contains(&self.a)
+            && self.c0 >= 0.0
+            && self.c0 + self.c1 >= 0.0
+            && (1..=8).contains(&self.n)
+    }
+}
+
+fn is_name(dial: &str) -> bool {
+    dial.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && dial
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+}
+
+fn eat(rest: &mut &str, token: &str) -> Option<()> {
+    *rest = rest.strip_prefix(token)?;
+    Some(())
+}
+
+fn number(rest: &mut &str) -> Option<f64> {
+    let (word, tail) = rest.split_at(rest.find([' ', ')'])?);
+    *rest = tail;
+    css_f64(word)
+}
+
+fn dial<'a>(rest: &mut &'a str) -> Option<&'a str> {
+    eat(rest, PROPERTY)?;
+    let (name, tail) = rest.split_once(')')?;
+    *rest = tail;
+    Some(name)
+}
+
+/// `oklch(L C H[ / A])` and the name of the dial its hue reads.
+fn oklch<'a>(rest: &mut &'a str) -> Option<(Formula, &'a str)> {
+    eat(rest, "oklch(")?;
+    let l = number(rest)?;
+    eat(rest, " ")?;
+    let (c0, c1, peak, n);
+    if eat(rest, "calc(").is_some() {
+        c0 = number(rest)?;
+        eat(rest, " + ")?;
+        c1 = number(rest)?;
+        eat(rest, " * ")?;
+        let power = eat(rest, "pow(").is_some();
+        eat(rest, "max(0, cos((")?;
+        dial(rest)?;
+        eat(rest, " - ")?;
+        peak = number(rest)?;
+        eat(rest, ") * 1deg))")?;
+        n = if power {
+            eat(rest, ", ")?;
+            // A power that is no such number prints otherwise, so is refused.
+            let n = number(rest)? as u8;
+            eat(rest, ")")?;
+            n
+        } else {
+            1
+        };
+        eat(rest, ")")?;
+    } else {
+        c0 = number(rest)?;
+        (c1, peak, n) = (0.0, 0.0, 1);
+    }
+    eat(rest, " ")?;
+    let (k, name) = if eat(rest, "calc(").is_some() {
+        let name = dial(rest)?;
+        let sign = if eat(rest, " - ").is_some() {
+            -1.0
+        } else {
+            eat(rest, " + ")?;
+            1.0
+        };
+        let k = sign * number(rest)?;
+        eat(rest, ")")?;
+        (k, name)
+    } else {
+        (0.0, dial(rest)?)
+    };
+    let a = match eat(rest, " / ") {
+        Some(()) => number(rest)?,
+        None => 1.0,
+    };
+    eat(rest, ")")?;
+    let formula = Formula {
+        l,
+        a,
+        c0,
+        c1,
+        peak,
+        n,
+        hue: Hue::Own(k),
+    };
+    Some((formula, name))
+}

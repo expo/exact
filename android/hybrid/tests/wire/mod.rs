@@ -137,6 +137,8 @@ pub struct Applied {
     pub video: Option<exact_android::video::VideoTail>,
     #[cfg(all(exact_native, exact_audio))]
     pub audio: Option<Vec<Audio>>,
+    /// The players that `fastSeek` moved, with the milliseconds.
+    pub seeks: Vec<(u32, u32)>,
 }
 
 /// The node table built from every delta applied in order.
@@ -261,6 +263,7 @@ impl Mirror {
                 video: None,
                 #[cfg(all(exact_native, exact_audio))]
                 audio: None,
+                seeks: Vec::new(),
             };
         }
         let whole = frame_kind != 0;
@@ -674,6 +677,13 @@ impl Mirror {
                 assert_eq!(r.at, end, "the EXAU list has the length it names");
                 list
             });
+        let mut seeks = Vec::new();
+        if bytes[r.at..].starts_with(b"KSXE") {
+            let _ = r.u32();
+            let count = r.u32();
+            assert!(count > 0, "the EXSK tail has a move");
+            seeks.extend((0..count).map(|_| (r.u32(), r.u32())));
+        }
         if r.at + 4 <= bytes.len()
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == VECTOR_TAIL_MAGIC
         {
@@ -799,6 +809,7 @@ impl Mirror {
             video,
             #[cfg(all(exact_native, exact_audio))]
             audio,
+            seeks,
         }
     }
 

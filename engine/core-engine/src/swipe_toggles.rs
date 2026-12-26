@@ -63,7 +63,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     fn closed_offsets(&self, row: SlotId) -> Option<[f64; 2]> {
         let session = self.session.as_ref()?;
         let site = session.node_site(row)?;
-        let before = exact_core_plan::presentation::swipe_content(&self.plan, site)?;
+        let before = exact_core_plan::swipes::swipe_content(&self.plan, site)?;
         // An authored test publishes no scene, so read the box that layout settled.
         let content = session.reader().child_order(row).get(before as u32)?;
         let content = f64::from(session.core().layout_output(content)?.rect.x) / 64.;

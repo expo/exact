@@ -4195,6 +4195,8 @@ version = "0.1.0"
 dependencies = [
  "exact-num",
  "exact-text-tables",
+ "icu_normalizer",
+ "icu_properties",
  "libm",
 ]
 
