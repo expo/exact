@@ -30,6 +30,15 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
     let native = matches!(target, "android" | "ios" | "macos");
     let rows = native.then(|| crate::page_growth::unscrolled_rows(plan));
     let mut uses = Vec::from_iter(rows.flatten());
+    if matches!(target, "ios" | "macos") {
+        for (index, node) in plan.nodes.iter().enumerate() {
+            let shared = |id: &BindingsId| plan.binding(*id).is_prop(PropId::SharedElement);
+            if let Some(id) = node.bindings.iter().find(shared) {
+                let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
+                uses.push((site, "iOS and macOS do not play `sharedElement` yet. The element shows in its new place at once.".into()));
+            }
+        }
+    }
     if target != "android" {
         return uses;
     }
@@ -560,6 +569,12 @@ impl SourceMap {
                 Plan::SPLIT_REMEDY.into(),
             ));
         }
+        if let Some((name, span)) = &sites.pane_choice {
+            let name = format!("`{name}`");
+            errors.extend(crate::module_targets::pane_choice_refusal(
+                target, &name, *span,
+            ));
+        }
         if let Some(span) = sites
             .list_selection
             .filter(|_| !crate::module_targets::can_select_rows(target))
@@ -575,6 +590,12 @@ impl SourceMap {
         if let Some(error) = sites
             .access_actions
             .and_then(|span| crate::module_targets::access_actions_refusal(target, span))
+        {
+            errors.push(error);
+        }
+        if let Some(error) = sites
+            .text_language
+            .and_then(|span| crate::module_targets::text_language_refusal(target, span))
         {
             errors.push(error);
         }
@@ -674,6 +695,13 @@ impl SourceMap {
             errors.push(refusal(
                 "lower-atom-field", span,
                 format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source, or target web, iOS, macOS or Android."),
+            ));
+        }
+        if let Some(span) = sites.input_decorations.filter(|_| target == "ios") {
+            errors.push(refusal(
+                "lower-decoration-field",
+                span,
+                "`ios` paints `decorations` in a plain `textarea`, not in an `input`. Use a `textarea`, or remove `decorations` to keep the plain field. The web and Android paint both.".into(),
             ));
         }
         for (tag, uses) in &sites.svg_filters {

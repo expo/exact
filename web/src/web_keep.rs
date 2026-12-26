@@ -72,7 +72,7 @@ pub(crate) fn template(plan: &Plan, mut turn: String) -> Result<String, String> 
     replace_once(
         &turn,
         "if(success)row.value=answer.value;",
-        "if(success){row.value=answer.value;keptPersist(row.family??entry.resource,entry.request,reply);}",
+        "if(success){row.value=answer.value;keptPersist(row.family??entry.resource,entry.request,reply);}else if(reply.status===401||reply.status===403)keptRefuse(row.family??entry.resource,entry.request,row);",
     )
 }
 
@@ -80,6 +80,8 @@ pub(crate) fn template(plan: &Plan, mut turn: String) -> Result<String, String> 
 /// Exposes:
 /// - Only a cold patch calls `keptHasAny()` to decide whether to paint before the first turn.
 /// - `keptHydrate(index, row, req)` — synchronously hydrates `row.value` via `row.decode(JSON.parse(b))`
+/// - `keptRefuse(index, req, row)` — after a 401 or 403 removes the stored answer and shows the first
+///   value again, which `keptHydrate` noted in `_kh`.
 /// - `keptPersist(index, req, reply)` — scrubs on `no-store`/`Vary: *`, else writes raw JSON under
 ///   256 KiB entry / 512 KiB total cap with stale-plan and oldest-entry eviction.
 /// - `keptDrop()` removes the answers that a guard reads. The next window would start with them after
@@ -107,7 +109,8 @@ function keptHash(s){{let a=0x243f6a88,b=0x85a308d3,c=0x13198a2e,d=0x03707344;fo
 function keptKey(i,req){{const h=(req.headers||[]).map(([k,v])=>[String(k).toLowerCase(),String(v)]).sort((x,y)=>x[0]<y[0]?-1:x[0]>y[0]?1:x[1]<y[1]?-1:x[1]>y[1]?1:0);return KEPT_PRE+i+':'+keptHash(JSON.stringify([req.method,req.url,h,req.body||'']));}}
 {scan}{drop}
 function keptForbids(reply){{return /(^|,)\s*no-store\s*(,|$)/i.test(reply.cc)||/(^|,)\s*\*\s*(,|$)/.test(reply.vary);}}
-function keptHydrate(i,row,req){{if({skip}row._kh)return;row._kh=1;try{{const raw=globalThis.localStorage?.getItem(keptKey(i,req));const env=raw&&JSON.parse(raw);if(typeof env?.b==='string')row.value=row.decode(JSON.parse(env.b));}}catch{{}}}}
+function keptHydrate(i,row,req){{if({skip}row._kh)return;row._kh=[row.value];try{{const raw=globalThis.localStorage?.getItem(keptKey(i,req));const env=raw&&JSON.parse(raw);if(typeof env?.b==='string')row.value=row.decode(JSON.parse(env.b));}}catch{{}}}}
+function keptRefuse(i,req,row){{if(!row._kh)return;row.value=row._kh[0];row.answered=null;try{{globalThis.localStorage?.removeItem(keptKey(i,req));}}catch{{}}}}
 function keptPersist(i,req,reply){{if({skip}typeof reply?.body!=='string')return;try{{const s=globalThis.localStorage;if(!s)return;const k=keptKey(i,req);if(keptForbids(reply)||reply.body.length>{KEPT_ONE}){{s.removeItem(k);return;}}const val=JSON.stringify({{t:Date.now(),b:reply.body}});const items=[];let total=val.length;for(let j=s.length-1;j>=0;j--){{const x=s.key(j);if(!x?.startsWith('exact:kept:v1:')||x===k)continue;if(!x.startsWith(KEPT_PRE)){{s.removeItem(x);continue;}}const v=s.getItem(x)||'';let t=0;try{{t=JSON.parse(v)?.t||0;}}catch{{}}items.push([x,t,v.length]);total+=v.length;}}if(total>{KEPT_MAX}){{items.sort((a,b)=>a[1]-b[1]);for(const [x,,len]of items){{if(total<={KEPT_MAX})break;s.removeItem(x);total-=len;}}}}if(total<={KEPT_MAX})s.setItem(k,val);}}catch{{}}}}"#,
     )
 }

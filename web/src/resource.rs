@@ -52,6 +52,7 @@ fn independent_turns(plan: &Plan) -> bool {
         || plan.takes_mouse_record()
         || !plan.mutations.is_empty()
         || plan.facts.replies.enabled()
+        || crate::decorations::used(plan)
         || crate::live_reads::enabled(plan)
         || plan.has_timeouts()
         || !plan.resource_pages.is_empty()
@@ -531,6 +532,14 @@ impl<'a> NodeContext<'a> {
                     if atom && atom_field.is_none() {
                         return Ok(());
                     }
+                    if prop == PropId::DecorationStyles {
+                        let table = props::direct(plan, node_site, prop).unwrap_or("{}");
+                        match crate::decorations::paints(plan, census, node_site, table) {
+                            Ok(paints) => editor.push_str(&format!(",paints:{paints}")),
+                            Err(why) => census.refuse(&site, why),
+                        }
+                        return Ok(());
+                    }
                     let inert_prop =
                         matches!(props::disposition(prop), props::Disposition::Inert(_));
                     if props::dataset(&b) {
@@ -620,6 +629,8 @@ impl<'a> NodeContext<'a> {
                         }
                     } else if let Some(field) = atom_field {
                         editor.push_str(&format!(",{field}:{}", keep(census, value)?));
+                    } else if prop == PropId::Decorations {
+                        editor.push_str(&format!(",decorations:{}", keep(census, value)?));
                     } else if prop == PropId::Text {
                         text = Some(keep(census, value)?);
                     } else if !(prop == PropId::AccessibilityRole
@@ -864,10 +875,8 @@ impl<'a> NodeContext<'a> {
                 let stop = if focus && plan.focus_paths().contains(&id) {
                     pick(plan.shared_focus_path(), "stopFocus(e);")
                 } else {
-                    pick(
-                        !(transactional && crate::commands::handles_key(plan, &h)),
-                        "e.stopPropagation();",
-                    )
+                    let passes = transactional && crate::commands::handles_key(plan, &h);
+                    pick(!passes, events::stop(h.event))
                 };
                 if !transactional {
                     if scope.guarded_resource

@@ -66,6 +66,7 @@ pub(super) fn hooks(
     }
     // A split's page and route files share one patcher, so any route can need it.
     row_hooks.holds_leaving = crate::leaving::holds_state(cap_plan);
+    row_hooks.option_groups = exact_core_plan::option_groups(cap_plan).next().is_some();
     let range_retire = optional(
         crate::viewport_list::enabled(plan) && !row_hooks.retire.is_empty(),
         || std::mem::replace(&mut row_hooks.retire, "viewportRetire(node);".into()),
@@ -98,6 +99,11 @@ pub(super) fn hooks(
     }
     // The first patch adopts these rows, so it gives each recorded press its action.
     row_hooks.record += &optional(cold_patch, || page.cold.bind_action(plan, shaped));
+    // The field's control has written the text that the ranges belong to.
+    row_hooks.record.push_if(
+        crate::decorations::used(plan),
+        "if(row.decorations)syncDecorations(node,row);",
+    );
     if drawing {
         row_hooks
             .record

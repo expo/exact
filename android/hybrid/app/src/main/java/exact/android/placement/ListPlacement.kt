@@ -211,22 +211,25 @@ internal class ListPlacement {
 
     // Core has already moved the rows and their quiet interval. Keep the gesture
     // and its reports in platform coordinates until the placement settles.
-    fun shownScrollY(scene: SceneState, node: SceneNode): Float {
-        val state = mounts[node.id] ?: return node.scrollY
-        if (!state.holding || state.generation != node.generation) return node.scrollY
+    fun shownScrollY(scene: SceneState, node: SceneNode) = shownScrollY(scene, node, node.scrollY)
+
+    /** The same for an [offset] that the gesture has yet to reach. */
+    fun shownScrollY(scene: SceneState, node: SceneNode, offset: Float): Float {
+        val state = mounts[node.id] ?: return offset
+        if (!state.holding || state.generation != node.generation) return offset
         // Native views project the incoming scene before commit.
         val rows = incoming
         val request = if (rows == null) state.request else {
-            if (sessionGeneration != scene.generation || node.id in renewals) return node.scrollY
+            if (sessionGeneration != scene.generation || node.id in renewals) return offset
             state.current(rows[node.id]?.second)
         }
-        if (request == null) return node.scrollY
+        if (request == null) return offset
         // A pinned End can supersede a translated prepend while its rest
         // report is in flight. Draw the destination until the native write.
         if (state.ends(request)) {
-            return if (state.restReport != null && request.epoch == state.epoch) node.maxScrollY else node.scrollY
+            return if (state.restReport != null && request.epoch == state.epoch) node.maxScrollY else offset
         }
-        return (node.scrollY + state.unapplied(request)).toFloat().coerceIn(0f, node.maxScrollY)
+        return (offset + state.unapplied(request)).toFloat().coerceIn(0f, node.maxScrollY)
     }
 
     private fun translating(node: SceneNode): Mount? = mounts[node.id]?.takeIf {

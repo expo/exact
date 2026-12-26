@@ -156,12 +156,7 @@ fn a_frame_uploads_the_bytes_written_and_no_others() {
 #[test]
 fn losing_focus_ends_what_is_held() {
     let mut stage = rested();
-    let pointer = |phase| {
-        Input::Pointer(Pointer {
-            phase,
-            at: [1.0; 2],
-        })
-    };
+    let pointer = |phase| Input::Pointer(Pointer::new(phase, [1.0; 2]));
     let key = |down| Input::Key(Key { code: "KeyA", down });
     for input in [
         pointer(Phase::Move),

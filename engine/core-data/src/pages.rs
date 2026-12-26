@@ -353,7 +353,7 @@ impl Pages {
             return Err(Trap::Malformed { pc: 0 });
         }
         let delta = match answer {
-            Err(Failure(Cause::PageLimit)) => return Err(Trap::ValueTooLarge { pc: 0 }),
+            Err(Failure(Cause::PageLimit, _)) => return Err(Trap::ValueTooLarge { pc: 0 }),
             Err(cause) => {
                 state.fail(request.index, cause);
                 Delta::Keep

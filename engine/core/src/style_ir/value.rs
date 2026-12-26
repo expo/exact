@@ -104,6 +104,7 @@ pub enum StyleValue {
     LengthRamp(u8),
     /// Packed numeric CSS grid placement `[start, end]`: top 2 bits tag (`0=Auto, 1=Line(i16), 2=Span(u16)`).
     GridPlacement([u32; 2]),
+    Language(super::Language),
 }
 impl StyleValue {
     /// An implied declaration that wins the cascade without supplying an alignment.

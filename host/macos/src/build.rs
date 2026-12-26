@@ -306,6 +306,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (s.worlds, "apple/world/swift/WorldAudio.swift"),
         (s.worlds, "apple/world/swift/WorldGamepads.swift"),
         (s.surfaces, "apple/surface/swift/SurfaceView.swift"),
+        (s.surfaces, "apple/surface/swift/MouseInput.swift"),
         (
             s.vectors || s.template_icons,
             "apple/vectors/swift/VectorRecord.swift",
@@ -831,6 +832,7 @@ fn build_compiled(
             build_world(app_dir, &calls, macos_target_triple(), &work_dir, options.release, !options.release));
         world.map(|(archive, rows)| {
             selected.surfaces = exact_apple_tool::build::has_drawer(&rows);
+            selected.world_selector += &exact_apple_tool::build::drawn_selector(&rows);
             archive
         })
     };
@@ -845,6 +847,7 @@ fn build_compiled(
     if !ordinary_core || use_pack || generation.is_some() {
         selected.worker_engine = false;
         selected.archive_plan.mac_split_resize = false;
+        selected.archive_plan.worker_haptics = false;
     }
     // Origin, stores, worlds and signed updates can supply app-specific host inputs.
     let local_dev = !options.release && ordinary_core && manifest.data_actor().is_empty();

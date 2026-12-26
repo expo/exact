@@ -381,6 +381,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     if projectedItems.contains(where: { $0.chord != nil }) {
       let edit = mainMenu.items.first { $0.identifier?.rawValue == "Edit" }
       standard = [mainMenu.items.first, edit].flatMap { $0?.submenu?.items ?? [] }
+      if let view = macSidebarMenu(mainMenu) { standard += view.items }
     }
     let sections = Dictionary(grouping: projectedItems, by: \.menuTitle)
     var seen = Set<String>()

@@ -214,6 +214,8 @@ fn binding_in<const SELECT: u32>(
                 | Declaration::Timeline(_)
                 | Declaration::KeyframeAnims(_)
                 | Declaration::Paint(_) => Binding::Paint,
+                #[cfg(any(not(exact_core_product), exact_vectors))]
+                Declaration::Dashes(_) => Binding::Paint,
                 #[cfg(not(exact_core_no_std))]
                 Declaration::Transition(_) => Binding::NoLayout,
                 Declaration::EmptyShadow | Declaration::EmptyAnim(_) | Declaration::Clear => {

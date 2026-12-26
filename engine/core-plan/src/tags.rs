@@ -38,8 +38,9 @@ pub(super) fn conditional_scope(p: &Plan, n: &NodesRow, word: &str) -> bool {
     {
         return false;
     }
+    let kind = |arm| p.region(p.arm(arm).region).kind;
     if n.arm
-        .is_some_and(|a| p.region(p.arm(a).region).kind != RegionKind::When)
+        .is_some_and(|arm| !matches!(kind(arm), RegionKind::When | RegionKind::Each))
     {
         return false;
     }
@@ -52,10 +53,7 @@ pub(super) fn conditional_scope(p: &Plan, n: &NodesRow, word: &str) -> bool {
         }
         arm = p.region(id).arm;
     }
-    !core::iter::successors(crate::sites::enclosing_row(p, n), |&id| {
-        crate::sites::enclosing(p, id)
-    })
-    .any(|id| p.node(id).node_type == NodeType::List as u8)
+    true
 }
 
 // The generated row can restore a margin only for values covered by its declarations.

@@ -69,22 +69,27 @@ pub struct DevelopmentLaunch {
 }
 
 /// Whether an action can read from the last layout at all, and whether it can read the
-/// language around an element.
+/// language around an element or the numbers of a scroller.
 #[cfg(not(exact_core_no_std))]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct LayoutReads {
     pub any: bool,
     pub langs: bool,
+    #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+    pub scrollers: bool,
 }
 
 #[cfg(not(exact_core_no_std))]
 impl LayoutReads {
-    fn of(used: &crate::Counts) -> Self {
+    pub(super) fn of(used: &crate::Counts) -> Self {
         let langs = used.contains_key("stdlib.langOf");
-        let frames = ["stdlib.frame", "stdlib.measure"];
+        let reads = ["frame", "measure", "rangeFrame", "scrollMetrics"];
+        let mut names = used.keys().filter_map(|key| key.strip_prefix("stdlib."));
         Self {
-            any: langs || frames.iter().any(|read| used.contains_key(*read)),
+            any: langs || names.any(|name| reads.contains(&name)),
             langs,
+            #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+            scrollers: used.contains_key("stdlib.scrollMetrics"),
         }
     }
 }
@@ -99,8 +104,6 @@ pub struct Admitted<const DATA: bool, const SELECT: u32> {
     pub(super) plan: crate::PlanRef,
     pub(super) links: crate::Links,
     pub(super) used: crate::Counts,
-    #[cfg(not(exact_core_no_std))]
-    layout_reads: LayoutReads,
     #[cfg(not(exact_core_product))]
     pub development: Option<Box<DevelopmentLaunch>>,
     #[cfg(not(exact_core_no_std))]
@@ -135,8 +138,6 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
         Ok(Self {
             plan: crate::IntoPlan::into_plan(input),
             links,
-            #[cfg(not(exact_core_no_std))]
-            layout_reads: LayoutReads::of(&admission.used),
             used: admission.used,
             #[cfg(not(exact_core_product))]
             development: None,
@@ -158,12 +159,6 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
     /// The constructs admission counted.
     pub fn used(&self) -> &crate::Counts {
         &self.used
-    }
-
-    /// What the plan's actions read from the last layout.
-    #[cfg(not(exact_core_no_std))]
-    pub fn layout_reads(&self) -> LayoutReads {
-        self.layout_reads
     }
 
     /// Boot the admitted plan.

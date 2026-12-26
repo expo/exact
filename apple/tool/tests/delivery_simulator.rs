@@ -483,6 +483,19 @@ impl Journey {
         }
     }
 
+    /// The lines with `text` that the app sent to the system log.
+    fn logged(&self, launch: &Launch, text: &str) -> String {
+        let pid = launch.pid;
+        let lines = format!("processIdentifier == {pid} AND eventMessage CONTAINS '{text}'");
+        let show = ["log", "show", "--style", "compact", "--last", "1m"];
+        let args = [
+            &["spawn", &self.device.id][..],
+            &show,
+            &["--predicate", &lines],
+        ];
+        simctl(&args.concat()).unwrap()
+    }
+
     fn stop(&mut self, launch: &Launch) {
         self.device.stop(launch.pid).unwrap();
         // The next launch must find this process gone, its locks released.
@@ -1007,22 +1020,7 @@ component App:
     first.press();
     let failed = first.screen("Check failed after 3");
     assert!(failed.iter().any(|t| t == "Ready on next launch"));
-    let errors = simctl(&[
-        "spawn",
-        &journey.device.id,
-        "log",
-        "show",
-        "--style",
-        "compact",
-        "--last",
-        "1m",
-        "--predicate",
-        &format!(
-            "processIdentifier == {} AND eventMessage CONTAINS 'ExactDelivery error'",
-            first.pid
-        ),
-    ])
-    .unwrap();
+    let errors = journey.logged(&first, "ExactDelivery error");
     eprintln!("{errors}");
     assert!(errors.contains("InsufficientSignatures"), "{errors}");
     assert_eq!(origin.requests(), ["/metadata.json"]);
@@ -1231,12 +1229,26 @@ fn a_release_that_links_any_expression_opens_an_update_with_new_ones() {
     let keys = Keys::new();
     let update =
         exact_apple_tool::root().join("engine/core-products/fixtures/any-expression.contract");
-    let release = keys.release(
-        2,
-        base + 20,
-        &contract::compile_path(&update).unwrap().encode(),
-    );
-    let origin = Origin::start(BTreeMap::from([release.blob.clone()]));
+    let update = fs::read_to_string(update).unwrap();
+    // The core lays out both of these additions, but the app has no code that draws them.
+    let additions = [
+        ("node.TextInput", "input aria-label=\"Name\""),
+        (
+            "layout.run-padding",
+            "text:\n        text \"Pad\"\n        text \"ded\" padding-left=40",
+        ),
+    ];
+    let signed = |sequence: u64, more: &str| {
+        let plan = contract::compile(&format!("{update}{more}")).unwrap();
+        keys.release(sequence, base + 10 * sequence, &plan.encode())
+    };
+    let release = signed(2, "");
+    let refused = [3, 4].map(|sequence| {
+        let (kind, view) = additions[sequence as usize - 3];
+        (sequence, kind, signed(sequence, &format!("      {view}\n")))
+    });
+    let blobs = refused.iter().map(|(_, _, release)| release.blob.clone());
+    let origin = Origin::start(blobs.chain([release.blob.clone()]).collect());
     for any in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("app.contract");
@@ -1285,10 +1297,33 @@ fn a_release_that_links_any_expression_opens_an_update_with_new_ones() {
         if any {
             second.screen("$3.49 Milk + Bread 1");
             second.screen("4.2 MB 1 hr 1 min");
+            journey.until("sequence 2 healthy", 60, |r| {
+                sequence(&r["a"]) == Some(2) && blessed(r)
+            });
         } else {
             second.screen("Embedded");
             assert_eq!(journey.record()["q"], 1);
         }
         journey.stop(&second);
+        if !any {
+            continue;
+        }
+        for (next, kind, release) in &refused {
+            origin.serve(release.json());
+            let running = journey.launch();
+            running.screen("4.2 MB 1 hr 1 min");
+            journey.until("the next sequence activated", 30, |r| {
+                sequence(&r["a"]) == Some(*next)
+            });
+            journey.stop(&running);
+            origin.serve(Vec::new());
+            let kept = journey.launch();
+            kept.screen("4.2 MB 1 hr 1 min");
+            let refusal = journey.logged(&kept, "refused the update");
+            eprintln!("{refusal}");
+            assert!(refusal.contains(kind), "{refusal}");
+            assert_eq!(sequence(&journey.record()["a"]), Some(2));
+            journey.stop(&kept);
+        }
     }
 }
