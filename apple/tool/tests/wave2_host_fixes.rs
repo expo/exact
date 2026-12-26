@@ -744,6 +744,17 @@ extension SessionView {{
             "true",
             "search exposure ignored coverage",
         ),
+        (
+            "item.searchBarPlacementAllowsToolbarIntegration = true",
+            "",
+            "the search kept its old place",
+        ),
+        (
+            "if let search { _ = search.events.current(search.searchBar) }",
+            "",
+            "the search lost its editor on the way",
+        ),
+        ("search?.isActive != true", "true", "an open search moved"),
     ] {
         assert_eq!(defaults.matches(from).count(), 1);
         fs::write(&changed, defaults.replace(from, to)).unwrap();

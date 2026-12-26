@@ -226,6 +226,22 @@ func exact_session_native_decision(
   _ ptr: UnsafeMutableRawPointer, _ answer: inout ExactSceneNativeDecision
 ) -> Bool { false }
 
+/// Stands for a presentation, which needs an app. Returns whether the search is still open.
+@MainActor func open(_ controller: UISearchController) -> () -> Bool {
+  var active = true
+  let get: @convention(block) (AnyObject) -> Bool = { _ in active }
+  let set: @convention(block) (AnyObject, Bool) -> Void = { _, next in active = next }
+  let type: AnyClass = objc_allocateClassPair(
+    object_getClass(controller), "OpenSearch\(ObjectIdentifier(controller).hashValue)", 0)!
+  class_addMethod(
+    type, #selector(getter: UISearchController.isActive), imp_implementationWithBlock(get), "B@:")
+  class_addMethod(
+    type, #selector(setter: UISearchController.isActive), imp_implementationWithBlock(set), "v@:B")
+  objc_registerClassPair(type)
+  object_setClass(controller, type)
+  return { active }
+}
+
 @MainActor func selectionObserver(_ field: UITextField) -> SessionView? { searchFieldOwner(field) }
 
 extension SessionView: UITextFieldDelegate {
@@ -249,6 +265,59 @@ extension SessionView: UITextFieldDelegate {
     cancellations += 1
     return true
   }
+}
+
+@available(iOS 26.0, *)
+@MainActor
+func checkSearchPlacement() {
+  let host = SessionView()
+  let scene = Snapshot()
+  host.snapshot = scene
+  let source = UIViewController()
+  host.controllers[1] = source
+  host.navigation[1] = UINavigationController(rootViewController: source)
+  let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+  window.rootViewController = host.navigation[1]
+  window.isHidden = false
+  let item = source.navigationItem
+  func request(stacked: Bool) {
+    scene.searchFlags = 4 | (stacked ? 1 << 16 : 0)
+    var touched = Set<UInt32>()
+    var gates = Set<UInt32>()
+    var geometry = [UInt32]()
+    prepareHeaderSearch(host, scene, Revision(), true, &touched, &gates, &geometry)
+  }
+  func settle(stacked: Bool, _ failure: String) {
+    let bar = item.searchController!.searchBar
+    let limit = Date(timeIntervalSinceNow: 5)
+    let placed = {
+      bar.searchTextField.window != nil && (item.searchBarPlacement == .stacked) == stacked
+    }
+    // No app lays the window out in this process.
+    while !placed(), Date() < limit {
+      window.layoutIfNeeded()
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+    }
+    precondition(placed(), failure)
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+    let editor = bar.searchTextField
+    precondition(host.views[12] === editor, "the search lost its editor on the way")
+    precondition(editor.accessibilityLabel == scene.name(12) && editor.text == "query")
+  }
+  request(stacked: false)
+  let search = item.searchController!
+  search.searchBar.searchTextField.text = "query"
+  for stacked in [false, true, false] {
+    request(stacked: stacked)
+    settle(stacked: stacked, "the search kept its old place")
+  }
+  _ = open(search)
+  request(stacked: true)
+  precondition(item.preferredSearchBarPlacement == .automatic, "an open search moved")
+  search.isActive = false
+  search.delegate?.didDismissSearchController?(search)
+  settle(stacked: true, "a closed search kept its old place")
+  precondition(item.searchController === search)
 }
 
 @MainActor
@@ -801,6 +870,7 @@ enum Probe {
   @MainActor static func main() {
     checkSidebarPublication()
     checkSearchClear()
+    if #available(iOS 26.0, *) { checkSearchPlacement() }
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
     let scene = Snapshot()
     host.snapshot = scene

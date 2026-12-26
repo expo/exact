@@ -447,6 +447,7 @@ impl Lowerer<'_> {
         let children: &[Node] = face.as_deref().unwrap_or(authored_children.as_slice());
         controls::check_nesting(tag, parent_tag, *span)?;
         search::check_results(tag, parent_tag, expanded)?;
+        search::check_placement(tag, parent_tag, expanded)?;
         search::check_scopes(tag, self.in_header, expanded)?;
         controls::check_neutral_value(kind, expanded)?;
         controls::check_link_interactions(tag, t.node_type, expanded)?;

@@ -691,6 +691,31 @@ fn detail_search_requires_a_header_search_and_a_named_result_root() {
 }
 
 #[test]
+fn a_stacked_search_field_belongs_to_a_header() {
+    let source = r#"column:
+      header:
+        input type="search" aria-label="Find" searchBarPlacement="stacked""#;
+    let choice = source.replace("\"stacked\"", "(1 > 0 ? \"stacked\" : \"automatic\")");
+    for mapped in [false, true] {
+        lower(source, mapped).unwrap();
+        lower(&choice, mapped).unwrap();
+        for bad in [
+            source.replace("header:", "row:"),
+            source.replace("\"search\"", "\"text\""),
+            source.replace("stacked", "drawer"),
+            choice.replace("automatic", "inline"),
+        ] {
+            let errs = lower(&bad, mapped).err().expect("invalid placement");
+            assert!(
+                errs.iter()
+                    .any(|e| e.message.contains("searchBarPlacement")),
+                "{errs:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn late_scopes_need_a_scope_selector_in_a_header() {
     let source = r#"column:
       header:

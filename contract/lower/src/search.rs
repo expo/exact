@@ -3,6 +3,27 @@
 use crate::{err, LowerError};
 use contract_syntax::{Attr, Expr};
 
+/// UIKit places only the search field of a header.
+pub(crate) fn check_placement(
+    tag: &str,
+    parent: Option<&str>,
+    attrs: &[Attr],
+) -> Result<(), LowerError> {
+    let Some(a) = attrs.iter().find(|a| a.name == "searchBarPlacement") else {
+        return Ok(());
+    };
+    let search =
+        |a: &Attr| a.name == "type" && matches!(&a.value, Expr::Str(kind, _) if kind == "search");
+    if tag == "input" && parent == Some("header") && attrs.iter().any(search) {
+        return Ok(());
+    }
+    err(
+        "lower-attr-tag",
+        "use searchBarPlacement on a header’s input type=\"search\"",
+        a.span,
+    )
+}
+
 pub(crate) fn check_results(
     tag: &str,
     parent: Option<&str>,

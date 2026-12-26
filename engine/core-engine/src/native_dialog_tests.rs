@@ -804,7 +804,7 @@ fn a_header_default_survives_validation_and_cancel_replacement() {
 
 #[test]
 fn a_header_search_carries_the_requests_of_its_field_and_scopes() {
-    let source = |scopes: &str| {
+    let source = |field: &str, scopes: &str| {
         format!(
             r#"routes nav:
   home "/"
@@ -818,21 +818,28 @@ component App:
         column navigationKey=`${{e.id}}`:
           header:
             h2 "Words"
-            input id="q" type="search" aria-label="Find" testId="find"
+            input id="q" type="search" aria-label="Find" testId="find" {field}
             select value=scope change=choose aria-controls="q" aria-label="Search in" toolbarPlacement="search" testId="scopes" {scopes}:
               option "Book" value="book"
           text "Body"
 "#
         )
     };
-    for (scopes, bit) in [("", 0), (r#"searchScopeActivation="text-entry""#, 1 << 15)] {
-        let host = presented(&source(scopes));
+    let late = r#"searchScopeActivation="text-entry""#;
+    let stacked = r#"searchBarPlacement="stacked""#;
+    let automatic = r#"searchBarPlacement="automatic""#;
+    for (field, scopes, bits) in [
+        ("", "", [0, 0]),
+        ("", late, [0, 1 << 15]),
+        (stacked, "", [1 << 16, 0]),
+        (automatic, "", [0, 0]),
+    ] {
+        let host = presented(&source(field, scopes));
         let item = |id| {
             let row = host.scene.row::<ChromeItem>(host.node(id));
             row.unwrap().0.flags
         };
-        assert_eq!(item("scopes") & (1 << 15), bit);
-        assert_eq!(item("find") & (1 << 15), 0);
+        assert_eq!(["find", "scopes"].map(|id| item(id) & (3 << 15)), bits);
     }
 }
 

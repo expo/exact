@@ -65,16 +65,17 @@ fn header_scopes(root: &[Node]) -> Result<(), LowerError> {
     Ok(())
 }
 
-/// The Mac's toolbar and the other hosts always show the scopes.
+/// The choices that only the search bar of UIKit has.
 fn uikit_only(root: &[Node], host: &str) -> Result<(), LowerError> {
     let attrs = Node::walk(root).flat_map(|node| match node {
         Node::Element { attrs, .. } => attrs.as_slice(),
         _ => &[],
     });
-    match attrs.into_iter().find(|a| a.name == "searchScopeActivation") {
+    let choices = ["searchBarPlacement", "searchScopeActivation"];
+    match attrs.into_iter().find(|a| choices.contains(&a.name.as_str())) {
         Some(a) => Err(LowerError {
             id: "lower-attr-tag",
-            message: format!("`{host}` has no search bar that hides its scopes. Remove searchScopeActivation, or use it in an iOS entry."),
+            message: format!("`{host}` places a search field and its scopes itself. Remove {}, or use it in an iOS entry.", a.name),
             span: a.span,
         }),
         None => Ok(()),

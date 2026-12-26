@@ -172,6 +172,16 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
       bar.showsScopeBar = false
     }
     guard let host = current(bar) else { return }
+    defer {
+      DispatchQueue.main.async { [weak self, weak host] in
+        guard let self, let host,
+          let row: ExactSceneChromeItem = host.snapshot?.row(self.id, .chromeitem),
+          let visit = host.entryByNode[row.route]?.visit,
+          let controller = host.controllers[visit]
+        else { return }
+        placeSearch(controller, row)
+      }
+    }
     clear.pending = false
     layoutSearchPanes(host)
     if let value = host.fieldValues[id] ?? draft, bar.searchTextField.markedTextRange == nil {
@@ -243,6 +253,29 @@ func searchToolbarItem(_ item: UINavigationItem) -> UIBarButtonItem? {
     return item.searchBarPlacementBarButtonItem
   }
   return nil
+}
+
+/// Gives a closed search the place its field asks for. UIKit would drop the text and the Cancel
+/// button of an open one.
+@MainActor
+private func placeSearch(_ controller: UIViewController, _ row: ExactSceneChromeItem) {
+  let item = controller.navigationItem
+  let search = item.searchController as? HeaderSearch
+  guard #available(iOS 16.0, *), search?.isActive != true else { return }
+  let stacked = row.flags & (1 << 16) != 0
+  let placement: UINavigationItem.SearchBarPlacement = stacked ? .stacked : .automatic
+  guard item.preferredSearchBarPlacement != placement else { return }
+  item.preferredSearchBarPlacement = placement
+  // UIKit moves a search out of the toolbar, or back, only when this setting changes.
+  if #available(iOS 26.0, *), let search, item.searchBarPlacementAllowsToolbarIntegration {
+    item.searchBarPlacementAllowsToolbarIntegration = false
+    item.searchBarPlacementAllowsToolbarIntegration = true
+    DispatchQueue.main.async { [weak controller, weak search] in
+      // The toolbar makes an editor of its own when it lays out the search.
+      controller?.navigationController?.view.layoutIfNeeded()
+      if let search { _ = search.events.current(search.searchBar) }
+    }
+  }
 }
 
 @MainActor
@@ -396,6 +429,7 @@ func prepareHeaderSearch(
         if item.hidesSearchBarWhenScrolling != hides {
           item.hidesSearchBarWhenScrolling = hides
         }
+        placeSearch(controller, row)
         field = node
         break
       }

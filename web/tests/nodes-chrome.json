@@ -26,6 +26,10 @@
    "reason": "the browser controls text substitutions in its editor"
   },
   {
+   "property": "searchBarPlacement",
+   "reason": "the page shows the authored control"
+  },
+  {
    "property": "searchScopeActivation",
    "reason": "the page shows the authored control"
   },
