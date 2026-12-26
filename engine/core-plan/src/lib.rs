@@ -156,8 +156,8 @@ pub use queries::{
     hears_paste, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
     open_url_required, opens_find, paste_html_required, root_font_command_required, route_sheets,
     routes_keys, share_html_required, share_required, shares_stream, shares_streams,
-    sounds_required, surface_resource_reads, uses_media_seek, uses_range_frame,
-    uses_scroll_metrics, FRAME_EVENTS,
+    sounds_required, surface_resource_reads, uses_media_seek, uses_motion_transaction,
+    uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -290,12 +290,12 @@ pub use exact_core_data::viewport as viewport_data;
 pub use links::{
     bound_clips, keyed_regions_with, needs_layout, regions_with, BodyLink, ClipUnit, IntoPlan,
     KeptLinks, LaunchRoute, PlanInput, PlanRef, Product, RegionOccurrence, RegionOccurrences,
-    RegionRender, RegionShape, Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink,
-    BORDERS, BOUND_STYLE, CALL_SENDS, CARRIED, CLIPBOARD_WRITER, CLIPS, COMPONENTS, CONTROLS,
-    DECODE_COMPONENTS, DISPLAY_TOGGLE, DYNAMIC_SOURCES, GUARD_CALLS, HIDDEN_TEXT, HOST_COMMANDS,
-    HTTP_SENDS, IMAGES, IMAGE_ERRORS, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, MOUNTED_STYLE,
-    MUTATION_OWNERS, NATIVE_BAR, OPTIONAL_DISPLAY, ORIENTATIONLOCK, PAGINATED, PAINT_ORDER,
-    POSITION_CHOICES, PROPERTY_WORDS, READS, REGIONS, ROOT_FONT, ROUTES, SCHEDULED,
+    RegionRender, RegionShape, Repeated, RootLists, RouteLinks, RouterCheck, RunLink, SourceLinks,
+    ThemeLink, BORDERS, BOUND_STYLE, CALL_SENDS, CARRIED, CLIPBOARD_WRITER, CLIPS, COMPONENTS,
+    CONTROLS, DECODE_COMPONENTS, DISPLAY_TOGGLE, DYNAMIC_SOURCES, GUARD_CALLS, HIDDEN_TEXT,
+    HOST_COMMANDS, HTTP_SENDS, IMAGES, IMAGE_ERRORS, KEYED_REGIONS, LAUNCH_ROOTED, LISTS,
+    MOUNTED_STYLE, MUTATION_OWNERS, NATIVE_BAR, OPTIONAL_DISPLAY, ORIENTATIONLOCK, PAGINATED,
+    PAINT_ORDER, POSITION_CHOICES, PROPERTY_WORDS, READS, REGIONS, ROOT_FONT, ROUTES, SCHEDULED,
     SCHEDULED_HTTP_SENDS, SCROLL_ACTIONS, SOURCES, STATEFUL, STYLED, STYLE_MASK, TABS, TEXT_ROOT,
     THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
 };
@@ -971,6 +971,7 @@ impl Links {
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
                     "command.fastSeek" => (apple && AUDIO_REPORTS) || (support::SEEK_ROWS && host == AdmissionHost::AndroidCanvas),
+                    "command.motion" => support::MOTION_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => apple && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView.then" | "command.setSelectionRange.then" => apple && REVEAL_RESULTS,
@@ -1169,7 +1170,7 @@ pub use columns::TAB_COLUMNS;
 use exact_core::layout_seam::Constraints;
 pub use state::{
     delivered_interval, delivered_regions, delivered_rows, delivered_tabs, delivering, delivers,
-    DeliveredRegion, DELIVERED,
+    rows_beside, DeliveredRegion, DELIVERED,
 };
 pub use tabs::{tab_panels, tab_regions_with, tab_regions_without_windows, TAB_REGIONS};
 #[cfg(test)]

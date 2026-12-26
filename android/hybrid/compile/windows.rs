@@ -129,6 +129,8 @@ impl Features {
         flags.extend(sizing_titles.then_some("--cfg=exact_sizing_titles"));
         let keyframes = link::plan_uses_entry_keyframes(plan);
         flags.extend(keyframes.then_some("--cfg=exact_android_keyframes"));
+        let drags = link::plan_uses_drag_timelines(plan);
+        flags.extend(drags.then_some("--cfg=exact_android_drag_timelines"));
         let live_options = exact_core_plan::select_mounts(plan).next().is_some();
         flags.extend(live_options.then_some("--cfg=exact_live_options"));
         let keyboard_dismissal = exact_core_plan::keyboard_dismissal(plan);

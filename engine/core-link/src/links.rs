@@ -69,6 +69,7 @@ pub const DYNAMIC: Links = Links {
     routes: Some(ROUTES),
     regions: Some(exact_core_plan::delivering(
         exact_core_plan::tab_regions_with::<REGION_ROWS>()
+            .with_rows_beside()
             .with_paragraphs::<REGION_ROWS>()
             .with_descriptions(),
         |program, p, region, scope, kept| {

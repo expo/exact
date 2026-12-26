@@ -221,8 +221,9 @@ pub(super) fn command(
         flags.contains(&"exact_native")
     } else if hooks.press_detail || hooks.context_events {
         catalogue == "rust-native"
-    } else if selected.system_spacing {
+    } else if selected.system_spacing || selected.text_language {
         // A system gap counts on the line height of a text style, which only typography measures.
+        // A text in a language is drawn there too.
         catalogue == "rust-typography"
     } else {
         catalogue == "rust"
@@ -268,6 +269,9 @@ pub(super) fn command(
     if selected.localized {
         directory.as_mut_os_string().push("-localized");
     }
+    if selected.text_language {
+        directory.as_mut_os_string().push("-language");
+    }
     if selected.bundle_version {
         directory.as_mut_os_string().push("-version");
     }
@@ -294,6 +298,7 @@ pub(super) fn command(
         (hooks.button_hints, "exact_advisory"),
         (hooks.access_options, "exact_access_options"),
         (selected.localized, "exact_localized"),
+        (selected.text_language, "exact_text_language"),
         (selected.bundle_version, "exact_bundle_version"),
         (!selected.system_spacing, super::NO_SYSTEM_SPACING),
         (selected.list_selection, "exact_list_selection"),

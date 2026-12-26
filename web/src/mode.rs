@@ -581,7 +581,10 @@ pub(crate) fn leaf(
         // Every mode has this text, so the app's root declares it.
         let selector = if follows && selector.is_empty() {
             crate::dial::root(census).to_owned()
-        } else if census.fragment_mode.is_some() && crate::window_mode::enabled(plan) {
+        } else if (census.fragment.is_some() || census.embed.is_some())
+            && crate::window_mode::enabled(plan)
+        {
+            // In `@scope`, the bare selector matches only what is below the root.
             format!(":scope{selector},{selector}")
         } else {
             selector

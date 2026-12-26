@@ -139,7 +139,18 @@ struct Probe {
     fire(.valueChanged)
     precondition(host.events.count == count)
 
-    snap.item.flags = 0
+    // This app links no accessibility code, which would give the slider a direction too.
+    let sides: [(UInt32, UISemanticContentAttribute)] = [
+      (SceneFlag.layoutRtl, .forceRightToLeft), (0, .forceLeftToRight),
+    ]
+    for (flags, side) in sides {
+      snap.item.flags = flags
+      host.syncSliderFace(7)
+      guard slider.semanticContentAttribute == side else { exit(44) }
+      let before = slider.value
+      slider.accessibilityIncrement()
+      precondition(slider.value > before, "\(before) to \(slider.value)")
+    }
     // The same tick can mean a different percentage when only the maximum changes.
     func changeMaximum(
       from live: Float, to published: Float, step: Float, thumb: Float, text: String
