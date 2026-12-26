@@ -32,6 +32,7 @@ var(--exact-rule,none) 0/100% 1px no-repeat content-box}\
 [data-exact-line=ordered]{--exact-hang:2.5em}\
 [data-exact-line]:not([data-exact-quote])>[data-exact-marker]{opacity:.62}\
 [data-exact-marker]::after{content:'\\9';tab-size:var(--exact-hang)}\
+[contenteditable=plaintext-only]>:is([data-exact-line=task],[data-exact-line=done])>[data-exact-marker]{cursor:pointer}\
 [data-exact-quote]{opacity:.62;--exact-bar:repeating-linear-gradient(90deg,currentColor 0 3px,transparent 3px 14px) 0}\
 [data-exact-quote]:dir(rtl){--exact-bar:repeating-linear-gradient(-90deg,currentColor 0 3px,transparent 3px 14px) 100%}\
 [data-exact-line=done]>:not([data-exact-marker]){text-decoration:line-through}\
