@@ -276,10 +276,11 @@ report pedals and other controllers.
 ### Hear the microphone
 
 Run `exact module install microphone` for Android or web and add
-`media.microphone` to `grants` in `app.json`. For Android, also say why:
+`media.microphone` to `grants` in `app.json`. For Android, also approve the
+permission there:
 
 ```json
-"permissions": { "android.permission.RECORD_AUDIO": "Hears you clap along." }
+"android": { "permissions": ["android.permission.RECORD_AUDIO"] }
 ```
 
 The samples go to a function in `app.ts`, which returns the few values that

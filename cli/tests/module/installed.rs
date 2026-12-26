@@ -648,7 +648,7 @@ fn an_installed_microphone_checks_on_android_and_the_web() {
     };
     write(
         "app.json",
-        r#"{"app":{"id":"example.clap","name":"Clap"},"permissions":{"android.permission.RECORD_AUDIO":"Hears you clap along."}}"#,
+        r#"{"app":{"id":"example.clap","name":"Clap"},"android":{"permissions":["android.permission.RECORD_AUDIO"]}}"#,
     );
     write("samples.json", r#"["AAA="]"#);
     for module in ["audio", "microphone"] {

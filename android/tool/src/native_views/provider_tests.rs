@@ -346,11 +346,12 @@ fn only_an_app_that_hears_the_microphone_asks_to_record() {
     };
     let hears = stage(
         "hears",
-        r#","packages":["local/microphone"],"grants":["media.microphone"],"permissions":{"android.permission.RECORD_AUDIO":"Hears you clap."}"#,
+        r#","packages":["local/microphone"],"grants":["media.microphone"],"android":{"permissions":["android.permission.RECORD_AUDIO"]}"#,
         r#"use openMicrophone from "local/microphone"
 component App:
+  mutation access as shape string
   action listen:
-    openMicrophone(echoCancellation=false)
+    send access = openMicrophone(echoCancellation=false)
   view:
     button "Listen" press=listen
 "#,
