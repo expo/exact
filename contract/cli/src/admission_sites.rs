@@ -898,7 +898,7 @@ impl SourceMap {
     /// An unsupported overload shares its spelling with calls the host can run.
     fn command_ranges(&self, plan: &Plan, host: &str, name: &str) -> Vec<exact_diag::Range> {
         use exact_core_plan::{native_action_entries, AdmissionHost::AppKit};
-        let clipboard = name == "copyText" && plan.module_named(name).is_none();
+        let clipboard = exact_core_plan::builtin_clipboard_command(plan) == Some(name);
         let command = |ins: Instruction, id| {
             let called = plan.str(id);
             let arity = ins.args[1];

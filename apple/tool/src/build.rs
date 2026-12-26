@@ -470,8 +470,8 @@ fn build_at(
         own.config.date_picker = hooks.date_picker.any();
         own.config.sizing_titles = exact_core_plan::sizing_titles(&plan);
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
-        own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
-        sources.swift(own.config.button_subtitles, "glass/ButtonSubtitle");
+        own.config.uikit.button_subtitles = enabled(exact_core_plan::button_subtitles);
+        sources.swift(own.config.uikit.button_subtitles, "glass/ButtonSubtitle");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.appearance_acceptance, "tool/tests/appearance/Checks");
@@ -489,9 +489,9 @@ fn build_at(
         hooks.viewport =
             is_resident || selection::viewport(&plan) || fold_env || owner.scroll_geometry;
         let search = enabled(selection::uikit_search);
-        own.config.bar_menus |= reloadable;
-        own.config.arrangement = owner.arrangement || owner.route_bar;
-        flags.nav_chrome |= (own.config.bar_menus && plan.router.is_some())
+        own.config.uikit.bar_menus |= reloadable;
+        own.config.uikit.arrangement = owner.arrangement || owner.route_bar;
+        flags.nav_chrome |= (own.config.uikit.bar_menus && plan.router.is_some())
             || owner.route_bar
             || search
             || selection::uikit_navigation_chrome(&plan)
@@ -507,9 +507,9 @@ fn build_at(
             sources.swift(preferences, "swift/ViewportPreferences");
             sources.push(fold_sdk_source(&sdk)?);
         }
-        own.config.leading_titles =
+        own.config.uikit.leading_titles =
             flags.nav_chrome && (reloadable || selection::leading_titles(&plan));
-        sources.swift(own.config.leading_titles, "swift/LeadingTitle");
+        sources.swift(own.config.uikit.leading_titles, "swift/LeadingTitle");
         let clear_bars = flags.nav_chrome && (reloadable || selection::clear_bars(&plan));
         sources.swift(clear_bars, "scroll-edge/ClearBar");
         sources.swift(hooks.tabs_acceptance, "tool/tests/navigation/Tabs");
@@ -538,7 +538,7 @@ fn build_at(
         hooks.accessibility |= hooks.alerts;
         let commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
             .map_err(|(_, message)| Failure::check(message))?;
-        own.config.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
+        own.config.uikit.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         own.config.share_html = commands.share_html;
         own.config.reveal_results = commands.reveal_results;
         own.config.text_ranges = commands.text_ranges;
@@ -549,7 +549,7 @@ fn build_at(
         hooks.padded_fields = hooks.field && enabled(selection::field_insets);
         hooks.spaced_fields = hooks.field && enabled(selection::spaced_field);
         let textarea = hooks.field && enabled(selection::textarea);
-        hooks.field_decorations = own.config.field_decorations;
+        hooks.field_decorations = own.config.uikit.field_decorations;
         hooks.decoration_checks =
             simulator && app == "field-decorations" && hooks.field_decorations;
         hooks.atom_checks = simulator && app == "inline-atoms" && own.config.inline_atoms;
@@ -621,7 +621,7 @@ fn build_at(
             || hooks.file_picker
             || hooks.date_picker.any();
         hooks.press_detail = reloadable || plan.reads_mouse_record();
-        own.config.press_detail = hooks.press_detail;
+        own.config.uikit.press_detail = hooks.press_detail;
         let direct_input = hooks.press_detail
             || hooks.alerts
             || hooks.hrefs
@@ -669,11 +669,11 @@ fn build_at(
             || markdown
             || reloadable
             || hooks.needs_native_hints(&plan)
-            || own.config.hatches
-            || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
+            || own.config.uikit.hatches
+            || (dedicated && !own.is_core() && (shortcuts || own.config.uikit.button_hints));
         sources.swift(flags.nav_chrome, "swift/Chrome");
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
-        own.config.shortcut_rows = !native_hints && shortcuts;
+        own.config.uikit.shortcut_rows = !native_hints && shortcuts;
         sources.swift(hooks.alerts, "swift/Dialogs");
         sources.swift(hooks.alerts, "swift/AlertUpdate");
         hooks.dialog_access_fixture =
@@ -705,15 +705,21 @@ fn build_at(
         delivery_json =
             delivery::prepare(app_dir, &mut delivery_header, &mut sources, &own.packages)?;
         delivery_json = delivery::record_ios_needs(delivery_json, &plan)?;
-        own.config.delivery_check = delivery_json.is_some();
-        if let Some((_, message)) = delivery::check_ios(&plan, || Ok(own.config.delivery_check)) {
+        own.config.uikit.delivery_check = delivery_json.is_some();
+        if let Some((_, message)) =
+            delivery::check_ios(&plan, || Ok(own.config.uikit.delivery_check))
+        {
             return Err(message.into());
         }
         multiple_scenes = publication::supports_multiple_scenes(&plan);
         // A header that the bar shows needs a view to hide it in the page.
         let appearance = hooks.select_appearance(
             &plan,
-            canvas || own.config.hatches || dynamic_core || main_thread_paint || flags.nav_chrome,
+            canvas
+                || own.config.uikit.hatches
+                || dynamic_core
+                || main_thread_paint
+                || flags.nav_chrome,
             &mut sources,
         );
         let plan_paints = selection::emits_paint(&plan);
@@ -832,7 +838,7 @@ fn build_at(
         let worker_engine = hooks.worker_engine_enabled(
             app_dir,
             own.is_core() && own.watch_state.is_none(),
-            own.config.button_metrics,
+            own.config.uikit.button_metrics,
             simulator,
         ) && !is_resident
             && origin.is_none()
@@ -843,10 +849,10 @@ fn build_at(
             && !companion
             && !own.packages.selected()
             && !own.config.wakelock
-            && !own.config.orientationlock
+            && !own.config.uikit.orientationlock
             && !commands.share
             && !commands.open_url
-            && (!hooks.material || own.config.button_metrics)
+            && (!hooks.material || own.config.uikit.button_metrics)
             && !selection::native_hints(&plan)
             && !selection::requires_label_breaks(&plan)
             && dialogs.is_none()
@@ -855,9 +861,9 @@ fn build_at(
         let sheet = measure && enabled(selection::dialog_sheet);
         let dialog_owner = sheet || measure && enabled(exact_apple_stamp::popovers::has_panel);
         sources.swift(dialog_owner, "swift/DialogOwner");
-        own.config.sheet_return =
+        own.config.uikit.sheet_return =
             sheet && enabled(|p| selection::has_node(p, exact_schema::NodeType::List));
-        if own.config.sheet_return {
+        if own.config.uikit.sheet_return {
             header += "void *exact_clock_shown_list_anchor(void *, const ExactSceneTarget *);\n\
                        void exact_clock_shown_release_anchor(void *);\n\
                        bool exact_clock_shown_resolve_anchor(void *, const void *, ExactSceneTarget *, double *, bool *, bool *);\n";
@@ -878,7 +884,7 @@ fn build_at(
             header += swift_hooks::WORKER_ENGINE_C_HEADER;
             sources.push(root().join("apple/worker/CoreTextMeasure.swift"));
         }
-        if own.config.button_metrics {
+        if own.config.uikit.button_metrics {
             button_metrics::emit(
                 &plan,
                 worker_engine,
@@ -1012,7 +1018,7 @@ fn build_at(
             }
             None if worker_engine => {
                 registry += "func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? { ";
-                if own.config.grouped_rows {
+                if own.config.uikit.grouped_rows {
                     registry += "_ = groupedSeparatorEnd; ";
                 }
                 registry += "return exact_worker_create_styled_ctx_inputs(b, n, id, w, h, font, createWorkerCoreTextContext, dropWorkerCoreTextContext, measureWorkerCoreText, appLinks(openAtCreation)) }\n";
@@ -1159,14 +1165,14 @@ fn build_at(
             app_dir,
             simulator,
             &plan,
-            reloadable || own.config.delivery_check || origin.is_some(),
+            reloadable || own.config.uikit.delivery_check || origin.is_some(),
             &mut header,
             &mut sources,
         );
         own.config.ibex_carrier = ibex_carrier;
         header += &delivery_header;
         own.select_plan_updates(
-            own.config.delivery_check || is_resident,
+            own.config.uikit.delivery_check || is_resident,
             app_bytecode.as_deref(),
         );
         auth = auth::prepare(&manifest, &mut header, &mut sources)?;
@@ -1216,7 +1222,7 @@ fn build_at(
         );
         hooks.select_editors(search && origin.is_none(), keyboard_host, &mut sources);
         let chrome = flags.nav_chrome;
-        let menus = own.config.bar_menus && hooks.alerts;
+        let menus = own.config.uikit.bar_menus && hooks.alerts;
         let popover = [exact_schema::PropId::ContextPopover];
         let contexts = hooks.hrefs && (reloadable || selection::native_property(&plan, &popover));
         hooks.select_chrome_extras(chrome, &plan, reloadable, &mut sources);
@@ -1233,7 +1239,7 @@ fn build_at(
         own.link_watch_state(&mut registry, &mut sources);
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
         let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);
-        if own.config.delivery_check {
+        if own.config.uikit.delivery_check {
             delivery::link_checks(prefix, &mut header, &mut registry);
         }
         hooks.select_foreground_blur(&plan, reloadable, &mut registry, &mut sources);

@@ -611,6 +611,10 @@ fn queued_pick_runs_once_when_holder_settles_and_cancelled_pick_never_runs() {
     let woken = door
         .deliver_reply(&mut coords, holder, &Ok(json!([])))
         .unwrap();
+    // A stale grant with the right request ID must leave the queued pick untouched.
+    let stale = vec![(waiter, exact_module_door::lease::LeaseId(woken[0].1 .0 + 1))];
+    assert!(host.drain_woken(&mut door, &mut coords, stale).is_empty());
+    assert!(host.take_resumed().is_empty());
     assert!(host.drain_woken(&mut door, &mut coords, woken).is_empty());
     let resumed = host.take_resumed();
     assert_eq!(resumed.len(), 1);

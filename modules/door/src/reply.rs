@@ -2,13 +2,28 @@
 use super::{
     validate_json_value_with_index, DoorError, DoorTraceEvent, ModuleDoor, PROTOCOL_VIOLATION,
 };
-use crate::lease::{HostCoordinatorRegistry, LeaseId};
+use crate::lease::{HostCoordinatorRegistry, LeaseId, WaiterId};
 use exact_module_schema::{
     effective_resources, evaluate_response_predicate, ModuleSchema, ResourceKey, ResponsePredicate,
 };
 use serde_json::Value as Json;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
+
+/// Outcome of calling an operation through `ModuleDoor` without discarding queued admissions.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DoorCallOutcome {
+    /// The call ran. The second field holds the calls its release woke that other hosts
+    /// queued on the same door; each goes to its own host's `drain_woken`.
+    Settled(Json, Woken),
+    Queued {
+        request_id: u64,
+        waiter: WaiterId,
+    },
+}
+
+/// Calls the door granted a lease to, by request ID, in wake order.
+pub type Woken = Vec<(u64, LeaseId)>;
 
 pub(super) struct PrecomputedOp {
     pub(super) op_idx: usize,
@@ -123,7 +138,7 @@ impl ModuleDoor {
         coordinators: &mut HostCoordinatorRegistry,
         request_id: u64,
         reply: &Result<Json, String>,
-    ) -> Result<Vec<(u64, LeaseId)>, DoorError> {
+    ) -> Result<Woken, DoorError> {
         let (result, woken) = self.deliver_reply_waking(coordinators, request_id, reply);
         result.map(|()| woken)
     }
@@ -135,8 +150,37 @@ impl ModuleDoor {
         coordinators: &mut HostCoordinatorRegistry,
         request_id: u64,
         reply: &Result<Json, String>,
-    ) -> (Result<(), DoorError>, Vec<(u64, LeaseId)>) {
+    ) -> (Result<(), DoorError>, Woken) {
         self.resolve_call(coordinators, request_id, reply.is_ok(), reply.as_ref().ok())
+    }
+
+    /// Run grants in wake order, including successors of refused replies.
+    /// A host returns `None` for another host's call. Check the lease before
+    /// taking the queued operation, since an old grant may still be in flight.
+    pub fn drain_woken<H>(
+        &mut self,
+        coords: &mut HostCoordinatorRegistry,
+        woken: Woken,
+        host: &mut H,
+        mut run: impl FnMut(&mut H, u64) -> Option<Result<Json, DoorError>>,
+        resumed: impl Fn(&mut H) -> &mut Vec<(u64, Result<Json, DoorError>)>,
+    ) -> Woken {
+        let mut pending = VecDeque::from(woken);
+        let mut elsewhere = Vec::new();
+        while let Some((id, lease)) = pending.pop_front() {
+            if !self.holds_grant(id, lease) {
+                continue;
+            }
+            let Some(outcome) = run(host, id) else {
+                elsewhere.push((id, lease));
+                continue;
+            };
+            let (accepted, next) =
+                self.resolve_call(coords, id, outcome.is_ok(), outcome.as_ref().ok());
+            pending.extend(next);
+            resumed(host).push((id, accepted.and(outcome)));
+        }
+        elsewhere
     }
 
     /// Completes a pending call once, releasing its lease and waking queued contenders (E2, E9, E12).
@@ -145,7 +189,7 @@ impl ModuleDoor {
         coordinators: &mut HostCoordinatorRegistry,
         request_id: u64,
         mutated: bool,
-    ) -> Result<Vec<(u64, LeaseId)>, DoorError> {
+    ) -> Result<Woken, DoorError> {
         let (result, woken) = self.resolve_call(coordinators, request_id, mutated, None);
         result.map(|()| woken)
     }
@@ -156,7 +200,7 @@ impl ModuleDoor {
         request_id: u64,
         mutated: bool,
         value: Option<&Json>,
-    ) -> (Result<(), DoorError>, Vec<(u64, LeaseId)>) {
+    ) -> (Result<(), DoorError>, Woken) {
         if self.resolved_calls.contains(request_id) {
             return (
                 Err(DoorError::DuplicateResolution { request_id }),
