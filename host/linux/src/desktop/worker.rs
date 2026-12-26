@@ -302,7 +302,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 host.report(port);
             }
             #[cfg(feature = "tray")]
-            if let asked @ Some(_) = host.take_ask() {
+            while let asked @ Some(_) = host.take_ask() {
                 let _ = frames.unbounded_send(Ok(Frame {
                     asked,
                     ..Default::default()

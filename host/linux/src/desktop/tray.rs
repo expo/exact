@@ -60,7 +60,7 @@ type Properties = HashMap<String, Variant>;
 /// A status item as the worker staged it.
 #[derive(Clone, PartialEq)]
 pub(super) struct Item {
-    status: Status,
+    pub status: Status,
     /// A name in the icon theme, which the panel draws in its own colour.
     name: Option<&'static str>,
     pixels: Vec<Pixels>,

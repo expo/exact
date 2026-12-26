@@ -3,6 +3,8 @@ use super::*;
 use crate::{host::viewport, navigation::Navigation, paint::View, Painted};
 use backend::{Backend, Surface};
 use exact_collection_door::{CollectionReply, CollectionWork, Collections};
+#[cfg(feature = "context-menus")]
+use exact_core_engine::terminal_menus::Binding;
 use exact_core_engine::TerminalCompanion;
 use exact_engine_api::{
     Acknowledgement, Engine, Event, FieldAction, ScrollMotion, ShownIdentity, ShownInputs, Verdict,
@@ -271,13 +273,15 @@ pub(super) struct Display {
     companion: TerminalCompanion,
     nav: Navigation,
     menus: exact_core_engine::terminal_menus::Menus,
-    /// A menu to open or close once the action of the same input has run.
+    /// A menu to open or close once the action of the same input has run. The action
+    /// is the node that has it and the first turn that can run it.
     #[cfg(feature = "context-menus")]
-    asked: Option<exact_core_engine::terminal_menus::Binding>,
+    asked: Option<(Binding, Option<(u32, u64)>)>,
+    /// `None` when the plan places no status item.
     #[cfg(feature = "tray")]
-    pub(super) placed: crate::host::status::Placed,
+    placed: Option<crate::host::status::Placed>,
     #[cfg(feature = "tray")]
-    pub(super) ask: Option<tray::Ask>,
+    pub(super) asks: std::collections::VecDeque<tray::Ask>,
     presented: Option<Painted>,
     typed: HashMap<u32, String>,
     scroll: HashMap<u32, f32>,
@@ -312,11 +316,11 @@ impl Backend for Device {
 
     #[cfg(feature = "tray")]
     fn statuses(&self) -> &[crate::host::status::Status] {
-        self.view.placed.status()
+        self.view.statuses()
     }
     #[cfg(feature = "tray")]
     fn take_ask(&mut self) -> Option<tray::Ask> {
-        self.view.ask.take()
+        self.view.asks.pop_front()
     }
 
     fn stale(&self) -> bool {
@@ -429,7 +433,30 @@ pub(super) fn drain<
     }
 }
 
+/// Whether the shown input for `node` was accepted in a turn since `from`.
+#[cfg(feature = "context-menus")]
+fn accepted(engine: &Collecting, node: u32, from: u64) -> bool {
+    use exact_engine_api::Cause;
+    engine.turns(from).iter().any(|turn| {
+        let Cause::Event(Event::Shown { input, .. }) = &turn.cause else {
+            return false;
+        };
+        let (Event::Press { node: at }
+        | Event::MousePress { node: at, .. }
+        | Event::Field { node: at, .. }) = input.as_ref()
+        else {
+            return false;
+        };
+        turn.verdict == Verdict::Accepted && *at == node
+    })
+}
+
 impl Display {
+    #[cfg(feature = "tray")]
+    pub(super) fn statuses(&self) -> &[crate::host::status::Status] {
+        self.placed.as_ref().map_or(&[], |placed| placed.status())
+    }
+
     pub(super) fn surface<'a>(&'a self, engine: &'a Collecting, size: (u32, u32)) -> Surface<'a> {
         Surface {
             #[cfg(feature = "commands")]
@@ -479,7 +506,7 @@ impl Display {
     #[cfg(feature = "tray")]
     fn place(&mut self, engine: &exact_core_engine::CoreEngine) {
         use crate::host::status;
-        if !status::uses(engine.plan()) {
+        if self.placed.is_none() {
             return;
         }
         let (scene, companion) = (&self.scene, &self.companion);
@@ -495,7 +522,7 @@ impl Display {
         };
         let (placed, hidden) = page.place(commands);
         self.nav.hidden.extend(hidden);
-        self.placed = placed;
+        self.placed = Some(placed);
     }
 
     pub(super) fn update(&mut self, engine: &mut Collecting) -> Result<(), String> {
@@ -503,25 +530,17 @@ impl Display {
         {
             use exact_core_engine::HostCommand::{FocusWindow, HideWindow};
             for command in engine.take_host_commands(None) {
-                self.ask = match command {
+                self.asks.extend(match command {
                     FocusWindow => Some(tray::Ask::Show),
                     HideWindow => Some(tray::Ask::Hide),
-                    _ => continue,
-                };
+                    _ => None,
+                });
             }
             if engine.take_window_close() {
-                self.ask = Some(tray::Ask::Close);
+                self.asks.push_back(tray::Ask::Close);
             }
         }
         if !self.held && self.revision.is_none() {
-            #[cfg(feature = "context-menus")]
-            if let Some(menu) = self.asked.take().filter(|_| !engine.take_prevented()) {
-                if menu.anchor.is_some() {
-                    self.menus.dismiss(0);
-                }
-                self.menus.activate(menu);
-                self.dirty = true;
-            }
             #[cfg(feature = "commands")]
             if engine.take_terminal_dialog_change() {
                 self.launches = links::Launches::default();
@@ -531,11 +550,17 @@ impl Display {
             if let Some((delta, companion)) =
                 engine.take_revision_with_terminal(Some(&self.companion))?
             {
-                if self.scene.header.revision == 0
-                    && (cfg!(feature = "commands")
-                        || api::origin::field_actions(engine.engine().plan()))
-                {
-                    self.identity = Some(engine.shown_identity());
+                if self.scene.header.revision == 0 {
+                    let plan = engine.engine().plan();
+                    #[cfg(feature = "tray")]
+                    {
+                        self.placed = crate::host::status::uses(plan).then(Default::default);
+                    }
+                    if cfg!(any(feature = "context-menus", feature = "tray"))
+                        || api::origin::field_actions(plan)
+                    {
+                        self.identity = Some(engine.shown_identity());
+                    }
                 }
                 #[cfg(feature = "commands")]
                 {
@@ -608,6 +633,23 @@ impl Display {
                 self.menus.refresh(&self.scene, &self.companion, |n| {
                     self.nav.covered(&self.scene, n)
                 });
+            }
+            #[cfg(feature = "context-menus")]
+            if let Some((menu, action)) = self.asked.take() {
+                let ran = action.is_none_or(|(node, from)| accepted(engine, node, from));
+                let covered = |n| self.nav.covered(&self.scene, n);
+                let next = self
+                    .companion
+                    .rebind(&self.scene, &menu, &self.menus.stack, covered);
+                let same = |next: &Binding| (next.opener, next.root) == (menu.opener, menu.root);
+                let shows = ran && !engine.take_prevented();
+                if let Some(menu) = next.filter(|next| shows && same(next)) {
+                    if menu.anchor.is_some() {
+                        self.menus.dismiss(0);
+                    }
+                    self.menus.activate(menu);
+                    self.dirty = true;
+                }
             }
             #[cfg(feature = "commands")]
             for (id, edit) in engine.take_editor_commands() {
@@ -720,13 +762,7 @@ impl Display {
         // run() can return an unrelated timer refusal. Only this input's
         // recorded disposition permits the worker to publish the copies.
         engine.run();
-        let accepted = engine.turns(before).iter().any(|turn| {
-            let exact_engine_api::Cause::Event(Event::Shown { input, .. }) = &turn.cause else {
-                return false;
-            };
-            turn.verdict == Verdict::Accepted
-                && matches!(input.as_ref(), Event::Field { node, action: FieldAction::Files(_) } if *node == target.node)
-        });
+        let accepted = accepted(engine, target.node, before);
         if accepted
             && self.media.is_none()
             && engine
@@ -765,10 +801,11 @@ impl Display {
             }
             #[cfg(feature = "tray")]
             Action::Status(node, generation) => {
-                if !self.placed.icons().any(|row| row.takes(node, generation)) {
+                let mut rows = self.placed.iter().flat_map(|placed| placed.icons());
+                if !rows.any(|row| row.takes(node, generation)) {
                     return Ok(());
                 }
-                Event::Press { node }
+                return self.shown(engine, generation, Event::Press { node });
             }
             #[cfg(feature = "notifications")]
             Action::Reminder(url) => {
@@ -819,11 +856,12 @@ impl Display {
             Action::Context(t, anchor) => {
                 let (action, owner) = self.companion.context_owners(&self.scene, t.node);
                 let _ = engine.take_prevented();
-                self.asked = owner.and_then(|node| {
+                let menu = owner.and_then(|node| {
                     let covered = |n| self.nav.covered(&self.scene, n);
                     self.companion
                         .context_binding(&self.scene, node, anchor, covered)
                 });
+                self.asked = menu.map(|m| (m, action.map(|n| (n, engine.next_turn_index()))));
                 let Some(node) = action else { return Ok(()) };
                 let generation = self.scene.item(node).ok_or("Missing element")?;
                 let generation = generation.node.generation;
@@ -847,8 +885,10 @@ impl Display {
                     return Ok(());
                 }
                 let _ = engine.take_prevented();
-                self.asked = menu;
-                if !self.companion.nodes[&t.node].has_press {
+                let acts = self.companion.nodes[&t.node].has_press;
+                let turn = acts.then(|| (t.node, engine.next_turn_index()));
+                self.asked = menu.map(|m| (m, turn));
+                if !acts {
                     return Ok(());
                 }
                 let release = match action {

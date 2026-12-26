@@ -779,6 +779,13 @@ fn seeded_apps_with_packages_and_collections_may_have_a_status_item() {
     for source in [collection.clone(), ordinary(&collection)] {
         let provider = collection_reminder(&source);
         assert_eq!(provider.unwrap(), super::api::Provider::Providers);
+        // Spaces around a word change nothing.
+        let spaced = source.replace("\"status\"", "\" status \"").replace(
+            "column navigationKey",
+            "column -exact-menu-remove=\" status-quit \" navigationKey",
+        );
+        let provider = collection_reminder(&spaced);
+        assert_eq!(provider.unwrap(), super::api::Provider::Providers);
         // Without a menu bar, a tooltip in the page is still refused.
         let tooltip = source.replace("\"Remind\" press", "\"Remind\" title=\"Later\" press");
         assert_ne!(tooltip, source);

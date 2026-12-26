@@ -286,12 +286,12 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
 
     #[cfg(feature = "tray")]
     fn statuses(&self) -> &[crate::host::status::Status] {
-        self.view.placed.status()
+        self.view.statuses()
     }
 
     #[cfg(feature = "tray")]
     fn take_ask(&mut self) -> Option<tray::Ask> {
-        self.view.ask.take()
+        self.view.asks.pop_front()
     }
 
     fn stale(&self) -> bool {

@@ -218,6 +218,25 @@ fn seeded_collection_field_handlers_require_a_matching_presenter() {
 }
 
 #[test]
+fn seeded_an_account_may_have_a_status_item() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/release");
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    std::fs::copy(root.join("app.json"), dir.join("app.json")).unwrap();
+    let source = std::fs::read_to_string(root.join("app.contract")).unwrap();
+    let item = r#"column gap=8 -exact-menu-remove="status-quit":
+      button "Notes" -exact-menu="status" title="Notes" popovertarget="item"
+      column id="item" popover="auto" role="menu" position="absolute":
+        button "Sign out" press=signOut"#;
+    let file = dir.join("app.contract");
+    std::fs::write(&file, source.replacen("column gap=8:", item, 1)).unwrap();
+    let compiled = contract::compile_path_collection_mapped(&file).unwrap();
+    let (app, plan) = package::describe(dir, compiled.envelope, login(dir), false).unwrap();
+    assert_eq!(app.provider(&plan).runner(), "exact-linux-account-commands");
+    package::decode(&encode(&app, &plan).unwrap()).unwrap();
+}
+
+#[test]
 fn seeded_collection_commands_require_a_matching_presenter() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/fixtures/local");
     let project = tempfile::tempdir().unwrap();

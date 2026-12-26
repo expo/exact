@@ -173,7 +173,7 @@ fn command_control(name: &str) -> bool {
 }
 
 fn interactions(plan: &Plan, drawing: bool) -> Interactions {
-    use exact_core_plan::BindingKey;
+    use exact_core_plan::{native_tables::binding_uses_menu_placement, BindingKey};
     use PropId::*;
     let mut motion = false;
     let commands = presenter::commands(plan);
@@ -193,17 +193,16 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
         }
     }
     // The panel shows a status item with its `title` and Quit. None of them needs a menu bar.
-    collection_commands |= placed
+    collection_commands |= cfg!(feature = "tray")
+        && placed
         && plan.nodes.iter().any(|n| {
-            let has = |id: PropId, word: &str| {
-                let mut bindings = n.bindings.iter().map(|id| plan.binding(id));
-                bindings.any(|b| {
-                    b.is_prop(id) && (word.is_empty() || b.direct_text(plan) == Some(word))
-                })
-            };
-            let item = has(MenuPlacement, "status");
-            !item && (has(MenuPlacement, "") || has(Title, ""))
-                || has(MenuRemove, "") && !has(MenuRemove, "status-quit")
+            let bindings = || n.bindings.iter().map(|id| plan.binding(id));
+            let item = bindings().any(|b| binding_uses_menu_placement(plan, &b, "status"));
+            let quit = |s: &str| s.split_whitespace().eq(["status-quit"]);
+            bindings().any(|b| {
+                !item && (b.is_prop(MenuPlacement) || b.is_prop(Title))
+                    || b.is_prop(MenuRemove) && !b.direct_text(plan).is_some_and(quit)
+            })
         });
     collection_commands |= plan.nodes.iter().any(|n| {
         NodeType::from_wire(n.node_type) == Some(NodeType::TextInput)
@@ -708,12 +707,16 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             if command != prop_value(PropId::Commandfor).is_some() || (command && !button) {
                 return Err("A collection dialog command needs a button and commandfor".into());
             }
-            if (prop_value(PropId::MenuPlacement).is_some()
-                || prop_value(PropId::AccessibilityKeyShortcuts).is_some())
-                && !(COLLECTION_MENUS && literal(PropId::MenuPlacement, "status"))
+            let placement = prop_value(PropId::MenuPlacement);
+            let status = COLLECTION_MENUS
+                && placement.as_ref().is_some_and(|b| {
+                    exact_core_plan::native_tables::binding_uses_menu_placement(p, b, "status")
+                });
+            if (placement.is_some() || prop_value(PropId::AccessibilityKeyShortcuts).is_some())
                 && (!button
                     || (!command
                         && !(COLLECTION_MENUS && target)
+                        && !status
                         && !n
                             .handlers
                             .iter()

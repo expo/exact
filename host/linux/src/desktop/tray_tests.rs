@@ -19,6 +19,8 @@ component App:
   action away:
     tried = tried + 1
     hideWindow()
+  action leave:
+    close()
   action more:
     waiting = waiting + 1
   action mute:
@@ -38,6 +40,7 @@ component App:
       text `Back ${page.restores} ${page.visibilityState}`
       button "Hide" press=away
       button "Off" press=disable
+      button "Leave" press=leave testId="leave"
 "#;
 
 /// A panel on the session bus.
@@ -427,7 +430,10 @@ fn seeded_the_page_leaves_a_status_item_to_the_panel() {
     host.press_placed(item, button.generation + 1).unwrap();
     assert_eq!(host.take_window(), None);
     host.press_placed(item, button.generation).unwrap();
-    assert_eq!(host.take_window(), Some(true));
+    assert_eq!(backend::Backend::take_ask(&mut host), Some(Ask::Show));
+    host.press(host.find("leave").unwrap()).unwrap();
+    assert_eq!(backend::Backend::take_ask(&mut host), Some(Ask::Close));
+    assert_eq!(backend::Backend::take_ask(&mut host), None);
 
     let own = APP.replace(
         "    column:\n",
@@ -469,6 +475,9 @@ component Notebook:
     focus()
   action away:
     hideWindow()
+  action blink:
+    hideWindow()
+    focus()
   action leave:
     close()
   view:
@@ -480,6 +489,7 @@ component Notebook:
         button "Leave" press=leave popovertarget="tools" popovertargetaction="hide"
       text (pending(notes) ? "Reading" : `Added ${added}`)
       button "Hide" press=away
+      button "Blink" press=blink
       list virtualized=true height=96 estimated-item-height=48:
         for note in notes:
           text note.title height=48
@@ -512,6 +522,9 @@ fn seeded_a_collection_has_a_status_item() {
         send(Action::Press(target(&added, "Hide").unwrap()));
         asked(Ask::Hide);
         send(Action::Status(item.button.node, item.button.generation));
+        asked(Ask::Show);
+        send(Action::Press(target(&added, "Blink").unwrap()));
+        asked(Ask::Hide);
         asked(Ask::Show);
         send(Action::Status(row(1).node, row(1).generation));
         asked(Ask::Close);
