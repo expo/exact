@@ -1,7 +1,7 @@
 import AppKit
 
 /// Draws the `:active` look of the control that is held. The view stays at rest below it, so the
-/// control keeps its pointer area, and a change made meanwhile shows on release.
+/// control keeps its pointer area, and a change made meanwhile is still there after the release.
 @MainActor struct MacPress {
   private weak var held: SceneControlView?
   private var keyLoss: NSObjectProtocol?
@@ -164,15 +164,17 @@ import AppKit
     install(animation, key, on: layer, held: target != nil, for: time)
   }
 
-  /// Scales the content of a layer around a point of its bounds.
+  /// Scales a layer around a point of its bounds. The window server applies an additive
+  /// transform after the layer's own, so the centre is where that one puts the point.
   private static func scaled(_ layer: CALayer, by factor: CGFloat, around point: CGPoint)
     -> CATransform3D
   {
     let x = point.x - layer.bounds.minX - layer.bounds.width * layer.anchorPoint.x
     let y = point.y - layer.bounds.minY - layer.bounds.height * layer.anchorPoint.y
-    var pose = CATransform3DMakeTranslation(x, y, 0)
+    let centre = CGPoint(x: x, y: y).applying(layer.affineTransform())
+    var pose = CATransform3DMakeTranslation(centre.x, centre.y, 0)
     pose = CATransform3DScale(pose, factor, factor, 1)
-    return CATransform3DTranslate(pose, -x, -y, 0)
+    return CATransform3DTranslate(pose, -centre.x, -centre.y, 0)
   }
 }
 

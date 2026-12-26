@@ -25,6 +25,7 @@ component App:
       button appearance="none" press=press testId="card" width=200 height=40 border-radius=8:
         opacity=0.8
         scale=0.5
+        rotate=90
         background-color="#336699"
         box-shadow="0 2px 6px #000000"
         :active:

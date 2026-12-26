@@ -1,3 +1,4 @@
+import Metal
 import ObjectiveC.runtime
 
 /// Stands in for the trackpad, which feels a cue only below a finger.
@@ -71,20 +72,67 @@ extension ExactMacAppDelegate {
     func faded(_ view: NSView) -> CGFloat? {
       (held(view, "opacity") as? CGFloat).map { $0 + view.alphaValue }
     }
-    /// The held size as a part of the size at rest, and how far the centre moved.
-    func pose(_ view: NSView, _ centre: NSView) -> (width: CGFloat, shift: CGFloat)? {
-      guard let layer = view.layer,
-        let to = (held(view, "transform") as? NSValue)?.caTransform3DValue
-      else { return nil }
-      func place(_ point: CGPoint, _ pose: CATransform3D) -> CGPoint {
-        let x = point.x - layer.bounds.minX - layer.bounds.width * layer.anchorPoint.x
-        let y = point.y - layer.bounds.minY - layer.bounds.height * layer.anchorPoint.y
-        return CGPoint(x: x, y: y).applying(CATransform3DGetAffineTransform(pose))
+    /// What the window server draws of a view beside `control`. `presentation()` applies additive
+    /// transforms in another order.
+    func drawn(_ view: NSView, _ control: NSView, held: Bool) -> CGRect {
+      let side = 400
+      let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+        pixelFormat: .bgra8Unorm, width: side, height: side, mipmapped: false)
+      descriptor.usage = [.renderTarget, .shaderRead]
+      let source = view.layer!
+      let origin = control.layer!.position
+      guard let texture = MTLCreateSystemDefaultDevice()?.makeTexture(descriptor: descriptor),
+        let queue = texture.device.makeCommandQueue()
+      else { fatalError("missing offscreen render target") }
+      let renderer = CARenderer(
+        mtlTexture: texture, options: [kCARendererMetalCommandQueue: queue])
+      let (root, box) = (CALayer(), CALayer())
+      root.frame = CGRect(x: 0, y: 0, width: side, height: side)
+      root.backgroundColor = NSColor.black.cgColor
+      (root.speed, root.timeOffset) = (0, 9)
+      (box.bounds, box.anchorPoint, box.transform) =
+        (source.bounds, source.anchorPoint, source.transform)
+      box.position = CGPoint(
+        x: 200 + source.position.x - origin.x, y: 200 + source.position.y - origin.y)
+      box.backgroundColor = NSColor.white.cgColor
+      if held, let press = running(view, "transform")?.copy() as? CABasicAnimation {
+        press.beginTime = 1
+        box.add(press, forKey: nil)
       }
-      let middle = view.convert(
-        CGPoint(x: centre.bounds.midX, y: centre.bounds.midY), from: centre)
-      let (rest, now) = (place(middle, CATransform3DIdentity), place(middle, to))
-      return (to.m11, hypot(now.x - rest.x, now.y - rest.y))
+      root.addSublayer(box)
+      (renderer.layer, renderer.bounds) = (root, root.bounds)
+      for _ in 0..<3 {
+        CATransaction.flush()
+        renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
+        renderer.addUpdate(root.bounds)
+        renderer.render()
+        renderer.endFrame()
+      }
+      let fence = queue.makeCommandBuffer()!
+      fence.commit()
+      fence.waitUntilCompleted()
+      var pixels = [UInt8](repeating: 0, count: side * side * 4)
+      texture.getBytes(
+        &pixels, bytesPerRow: side * 4, from: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0)
+      var ink = CGRect.null
+      for i in 0..<(side * side) where pixels[i * 4] > 127 {
+        ink = ink.union(CGRect(x: i % side, y: i / side, width: 1, height: 1))
+      }
+      return ink
+    }
+    /// Whether a held view is drawn at a part of its size around the centre of its control.
+    func shrinks(_ view: NSView, _ control: NSView, to factor: CGFloat) -> Bool {
+      let (rest, now) = (drawn(view, control, held: false), drawn(view, control, held: true))
+      let whole = drawn(control, control, held: false)
+      let want = CGRect(
+        x: whole.midX + (rest.minX - whole.midX) * factor,
+        y: whole.midY + (rest.minY - whole.midY) * factor,
+        width: rest.width * factor, height: rest.height * factor)
+      let fits =
+        abs(now.minX - want.minX) <= 1 && abs(now.minY - want.minY) <= 1
+        && abs(now.maxX - want.maxX) <= 1 && abs(now.maxY - want.maxY) <= 1
+      if !fits { fputs("\(view) is drawn at \(now), not \(want)\n", stderr) }
+      return fits
     }
     func near(_ a: CGFloat?, _ b: CGFloat) -> Bool { a.map { abs($0 - b) < 0.001 } ?? false }
 
@@ -96,9 +144,7 @@ extension ExactMacAppDelegate {
     let size = card.frame
     send(.leftMouseDown, card)
     for part in [card] + shadows {
-      guard let pose = pose(part, card), near(pose.width, 0.8), pose.shift < 0.01 else {
-        fatalError("\(part) scales to \(String(describing: pose(part, card)))")
-      }
+      guard shrinks(part, card, to: 0.8) else { fatalError("a part of the card is out of place") }
       guard near(faded(part), 0.6), near(part.alphaValue, 0.8) else {
         fatalError("\(part) fades to \(String(describing: faded(part)))")
       }
@@ -122,9 +168,8 @@ extension ExactMacAppDelegate {
     let width = kept.frame.width
     send(.leftMouseDown, kept)
     until("the wider button") { kept.frame.width == width + 20 }
-    guard let pose = pose(kept, kept), near(pose.width, 0.9), pose.shift < 0.01,
-      near(faded(kept), 0.25)
-    else { fatalError("the revision changed the look: \(String(describing: pose(kept, kept)))") }
+    guard shrinks(kept, kept, to: 0.9), near(faded(kept), 0.25)
+    else { fatalError("the revision changed the look") }
     send(.leftMouseUp, kept)
     guard held(kept, "transform") == nil, held(kept, "opacity") == nil
     else { fatalError("the look stays after the release") }
