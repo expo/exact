@@ -704,9 +704,12 @@ impl NativeTables {
             #[cfg(feature = "kept-window")]
             "command.hideWindow" => self.kept_window,
             #[cfg(feature = "frame-moves")]
-            "command.navigate" | "command.traverseHistory" | "command.stopLoading" => {
-                self.frame_moves
-            }
+            "command.navigate"
+            | "command.traverseHistory"
+            | "command.stopLoading"
+            | "handlers.event.currententrychange"
+            | "handlers.event.navigatesuccess"
+            | "handlers.event.navigateerror" => self.frame_moves,
             _ => false,
         }
     }
@@ -799,7 +802,7 @@ impl NativeTables {
         self
     }
 
-    /// A portable presenter that moves the page of an `iframe`.
+    /// A portable presenter that moves the page of an `iframe` and hears what it does.
     #[cfg(feature = "frame-moves")]
     pub const fn with_frame_moves(mut self) -> Self {
         self.frame_moves = true;

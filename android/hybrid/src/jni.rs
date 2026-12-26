@@ -1340,7 +1340,7 @@ session_jni!(Java_exact_android_LocalCalls_complete(
     reply: JByteArray,
     now: JLong,
 ) -> JBoolean, fallback(0) {
-    let bytes = read_byte_array(env, reply).filter(|b| !b.is_empty());
+    let bytes = read_byte_array(env, reply);
     session.complete_local_call(id as u64, bytes, now as u64) as JBoolean
 });
 

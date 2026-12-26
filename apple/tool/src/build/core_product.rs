@@ -270,6 +270,7 @@ impl Selected {
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_atom_faces(plan) {
             reject_if!(!per_app => message.into());
             self.config.inline_atoms = true;
+            self.config.atom_press = exact_core_plan::atom_press(plan);
         }
         if let Some((_, message)) = exact_apple_stamp::classify::tier2_atom_faces(plan) {
             reject_if!(self.is_tier2() => message.into());

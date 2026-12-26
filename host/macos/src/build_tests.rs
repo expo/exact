@@ -1139,6 +1139,22 @@ fn interestfor_checks_the_shared_tooltip_settings() {
 }
 
 #[test]
+fn only_an_app_with_a_labelled_text_links_its_reader() {
+    let config = super::MacosAppConfig::defaults_for("Labels");
+    for (view, expected) in [
+        (r#"text "★ 4.9""#, false),
+        (r#"button "Buy" aria-label="Buy now""#, false),
+        (r#"text "★ 4.9" aria-label="4.9 of 5 stars""#, true),
+    ] {
+        let source = format!("component App:\n  view:\n    column:\n      {view}\n");
+        let plan = contract::compile(&source).unwrap();
+        let (_, swift) = super::emit_links(&super::select_for_plan(&plan, &config, true));
+        assert_eq!(swift.contains("func macName("), expected, "{view}");
+        assert_eq!(swift.contains("view.setAccessibilityLabel(name)"), expected);
+    }
+}
+
+#[test]
 fn interestfor_alone_selects_the_tooltip_timer_and_scene_field() {
     let config = super::MacosAppConfig::parse_json(
         r#"{"web_tooltips":{"hover_delay_ms":475,"focus_delay_ms":150}}"#,
