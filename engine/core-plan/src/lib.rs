@@ -177,10 +177,10 @@ pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, canvas_keyboard, clock_minutes,
     cuts_middle, disclosures, enclosing_row, file_inputs, follows_box_around, gaps_lines, handles,
     hosts_spinbutton, is_own_spinbutton, key_surfaces, keyboard_dismissal, mount_parents,
-    needs_clips, needs_date_picker, needs_slider_text, needs_switch, needs_time_picker,
-    needs_toggle, node_bindings, own_spinbutton, permanent_title, plain_line, pressed_look,
-    pressed_row, pressed_rows, range_input, range_inputs, scroll_drags, shrinks_one_line,
-    sizing_titles, BindingKey, Site,
+    names_shortcut, needs_clips, needs_date_picker, needs_slider_text, needs_switch,
+    needs_time_picker, needs_toggle, node_bindings, own_spinbutton, permanent_title, plain_line,
+    pressed_look, pressed_row, pressed_rows, range_input, range_inputs, scroll_drags,
+    shrinks_one_line, sizing_titles, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -545,6 +545,27 @@ pub fn slider_neutral(plan: &Plan) -> bool {
 /// Whether an element offers the presses of other buttons to assistive technology.
 pub fn access_actions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActions)
+}
+
+/// Whether an app builds its own list box, tree or grid, or describes the place of an element
+/// in a list, a tree or a grid. A role that the plan does not close can be one of them.
+pub fn access_sets(plan: &Plan) -> bool {
+    use crate::vocab::PropId;
+    plan.bindings.iter().any(|b| {
+        let Some(prop) = PropId::from_wire(b.id).filter(|_| b.kind == BindingKind::Prop) else {
+            return false;
+        };
+        let mut set = prop.widget_aria().is_some();
+        if prop == PropId::AccessibilityRole {
+            let closed = closed_words(plan, &b, |words| {
+                set |= words
+                    .split_ascii_whitespace()
+                    .any(|word| matches!(word, "listbox" | "tree" | "grid" | "treegrid"));
+            });
+            set |= !closed;
+        }
+        set
+    })
 }
 
 /// Whether an element offers a description list to assistive technology.

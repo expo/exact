@@ -474,6 +474,7 @@ for option in \
     "$has_key_routes:--cfg exact_key_routes" \
     "$has_key_shortcuts:--cfg exact_android_shortcuts" \
     "$has_access_actions:--cfg exact_access_actions" \
+    "$has_access_sets:--cfg exact_access_sets" \
     "$has_keyboard_dismissal:--cfg exact_keyboard_dismissal" \
     "$has_scroll_drags:--cfg exact_scroll_drags" \
     "$has_pull_refresh:--cfg exact_pull_refresh" \
@@ -776,8 +777,15 @@ if [ "$profile" = web ] && [ "$installed" = 0 ]; then sysroot=$(rustc --print sy
 android_lock="$root/target/android/android-target.lock"
 # Cargo compiles the host again for flags it has not seen.
 compiled="$storage/compiled-$(printf '%s\n' "${CARGO_TARGET_DIR:-}" "$profile" "$rustflags" "$cargo_feature_flags" | cksum | tr ' ' -)"
+# shellcheck disable=SC2086
+printf '%s\n' $rustflags | sed -n 's/^exact_//p' | sort -u > "$stage/features"
 if [ "$installed" = 0 ] && [ ! -e "$compiled" ]; then
     echo "Compiling the Android host with the features this app uses. This takes a few minutes, and later builds reuse it." >&3
+    if [ -f "$storage/features" ]; then
+        echo "Features that only this build or only the last one has: $(comm -3 "$storage/features" "$stage/features" | tr -d '\t' | paste -sd ' ' -)" >&3
+    fi
+elif [ "$installed" = 0 ] && [ -n "$links" ] && ! cmp -s "$links" "$storage/core-links.rs"; then
+    echo "Compiling part of the Android host again, because the edit changed the code that this app links." >&3
 fi
 if [ "$installed" = 1 ]; then
     if ! select_android_library "$root/android/hosts/$key" "$stage/unstripped/libexact_android.so"; then
@@ -812,7 +820,7 @@ else
             --target aarch64-linux-android --message-format=json-render-diagnostics
     )
 fi
-[ "$installed" = 1 ] || : > "$compiled"
+[ "$installed" = 1 ] || { : > "$compiled" && cp "$stage/features" "$storage/features"; }
 if [ -x "$strip_bin" ]; then
     "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_android.so" "$stage/unstripped/libexact_android.so"
 else
@@ -900,6 +908,7 @@ for f in "$host_dir"/*.kt; do
         SharedElementsStub.kt) [ "$has_shared_elements" = 0 ] || f="$host_dir/motion/SharedElements.kt" ;;
         RouteZoomStub.kt) [ "$has_route_zoom" = 0 ] || f="$host_dir/motion/RouteZoom.kt" ;;
         SoundsStub.kt) [ "$has_sounds" = 0 ] || { set -- "$@" "$stage/SoundSession.kt" "$host_dir/sounds/SoundOutput.kt"; f="$host_dir/sounds/Sounds.kt"; } ;;
+        AccessSetsStub.kt) [ "$has_access_sets" = 0 ] || f="$host_dir/controls/AccessSets.kt" ;;
         ElementActionsStub.kt) [ "$has_access_actions" = 0 ] || f="$host_dir/press/ElementActions.kt" ;;
         NodeViewsStub.kt) [ "$has_keyboard$has_frames" = 00 ] || f="$host_dir/order/NodeViews.kt" ;;
         LinkRoleStub.kt) [ "$has_link_role" = 0 ] || f="$host_dir/links/LinkRole.kt" ;;
@@ -1215,7 +1224,7 @@ compile_host() {
             InputEditTextStubKt.class GrowingFieldStubKt.class DeliveryStubKt.class FieldLengthStubKt.class FieldDecorationsStubKt.class \
             WheelScrollStubKt.class ExactDocumentActivityStubKt.class \
             PressDetailStubKt.class ContextPressStubKt.class ExactExternalLinkStubKt.class \
-            HitSlopStubKt.class KeyframesStubKt.class PressFeedbackStubKt.class ElementActionsStubKt.class NodeViewsStubKt.class \
+            HitSlopStubKt.class KeyframesStubKt.class PressFeedbackStubKt.class ElementActionsStubKt.class AccessSetsStubKt.class NodeViewsStubKt.class \
             SharedElementsStubKt.class SharedElementsStub.class
     )
     if [ "$has_frames" = 0 ]; then
