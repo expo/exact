@@ -66,9 +66,11 @@ component App:
   other hosts' builds. In an attribute or a derive, a build has only its
   host's value of `page.platform == "web" ? a : b`.
 
-  Write only that comparison, with `==` or `!=`. A longer condition such as
-  `page.platform == "web" && wide` keeps the content in every build. Put
-  `if wide:` inside the platform `if` instead.
+  Write the comparison with `==` or `!=`. To add a condition with `&&`, put
+  the comparison first, as in `if page.platform == "web" && wide:`. The other
+  hosts' builds then leave the content out. With `wide` first, every build
+  keeps it. To name two hosts, join two comparisons with `||`, as in
+  `page.platform == "ios" || page.platform == "macos"`.
 
 `exact check` accepts every field below on iOS, Android, macOS, Linux and
 Windows, but a host returns a fixed value for a field it does not measure.
