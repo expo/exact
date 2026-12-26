@@ -265,6 +265,7 @@ impl Recipe {
             (ordinary, "IMAGE_CONTROL_HIT"),
             (ordinary, "VECTORS"),
             (ordinary, "VECTOR_MOTION"),
+            (ordinary, "VECTOR_LOOPS"),
             (true, "ACCESSIBILITY"),
             (true, "TEST_IDENTIFIERS"),
             (ordinary, "ACCEPTANCE"),

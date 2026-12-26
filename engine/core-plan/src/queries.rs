@@ -45,11 +45,19 @@ pub fn frame_command(name: &str, arity: usize) -> bool {
 /// Whether the name and argument count are those of a command to a document that the app holds.
 /// Lowering gives a post to an `iframe` a third argument.
 pub fn document_command(name: &str, arity: usize) -> bool {
-    matches!((name, arity), ("postMessage", 3) | ("reload", 2))
+    matches!(
+        (name, arity),
+        ("postMessage", 3) | ("reload", 2) | ("openFind", 1)
+    )
 }
 
 pub fn document_commands_required(plan: &Plan) -> bool {
     any_command(plan, |name, n| document_command(name, n as usize))
+}
+
+/// Whether an action opens the system's Find bar over a document.
+pub fn opens_find(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name == "openFind")
 }
 
 pub fn uses_range_frame(plan: &Plan) -> bool {

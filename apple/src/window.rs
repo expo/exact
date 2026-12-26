@@ -519,6 +519,7 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
                 (86, node)
             }
             exact_core_engine::FrameCommand::Reload => (89, node),
+            exact_core_engine::FrameCommand::Find => (103, node),
         },
         HostCommand::SetScheme(v) => (1, u32::from(v)),
         HostCommand::Focus(node) => (2, node),

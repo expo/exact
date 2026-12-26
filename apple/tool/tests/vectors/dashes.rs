@@ -63,7 +63,9 @@ fn compare_with_the_browser() {
                 })
                 .to_vec();
             assert!(found, "{from}");
-            sources.push(root().join("vector/tests/dashes/Dashes.swift"));
+            sources.extend(
+                ["Screen", "Dashes"].map(|n| root().join(format!("vector/tests/dashes/{n}.swift"))),
+            );
             catalyst(&folder, &sources).spawn().unwrap()
         })
         .collect();

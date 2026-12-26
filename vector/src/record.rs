@@ -303,6 +303,17 @@ pub struct Motion {
 
 pub type Clips = std::collections::BTreeMap<u16, Vec<Outline>>;
 
+/// The nodes that draw one element inside a loop. The host copies them for each such element in
+/// the scene. A loop has a group in the record, which is the parent of its outermost parts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Part {
+    /// The plan node of the element.
+    pub site: u32,
+    pub node: u16,
+    /// A shape whose fill and stroke have a layer each has a group before them.
+    pub nodes: u8,
+}
+
 /// A gradient that replaces the one paint of its shape node.
 ///
 /// Colours are interpolated in sRGB without premultiplying them by alpha, SVG 2
@@ -330,11 +341,13 @@ pub struct Stop {
 /// ```text
 /// record  := flags:u8 align:u8 nodes:u16 rows:u16 [viewBox:4f32] [label:u16 len, utf8]
 ///            node* row* [clipCount:u16 clip*] [gradientCount:u16 gradient*]
+///            ... [partCount:u16 part*]
 /// clip    := target:u16 count:u16 (kind:u8 evenOdd:u8 transform:6f32 geometry)*
 /// gradient := target:u16 radial:u8 stops:u16 matrix:6f32 (offset:f32 opacity:f32 paint)*
 /// flags   := 1 viewBox | 2 slice | 4 label | 8 static clips | 16 gradients | 32 system colours
 ///            (8, 16 and 32 UIKit catalogue only)
-/// align   := 0 none | 1 + x + 3y (x, y in 0..3)
+/// align   := (0 none | 1 + x + 3y (x, y in 0..3)) | 128 parts of loops (Apple catalogues only)
+/// part    := node:u16 nodes:u8 site:u32
 /// node    := parent:u16 (0xffff none) kind:u8 (0 group 1 path 2 ellipse 3 rect)
 ///            bits:u8 [transform:6f32] [opacity:f32] shape?
 /// bits    := 1 transform | 2 opacity | 4 even-odd | 8 stroke | 16 dashes
@@ -593,6 +606,20 @@ pub(crate) fn append_path_lengths(o: &mut Vec<u8>, lengths: &[(u16, f32)]) -> Re
         for (node, units) in lengths {
             o.extend(node.to_le_bytes());
             push_f32s(o, &[*units]);
+        }
+    }
+    Ok(())
+}
+
+/// Appends the parts of loops and sets the high bit of the alignment, which a reader without them refuses.
+pub(crate) fn append_parts(o: &mut Vec<u8>, parts: &[Part]) -> Result<(), String> {
+    if !parts.is_empty() {
+        o[1] |= 128;
+        o.extend(u16::try_from(parts.len()).map_err(|_| "too many shapes in loops")?.to_le_bytes());
+        for part in parts {
+            o.extend(part.node.to_le_bytes());
+            o.push(part.nodes);
+            o.extend(part.site.to_le_bytes());
         }
     }
     Ok(())
