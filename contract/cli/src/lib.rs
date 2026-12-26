@@ -99,6 +99,8 @@ mod resolve;
 pub mod resolved_use;
 mod retained;
 pub mod root;
+mod ts_driver;
+pub use ts_driver::ts_driver;
 mod route_pages;
 mod shape_schema;
 mod shortcuts;

@@ -1152,6 +1152,7 @@ fn build_at(
         sources.swift(hooks.heading, "swift/Heading");
         hooks.accessibility_acceptance =
             hooks.accessibility && development && (accessibility_fixture || is_resident && !canvas);
+        sources.swift(hooks.access_options, "accessibility/AccessOptions");
         if hooks.accessibility {
             let accessibility = swift(
                 images,

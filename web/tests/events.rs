@@ -643,6 +643,7 @@ fn cases() -> serde_json::Value {
         include_str!("fixtures/pointer-rows.contract"),
         include_str!("fixtures/selection-popover.contract"),
         include_str!("fixtures/atom-press.contract"),
+        include_str!("fixtures/snap-change.contract"),
         &copy_source(" tabindex=0"),
     ] {
         let (_, result) = build_source(source);

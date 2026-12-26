@@ -436,6 +436,9 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
         if matches!(name, "scrolldragstart" | "scrolldragend") {
             println!("  on a scroller: a finger began to drag it, and let go or lost the touch. Each `scrolldragstart` is followed by one `scrolldragend` while the scroller stays on the page. `scrolldragend`'s action may take `ScrollDragEvent(velocityX: number, velocityY: number, targetLeft: option<number>, targetTop: option<number>, settling: bool)`: CSS pixels per millisecond, positive as `scrollLeft`/`scrollTop` grow; where the scroller will stop, or `none` where the host cannot tell; and whether it still moves, by momentum or to a snap position, so that a `scrollend` follows. A cancelled drag ends with no velocity and `settling` false. A wheel, a keyboard or a programmatic scroll sends neither. iOS sends the start, Android both");
         }
+        if name == "scrollsnapchange" {
+            println!("  on a scroller with `scroll-snap-type`: runs once when scrolling comes to rest on another element, before `scrollend`. Its action may take `SnapEvent(snapTargetBlock: option<SnapTarget>, snapTargetInline: option<SnapTarget>)`: the vertical and the horizontal axis, `none` where the scroller does not snap. A `SnapTarget(id: string, key: option<string>)` has the element's own `id`, empty without one, and the key of the innermost `for` around it. Web and Android");
+        }
         if name == "type" {
             println!("  {SEARCH_TYPE}");
         }

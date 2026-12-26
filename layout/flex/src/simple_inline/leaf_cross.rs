@@ -11,6 +11,21 @@ fn baseline_holds(baseline: Option<U>, cap: OptU, req: Option<U>) -> bool {
     cap.is_some() && cap == req || baseline.is_none_or(holds)
 }
 
+/// Measures a leaf at the content size `known`. Out of line: most leaves keep the measurement
+/// that gave them their base size, or only wrap.
+#[cold]
+#[inline(never)]
+fn measure_at(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    env: EnvRevision,
+    known: [Option<U>; 2],
+    leaf_memos: &mut Pages<LeafMemo>,
+) -> Option<(U, U, U, Option<U>)> {
+    let src = tree.leaf_source(node).flatten()?;
+    measure_item_leaf(tree, node, src.as_ref(), env, known, leaf_memos)
+}
+
 /// Measure or reuse a `natural_block_is_final()` leaf item's cross size and baseline
 /// after main-axis flex distribution.
 #[inline]
@@ -51,10 +66,8 @@ pub(super) fn measure_leaf_cross(
         let h_c = h_fixed.unwrap_or(nat_h).min(max_h_c).max(min_h_c);
         it.cross_used = h_c + it.edges[1];
         if h_fixed.is_none() && bl.is_some_and(|bl| bl > h_c) {
-            core::hint::cold_path();
-            let src = tree.leaf_source(it.node).flatten()?;
             let known = [Some(w_content), Some(h_c)];
-            measure_item_leaf(tree, it.node, src.as_ref(), env, known, leaf_memos)?.3
+            measure_at(tree, it.node, env, known, leaf_memos)?.3
         } else {
             bl
         }
@@ -67,16 +80,8 @@ pub(super) fn measure_leaf_cross(
             {
                 natural
             } else {
-                let src = tree.leaf_source(it.node).flatten()?;
-                let (_, _, _, bl) = measure_item_leaf(
-                    tree,
-                    it.node,
-                    src.as_ref(),
-                    env,
-                    [Some(w_content), Some(h_content)],
-                    leaf_memos,
-                )?;
-                bl
+                let known = [Some(w_content), Some(h_content)];
+                measure_at(tree, it.node, env, known, leaf_memos)?.3
             };
             it.cross_used = w_border;
             bl
@@ -86,15 +91,8 @@ pub(super) fn measure_leaf_cross(
             {
                 (it.nat_w, natural)
             } else {
-                let src = tree.leaf_source(it.node).flatten()?;
-                let (min_w, max_w, nat_h, bl) = measure_item_leaf(
-                    tree,
-                    it.node,
-                    src.as_ref(),
-                    env,
-                    [None, Some(h_content)],
-                    leaf_memos,
-                )?;
+                let known = [None, Some(h_content)];
+                let (min_w, max_w, nat_h, bl) = measure_at(tree, it.node, env, known, leaf_memos)?;
                 it.set_measured_unconstrained(true);
                 it.set_min_deferred(false);
                 it.nat_min_w = min_w;

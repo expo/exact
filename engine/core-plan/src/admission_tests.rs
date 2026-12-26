@@ -575,7 +575,7 @@ fn android_pan_needs_one_drag_owner() {
 }
 
 #[test]
-fn a_native_host_refuses_a_swipe_that_cancels_a_press_at_its_knee() {
+fn android_and_linux_refuse_a_swipe_that_cancels_a_press_at_its_knee() {
     use AdmissionHost::*;
     let refused = |gesture: &str, host| {
         let source = format!(
@@ -610,7 +610,7 @@ fn a_native_host_refuses_a_swipe_that_cancels_a_press_at_its_knee() {
             .copied();
         (count.unwrap_or(0), sites)
     };
-    for host in [Gtk, UIKit, AppKit, AndroidCanvas, AndroidHybrid] {
+    for host in [Gtk, AndroidCanvas, AndroidHybrid] {
         for (gesture, expected) in [
             (r#""swipe(both, knee=64)""#, (0, 0)),
             (r#""swipe(both, cancel-press=knee)""#, (1, 1)),
@@ -624,10 +624,9 @@ fn a_native_host_refuses_a_swipe_that_cancels_a_press_at_its_knee() {
             assert_eq!(refused(gesture, host), expected, "{} {gesture}", host as u8);
         }
     }
-    assert_eq!(
-        refused(r#""swipe(both, cancel-press=knee)""#, Portable),
-        (0, 0)
-    );
+    for host in [UIKit, AppKit, Portable] {
+        assert_eq!(refused(r#""swipe(both, cancel-press=knee)""#, host), (0, 0));
+    }
 }
 
 #[test]
@@ -958,6 +957,27 @@ fn android_controls_cannot_present_motion_on_an_overlay() {
             }
         }
     }
+}
+
+/// An Android host flies a shared element that has no layout transition of its own (LLP 1013.000).
+#[test]
+fn a_shared_element_tells_android_that_it_turns_its_motion_off() {
+    let bits = |attributes: &str, host| {
+        let source = format!("component App:\n  view:\n    text \"Find\" {attributes}\n");
+        let plan = contract::compile(&source).unwrap();
+        let rows = presentation::resolve_for(&plan, None, host);
+        rows.iter()
+            .map(|(_, row)| row.transitions)
+            .collect::<Vec<_>>()
+    };
+    let none = r#"-exact-layout-transition="none""#;
+    let shared = format!("sharedElement=\"label\" {none}");
+    for host in [AdmissionHost::AndroidCanvas, AdmissionHost::AndroidHybrid] {
+        assert_eq!(bits(&shared, host), [16]);
+        assert!(bits(none, host).is_empty());
+        assert!(bits("sharedElement=\"label\"", host).is_empty());
+    }
+    assert!(bits(&shared, AdmissionHost::UIKit).is_empty());
 }
 
 #[test]

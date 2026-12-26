@@ -348,9 +348,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         kind: exact_scene::NativeEvent,
     ) -> Option<SlotId> {
         use exact_scene::NativeEvent as E;
-        // Finishing a drag or hover needs the original mount, even under a modal.
+        // Finishing a drag, hover or scroll needs the original mount, even under a modal.
         let finish = match kind {
-            E::DragEnd | E::LocalLeave | E::HoverLeave | E::ScrollDragEnd => native_kind(kind),
+            E::DragEnd | E::LocalLeave | E::HoverLeave | E::ScrollDragEnd | E::ScrollSnapChange => {
+                native_kind(kind)
+            }
             // Sound goes on behind a modal.
             #[cfg(any(not(exact_core_product), exact_audio_reports))]
             E::Play | E::Pause | E::Ended | E::MediaError | E::TimeUpdate | E::DurationChange => {
@@ -1067,6 +1069,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             NativeEvent::ScrollDragEnd => {
                 self.dispatch_scroll_drag_end(target, request, value, writes)
             }
+            #[cfg(exact_snap_changes)]
+            NativeEvent::ScrollSnapChange => {
+                self.dispatch_snap_change(target, request, value, writes)
+            }
             #[cfg(any(not(exact_core_product), exact_composition))]
             NativeEvent::MarkedInput
             | NativeEvent::CompositionStart
@@ -1414,6 +1420,7 @@ mod contact;
 
 #[cfg(any(
     exact_engine_development,
+    feature = "pointer-events",
     feature = "contact-input",
     all(exact_native, any(exact_host_appkit, exact_context_events))
 ))]

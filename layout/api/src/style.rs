@@ -119,6 +119,11 @@ pub enum LengthValue {
     Keyword(SizeKeyword),
 }
 impl LengthValue {
+    /// Whether this is `auto`. A derived `==` can be a call, which counts in a loop over items.
+    #[inline(always)]
+    pub fn is_auto(&self) -> bool {
+        matches!(self, Self::Auto)
+    }
     fn has_nan(self, calc: &CalcTable) -> bool {
         match self {
             Self::Px(n) | Self::Percent(n) => n.is_nan(),
@@ -687,7 +692,7 @@ impl BoxStyle {
     /// not its own.
     pub fn has_cell_height(&self, calc: &CalcTable) -> bool {
         self.part == Some(BoxPart::TableCell)
-            && self.min_size[1] != LengthValue::Auto
+            && !self.min_size[1].is_auto()
             && !self.min_size[1].reads_basis(calc)
     }
     pub fn ratio_box_sizing(&self) -> BoxSizing {
@@ -710,6 +715,15 @@ impl BoxStyle {
         let beside_floats = self.float != FloatSide::None || self.clear != ClearSide::None;
         deps.clearance += u32::from(beside_floats);
         deps
+    }
+
+    /// Whether no other length than the height itself refers to the height that percentages
+    /// resolve against.
+    pub fn only_height_reads_block_basis(&self, calc: &CalcTable) -> bool {
+        let resolved = &self.resolved_deps;
+        let mut reads = resolved.percentage[1] + resolved.calc[1];
+        self.visit_lengths(|axis, l| reads += u32::from(axis == 1 && l.reads_basis(calc)));
+        reads == u32::from(self.size[1].is_percentage())
     }
 
     /// Each length a parent's size can resolve, with the axis of that size.
@@ -774,7 +788,7 @@ impl BoxStyle {
 }
 #[inline]
 fn read_maybe_dep(deps: &mut SubtreeDeps, calc: &CalcTable, axis: usize, l: LengthValue) {
-    if l != LengthValue::Auto && !l.is_nonneg_finite_px() {
+    if !l.is_auto() && !l.is_nonneg_finite_px() {
         read_length_deps(deps, calc, axis, l);
     }
 }
@@ -1258,13 +1272,13 @@ impl BoxStyle {
     pub fn cross_alignment(&self, parent: &BoxStyle, cross: usize) -> (AlignItems, bool) {
         let alignment = self.alignment_in(parent);
         let stretches = matches!(alignment, AlignItems::Stretch | AlignItems::Normal)
-            && self.size[cross] == LengthValue::Auto
+            && self.size[cross].is_auto()
             && self.flex_item_keywords.preferred(cross).is_none()
             && self
                 .writing
                 .axis_sides(cross)
                 .iter()
-                .all(|&i| self.margin[i] != LengthValue::Auto);
+                .all(|&i| !self.margin[i].is_auto());
         // Explicit stretch fills the flex line regardless of self-alignment.
         (alignment, stretches || self.size[cross].is_stretch())
     }

@@ -1121,6 +1121,63 @@ fn linux_locates_independent_refusals_beside_a_video() {
 }
 
 #[test]
+fn the_web_and_android_hear_a_snap_change_and_the_other_hosts_name_it() {
+    let check = |host: &str, container: &str| {
+        let source = format!(
+            r#"component App:
+  state current = ""
+  action settled(e: SnapEvent):
+    current = e.snapTargetInline?.id ?? ""
+  view:
+    column:
+      text current
+      {container} width="15rem" height=120 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" scrollsnapchange=settled:
+        row gap=12:
+          for name in ["A", "B"] key=name:
+            column id=name width="9rem" flex-shrink=0 scroll-snap-align="center":
+              text name
+"#
+        );
+        run(
+            &format!("exact check {host}"),
+            &[
+                (
+                    "app.json",
+                    br#"{"app":{"id":"example.shelf","name":"Shelf"}}"#,
+                ),
+                ("app.contract", source.as_bytes()),
+            ],
+        )
+        .0
+    };
+    for host in ["web", "android"] {
+        let out = check(host, "scroll");
+        assert!(out.findings.is_empty(), "{host}: {:?}", out.findings);
+    }
+    for host in ["ios", "macos", "linux"] {
+        let out = check(host, "scroll");
+        let hint = finding(&out, "handlers.event.scrollsnapchange")
+            .unwrap_or_else(|| panic!("{host}: {:?}", out.findings))
+            .expected
+            .as_deref()
+            .unwrap();
+        assert!(
+            hint.contains("`scrollend`") && hint.contains("web and Android"),
+            "{hint}"
+        );
+    }
+    let column = check("android", "column");
+    assert!(
+        column
+            .findings
+            .iter()
+            .any(|f| f.message.contains("[lower-attr-tag]")),
+        "{:?}",
+        column.findings
+    );
+}
+
+#[test]
 fn only_android_wraps_an_input() {
     let app = br#"component App:
   state address = ""
