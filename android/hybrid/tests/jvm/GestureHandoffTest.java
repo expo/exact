@@ -129,6 +129,7 @@ public final class GestureHandoffTest {
     }
 
     public static void main(String[] args) throws ReflectiveOperationException {
+        WindowBarsTest.run();
         movingCanvas();
         measuredWidth();
         var c = begin();

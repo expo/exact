@@ -166,13 +166,14 @@ internal fun Window.preferFastestRefresh(active: Boolean, displayChanged: Boolea
 private const val LIGHT_BARS = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
     WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
 
-// Android 11 drops the requested appearance when it copies new window attributes.
+// Android 11 forgets the requested appearance when it copies new window attributes, and then
+// follows the theme. Request it again even when the flags match, as they do for light icons.
 internal inline fun Window.keepBarIcons(update: () -> Unit) {
     if (Build.VERSION.SDK_INT != 30) return update()
     val bars = peekDecorView()?.windowInsetsController ?: return update()
     val icons = bars.systemBarsAppearance
     update()
-    if (bars.systemBarsAppearance != icons) bars.setSystemBarsAppearance(icons, LIGHT_BARS)
+    bars.setSystemBarsAppearance(icons, LIGHT_BARS)
 }
 
 @Suppress("DEPRECATION")
