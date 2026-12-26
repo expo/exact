@@ -11,7 +11,7 @@ use exact_engine_api::{Answered, CapabilityInfo, Event, Question, Reply, Ticket,
 use exact_op::{Outcome, Request};
 use exact_session_host::{Answered as Hosted, Record, StyleChange, Through};
 use serde_json::{json, Value};
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -501,6 +501,7 @@ fn start(app: &Path, deferred: Option<&str>) -> Result<Client, Diagnostic> {
     let mut out = std::io::BufReader::new(child.stdout.take().expect("piped"));
     let _ = out.read_line(&mut line);
     if !matches!(line.trim(), "ready" | "attached") {
+        let _ = out.read_to_string(&mut line);
         let _ = child.wait();
         let message = format!("the session did not start: {}", line.trim());
         return Err(explained(ids::SESSION_NO_APP, message));

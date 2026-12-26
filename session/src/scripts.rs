@@ -1,6 +1,7 @@
-//! Runs `app.ts` without a network. A request goes to the session's thread, which decides its
-//! reply. One thread runs every function, as on a device: a function that waits in `fetch`
-//! keeps the calls after it waiting. The threads take turns, so a run never depends on timing.
+//! Runs `app.ts` without a network. A request goes to the session's thread: a test decides its
+//! reply, and an opened session keeps it for `exact answer`. One thread runs every function, as
+//! on a device: a function that waits in `fetch` keeps the calls after it waiting. The threads
+//! take turns, so a run never depends on timing.
 use crate::carried::{Hostless, Issued, ModuleNotice, ModuleWorker};
 use crate::state::{Seen, State};
 use crate::test_faults::{Faults, KeptSecrets};
@@ -53,7 +54,7 @@ impl HttpTransport for Transport {
 
     fn open_file(&self, _: &str) -> Result<upload::AppFile, String> {
         let _ = self.0.send(Step::Uploaded);
-        Err("`exact test` has no app files to send. Test the rest of the function here, and the upload in the app".into())
+        Err("`exact open` and `exact test` have no app files to send. Try the rest of the function here, and the upload in the app".into())
     }
 
     fn send_hop(
@@ -206,16 +207,16 @@ impl Call {
 /// What the session decides for a script.
 pub(crate) trait Door {
     fn live(&self, ticket: Ticket) -> bool;
-    /// The reply to a request, or `None` while the test holds it.
-    fn request(&mut self, work: Seen, id: u64, faults: &Faults) -> Option<Reply>;
+    /// The reply to a request, or `None` while the session holds it.
+    fn request(&mut self, work: Seen, id: u64, faults: Option<&Faults>) -> Option<Reply>;
 }
 
-/// Run the calls the engine released, and deliver the replies the test released, in order.
+/// Run the calls the engine released, and deliver the replies the session released, in order.
 /// Whether a reply was delivered.
 pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
     state: &mut State<E>,
     carried: &mut Option<Hostless>,
-    faults: &Faults,
+    faults: Option<&Faults>,
 ) -> bool {
     let mut scripts = carried.as_mut().and_then(Hostless::scripts);
     let mut moved = false;
@@ -245,7 +246,7 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
     moved
 }
 
-/// The calls of one authored test. Its steps answer the requests, and can hold the replies.
+/// The calls of one session. Its commands or test steps answer the requests.
 pub(crate) struct Scripts {
     /// The function that waits in `fetch`, and the number of its request. Dropped before
     /// `script`, whose thread would wait for it.
@@ -274,8 +275,8 @@ impl Scripts {
         self.queue.push_back((Call { key, issued }, source, args));
     }
 
-    /// Run calls in order until one waits for a reply that the test holds.
-    fn advance(&mut self, door: &mut dyn Door, faults: &Faults) {
+    /// Run calls in order until one waits for a reply that the session holds.
+    fn advance(&mut self, door: &mut dyn Door, faults: Option<&Faults>) {
         if let Some((call, _, reply)) = self.parked.take_if(|(call, ..)| !door.live(call.ticket()))
         {
             drop(reply);
@@ -298,14 +299,14 @@ impl Scripts {
         }
     }
 
-    fn answer(&mut self, request: u64, reply: Reply, door: &mut dyn Door, faults: &Faults) {
+    fn answer(&mut self, request: u64, reply: Reply, door: &mut dyn Door, faults: Option<&Faults>) {
         if let Some((call, _, waiting)) = self.parked.take_if(|(_, id, _)| *id == request) {
             let _ = waiting.send(reply);
             self.follow(call, door, faults);
         }
     }
 
-    fn follow(&mut self, call: Call, door: &mut dyn Door, faults: &Faults) {
+    fn follow(&mut self, call: Call, door: &mut dyn Door, faults: Option<&Faults>) {
         loop {
             match self.script.next() {
                 Step::Requested(request, waiting) => {
@@ -320,7 +321,7 @@ impl Scripts {
                 }
                 Step::Uploaded => {}
                 Step::Replied(reply) => {
-                    if let Reply::Called(result) = &reply {
+                    if let (Reply::Called(result), Some(faults)) = (&reply, faults) {
                         faults.lock().called(call.issued.target, result);
                     }
                     let key = call.key;
