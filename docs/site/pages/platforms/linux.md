@@ -153,7 +153,26 @@ Pages appear through WebKitGTK, which the app opens with its first `iframe`. A `
 | Debian 13, Ubuntu 24.04 or later | `libwebkitgtk-6.0-4 bubblewrap xdg-dbus-proxy` |
 | Fedora | `webkitgtk6.0` |
 
-If WebKitGTK is not installed, the place of the `iframe` names the package, the terminal prints the same line once, and the rest of the app works. WebKitGTK runs pages in a sandbox. Where the system does not let bubblewrap start one, as on Ubuntu 24.04 with its usual AppArmor settings, the place of the `iframe` says so and shows no page.
+If WebKitGTK is not installed, the place of the `iframe` names the package, the terminal prints the same line once, and the rest of the app works.
+
+WebKitGTK runs pages in a sandbox. Ubuntu 24.04 lets a program start one only with an AppArmor profile. The `.deb` installs a profile for its app. Without one, as in an app that you copy to a folder or run with `exact dev linux`, the place of the `iframe` says that the system stops the sandbox, and shows no page. To allow it, save this as `/etc/apparmor.d/notes`, with the path of your app:
+
+```text
+abi <abi/4.0>,
+include <tunables/global>
+
+profile notes /opt/notes/app flags=(unconfined) {
+  userns,
+}
+```
+
+Then load it, and open the app again:
+
+```sh
+sudo apparmor_parser -r /etc/apparmor.d/notes
+```
+
+A new build is in a new folder. For the builds of a project in the folder `notes` of your home folder, write the path `@{HOME}/notes/target/exact-linux/*/*/app`. The profile restricts nothing, and other programs keep the rule of the system.
 
 ## Show large photos
 
