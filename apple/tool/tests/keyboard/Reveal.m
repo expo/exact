@@ -141,7 +141,7 @@ static void hide(void) {
     [rows addObject:@{
       @"step" : @(step), @"gap" : @(top - end), @"top" : @(top),
       @"masked" : port.layer.mask ? @YES : @NO, @"shown" : @(list.bounds.origin.y),
-      @"finger" : @(finger), @"dragging" : @(port.isDragging), @"acted" : @(frames > 0)
+      @"finger" : @(finger), @"dragging" : @(port.isDragging), @"acted" : frames > 0 ? @YES : @NO
     }];
   }
   for (NSString *act in @[ @"--drag", @"--back", @"--send" ]) {
