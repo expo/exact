@@ -287,7 +287,11 @@ fn inline_controls_follow_their_words_across_reflow() -> Result<()> {
         let stale = read("keeps-first-action-button")?;
         assert_eq!(
             stale["failures"],
-            serde_json::json!(["actions [[], []] at step 2"])
+            serde_json::json!([
+                r#"Message offers ["Unpin"] at step 2"#,
+                r#"Move a offers ["Move down"] at step 2"#,
+                "actions [[], []] at step 2"
+            ])
         );
         let observe = include_str!("accessibility/InlineSnapshot.swift")
             .replace("BUNDLE_ID", &product.identifier);
