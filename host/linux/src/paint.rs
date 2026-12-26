@@ -111,21 +111,6 @@ pub struct Scroller {
     pub across: f32,
 }
 
-/// Whether the box of `id` changes under a pointer. A native control then draws the box, and the
-/// canvas leaves it out.
-pub(crate) fn hover_paints(scene: &Snapshot, id: u32) -> bool {
-    use exact_scene::motion::hover_flag::{HAS_INK, INK_SIDE_SHIFT};
-    let Some((row, _)) = scene.row::<exact_scene::HoverFeedback>(id) else {
-        return false;
-    };
-    let inked = row.flags >> INK_SIDE_SHIFT & 15;
-    let edges = scene
-        .row::<Paint>(id)
-        .map_or([0.; 4], |(p, _)| [p.top, p.right, p.bottom, p.left]);
-    row.flags & !(HAS_INK | 15 << INK_SIDE_SHIFT) != 0
-        || (0..4).any(|side| inked & 1 << side != 0 && edges[side] > 0.)
-}
-
 pub(crate) fn scroll_limit(scene: &Snapshot, owner: &exact_scene::Node) -> f32 {
     scene
         .row::<exact_scene::ScrollExtent>(owner.node)
@@ -766,8 +751,7 @@ fn node<'scene, const HARDWARE: bool>(
         || (delegated
             && (menu
                 || matches!(kind, Kind::Canvas | Kind::Pressable)
-                || meta.is_some_and(|m| m.has_gesture || m.height_owner || m.motion.is_some())
-                || hover_paints(snapshot, id)));
+                || meta.is_some_and(|m| m.has_gesture || m.height_owner || m.motion.is_some())));
     // The corners of the node's own shape, and its padding edge if it has a border.
     let (mut radii, mut widths) = (SQUARE, [0; 4]);
     #[cfg(feature = "glass")]

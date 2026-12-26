@@ -888,10 +888,11 @@ pub(crate) fn scroll_drag_start(plan: &Plan) -> bool {
 }
 
 /// Lists read offsets for windowing and edges. Plain scrollers need reports
-/// only for authored callbacks (LLP 1172.005 E2).
+/// only for authored callbacks (LLP 1172.005 E2), such as the `toggle` of a row's swipe.
 pub fn reports(plan: &Plan) -> bool {
     has_node(plan, NodeType::List)
         || exact_core_plan::uses_scroll_metrics(plan)
+        || exact_core_plan::presentation::has_swipe_toggles(plan)
         || plan.handlers.iter().any(|handler| {
             matches!(
                 handler.event,

@@ -8,8 +8,6 @@ internal typealias ListLanding = () -> Pair<Float, Float>?
 internal class CanvasHitResult(
     private val rootOverride: Int = 0,
     private val wheel: Boolean = false,
-    /** Takes every element at the point, for a look that a pointer shows. Each box counts, painted or not. */
-    val over: HashSet<Int>? = null,
 ) : AtomHit() {
     var pressableId = 0
     var pressableGen = 0
@@ -63,7 +61,6 @@ internal class CanvasHitResult(
 
     // The hit unwinds from child to parent. An outer policy cannot revoke an inner pan.
     fun include(node: SceneNode) {
-        if (HOVER_LOOK) over?.add(node.id)
         if (TOGGLES) meet(node)
         if (KEY_SURFACES) meetKeys(node)
         if (CONTEXT_MENUS && contextId == 0 && node.asksContext) contextId = node.id
@@ -148,13 +145,12 @@ internal fun hitTestScene(
     hiddenReorderRowId: Int = 0,
     editorId: Int = 0,
     wheel: Boolean = false,
-    over: HashSet<Int>? = null,
 ): CanvasHitResult {
     // Android already tested the editor and its viewport clip in pixels.
     // Rounding or a layout transition can put that point outside the scene boxes.
     val fieldPath = if (editorId == 0) null else hashSetOf(editorId).also { scene.markAncestors(editorId, it) }
     if (HIT_SLOP) scene.run { indexHitSlop() }
-    val result = CanvasHitResult(rootOverride = renderRootOverride, wheel = wheel, over = over)
+    val result = CanvasHitResult(rootOverride = renderRootOverride, wheel = wheel)
     val hasActiveModal = scene.hasActiveModalEntry()
     if (renderRootOverride != 0) {
         val root = scene.nodes[renderRootOverride]
@@ -236,16 +232,14 @@ private fun hitTestNode(
     hiddenReorderRowId: Int = 0,
     fieldPath: Set<Int>? = null,
 ): Boolean {
-    val hovers = HOVER_LOOK && out.over != null
-    if ((NATIVE_CONTROLS && node.nativeControl) || node.isCovered || (node.isDialogRoot && !allowDialogRoot) ||
-        node.unseen && !hovers ||
+    if ((NATIVE_CONTROLS && node.nativeControl) || node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.unseen ||
         (EXACT_NATIVE_VIEWS_ENABLED && hiddenReorderRowId != 0 && node.id == hiddenReorderRowId)
     ) {
         return false
     }
     if (node.inert && !hasActiveModal) return false
     val gt = transformFor(node.id)
-    if ((EXACT_NATIVE_VIEWS_ENABLED || node.hasKeyframes) && node.foundOpacity(gt) <= 0f && !hovers) return false
+    if ((EXACT_NATIVE_VIEWS_ENABLED || node.hasKeyframes) && node.foundOpacity(gt) <= 0f) return false
     val effH = gt.heightOr(node.shownHeight)
     val column = scene.columnOf(node.id)
     val colX = column?.colX ?: 0f
@@ -358,7 +352,7 @@ private fun hitTestNode(
         out.include(node)
         return true
     }
-    if (INLINE_ATOMS && !hovers && out.pressAtom(node, sx, sy, nx, ny)) return true
+    if (INLINE_ATOMS && out.pressAtom(node, sx, sy, nx, ny)) return true
     if (TEXT_SELECTION && node.isSelectable) {
         out.textId = node.id
         out.hitAny = true
@@ -366,7 +360,7 @@ private fun hitTestNode(
         return true
     }
     val pressable = (node.isPressable || SLIDERS && node.kind == KIND_RANGE) && !node.isDisabled
-    if (!hovers && !node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
+    if (!node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
         node.bgColor == 0 && (!EXACT_GRADIENTS_ENABLED || !scene.gradients.isPainted(node.id)) &&
         !pressable && node.hitPolicy == 0 && !(TOGGLES && node.isToggleLabel) && !(CONTEXT_MENUS && node.asksContext) &&
         !(KEY_SURFACES && node.takesKeys)) return false
