@@ -80,6 +80,9 @@ impl DropTokens {
             let on = [text, ("record", record), ("accept", self.listed)];
             out += &script(include_str!("drag.js"), &on);
         }
+        if self.files {
+            out += &script(include_str!("drop-guard.js"), &[]);
+        }
         out
     }
 }
