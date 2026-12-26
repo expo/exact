@@ -4,11 +4,10 @@ import AppKit
 /// AppKit's table, unless the row leaves the focus where it is.
 @MainActor func focusMacList(_ row: SceneControlView) {
   guard let scene = row.enclosingSessionView()?.snapshot, let window = row.window,
-    selectionState(scene, row.nodeId) & macBoundRowMask != 0,
-    !macRetainsFocus(scene, row.nodeId)
+    selectionState(scene, row.nodeId) & macBoundRowMask != 0, !macRetainsFocus(scene, row.nodeId)
   else { return }
   let owners = sequence(first: row as NSView, next: \.superview)
-  guard let list = owners.first(where: { ($0 as? SceneScrollView)?.selects == true }),
+  guard let list = owners.first(where: { ($0 as? FlippedDocumentView)?.selects == true }),
     window.firstResponder !== list
   else { return }
   window.makeFirstResponder(list)
@@ -19,13 +18,14 @@ import AppKit
   return authored?.state ?? 0
 }
 
-extension SceneScrollView {
+/// `NSScrollView` hands the focus to its document view, and Tab goes on from there.
+extension FlippedDocumentView {
   fileprivate var selects: Bool {
-    guard let scene = host?.snapshot else { return false }
-    return selectionState(scene, nodeId) & macBoundListMask != 0
+    guard let scroll = scrollOwner, let scene = scroll.host?.snapshot else { return false }
+    return selectionState(scene, scroll.nodeId) & macBoundListMask != 0
   }
 
-  override var acceptsFirstResponder: Bool { selects || super.acceptsFirstResponder }
+  override var acceptsFirstResponder: Bool { selects }
 
   // Edit > Select All looks for the first responder that has the method.
   override func responds(to selector: Selector!) -> Bool {
@@ -35,27 +35,37 @@ extension SceneScrollView {
   override func selectAll(_ sender: Any?) { _ = move(8) }
 
   override func keyDown(with event: NSEvent) {
-    guard selects else { return super.keyDown(with: event) }
+    guard selects, let scroll = scrollOwner, let key = event.specialKey else {
+      return super.keyDown(with: event)
+    }
     let flags = event.modifierFlags
-    switch event.specialKey {
-    case .upArrow?, .downArrow?:
+    let clip = scroll.contentView
+    let (at, end) = (clip.scrollPosition, clip.scrollRange.height)
+    let page = max(1, clip.bounds.height - scroll.verticalPageScroll)
+    func show(_ y: CGFloat) { scroll.revealPosition(CGPoint(x: at.x, y: min(end, max(0, y)))) }
+    switch key {
+    case .upArrow, .downArrow:
       // The bits of `keys` in the engine's `selection.rs`.
-      let key =
-        (event.specialKey == .upArrow ? 1 : 0) | (flags.contains(.shift) ? 2 : 0)
-        | (flags.contains(.option) ? 4 : 0)
-      if !move(key) { nextResponder?.keyDown(with: event) }
-    case .home?, .end?, .pageUp?, .pageDown?: super.keyDown(with: event)
-    // A scroll view would scroll for Space. The app and the window have these keys.
-    default: nextResponder?.keyDown(with: event)
+      let moved = move(
+        (key == .upArrow ? 1 : 0) | (flags.contains(.shift) ? 2 : 0)
+          | (flags.contains(.option) ? 4 : 0))
+      if !moved { super.keyDown(with: event) }
+    case .home: show(0)
+    case .end: show(end)
+    case .pageUp: show(at.y - page)
+    case .pageDown: show(at.y + page)
+    default: super.keyDown(with: event)
     }
   }
 
   private func move(_ key: Int) -> Bool {
-    guard let host, let session = host.session else { return false }
+    guard let scroll = scrollOwner, let host = scroll.host, let session = host.session else {
+      return false
+    }
     host.flushPendingFocusOut()
-    guard let scene = host.snapshot, let node = scene.node(nodeId) else { return false }
+    guard let scene = host.snapshot, let node = scene.node(scroll.nodeId) else { return false }
     let target = ExactSceneTarget(
-      revision: scene.header.revision, node: nodeId, generation: node.generation)
+      revision: scene.header.revision, node: node.node, generation: node.generation)
     let kind = SceneNativeEvent.controlchange.rawValue
     guard postAppNativeEvent(session, target, kind, String(key), scene) else { return false }
     host.take()

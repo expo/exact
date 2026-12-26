@@ -35,7 +35,7 @@ extension ExactMacAppDelegate {
       precondition(row.isAccessibilitySelected() == [1, 3, 4].contains(i))
     }
     // The list has the focus now, and the app still gets the keys that a table has no use for.
-    guard window.firstResponder is SceneScrollView else {
+    guard window.firstResponder is FlippedDocumentView else {
       fatalError("the focus is on \(String(describing: window.firstResponder))")
     }
     window.sendEvent(

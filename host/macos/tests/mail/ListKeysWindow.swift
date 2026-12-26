@@ -64,7 +64,7 @@ extension ExactMacAppDelegate {
 
     click("A")
     until("click A") { text("selected") == "A" }
-    check(window.firstResponder === cards, "a click focuses the list")
+    check(window.firstResponder === cards.flippedDoc, "a click focuses the list")
     down(.shift)
     until("Shift-Down leaves out B") { text("selected") == "A,C" }
     until("C is in view") { shows("C", in: cards) }
@@ -90,11 +90,11 @@ extension ExactMacAppDelegate {
 
     // Tab goes from the field to each list, and out of the second one.
     key(.tab, 48)
-    check(window.firstResponder === cards, "Tab to the cards")
+    check(window.firstResponder === cards.flippedDoc, "Tab to the cards")
     key(.tab, 48)
-    check(window.firstResponder === decks, "Tab to the decks")
+    check(window.firstResponder === decks.flippedDoc, "Tab to the decks")
     key(.tab, 48)
-    check(window.firstResponder !== decks, "Tab out of the decks")
+    check(window.firstResponder !== decks.flippedDoc, "Tab out of the decks")
     check(window.makeFirstResponder(decks), "the decks")
 
     // One optional key is a single selection.
