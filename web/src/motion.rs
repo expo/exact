@@ -182,6 +182,7 @@ pub(crate) struct Motion {
     tap_position: bool,
     photo_geometry: bool,
     photo_release: bool,
+    percent_knee: bool,
 }
 
 impl Motion {
@@ -402,7 +403,8 @@ impl Motion {
 
     fn admit(plan: &Plan, census: &mut crate::census::Census) -> Self {
         use crate::{diagnostic, plan::bindings, regions};
-        use exact_core_plan::{presentation::has_gesture, BindingKey};
+        use exact_core_plan::presentation::{has_gesture, percent_knees};
+        use exact_core_plan::BindingKey;
         use EventKind as E;
 
         let mut motion = std::mem::take(&mut census.motion);
@@ -458,6 +460,7 @@ impl Motion {
             }
         }
         motion.surface |= motion.photo_geometry || motion.photo_release;
+        motion.percent_knee = motion.surface && percent_knees(plan);
         motion.wasm |= motion.reorder || motion.surface;
         motion
     }
@@ -494,6 +497,7 @@ impl Motion {
                 ("tiles", tiles),
                 ("order", motion.reorder),
                 ("release", motion.photo_release),
+                ("percent", motion.percent_knee),
             ] {
                 module = crate::routes::select_template(&module, choice, selected).into();
             }
@@ -856,6 +860,22 @@ mod tests {
         fs::write(root.join("rust-toolchain.toml"), "new pin")?;
         assert_ne!(motion_build(root, root)?.0, first);
         Ok(())
+    }
+
+    #[test]
+    fn only_a_page_with_a_percent_knee_measures_its_elements() {
+        for (gesture, measures) in [
+            ("swipe(both, knee=25%, commit=200)", true),
+            ("swipe(both, knee=64, commit=200)", false),
+            ("pan(x)", false),
+        ] {
+            let source =
+                format!("component App:\n  view:\n    box gesture=\"{gesture}\" width=\"50%\"\n");
+            let plan = contract::compile(&source).unwrap();
+            let motion = Motion::admit(&Plan::new(&plan), &mut Default::default());
+            assert!(motion.surface);
+            assert_eq!(motion.percent_knee, measures, "{gesture}");
+        }
     }
 
     #[test]
