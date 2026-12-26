@@ -307,7 +307,7 @@ pub(super) fn project<const MOTION: bool>(
             }
             ancestor = scene.parent(id);
         }
-        let hovered = native::hover::paints(scene, node);
+        let hovered = paint::hover_paints(scene, node);
         moving |= hovered;
         if motion.is_some() || hovered {
             movers.insert(node);
@@ -321,7 +321,7 @@ pub(super) fn project<const MOTION: bool>(
             || item
                 .children
                 .iter()
-                .any(|&id| native::hover::paints(scene, id));
+                .any(|&id| paint::hover_paints(scene, id));
         let raised = scene
             .row::<exact_scene::PaintOrder>(node)
             .is_some_and(|(r, _)| r.rank > 1);

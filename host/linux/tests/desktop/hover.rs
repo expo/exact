@@ -40,11 +40,16 @@ struct Page {
 
 impl Page {
     fn open() -> Self {
-        let host = super::motion::boot(PAGE);
         let ids = [
             "card", "inside", "row", "dot", "label", "inherits", "press", "faded", "off",
         ];
-        let targets = ids.map(|id| (id, super::target(&host, id))).to_vec();
+        Self::of(PAGE, &ids)
+    }
+
+    fn of(source: &str, ids: &[&'static str]) -> Self {
+        let host = super::motion::boot(source);
+        let targets = ids.iter().map(|&id| (id, super::target(&host, id)));
+        let targets = targets.collect();
         let frames = replies_with::<true>(host, [Action::End].into_iter(), Options::default());
         let mut state = super::semantics::button_window(mpsc::channel().0);
         state.window.set_default_size(400, 300);
@@ -166,6 +171,69 @@ fn an_element_changes_its_texts_and_the_children_that_it_names() {
     assert_eq!(row(), (0, plain));
     assert_eq!(page.pixel("press", 5., 5.), RED);
     assert_eq!(page.ink("press"), [0., 1., 0.]);
+}
+
+/// Boxes whose `:hover` changes only the text colour.
+const INKED: &str = r##"component App:
+  view:
+    column width=400 height=300:
+      view testId="filled" width=100 height=40 background-color="#0000ff":
+        :hover:
+          color="#ff0000"
+        view width=20 height=20 background-color="#ffff00"
+        text "Text" testId="text"
+      view testId="edged" width=100 height=40 box-sizing="border-box" border="2px solid" color="#000000":
+        :hover:
+          color="#ff0000"
+      view testId="around" width=200 height=80 color="#000000":
+        :hover:
+          color="#ff0000"
+        button testId="own" appearance="none" padding=0 width=100 height=40 box-sizing="border-box" border="2px solid":
+          text "Own" color="#0000ff"
+"##;
+
+#[test]
+fn a_box_with_only_a_hovered_text_colour_keeps_its_fill() {
+    let host = super::motion::boot(INKED);
+    let [filled, edged] = ["filled", "edged"].map(|id| super::target(&host, id));
+    let frames = replies_with::<true>(host, [Action::End].into_iter(), Options::default());
+    let Background::Fills(quads) = frames[0].background.as_ref().unwrap() else {
+        panic!("a page of boxes is drawn as fills");
+    };
+    let drawn = |rgba| {
+        let on_ground = quads.iter().filter(|q| q.rgba == rgba).count();
+        let boxes = frames[0].controls.iter().filter_map(|c| c.background);
+        on_ground + boxes.filter(|p| p.background_light == rgba).count()
+    };
+    assert_eq!([drawn(0x0000ffff), drawn(0xffff00ff)], [1, 1], "{quads:x?}");
+    // A border in the text's colour changes with it, so a widget draws it.
+    let control = |target| {
+        frames[0]
+            .controls
+            .iter()
+            .find(|c| c.target == target)
+            .unwrap()
+    };
+    assert!(control(filled).background.is_none());
+    assert_eq!(control(edged).background.unwrap().top, 2.);
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn a_border_in_the_text_colour_follows_the_ink_of_its_own_box() {
+    let page = Page::of(INKED, &["filled", "text", "edged", "around", "own"]);
+    let edges = || ["edged", "own"].map(|id| page.pixel(id, 50., 1.));
+    assert_eq!(edges(), [0xff000000; 2]);
+    page.enter(Some("edged"));
+    assert_eq!(edges(), [RED, 0xff000000]);
+    // The pointer is over the box around the button, and not over the button.
+    page.enter(Some("around"));
+    assert_eq!(edges(), [0xff000000, RED]);
+    page.enter(Some("own"));
+    assert_eq!(edges(), [0xff000000, RED]);
+    page.enter(Some("text"));
+    assert_eq!(edges(), [0xff000000; 2]);
+    assert_eq!(page.ink("text"), [1., 0., 0.]);
 }
 
 #[gtk4::test]

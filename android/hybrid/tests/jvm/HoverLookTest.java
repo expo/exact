@@ -24,6 +24,8 @@ final class HoverLookTest {
     private final SceneNode first = box(2, 1, 0, 200, 100);
     private final SceneNode second = box(3, 1, 100, 200, 100);
     private final SceneNode child = box(4, 2, 20, 40, 20);
+    /** The window, which reaches below the canvas as it does below a sheet. */
+    private final FrameLayout root = new FrameLayout(context);
     private final FieldScrollLayout parent = new FieldScrollLayout(context);
     private final ExactCanvasView canvas;
     private int reports, overlayFill;
@@ -44,6 +46,7 @@ final class HoverLookTest {
         canvas.setSizeForTest(400, 700);
         canvas.setVideoTransformListener$main(() -> { overlayFill = first.getBgColor(); return Unit.INSTANCE; });
         parent.addView(canvas, new FrameLayout.LayoutParams(400, 700));
+        root.addView(parent, new FrameLayout.LayoutParams(400, 700));
         SystemClock.setUptimeMillisForTest(now);
     }
 
@@ -76,8 +79,8 @@ final class HoverLookTest {
     private void pointer(int action, float y, int source) {
         var event = MotionEvent.obtain(1, now, action, 10, y, 0);
         event.setSource(source);
-        if (action < ACTION_HOVER_MOVE) parent.dispatchTouchEvent(event);
-        else parent.dispatchHoverEvent(event);
+        if (action < ACTION_HOVER_MOVE) root.dispatchTouchEvent(event);
+        else root.dispatchGenericMotionEvent(event);
         event.recycle();
     }
 
@@ -146,7 +149,12 @@ final class HoverLookTest {
         t.expect(RESTING, LOOK, "over the second");
         t.pointer(ACTION_HOVER_EXIT, 150, InputDevice.SOURCE_MOUSE);
         t.after(60);
-        t.expect(RESTING, RESTING, "after the pointer left");
+        t.expect(RESTING, RESTING, "after the pointer left the window");
+        t.hover(5);
+        t.expect(LOOK, RESTING, "back in the window");
+        t.hover(750);
+        t.after(60);
+        t.expect(RESTING, RESTING, "beside the canvas in the same window");
         check(t.canvas.frameForTest == null, "a look without a transition asked for frames");
         check(t.reports == 0, "the pointer reached the session");
     }
@@ -157,6 +165,7 @@ final class HoverLookTest {
         t.fill(t.first, 2);
         t.pointer(ACTION_HOVER_ENTER, 5, InputDevice.SOURCE_TOUCHSCREEN);
         t.expect(RESTING, RESTING, "a finger that explores");
+        t.pointer(ACTION_HOVER_EXIT, 5, InputDevice.SOURCE_TOUCHSCREEN);
         t.pointer(ACTION_DOWN, 5, InputDevice.SOURCE_TOUCHSCREEN);
         t.expect(RESTING, RESTING, "a finger that touches");
         t.pointer(ACTION_CANCEL, 5, InputDevice.SOURCE_TOUCHSCREEN);

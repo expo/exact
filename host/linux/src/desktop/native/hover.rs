@@ -10,8 +10,10 @@ pub(in crate::desktop) struct Hover {
     over: Option<u32>,
     /// The same for the text colour.
     ink_over: Option<u32>,
-    /// `ink_over` is inside `over`.
-    ink_inside: bool,
+    /// The same for the sides of the border that follow the control's own colour.
+    edge_over: Option<u32>,
+    /// `edge_over` is inside `over`.
+    edge_inside: bool,
     flags: u32,
     opacity: f32,
     scale: [f32; 2],
@@ -42,12 +44,6 @@ pub(in crate::desktop) fn owners(scene: &Snapshot) -> std::collections::HashSet<
 pub(in crate::desktop) fn ink_owner(scene: &Snapshot, node: u32) -> Option<u32> {
     let (row, _) = scene.row::<HoverFeedback>(node)?;
     (row.flags & flag::HAS_INK != 0).then(|| above(scene, node, row.ink_up))?
-}
-
-/// Whether `node` needs a widget of its own to change under the pointer.
-pub(in crate::desktop) fn paints(scene: &Snapshot, node: u32) -> bool {
-    let row = scene.row::<HoverFeedback>(node);
-    row.is_some_and(|(row, _)| row.flags & !(flag::HAS_INK | 15 << flag::INK_SIDE_SHIFT) != 0)
 }
 
 impl Hover {
@@ -83,7 +79,8 @@ impl Hover {
         let over = |id, up| above(scene, id, up).filter(|&id| id != node && id != text);
         hover.over = over(node, own.up);
         hover.ink_over = over(text, caption.ink_up);
-        hover.ink_inside = caption.ink_up < own.up + u32::from(text != node);
+        hover.edge_over = over(node, own.ink_up);
+        hover.edge_inside = own.ink_up < own.up;
         hover.ink = pick(caption.ink_light, caption.ink_dark, caption.roles >> 8);
         hover.background = pick(own.bg_light, own.bg_dark, own.roles);
         let sides = [
@@ -161,19 +158,19 @@ impl Hover {
                 push_insets(css, &self.bordered(border, changed));
             }
         };
-        let same = self.over == self.ink_over;
-        edges(
-            &mut paint,
-            if self.ink_inside && !same {
-                own
-            } else {
-                own | inked
-            },
-        );
-        edges(&mut ink, if self.ink_inside { own | inked } else { inked });
+        let both = own | inked;
+        edges(&mut paint, if self.edge_inside { own } else { both });
+        let mut edge = String::new();
+        if inked != 0 {
+            edges(&mut edge, if self.edge_inside { both } else { inked });
+        }
         let mut css = format!("* {{{rest} transition: {timing};}}");
-        let mut rules = [(self.ink_over, ink), (self.over, paint)];
-        if self.ink_inside && !same {
+        let mut rules = [
+            (self.ink_over, ink),
+            (self.edge_over, edge),
+            (self.over, paint),
+        ];
+        if self.edge_inside {
             rules.reverse();
         }
         for (over, properties) in rules {
