@@ -50,6 +50,14 @@ fn sent_state(n: &Node) -> (u32, bool) {
 }
 
 impl Session {
+    /// The value of a button. It travels where a field has its placeholder, after U+0001.
+    #[cfg(exact_access_options)]
+    fn button_value(&self, id: u32) -> Option<String> {
+        let (_, row) = self.snapshot.row::<exact_scene::AdvisoryTitle>(id)?;
+        let value = row.splitn(4, '\u{1}').nth(3)?;
+        (!value.is_empty()).then(|| format!("\u{1}{value}"))
+    }
+
     fn scroll_feedback(&self, id: u32) -> (f32, f32, bool) {
         let across = self.engine().reports_scroll_x(id);
         let (lo, hi) = (self.quiet_interval(id)).unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
@@ -476,6 +484,8 @@ impl Session {
             mark_rows!(access_actions, MASK_META_STR);
             #[cfg(exact_access_sets)]
             mark_rows!(access_sets, MASK_META_STR);
+            #[cfg(exact_access_options)]
+            mark_rows!(advisory_titles, MASK_META_STR);
             #[cfg(all(exact_native, any(exact_android_shortcuts, not(target_os = "android"))))]
             mark_rows!(shortcuts, MASK_META_STR);
             #[cfg(all(exact_native, exact_android_frames))]
@@ -548,6 +558,8 @@ impl Session {
                     Some(Table::AccessActions) => MASK_META_STR,
                     #[cfg(exact_access_sets)]
                     Some(Table::AccessSet) => MASK_META_STR,
+                    #[cfg(exact_access_options)]
+                    Some(Table::AdvisoryTitle) => MASK_META_STR,
                     #[cfg(all(
                         exact_native,
                         any(exact_android_shortcuts, not(target_os = "android"))
@@ -1140,8 +1152,15 @@ impl Session {
                 #[cfg(not(exact_canvas_images))]
                 let image_url = "";
                 push_str(&mut buf, &image_url);
+                #[cfg(exact_access_options)]
+                let value = self.button_value(id);
+                #[cfg(not(exact_access_options))]
+                let value = None::<String>;
                 #[cfg(exact_native)]
-                push_row_str(&mut buf, self.snapshot.row::<FieldHints>(id));
+                match value {
+                    Some(value) => push_str(&mut buf, &value),
+                    None => push_row_str(&mut buf, self.snapshot.row::<FieldHints>(id)),
+                }
                 #[cfg(not(exact_native))]
                 push_str(&mut buf, "");
                 // Optional paint records precede the field tag (0..=7). Missing records

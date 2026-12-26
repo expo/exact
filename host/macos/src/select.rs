@@ -258,7 +258,7 @@ selection_flags! {
         clipboard_writer: true from exact_core_plan::clipboard_writer_required(plan),
         header_default: true [hint] from selection::header_default(plan),
         title_segments: true from selection::headers::controls(plan).segments,
-        button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels]),
+        button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels, PropId::AccessibilityValue]),
         access_options: true from exact_core_plan::access_options(plan),
         invokers: true,
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),

@@ -599,6 +599,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("HitSlopStubKt.class")).unwrap();
     fs::remove_file(android.join("ElementActionsStubKt.class")).unwrap();
     fs::remove_file(android.join("AccessSetsStubKt.class")).unwrap();
+    fs::remove_file(android.join("ButtonValueStubKt.class")).unwrap();
     fs::remove_file(android.join("NodeViewsStubKt.class")).unwrap();
     fs::remove_file(android.join("SpinbuttonStubKt.class")).unwrap();
     fs::remove_file(android.join("PressFeedbackStubKt.class")).unwrap();
@@ -686,6 +687,7 @@ object PlainStubParityTest {
                 "HitSlopStubKt",
                 "ElementActionsStubKt",
                 "AccessSetsStubKt",
+                "ButtonValueStubKt",
                 "SharedElementsStub",
                 "ExitMotionStub",
                 "NodeViewsStubKt",

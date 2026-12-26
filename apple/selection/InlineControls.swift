@@ -24,6 +24,15 @@ func inlineTextType(_ host: SessionView, _ node: ExactSceneNode, _ type: UIView.
   return lineBox(control.fragments, line, host.snapshot, UInt32(control.tag))
 }
 
+/// Where a control in a paragraph begins, on the screen. Its frame also spans words between the
+/// lines of its own.
+@MainActor func firstLine(_ view: NSObject) -> CGRect? {
+  guard let control = view as? InlineControl, let first = control.fragments.first else {
+    return nil
+  }
+  return UIAccessibility.convertToScreenCoordinates(first, in: control)
+}
+
 /// The box of an inline element in one line, from its parts, with its border above and below.
 @MainActor func lineBox(_ parts: [CGRect], _ line: CGRect, _ scene: Snapshot?, _ id: UInt32)
   -> CGRect
@@ -46,6 +55,7 @@ func inlineTextType(_ host: SessionView, _ node: ExactSceneNode, _ type: UIView.
 @inline(__always) private func holdsAtomControls<T>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func layAtoms<T>(_: some UIView, _: T) -> [CGRect] { [] }
 @inline(__always) private func isAtomControl(_: some UIView) -> Bool { false }
+@MainActor @inline(__always) private func authoredTouch<T: UIView>(_: T) -> CGPoint? { nil }
 
 // A control named by styled descendants speaks the same collapsed runs as its paragraph.
 @MainActor func nameInlineControl(_ host: SessionView, _ id: UInt32) {
@@ -96,9 +106,8 @@ final class InlineControl: SceneControlBase {
 
   override var accessibilityActivationPoint: CGPoint {
     get {
-      guard let first = fragments.first else { return super.accessibilityActivationPoint }
-      let rect = UIAccessibility.convertToScreenCoordinates(first, in: self)
-      return CGPoint(x: rect.midX, y: rect.midY)
+      guard let rect = firstLine(self) else { return super.accessibilityActivationPoint }
+      return authoredTouch(self) ?? CGPoint(x: rect.midX, y: rect.midY)
     }
     set { super.accessibilityActivationPoint = newValue }
   }

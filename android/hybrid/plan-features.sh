@@ -14,6 +14,7 @@ plan_answers \
     --has-border-patterns \
     --has-box-shadows \
     --has-bundle-version \
+    --has-button-value \
     --has-caret-color \
     --has-catalogs \
     "--has-clipboard-writer=$app_dir/app.json" \
@@ -122,6 +123,7 @@ read -r \
     has_border_patterns \
     has_shadows \
     has_bundle_version \
+    has_button_value \
     has_caret_color \
     has_catalogs \
     has_clipboard \

@@ -200,6 +200,7 @@ impl SwiftHooks {
                 | "editor-hints"
                 | "disclosure-access"
                 | "input-labels"
+                | "button-value"
                 | "activation-point"
         );
         self.notes_acceptance = development && app == "notes" && !is_resident;
