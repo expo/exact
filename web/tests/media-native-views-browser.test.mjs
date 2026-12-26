@@ -6,7 +6,7 @@
 //    Contract state, clean `destroy` on unmount, and nonce-dropped post-destroy events.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, resolve } from 'node:path';
 import { cdpBrowser, suiteBrowser } from '../../tools/browser/launch.mjs';
@@ -428,7 +428,8 @@ export default {
         : url.pathname === '/' && !url.search ? routedSite : mediaSite;
       const rel = prefix ? url.pathname.slice(prefix.length - 1) : url.pathname;
       const clean = rel === '/' ? 'index.html' : rel.replace(/^\/+/, '');
-      const full = resolve(siteRoot, clean);
+      // A page names its pictures from the root of its site.
+      const full = [siteRoot, placesSite].map(dir => resolve(dir, clean)).find(file => existsSync(file)) ?? clean;
       try {
         if (prefix === '/changed/' && rel.startsWith('/exact-pkg/local/hardware/')) {
           return new Response('globalThis.replaced = true;\n' + readFileSync(full, 'utf8'), {
