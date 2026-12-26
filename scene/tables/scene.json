@@ -1114,6 +1114,27 @@
       ]
     },
     {
+      "name": "Color",
+      "from": [
+        "TextInput:Color"
+      ],
+      "role": "none",
+      "drawn_by_role": true,
+      "flags": [
+        "pressable",
+        "focusable"
+      ],
+      "tier": {
+        "uikit": "View",
+        "painted": "View",
+        "android": "Nothing"
+      },
+      "presented": [
+        "uikit"
+      ],
+      "uikit_catalogue": "native"
+    },
+    {
       "name": "Field",
       "from": [
         "TextInput"

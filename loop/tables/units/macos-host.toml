@@ -114,6 +114,7 @@ paths = [
     "apple/motion/LocalTransfer.swift",
     "apple/motion/LocalDrop.swift",
     "apple/scene/ActionButtons.swift",
+    "apple/scene/ColorChoice.swift",
     "apple/scene/MarkdownWire.swift",
     "apple/scene/PickedFiles.swift",
     "apple/scene/PickerValue.swift",

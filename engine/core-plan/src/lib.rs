@@ -110,6 +110,15 @@ const VIDEO_PICTURE: bool = cfg!(any(
     exact_video_picture,
     not(any(exact_core_product, target_os = "android"))
 ));
+/// Whether this product can draw the system's colour well, as UIKit and AppKit do.
+pub const COLOR_WELLS: bool = cfg!(all(
+    exact_native,
+    not(target_os = "linux"),
+    any(
+        exact_color_input,
+        not(any(exact_core_product, exact_android_canvas))
+    )
+));
 /// Whether a reveal can run an action with its result (LLP 1070.000 §1).
 const REVEAL_RESULTS: bool = cfg!(any(not(exact_core_product), exact_reveal_results));
 /// Whether a field gives an action its range and takes it back (LLP 1258.001 D3.2).
@@ -165,7 +174,7 @@ pub use sites::{
     button_symbol, implicit_control_size, measured_button_style, needs_button_face,
     needs_button_metrics, needs_system_spacing, writes_system_spacing,
 };
-pub use sites::{needs_slider, needs_stepper};
+pub use sites::{needs_color_well, needs_slider, needs_stepper};
 pub mod visibility;
 pub use exact_scroll_placement::{
     Ack as PlacementAck, Payload as PlacementPayload, Request as PlacementRequest,
