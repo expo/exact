@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { engine } from '../src/motion-runtime.js';
 import { publishGestures } from './support/browser.mjs';
 
@@ -359,5 +360,57 @@ test('motion can open and close with a static media query or an empty module', a
   } finally {
     globalThis.matchMedia = matchMedia;
     globalThis.__files = __files;
+  }
+});
+
+test('a page plays the cues of a swipe as the motion crate does', async () => {
+  const table = readFileSync(new URL('../../motion/tests/it/gesture/swipe-cues.txt', import.meta.url), 'utf8')
+    .split('\n').filter(line => line && !line.startsWith('#'));
+  expect(table.length).toBeGreaterThan(10);
+  const saved = {files: globalThis.__files, vibrate: navigator.vibrate};
+  globalThis.__files = () => wasmBytes;
+  let now = 0, shown;
+  const pulses = [];
+  navigator.vibrate = pattern => pulses.push(pattern);
+  try {
+    for (const knee of ['64', '25%']) for (const line of table) {
+      const [side, first, ...steps] = line.split(' ');
+      const swipe = choice => `swipe(${side}, haptic=${choice}, knee=${knee})`;
+      const el = makeFakeElement(1);
+      el.offsetWidth = 256;
+      el.$swipe = () => shown.push('right');
+      el.$swipeleft = () => shown.push('left');
+      const mo = await engine({views: new Map([[1, el]]), viewId: () => 1, wall: () => now, controller: {animate() {}}});
+      mo.observe(1, ['0px 0px', 1, 0, 1, null]);
+      mo.gesture(el, swipe(first), {onHaptic: ({kind}) => { shown[shown.length - 1] += {'impact-light': '!', commit: '*'}[kind]; }});
+      const send = (type, x) => el.dispatch({type, clientX: 105 + x, clientY: 20, timeStamp: now += 100});
+      let x = 0;
+      send('pointerdown', -5);
+      send('pointermove', 0);
+      shown = [side, first];
+      for (const step of steps.slice(0, -1)) {
+        if (step[0] === '=') {
+          expect(mo.retune(el, swipe(step.slice(1)))).toBe(true);
+          shown.push(step);
+          continue;
+        }
+        shown.push(String(x = parseFloat(step)));
+        send('pointermove', x);
+      }
+      const sent = shown.length;
+      send('pointerup', x);
+      if (shown.length === sent) shown.push('none');
+      expect(shown.join(' '), knee).toBe(line);
+      const cues = line.match(/[!*]/g) ?? [];
+      expect(pulses.splice(0)).toEqual(cues.map(cue => cue === '!' ? 12 : [12, 60, 12]));
+      for (const other of [`swipe(${side}, knee=65)`, `swipe(${side}, haptic=loud, knee=${knee})`, null]) {
+        expect(mo.retune(el, other)).toBe(false);
+      }
+      expect(mo.gesture(el, `swipe(${side}, haptic=loud, knee=${knee})`)).toBeNull();
+      mo.close();
+    }
+  } finally {
+    globalThis.__files = saved.files;
+    navigator.vibrate = saved.vibrate;
   }
 });
