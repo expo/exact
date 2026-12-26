@@ -134,6 +134,8 @@ mod range_commits;
     any(not(exact_core_product), exact_text_ranges)
 ))]
 pub use range_commits::RangeCommit;
+#[cfg(exact_motion_results)]
+mod motion_results;
 #[cfg(not(exact_native))]
 mod publisher;
 mod refusal;

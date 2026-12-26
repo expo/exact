@@ -84,6 +84,9 @@ pub(super) struct WindowState {
     pub(super) missed_reveal: Option<String>,
     #[cfg(not(exact_core_no_std))]
     pub(super) in_flight_host_commands: Option<(exact_scene::Acknowledgement, Vec<HostCommand>)>,
+    /// The motions that the host has yet to answer for.
+    #[cfg(exact_motion_results)]
+    pub(super) motions: Vec<super::motion_results::Motion>,
     /// The mutations that wait for the host's answer to a [`HostCommand::CommitRange`].
     #[cfg(all(
         not(exact_core_no_std),

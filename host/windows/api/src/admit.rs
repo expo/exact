@@ -907,7 +907,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 None,
             );
         }
-        if let Some(action) = exact_plan::command_result(name) {
+        if let Some(action) = name.strip_prefix(exact_plan::MOTION_THEN) {
+            report.refuse(
+                format!("Remove `motion(…, then={action})` from the Windows entry. Windows plays no transition, so each change already shows at once: do what `{action}` does in this action."),
+                None,
+            );
+        } else if let Some(action) = exact_plan::command_result(name) {
             report.refuse(
                 format!("Windows does not run `{action}` when a command names it in `then=` yet."),
                 None,
