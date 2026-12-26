@@ -361,6 +361,36 @@ On Linux, a right click on selectable text runs the closest `contextmenu` action
 
 On iOS, a long press on selectable text opens the text selection menu. Keep `user-select="text"` and put **Save sentence** on a separate button. On any other element, a long press or the secondary button of a trackpad runs the nearest `contextmenu` action. It does not press a button under the finger. As in a browser, a long press gives `button` -1, `buttons` 0 and `pointerType` `"touch"`.
 
+### Add an action to the selection menu
+
+On iOS and macOS, `-exact-menu="selection"` adds a button to the menu that the system shows for selected text in a field. The button also stays in the page:
+
+```contract
+component App:
+  state word = "library"
+  state start = 0
+  state end = 0
+  state asked = 0
+  action edit(value: string):
+    word = value
+  action select(e: InputEvent):
+    start = e.selectionStart
+    end = e.selectionEnd
+  action ask:
+    asked = asked + 1
+  view:
+    column:
+      input id="word" value=word input=edit selectionchange=select aria-label="Word"
+      button "Look Up" aria-controls="word" -exact-menu="selection" press=ask
+      text `asked ${asked} ${start}:${end}`
+```
+
+- Write the button directly after its `input` or `textarea`. Give the field a literal `id` and name it in the button's `aria-controls`. Several buttons can follow one field.
+- The menu offers the action for one unbroken selection while no input method is composing text. Choosing it does nothing if the text or the selection has changed since the menu opened.
+- Search fields, password fields, an `input` with `multiple` and an `input` whose `type` is not a literal cannot have a selection action. Put an ordinary button beside them.
+
+The web, Android, Linux and Windows refuse `-exact-menu="selection"`, even inside an `if page.platform` branch. For an app that also runs there, put the field and its button in a component and import it `by platform`, as in `use WordField from "./word.contract" by platform`. Keep an ordinary button in `word.contract`, and add `-exact-menu="selection"` in `word.ios.contract` and `word.macos.contract`. [Give a platform its own styles](styles.md#give-a-platform-its-own-styles) explains these files. Leave `selectionchange` out of the file that Android, Linux and Windows read, because they refuse it too.
+
 ### External links on macOS
 
 On macOS, a link to a website or a `mailto:` address has the usual Mac link actions without a menu of your own:
@@ -477,7 +507,7 @@ component Chapters:
 - On the web, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
 - There is no `scrollTo`.
 
-#### How a reveal ended
+### How a reveal ended
 
 Name an action with `then=` to learn how a `scrollIntoView` ended:
 
@@ -877,7 +907,7 @@ With a handle focused, press Space to lift, use the arrows to move, then press E
 
 Declare the gesture on the element that handles it. For a left swipe, use `gesture="swipe(left)" swipeleft=remove`. Linux refuses `touch-action="pan-y"` but accepts this gesture. On Linux, `longpress` works as the first step of a hold and drag (`gesture="long-press(duration=0.35); pan; sequence(0, 1)"`), and `dblclick` works on a photo with `gesture="photo-transform(min-scale=0.6, max-scale=3.0); tap(taps=2); simultaneous(0, 1)"`.
 
-On macOS, `dblclick` needs no `gesture`. Each click runs `press` at once, so one click can select a card and a double-click can edit it:
+On macOS, `dblclick` needs no `gesture` on its own, though an element that already has a `gesture` (such as a `swipe(...)`) must include `tap(taps=2)`. macOS refuses a `TapEvent` in `dblclick`. Take a `MouseEvent` in `press` and check `e.detail == 2` to read where the click was. Each click runs `press` at once, so one click can select a card and a double-click can edit it:
 
 ```contract
 component App:
