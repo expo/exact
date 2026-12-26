@@ -14,12 +14,7 @@ fn measured(port: u16) -> build::Product {
             below("feed"),
             below("one")
         );
-        // An iPhone page reads its safe area only if it covers the screen.
-        let root = "    column gap=8:\n";
-        assert_eq!(text.matches(root).count(), 1);
-        let covering =
-            "    column gap=8 viewport-fit=\"cover\" padding-top=\"env(safe-area-inset-top)\":\n";
-        let mut text = text.replacen(root, covering, 1);
+        let mut text = text.to_owned();
         for (at, more) in [
             ("type Clock = {", "type Screen = { safeAreaTop: number }\n"),
             (
@@ -35,7 +30,7 @@ fn measured(port: u16) -> build::Product {
                 "      if !signedIn && !pending(signInAttempt):\n",
                 r#"      text `Long ${long}`
       text `Short ${short}`
-      text `Inset ${screen.safeAreaTop > 0}`
+      text `Top ${screen.safeAreaTop}`
       button "Look" press=look
       scroll id="feed" height=300 scrollend=look:
         for i in range(40) key=i:
@@ -64,13 +59,16 @@ fn a_scroller_answers_in_a_signed_in_app() {
         &app.identifier,
         &[
             "launch",
-            "wait Inset true",
+            // The host lays the page out inside the safe area.
+            "wait Top 0",
             "tap Look",
             "wait Long true",
             "wait Short false",
             "tap Sign in",
             "sheet required",
             "wait Signed in as acct-a",
+            // Signing in shows a new view, whose state starts over.
+            "tap Look",
             "wait Long true",
             "swipe",
             "swipe",

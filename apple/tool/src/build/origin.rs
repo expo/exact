@@ -311,6 +311,14 @@ pub(super) struct HostCalls {
 }
 
 impl HostCalls {
+    pub(super) fn of(inputs: bool, native_hints: bool, explains: bool) -> Self {
+        Self {
+            native: inputs || native_hints,
+            measures: native_hints,
+            explains,
+        }
+    }
+
     /// Bind each entry of `prefix` to the name that the host calls.
     pub(super) fn bind(&self, prefix: &str, header: &mut String, registry: &mut String) {
         if self.native {

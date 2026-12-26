@@ -271,10 +271,15 @@ fn a_view_passes_on_what_its_host_measured() {
         left,
         ..Default::default()
     };
+    let wakes = app.signal.count();
     // SAFETY: the origin made the view and is live, for this call and those below.
     let owed =
         unsafe { host::exact_session_resize_with_insets(view, 390., 844., 16., edges(59., 0.)) };
     assert_eq!(owed, 1, "the window's insets");
+    assert!(
+        app.signal.count() > wakes,
+        "the host pumps what a handler asked for"
+    );
     let sample = ViewportSample {
         width: 390.,
         height: 844.,

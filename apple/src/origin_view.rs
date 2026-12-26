@@ -46,19 +46,34 @@ impl View {
         &mut self,
         report: impl FnOnce(&mut exact_apple_session::CoreEngine) -> Verdict,
     ) -> i32 {
-        let Some((verdict, ran)) = self.call(|engine| {
+        let owed = self.call(|engine| {
             let before = engine.next_turn_index();
-            let verdict = engine.measured(report);
+            let mut why = None;
+            let verdict = engine.measured(|core| {
+                // An earlier refusal must not explain this one.
+                core.take_measure_error();
+                let verdict = report(core);
+                why = core.take_measure_error();
+                verdict
+            });
             let ran = engine.next_turn_index() != before;
             match verdict {
-                Verdict::Accepted | Verdict::Idle | Verdict::StaleGeneration => Ok((verdict, ran)),
-                _ => Err(format!("{verdict:?}; supply finite dimensions and insets")),
+                Verdict::Accepted => Ok(true),
+                Verdict::Idle | Verdict::StaleGeneration => Ok(ran),
+                _ => {
+                    let why = why
+                        .as_deref()
+                        .unwrap_or("supply finite dimensions and insets");
+                    Err(format!("{verdict:?}; {why}"))
+                }
             }
-        }) else {
-            return -1;
-        };
+        });
         self.prune();
-        i32::from(ran || verdict == Verdict::Accepted)
+        if owed != Some(false) {
+            // A handler that ran may have asked for something.
+            self.post_released();
+        }
+        owed.map_or(-1, i32::from)
     }
 
     fn run_engine(&mut self) -> bool {

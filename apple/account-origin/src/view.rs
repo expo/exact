@@ -113,9 +113,13 @@ impl View {
     fn run(&mut self) -> bool {
         let ran = self.run_engine();
         if ran {
-            self.origin().woke();
+            self.post_released();
         }
         ran
+    }
+
+    fn post_released(&mut self) {
+        self.origin().woke();
     }
 
     /// Forget every turn the engine recorded: the host reads none back.
