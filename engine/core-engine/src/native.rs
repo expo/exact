@@ -25,7 +25,7 @@ mod navigation;
 mod transfer;
 
 pub(super) use crate::transfer::local_drop;
-pub(super) use navigation::{NavUpdate, Navigation};
+pub(super) use navigation::{with_bar, NavUpdate, Navigation};
 pub(super) use transfer::{publish_drag_offer, publish_drop};
 
 pub(super) fn modal_target(
