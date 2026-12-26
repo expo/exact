@@ -310,8 +310,10 @@ fn a_host_that_shows_one_press_refuses_a_second_and_a_pair_of_factors() {
             "pair",
             name("scale=\"0.5 2\""),
             "view#dot\n",
-            "by one number, such as `scale=0.9`",
+            "by one number",
         ),
+        ("flip", name("scale=-1"), "view#dot\n", "from 0 up"),
+        ("gone", name("scale=0"), "view#dot\n", ""),
     ] {
         let path = files.write(&format!("{file}.contract"), &row(&parts, children));
         for target in ["web", "ios", "android", "macos"] {

@@ -293,7 +293,7 @@ fn second_press_refusal(
     };
     let pairs = |b: &exact_plan::BindingsRow| {
         let number = literal_value(plan, b).and_then(|v| v.as_number());
-        b.is_style(StyleId::Scale) && number.is_none()
+        b.is_style(StyleId::Scale) && number.is_none_or(|factor| factor < 0.0)
     };
     let pressed = || plan.looks.iter().filter(|look| look.held() == 3);
     let (node, message) = pressed().find_map(|look| {
@@ -301,7 +301,7 @@ fn second_press_refusal(
         let message = if named > 1 || node_bindings(plan, &plan.node(look.node)).any(of_press) {
             format!("`{target}` shows one press on an element: remove this one's own `:active` rows, or name it in the `:active` block of one element only.")
         } else if look.bindings.iter().any(|id| pairs(&plan.binding(id))) {
-            format!("`{target}` scales a child that `:active` names by one number, such as `scale=0.9`.")
+            format!("`{target}` scales a child that `:active` names by one number from 0 up, such as `scale=0.9`.")
         } else {
             return None;
         };
