@@ -57,8 +57,9 @@ save. Exact names the file and links a new executable.
 
 Reuse lasts for one run of `exact dev`. It covers plain Swift providers,
 including shared Apple sources, and one Swift library in
-`ios/SDK/<Product>/`. Use SwiftPM’s default source layout with Swift files
-only. For example, import `MeterKit` in `Meter.swift` and return
+`ios/SDK/<Product>/`. Use SwiftPM’s default source layout. A target can hold
+Swift files, or C, C++ or Objective-C files with their headers in `include/`.
+For example, import `MeterKit` in `Meter.swift` and return
 `reading()` from `read`. Changing the string in
 `ios/SDK/MeterKit/Sources/MeterKit/Reading.swift` triggers a new link even
 when the provider and `modules/Package.resolved` stay the same.
@@ -67,12 +68,24 @@ The library can depend on packages from Git, such as SQLiteData.
 [Pin them](#pin-swift-dependencies) in `modules/Package.resolved`. A changed
 pin triggers a new link.
 
-Exact links on every save for a library that depends on a package at a
-local path, uses a build plugin or has custom target paths, exclusions,
-build settings or resources. It builds a library that
-uses `#filePath` or another source location directive in place so it sees
-the original paths. Toolchain and Rust providers, frameworks, resource
-bundles and inputs Exact cannot verify also require a new link.
+It can also depend on a package in the app directory. For example, with
+`.package(path: "../../Packages/Lexicon")` it uses the package in
+`ios/Packages/Lexicon/`. An edit to that package triggers a new link.
+
+Exact copies the bundles in `ios/Resources/` on each save. An edit to a file
+of a bundle keeps the executable. A new or removed bundle triggers a new link.
+
+Exact links on every save, and names the file or setting that is the reason:
+
+- if the library or a package in the app depends on a package outside the app
+  directory, uses a build plugin, or has custom target paths, exclusions,
+  resources or `unsafeFlags`
+- if a target has a file of another kind, such as a module map or assembly
+- if a C, C++ or Objective-C file includes a file outside these packages
+- if a source uses its own location, as with `#filePath` or `__FILE__`. Exact
+  then builds the library in place, so that it sees the original paths.
+- for toolchain and Rust providers, frameworks and Metal shaders
+
 Check the [simulator build plan](#build-for-a-phone) if a feature
 prevents linking.
 
@@ -95,6 +108,7 @@ Then read the part you need:
 - [Put readings above a sentence](#put-readings-above-a-sentence): furigana over selectable text on the web.
 - [Port a label scanner](#port-a-label-scanner): read text in a photo on the device.
 - [Keep files between launches](#keep-files-between-launches): durable, cached and account files.
+- [Edit documents in place on Android](#edit-documents-in-place-on-android): the system's file and folder pickers.
 - [Send a batch to Supabase on Android](#send-a-batch-to-supabase-on-android).
 - [Tell a refresh from a relaunch](#tell-a-refresh-from-a-relaunch): read a process identifier.
 - [Choose the public interface](#choose-the-public-interface): members, records and 64-bit integers.
@@ -140,6 +154,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `camera` | iOS, macOS, web | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | [`desktop-window`](#move-the-window-and-hold-its-shape) | macOS, Windows | None | None |
+| [`documents`](#edit-documents-in-place-on-android) | Android | `storage.documents` | None |
 | [`global-shortcuts`](https://exact.expo.dev/docs/platforms/windows#hear-a-shortcut-in-any-program) | Windows | `device.global-shortcuts` | None |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
@@ -659,6 +674,77 @@ exists it never overwrites it. Test upgrading a copy, writing another
 queue item and reopening the app. Verify that both items and the saved
 photo survive before retiring the old files. A reinstall that removes
 the old sandbox needs an export or backup.
+
+## Edit documents in place on Android
+
+Run `exact module install documents` and add `"storage.documents"` to
+`grants` in `app.json`. The person picks files or a folder in Android's
+own picker, in local storage or in the app of a cloud service, and your
+app reads and writes them where they are. The app needs no storage
+permission. `exact check` refuses the module on other hosts.
+
+The [editor example](schema/src/local/install/documents/editor.contract)
+opens a text file, saves it in place, works in a folder and shows the kept
+documents at the next launch.
+
+```contract
+use ChosenDocument, openDocuments, readText from "local/documents"
+
+component App:
+  mutation picked as shape ChosenDocument[] then read
+  mutation body as shape string
+  action open:
+    send picked = openDocuments(types=["text/*", ".md"], multiple=false)
+  action read:
+    match (picked ?? []).at(0):
+      some(document):
+        send body = readText(id=document.id)
+      none:
+  view:
+    column:
+      button "Open" press=open
+      text (failed(body) ? "Cannot read" : body ?? "")
+```
+
+- **Choose.** Call `openDocuments`, `openFolder` and
+  `createDocument(name=, mime=)` from a button press in Contract. Each
+  answers a list, which is empty if the person cancels. `types` takes MIME
+  types and file name endings, and an empty list allows every file. An
+  ending that Android does not know also allows every file.
+- **Read and write.** Use `readText` and `writeText` for UTF-8 text and
+  `readBytes` and `writeBytes` for other files. A read fails above 16 MiB.
+  `readText` fails for text in another encoding, since saving it again would
+  damage the file. Calls for one document run in order.
+- **Work in a folder.** `listFolder` answers the `documents`, sorted by name.
+  While `loading` is true, the provider still fetches more. `addDocument`,
+  `addFolder`, `renameDocument` and `removeDocument` change the folder.
+  Removing a folder can remove everything in it. The chosen folder itself
+  cannot be renamed or removed.
+- **Keep.** Access ends when the app closes or the phone restarts. Call
+  `keepDocument` on a chosen file or folder to keep it after a relaunch and
+  a restart. It answers `kept`, `refused` if the provider offers no lasting
+  access, or `full`. Android keeps 512 grants for an app, and 128 on
+  Android 10. Show `keptDocuments()`, newest first, and let the person
+  choose what to forget with `forgetDocument`.
+- **Follow.** `documentChanges` counts the changes that the provider reports
+  while the app reads it. Local storage reports changes in a folder but not
+  in a single file. Many providers report none, so also list the folder again when the
+  app returns.
+
+Before you show a stored `id`, call `describeDocument`. It answers `access`
+as `readwrite`, `read` or `none`. With `none` the document is gone, the
+person took the access back or it is an online document without a file. Ask
+the person to choose it again.
+
+A rename can give a document a new `id`. Use the one that
+`renameDocument` answers. A kept file loses its lasting access if the
+provider does not offer it for the new `id`: `keepDocument` then answers
+`refused`. An `id` works only for a document that the person chose in this
+session or that the app kept.
+
+A write replaces the whole file and is not atomic. If the app or the
+provider ends in the middle, part of the text can be lost. Keep the draft in
+the app until `writeText` answers `true`. A cloud service may upload it later.
 
 ## Send a batch to Supabase on Android
 

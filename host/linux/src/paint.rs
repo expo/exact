@@ -147,6 +147,9 @@ pub struct Painted {
     /// Nodes that listen for the pointer passing over them, in paint order.
     #[cfg(feature = "pointing")]
     pub hovers: Vec<Control>,
+    /// Each element that handles a pointer event, and how many of `controls` were painted before it.
+    #[cfg(feature = "pointer-events")]
+    pub pointers: Vec<(Control, usize)>,
     /// Each element painted, when the view asks for them.
     #[cfg(feature = "places")]
     pub places: Vec<Control>,
@@ -238,6 +241,9 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
     // A frame that paints only the exposed rows would miss the pages in the others.
     #[cfg(feature = "pages")]
     let eligible = eligible && painted.pages.is_empty();
+    // The kept rows carry their controls, but not how many lie under each of these.
+    #[cfg(feature = "pointer-events")]
+    let eligible = eligible && painted.pointers.is_empty();
     #[cfg(feature = "desktop-video")]
     let eligible = eligible && painted.video.is_none();
     if eligible && painted.rows.is_none() && painted.scrollers.len() == 1 {
@@ -517,6 +523,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         scrollers: Vec::new(),
         #[cfg(feature = "pointing")]
         hovers: Vec::new(),
+        #[cfg(feature = "pointer-events")]
+        pointers: Vec::new(),
         #[cfg(feature = "places")]
         places: Vec::new(),
         anchors: named
@@ -600,6 +608,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             out.scrollers.clear();
             #[cfg(feature = "pointing")]
             out.hovers.clear();
+            #[cfg(feature = "pointer-events")]
+            out.pointers.clear();
             #[cfg(feature = "places")]
             out.places.clear();
             finish::<HARDWARE>(&mut out.frame, &mut batch, native);
@@ -1024,6 +1034,12 @@ fn node<'scene, const HARDWARE: bool>(
         clip: from.clip.rect,
         pointer_ignored: meta.is_some_and(|m| m.pointer_ignored),
     };
+    #[cfg(feature = "pointer-events")]
+    if meta.is_some_and(|m| m.pointer != Default::default())
+        && !navigation.inert(snapshot, view.companion, id)
+    {
+        out.pointers.push((target(), out.controls.len()));
+    }
     let reachable = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
     if out.rows.is_none()
         && flags & reachable != 0
