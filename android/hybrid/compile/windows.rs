@@ -312,6 +312,7 @@ impl Features {
             (self.decoration, "text", "TextDecoration"),
             (self.language, "text", "TextLanguage"),
             (self.text_selection, "text", "TextSelection"),
+            (self.text_selection && self.tier2, "text", "ShapedSelection"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
             (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),
             (self.key_routes, "keyboard", "KeySurface"),

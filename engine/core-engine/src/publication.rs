@@ -110,7 +110,7 @@ pub(super) struct Sites<const SELECT: u32> {
     /// The boxes with a corner that follows the box around, and the code for them.
     pub(super) concentric: core::cell::Cell<Option<Box<Concentric>>>,
     #[cfg(exact_accent_roles)]
-    accents: Option<accents::Accents>,
+    accents: Option<Box<accents::Accents>>,
     #[cfg(exact_native)]
     pub snap: bool,
     #[cfg(exact_native)]
@@ -1065,7 +1065,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
             fields.role = fields.role.or(implicit_role);
-            #[cfg(exact_host_appkit)]
+            #[cfg(any(exact_host_appkit, exact_android_canvas))]
             if fields.text.is_none() && crate::submit::selects_runs(self, site) {
                 fields.text = Some(String::new());
             }

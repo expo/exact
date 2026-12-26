@@ -40,6 +40,16 @@ public class Paint {
     public void setUnderlineText(boolean value) {}
     public void setStrikeThruText(boolean value) {}
 
+    public void setAntiAlias(boolean value) {}
+    public void setLetterSpacing(float value) {}
+    public Typeface getTypeface() { return null; }
+    public String getFontFeatureSettings() { return null; }
+    public void setFontFeatureSettings(String value) {}
+    public android.os.LocaleList getTextLocales() { return null; }
+    public void setTextLocales(android.os.LocaleList value) {}
+    public boolean isUnderlineText() { return false; }
+    public boolean isStrikeThruText() { return false; }
+
     public Paint() {}
     public Paint(int flags) {}
 

@@ -123,7 +123,7 @@ fn a_link_that_changes_a_staged_file_leaves_no_record() {
 }
 
 #[test]
-fn the_link_reads_every_file_of_the_app_but_the_compiled_sources() {
+fn the_link_reads_the_assets_and_modules_but_the_compiled_sources() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
     for file in [
@@ -132,7 +132,10 @@ fn the_link_reads_every_file_of_the_app_but_the_compiled_sources() {
         "assets/icon.png",
         "modules/meter/ios/Meter.swift",
         "modules/meter/ios/Resources/words.json",
+        "modules/meter/notes.md",
         "node_modules/left/index.js",
+        "scripts/bench.swift",
+        "bench.swift",
         ".exact/build",
     ] {
         fs::create_dir_all(app.join(file).parent().unwrap()).unwrap();
@@ -147,9 +150,13 @@ fn the_link_reads_every_file_of_the_app_but_the_compiled_sources() {
     assert!(icon.ends_with("icon.png") && swift.ends_with(".swift") && words.ends_with(".json"));
     #[cfg(unix)]
     {
-        std::os::unix::fs::symlink(app.join("assets"), app.join("shared")).unwrap();
-        let error = app_files(app, &mut inputs).unwrap_err().to_string();
-        assert!(error.contains("shared"), "{error}");
+        for link in ["modules/shared", "modules"] {
+            let link = app.join(link);
+            let _ = fs::remove_dir_all(&link);
+            std::os::unix::fs::symlink(app.join("assets"), &link).unwrap();
+            let error = app_files(app, &mut inputs).unwrap_err().to_string();
+            assert!(error.contains("symbolic link"), "{error}");
+        }
     }
 }
 

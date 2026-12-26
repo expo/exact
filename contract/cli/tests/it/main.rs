@@ -14,6 +14,7 @@ mod anatomy;
 mod anatomy_slot;
 mod ancestor_row_state;
 mod app_json;
+mod app_region;
 mod aria;
 mod aria_actions;
 mod aria_details;

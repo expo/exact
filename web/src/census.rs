@@ -448,7 +448,9 @@ impl Census {
         scope: &crate::expr::Scope,
         site: &str,
     ) -> String {
-        self.check_expression(plan, plan.action(action).body, scope, site, Some(action))
+        let note = crate::route_results::note(plan, self, action, scope, site);
+        let body = plan.action(action).body;
+        note + &self.check_expression(plan, body, scope, site, Some(action))
     }
 
     fn check_expression(

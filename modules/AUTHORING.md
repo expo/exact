@@ -165,6 +165,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
+| [`window-capture`](#capture-one-window) | macOS 15.2+ | `device.window-capture` | None |
 
 Import the members you use, for example
 `use { requestCamera, camera-preview } from "local/camera"`.
@@ -329,6 +330,49 @@ Use positive widths in CSS pixels and `#rrggbb` or `#rrggbbaa` colors.
 Higher `zIndex` paints later. Ties follow list order, polygons first.
 Each list needs unique, nonempty IDs. Keep the ID to edit an item and
 remove it from the list to hide it. Markers stay above both layers.
+
+### Capture one window
+
+Run `exact module install window-capture` and add `device.window-capture` to
+`grants` in `app.json`. Opening the stream shows the Mac's window picker.
+Turning off the resource or leaving the page stops capture.
+
+```contract
+use WindowCaptureState, windowCapture from "local/window-capture"
+
+component App:
+  state sharing = false
+  resource capture = windowCapture() when sharing as shape WindowCaptureState else empty()
+  action toggle:
+    sharing = !sharing
+  view:
+    column:
+      button (sharing ? "Stop" : "Choose a window") press=toggle
+      text capture.state
+      text capture.reason
+      text `Skipped ${capture.skipped}`
+```
+
+The stream reports `choosing`, `running`, `paused` or `ended`. A still picture
+leaves the count alone. A new frame that replaces a waiting frame adds one
+to `skipped`. When capture ends, `reason` is `cancelled`, `window-closed`,
+`stopped`, `invalid-selection`, `failed` or `unsupported`. Another start while
+the picker or capture is open ends with `busy`.
+
+Replace `FrameProbe()` in `macos/Provider.swift` with your own
+`WindowFrameConsumer` in the same module. Its `consume` method runs on a
+serial queue off the main thread. The capture time is a `CMTime`,
+the pixel format is BGRA and `validRect` is in pixels within the texture.
+When the window size stays the same for 100 ms, the stream adjusts the
+texture to match. During a drag, the image can be scaled to fit the
+previous texture. Check each frame's dimensions and read only `validRect`.
+
+Finish reading the texture before `consume` returns, or call `frame.keep()`
+to keep it without copying the pixels. A session can keep two frames at
+once. When both slots are full, `keep()` returns `nil` immediately. Treat
+the texture and `pixelBuffer` as read-only. Hold the `KeptWindowFrame`
+until the GPU or encoder finishes reading it, even if capture stops or the
+window changes size. Releasing the last reference frees the slot.
 
 ### Move the window and hold its shape
 
@@ -2848,6 +2892,12 @@ Explicit width and height work across hosts. When its preferred size
 changes, a widget can call `events.intrinsicSize(width, height)` on Android,
 with positive dimensions in dp, or `events.intrinsicSize(size)` on iOS and
 macOS, with a `CGSize` in points. The host ignores stale mount updates.
+
+A widget that reports no size and gets none is 0 high on the native hosts, so
+nothing shows. To fill the space that is left with `flex=1`, give the `column`
+around it a height, such as `height="100%"` on the app's outermost `column`.
+`exact check` warns about a `flex=1` with no space to fill
+(`lower-view-no-height`).
 
 If an Android widget draws text, add the distance in dp from its top to the
 baseline of its first line, as in
