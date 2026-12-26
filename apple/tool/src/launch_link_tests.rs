@@ -778,18 +778,20 @@ fn worlds_manifest_plist_and_swift_hooks_add_zero_cost_to_hello() {
         out
     };
     let hello_hooks = emit(swift_hooks::SwiftHooks::default());
-    assert!(hello_hooks.contains("func canvasViewType() -> UIView.Type? { nil }"));
+    assert!(hello_hooks.contains("func canvasViewType(_ id: UInt32) -> UIView.Type? { nil }"));
     let canvas_hooks = emit(swift_hooks::SwiftHooks {
         canvas: true,
         ..swift_hooks::SwiftHooks::default()
     });
-    assert!(canvas_hooks.contains("func canvasViewType() -> UIView.Type? { SceneCanvas.self }"));
+    assert!(canvas_hooks
+        .contains("func canvasViewType(_ id: UInt32) -> UIView.Type? { SceneCanvas.self }"));
     let world_hooks = emit(swift_hooks::SwiftHooks {
         canvas: true,
         worlds: true,
         ..swift_hooks::SwiftHooks::default()
     });
-    assert!(world_hooks.contains("func canvasViewType() -> UIView.Type? { WorldView.self }"));
+    assert!(world_hooks
+        .contains("func canvasViewType(_ id: UInt32) -> UIView.Type? { WorldView.self }"));
 
     // LLP 1212.003 D2 / P9: UIApplicationSupportsMultipleScenes flips true ONLY on multi-window plans.
     assert!(hello_plist.contains("<key>UIApplicationSupportsMultipleScenes</key><false/>"));

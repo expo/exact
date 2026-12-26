@@ -12,6 +12,11 @@ import QuartzCore
     reuse ? scroll.flippedDoc.frame.size : extent(), paneSize: paneSize, place: place)
 }
 
+/// Whether the content starts at the right end of its travel and continues to the left.
+@MainActor func scrollsLeft(_ host: SessionView, _ id: UInt32) -> Bool {
+  (host.snapshot?.node(id)?.flags ?? 0) & SceneFlag.layoutRtl != 0
+}
+
 final class FlippedDocumentView: NSView {
   weak var scrollOwner: SceneScrollView?
   var pendingOrder: [NSView]?
@@ -547,8 +552,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     var offsetY: CGFloat
     var readerY: CGFloat?
     let visibleTop: CGFloat
-    let left: Bool
-    var top, right, bottom: Bool
+    var left, top, right, bottom: Bool
     var paneResized = false
     var extentChange = CGSize.zero
 
@@ -559,17 +563,40 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       let range = clip.scrollRange
       offsetY = origin.y - range.minY
       let tolerance = clip.scrollPixel / 2
-      left = origin.x <= range.minX + tolerance
-      right = origin.x >= range.maxX - tolerance
+      (left, right) = Self.edges(clip)
       // A short list touches both edges. A pending append decides which edge wins.
       let remaining = range.maxY - origin.y
       let follow = following ?? (scroll.listAnchor?.follows(remaining: remaining) == true)
       top = !follow && origin.y <= range.minY + tolerance
       bottom = follow || (following == nil && remaining <= tolerance)
     }
+
+    @MainActor private static func edges(_ clip: NSClipView) -> (Bool, Bool) {
+      let (x, range, tolerance) = (clip.bounds.minX, clip.scrollRange, clip.scrollPixel / 2)
+      return (x <= range.minX + tolerance, x >= range.maxX - tolerance)
+    }
+
+    @MainActor mutating func movedAcross(_ clip: NSClipView) {
+      origin.x = clip.bounds.minX
+      (left, right) = Self.edges(clip)
+    }
   }
   private var beforeResize: ClipPosition?
   private var paneClamp: (distance: CGFloat, limited: CGFloat)?
+  // Content that continues to the left starts at the right end. The clip counts from the left edge.
+  private var leftward = false
+
+  private func distanceFromStart() -> CGFloat {
+    let (x, range) = (contentView.bounds.minX, contentView.scrollRange)
+    return leftward ? range.maxX - x : x - range.minX
+  }
+
+  private func restoreAcross(_ distance: CGFloat) {
+    let range = contentView.scrollRange
+    let x = leftward ? range.maxX - distance : range.minX + distance
+    moveClip(to: CGPoint(x: x, y: contentView.bounds.minY))
+    beforeResize?.movedAcross(contentView)
+  }
 
   func setNavigationInsets(
     primary: Bool, creditLimit: NSEdgeInsets, padding: NSEdgeInsets = NSEdgeInsets(),
@@ -1111,6 +1138,8 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     let resized = paneSize.map { $0 != bounds.size } ?? false
     let restore = resized ? inspectorReader.beforeResize(self) : nil
     let prev = flippedDoc.frame.size
+    let (turned, across) = (leftward, distanceFromStart())
+    leftward = host.map { scrollsLeft($0, nodeId) } ?? false
     // A replacement can have the same estimated height with a different row count.
     var endSlack = 0.0
     let rows = host?.session.map { appListRows($0, nodeId, &endSlack) } ?? 0
@@ -1236,7 +1265,12 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       beforeResize?.top = false
       beforeResize?.bottom = false
     }
-    if resized, let point = stripReader.destination(contentView) { moveClip(to: point) }
+    let strip = resized ? stripReader.destination(contentView) : nil
+    if leftward || turned {
+      restoreAcross(across)
+    } else if let strip {
+      moveClip(to: strip)
+    }
     if resized { beforeResize?.paneResized = true }
     if resized || placed.shift != 0 {
       let readerY = inspectorReader.afterResize(contentView, shift: placed.shift)
@@ -1328,6 +1362,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     (nodeId, reportAxis, snapAxis, isLiveScrolling) = (newId, 0, 0, false)
     overscrollY = 0
     paneClamp = nil
+    leftward = false
     incarnation &+= 1
     syncAccessibility(label: "", identifier: "", hidden: false)
     setScrollPolicy(nil)

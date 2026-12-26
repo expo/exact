@@ -28,8 +28,12 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 mod identity;
-pub use identity::PACKAGE_ID;
-use identity::WRITE_TEXT;
+pub use identity::{CORE, MAX_READ_BYTES, PACKAGE_ID};
+use identity::{READ_TEXT, WRITE_TEXT};
+
+/// The reader that the Android host calls. `ExactClipboard.kt` is the session adapter.
+pub const ANDROID_SOURCE: &str = include_str!("../android/ReadText.kt");
+pub const KOTLIN_PACKAGE: &str = "exact.modules.exact_clipboard";
 
 /// Manages clipboard spill temp files cleaned on TTL expiry and `destroy()` (LLP 1172.008.000 §3.7).
 #[derive(Default)]
@@ -141,7 +145,7 @@ pub fn schema() -> ModuleSchema {
         }],
         operations: vec![
             OperationDecl {
-                name: "readText".into(),
+                name: READ_TEXT.into(),
                 slice: "core".into(),
                 affinity: ExecutionAffinity::Pool,
                 sync_from_owner: false,
@@ -318,7 +322,7 @@ impl L1Reducer for ClipboardReducer {
                     Ok(Json::Null)
                 }
             }
-            "readText" => Ok(json!({ "text": next.session["text"] })),
+            READ_TEXT => Ok(json!({ "text": next.session["text"] })),
             "writeHtml" => {
                 let raw = args.get("html").and_then(Json::as_str).unwrap_or("");
                 sanitize_html(raw)

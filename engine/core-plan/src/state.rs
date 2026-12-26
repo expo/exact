@@ -26,11 +26,15 @@ use list::forest::Payload;
 pub use list::WindowFeedback;
 pub(crate) use list::{WindowReader, Windows};
 pub use list::{PLACEMENT_PIXEL, PLACES};
+#[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+mod held;
 #[cfg(exact_localized)]
 mod locale;
 mod mount;
 #[cfg(any(not(exact_core_product), exact_reveal_results))]
 mod reveals;
+#[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+pub use held::OpenSwipe;
 mod root_font;
 mod selection;
 pub use selection::{direct, needs_session, plain_text_root};
@@ -137,11 +141,13 @@ struct State {
     #[cfg(exact_shared_derives)]
     shareable: exact_core_eval::Shareable,
     route_guards: Vec<guards::RouteGuardSpec>,
-    settled_guard_resources: BTreeSet<usize>,
+    settled: guards::Settled,
     open_modals: Vec<String>,
     commands: Vec<(String, Vec<Value>)>,
     #[cfg(any(not(exact_core_product), exact_reveal_results))]
     reveals: reveals::Waiting,
+    #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+    open_swipes: Vec<OpenSwipe>,
     dialog_host: Option<crate::AdmissionHost>,
     /// Whether an id can name a search field, which `close` ends like a dialog.
     names_search: Option<fn(&Plan, &str) -> bool>,
@@ -168,6 +174,9 @@ struct State {
     pending_direct_slots: Vec<(SlotsId, Value)>,
     #[cfg(not(exact_core_no_std))]
     geometry_frames: hooks::Geometry,
+    /// What the plan's actions read from the last layout.
+    #[cfg(not(exact_core_no_std))]
+    layout_reads: LayoutReads,
     #[cfg(not(exact_core_no_std))]
     running_action: core::cell::Cell<Option<u32>>,
     #[cfg(not(exact_core_no_std))]
@@ -698,7 +707,7 @@ impl MountedRegion {
 
 struct PreparedEffects {
     commands: Vec<(String, Vec<Value>)>,
-    /// For each reveal among the commands that names an action.
+    /// For each command that names an action for its result.
     #[cfg(any(not(exact_core_product), exact_reveal_results))]
     around: Vec<reveals::Around>,
     timer_updates: Vec<timers::TimerUpdate>,
@@ -780,7 +789,7 @@ fn install<const DATA: bool, const SELECT: u32>(
     let mut around = around.into_iter();
     for (name, args) in commands {
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
-        if name.starts_with(exact_plan::REVEAL_THEN) {
+        if exact_plan::command_result(&name).is_some() {
             let around = around.next().unwrap_or_default();
             let ticket = state.reveals.wait(&name, args, around);
             state
@@ -1046,7 +1055,7 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
             return Ok(());
         }
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
-        if plan.str(name).starts_with(exact_plan::REVEAL_THEN) {
+        if exact_plan::command_result(plan.str(name)).is_some() {
             self.turn.around.push(self.context.addresses().collect());
         }
         self.turn.commands.push((plan.str(name).to_owned(), args));

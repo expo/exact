@@ -33,13 +33,8 @@ pub(crate) fn separator_keys(plan: &Plan) -> bool {
 
 // A lone separator adjusts through accessibility, without the window's key route.
 fn key_surfaces(plan: &Plan, kind: NodeType) -> impl Iterator<Item = NodesRow> + '_ {
-    listeners(plan, EventKind::Key)
-        .map(|(_, node)| node)
-        .filter(move |node| {
-            node.node_type == kind as u8
-                && window_keys(plan)
-                && node_bindings(plan, node).any(|b| b.is_prop(PropId::TabIndex))
-        })
+    exact_core_plan::key_surfaces(plan)
+        .filter(move |node| node.node_type == kind as u8 && window_keys(plan))
 }
 
 /// A box with `tabindex` and `keydown` takes the focus.
@@ -54,8 +49,7 @@ pub(crate) fn key_canvas(plan: &Plan) -> bool {
 
 /// The software keyboard of a canvas makes the page shorter, as a field's does.
 pub(crate) fn canvas_keyboard(plan: &Plan) -> bool {
-    key_surfaces(plan, NodeType::Canvas)
-        .any(|node| node_bindings(plan, &node).any(|b| b.is_prop(PropId::InputMode)))
+    window_keys(plan) && exact_core_plan::canvas_keyboard(plan)
 }
 
 /// The class whose boxes VoiceOver can adjust. One that takes the focus also hears its keys.

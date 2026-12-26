@@ -703,7 +703,7 @@ impl Packages {
         work: &Path,
     ) -> crate::Result<Option<Vec<(String, String)>>> {
         use exact_apple_stamp::host_manifest::sha256_hex;
-        // A reused link restores the executable alone.
+        // A reused link restores nothing that a module itself adds to the app.
         if !self.can_reuse_host() || !self.graph.shaders.is_empty() {
             return Ok(None);
         }
@@ -745,9 +745,14 @@ impl Packages {
             if self.lock.is_symlink() {
                 return Ok(None);
             }
+            let lock = if self.lock.try_exists()? {
+                stage(&self.lock, &mut inputs, false)?
+            } else {
+                self.lock.clone()
+            };
             let Some(manifest) = self
                 .graph
-                .stage_library(|path, source| stage(path, &mut inputs, source))
+                .stage_library(&lock, |path, source| stage(path, &mut inputs, source))
             else {
                 if snapshot.try_exists()? {
                     fs::remove_dir_all(&snapshot)?;
@@ -755,9 +760,6 @@ impl Packages {
                 return Ok(None);
             };
             inputs.push(("Swift package manifest".into(), manifest));
-            if self.lock.try_exists()? {
-                stage(&self.lock, &mut inputs, false)?;
-            }
         }
         for provider in &mut self.providers {
             for path in &mut provider.sources {

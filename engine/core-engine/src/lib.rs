@@ -144,6 +144,8 @@ mod reveal_results;
     any(not(exact_core_product), exact_shared_settings)
 ))]
 mod shared_settings;
+#[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+mod swipe_toggles;
 #[cfg(any(exact_native, not(exact_core_no_std)))]
 mod transfer;
 #[cfg(all(feature = "development", not(exact_core_no_std)))]
@@ -913,7 +915,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // A product without a router holds no entry, so it has none to replace.
         self.view.entries = entries;
         if ROUTES {
-            session.presentation_requests_projected();
+            session.pane_requests_projected();
             self.view.covered.clear();
             #[cfg(exact_native)]
             self.view.covered_headers.clear();

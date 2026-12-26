@@ -100,6 +100,7 @@ macro_rules! selection_flags {
                 $(self.archive_plan.$core |= host.archive_plan.$core;)*
                 self.archive_plan.app_http |= self.archive_plan.ibex_carrier;
                 self.archive_plan.app_upload |= self.archive_plan.ibex_carrier;
+                self.archive_plan.app_download |= self.archive_plan.ibex_carrier;
                 self.archive_plan.catalogue = host.archive_plan.catalogue;
                 self.archive_plan.piece = host.archive_plan.piece;
                 self.image_events = host.image_events;
@@ -231,6 +232,7 @@ selection_flags! {
             && exact_core_plan::has_app_sources(plan),
         app_http: false,
         app_upload: false,
+        app_download: false,
         app_modules: false from app_modules,
         shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,
@@ -240,6 +242,8 @@ selection_flags! {
         atom_press: false [shown] from exact_core_plan::atom_press(plan),
         clipboard_writer: false from exact_core_plan::clipboard_writer_required(plan),
         header_default: true [hint] from selection::header_default(plan),
+        title_segments: true from selection::headers::controls(plan).segments,
+        button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint]),
         invokers: true,
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
         file_picker: true from selection::native(plan, "File"),
@@ -252,6 +256,7 @@ selection_flags! {
         sizing_titles: true from exact_core_plan::sizing_titles(plan),
         button_subtitles: true from exact_core_plan::button_subtitles(plan),
         date_picker: true derived(base.day_picker || base.time_picker || base.date_time_picker),
+        color_well: true from exact_core_plan::needs_color_well(plan),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
         live_options: true from exact_core_plan::select_mounts(plan).next().is_some(),
@@ -260,7 +265,7 @@ selection_flags! {
         localized: false from selection::reads_region(plan),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
-        reveal_results: true [input] from !plan.reveal_actions().is_empty(),
+        reveal_results: true [input] from !plan.result_actions().is_empty(),
         text_ranges: true [input] from plan.uses_text_ranges(),
         share_html: true from exact_core_plan::share_html_required(plan),
         root_settings: true from plan.root_settings_required(),
@@ -295,6 +300,8 @@ selection_flags! {
         scroll_indicators: true => "macosHasScrollIndicators" from selection::scroll_indicators(plan),
         scroll_policy: true [hint] from selection::native_property(plan, &exact_schema::safe_area::SCROLL_PROPERTIES),
         refresh: true [input] from exact_core_link::plan_uses_refresh(plan),
+        selection_results: true from !plan.selection_actions().is_empty(),
+        reveal_following: true from !plan.reveal_actions().is_empty(),
         scroll_positions: true from selection::native_property(plan, &[PropId::ScrollLeft, PropId::ScrollTop])
             || exact_core_plan::lists::has_scroll_from_end(plan),
         scroll_geometry: true [hint] from selection::geometry_scroll(plan),
@@ -733,9 +740,10 @@ pub(crate) fn select_with_modules(
     // The minimal engine leaves the header in the page. The other one takes it out, so its
     // controls need the toolbar.
     s.header_subtitle &= s.native_hints;
+    s.archive_plan.title_segments &= s.native_hints;
     if s.native_hints && !s.nav_chrome {
         let controls = selection::headers::controls(plan);
-        s.nav_chrome = controls.action || controls.search;
+        s.nav_chrome = controls.action || controls.search || controls.segments;
         s.header_search = s.field && controls.search;
     }
 

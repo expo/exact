@@ -1,4 +1,5 @@
-//! Keyboard activation uses the same click as a pointer (LLP 1172.011 E6).
+//! Keyboard activation uses the same click as a pointer, and a drag that selects text is no press
+//! (LLP 1172.011 E6).
 use crate::{
     plan::Plan,
     projection::{nodes, props},
@@ -25,10 +26,7 @@ pub(crate) fn selected(plan: &Plan) -> bool {
 }
 
 pub(crate) fn install(root: &str) -> String {
-    let mut out: String = include_str!("press-keys.js")
-        .lines()
-        .map(str::trim)
-        .collect();
+    let mut out = crate::events::compact_script(include_str!("press-keys.js"));
     out.push_str(&format!("({root});"));
     out
 }

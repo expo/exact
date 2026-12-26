@@ -66,9 +66,11 @@ component App:
   other hosts' builds. In an attribute or a derive, a build has only its
   host's value of `page.platform == "web" ? a : b`.
 
-  Write only that comparison, with `==` or `!=`. A longer condition such as
-  `page.platform == "web" && wide` keeps the content in every build. Put
-  `if wide:` inside the platform `if` instead.
+  Write the comparison with `==` or `!=`. To add a condition with `&&`, put
+  the comparison first, as in `if page.platform == "web" && wide:`. The other
+  hosts' builds then leave the content out. With `wide` first, every build
+  keeps it. To name two hosts, join two comparisons with `||`, as in
+  `page.platform == "ios" || page.platform == "macos"`.
 
   `exact test`, `exact open` and `exact verify` answer `"web"` on every
   machine. [`exact test --target ios`](../docs/site/pages/testing.md#run-the-tests-as-another-platform)
@@ -723,9 +725,9 @@ Playback resumes on return.
 To follow the sound, take the position from `timeupdate`. It fires about
 four times a second while the sound plays, and once after a move and at a
 pause. `durationchange` gives the length. Both are in seconds. On the
-web and in a standalone iOS app, `fastSeek` moves an `audio` or a `video`
-each time it runs and leaves a paused one paused. A standalone Mac app
-moves a `video` with it:
+web, on Android and in a standalone iOS app, `fastSeek` moves an `audio`
+or a `video` each time it runs and leaves a paused one paused. A
+standalone Mac app moves a `video` with it:
 
 ```contract
 component App:
@@ -756,10 +758,14 @@ player.
 
 On Android, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume`,
 `playbackRate` and `metadata`, and handle the same events. `exact check`
-refuses `currentTime` there. Playback pauses while another page covers the
-element, and `pause` does not fire. A modal sheet leaves it playing, and an
-`audio` in a `dialog` plays only while the dialog is open.
+refuses `currentTime` there. Call `fastSeek` instead, also before the
+sound has loaded. Playback pauses while another page covers the element,
+and `pause` does not fire. A modal sheet leaves it playing, and an `audio`
+in a `dialog` plays only while the dialog is open.
 A bundled file must be `.mp3`, `.m4a`, `.aac`, `.wav`, `.flac` or `.ogg`.
+
+On the web, a level bar or a mouth can
+[follow how loud the sound is](PACKAGES.md#show-the-level-of-a-playing-sound).
 
 ### Keep listening in the background
 

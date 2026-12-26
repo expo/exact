@@ -46,8 +46,10 @@ export function publishedPages() {
 
   // Publishes `source` in both modes and runs `check` on the page at `path`. A page may not report
   // an error. A null path lets the check mount the published HTML itself. `files` stand beside it.
-  function published(title, name, source, path, check, flags = [], files = {}) {
+  // `engine` names another browser than Chromium.
+  function published(title, name, source, path, check, flags = [], files = {}, engine) {
     test(title, async () => {
+      const shown = engine ? await suiteBrowser(engine) : browser;
       mkdirSync(join(dir, name), {recursive: true});
       for (const [file, text] of Object.entries(files)) writeFileSync(join(dir, name, file), text);
       for (const dev of [false, true]) {
@@ -62,7 +64,7 @@ export function publishedPages() {
             headers: {'content-type': file.type}});
           return await file.exists() ? new Response(file) : new Response(null, {status: 404});
         }});
-        const context = await browser.newContext(), page = await context.newPage(), errors = [];
+        const context = await shown.newContext(), page = await context.newPage(), errors = [];
         page.setDefaultTimeout(5000);
         page.on('pageerror', error => errors.push(error.message));
         try {
@@ -75,6 +77,7 @@ export function publishedPages() {
           server?.stop(true);
         }
       }
+      if (engine) await shown.close();
     }, 120000);
   }
   // Returns the function that lets the scripts through.

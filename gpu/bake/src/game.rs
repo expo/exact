@@ -17,6 +17,7 @@ pub enum GameTarget {
     Metal(MetalTarget, MetalMathMode),
     #[cfg(feature = "vulkan")]
     Vulkan(crate::SpirvValidator),
+    Platform(&'static dyn crate::ShaderPlatform),
 }
 
 struct Module<'a> {
@@ -32,8 +33,8 @@ impl<'a> Plan<'a> {
             .values()
             .flat_map(|m| m.layouts.values().map(|layout| (m.wgsl, *layout)))
     }
-    #[cfg(any(feature = "vulkan", test))]
-    fn vulkan(&self) -> impl Iterator<Item = (&'a str, Vec<&'a [VertexLayout]>)> + '_ {
+    /// Each module once, with every layout it draws.
+    fn by_module(&self) -> impl Iterator<Item = (&'a str, Vec<&'a [VertexLayout]>)> + '_ {
         self.0
             .values()
             .map(|m| (m.wgsl, m.layouts.values().copied().collect()))
@@ -93,11 +94,19 @@ pub fn bake_game(
         #[cfg(feature = "vulkan")]
         GameTarget::Vulkan(validator) => {
             let mut entries = modules
-                .vulkan()
+                .by_module()
                 .map(|(source, layouts)| crate::bake_vulkan(source, &layouts, validator))
                 .collect::<Result<Vec<_>, _>>()?;
             entries.sort_by_key(|e| e.reflection.key);
             exact_gpu_manifest::encode_vulkan_manifest(&entries)
+        }
+        GameTarget::Platform(platform) => {
+            let mut entries = modules
+                .by_module()
+                .map(|(source, layouts)| crate::bake_platform(source, &layouts, *platform))
+                .collect::<Result<Vec<_>, _>>()?;
+            entries.sort_by_key(|e| e.reflection.key);
+            exact_gpu_manifest::encode_platform_manifest(platform.abi(), &entries)
         }
     }
 }

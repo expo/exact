@@ -7,6 +7,8 @@ pub(crate) struct RouteArms {
     arms: Option<BTreeMap<u32, usize>>,
     /// The arms that `regions::included` accepts. A new selection starts without them.
     pub(crate) included: OnceCell<Vec<bool>>,
+    /// What the calls in those arms pass to each component prop, by the prop's derive.
+    pub(crate) arguments: OnceCell<BTreeMap<u32, Vec<exact_plan::Code>>>,
 }
 
 impl From<Option<BTreeMap<u32, usize>>> for RouteArms {
@@ -14,6 +16,7 @@ impl From<Option<BTreeMap<u32, usize>>> for RouteArms {
         Self {
             arms,
             included: OnceCell::new(),
+            arguments: OnceCell::new(),
         }
     }
 }

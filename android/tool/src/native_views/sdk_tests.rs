@@ -1051,12 +1051,19 @@ fn seeded_the_build_creates_the_service_of_a_module() {
     let (tmp, plan) = resource_app();
     let root = tmp.path().join("app");
     let package = crate::hybrid_verify::normalize_package("dev.exact.sdk").unwrap();
-    declare_service(&root, RECORDER, RECORDER);
+    let service = RECORDER.replace("location|", "location|specialUse|")
+        + r#"<property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keeps the user's &quot;ride&quot; &amp; map"/>"#;
+    declare_service(&root, &service, &service);
     let out = tmp.path().join("stage");
     stage_android_native_views(&plan, &root, &out).unwrap();
     let tree = linked_manifest(&out, &package);
     assert!(
-        tree.contains("foregroundServiceType(0x01010599)=0x0000000a"),
+        tree.contains("foregroundServiceType(0x01010599)=0x4000000a"),
+        "{tree}"
+    );
+    assert_eq!(tree.matches("E: property ").count(), 1, "{tree}");
+    assert!(
+        tree.contains(r#"value(0x01010024)="Keeps the user's "ride" & map""#),
         "{tree}"
     );
     let source = fs::read_to_string(out.join("release.kt")).unwrap();
