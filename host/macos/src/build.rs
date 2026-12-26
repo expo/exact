@@ -318,6 +318,13 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
             sources.push(ws.join(path));
         }
     }
+    for (enabled, name) in [
+        (s.archive_plan.app_http, "HttpSender"),
+        (s.archive_plan.app_upload, "HttpUpload"),
+        (s.archive_plan.app_download, "HttpDownload"),
+    ] {
+        sources.extend(enabled.then(|| ws.join(format!("apple/native-views/{name}.swift"))));
+    }
     if s.archive_plan.sounds {
         sources.extend(exact_apple_tool::build::sounds::SOURCES.map(|file| ws.join(file)));
     }
@@ -793,7 +800,7 @@ fn build_compiled(
         .unwrap_or_else(|| app_dir.join(".exact/build/macos"));
     compiled.resources.check_output(&out_dir)?;
     // Keep build caches outside the disposable generation.
-    let (_, work_dir, _lock) = publish::locked_work(out_dir.clone())?;
+    let (output, work_dir, _lock) = publish::locked_work(out_dir.clone())?;
     if let Some(id) = generation {
         out_dir = out_dir.join(format!("app-gen-{id}"));
         fs::create_dir_all(&out_dir).map_err(|e| format!("create {}: {e}", out_dir.display()))?;
@@ -854,20 +861,19 @@ fn build_compiled(
     let reuse_host =
         local_dev && !config.store && launch_sources.is_empty() && packages.can_reuse_host();
     // An edit to the plan leaves the archive and Swift of such a host as they are.
-    let dynamic = local_dev && decision.is_some() && !config.store && !selected.tier2;
-    if dynamic {
-        selected.widen(&config.minimum_os);
-    }
+    let mut own = selected.clone();
+    let dynamic = local_dev && !use_pack && selected.widen(&config);
     let share = local_dev
-        && decision.is_some()
+        && !use_pack
         && packages.shares_compiler_work()
         && (dynamic || (config.store && !packages.selected()));
     let framed = dynamic || compiled.framed();
+    let ibex = dynamic || ibc.is_some();
     let (mut links_h, mut links_swift) =
-        crate::links::emit_with_updates(&selected, delivery_json.is_some(), ibc.is_some(), framed);
+        crate::links::emit_with_updates(&selected, delivery_json.is_some(), ibex, framed);
     links_h.push_str(&delivery_header);
 
-    let (mut layers, mut links_source) = (None, None);
+    let (mut layers, mut links_source, mut _template) = (None, None, None);
     let origin_archive = if let Some(envelope) = origin {
         let (archive, header, swift) = apple_tool!("build macOS Origin staticlib" =>
             build_origin(&work_dir, envelope, selected.clock, &selected.archive_plan));
@@ -876,22 +882,28 @@ fn build_compiled(
         links_swift.push_str(&swift.replace("import AppKit\n", ""));
         Some(archive)
     } else {
-        if !dynamic {
-            match selected.core_links(plan) {
-                Ok(links) => links_source = Some(links),
-                Err(refusal) => {
-                    return Err(presentation(compiled.plan, compiled.map, vec![refusal]))
-                }
-            }
+        // A refusal depends on what the app uses, not on what a widened host has.
+        let used = if dynamic { &mut own } else { &mut selected };
+        match used.core_links(plan) {
+            Ok(links) => links_source = (!dynamic).then_some(links),
+            Err(refusal) => return Err(presentation(compiled.plan, compiled.map, vec![refusal])),
         }
         let fixed_ibc = ibc.as_deref().filter(|_| options.release && !use_pack);
         if let Some(links) = &mut links_source {
             exact_apple_tool::build::select_code(links, delivery_json.is_some(), fixed_ibc);
         }
-        if let Some((output, _)) = decision.as_ref().filter(|_| share) {
+        if share {
             let recipe = prebuilt::recipe_args(&selected, links_source.as_deref())?;
             let key = recipe.join(" ") + &config.minimum_os;
-            layers = publish::native_workspace(&root(), output, &key);
+            layers = publish::native_workspace(&root(), &output, &key);
+            // Use the archive that the shared host has compiled, and hold it until the app is linked.
+            let host = select::dynamic_dev_selection(&config.minimum_os);
+            if let Some((core, ..)) = &mut layers {
+                if dynamic && recipe == prebuilt::recipe_args(&host, None)? {
+                    let (_, work, lock) = publish::template_workspace(&root(), &output)?;
+                    (*core, _template) = (work, Some(lock));
+                }
+            }
         }
         if layers.is_some() {
             if let Some(package) = &mut selected.archive_plan.mac_store_package {
@@ -933,16 +945,7 @@ fn build_compiled(
     if selected.webview {
         crate::reader::bundle(&documents, &resources_dir)?;
     }
-    let mut swift_sources = host_sources(&selected, work_dir, ibc.is_some() || config.store);
-    if selected.archive_plan.app_http {
-        swift_sources.push(ws.join("apple/native-views/HttpSender.swift"));
-    }
-    if selected.archive_plan.app_upload {
-        swift_sources.push(ws.join("apple/native-views/HttpUpload.swift"));
-    }
-    if selected.archive_plan.app_download {
-        swift_sources.push(ws.join("apple/native-views/HttpDownload.swift"));
-    }
+    let mut swift_sources = host_sources(&selected, work_dir, ibex || config.store);
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);
@@ -970,6 +973,12 @@ fn build_compiled(
     let mut attach =
         || packages.attach_swift(&ctx, &mut swift_sources, cache_help, options.release);
     let core = layers.as_ref().map_or(&local_work, |(core, _, _)| core);
+    let why = decision
+        .as_ref()
+        .and_then(|(_, report)| compatibility::first_compile(report, core));
+    if let Some(why) = why {
+        eprintln!("{why}");
+    }
     let build = || match origin_archive {
         Some(archive) => Ok(archive),
         None => prebuilt::archive(
@@ -1187,6 +1196,15 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "vectors/swift/VectorRecord.swift",
         "vectors/swift/VectorDashes.swift",
         "image-pipeline/ExactAppFiles.swift",
+        "native-views/AppWorker.swift",
+        "native-views/HttpSender.swift",
+        "native-views/HttpUpload.swift",
+        "native-views/HttpDownload.swift",
+        "sound/SoundPlayer.swift",
+        "sound/SoundCommands.swift",
+        "clipboard/ClipboardCommands.swift",
+        "../modules/apple-runtime/ExactModules.swift",
+        "../modules/packages/clipboard/swift/ExactClipboard.swift",
     ] {
         let path = apple.join(source);
         let bytes = fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
@@ -1264,6 +1282,14 @@ pub fn build_dev_generation_observing(
     if let Err(refusals) = crate::admit::development(&compiled.plan) {
         return Err(presentation(compiled.plan, compiled.map, refusals));
     }
+    let ibc = crate::calls::compile_mapped(
+        &compiled.plan,
+        &app_dir,
+        Some(&compiled.map),
+        &config,
+        false,
+        false,
+    )?;
 
     fs::create_dir_all(cache_dir).map_err(|e| e.to_string())?;
     let ws = root();
@@ -1288,6 +1314,12 @@ pub fn build_dev_generation_observing(
         fs::copy(&template_exec, binaries.join("ExactDevHost")).map_err(|e| e.to_string())?;
         fs::create_dir_all(contents.join("Resources")).map_err(|e| e.to_string())?;
         compiled.stage(&app_dir, &contents, &config)?;
+        let resources = contents.join("Resources");
+        if let Some(bytes) = &ibc {
+            fs::write(resources.join("app.ibc"), bytes).map_err(|e| e.to_string())?;
+        }
+        let sounds = serde_json::json!(exact_apple_tool::build::sounds::files(&compiled.plan));
+        fs::write(resources.join("sounds.json"), sounds.to_string()).map_err(|e| e.to_string())?;
         run_tool!("codesign", "--force", "--sign", "-", &candidate_bundle =>
             "codesign failed on dev host")?;
         Ok::<_, String>((stage, candidate_bundle))
@@ -1348,12 +1380,17 @@ pub fn build_dev_generation_observing(
             fs::create_dir_all(&stage_macos).map_err(|e| e.to_string())?;
             let stage_exec = stage_macos.join("ExactDevHost");
             let mut args = swift_driver(&swift_triple, &sdk);
+            apple_tool!("compile macOS clipboard adapter" =>
+                clipboard::attach(&work_dir, &sdk, &swift_triple, &work_dir, &mut args, None));
             args.extend(swift_imports(&work_dir));
             args.extend(development_flags());
             args.extend(swift_defines(&dynamic_selected));
             args.extend(frameworks(&dynamic_selected));
-            let sources = host_sources(&dynamic_selected, &work_dir, false);
+            let sources = host_sources(&dynamic_selected, &work_dir, true);
             args.extend(path_args(sources));
+            args.extend(path_args([
+                ws.join("apple/clipboard/ClipboardCommands.swift")
+            ]));
             args.extend(path_args([clock_o, archive]));
             args.extend(strings(&["-o", stage_exec.to_str().unwrap()]));
             apple_tool!("compile macOS dev host" => run_swift(&args, &work_dir));

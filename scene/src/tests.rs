@@ -665,6 +665,7 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
         source: 3,
         consumer: 4,
         horizontal: true,
+        drag: false,
         percent_mask: 2,
         range: [16., 80.],
         scope: vec![3, 4],
@@ -674,7 +675,12 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
     assert_eq!(decoded.timeline.as_ref(), Some(&binding));
     assert_eq!(decoded.enter, entries);
     assert!(decoded.exit.is_empty());
-    for (index, invalid) in [(15, 2), (16, 4), (27, 0)] {
+    for (horizontal, drag) in [(false, true), (true, true)] {
+        let moved = crate::motion::WireTimeline { horizontal, drag, ..binding.clone() };
+        let wire = crate::motion::encode_motion(&[], &[], Some(&moved)).unwrap();
+        assert_eq!(decode_wire(&wire).unwrap().timeline, Some(moved));
+    }
+    for (index, invalid) in [(15, 4), (16, 4), (27, 0)] {
         let mut broken = encoded.clone();
         broken[index] = invalid;
         assert!(decode_wire(&broken).is_err(), "accepted byte {index}");

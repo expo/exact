@@ -710,7 +710,7 @@ pub fn apple_provider(
         && provider_interface(id) == NOTIFICATIONS
     {
         let mut allowed: Vec<(&str, &[&str])> =
-            vec![("local", &[SCHEDULE]), ("dismiss", &[CANCEL])];
+            vec![("local", &[SCHEDULE]), ("dismiss", &[CANCEL]), BADGE];
         if target == Target::Ios {
             allowed.push(("push", &[SUBSCRIBE, UNSUBSCRIBE]));
         }
@@ -736,6 +736,12 @@ pub fn apple_provider(
         }
         if calls(SUBSCRIBE) {
             sources.push(folder.join("PushProvider.swift"));
+        }
+        if schema.slices.iter().any(|slice| slice.name == BADGE.0) {
+            sources.push(folder.join(match target {
+                Target::Macos => "DockBadge.swift",
+                _ => "BadgeProvider.swift",
+            }));
         }
         (schema, folder, sources)
     } else {

@@ -40,10 +40,14 @@
     "cubic_bezier",
     "piecewise_linear"
   ],
+  "timeline_axis_flags": {
+    "horizontal": 1,
+    "drag": 2
+  },
   "timeline": [
     ["source", "u32"],
     ["consumer", "u32"],
-    ["horizontal", "u8"],
+    ["axis_flags", "u8"],
     ["percent_mask", "u8"],
     ["start", "f32"],
     ["end", "f32"],

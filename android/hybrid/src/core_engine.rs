@@ -303,7 +303,7 @@ fn from_plan(
 
 /// Share `app.plan()` across multiple Android Activities in one process (`LLP 1212.003` D3).
 pub(crate) fn boot_in_app(
-    app: std::sync::Arc<exact_core_engine::ExactApp>,
+    app: &crate::window::AndroidApp,
     session_id: u64,
     is_primary: bool,
     rooted: bool,
@@ -311,9 +311,14 @@ pub(crate) fn boot_in_app(
     viewport: Viewport,
     wake: impl Fn() + Send + Sync + 'static,
 ) -> Result<CoreEngine, String> {
-    let mut engine = from_plan(&app.plan_input(), session_id, platform, viewport)?;
+    let mut engine = from_plan(&app.app.plan_input(), session_id, platform, viewport)?;
     engine.set_rooted(rooted);
-    engine.attach_app(app, is_primary, wake);
+    // Attaching shares the installed store with the app's other windows (LLP 1172.009 E7).
+    #[cfg(any(test, exact_root_settings))]
+    if let Some(settings) = &app.settings {
+        engine.set_root_settings(settings.clone());
+    }
+    engine.attach_app(app.app.clone(), is_primary, wake);
     Ok(engine)
 }
 

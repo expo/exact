@@ -207,7 +207,7 @@ player = [
     "system-theme",
     "list-seek",
     "windows-sys/Win32_System_SystemServices",
-    "display/desktop-audio",
+    "display/desktop-video",
     "directwrite",
     "baked",
     "dep:getrandom",

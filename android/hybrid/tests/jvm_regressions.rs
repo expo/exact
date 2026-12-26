@@ -803,7 +803,7 @@ object PlainStubParityTest {
                 .arg(host.join("ExactActivity.class")),
             "javap ExactActivity",
         );
-        assert!(activity.contains("Native.syncAuthFence:(J)Z"));
+        assert!(activity.contains("Native.syncAuthFence:(JJ)Z"));
         let native = if selected {
             "IbexNative.class"
         } else {

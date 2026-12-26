@@ -156,6 +156,8 @@ fn gesture_samples_and_motion_channels_link_only_together() {
             gestures && motion
         );
         assert_eq!(links.contains(".gestureVisual("), gestures && motion);
+        let stub = "func followDragTimeline(_: SessionView?";
+        assert_eq!(links.contains(stub), gestures);
     }
 }
 

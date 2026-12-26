@@ -67,9 +67,11 @@ pub const MAX_WARNINGS: usize = 20;
 pub(crate) fn refusals_view(
     file: &contract_syntax::File,
     expanded: &contract_syntax::Expanded,
+    platform: Option<&str>,
 ) -> (Vec<LowerError>, Vec<described::Finding>) {
     let (mut refused, described) = names::refusals(file, expanded);
     refused.extend(required_header::refusals(&expanded.root.view, file));
+    refused.extend(crate::grouped::count::refusals(expanded, file, platform));
     (refused, described)
 }
 
@@ -81,6 +83,15 @@ pub fn warnings(checked: &Checked<'_>, platform: Option<&'static str>) -> Vec<Lo
         ..Default::default()
     };
     with_text_styles(&cx, checked, &TextStyles::new(), Vec::new())
+}
+
+/// An element's attributes over the rows of its class.
+pub(crate) fn class_rows(
+    attrs: &[contract_syntax::Attr],
+    styles: &[contract_syntax::StyleDecl],
+) -> Vec<contract_syntax::Attr> {
+    let rows = width::rows(attrs, styles).unwrap_or_default();
+    rows.into_iter().cloned().collect()
 }
 
 pub(crate) use text_styles::TextStyles;

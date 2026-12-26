@@ -93,19 +93,22 @@ macro_rules! selection_flags {
 
         impl SelectedPlan {
             /// Add all the shared development host has. An app that needs more than that
-            /// host then keeps the host it builds when an edit uses another feature.
-            pub(crate) fn widen(&mut self, minimum_os: &str) {
-                let host = dynamic_dev_selection(minimum_os);
+            /// host then keeps the host it builds when an edit uses another feature. A store
+            /// compiles for its plan.
+            pub(crate) fn widen(&mut self, config: &MacosAppConfig) -> bool {
+                if config.store {
+                    return false;
+                }
+                let host = dynamic_dev_selection(&config.minimum_os);
                 $(self.$flag |= host.$flag;)*
                 $(self.archive_plan.$core |= host.archive_plan.$core;)*
-                self.archive_plan.app_http |= self.archive_plan.ibex_carrier;
-                self.archive_plan.app_upload |= self.archive_plan.ibex_carrier;
-                self.archive_plan.app_download |= self.archive_plan.ibex_carrier;
                 self.archive_plan.catalogue = host.archive_plan.catalogue;
                 self.archive_plan.piece = host.archive_plan.piece;
                 self.image_events = host.image_events;
                 self.captured = host.captured;
+                self.label_selection |= self.tier2;
                 self.no_std = false;
+                true
             }
 
             fn from_plan(
@@ -231,20 +234,20 @@ selection_flags! {
         geometry_observers: true [input] from handles(plan, &[Resize, Intersect]),
         host_requires_std: true,
         paint_order: true,
-        ibex_carrier: false from (!config.store || !config.store_sources.is_empty())
+        ibex_carrier: true from (!config.store || !config.store_sources.is_empty())
             && exact_core_plan::has_app_sources(plan),
-        app_http: false,
-        app_upload: false,
-        app_download: false,
+        app_http: true,
+        app_upload: true,
+        app_download: true,
         app_modules: false from app_modules,
         shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,
         wakelock: false from exact_core_plan::wakelock_required(plan),
-        sounds: false from exact_core_plan::sounds_required(plan),
+        sounds: true from exact_core_plan::sounds_required(plan),
         worker_haptics: false,
         inline_atoms: false from exact_core_plan::atom_faces(plan),
         atom_press: false [shown] from exact_core_plan::atom_press(plan),
-        clipboard_writer: false from exact_core_plan::clipboard_writer_required(plan),
+        clipboard_writer: true from exact_core_plan::clipboard_writer_required(plan),
         header_default: true [hint] from selection::header_default(plan),
         title_segments: true from selection::headers::controls(plan).segments,
         button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint]),
