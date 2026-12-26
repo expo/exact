@@ -43,10 +43,11 @@ pub(super) fn selection_actions(
                     editor = None;
                     continue;
                 };
-                if tag != "button" || word(attrs, "-exact-menu") != Some("selection") {
+                let menu = word(attrs, "-exact-menu").filter(|_| tag == "button");
+                let Some(menu) = menu.filter(|menu| contract_syntax::selection_menu(menu)) else {
                     editor = word(attrs, "id").filter(|_| edits_plain_text(tag, positional, attrs));
                     continue;
-                }
+                };
                 let fix = if !matches!(host, None | Some("ios" | "macos")) {
                     "requires iOS or macOS. Omit it and keep the button beside the field."
                 } else if editor.is_none() || word(attrs, "aria-controls") != editor {
@@ -56,7 +57,7 @@ pub(super) fn selection_actions(
                 };
                 return Err(contract_lower::LowerError {
                     id: "lower-menu-placement",
-                    message: format!(r#"`-exact-menu="selection"` {fix}"#),
+                    message: format!(r#"`-exact-menu="{menu}"` {fix}"#),
                     span: attrs
                         .iter()
                         .rev()

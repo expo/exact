@@ -3,6 +3,7 @@
 use crate::a11y_merge::{
     a11y_visibility, as_string_expr, join_two, mark_aria_hidden, A11yVisibility,
 };
+use crate::button_spinner::{narrow_progress, spinner_as_image};
 use contract_syntax::{Attr, BinOp, Expanded, Expr, File, Node, Span, VisitSpans};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -496,9 +497,17 @@ impl crate::Lowerer<'_> {
         span: Span,
     ) -> Result<Option<Vec<Node>>, crate::LowerError> {
         if tag != "label" {
-            return Ok((control == Some("button"))
-                .then(|| crate::grouped::unsheet(children))
-                .flatten());
+            if control != Some("button") {
+                return Ok(None);
+            }
+            let face = crate::grouped::unsheet(children);
+            let shown = face.as_deref().unwrap_or(children);
+            let spinner = if self.cx.shortcut_platform == Some("web") {
+                narrow_progress(shown)
+            } else {
+                spinner_as_image(shown)?
+            };
+            return Ok(spinner.or(face));
         }
         let mut children = children.to_vec();
         let (mut title, mut input) = (None, None);

@@ -3454,7 +3454,7 @@ Its result, when it passes:
     },
     "presentation": {
       "additionalProperties": false,
-      "description": "Grouped row or header layout, its presenter and the first incompatible declaration.",
+      "description": "Grouped row, header or list layout, its presenter and the first incompatible declaration.",
       "properties": {
         "accessibility_size": {
           "type": "boolean"
@@ -3490,6 +3490,9 @@ Its result, when it passes:
           "enum": [
             "value-row",
             "navigation-bar",
+            "inset-grouped compact",
+            "grouped compact",
+            "plain readable",
             "custom"
           ]
         },

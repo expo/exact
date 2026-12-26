@@ -15,7 +15,7 @@ use exact_svg_parse::{
 
 use crate::{record::*, Catalogue};
 
-mod dashes;
+pub(crate) mod dashes;
 mod gradient;
 mod motion;
 
@@ -517,12 +517,9 @@ impl<'a, const META: bool> Lowering<'a, META> {
                         "Shorten the svg aria-label to at most 65,535 UTF-8 bytes",
                     ),
                     Value::Str(s) => self.scratch.record.label = (!s.trim().is_empty()).then(|| s.to_owned()),
-                    // Both hosts read the current name from the scene's Label row.
-                    Value::Bound
-                        if matches!(self.catalogue, Catalogue::Android | Catalogue::Uikit | Catalogue::Appkit) => {}
-                    _ => {
-                        self.refuse(site, "an accessible name bound to state on an svg", "Write the label as a literal")
-                    }
+                    // Each host reads the current name from the scene's Label row.
+                    Value::Bound => {}
+                    _ => self.refuse(site, "an accessible name on an svg that is not text", "Write the label as text"),
                 },
                 Some(PropId::AccessibilityElementsHidden) => {
                     hidden = matches!(v, Value::Bool(true) | Value::Str("true"));
@@ -679,8 +676,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
                     .map(|i| b.styles.remove(i))
                     .is_some()
         };
-        let apple = matches!(self.catalogue, Catalogue::Appkit | Catalogue::Uikit);
-        let dash_list = apple && take_metric(StyleId::StrokeDasharray);
+        let dash_list = self.catalogue != Catalogue::Android && take_metric(StyleId::StrokeDasharray);
         let radius = ty == NodeType::SvgCircle && take_metric(StyleId::R);
         let width = take_metric(StyleId::StrokeWidth);
         let alpha = take_metric(StyleId::StrokeOpacity);
@@ -871,7 +867,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let live = live_path || radius || dash_offset || dash_list;
         let measured = path_length.filter(|_| live);
         if let (false, Some(units), Some(outline)) = (live, path_length, &geometry) {
-            dashes::to_user_units(&mut paint.shape, outline, units);
+            dashes::to_user_units(&mut paint.shape, outline, units, 0.0);
         }
         if let Some((kind, matrix, outlines)) = clip {
             if let Some(geometry) = geometry {
@@ -957,7 +953,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
         }
         // A host masks a gradient with its outline, so its layer can carry no other paint or clip.
         // An Apple host cuts dashes that nothing moves into the outline, which leaves none to fill.
-        let cut = self.catalogue.binds_shapes() && dashed && !live && geometry.is_some() && ty != NodeType::SvgLine;
+        let cut = self.catalogue.cuts_dashes() && dashed && !live && geometry.is_some() && ty != NodeType::SvgLine;
         let filled = paint.shape.fill != Paint::None;
         let split = gradient && clipped || (gradient || cut) && filled && paint.strokes();
         let last = u16::MAX - if split { 2 } else { 0 };
@@ -1202,7 +1198,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 None => self.refuse(site, format!("stroke-dasharray {s:?}"), "Write none or non-negative numbers"),
             },
             Some(Value::Num(n)) if n > 0.0 => p.shape.dashes = vec![n as f32, n as f32],
-            Some(Value::Bound) if matches!(self.catalogue, Catalogue::Appkit | Catalogue::Uikit) => self.dynamic_style(
+            Some(Value::Bound) if self.catalogue != Catalogue::Android => self.dynamic_style(
                 site,
                 StyleId::StrokeDasharray,
                 "Write a literal list here, or bind it on each shape",
@@ -1374,7 +1370,7 @@ pub const REFUSED: &[&str] = &[
     "nested svg",
     "foreignObject",
     "animations",
-    "pathLength outside UIKit and AppKit",
+    "pathLength on Android",
     "percentage lengths",
     "paint-order",
     "vector-effect",
@@ -1458,7 +1454,7 @@ fn length(v: Value) -> Option<f32> {
 
 /// A dash list repeated to an even count (SVG 2 §13.5.4); `none` or all
 /// zeros is solid. A length may carry one `px`, in any case, as the check reads it.
-fn dashes(s: &str) -> Option<Vec<f32>> {
+pub(crate) fn dashes(s: &str) -> Option<Vec<f32>> {
     if s.trim() == "none" {
         return Some(vec![]);
     }

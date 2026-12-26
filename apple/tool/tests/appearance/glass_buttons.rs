@@ -7,6 +7,7 @@ const GLASS: &str = "apple/glass/GlassHost.swift";
 const CONFIGURATION: &str = "apple/glass/ButtonConfiguration.swift";
 const BUTTON: &str = "apple/swift/Button.swift";
 const SUBTITLE: &str = "apple/glass/ButtonSubtitle.swift";
+const SPINNER: &str = "apple/glass/ButtonSpinner.swift";
 
 struct Seed {
     name: &'static str,
@@ -44,6 +45,20 @@ const SEEDS: &[Seed] = &[
         find: "if disabledStyled, let ink",
         replace: "if false, let ink",
         expected: "a styled disabled button lost the colour of its subtitle",
+    },
+    Seed {
+        name: "no_spinner",
+        file: SPINNER,
+        find: "config.image = nil\n  config.showsActivityIndicator = true",
+        replace: "",
+        expected: "a busy button shows no spinner",
+    },
+    Seed {
+        name: "spinner_without_words",
+        file: SPINNER,
+        find: "button.accessibilityValue = words.flatMap(spokenProgress)",
+        replace: "",
+        expected: "the button says -",
     },
     Seed {
         name: "no_handler_refresh",
@@ -365,6 +380,8 @@ fn configured_buttons_preserve_live_updates_disabled_contrast_and_legacy_title_g
         CONFIGURATION,
         BUTTON,
         SUBTITLE,
+        SPINNER,
+        "apple/scene/SpinnerWords.swift",
         "apple/swift/NativeAppearance.swift",
         "apple/tool/tests/navigation/GlassButtonProbe.swift",
     ]

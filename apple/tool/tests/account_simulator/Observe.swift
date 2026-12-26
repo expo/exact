@@ -60,6 +60,18 @@ final class Observe: XCTestCase {
       case "frames":
         let (name, label) = Observe.split(rest, at: "=")
         done = Observe.frames(app, name, until: label)
+      case "menu":
+        // The menu of the app's icon, which offers a window to an app that supports several scenes.
+        // https://support.apple.com/guide/ipad/open-an-app-window-ipad08c9970c/ipados
+        XCUIDevice.shared.press(.home)
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let icon = board.icons[rest].firstMatch
+        done = icon.waitForExistence(timeout: Observe.bound)
+        if done {
+          icon.press(forDuration: 1.5)
+          done = board.buttons["Options"].firstMatch.waitForExistence(timeout: Observe.bound)
+          print("ACCOUNT SEEN menu \(Observe.json(Observe.labels(board)))")
+        }
       default: done = false
       }
       let elapsed = String(format: "%.1f", Date().timeIntervalSince(started))

@@ -25,6 +25,7 @@ plan_answers \
     --has-dialogs \
     --has-disclosures \
     --has-field-commands \
+    --has-field-decorations \
     --has-field-sizing \
     --has-font-typography \
     --has-fonts \
@@ -47,6 +48,7 @@ plan_answers \
     --has-link-role \
     --has-list-placement \
     --has-list-reveals \
+    --has-live-options \
     --has-markdown \
     --has-media-artwork \
     --has-media-seek \
@@ -84,6 +86,7 @@ plan_answers \
     --has-text-decoration \
     --has-text-language \
     --has-text-selection \
+    --has-time-picker \
     --has-toggles \
     --has-transforms \
     --has-vectors \
@@ -119,6 +122,7 @@ read -r \
     has_dialogs \
     has_disclosures \
     has_field_commands \
+    has_field_decorations \
     has_field_sizing \
     has_font_typography \
     has_fonts \
@@ -141,6 +145,7 @@ read -r \
     has_link_role \
     has_placement \
     has_list_reveals \
+    has_live_options \
     has_markdown \
     has_media_artwork \
     has_media_seek \
@@ -178,6 +183,7 @@ read -r \
     has_text_decoration \
     has_text_language \
     has_text_selection \
+    has_time_picker \
     has_toggles \
     has_transforms \
     has_vectors \

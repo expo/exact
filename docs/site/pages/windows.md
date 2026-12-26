@@ -77,12 +77,13 @@ Linux and Windows refuse `target` and `window` on a link, so use `openWindow` in
 | Linux | Opens a window |
 
 - On an iPad, a link goes to the root's `navigate` action first, so `window="new"` opens in place. Call `openWindow` from a button to get a second scene.
-- An iOS app with account sign-in opens every route in place.
+- An iPad app with an [account collection](sign-in.md#keep-records-per-account) has one window, because only one at a time can hold the rows of an account. Its links and `openWindow` calls open in place, and `exact check ios` warns about it once.
+- On macOS, `exact check macos` refuses an account collection in an app that can open a second window.
 - `close()` closes the window it is called in. On an iPhone it does nothing, and the web refuses it.
 
 ## Share state between windows
 
-Each window has its own `nav`, state and tasks. A saved collection can have readers in several windows.
+Each window has its own `nav`, state and tasks. A [saved collection](data.md#read-records) works in one window only.
 
 On macOS, changing a root `persist` setting updates the other windows. Web tabs share settings unless you scope them to a window. On iPad and Android, a scene or activity reads saved settings when it opens. An already open one can still show the old value.
 

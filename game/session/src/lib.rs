@@ -751,6 +751,10 @@ impl<V: ViewStorage> Session<V> {
             if let Some(rules) = s.restored {
                 rules(s, devices::DeviceTurn::Load)?;
             }
+            #[cfg(exact_game_multi_touch)]
+            if s.restored.is_none() {
+                s.resume = Some((Self::release_contacts, vec![]));
+            }
             #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
             s.lend_look_rows();
             s.nudged = true;

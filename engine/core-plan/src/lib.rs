@@ -158,6 +158,7 @@ pub use queries::{
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
+mod kinds;
 mod mounts;
 mod regions;
 mod runs;
@@ -166,16 +167,18 @@ mod state;
 pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
+pub use kinds::kinds;
 pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
-pub use runs::{any_run, pads_runs, run_binds, symbol_runs};
+pub use runs::{any_run, inline_pills, pads_runs, run_binds, symbol_runs};
 pub use sites::literal_text;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, canvas_keyboard, clock_minutes,
     cuts_middle, disclosures, enclosing_row, file_inputs, follows_box_around, gaps_lines, handles,
     hosts_spinbutton, is_own_spinbutton, key_surfaces, keyboard_dismissal, mount_parents,
-    needs_clips, needs_date_picker, needs_slider_text, needs_switch, needs_toggle, node_bindings,
-    own_spinbutton, permanent_title, plain_line, pressed_look, pressed_row, pressed_rows,
-    range_input, range_inputs, scroll_drags, shrinks_one_line, sizing_titles, BindingKey, Site,
+    needs_clips, needs_date_picker, needs_slider_text, needs_switch, needs_time_picker,
+    needs_toggle, node_bindings, own_spinbutton, permanent_title, plain_line, pressed_look,
+    pressed_row, pressed_rows, range_input, range_inputs, scroll_drags, shrinks_one_line,
+    sizing_titles, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -294,7 +297,9 @@ pub use links::{
     TEXT_ROOT, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
 };
 pub(crate) use links::{forest, held};
-pub use regions::{paragraph_regions, select_mounts, DescriptionMargins, RegionLinks, RegionTree};
+pub use regions::{
+    option_groups, paragraph_regions, select_mounts, DescriptionMargins, RegionLinks, RegionTree,
+};
 pub use theme::{
     colour_with as theme_colour_with, css_colours as theme_css_colours,
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
@@ -320,6 +325,8 @@ pub struct Decoder {
     validate: exact_plan::input::Validator,
     tables: exact_plan::input::Tables,
     paged: bool,
+    #[cfg(exact_update_kinds)]
+    kinds: Option<&'static str>,
 }
 
 impl Decoder {
@@ -359,7 +366,16 @@ impl Decoder {
             validate: tables.validator(),
             tables,
             paged,
+            #[cfg(exact_update_kinds)]
+            kinds: None,
         }
+    }
+
+    /// Refuse a plan with a kind that is not in `own`, the [`kinds()`] of the release's plan.
+    #[cfg(exact_update_kinds)]
+    pub const fn with_kinds(mut self, own: &'static str) -> Self {
+        self.kinds = Some(own);
+        self
     }
 
     #[inline]
@@ -477,7 +493,10 @@ fn word_binding(b: &exact_plan::BindingsRow, native: bool) -> bool {
         || b.is_prop(Type)
         || b.is_prop(SemanticTag)
         || b.is_prop(AccessibilityRole)
-        || (native && (b.is_prop(NavigationBar) || b.is_prop(AccessibilityActions)))
+        || (native
+            && [NavigationBar, AccessibilityActions, AccessibilityDetails]
+                .into_iter()
+                .any(|prop| b.is_prop(prop)))
         || (!native && (b.is_prop(NavigationDetent) || b.is_prop(NavigationGrabber)))
 }
 
@@ -495,6 +514,12 @@ pub fn button_role(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ButtonRole)
 }
 
+/// Whether a native button shows the system's spinner.
+pub fn button_spinner(plan: &Plan) -> bool {
+    let spinner = |s: &str| s.starts_with(exact_schema::BUTTON_SPINNER);
+    plan.strings.iter().any(spinner)
+}
+
 /// Whether an element asks to be a window's first accessibility target.
 pub fn default_focus(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)
@@ -508,6 +533,16 @@ pub fn slider_neutral(plan: &Plan) -> bool {
 /// Whether an element offers the presses of other buttons to assistive technology.
 pub fn access_actions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActions)
+}
+
+/// Whether an element offers a description list to assistive technology.
+pub fn access_details(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityDetails)
+}
+
+/// Whether a text says how a screen reader reads it.
+pub fn speak_as(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilitySpeakAs)
 }
 
 /// Whether an element can fly in from another place (LLP 1013.000).

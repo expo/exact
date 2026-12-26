@@ -288,6 +288,84 @@ test('a provider fetches a lazy import at its first use and runs only the publis
   }
 }, 60000);
 
+// `elements.mjs` is lazy and shares the error class with the entry. The page reads each of these names.
+const named = {
+  ...viewer,
+  'modules/viewer/web/errors.mjs': `export class CallError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "CallError";
+    this.code = "busy";
+  }
+}
+`,
+  'modules/viewer/web/elements.mjs': `import { CallError } from "./errors.mjs";
+class LevelMeter extends HTMLElement {
+  static observedAttributes = ["level"];
+  attributeChangedCallback(attribute, before, level) { this.textContent = attribute + " " + level; }
+  read() { throw new CallError("no " + this.localName); }
+}
+customElements.define("level-meter", LevelMeter);
+export const provider = () => import("./index.mjs");
+`,
+  'modules/viewer/web/index.mjs': `import { CallError } from "./errors.mjs";
+class NoteLabel extends HTMLElement {
+  connectedCallback() { this.textContent = "note"; }
+}
+customElements.define("note-label", NoteLabel);
+export const publicMember = "kept";
+export const roster = {"viewer-view": {view: class {
+  constructor({element}) {
+    const button = document.createElement("button");
+    button.textContent = "Load";
+    button.onclick = async () => {
+      const { publicMember } = await (await import("./elements.mjs")).provider();
+      const meter = document.createElement("level-meter");
+      element.append(meter);
+      meter.setAttribute("level", "3");
+      try { meter.read(); } catch (error) {
+        const own = error instanceof CallError;
+        button.textContent = [error.name, error.code, error.message, own, publicMember].join(", ");
+      }
+    };
+    element.append(document.createElement("note-label"), button);
+  }
+}}};
+`,
+};
+
+for (const [engine, launch] of [
+  ['chromium', {}],
+  ...process.env.FIREFOX_BIN ? [['firefox', {executablePath: process.env.FIREFOX_BIN}]] : [],
+  ...process.platform === 'darwin' ? [['webkit', {}]] : [],
+]) test('a minified provider keeps its exports, elements and error names: ' + engine, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'exact-minified-provider-'));
+  const app = writeApp(root, named), out = join(root, 'site');
+  let browser, server;
+  try {
+    const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app, '--out', out, '--json']);
+    expect(built.exitCode, built.stdout.toString().slice(0, 1300)).toBe(0);
+    writeFileSync(out + '.json', built.stdout);
+    const scripts = [...new Bun.Glob('exact-pkg/local/viewer/**/*.mjs').scanSync(out)];
+    expect(scripts.length).toBeGreaterThan(2);
+    for (const script of scripts) {
+      expect(readFileSync(join(out, script), 'utf8')).not.toMatch(/\bLevelMeter\b|\n  /);
+    }
+    server = serveSite(out);
+    browser = await suiteBrowser(engine, launch);
+    const page = await browser.newPage();
+    page.setDefaultTimeout(10000);
+    await page.goto(server.url.href);
+    await page.getByText('note', {exact: true}).waitFor();
+    await loads(page, 'CallError, busy, no level-meter, true, kept');
+    await page.getByText('level 3', {exact: true}).waitFor();
+  } finally {
+    await browser?.close();
+    server?.stop(true);
+    rmSync(root, {recursive: true, force: true});
+  }
+}, 30000);
+
 const pages = Array.from({length: 8}, (_, index) => `page${index}`);
 const routedViewer = `use viewer-view from "local/viewer"
 routes nav:

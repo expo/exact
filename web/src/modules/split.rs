@@ -141,13 +141,14 @@ fn collect<'a>(links: &'a BTreeMap<String, Links>, file: &'a str, into: &mut Vec
     into.push(file);
 }
 
-/// Publishes the files in a directory named by their contents. Returns the files that the page
-/// loads to open the provider, the entry last.
+/// Publishes the files in a directory named by their contents, after `finish` has given them their
+/// final text. Returns the files that the page loads to open the provider, the entry last.
 pub(super) fn publish(
     slug: &str,
     app: &Path,
     graph: &Value,
     files: &BTreeMap<String, String>,
+    finish: impl Fn(&mut BTreeMap<String, String>) -> Result<(), String>,
     assets: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<Batches, String> {
     let links = &links(files).ok_or("missing provider file")?;
@@ -212,6 +213,7 @@ pub(super) fn publish(
         published.insert(names[file].clone(), text);
     }
 
+    finish(&mut published)?;
     let integrity = |text: &str| format!("sha256-{}", inline_digest(text.as_bytes()));
     let mut needs = BTreeMap::new();
     for (_, file) in links.values().flat_map(|links| &links.lazy) {
@@ -232,7 +234,9 @@ pub(super) fn publish(
         select_template(include_str!("lazy.js"), "common", common).replace("/*files*/{}", &table);
     let loader = pinned(true).replace("export ", "") + &loader;
 
-    published.insert(LAZY.into(), loader);
+    let mut loader = BTreeMap::from([(LAZY.to_owned(), loader)]);
+    finish(&mut loader)?;
+    published.append(&mut loader);
     let digest = digest(
         published
             .iter()

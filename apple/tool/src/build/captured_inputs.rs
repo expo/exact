@@ -77,6 +77,13 @@ impl CapturedInputs {
         super::swift(worker, "exact_worker_", direct)
     }
 
+    /// The call for a dragged divider, and for a list that the person hides or shows.
+    pub fn emit_split_width(self, header: &mut String, swift: &mut String) {
+        let symbol = format!("{}set_split_width", Self::session_prefix(Some(self), false));
+        *header += &format!("int32_t {symbol}(void *, uint32_t, uint32_t);\n");
+        *swift += &format!("let exact_session_set_split_width = {symbol}\n");
+    }
+
     pub fn emit_identifiers(self, header: &mut String, swift: &mut String, worker: bool) {
         let symbol = format!("{}identifiers", Self::session_prefix(Some(self), worker));
         *header += &format!(
@@ -317,10 +324,11 @@ impl super::swift_hooks::SwiftHooks {
         let search_insets = self.search_field && self.padded_fields;
         let resize = self.resizable_split();
         sources.swift(
-            self.window_host && (self.owner.inspector || resize),
+            self.window_host && (self.owner.inspector || resize || self.hides_panes()),
             "panes/Inspector",
         );
         sources.swift(resize, "panes/SplitResize");
+        sources.swift(self.hides_panes(), "panes/PaneChoice");
         sources.swift(self.header_search, "search/HeaderSearch");
         sources.swift(self.header_search, "search/SearchFont");
         let controls = self.owner.search_controls || self.owner.reloadable;

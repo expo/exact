@@ -209,6 +209,46 @@ fn grouped_list_browser_products() {
                 text `Item ${s}.${i}`
 "#;
         emit(format!("window-{development}"), window.into());
+        for word in ["", " compact"] {
+            let days = r#"
+        section:
+          header testId="heading":
+            strong "This week and the weeks before it"
+          row testId="card-0":
+            text "One"
+          footer:
+            text "Note"
+        section:
+          row testId="card-1":
+            text "Two"
+        section:
+          row testId="card-2":
+            text "Three"
+        section:
+          header testId="ordinary":
+            text "Data source"
+          row testId="card-3":
+            text "Four"
+"#;
+            let looped = r#":
+        for s in range(20) key=s:
+          section:
+            row min-height=60 testId=`loop-${s}`:
+              text `Item ${s}`
+"#;
+            let name = word.trim();
+            emit(
+                format!("look-days{name}-{development}"),
+                format!("component App:\n  view:\n    column width=260:\n      list listStyle=\"inset-grouped{word}\" testId=\"list\":{days}"),
+            );
+            for window in ["", " virtualized=true estimated-item-height=84"] {
+                let kind = if window.is_empty() { "whole" } else { "window" };
+                emit(
+                    format!("look-{kind}{name}-{development}"),
+                    format!("component App:\n  view:\n    column width=400:\n      list listStyle=\"inset-grouped{word}\"{window} height=400 testId=\"list\"{looped}"),
+                );
+            }
+        }
         emit(
             format!("window-route-{development}"),
             r#"routes nav:

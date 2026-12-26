@@ -992,6 +992,55 @@ test('fixed card inset preserves separators and adds to default label padding', 
   }
 });
 
+test('compact spacing keeps the first card and closes the gaps, whole and windowed', async () => {
+  const boxes = (selector) => page.evaluate(`(()=>{
+    const top=document.querySelector('[data-testid=list]').getBoundingClientRect().top;
+    return [...document.querySelectorAll(${literal(selector)})].map(e=>{
+      const b=e.closest('section>div').getBoundingClientRect(); return [b.top-top,b.height];
+    });})()`);
+  const gaps = cards => cards.slice(1).map(([top], i) => top - cards[i][0] - cards[i][1]);
+  for (const mode of modes) {
+    const read = async (name, selector) => {
+      await navigate(page, `${name}-${mode}`);
+      return boxes(selector);
+    };
+    const [ordinary, compact] = [
+      await read('look-days', '[data-testid^=card-]'),
+      await read('look-dayscompact', '[data-testid^=card-]'),
+    ];
+    expect(compact[0]).toEqual(ordinary[0]);
+    expect(compact.map(([, height]) => height)).toEqual(ordinary.map(([, height]) => height));
+    // A footer above, no label, a heading below.
+    const saved = gaps(ordinary).map((gap, i) => gap - gaps(compact)[i]);
+    [12, 12, 10].forEach((less, i) => expect(saved[i]).toBeCloseTo(less, 1));
+    for (const kind of ['whole', 'window']) {
+      const cards = (await read(`look-${kind}`, '[data-testid^=loop-]')).slice(0, 4);
+      const closer = (await read(`look-${kind}compact`, '[data-testid^=loop-]')).slice(0, 4);
+      expect(cards.length).toBe(4);
+      expect(closer[0]).toEqual(cards[0]);
+      for (const gap of gaps(cards)) expect(gap).toBeCloseTo(24, 1);
+      for (const gap of gaps(closer)) expect(gap).toBeCloseTo(12, 1);
+    }
+  }
+});
+
+test('a strong heading is larger than the ordinary one, wraps and names its rows', async () => {
+  for (const mode of modes) {
+    await navigate(page, `look-days-${mode}`);
+    const [strong, ordinary] = await page.evaluate(`['heading','ordinary'].map(id=>{
+      const header=document.querySelector('[data-testid='+id+']'), label=header.firstElementChild;
+      const s=getComputedStyle(label), b=label.getBoundingClientRect();
+      const card=header.parentElement.querySelector('[role=list]');
+      return {tag:label.localName, size:parseFloat(s.fontSize), weight:s.fontWeight, height:b.height,
+        left:b.left, named:card.getAttribute('aria-labelledby')===header.id};
+    })`);
+    expect([strong.tag, strong.weight, strong.named, ordinary.named]).toEqual(['strong', '700', true, true]);
+    expect(strong.size).toBeGreaterThan(ordinary.size);
+    expect(strong.left).toBe(ordinary.left);
+    expect(strong.height).toBeGreaterThan(strong.size * 2);
+  }
+});
+
 test('windowed sections keep the card edges, gap and row roles across a list role change', async () => {
   const read = `(()=>{
     const list=document.querySelector('${list}');

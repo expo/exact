@@ -35,16 +35,10 @@ fn select_checks_the_child_in_an_inactive_arm() {
                 && n.node_type == NodeType::Text as u8
         })
         .unwrap();
-    for host in [AndroidCanvas, Gtk] {
-        let result = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
-        assert_eq!(
-            result.missing.get("select.options"),
-            Some(&1),
-            "{:?}",
-            result.missing
-        );
-    }
-    for host in [UIKit, AppKit] {
+    let result = DYNAMIC.admit_on(Gtk, &plan, |_, _| {}).unwrap();
+    let refused = result.missing.get("select.options");
+    assert_eq!(refused, Some(&1), "{:?}", result.missing);
+    for host in [UIKit, AppKit, AndroidCanvas] {
         let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
         if FIXED_ONLY {
             assert_eq!(report.missing.get("select.options"), Some(&1));
@@ -56,7 +50,7 @@ fn select_checks_the_child_in_an_inactive_arm() {
         return;
     }
     plan.regions[1].parent = Some(select);
-    for host in [UIKit, AppKit] {
+    for host in [UIKit, AppKit, AndroidCanvas] {
         let mut sites = Vec::new();
         let admission = DYNAMIC
             .admit_on(host, &plan, |at, key| {
@@ -109,7 +103,10 @@ component Panel:
     };
     let select = bindings(control);
     let option = bindings(text);
-    for (parent, host) in [call, outlet].map(|p| [(p, UIKit), (p, AppKit)]).concat() {
+    for (parent, host) in [call, outlet]
+        .map(|p| [(p, UIKit), (p, AppKit), (p, AndroidCanvas)])
+        .concat()
+    {
         let mut probe = plan.clone();
         let n = &mut probe.nodes.to_mut()[parent.0 as usize];
         n.node_type = control;
@@ -130,5 +127,48 @@ component Panel:
         }
         let result = DYNAMIC.admit_on(host, &probe, |_, _| {}).unwrap();
         assert!(result.missing.is_empty(), "{:?}", result.missing);
+    }
+}
+
+#[test]
+fn native_hosts_refuse_a_heading_by_name() {
+    use exact_core_plan::AdmissionHost::Portable;
+    let plan = compile(
+        r#"component App:
+  state names = ["basic"]
+  view:
+    select aria-label="Type":
+      option "None" value=""
+      optgroup label="Installed":
+        for name in names key=name:
+          option name value=name
+"#,
+    );
+    let refused = |host| {
+        let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+        report.missing.keys().cloned().collect::<Vec<_>>()
+    };
+    assert!(refused(Portable).is_empty());
+    if FIXED_ONLY {
+        return;
+    }
+    for host in [AndroidCanvas, Gtk, UIKit, AppKit] {
+        assert_eq!(refused(host), ["select.optgroup"]);
+    }
+    // The iOS and Android builds admit their plans here, and refuse a group of fixed options too.
+    let fixed = compile(
+        r#"component App:
+  view:
+    select aria-label="Type":
+      optgroup label="Installed":
+        option "Basic" value="basic"
+"#,
+    );
+    for error in [
+        exact_core_link::admit_ios(&fixed, false).map(drop),
+        exact_core_link::emit_android(&fixed).map(drop),
+    ] {
+        let error = error.unwrap_err();
+        assert!(error.contains("select.optgroup"), "{error}");
     }
 }

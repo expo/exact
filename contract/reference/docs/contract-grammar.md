@@ -154,6 +154,12 @@ The function also works on macOS, Linux, standalone iOS builds and apps with
 their own Windows host. Android, tvOS, `exact check windows` and
 `exact build windows` refuse it.
 
+On iOS and macOS, `paneHidden(router, "split")` returns whether the person has
+hidden the first column of that split. The commands `showPane("split")` and
+`hidePane("split")` change the choice, and so do the system's own controls. The
+names and places are those of `splitCollapsed`. The other targets refuse all
+three.
+
 For a 500-scalar limit, write `Array.from(text).length <= 500`. It counts
 Unicode scalars without normalizing the string or building a list. `𠮷` counts
 as one, `か` followed by U+3099 as two and `が` as one. Both `text.length` and
@@ -489,8 +495,11 @@ Exact 3 runtimes do not yet execute all of them:
 - **Native core evaluator (`engine/core-eval/` and `engine/core-plan/`):**
   `elementFromPoint`, `elementsFromPoint`, `querySelectorAll` and `sharedFiles` are not yet
   wired into the core evaluator. `rangeFrame` and `scrollMetrics` answer on iOS and macOS.
-  `frame`, `measure` and `langOf` answer on every host. Linux and Windows have no `lang`
-  attribute yet, so `langOf` gives the page's language there.
+  `frame`, `measure` and `langOf` answer on every host. On the web, Android and Linux,
+  `langOf` reads the nearest
+  [`lang`](../../../docs/site/pages/contract-grammar.md#the-language-of-a-text). `exact check`
+  refuses `lang` for iOS, macOS and Windows. Leave it out for those hosts, where `langOf`
+  then gives the page's language.
   `formatTime`, `formatDate`, `formatDateRange`, `formatDuration`, `formatNumber`, `formatDay`
   and `relativeTime` use the selected table on every host.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
@@ -598,6 +607,10 @@ Positions are whole numbers from 1 to 2,147,483,647. Sizes are whole numbers fro
 A role expression can have several results. At least one must allow the attribute. Linux and Windows refuse these attributes by name. iOS, macOS and Android accept them on supported roles and leave them out of the accessibility tree.
 
 `aria-actions` takes the literal ids of one or more buttons, separated by spaces. Each is a `button` with `press` in the same component. Use the attribute on a `text`, a `button`, a `link` or an element with a widget role. iOS, macOS and Android offer each press as an accessibility action on that element, the web writes the attribute, and the other targets refuse it.
+
+`aria-details` takes the literal ids of one or more `dl` elements in the same component, separated by spaces. It goes on the same elements and on a box with `role="group" a11y-merge=true`, which also takes `aria-actions`. iOS and macOS offer each term with its description on demand, the web writes the attribute, and the other targets refuse it.
+
+`speak-as` on a `text`, or on a `text` inside one, takes `"spell-out"`, `"literal-punctuation"` or `"normal"`. iOS and macOS tell the screen reader, the web writes the CSS property, and the other targets refuse it.
 
 ## Authored tests
 

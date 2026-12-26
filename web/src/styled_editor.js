@@ -69,6 +69,19 @@ function styledEditor(){
   if(n.contentEditable!=='plaintext-only'||!globalThis.WebAssembly)return document.createElement('textarea');
   n.setAttribute('role','textbox');n.setAttribute('aria-multiline','true');
   let value='',runs=[],start=0,end=0,back=false,last,focused,identity,composing,before,typing,queued=false;
+  // The lines that `n` shows, or null when its children are something else, and the elements of
+  // those that the browser has edited since they were drawn.
+  let drawn=null;
+  const edited=new Set();
+  const edits=new MutationObserver(noteEdits);
+  edits.observe(n,{childList:true,characterData:true,subtree:true});
+  function noteEdits(records){
+    for(let {target} of records){
+      if(target===n)drawn=null;
+      while(target&&target.parentNode!==n)target=target.parentNode;
+      edited.add(target);
+    }
+  }
   const undo=[],redo=[];
   function forget(){undo.length=redo.length=0;before=typing=null}
   function closed(){return !n.isConnected||n._retired||n.readOnly||n.disabled}
@@ -77,7 +90,7 @@ function styledEditor(){
     function point(offset){
       for(const [i,j,text,,node] of runs){
         if(n._lines&&offset===j&&text.endsWith('\n'))continue;
-        if(node.hidden&&offset<=j)return [node.parentNode,0];
+        if(offset<=j&&node.hidden)return [node.parentNode,0];
         // The gap after a marker belongs before the caret.
         const mark=n._lines&&offset===j&&!node.nextSibling&&node.closest('[data-exact-marker]');
         if(mark){
@@ -99,8 +112,12 @@ function styledEditor(){
     const r=range(start,end),s=document.getSelection();
     if(!s)return;
     const a=[r.startContainer,r.startOffset],b=[r.endContainer,r.endOffset];
-    s.setBaseAndExtent(...(back?b:a),...(back?a:b));
-    last=[s.anchorNode,s.anchorOffset,s.focusNode,s.focusOffset];
+    const points=()=>[s.anchorNode,s.anchorOffset,s.focusNode,s.focusOffset];
+    const to=back?[...b,...a]:[...a,...b];
+    last=points();
+    if(to.every((v,i)=>v===last[i]))return;
+    s.setBaseAndExtent(...to);
+    last=points();
   }
   function notify(){
     if(queued)return;
@@ -160,50 +177,83 @@ function styledEditor(){
 /*}else{*//*}atoms*/  function draw(){
     runs=/*atoms{*/n._atoms?tokenRuns(n):/*}else{*//*}atoms*/editorRuns(n);/*atoms{*/
     if(n._atoms)normalizeTokens();/*}else{*//*}atoms*/
-    const nodes=runs.map(run=>{
-      const span=document.createElement('span');
-      span.style.cssText=run[3];
-      span.append(document.createTextNode(run[2]));
-/*atoms{*/      if(run[5])drawAtom(span,run);
-/*}else{*//*}atoms*/      return run[4]=span;
-    });
-    if(n._lines)n.replaceChildren(...drawLines(nodes));
+    noteEdits(edits.takeRecords());
+    if(n._lines)drawLines();
     else{
+      const nodes=runs.map(drawRun);
       if(value.endsWith('\n'))nodes.push(document.createElement('br'));
       n.replaceChildren(...nodes);
+      drawn=null;
     }
+    edits.takeRecords();edited.clear();
     restore();notify();
   }
-  function drawLines(nodes){
+  function drawRun(run){
+    const span=document.createElement('span');
+    span.style.cssText=run[3];
+    span.append(document.createTextNode(run[2]));
+/*atoms{*/    if(run[5])drawAtom(span,run);
+/*}else{*//*}atoms*/    return run[4]=span;
+  }
+  // Replace only the lines between the first and the last that look different. A line is compared
+  // as it is drawn, so a line that changes its look because of another one is replaced too.
+  function drawLines(){
     let k=0;
-    return n._lines.map(([end,kind,quote,level,text])=>{
-      const block=document.createElement('div');
-      if(kind)block.setAttribute('data-exact-line',kind);
-      for(const [name,value] of [['quote',quote],['level',level]])if(value){
-        block.setAttribute('data-exact-'+name,value);
-        block.style.setProperty('--exact-'+name,value);
-      }
-      let mark;
-      for(;runs[k]?.[0]<end;k++){
-        if(level&&runs[k][0]<text){
-          if(!mark){
-            mark=document.createElement('span');
-            mark.setAttribute('data-exact-marker','');
-            block.append(mark);
-          }
-          mark.append(nodes[k]);
-        }else{
-          // A caret cannot always enter a line that has only its line break.
-          if(block.lastChild===(mark??null)&&runs[k][2]==='\n'){
-            block.append(document.createElement('br'));
-            nodes[k].hidden=true;
-          }
-          block.append(nodes[k]);
-        }
-      }
-      if(block.lastChild===(mark??null))block.append(document.createElement('br'));
-      return block;
+    const lines=n._lines.map(([end,kind,quote,level,text])=>{
+      const from=k;
+      let marks=0;
+      for(;runs[k]?.[0]<end;k++)if(level&&runs[k][0]<text)marks++;
+      return {look:[kind,quote,level,marks],runs:runs.slice(from,k)};
     });
+    const old=drawn??[],most=Math.min(old.length,lines.length);
+    let head=0,tail=0;
+    while(head<most&&keepLine(old[head],lines[head]))head++;
+    while(tail<most-head&&keepLine(old.at(-1-tail),lines.at(-1-tail)))tail++;
+    const fresh=lines.slice(head,lines.length-tail).map(drawLine);
+    if(head+tail){
+      for(const line of old.slice(head,old.length-tail))line.block.remove();
+      if(tail)lines.at(-tail).block.before(...fresh);
+      else n.append(...fresh);
+    }else n.replaceChildren(...fresh);
+    drawn=lines;
+  }
+  // Give the line the elements of the one it repeats.
+  function keepLine(old,line){
+    if(edited.has(old.block)||old.runs.length!==line.runs.length||old.look.some((v,i)=>v!==line.look[i])||
+       old.runs.some((run,i)=>run[2]!==line.runs[i][2]||run[3]!==line.runs[i][3]/*atoms{*/||!sameAtom(run,line.runs[i])/*}else{*//*}atoms*/))return false;
+    line.block=old.block;
+    for(const [i,run] of line.runs.entries()){
+      run[4]=old.runs[i][4];/*atoms{*/
+      if(run[5])placeAtom(run[4],run);/*}else{*//*}atoms*/
+    }
+    return true;
+  }
+  function drawLine(line){
+    const {look:[kind,quote,level,marks],runs}=line;
+    const block=line.block=document.createElement('div');
+    if(kind)block.setAttribute('data-exact-line',kind);
+    for(const [name,value] of [['quote',quote],['level',level]])if(value){
+      block.setAttribute('data-exact-'+name,value);
+      block.style.setProperty('--exact-'+name,value);
+    }
+    let mark=null;
+    if(marks){
+      mark=document.createElement('span');
+      mark.setAttribute('data-exact-marker','');
+      mark.append(...runs.slice(0,marks).map(drawRun));
+      block.append(mark);
+    }
+    for(const run of runs.slice(marks)){
+      const node=drawRun(run);
+      // A caret cannot always enter a line that has only its line break.
+      if(block.lastChild===mark&&run[2]==='\n'){
+        block.append(document.createElement('br'));
+        node.hidden=true;
+      }
+      block.append(node);
+    }
+    if(block.lastChild===mark)block.append(document.createElement('br'));
+    return block;
   }
   function input(type,data=null){
     n.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:type,data}));

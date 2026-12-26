@@ -16,6 +16,7 @@ pub(crate) struct Features {
     localized: bool,
     stub_inputs: bool,
     field_length: bool,
+    field_decorations: bool,
     field_scheme: bool,
     caret: bool,
     disclosures: bool,
@@ -118,6 +119,8 @@ impl Features {
         flags.extend(context.then_some("--cfg=exact_context_events"));
         let sizing_titles = exact_core_plan::sizing_titles(plan);
         flags.extend(sizing_titles.then_some("--cfg=exact_sizing_titles"));
+        let live_options = exact_core_plan::select_mounts(plan).next().is_some();
+        flags.extend(live_options.then_some("--cfg=exact_live_options"));
         let keyboard_dismissal = exact_core_plan::keyboard_dismissal(plan);
         flags.extend(keyboard_dismissal.then_some("--cfg=exact_keyboard_dismissal"));
         let scroll_drags = exact_core_plan::scroll_drags(plan);
@@ -128,6 +131,7 @@ impl Features {
             localized,
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
+            field_decorations: exact_core_plan::field_decorations(plan),
             keyboard,
             keyboard_dismissal,
             scroll_drags,
@@ -271,6 +275,7 @@ impl Features {
             (self.key_routes, "keyboard", "KeySurface"),
             (self.tap_positions, "gestures", "TapPositions"),
             (self.field_length, "fields", "FieldLength"),
+            (self.field_decorations, "fields", "FieldDecorations"),
             (self.field_scheme, "fields", "FieldScheme"),
             (self.caret, "fields", "Caret"),
             (self.disclosures, "fields", "Disclosure"),
@@ -477,6 +482,7 @@ pub(crate) fn compile_rust(
     )?;
     for (selected, flag) in [
         (features.field_length, "--cfg=exact_field_length"),
+        (features.field_decorations, "--cfg=exact_field_decorations"),
         (features.field_scheme, "--cfg=exact_field_scheme"),
         (!features.stub_inputs, "--cfg=exact_single_line_inputs"),
         (features.colours, "--cfg=exact_dynamic_colours"),

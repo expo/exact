@@ -804,7 +804,7 @@ fn inspect_text_lines_uses_the_presented_subtree_without_moving_the_checkpoint()
 }
 
 #[test]
-fn inspect_web_keeps_the_header_in_the_page_and_reports_the_row_layout() {
+fn inspect_web_keeps_the_header_in_the_page_and_reports_each_layout() {
     let scratch = tempfile::tempdir().unwrap();
     let app = scratch.path();
     std::fs::write(
@@ -822,7 +822,7 @@ component App:
       column navigationKey="0" navigationBar="auto":
         header testId="title":
           h1 "Home"
-        list listStyle="inset-grouped":
+        list testId="list" listStyle="inset-grouped compact":
           section:
             row testId="meaning":
               text "Meaning"
@@ -833,7 +833,11 @@ component App:
     let _cleanup = Cleanup(vec![exact_session::default_dir(app).unwrap()]);
     let opened = exact(app, &["open", "web", "/"]).unwrap();
     assert_eq!(opened["verdict"], "pass", "{opened}");
-    for (id, layout) in [("meaning", "value-row"), ("title", "custom")] {
+    for (id, layout) in [
+        ("meaning", "value-row"),
+        ("title", "custom"),
+        ("list", "inset-grouped compact"),
+    ] {
         let reply = exact(app, &["inspect", "web", id]).unwrap();
         let p = &reply["result"]["presentation"];
         assert_eq!(p["layout"], layout, "{reply}");
