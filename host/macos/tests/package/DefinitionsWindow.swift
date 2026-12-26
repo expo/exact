@@ -91,6 +91,8 @@ extension ExactMacAppDelegate {
       func distance(_ dx: CGFloat, _ dy: CGFloat) -> Int {
         let line = CTLineCreateWithAttributedString(word)
         let (_, _, drawn) = ink(view.bounds.size) { context in
+          // Glyph text is painted without font smoothing.
+          context.setShouldSmoothFonts(view is SceneTextView)
           context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
           context.textPosition = CGPoint(x: got.at.x + dx, y: got.at.y + dy)
           CTLineDraw(line, context)
@@ -118,6 +120,11 @@ extension ExactMacAppDelegate {
     until("mount") { find("state") != nil }
     window.makeKeyAndOrderFront(nil)
     window.layoutIfNeeded()
+    // The page with the virtualized list has balanced lines, so all its text is glyphs.
+    let glyphs = find("b") != nil
+    func painted() -> Bool {
+      String(describing: type(of: shown!.view)) == (glyphs ? "MacGlyphTextView" : "SceneTextView")
+    }
     for wide in [false, true] {
       if wide {
         press("widen")
@@ -128,19 +135,21 @@ extension ExactMacAppDelegate {
       // The word itself comes before a longer word that starts with it.
       define("to-line")
       matches("line", "harbour")
-      // The page with the virtualized list has balanced lines.
-      let kind = String(describing: type(of: shown!.view))
-      expect(kind == (find("b") == nil ? "SceneTextView" : "MacGlyphTextView"), kind)
+      expect(painted(), "line")
       define("to-mixed")
       matches("mixed", "harbour")
       define("to-reader")
-      expect(shown?.range == NSRange(location: 7, length: 7), "reader")
+      if glyphs {
+        matches("reader", "harbour")
+      } else {
+        expect(shown?.range == NSRange(location: 7, length: 7), "reader")
+      }
       define("to-far")
       matches("far", "harbour")
     }
     // Without an element, the word of the pressed button counts.
     define("here")
-    expect(shown?.word?.string == "harbour" && shown?.view is SceneTextView, "here")
+    expect(shown?.word?.string == "harbour" && painted(), "here")
     define("other")
     let button = host.views[find("other")!]!
     expect(shown?.view === button && button.bounds.contains(shown!.at), "other")
