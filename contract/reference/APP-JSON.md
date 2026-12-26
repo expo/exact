@@ -179,7 +179,7 @@ To keep widgets that you wrote in SwiftUI, put the extension's Swift files and r
 }
 ```
 
-The folder has one `@main` [`WidgetBundle`](https://developer.apple.com/documentation/swiftui/widgetbundle) with all kinds, their `TimelineProvider`s and views. The build compiles the Swift files as one module in Swift 5 mode, compiles asset catalogs, and copies `.lproj` folders and other files. It makes `Info.plist` and the entitlements itself, with the bundle identifier `<bundle-id>.widgets` and the groups of `appGroups`, and skips those of an Xcode project.
+The folder has one `@main` [`WidgetBundle`](https://developer.apple.com/documentation/swiftui/widgetbundle) with all kinds, their `TimelineProvider`s and views. The build compiles the Swift files as one module in Swift 5 mode, compiles asset catalogs, and copies `.lproj` folders and other files. It makes `Info.plist` and the entitlements itself, with the bundle identifier `<bundle-id>.widgets` and the groups of `appGroups`, and skips `Info.plist` and `.entitlements` files of an Xcode project. It does not compile string catalogs, Metal, C or storyboards, and takes no Swift packages. The extension has the `minimumOS` of the app: set at least `"17.0"` to use `containerBackground` without an availability check.
 
 Give the widgets their data through the App Group. In a [Swift module](../../modules/AUTHORING.md) of the app, write a file to the group's container, then reload one kind:
 

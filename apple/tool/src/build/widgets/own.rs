@@ -24,19 +24,24 @@ impl Files {
             let (path, name) = (entry.path(), entry.file_name());
             let name = name.to_string_lossy();
             let end = name.rsplit_once('.').map_or("", |(_, end)| end);
+            let refuse = |why: &str| Err(Failure::check(format!("{}: {why}", path.display())));
             match end {
                 _ if name.starts_with('.') => {}
                 // The build writes these from app.json.
-                "entitlements" | "plist" => {}
+                "entitlements" => {}
+                _ if name == "Info.plist" => {}
+                _ if entry.file_type()?.is_symlink() => {
+                    return refuse("The build follows no symbolic link here. Put the file itself in the folder.")
+                }
+                _ if ["Assets.car", "Metadata.appintents", NAME].contains(&&*name) => {
+                    return refuse("The build writes a file with this name into the extension. Rename this one.")
+                }
                 "swift" => self.swift.push(path),
                 "xcassets" => self.catalogs.push(path),
                 "lproj" | "bundle" => self.copied.push(path),
                 "xcstrings" | "storyboard" | "xib" | "metal" | "intentdefinition" | "m" | "c"
                 | "h" => {
-                    return Err(Failure::check(format!(
-                        "The build does not compile {}. A widget extension takes Swift files, asset catalogs, .lproj folders and plain files.",
-                        path.display()
-                    )))
+                    return refuse("The build does not compile this file. A widget extension takes Swift files, asset catalogs, .lproj folders and plain files.")
                 }
                 _ if entry.file_type()?.is_dir() => self.read(&path)?,
                 _ => self.copied.push(path),

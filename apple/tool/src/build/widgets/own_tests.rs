@@ -31,6 +31,7 @@ fn the_folder_holds_the_extension() {
             "ios/Widgets/Assets.xcassets/Contents.json",
             "ios/Widgets/de.lproj/Localizable.strings",
             "ios/Widgets/Data/words.json",
+            "ios/Widgets/Data/Defaults.plist",
             "ios/Other.swift",
         ],
     );
@@ -39,7 +40,7 @@ fn the_folder_holds_the_extension() {
     let expected = Files {
         swift: paths(&["Bundle.swift", "Views/Streak.swift"]),
         catalogs: paths(&["Assets.xcassets"]),
-        copied: paths(&["Data/words.json", "de.lproj"]),
+        copied: paths(&["Data/Defaults.plist", "Data/words.json", "de.lproj"]),
     };
     assert_eq!(files(app.path(), &manifest).unwrap(), Some(expected));
     let none = contract::Manifest::default();
@@ -59,6 +60,7 @@ fn a_bundle_that_cannot_be_built_is_refused_with_its_edit() {
         (own(), &[][..], "holds no Swift file"),
         (own(), &["ios/Widgets/words.json"], "holds no Swift file"),
         (own(), &[swift, "ios/Widgets/a.metal"], "does not compile"),
+        (own(), &[swift, "ios/Widgets/Assets.car"], "Rename this one"),
         (with("widgets"), &[swift], "Move the widgets into"),
         (with("controls"), &[swift], "Move the controls into"),
         (outside, &[swift], "../Widgets"),
@@ -67,4 +69,32 @@ fn a_bundle_that_cannot_be_built_is_refused_with_its_edit() {
         let error = check(app.path(), &manifest).unwrap_err().to_string();
         assert!(error.contains(said), "{error}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_out_of_the_folder_is_refused() {
+    let (app, manifest) = app(own(), &["ios/Widgets/Bundle.swift", "notes.json"]);
+    let link = app.path().join("ios/Widgets/notes.json");
+    std::os::unix::fs::symlink(app.path().join("notes.json"), link).unwrap();
+    let error = check(app.path(), &manifest).unwrap_err().to_string();
+    assert!(error.contains("follows no symbolic link"), "{error}");
+}
+
+#[test]
+#[ignore = "daily: builds an iOS simulator app"]
+fn the_folder_is_packaged_as_the_apps_extension() -> Result<()> {
+    let source = crate::root().join("apple/tool/tests/fixtures/widget-bundle/app.contract");
+    let product = build_path(Options::release(true), "widget-bundle", &source, true)?;
+    let extension = product.bundle.join(EXTENSION);
+    for name in [NAME, "Assets.car"] {
+        assert!(extension.join(name).is_file(), "{name}");
+    }
+    let info = extension.join("Info.plist").display().to_string();
+    let info = run("plutil", &strings(&["-convert", "json", "-o", "-", &info]))?;
+    let info: Value = serde_json::from_str(&info).unwrap();
+    assert_eq!(info["CFBundleIdentifier"], "org.example.shelf.widgets");
+    let point = &info["NSExtension"]["NSExtensionPointIdentifier"];
+    assert_eq!(point, "com.apple.widgetkit-extension");
+    Ok(())
 }
