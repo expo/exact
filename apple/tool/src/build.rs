@@ -1103,7 +1103,10 @@ fn build_at(
         hooks.fields_acceptance =
             development && matches!(app, "apple-fields" | "phase-field-composition");
         sources.swift(hooks.field_keys, "keyboard/FieldKeys");
-        sources.swift(hooks.field_keys && hooks.key_releases, "keyboard/KeyRelease");
+        sources.swift(
+            hooks.field_keys && hooks.key_releases,
+            "keyboard/KeyRelease",
+        );
         let key_canvas = canvas_config.is_some_and(|config| config.key_canvas);
         // A development host for a canvas links the key route only for an app that hears keys.
         let key_surface = hooks.field_keys && (key_canvas || enabled(selection::key_box));
