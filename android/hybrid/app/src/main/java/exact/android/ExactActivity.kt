@@ -275,7 +275,7 @@ open class ExactActivity : AudioActivity() {
                     }
                 }
                 sessionHandle = h
-                if (APP_HTTP) installAppHttp(h, waker)
+                if (APP_HTTP) installAppHttp(h, applicationContext, waker)
                 run { reserved.join() }
                 drainOwner()
                 preloadCache.finishLaunch()
@@ -337,7 +337,10 @@ open class ExactActivity : AudioActivity() {
         }
         scene.layoutMotion.onFrame {
             canvasView.layoutFrame()
-            if (::dialogHost.isInitialized) dialogHost.layoutFrame()
+            if (::dialogHost.isInitialized) {
+                dialogHost.layoutFrame()
+                if (POPOVER_ANCHORS) dialogHost.placePopovers(windowInsets)
+            }
         }
         scene.keyboardMotion.attach(rootLayout) {
             if (activityDestroyed) return@attach
@@ -347,9 +350,9 @@ open class ExactActivity : AudioActivity() {
         canvasView.isDarkMode = darkMode
         canvasView.onMotion = { updateRefreshRate() }
         canvasView.isAnnouncementSurfaceActive = {
-            activityResumed && (!::dialogHost.isInitialized || !dialogHost.hasOpenDialog())
+            activityResumed && (!::dialogHost.isInitialized || dialogHost.isExposed(0))
         }
-        fieldHost = createFieldHost(rootLayout, canvasView, canvasView.isAnnouncementSurfaceActive)
+        fieldHost = createFieldHost(rootLayout, canvasView, ::isPageActive)
         if (ExactPredictiveBack.ENABLED) {
             canvasView.onPredictiveBackTransformChanged = { frame, outId, outX, outY ->
                 fieldHost.applyPredictiveBackTransform(frame, outId, outX, outY)
@@ -443,7 +446,10 @@ open class ExactActivity : AudioActivity() {
             } else {
                 null
             },
-            onSheetLocalScroll = { syncSceneImages() },
+            onSheetLocalScroll = {
+                syncSceneImages()
+                if (POPOVER_ANCHORS) dialogHost.placePopovers(windowInsets)
+            },
             onCaptureHostFieldFocus = { if (::fieldHost.isInitialized) fieldHost.focusedField() else null },
             hostCanvas = { canvasView },
             onRestoreHostFocus = { savedField, savedAx ->
@@ -462,7 +468,7 @@ open class ExactActivity : AudioActivity() {
             },
             onSurfaceActivityChanged = {
                 if (::canvasView.isInitialized) {
-                    canvasView.onSurfaceActivityChanged(canvasView.isAnnouncementSurfaceActive())
+                    canvasView.onSurfaceActivityChanged(isPageActive())
                 }
             },
         )
@@ -527,6 +533,9 @@ open class ExactActivity : AudioActivity() {
         windowInsets.attach(rootLayout)
         window.applySystemBarAppearance(darkMode)
     }
+
+    private fun isPageActive(): Boolean =
+        activityResumed && (!::dialogHost.isInitialized || !dialogHost.hasOpenDialog())
 
     private fun createFieldHost(
         container: FrameLayout,
@@ -640,7 +649,7 @@ open class ExactActivity : AudioActivity() {
         if (ExactClipboardWriter.selected) clipboard?.setResumed(true)
         if (::dialogHost.isInitialized) dialogHost.onActivityActiveChanged(true)
         if (::canvasView.isInitialized) {
-            canvasView.onSurfaceActivityChanged(canvasView.isAnnouncementSurfaceActive())
+            canvasView.onSurfaceActivityChanged(isPageActive())
         }
         if (WEB_FRAMES) scene.frames?.pause(false)
         if (::videoHost.isInitialized) videoHost.onResume()
@@ -954,6 +963,7 @@ open class ExactActivity : AudioActivity() {
     }
 
     private fun resizeWindow(sample: WindowSample) {
+        if (POPOVER_ANCHORS && ::dialogHost.isInitialized) dialogHost.placePopovers(windowInsets)
         owner.execute {
             sized = sample
             val h = sessionHandle
@@ -1185,7 +1195,10 @@ open class ExactActivity : AudioActivity() {
                         },
                         updateCanvas = {
                             canvasView.onSceneUpdated()
-                            if (::dialogHost.isInitialized) dialogHost.onSceneUpdated()
+                            if (::dialogHost.isInitialized) {
+                                dialogHost.onSceneUpdated()
+                                if (POPOVER_ANCHORS) dialogHost.placePopovers(windowInsets)
+                            }
                         },
                         finishAndAcknowledge = {
                             if (!isPosOnly && ExactPredictiveBack.ENABLED) {
@@ -1319,6 +1332,7 @@ open class ExactActivity : AudioActivity() {
         syncSceneImages()
         syncMedia()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.syncNativeViewHost()
+        if (POPOVER_ANCHORS && ::dialogHost.isInitialized) dialogHost.placePopovers(windowInsets)
     }
 
     private fun syncMedia() {

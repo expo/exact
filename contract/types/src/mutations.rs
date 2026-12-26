@@ -96,7 +96,7 @@ pub(super) fn send_key(
     Ok(())
 }
 
-/// Give the `then` action of a parallel mutation the type of its reply.
+/// Give the `then` action that takes a reply the type of that reply.
 pub(super) fn bind_replies(
     c: &Component,
     ct: &mut ComponentTypes,
@@ -109,7 +109,7 @@ pub(super) fn bind_replies(
     }
 }
 
-/// Each parallel mutation whose `then` action has a parameter, with that action.
+/// Each mutation whose `then` action has a parameter, with that action.
 fn receivers<'a>(
     c: &'a Component,
     names: &'a crate::calls::Handlers<'_>,
@@ -117,8 +117,7 @@ fn receivers<'a>(
     c.mutations.iter().enumerate().filter_map(|(i, m)| {
         let (then, _) = m.then.as_ref()?;
         let action = *names.actions.get(then.as_str())?;
-        let receives = m.mode == MutationMode::Parallel && !c.actions[action].params.is_empty();
-        receives.then_some((i, action))
+        (!c.actions[action].params.is_empty()).then_some((i, action))
     })
 }
 
@@ -163,7 +162,9 @@ pub(super) fn check_handlers(
             }
         }
     }
-    for (i, action) in receivers(c, names) {
+    // The analyzer checks the action of any other mutation, which takes the reply alone.
+    let parallel = |(i, _): &(usize, usize)| c.mutations[*i].mode == MutationMode::Parallel;
+    for (i, action) in receivers(c, names).filter(parallel) {
         let name = &c.mutations[i].name;
         let params = &c.actions[action].params;
         let types = &ct.actions[action];

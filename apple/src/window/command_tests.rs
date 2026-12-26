@@ -18,13 +18,14 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
         HostCommand::ScrollBy(u32::MAX, [x, y]),
         HostCommand::SetPageZoom(1.1_f64.to_bits()),
         HostCommand::SeekMedia(8, 1.1_f64.to_bits()),
+        HostCommand::Fullscreen(true),
+        HostCommand::Fullscreen(false),
         HostCommand::FloatVideo(Some(8)),
         HostCommand::FloatVideo(None),
         HostCommand::Blur,
         HostCommand::BlurBeforeModal(14),
         HostCommand::RevealTicket(5, TicketTarget::Shown),
         HostCommand::RevealTicket(6, TicketTarget::Missing),
-        HostCommand::RevealTicket(7, TicketTarget::Row),
     ];
     let wire: Vec<_> = commands.into_iter().flat_map(host_command_wire).collect();
     let expected = [
@@ -46,13 +47,14 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
         (80, 8),
         (81, 0x9999_999a),
         (82, 0x3ff1_9999),
+        (8, 1),
+        (8, 0),
         (84, 8),
         (85, 0),
         (3, 0),
         (3, 14),
         (100, 5),
         (101, 6),
-        (102, 7),
     ];
     assert_eq!(wire, expected);
     let mut uses = std::collections::BTreeMap::new();
@@ -164,6 +166,35 @@ fn replacements_keep_live_and_explicit_ranges_separate() {
         (65, 3),
         (3, 0),
     ]));
+}
+
+#[test]
+fn a_range_commit_keeps_its_ticket_its_text_and_an_empty_replacement() {
+    let commit = |replacement: Option<&str>| {
+        HostCommand::CommitRange(Box::new(exact_core_engine::RangeCommit {
+            ticket: 7 << 32 | 6,
+            text: [9, u32::MAX, 3],
+            offsets: [1, 2],
+            replacement: replacement.map(Into::into),
+        }))
+    };
+    let start = [
+        (90, 9),
+        (91, u32::MAX),
+        (92, 3),
+        (93, 1),
+        (94, 2),
+        (95, 6),
+        (96, 7),
+    ];
+    for (replacement, end) in [
+        (None, &[(98, 0)][..]),
+        (Some(""), &[(98, 1)]),
+        (Some("e\u{301}"), &[(97, 'e' as u32), (97, 0x301), (98, 1)]),
+    ] {
+        let wire: Vec<_> = host_command_wire(commit(replacement)).into_iter().collect();
+        assert_eq!(wire, [&start[..], end].concat());
+    }
 }
 
 #[test]

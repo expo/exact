@@ -362,8 +362,28 @@ pub(crate) fn unknown_attr(tag: &str, a: &Attr) -> LowerError {
     attr_refusal(tag, a, tags::renamed(&a.name))
 }
 
+/// How a list writes what component libraries call by these names.
+fn list_hint(a: &Attr) -> Option<&'static str> {
+    Some(match (a.name.as_str(), &a.value) {
+        ("estimatedItemHeight", _) => "; write `estimated-item-height`",
+        ("estimatedItemWidth", _) => {
+            "; write `estimated-item-width`, which goes with `display=\"flex\" flex-direction=\"row\"`"
+        }
+        ("initialItemCount", _) => "; write `initial-item-count`",
+        ("orientation", Expr::Str(v, _)) if v == "vertical" => VERTICAL,
+        ("horizontal", Expr::Bool(false, _)) => VERTICAL,
+        ("orientation" | "horizontal", _) => {
+            "; a list whose rows stand side by side has `display=\"flex\" flex-direction=\"row\"`"
+        }
+        _ => return None,
+    })
+}
+
+const VERTICAL: &str = "; leave it out: a list's rows stand below each other";
+
 pub(crate) fn attr_refusal(tag: &str, a: &Attr, replacement: Option<&str>) -> LowerError {
     let hint = match replacement {
+        _ if tag == "list" && list_hint(a).is_some() => list_hint(a).unwrap_or_default().into(),
         None if a.name == "swipeIndicator" => {
             ". Remove `swipeIndicator` and put the action on a visible button".into()
         }
@@ -792,8 +812,13 @@ fn lint_components(
                                         errors.push(e);
                                         continue;
                                     }
+                                    // A named child takes it as a row of its own.
+                                    let child = contract_syntax::state::child_of(&a.name);
                                     row = contract_syntax::Attr {
-                                        name: crate::states::checked_as(state, name),
+                                        name: match child {
+                                            Some(_) => written.name,
+                                            None => crate::states::checked_as(state, name),
+                                        },
                                         ..written
                                     };
                                     &row

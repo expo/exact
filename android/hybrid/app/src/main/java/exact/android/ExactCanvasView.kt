@@ -253,6 +253,7 @@ class ExactCanvasView(
         downTargetGen = 0
         if (ripple.targetId != 0) ripple.cancel()
         if (PRESS_FEEDBACK) press?.cancel()
+        if (CONTEXT_MENUS) scene.dropContext(this)
     }
 
     internal fun cancelActiveInteractionForPredictiveBack() {
@@ -332,15 +333,26 @@ class ExactCanvasView(
             val busy = dragging || gestures.isReorderAutoScrolling()
             val drag = if (busy) activeScrollId else 0
             val glide = if (flinging || wheeling) activeScrollId else 0
+            // Whether the row in hand also moves the list that glides.
+            var retargeted = false
             scene.revealRows(
                 buf, touchOwner != -1 || busy, drag, { reports.offer(it, true) }, glide,
                 onGlideTarget = { moving ->
+                    retargeted = moving
                     if (moving) reports.discardDeferred(glide) else stopScroll()
                 },
                 root = renderRootOverride,
             ) { node, x, y, landing ->
                 // Stopping a swipe flushes its last offset. A reveal has already replaced it.
                 reports.discardDeferred(node.id)
+                // One scroller drives the canvas. An earlier glide arrives before another list takes it.
+                val list = if (flinging && !retargeted && activeScrollId != node.id)
+                    scene.glideOwner(downHit, activeScrollId, renderRootOverride) else null
+                if (list != null) downHit?.landing?.invoke()?.let { (left, top) ->
+                    if (list.moveScroll(left, top)) reports.moved(list)
+                    scrolledLocally(list)
+                    invalidate()
+                }
                 if (flinging || wheeling) stopScroll(activeScrollId != node.id)
                 if (landing == null || !finalBatch || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
                     applyScrollStep(node, ScrollStepResult(x, y))
@@ -805,7 +817,9 @@ class ExactCanvasView(
             } else {
                 val requestW = scene.keyboardMotion.imageWidth(node)?.times(density) ?: if (node.animatingLayout) node.width * density else wPx
                 val requestH = scene.keyboardMotion.imageHeight(node)?.times(density) ?: if (node.animatingLayout) node.height * density else hPx
-                val bmp = images.getOrFetch(node.imageUrl, ceil(requestW).toInt(), ceil(requestH).toInt(), node.objectFit)
+                val fit = if (IMAGE_BLUR) scene.imageFit(node, density) else node.objectFit
+                val ready = images.getOrFetch(node.imageUrl, ceil(requestW).toInt(), ceil(requestH).toInt(), fit)
+                val bmp = if (IMAGE_BLUR) scene.shownImage(node, ready) else ready
                 if (bmp != null) {
                     primitives.drawFittedBitmap(canvas, bmp, node, wPx, hPx, hasRadius)
                 }
@@ -987,6 +1001,7 @@ class ExactCanvasView(
         }
         if (SLIDERS && action != MotionEvent.ACTION_DOWN && scene.slide(this, event)) return true
         if (TEXT_SELECTION && action != MotionEvent.ACTION_DOWN && scene.touchSelection(this, event)) return true
+        if (CONTEXT_MENUS && action != MotionEvent.ACTION_DOWN && scene.touchContext(this, event)) return true
         // The controller retires its owner on lift. Keep the id for the canvas release.
         val pan = LAYOUT_PANS && gestures.hasActivePan
         val route = action != MotionEvent.ACTION_DOWN && !pan && gestures.hasGestures()
@@ -1047,6 +1062,10 @@ class ExactCanvasView(
                     releaseVelocityTracker()
                     return false
                 }
+                if (CONTEXT_MENUS && scene.holdContext(this, hits, event)) {
+                    finishTouch()
+                    return true
+                }
                 downTargetId = hits.pressableId
                 downTargetGen = hits.pressableGen
                 downTargetRev = scene.revision
@@ -1055,6 +1074,7 @@ class ExactCanvasView(
                 if (LAYOUT_PANS && hits.hasPan) hits.rememberPanDown(event)
                 if (passThroughUnclaimedTouches && downTargetId == 0 && activeScrollId == 0 &&
                     !(LAYOUT_PANS && hits.hasPan) && hits.gestures.isEmpty() && !(TEXT_SELECTION && hits.textId != 0) &&
+                    !(CONTEXT_MENUS && hits.contextId != 0) &&
                     !(nativeViewsEnabled && hits.hitAny && hasVisibleNativeViewAt?.invoke(event.x, event.y) == true)
                 ) {
                     releaseVelocityTracker()
@@ -1085,7 +1105,7 @@ class ExactCanvasView(
             MotionEvent.ACTION_MOVE -> {
                 // The finger can leave the tap radius and return within one batch.
                 for (i in 0 until event.historySize) {
-                    if (downTargetId == 0) break
+                    if (downTargetId == 0 && !(CONTEXT_MENUS && downHit?.contextId != 0)) break
                     val dx = event.getHistoricalX(i) - event.x + x - downX
                     val dy = event.getHistoricalY(i) - event.y + y - downY
                     if (exceededTouchSlop(dx, dy, touchSlop.toFloat())) cancelActivePress()
@@ -1264,9 +1284,10 @@ class ExactCanvasView(
 
     fun syncAccessibilityTrackingBeforeDelta() = ax.syncTrackingBeforeDelta()
 
+    /** `active` is false under any dialog. A popover leaves the surface under it to accessibility services. */
     fun onSurfaceActivityChanged(active: Boolean) {
         if (LAYOUT_PANS && !active) gestures.cancelLayoutPan(downHit, drain = true)
-        ax.onSurfaceActivityChanged(active)
+        ax.onSurfaceActivityChanged(isAnnouncementSurfaceActive())
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {

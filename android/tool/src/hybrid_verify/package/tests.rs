@@ -376,7 +376,7 @@ fn source_build_packages_paragraph_from_checkout() {
 }
 
 fn build_source_fixture(body: &str, export: &str) {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = checkout_build_dir();
     write_app(dir.path(), body);
     let manifest =
         r#"{"app":{"id":"com.exact.hello","name":"Hello"},"icons":[{"src":"assets/sample.png"}]}"#;
@@ -418,6 +418,14 @@ fn build_source_fixture(body: &str, export: &str) {
         assert_eq!(bytes.windows(key.len()).any(|w| w == key), body == CARD);
     }
     export_apk(&apk, export);
+}
+
+/// A build from the checkout runs Cargo under the app's folder, and an hourly row lets Cargo
+/// write only under the row's own target directory.
+fn checkout_build_dir() -> tempfile::TempDir {
+    option_env!("CARGO_TARGET_TMPDIR")
+        .map_or_else(tempfile::tempdir, tempfile::tempdir_in)
+        .unwrap()
 }
 
 fn package_source(app: &Path) -> PathBuf {
@@ -714,8 +722,11 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     assert!(plain.contains("StatusBarStubKt"));
     assert!(plain.contains("BorderPatternStubKt"));
     assert!(plain.contains("BoxShadowStubKt"));
+    assert!(plain.contains("ImageBlurStubKt"));
     assert!(plain.contains("HitSlopStubKt"));
     assert!(plain.contains("PressFeedbackStubKt"));
+    assert!(plain.contains("ContextPressStubKt"));
+    assert!(plain.contains("ElementActionsStubKt"));
     assert!(!plain.contains("PlacementNative"));
     assert!(!plain.contains("PlacementStub"));
     for file in [field, list] {
@@ -967,6 +978,26 @@ fn set_scheme_selects_its_bridge_in_kotlin_and_rust() {
 }
 
 #[test]
+fn a_context_menu_selects_the_long_press_and_the_place_it_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (event, selected) in [("contextmenu", true), ("press", false)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state n = 0\n  action go:\n    n = n + 1\n  view:\n    button `${{n}}` {event}=go\n"
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let flag = features.link_flags.contains(&"--cfg=exact_context_events");
+        assert_eq!(flag, selected, "{event}");
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.contains(&root.join(name));
+        assert_eq!(has("press/ContextPress.kt"), selected);
+        assert_eq!(has("ContextPressStub.kt"), !selected);
+        assert_eq!(has("gestures/TapPositions.kt"), selected);
+    }
+}
+
+#[test]
 fn a_button_that_names_its_titles_selects_their_layout() {
     let dir = tempfile::tempdir().unwrap();
     for (titles, selected) in [("", false), (r#" -exact-sizing-titles=["Hide"]"#, true)] {
@@ -1181,13 +1212,52 @@ pub(super) fn sign_aligned(sdk: &Sdk, dir: &Path, key: &Path) -> Result<PathBuf>
     crate::build::sign_aligned(sdk, dir, key)
 }
 
+/// Build a development host pack for the app from this checkout.
+fn source_pack(app: &Path, pack: &Path) {
+    let (mut sdk, _) = crate::hybrid_sdk(true).unwrap();
+    if cfg!(unix) {
+        sdk.zip = sdk.aapt2.with_file_name("aapt");
+    }
+    fs::create_dir(pack).unwrap();
+    let pack = &tool_path(pack).unwrap();
+    let plan = android::compile(app, None, true).unwrap();
+    let assets = android::stage(app, pack, &plan).unwrap();
+    let opts = HybridVerifyOptions {
+        app_dir: Some(app.into()),
+        host_dev: true,
+        ..HybridVerifyOptions::for_host_pack(Some(&plan))
+    };
+    let expected = resolve_expectations(&opts).unwrap();
+    link(&sdk, pack, &expected, &opts).unwrap();
+    run(
+        sdk.command(&sdk.zip)
+            .current_dir(pack)
+            .args(["package", "-u", "-0", "plan", "-0", "exls"])
+            .args(["-F", "unsigned.apk"])
+            .arg(&assets),
+        "store the pack's assets",
+    )
+    .unwrap();
+    let min_sdk = expected.min_sdk;
+    let jars = prepare_host(&sdk, None, pack, Some(&assets), Some(&plan), min_sdk).unwrap();
+    fs::create_dir(pack.join("dex")).unwrap();
+    run(
+        sdk.dex(pack, min_sdk, "dex").args(jars.unwrap()),
+        "compile the pack's DEX",
+    )
+    .unwrap();
+    fs::create_dir(pack.join("unstripped")).unwrap();
+    fs::rename(pack.join("host.so"), pack.join(crate::STAGED_HOST)).unwrap();
+}
+
 #[test]
-#[ignore = "requires the SDK, JDK and EXACT_ANDROID_HELLO_STAGE"]
+#[ignore = "requires Android SDK, JDK, Kotlin, pinned Android Rust target and offline Cargo dependencies"]
 fn a_stale_host_pack_version_cannot_replace_the_last_signed_apk() {
-    let pack = PathBuf::from(std::env::var_os("EXACT_ANDROID_HELLO_STAGE").unwrap());
-    let dir = tempfile::tempdir().unwrap();
+    let dir = checkout_build_dir();
     let app = dir.path();
     write_app(app, r#"text "Hello world""#);
+    let pack = app.join("pack");
+    source_pack(app, &pack);
     let output = app.join("signed.apk");
     let build = || package_hybrid_to(Some(&pack), app, &output, None, None);
     build().unwrap();
@@ -1203,9 +1273,9 @@ fn a_stale_host_pack_version_cannot_replace_the_last_signed_apk() {
 }
 
 #[test]
-#[ignore = "requires the SDK, JDK and Hello packs at API 29 and 30"]
+#[ignore = "requires Android SDK, JDK, Kotlin, pinned Android Rust target and offline Cargo dependencies"]
 fn relinking_hello_requires_restage_when_the_minimum_changes() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = checkout_build_dir();
     let app = tmp.path().join("Hello app");
     fs::create_dir(&app).unwrap();
     write_app(&app, r#"text "Hello world""#);
@@ -1214,18 +1284,20 @@ fn relinking_hello_requires_restage_when_the_minimum_changes() {
     let output = app.join("signed.apk");
     let mut stale_calls = Vec::new();
     SIGNING.take();
-    for (api, name) in [
-        (29, "EXACT_ANDROID_HELLO_STAGE"),
-        (30, "EXACT_ANDROID_HELLO_STAGE_30"),
-    ] {
-        let pack = PathBuf::from(std::env::var_os(name).expect(name));
-        crate::check_stage(&pack).unwrap();
-        let build = |selected: u32| {
+    for api in [29, 30] {
+        let select = |api: u32| {
             let mut manifest = default.clone();
-            if selected != 29 {
-                manifest["host"]["android"]["minSdkVersion"] = selected.into();
+            if api != 29 {
+                manifest["host"]["android"]["minSdkVersion"] = api.into();
             }
             fs::write(&config, manifest.to_string()).unwrap();
+        };
+        select(api);
+        let pack = tmp.path().join(format!("pack {api}"));
+        source_pack(&app, &pack);
+        crate::check_stage(&pack).unwrap();
+        let build = |selected: u32| {
+            select(selected);
             let plan = android::compile(&app, Some(&pack), true).unwrap();
             let dir = tempfile::tempdir_in(&app).unwrap();
             let assets = android::stage(&app, dir.path(), &plan).unwrap();
@@ -1259,6 +1331,7 @@ fn each_box_feature_ships_only_its_own_reader() {
         ("paint/BorderPattern.kt", "BorderPatternStub.kt"),
         ("paint/BoxShadow.kt", "BoxShadowStub.kt"),
         ("press/PressFeedback.kt", "PressFeedbackStub.kt"),
+        ("paint/ImageBlur.kt", "ImageBlurStub.kt"),
     ];
     for (style, selected) in [
         ("", None),
@@ -1267,6 +1340,10 @@ fn each_box_feature_ships_only_its_own_reader() {
         (dashed, Some(1)),
         (shadow, Some(2)),
         (" -exact-press-opacity=0.5", Some(3)),
+        (
+            "\n      image \"assets/a.png\" filter=\"blur(4px)\"",
+            Some(4),
+        ),
     ] {
         let body = format!("button \"Add\"{style}");
         let sources = Features::for_plan(&hello_plan(dir.path(), &body))
@@ -1277,6 +1354,34 @@ fn each_box_feature_ships_only_its_own_reader() {
             assert_eq!(has(source), selected == Some(i), "{source}{style}");
             assert_eq!(has(stub), selected != Some(i), "{stub}{style}");
         }
+    }
+}
+
+#[test]
+fn only_aria_actions_ship_the_actions_of_an_element() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (actions, ships) in [("", false), (r#" aria-actions="reset""#, true)] {
+        let source = format!(
+            r#"component App:
+  state quantity = 2
+  action reset:
+    quantity = 2
+  view:
+    column:
+      text `${{quantity}} boxes`{actions}
+      button "Reset" id="reset" press=reset
+"#
+        );
+        write_contract(app, &source);
+        let plan = android::compile(app, Some(app), false).unwrap();
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, app)
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("press/ElementActions.kt"), ships);
+        assert_eq!(has("ElementActionsStub.kt"), !ships);
     }
 }
 

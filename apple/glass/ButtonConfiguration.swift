@@ -41,15 +41,23 @@ struct ButtonFaceOverride: Equatable {
   }
 }
 
+/// Text whose code points decide. Swift calls canonical equivalents equal, and a font can draw
+/// them with different glyphs.
+struct ButtonText: Equatable {
+  let text: String
+  static func == (a: Self, b: Self) -> Bool { a.text.utf8.elementsEqual(b.text.utf8) }
+}
+
 struct ButtonFaceSignature: Equatable {
   let face: ButtonFaceOverride?
   let disabledStyled, isSelected, isRtl: Bool
-  let title: String?
+  let title: ButtonText?
   let titleFont: UIFont?
   let titleInk: UInt64?
   let contentSizeCategory: UIContentSizeCategory
   let legibilityWeight: UILegibilityWeight
   let image: ButtonImageKey
+  var subtitle: AnyHashable?
   #if TEXT_STYLES
     let textStyle: ExactSceneTextStyle?
     static func == (l: Self, r: Self) -> Bool {
@@ -57,7 +65,7 @@ struct ButtonFaceSignature: Equatable {
         l.isSelected == r.isSelected, l.isRtl == r.isRtl, l.title == r.title,
         l.titleFont == r.titleFont, l.titleInk == r.titleInk,
         l.contentSizeCategory == r.contentSizeCategory,
-        l.legibilityWeight == r.legibilityWeight, l.image == r.image
+        l.legibilityWeight == r.legibilityWeight, l.image == r.image, l.subtitle == r.subtitle
       else { return false }
       guard let a = l.textStyle, let b = r.textStyle else {
         return l.textStyle == nil && r.textStyle == nil
@@ -315,6 +323,7 @@ extension UIButton {
     tintAdjustmentMode = .automatic
     configurationUpdateHandler = nil
     configuration = nil
+    if isPointerInteractionEnabled { isPointerInteractionEnabled = false }
     if image(for: .normal) != nil { setImage(nil, for: .normal) }
     if title(for: .normal) != nil { setTitle(nil, for: .normal) }
   }
@@ -328,6 +337,11 @@ extension UIButton {
       setImage(nil, for: .normal)
     }
     configuration = face
+    // UIKit draws the highlight of an iPad pointer only for a button that asks for it.
+    // A button without a window already has the device's traits.
+    if traitCollection.userInterfaceIdiom == .pad, !isPointerInteractionEnabled {
+      isPointerInteractionEnabled = true
+    }
     if configurationUpdateHandler != nil { setNeedsUpdateConfiguration() }
   }
 }

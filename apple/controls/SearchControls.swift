@@ -46,10 +46,12 @@ extension SearchEvents {
       field.leftView = button
       field.leftViewMode = .always
     }
-    let (title, _, label) = decodeChromeItemSpec(host.chromeSideText(.chromeitem, action))
+    let (title, symbol, label) = decodeChromeItemSpec(host.chromeSideText(.chromeitem, action))
+    let image = host.symbolImage(symbol)
     button.accessibilityIdentifier = host.testIdentifier(action)
     button.accessibilityLabel = label.isEmpty ? title : label
-    button.setTitle(title.isEmpty ? label : title, for: .normal)
+    button.setImage(image, for: .normal)
+    button.setTitle(image != nil ? nil : title.isEmpty ? label : title, for: .normal)
     button.isEnabled = scene.acceptsTarget(action, generation: node.generation)
     button.isSelected = item.flags & 512 != 0
     button.sizeToFit()

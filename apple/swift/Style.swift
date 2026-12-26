@@ -304,7 +304,7 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   func ignoresTouch(_ node: ExactSceneNode) -> Bool {
     !(inside && !clipped && hasMenuInteraction(view))
       && node.flags & (SceneFlag.pressable | SceneFlag.editable | SceneFlag.stickyTopHeader) == 0
-      && !hasGestureBridge(view) && !contextBox(view, node, event)
+      && !hasGestureBridge(view) && !contextBox(view, node, event) && !takesKeyFocus(view)
   }
   #if HOVER
     if let hover = view.gestureRecognizers?.first(where: { $0 is SceneHover }) as? SceneHover,
@@ -674,7 +674,7 @@ extension SessionView {
         if layer.masksToBounds != clip { layer.masksToBounds = clip }
       }
       if layer.cornerRadius != radius { layer.cornerRadius = radius }
-      if radius > 0 && layer.cornerCurve != .circular { layer.cornerCurve = .circular }
+      shapeCorners(id)
     }
     guard var p: ExactScenePaint = snapshot.row(id, .paint) else {
       clearAccent(self, id)
@@ -745,8 +745,22 @@ extension SessionView {
       }
     }
     paint(p, n.frame.size, on: layer, fill: fill, separator: separator, in: traits)
+    shapeCorners(id)
     clipPaintCorners(id, layer)
   }
+
+  /// Sets the curve of the box's rounded layers: its paint, and the view that clips to it.
+  /// A layer can come from a pool, and a new one starts with the continuous curve.
+  func shapeCorners(_ id: UInt32) {
+    func shape(_ layer: CALayer?) {
+      guard let layer, layer.cornerRadius > 0 else { return }
+      let curve = cornerCurveHook(self, id)
+      if layer.cornerCurve != curve { layer.cornerCurve = curve }
+    }
+    shape(layers[id])
+    shape(views[id]?.layer)
+  }
+
   private func clipPaintCorners(_ id: UInt32, _ layer: CALayer?) {
     #if IMAGES
       (views[id] as? SceneImageView)?.clipCorners(from: layer)
@@ -839,8 +853,8 @@ extension SessionView {
           ?? colour(colours[first].0, colours[first].1).cgColor
       layer.cornerRadius = native ? min(scaled, halfShortest) : 0
       if native {
-        (layer.cornerCurve, layer.mask, layer.backgroundColor) = (
-          .circular, nil, resolved ?? colour(p.background_light, p.background_dark).cgColor
+        (layer.mask, layer.backgroundColor) = (
+          nil, resolved ?? colour(p.background_light, p.background_dark).cgColor
         )
       }
       let old = layer.sublayers ?? []
@@ -1056,6 +1070,7 @@ private func refreshHeaderGrounds(_: some UIView) {}
 private func refreshMaterialAppearanceHook(_: some UIView) {}
 private func presentsTransforms(_: some UIView) -> Bool { false }
 private func boxShadowFaceHook(_: some UIView, _: UInt32) {}
+private func cornerCurveHook(_: some UIView, _: UInt32) -> CALayerCornerCurve { .circular }
 private func scrollGroundHook(_: some UIView, _: UInt32) {}
 private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
 private func refreshBoxShadowAppearanceHook(_: some UIView) {}
@@ -1106,6 +1121,7 @@ private func groupedColours(_: some UIView, _: UInt32, _: ExactScenePaint) -> (U
 @inline(__always) private func contextBox(_: some UIView, _: ExactSceneNode, _: UIEvent?) -> Bool {
   false
 }
+@inline(__always) private func takesKeyFocus(_: some UIView) -> Bool { false }
 @inline(__always) private func contextLabel(_: some UIView, _: CGPoint, _: UIEvent?) -> UIView? {
   nil
 }

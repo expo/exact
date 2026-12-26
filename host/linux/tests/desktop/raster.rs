@@ -783,7 +783,9 @@ fn seeded_collection_files_ignore_retired_decodes_even_for_reused_handles() {
     cache.displayed.insert((1, 0), url.clone());
     cache.pending = 1;
     cache.serial = 1;
-    cache.revoke();
+    let plan = contract::compile("component App:\n  view:\n    text \"Files\"\n").unwrap();
+    let host: crate::Host = crate::Host::boot(plan, "/", (), (), (100, 100)).unwrap();
+    cache.revoke(&host);
     assert_eq!(cache.serial, 1);
     assert!(cache.displayed.is_empty());
     assert!(cache.current.is_empty());

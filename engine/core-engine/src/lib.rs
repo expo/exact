@@ -56,7 +56,7 @@ mod dialogs;
 pub use clock_arm::PostedInputs;
 #[cfg(exact_engine_development)]
 pub use development::{
-    Compiled, Declaration, Detail, Exclusion, Place, SelectionMount, TestStream,
+    Compiled, Declaration, Detail, Exclusion, Place, SelectionMount, SourceSites, TestStream,
 };
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::{
@@ -122,6 +122,16 @@ pub mod orientation;
 mod origin_hooks;
 mod publication;
 mod publish;
+#[cfg(all(
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_text_ranges)
+))]
+mod range_commits;
+#[cfg(all(
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_text_ranges)
+))]
+pub use range_commits::RangeCommit;
 #[cfg(not(exact_native))]
 mod publisher;
 mod refusal;
@@ -180,13 +190,13 @@ pub mod terminal_menus;
 mod terminal_reload;
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::CarryReport;
-#[cfg(all(feature = "desktop-audio", not(exact_core_no_std)))]
-pub use terminal_companion::{AudioEvent, AudioTrack};
 #[cfg(not(exact_core_no_std))]
 pub use terminal_companion::{
-    DesktopCommand, FieldPreferences, ParagraphFacts, SnapFacts, TerminalCompanion,
+    fit_field, DesktopCommand, FieldPreferences, ParagraphFacts, SnapFacts, TerminalCompanion,
     TerminalNodeMeta, TerminalSurfaceSample,
 };
+#[cfg(all(feature = "desktop-audio", not(exact_core_no_std)))]
+pub use terminal_companion::{AudioEvent, AudioTrack};
 
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use exact_core::layout_seam::{Constraints, LayoutRefusalKey, LayoutRetirement, SessionInputs};
@@ -290,6 +300,9 @@ pub struct CoreEngine<
     timing: ClockState,
     view: PublicationState<SELECT>,
     kept: Option<Box<KeptStore>>,
+    /// Why the last reply that was delivered gave no value.
+    #[cfg(feature = "ssr")]
+    pub reply_failure: Option<exact_core_plan::WorkFailure>,
     /// The mounted wake holders and the result committed with them (LLP 1172.008.001).
     #[cfg(any(exact_wakelock, feature = "development"))]
     wake: wake::Holders,
@@ -531,6 +544,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             host,
             log,
             timing: ClockState::default(),
+            #[cfg(feature = "ssr")]
+            reply_failure: None,
             view: PublicationState::new(scene, generation, sites),
             kept: None,
             #[cfg(any(exact_wakelock, feature = "development"))]
@@ -1302,6 +1317,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Some(session) = &mut self.session {
             session.forget_outcomes();
         }
+    }
+
+    #[cfg(any(test, exact_ios_development, exact_android_diagnostics))]
+    fn next_limit(&mut self) -> Option<String> {
+        self.log.refused.iter().find_map(|(_, reason)| {
+            let refusal::Reason::Action(action) = reason else {
+                return None;
+            };
+            let why = action.message(&self.plan);
+            (why.contains("IterationLimit") && self.log.limits.insert(why.clone())).then_some(why)
+        })
     }
 
     fn retire_step(&mut self) -> bool {

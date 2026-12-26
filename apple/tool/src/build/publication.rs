@@ -343,7 +343,16 @@ pub(super) fn plist_options(
         .map_err(|error| Failure::check(error.message))
 }
 
+/// The rows of the world table: a package for each of `worlds`, a type for each of `surfaces`.
 pub(super) fn worlds(
+    manifest: &serde_json::Value,
+) -> Result<std::collections::BTreeMap<String, String>> {
+    let mut rows = world_packages(manifest)?;
+    surface::declared(manifest, &mut rows)?;
+    Ok(rows)
+}
+
+fn world_packages(
     manifest: &serde_json::Value,
 ) -> Result<std::collections::BTreeMap<String, String>> {
     let mut out = std::collections::BTreeMap::new();
@@ -460,6 +469,17 @@ pub(super) fn signing_artifacts(outcome: &mut Outcome, product: &Product) -> Res
                 outcome.artifacts.push(artifact(&app.with_file_name(name))?);
             }
         }
+    }
+    Ok(())
+}
+
+/// Writes the drawings, or removes those of an earlier build into the same bundle.
+pub(super) fn stage_vectors(bundle: &Path, vectors: Option<&[u8]>) -> Result<()> {
+    let file = bundle.join(exact_delivery::VECTORS);
+    match vectors {
+        Some(bytes) => fs::write(&file, bytes)?,
+        None if file.exists() => fs::remove_file(&file)?,
+        None => {}
     }
     Ok(())
 }

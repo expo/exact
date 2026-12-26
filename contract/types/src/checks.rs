@@ -31,10 +31,35 @@ pub(super) fn roster_accepts(f: exact_plan::Stdlib, spec: &str, t: &Ty) -> bool 
     }
 }
 
-/// A roster parameter as a refusal spells it.
-pub(super) fn roster_spelling(f: exact_plan::Stdlib, spec: &str) -> &str {
+/// The parameter of `f` that takes minutes east of UTC, or the name of an IANA zone.
+pub fn offset_param(f: exact_plan::Stdlib) -> Option<usize> {
+    use exact_plan::Stdlib;
+    match f {
+        Stdlib::FormatTime | Stdlib::FormatDate => Some(1),
+        Stdlib::FormatDay => Some(2),
+        _ => None,
+    }
+}
+
+/// Whether text is a language tag such as `en-US`, `ja` or `zh-Hans`, the web's
+/// first argument for a format. Zone names match in any case, and no zone but
+/// `gb`, `nz` and their longer forms starts as a tag does. Three letters alone
+/// may be a zone, such as `utc`.
+pub(super) fn names_a_language(arg: &Expr) -> bool {
+    let Expr::Str(text, _) = arg else {
+        return false;
+    };
+    let language = text.split('-').next().unwrap_or_default();
+    language.bytes().all(|b| b.is_ascii_lowercase())
+        && (language.len() == 2 || language.len() == 3 && language.len() < text.len())
+        && !["gb", "nz"].contains(&language)
+}
+
+/// Parameter `i` of `f`, which the roster spells `spec`, as a refusal spells it.
+pub(super) fn roster_spelling(f: exact_plan::Stdlib, i: usize, spec: &str) -> &str {
     use exact_plan::Stdlib;
     match (f, spec) {
+        _ if offset_param(f) == Some(i) => "number | string",
         (Stdlib::Length | Stdlib::IsEmpty, "any") => "string | list",
         (Stdlib::ToString, "any") => "number | string | bool",
         (Stdlib::First | Stdlib::At, "any") => "list",
@@ -561,7 +586,7 @@ pub(super) fn check_command(
                 "`{name}` is not a built-in host command; Exact's `@exact/notifications` package provides `scheduleLocal`, `subscribePush`, and `unsubscribePush` (`modules/registry/declarations/notifications.json`)"
             ),
             _ => format!(
-                "`{name}` is not a host command; the hosts answer {}",
+                "`{name}` is not a host command; the hosts answer {}; add a module's operation to its `use` line",
                 HOST_COMMANDS.join(", ")
             ),
         };
@@ -589,7 +614,7 @@ pub(super) fn check_command(
     if name == "exitFullscreen" && !args.is_empty() {
         return err(
             "type-exit-fullscreen",
-            "`exitFullscreen()` takes no arguments: the document (on the Mac, the window) leaves full screen",
+            "`exitFullscreen()` takes no arguments: the page or window leaves full screen",
             span,
         );
     }
@@ -623,7 +648,7 @@ pub(super) fn check_command(
     if name == "close" && args.len() > 1 {
         return err(
             "type-close",
-            "`close()` closes the window this session shows, without asking its `beforeunload` again; `close(id)` closes the dialog with that `id`; nothing else",
+            "`close()` closes the window this session shows, without asking its `beforeunload` again; `close(id)` closes the dialog with that `id`, or on iOS the search of a header whose field has it; nothing else",
             span,
         );
     }

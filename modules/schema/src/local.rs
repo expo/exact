@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "../../packages/in-app-browser/src/identity.rs"]
 pub mod browser;
+#[path = "../../packages/contacts/src/identity.rs"]
+pub mod contacts;
 #[path = "../../packages/device/src/identity.rs"]
 pub mod device;
 #[path = "../../packages/local-auth/src/identity.rs"]
@@ -21,8 +23,9 @@ pub mod test_permission;
 
 mod apple;
 pub use apple::{
-    apple_access, apple_provider, check_ios_background, ios_background_audio, ios_calls_requested,
-    requests_background_audio, AppleAccess, AppleAccessError, AppleProvider,
+    apple_access, apple_provider, check_ios_background, icloud_container, ios_background_audio,
+    ios_calls_requested, ios_entitlements, requests_background_audio, signs_entitlements,
+    AppleAccess, AppleAccessError, AppleProvider, CLOUDKIT, LAUNCH,
 };
 mod info_keys;
 pub use info_keys::info_keys;
@@ -69,6 +72,8 @@ struct Interface {
 pub mod maps;
 #[path = "../../packages/barcode-scanner/src/schema.rs"]
 pub mod scanner;
+#[path = "../../packages/shader/src/schema.rs"]
+pub mod shader;
 #[path = "../../packages/translation/src/schema.rs"]
 pub mod translation;
 pub use maps::PACKAGE_ID as MAPS;
@@ -189,13 +194,20 @@ pub fn permits_temporary_files(manifest: &Value, name: &str) -> bool {
         "fs.write" => Operation::FsWrite { path },
         _ => return false,
     };
-    let mut lines = manifest["grants"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str);
-    lines
+    grant_lines(manifest)
         .any(|line| !line.contains('\n') && GrantSet::parse(line).is_ok_and(|g| g.permits(&access)))
+}
+
+/// Whether the app grants this capability. The CloudKit line can name a container.
+pub fn approves(manifest: &Value, name: &str) -> bool {
+    grant_lines(manifest).any(|line| {
+        line == name || (name == apple::CLOUDKIT && line.split_whitespace().next() == Some(name))
+    })
+}
+
+fn grant_lines(manifest: &Value) -> impl Iterator<Item = &str> {
+    let lines = manifest["grants"].as_array().into_iter().flatten();
+    lines.filter_map(Value::as_str)
 }
 
 fn approved_capability<'a>(
@@ -206,10 +218,7 @@ fn approved_capability<'a>(
     let GrantSpec::Capability { name } = grant else {
         return Err(format!("{id} requires an unsupported scoped grant"));
     };
-    if !manifest["grants"]
-        .as_array()
-        .is_some_and(|items| items.iter().any(|v| v == name))
-    {
+    if !approves(manifest, name) {
         return Err(format!(
             "Add {name} to app.json grants before selecting {id}"
         ));
@@ -492,6 +501,10 @@ fn add_sources(
             refusal_reason: refusal.or_else(|| {
                 (!supported).then(|| {
                     let slug = &schema.package_id[6..];
+                    let places = schema.operations.iter().any(|op| op.name == "setBounds");
+                    if slug == "desktop-window" && places && target == Target::Linux {
+                        return "Wayland does not let an app place its window.".into();
+                    }
                     let file = match target {
                         Target::Tvos | Target::Web => String::new(),
                         Target::Linux | Target::Windows => {
@@ -897,6 +910,7 @@ pub fn provider_interface(id: &str) -> &str {
             | MAPS
             | webview::PACKAGE_ID
             | browser::PACKAGE_ID
+            | contacts::PACKAGE_ID
             | device::PACKAGE_ID
             | local_auth::PACKAGE_ID
             | location::PACKAGE_ID
@@ -920,6 +934,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
         let name = plan.str(m.declared);
         match provider_interface(id) {
             browser::PACKAGE_ID
+            | contacts::PACKAGE_ID
             | device::PACKAGE_ID
             | local_auth::PACKAGE_ID
             | location::PACKAGE_ID
@@ -965,7 +980,8 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             | (passkeys::PACKAGE_ID, _, _) => {
                 matches!(target, "ios" | "macos" | "android")
             }
-            (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
+            (contacts::PACKAGE_ID, contacts::CORE, contacts::SELECT)
+            | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
                 matches!(target, "ios" | "android")
             }
             (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
@@ -994,6 +1010,20 @@ pub fn browser_provider(
         schema,
         &[(browser::CORE, &[browser::OPEN])],
         include_bytes!("../../registry/declarations/in-app-browser.json"),
+    )
+}
+
+pub fn contacts_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(contacts::CORE, &[contacts::SELECT])],
+        include_bytes!("../../registry/declarations/contacts.json"),
     )
 }
 

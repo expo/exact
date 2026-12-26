@@ -210,6 +210,7 @@ func exact_session_native_decision(
 func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String { "" }
 
 @MainActor var publishedStacks: [[UInt32]] = []
+@MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
 @MainActor func publishDialogStack(
   _ session: UnsafeMutableRawPointer, _ ids: UnsafePointer<UInt32>?, _ count: Int
 ) {

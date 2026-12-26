@@ -1388,6 +1388,32 @@ fn seeded_unused_local_packages_leave_the_template_unchanged() {
 }
 
 #[test]
+fn a_package_of_another_platform_leaves_the_template_unchanged() {
+    let app = TempDir::new().unwrap();
+    let write = |file: &str, text: &str| fs::write(app.path().join(file), text).unwrap();
+    let mut meta = serde_json::json!({"app":{"id":"com.example.copy","name":"Copy"},"grants":[]});
+    write_hello_app(app.path(), meta.clone());
+    let source = "use Copy from \"./copy.contract\" by platform\ncomponent Hello:\n  view:\n    column:\n      Copy()\n";
+    write("app.contract", source);
+    let shared = "component Copy:\n  view:\n    text \"Hello world\"\n";
+    write("copy.contract", shared);
+    let package = ["@exact", "keyboard"].join("/");
+    let web = &format!(
+        "use dismiss from \"{package}\"\ncomponent Copy:\n  action close:\n    dismiss()\n  view:\n    button \"Close\" press=close\n"
+    );
+    write("copy.web.contract", web);
+    let manifest = HostPackManifest::default_for(SdkTarget::Device);
+    let inspect = || classify_template(app.path(), SdkTarget::Device, &manifest);
+    let list = |meta: &serde_json::Value| write("app.json", &meta.to_string());
+    let before = inspect();
+    meta["packages"] = serde_json::json!([package]);
+    list(&meta);
+    assert_eq!(inspect().native_reasons, before.native_reasons);
+    write("copy.ios.contract", web);
+    assert_ne!(inspect().native_reasons, before.native_reasons);
+}
+
+#[test]
 fn seeded_shared_hosts_require_a_standalone_link_for_geometry_events() {
     let app = TempDir::new().unwrap();
     write_hello_app(

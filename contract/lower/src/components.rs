@@ -569,7 +569,7 @@ impl<'a> Lowerer<'a> {
             (self.menu_parent, self.button_context) = (
                 def.context
                     .popover_child
-                    .then_some(crate::menu_rows::Parent::Popover),
+                    .then_some(crate::menu_rows::Parent::Menu),
                 None,
             );
             // Compile local state initializers (evaluated in the def's frame upon instance creation).
@@ -685,7 +685,9 @@ impl<'a> Lowerer<'a> {
         locals: u16,
         parent_tag: Option<&str>,
     ) -> Result<(), LowerError> {
-        let popover = matches!(self.menu_parent, Some(crate::menu_rows::Parent::Popover));
+        let popover = self
+            .menu_parent
+            .is_some_and(crate::menu_rows::Parent::popover);
         let Some(def) = self
             .components
             .site_contexts
@@ -792,6 +794,7 @@ impl<'a> Lowerer<'a> {
             }
             let parents = self.fill_parents(name, self.parents)?;
             let outer = std::mem::replace(&mut self.parents, parents);
+            self.fills.push((fill_arm, (parent, arm)));
             self.nodes_ordered(
                 children,
                 None,
@@ -801,6 +804,7 @@ impl<'a> Lowerer<'a> {
                 locals,
                 parent_tag,
             );
+            self.fills.pop();
             self.parents = outer;
             if host_instance.is_some() {
                 self.site_slot_hosts.pop();

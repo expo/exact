@@ -75,9 +75,10 @@ than the beta still needs that reason answered.
   `host/web/`, `host/web-capabilities/`, `markdown/editor/`, and exact2-only `tools/browser/`
   scripts): `8f99fc310` (shared `web/serve/`, `web/motion/`, `store/collection-host/typed-slab.js`,
   `modules/web/`, and `tools/browser/` browser/schema/test helpers remain).
-- **Client adoption of server-rendered documents** (LLP 1153.004, LLP 1207 D8).
-  The owner waiver of 2026-12-23 covers anonymous, script-free request documents.
-  Reusing the server answers in an interactive client remains deferred.
+- **Personal and time-dependent pages rendered for a request** (LLP 1153.004, LLP 1207 D8).
+  The owner waiver of 2026-12-23 covers anonymous request documents, without scripts or
+  taken over by the browser with their answers. Request pages that read an account, the
+  viewport, the clock, persisted state or a timer remain deferred.
 - **Further investment in Thin Hermes** (`js/hermes`, `js/hermes-sys`, `tools/hermes-thin`). Retired
   in favor of `ibex3` behind `js/api` (LLP 1207 D3, LLP 1208).
 - **The earlier custom JavaScript prototype** (`js/vm`, `js/builtins`, LLP 1189) and W3 interim
@@ -145,7 +146,7 @@ than the beta still needs that reason answered.
 ## Packages
 
 - **Push registration events for app-owned modules** are deferred to 1.0. Until then, iOS, macOS and Android refuse `requires notifications.push` on selected app-owned modules (LLP 1209.003 D2).
-- **More than the beta's packages.** The beta ships the locked 15 consumer-derived packages
+- **More than the beta's packages.** The beta ships the locked 16 consumer-derived packages
   ([LLP 1209.003](../llp/1209.003-beta-packages-lifecycle-and-external-distribution.rfc.md) D1,
   amending LLP 1207 D5), each qualified on the web, iOS and Android on a device (or an explicit
   schema-declared refusal on the web). Any additional beta package requires a recorded trade or
@@ -154,22 +155,26 @@ than the beta still needs that reason answered.
   the food log's source links. The owner waiver of 2026-12-24 admits
   `@exact/location` for a transit app that lists the stations near you. It
   reads the position once while the app is open; following movement, regions
-  and background location stay deferred. Last commit holding the 49 retired schema-only stub package directories: `700ac3ab9`.
+  and background location stay deferred. The owner waiver of 2026-12-23 for requested improvements
+  admits `@exact/contacts` for invites and transfers in a wallet app; reading or writing the address
+  book stays deferred. Last commit holding the 49 retired schema-only stub package directories: `700ac3ab9`.
 
 ## Recorded beta waivers (2026-12-04, amended 2026-12-23)
 
-- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back camera in its page and receive the codes in the picture on iOS, with the web, Android and macOS to follow. Decoding a still image, and the text and face detectors of `@exact/vision`, stay out.
+- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back camera in its page and receive the codes in the picture on iOS and the web, with Android and macOS to follow. Decoding a still image, and the text and face detectors of `@exact/vision`, stay out.
+
+- **`@exact/shader`** (LLP 1181, owner waiver of 2026-12-23 for requested improvements). An app can draw one WGSL fragment shader in a canvas on the web, with iOS, macOS, Android and the desktops to follow. Textures as inputs, several passes and compute stay out.
 
 - **`@exact/translation`** (LLP 1172.008.000 §3.7, owner waiver 2026-12-23). Sentence cards can read language availability, request a download on a press and translate with installed languages on iOS and macOS 26 or later.
 
 - **`@exact/passkeys`** (LLP 1133.011, requested 2026-12-25). An app can register a passkey, sign in with it and derive a secret on iOS, macOS, Android 14 and the web. Conditional sign-in, security keys on Apple's systems, `largeBlob` and earlier Android stay out.
 
-- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit and on the web with MapLibre GL JS. The owner also released bottom camera padding for MapKit and both web maps.
+- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit and on the web with MapLibre GL JS. Markers can show pictures of the app and give way to each other. MapKit offers its map types. The owner also released bottom camera padding for MapKit and both web maps.
 
-- **Web workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
+- **Workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
   granted a narrow beta waiver on 2026-12-19 pending owner ratification.
-  With `web_routes.reserved_literals`, two capture patterns may overlap in a
-  table of plain literals and untyped captures. The earlier row must hold
+  On every host, two capture patterns may overlap in a table of plain
+  literals and untyped captures. The earlier row must hold
   the literal at the first literal versus capture position. It owns the
   shared URLs. Redirects and static pages remain excluded.
 
@@ -180,14 +185,17 @@ than the beta still needs that reason answered.
   interactive sessions only.
 
 - **Authored web tests** (LLP 1172.025.000 §1.1). The owner waiver of
-  2026-12-23 covers browser tests with launch settings, stored values, replies
-  to HTTP requests and calls, the clock, reloads and checks of the app's state
-  on one development publication per file.
+  2026-12-23 covers browser tests with launch settings, stored values, pointer,
+  key, clipboard, file and drag input, replies to HTTP requests and calls, the
+  clock, reloads and checks of the app's state on one development publication
+  per app.
 
 - **Declared HTTP refusal codes** (LLP 1172.000 E16). The panel granted
   this beta waiver and renewed it on 2026-12-20, pending owner ratification.
   A source can name one fallback field after `reason`. An `api` can set the
-  default. Nested paths and automatic field selection remain deferred.
+  default. The owner waiver of 2026-12-23 for requested improvements covers
+  a JSON Pointer to a nested field. Automatic field selection remains
+  deferred.
 
 - **Local iPhone development signing** (LLP 1242 D3, LLP 1246 §3).
   The panel granted this beta waiver on 2026-12-19, pending owner
@@ -202,9 +210,9 @@ than the beta still needs that reason answered.
   on iOS and the web. Other sections stay fixed.
 
 - **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).
-  The owner waiver of 2026-12-23 covers text, headers and binary bodies on
-  iOS, macOS and Android, and bodies read from an app file (LLP 1185.002 D4)
-  on iOS and macOS.
+  The owner waiver of 2026-12-23 covers text, headers, binary bodies and
+  bodies read from an app file (LLP 1185.002 D4) on iOS, macOS, Android,
+  Linux and Windows.
   A Contract action may `send` a
   non-durable mutation whose TypeScript source uses `exact:http` only
   for origins in the app's `net.fetch` grants. The engine never retries
@@ -216,7 +224,8 @@ than the beta still needs that reason answered.
   LLP 1209.001 D1). The panel granted this beta waiver on 2026-12-19,
   pending owner ratification, for the session client port. It covers one
   actor in ordinary standalone iOS and macOS development apps. The owner
-  waiver of 2026-12-23 lets several sources share that actor.
+  waiver of 2026-12-23 lets several sources share that actor, and
+  `exact test` runs it.
   The Apple worker retains its realm from first use until navigation
   resets, the session ends or code changes. Standalone apps must reset
   navigation on every account change. Changing only the user in state
@@ -224,18 +233,20 @@ than the beta still needs that reason answered.
   Neither `exact check` nor `exact build` can detect a missing reset.
   Release stays closed until the owner decides whether this contract
   protects users and the client passes qualification on a physical iPhone.
-  The owner waiver of 2026-12-23 covers one asynchronous `exact:http`
-  request at a time under the actor’s `net.fetch` grants. New globals,
-  durable state, streaming and heap migration remain deferred.
+  The owner waiver of 2026-12-23 covers eight asynchronous
+  `exact:http` requests at a time under the actor’s `net.fetch` grants.
+  New globals, durable state, streaming and heap migration remain deferred.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,
   LLP 1266.003 D2). Granted on 2026-12-19 under the owner's delegation,
   pending ratification before shipment. The modules and Apple builders
   admit the paired grants for the port of a shipped track recorder under
-  When In Use authorization. Always access, background starts and relaunch
-  remain deferred. Recording on a locked physical iPhone is unverified.
-  Withhold the support announcement until D7 passes and revert the waiver
-  at beta exit if that evidence is missing.
+  When In Use authorization. The owner waiver of 2026-12-23 releases
+  relaunch: a provider granted `app.launch` may rejoin a recording that
+  the user started. Always access and background starts remain deferred.
+  Recording on a locked physical iPhone is unverified. Withhold the
+  support announcement until D7 passes and revert the waiver at beta
+  exit if that evidence is missing.
 
 - **Web sign-out continuation** (LLP 1172.009 E5). The panel granted a
   beta waiver under the owner's delegation on 2026-12-20, pending
@@ -257,17 +268,12 @@ than the beta still needs that reason answered.
   content units, translucent masks, repeated gradients and focal points
   remain outside this subset.
 
-- **Computed one-shot delays** (LLP 1172.013 E11, LLP 1217.000 D4).
-  The 2026-12-18 beta waiver covers `after(expr, action)` on a task with
-  `when` or `key=` for the C1 client’s reconnect backoff. Native and static
-  web sessions read the delay once per arm. Mount tasks, repeating intervals
-  and scheduling options keep their literal rules.
-
 - **Mutation failure handlers** (LLP 1217.000 D4, LLP 1172.013 E11), granted 2026-12-18 under the owner's delegation, pending ratification.
-  The waiver covers `on failed(e)` on mutations. Answers keep `then`.
+  The waiver covers `on failed(e)` on mutations.
   The owner waiver of 2026-12-23 also releases `key=` on parallel sends,
-  `pending(m, key)`, the optional second parameter in `on failed(e, key)` and
-  `then` on parallel mutations, whose action takes the reply and that key.
+  `pending(m, key)`, the optional second parameter in `on failed(e, key)`, the
+  answer as a parameter of the `then` action, and `then` on parallel mutations,
+  whose action takes the reply and that key.
   Cancellation arms and sending the same mutation from its handler remain deferred.
 
 - **Standalone calendar labels** (LLP 1172.011 E1). The owner waiver of
@@ -415,7 +421,7 @@ than the beta still needs that reason answered.
 - **Declared web SSE and selected Markdown replies** (2026-12-13, LLP 1016.000 and
   LLP 1264.002 D4). The project owner pulled declared streaming HTTP into beta.
   The owner waiver of 2026-12-23 also covers declared web WebSocket streams, and
-  arguments, `with` values and `pointer` on both kinds.
+  arguments, `with` values, `pointer` and `reconnect` on both kinds.
   Keep ordinary app output unchanged. General actor streaming, CRDTs and
   rich-text editing keep their prior milestones.
 
@@ -434,7 +440,7 @@ than the beta still needs that reason answered.
   syntax grammar (`P11`/`P15`), `exact fmt`, and save-time `exact check --json` diagnostics.
   The owner waiver of 2026-12-23 admits `exact lsp` for live Contract checks,
   completion, hover, signature help, symbol navigation, rename, formatting
-  and suggested edits.
+  and suggested edits, and the VS Code and Zed extensions in `editors/`.
 - **Reactive documents, server-driven screens, and streamed widgets**
   ([LLP 1210](../llp/1210-server-driven-ui-and-streamed-widgets.research.md),
   [LLP 1210.000](../llp/1210.000-reactive-documents-and-streamed-widgets.rfc.md) D1–D7; owner
@@ -527,8 +533,8 @@ than the beta still needs that reason answered.
   `<audio>` playback, media events, local asset hashing, and gallery/route transition pause/cleanup,
   preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`). Standalone iOS
   `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
-  `currentTime` and `fastSeek`. A standalone iOS `video` reports the same events, and so do both
-  elements in an Android app. `fastSeek` also moves a Web `video` or `audio` and a video of a
+  `currentTime` and `fastSeek`. A `video` in a standalone iOS or Mac app reports the same events, and
+  so do both elements in an Android app. `fastSeek` also moves a Web `video` or `audio` and a video of a
   standalone iOS or Mac app, and such a video can float above other apps (picture in picture)
   (owner waiver 2026-12-23).
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**

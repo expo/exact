@@ -112,6 +112,17 @@ fn a_tested_page_takes_its_language_without_a_turn() {
     assert!(page.contains("if(globalThis.__exactTest?.staging){s0=l;}else turn("));
 }
 
+/// The routes share what their code reaches; a test also reads a state that no code reads.
+#[test]
+fn a_tested_page_of_routes_exposes_a_state_that_nothing_reads() {
+    let source = "routes nav:\n  home \"/\" render=build\n  help \"/help\" render=build\ncomponent App:\n  state opened = 0\n  state shown = 0\n  action open:\n    shown = shown + 1\n  view:\n    column:\n      if top(nav).name == \"home\":\n        button \"Open\" press=open\n        text `${shown}`\n      else:\n        text \"Help\"\n";
+    let (_dir, request) = crate::regressions_tests::fixture(source);
+    let hooked = build_with_test_hooks(&request);
+    assert_eq!(hooked.exit_code, 0, "{:?}", hooked.findings);
+    let page = published(&request.out);
+    assert!(page.contains("[\"opened\"]:()=>"));
+}
+
 #[test]
 fn test_hooks_reach_only_the_development_build_that_asks() {
     let temp = tempfile::tempdir().unwrap();
@@ -154,6 +165,39 @@ fn test_hooks_reach_only_the_development_build_that_asks() {
     fragment.fragment = Some("left".into());
     assert_eq!(build_with_test_hooks(&fragment).exit_code, 2);
     assert!(!fragment.out.exists());
+}
+
+/// `exact clock web` moves a development page. A published one has no way in.
+#[test]
+fn only_a_development_page_lets_a_session_move_its_clock() {
+    let source = r#"source slow() -> number:
+  url "https://api.example.com/slow"
+  timeout 20000
+source fresh() -> number:
+  url "https://api.example.com/fresh"
+  live
+component App:
+  state at = 0
+  resource late = slow() as shape number
+  resource count = fresh() as shape number
+  action stamp:
+    at = performanceNow()
+  task soon mount:
+    after(300, stamp)
+  view:
+    button `${at} ${late} ${count}` press=stamp
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    for (development, deadlines) in [(true, 3), (false, 0)] {
+        request.development = development;
+        request.out.set_extension(development.to_string());
+        let built = build_unmeasured(&request);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let text = published(&request.out);
+        // A task, a live read and the limit of a request.
+        assert_eq!(text.matches("exactDeadline").count(), deadlines);
+        assert_eq!(text.contains("exactSessionMoved"), development);
+    }
 }
 
 /// A stored page would hide the edits of a development session (LLP 1172.011 E13).

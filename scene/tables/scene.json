@@ -3112,7 +3112,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge, bit 9 pressed search button, bit 10 scope selector, bit 11 search control, bit 12 default header action, bits 13 and 14 system role (1 close, 2 cancel, 3 confirm); results is the controlled direct child of the route or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
+        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge, bit 9 pressed search button, bit 10 scope selector, bit 11 search control, bit 12 default header action, bits 13 and 14 system role (1 close, 2 cancel, 3 confirm), bit 15 search scopes that wait for the first character, bit 16 search field stacked below the title; results is the controlled direct child of the route or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
       }
     },
     {
@@ -4534,7 +4534,7 @@
           "u32",
           [
             0,
-            1
+            2
           ]
         ],
         [
@@ -4549,7 +4549,7 @@
       ],
       "rules": {
         "sequence": "Strictly increasing within the node's generation, which a reused node advances (LLP 1172.002.001 D2).",
-        "kind": "0 places the viewport at the measured end, or acts as 1 if a gesture began since input_epoch and run is not 0; 1 moves it by total less what the host applied for run.",
+        "kind": "0 places the viewport at the measured end, or acts as 1 if a gesture began since input_epoch and run is not 0; 1 moves it by total less what the host applied for run, or as the wrappers in the viewport moved if the reader has moved since; 2 moves it by that total whatever the wrappers did, because rows moved inside one of them.",
         "total": "The signed displacement in points since run began."
       }
     },
@@ -6470,6 +6470,10 @@
     [
       "atom-press",
       62
+    ],
+    [
+      "range-commit",
+      63
     ]
   ],
   "geometry_events": [

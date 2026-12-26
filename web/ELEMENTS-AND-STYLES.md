@@ -10,6 +10,8 @@ To animate a sibling as a card scrolls into view, set `timeline-scope="--card"` 
 
 A `scale` can give separate horizontal and vertical factors, as in `scale="0.4 0.55"`, on a box and in a keyframe. A single factor applies to both axes. With `animation`, the browser runs the rule as CSS.
 
+A `transform` on a box takes up to 8 of CSS's 2D functions in any order, as in `transform="skewX(-3deg) scaleY(1.06)"`, and is written to the page as CSS. It animates with `transition="transform 300ms ease"` and in a keyframe.
+
 Use `-exact-exit-animation="fade 200ms linear both"` with a `keyframes fade` rule that ends at `opacity=0`. Use a literal or choose between complete strings.
 
 A finite exit works in nested `if` branches, keyed rows, routed pages and embedded views. Exit keyframes take the same properties as entry keyframes, including border colors, `box-shadow` and `font-variation-settings`.
@@ -74,7 +76,7 @@ Describe each file image and standalone symbol with `alt="A train approaching th
 
 For a local image that changes, give the publisher each complete path. For example, `image(name == "red" ? "assets/red.png" : "assets/blue.png", alt="Swatch")` publishes both files. A template such as `` `./assets/${name}.png` `` can also publish the file selected by the initial state. The publisher treats `assets/`, `./assets/` and `/assets/` as the same app directory. It checks images and video posters in the initial HTML. A path first computed after a press can still be missing.
 
-The name of a symbol can come from a record or a state, as in `image tab.icon alt=""`. The page carries a drawing for each symbol that the app's source names. Any other symbol name leaves an empty square.
+The name of a symbol can come from a record or a state, as in `image tab.icon alt=""`. The page carries a drawing for each symbol that the app's source names. Any other symbol name leaves an empty square. If the source names no symbol at all, a name from a server is a missing picture, so give the image an `alt`.
 
 To change the color of a local image, name the file in `app.json` with `"web_image_templates": {"badge": "assets/badge.svg"}`. Use a PNG, or an SVG with a pixel `width` and `height`. Then write `image "badge" alt="Verified" width=24 height=24 object-fit="contain" -exact-tint-color="currentColor"`. Omit the tint, or set it to `"unset"`, to show the original colors. A tinted image can choose among declared names, as in `image (done ? "check" : "badge")`. For a tint that comes from state, write `color=ink -exact-tint-color="currentColor"`. Without a tint the name can also come from data. These images do not take `loading`, `decoding` or `fetchpriority`.
 

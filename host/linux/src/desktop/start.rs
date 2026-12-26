@@ -135,11 +135,11 @@ pub fn run_providers(
     if let Some(api::Payload::Providers(data)) = &app.payload {
         #[cfg(feature = "script")]
         if let Some(code) = &data.module {
-            calls.application = Some(script::Worker::open(plan.clone(), code.clone(), None)?);
+            calls.application = Some(script::Worker::open(plan.clone(), code.clone(), None, ())?);
         }
         #[cfg(feature = "origin")]
         if let Some(envelope) = data.envelope()? {
-            let mut options = Options::collection(commands, &plan, dev);
+            let mut options = Options::collection(&app.id, commands, &plan, dev);
             options.entry = entry;
             options.hint_delays = app.hint_delays;
             options.editors = editors;
@@ -165,6 +165,8 @@ pub fn run_providers(
         reminders: receiver,
         #[cfg(all(feature = "notifications", feature = "commands"))]
         commands: commands.then(|| commands::Policy::read(&plan)),
+        #[cfg(feature = "tray")]
+        tray: tray::Spec::read(&app.id, &plan),
         views,
         editors,
         entry,

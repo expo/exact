@@ -20,6 +20,8 @@ const KEYBOARD_LINKS_SWIFT: &str = include_str!("navigation/KeyboardLinks.swift"
 
 #[path = "keyboard/harness.rs"]
 mod harness;
+#[path = "keyboard/repeat.rs"]
+mod repeat;
 use harness::KEYBOARD_RESIZE_HARNESS_SWIFT;
 
 #[test]
@@ -36,17 +38,28 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     let app_src = app.replacen("@main\n", "", 1);
     let kb_src = include_str!("../../keyboard/KeyboardHost.swift");
     let field_src = include_str!("../../swift/FieldCommands.swift");
-    let focus = include_str!("../../swift/FieldFocus.swift");
+    let focus = concat!(
+        include_str!("../../swift/FieldFocus.swift"),
+        include_str!("../../swift/TakeFocus.swift")
+    );
     let autofocus = include_str!("../../swift/FieldAutofocus.swift");
     let search = include_str!("../../search/HeaderSearch.swift");
-    let start = search
-        .find("@MainActor\nfunc floatingSearchEditor(")
-        .unwrap();
-    let end = search.find("@MainActor\nfunc applySearchGate(").unwrap();
     let field = include_str!("../../swift/Field.swift");
     let offsets = &field[field.find("extension TextInputView {").unwrap()
         ..field.find("extension Snapshot {").unwrap()];
-    let owners = &search[start..end];
+    // The small scene of this test cannot compile the rest of the file.
+    let owners = [
+        "floatingSearchEditor",
+        "nativeSearchField",
+        "searchFieldOwner",
+        "preserveSidebarEdit",
+    ]
+    .map(|name| {
+        let head = format!("@MainActor\nfunc {name}(");
+        let function = &search[search.find(&head).expect(name)..];
+        &function[..function.find("\n}\n").unwrap() + 3]
+    })
+    .concat();
     let kb_src = format!("{kb_src}\n{field_src}\n{focus}\n{autofocus}\n{offsets}\n{owners}");
     let fold_src = include_str!("../../fold/FoldHost.swift");
 
@@ -445,8 +458,8 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         ),
         (
             "keyboard_covers_button",
-            "travel > 0 {",
-            "travel < 0 {",
+            "if target > offset ||",
+            "if false ||",
             "the keyboard left the end of a form covered",
         ),
         (
@@ -454,6 +467,42 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "self.showWhatFollows(in: window) }\n      }",
             "_ = window }\n      }",
             "the next field stayed at the keyboard",
+        ),
+        (
+            "keyboard_sheet_grows",
+            "if scroll.bounds.height > height {",
+            "if scroll.bounds.height < height {",
+            "a growing sheet stayed scrolled",
+        ),
+        (
+            "keyboard_sheet_start",
+            "(same ? lead : nil)",
+            "nil",
+            "a growing sheet stayed scrolled",
+        ),
+        (
+            "keyboard_sheet_reader",
+            "abs(scroll.contentOffset.y + scroll.adjustedContentInset.top - lead.to) < 0.5,",
+            "true,",
+            "a growing sheet took back a manual scroll",
+        ),
+        (
+            "keyboard_sheet_moving",
+            "!scroll.isDecelerating, let id = UInt32(exactly: scroll.tag), framing",
+            "let id = UInt32(exactly: scroll.tag), framing",
+            "a growing sheet stopped a moving form",
+        ),
+        (
+            "keyboard_sheet_inset",
+            ".map { $0.from - rest }",
+            ".map { $0.from }",
+            "a growing sheet stayed scrolled",
+        ),
+        (
+            "keyboard_shorter",
+            "{ lead = nil }",
+            "{}",
+            "a shorter keyboard moved the form",
         ),
         (
             "keyboard_duplicate_layout",
@@ -529,7 +578,7 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         ),
         (
             "keyboard_tag",
-            "field.tag == Int(id), ",
+            "view.tag == Int(id), ",
             "",
             "a different node tag cannot receive field commands",
         ),
@@ -553,8 +602,8 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         ),
         (
             "keyboard_local_focus",
-            "field.window === window",
-            "field.isDescendant(of: self)",
+            "view.tag == Int(id), view.window === window",
+            "view.tag == Int(id), view.isDescendant(of: self)",
             "presented editor must receive focus and local dismissal",
         ),
         (

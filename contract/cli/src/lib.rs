@@ -78,6 +78,7 @@ mod fact_enums;
 mod image_sources;
 mod map;
 mod scrolling;
+mod search_controls;
 pub use scrolling::target_links;
 mod midi;
 mod module_events;
@@ -106,12 +107,14 @@ mod publication;
 pub use publication::{publish_plan, publish_plan_output};
 mod reach;
 mod rust;
+mod shader;
 mod sources;
 mod strings;
 mod surface;
 pub use surface::SURFACE_ARGUMENTS_FILE;
 mod symbols;
 mod termination;
+mod text_ranges;
 pub use contract_analyze::{split_chord, SuggestionCheck};
 pub use properties::{
     app_tests, check_properties_path, check_suggestions_path, load_program,
@@ -144,8 +147,8 @@ pub use contract_types::strings::Strings;
 pub use exact_data_seam::DataSource;
 pub use image_sources::uses_image_data;
 pub use manifest::{
-    admit_external_paths, external_paths, reserved_literals_refusal, separate_routes, web_auth,
-    Activity, AuthManifest, CapturedManifest, Configuration, EventStream, Manifest, Parameter,
+    admit_external_paths, external_paths, separate_routes, shared_urls_refusal, web_auth, Activity,
+    AuthManifest, CapturedManifest, Configuration, EventStream, Manifest, Parameter,
     ResolvedStream, TooltipPlacement, TooltipSettings, WatchEntry, WebAuth, Widget, WEB_FIX,
     WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };
@@ -153,7 +156,7 @@ pub use map::{
     binding_declarations, by_message, cache_only_image, compile_path_mapped_inline,
     compile_path_mapped_with_omissions, compile_path_mapped_with_omissions_and_warnings,
     contract_revision, contract_revision_label, paint_row, plan_digest, unheeded_uses,
-    ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap,
+    ComponentLocations, Declaration, DevelopmentLocation, DevelopmentTable, SourceMap,
 };
 pub use module_rust::module_rust;
 pub use resolve::Origin;

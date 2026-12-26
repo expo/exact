@@ -77,8 +77,17 @@ pub(super) struct WindowState {
     /// Ordered resolved host commands waiting to be delivered on revision acknowledgement or command-only drain.
     #[cfg(not(exact_core_no_std))]
     pub(super) resolved_host_commands: Vec<HostCommand>,
+    /// The last id that a reveal did not find on the screen.
+    #[cfg(any(test, all(target_vendor = "apple", exact_core_dynamic)))]
+    pub(super) missed_reveal: Option<String>,
     #[cfg(not(exact_core_no_std))]
     pub(super) in_flight_host_commands: Option<(exact_scene::Acknowledgement, Vec<HostCommand>)>,
+    /// The mutations that wait for the host's answer to a [`HostCommand::CommitRange`].
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(not(exact_core_product), exact_text_ranges)
+    ))]
+    pub(super) range_commits: Vec<Capability>,
     pub(super) points: Option<[f32; 2]>,
     pub(super) insets: [i32; 4],
     /// The host's body font, which the session's roots are styled at.
@@ -348,6 +357,9 @@ pub(super) struct TurnLog {
     pub(super) forgotten: u64,
     /// Diagnostics by recorded turn index, in commit order.
     pub(super) refused: Vec<(u64, refusal::Reason)>,
+    /// The refusals by the step limit that a device host has logged.
+    #[cfg(any(test, exact_ios_development, exact_android_diagnostics))]
+    pub(super) limits: alloc::collections::BTreeSet<String>,
     /// The solver's refusal of the last resize, if one refused it.
     pub(super) resize_refused: Option<LayoutRefusalKey>,
     /// Why the last measurement was refused, in a development build.

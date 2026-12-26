@@ -116,6 +116,7 @@ struct ExactSafeAreaInsets { var top, right, bottom, left: Float }
 let readsWindowContent = true
 let readsScreen = true
 let readsNativeChain = true
+let readsFullscreen = false
 struct ExactWindowRect { var x, y, width, height: Float }
 let readsAuxiliary = true
 struct ExactWindowFrames {

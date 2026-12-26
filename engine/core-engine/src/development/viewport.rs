@@ -97,7 +97,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let commands = session.drain_command_overloads(|name, n| {
                 name == "scrollIntoView" && n == 4 || name.starts_with(exact_plan::REVEAL_THEN)
             });
-            if commands.is_empty() && followed.is_empty() && !self.settle_focus(writes)? {
+            if commands.is_empty()
+                && followed.is_empty()
+                && !self.settle_popovers(writes)?
+                && !self.settle_focus(writes)?
+            {
                 return Ok(());
             }
             self.reveal_elements(commands, &mut followed, writes)?;
@@ -244,8 +248,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let button = if phase == TouchPhase::Move { -1. } else { 0. };
         let buttons = if phase == TouchPhase::Up { 0. } else { 1. };
-        let character = self.plan.names_character();
-        let character = character.then_some(Value::Option(None));
+        let primary = self.plan.names_primary().then_some(Value::Bool(true));
+        let character = self.plan.names_character().then_some(Value::Option(None));
         let record = crate::input::pointer_record(
             "touch",
             local,
@@ -254,7 +258,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             buttons,
             buttons / 2.,
             0,
-            character,
+            [primary, character],
         );
         self.deliver_action_args(id, kind, &[record], writes)
     }

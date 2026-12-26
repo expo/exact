@@ -1,10 +1,14 @@
 //! `use … by platform`: the target's own sibling of the named file is loaded in its
-//! place, and answers to the components the named file declares (LLP 1091).
+//! place, and answers to the declarations of the named file (LLP 1091).
 
+use super::helpers::declarations;
 use super::{described, name_error, use_error, Loader};
 use crate::resolve::{resolve_reading_in, Origin, Refusal, ResolveInputs, Resolved, Unreadable};
-use crate::{CompileError, RelatedLocation, MODULE_TARGETS};
-use contract_syntax::{Component, File, Node, Span, UseDecl, UseName};
+use crate::{CompileError, Manifest, RelatedLocation, MODULE_TARGETS};
+use contract_syntax::ast::vnext::{RefinementKind, RefinementTarget};
+use contract_syntax::scope::Kind;
+use contract_syntax::{Component, File, Node, Span, TypeExpr, UseDecl, UseName};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 /// The file a `use` line loads.
@@ -16,7 +20,72 @@ pub(super) struct Selected {
     pub(super) interface: Option<Resolved>,
 }
 
+/// One entry of the app, as admission loads it.
+pub(super) struct Entry<'e> {
+    pub(super) root: &'e Path,
+    pub(super) path: &'e Path,
+    pub(super) key: &'e Path,
+    pub(super) src: &'e str,
+    pub(super) roots: (bool, Vec<String>),
+    pub(super) data_module: Option<&'e Path>,
+}
+
 impl Loader<'_, '_> {
+    pub(super) fn chooses_by_platform(&self) -> bool {
+        let mut uses = self.units.iter().flat_map(|unit| &unit.file.uses);
+        uses.any(|u| u.by_platform)
+    }
+
+    /// Remove from `unused` each package that `entry` uses on another target. Only
+    /// sources are loaded. If the files of a target do not load, what they use is
+    /// unknown, so no package stays: the check of that target reports the error.
+    pub(super) fn keep_unused_everywhere(
+        &mut self,
+        entry: &Entry<'_>,
+        manifest: &Manifest,
+        unused: &mut BTreeSet<String>,
+    ) {
+        let target = self.cx.page_target.take();
+        let named = std::iter::once(None);
+        for other in named.chain(MODULE_TARGETS.iter().copied().map(Some)) {
+            if unused.is_empty() {
+                break;
+            }
+            if other == target.as_deref() {
+                continue;
+            }
+            self.cx.page_target = other.map(str::to_owned);
+            let mut files = std::mem::take(&mut self.declaration_files);
+            let path = entry.path.to_path_buf();
+            let mut loader =
+                Loader::new(self.cx, entry.root, entry.path, path, entry.src, entry.key);
+            let boundary = files.boundary.replace(entry.root.to_path_buf());
+            loader.manifest_root = self.manifest_root;
+            loader.declaration_files = files;
+            // Refusals of the target itself do not change what its files use.
+            let calls = loader.load_for_admission(
+                entry.key,
+                entry.src,
+                entry.roots.clone(),
+                entry.data_module,
+                manifest,
+                None,
+            );
+            if loader.complete() {
+                for (_, package) in loader.packages(&calls) {
+                    unused.remove(package.name);
+                }
+            } else {
+                unused.clear();
+            }
+            loader.observe_paths();
+            files = std::mem::take(&mut loader.declaration_files);
+            files.boundary = boundary;
+            self.declaration_files = files;
+        }
+        self.cx.page_target = target;
+    }
+
     fn resolve_line(
         &mut self,
         spec: &str,
@@ -87,9 +156,9 @@ impl Loader<'_, '_> {
         }
     }
 
-    /// Refuse a `by platform` line of unit `index` that names anything but a
-    /// component, or whose selected unit `used` a caller of the named file
-    /// could not use alike. The named file's own `use` lines are not loaded.
+    /// Refuse a `by platform` line of unit `index` whose selected unit `used` a
+    /// caller of the named file could not use alike. The named file's own `use`
+    /// lines are not loaded.
     pub(super) fn check_selected(
         &mut self,
         u: &UseDecl,
@@ -97,41 +166,37 @@ impl Loader<'_, '_> {
         used: usize,
         interface: Option<Resolved>,
     ) -> Result<(), Vec<CompileError>> {
+        let Some(interface) = interface else {
+            return Ok(());
+        };
         // A file that did not parse whole already has its refusals.
-        if !u.by_platform || !self.refused.errors.is_empty() {
+        if !self.refused.errors.is_empty() {
             return Ok(());
         }
-        let shared = match interface {
-            Some(interface) => Some(self.parse_interface(u, &interface)?),
-            None => None,
-        };
+        let expected = &self.parse_interface(u, &interface)?;
         let actual = &self.units[used].file;
         let shown = self.shown(used);
         let mut errors = Vec::new();
         for name in &u.names {
             let of = |file: &File| file.components.iter().position(|c| c.name == name.name);
-            let expected = shared.as_ref().unwrap_or(actual);
-            let Some(want) = of(expected) else {
+            let of_name = |d: &(Kind, &str)| d.1 == name.name;
+            let mut wanted = declarations(expected).filter(of_name).peekable();
+            if wanted.peek().is_none() {
                 errors.push(name_error(
                     "contract-use-interface",
                     format!(
-                        "`by platform` chooses components, and `{}` declares no component `{}`: declare it there, or name it in a `use` line of its own without `by platform`",
+                        "`by platform` needs `{}` to declare every name of the line, and it declares no `{}`: declare it there, or `use` it from the file that does",
                         u.path, name.name
                     ),
                     name.span,
                 ));
                 continue;
-            };
-            if shared.is_none() {
-                continue;
             }
-            let mut refuse = |message: String, prop: Option<&str>, declared: Span| {
-                let caller = &self.units[index].file;
-                let mut error = name_error(
-                    "contract-use-interface",
-                    message,
-                    call_site(caller, UseName::local(name), prop).unwrap_or(name.span),
-                );
+            let caller = &self.units[index].file;
+            let called = |prop: Option<&str>| call_site(caller, UseName::local(name), prop);
+            let mut refuse = |message: String, at: Option<Span>, declared: Span| {
+                let at = at.unwrap_or(name.span);
+                let mut error = name_error("contract-use-interface", message, at);
                 error.related = Box::new([RelatedLocation {
                     span: declared,
                     file: None,
@@ -139,12 +204,38 @@ impl Loader<'_, '_> {
                 }]);
                 errors.push(error);
             };
+            for (kind, _) in wanted.filter(|(kind, _)| *kind != Kind::Component) {
+                let want = signature(expected, kind, &name.name);
+                if !declarations(actual).any(|d| d == (kind, &name.name)) {
+                    // A signature starts with the word that declares it.
+                    let what = want.as_ref().and_then(|(text, _)| text.split(' ').next());
+                    let message = format!(
+                        "`{shown}` declares no {} `{}`, which `{}` does: declare it in both files",
+                        what.unwrap_or(kind.what()),
+                        name.name,
+                        u.path
+                    );
+                    refuse(message, None, Span::at(1, 1, 1, used as u32));
+                    continue;
+                }
+                let have = signature(actual, kind, &name.name);
+                if let (Some((want, _)), Some((have, at))) = (want, have) {
+                    if want != have {
+                        let message = format!(
+                            "`{shown}` declares `{have}`, and `{}` declares `{want}`: both need the same parameters, result, fields or values",
+                            u.path
+                        );
+                        refuse(message, None, at);
+                    }
+                }
+            }
+            let Some(want) = of(expected) else { continue };
             let Some(have) = of(actual) else {
                 let message = format!(
                     "`{shown}` declares no component `{}`, which `{}` does: declare it with the same props and slot",
                     name.name, u.path
                 );
-                refuse(message, None, Span::at(1, 1, 1, used as u32));
+                refuse(message, called(None), Span::at(1, 1, 1, used as u32));
                 continue;
             };
             let have = (actual, &actual.components[have]);
@@ -155,7 +246,7 @@ impl Loader<'_, '_> {
                     "`{}` in `{shown}` {message}: match the props, callbacks and slot that `{}` declares",
                     name.name, u.path
                 );
-                refuse(message, prop.as_deref(), declared);
+                refuse(message, called(prop.as_deref()), declared);
             }
         }
         if errors.is_empty() {
@@ -198,6 +289,88 @@ impl Loader<'_, '_> {
             )
         })
     }
+}
+
+/// What callers of the style, `fn`, type or `data` that `file` declares as `name`
+/// rely on, as written, and where it is declared.
+fn signature(file: &File, kind: Kind, name: &str) -> Option<(String, Span)> {
+    let vnext = file.names.vnext();
+    let bound = |target: RefinementTarget| {
+        let mut all = vnext.iter().flat_map(|v| &v.refinements);
+        match all.find(|r| r.target == target).map(|r| &r.kind) {
+            Some(RefinementKind::Range { min, max }) => format!(" where {min}..{max}"),
+            Some(RefinementKind::NonEmpty) => " where !isEmpty".to_owned(),
+            None => String::new(),
+        }
+    };
+    let row = |name: &str, ty: Option<&TypeExpr>| match ty {
+        Some(ty) => format!("{name}: {ty}"),
+        None => name.to_owned(),
+    };
+    let list = |rows: Vec<String>, by: &str| rows.join(by);
+    if kind == Kind::Style {
+        let style = file.styles.iter().find(|s| s.name == name)?;
+        let of = match &*style.params {
+            [] => String::new(),
+            of => {
+                let rows = of.iter().map(|p| row(&p.name, p.ty.as_ref()));
+                format!("({})", list(rows.collect(), ", "))
+            }
+        };
+        return Some((format!("style {name}{of}"), style.span));
+    }
+    if kind != Kind::Call {
+        return None;
+    }
+    if let Some(f) = file.fns.iter().find(|f| f.name == name) {
+        let func = || name.to_owned();
+        let params = f.params.iter().map(|p| {
+            let param = p.name.clone();
+            let bound = bound(RefinementTarget::FnParam {
+                func: func(),
+                param,
+            });
+            row(&p.name, p.ty.as_ref()) + &bound
+        });
+        let params = list(params.collect(), ", ");
+        let bound = bound(RefinementTarget::FnRet { func: func() });
+        return Some((format!("fn {name}({params}) -> {}{bound}", f.ret), f.span));
+    }
+    if let Some(s) = file.shapes.iter().find(|s| s.name == name) {
+        // A caller can leave out a field that has a default. The default itself can differ.
+        let fields = s.fields.iter().map(|f| {
+            let of = (name.to_owned(), f.name.clone());
+            let default = vnext.is_some_and(|v| v.field_defaults.contains_key(&of));
+            let (shape, field) = of;
+            let bound = bound(RefinementTarget::ShapeField { shape, field });
+            row(&f.name, Some(&f.ty)) + &bound + if default { " = …" } else { "" }
+        });
+        let fields = list(fields.collect(), ", ");
+        return Some((format!("type {name} = {{ {fields} }}"), s.span));
+    }
+    if let Some(e) = file.enums.iter().find(|e| e.name == name) {
+        let of = e.variants.iter().map(|v| match &*v.fields {
+            [] => v.name.clone(),
+            of => {
+                let rows = of.iter().map(|f| row(&f.name, Some(&f.ty)));
+                format!("{}({})", v.name, list(rows.collect(), ", "))
+            }
+        });
+        return Some((
+            format!("enum {name} = {}", list(of.collect(), " | ")),
+            e.span,
+        ));
+    }
+    if let Some(d) = file.data_decls().iter().find(|d| d.name == name) {
+        let bound = bound(RefinementTarget::Data { name: name.into() });
+        return Some((format!("data {name}: {}{bound}", d.ty), d.span));
+    }
+    let of = vnext?.enum_vocabs.get(name)?;
+    let values = of.values.iter().map(|v| format!("{v:?}"));
+    Some((
+        format!("enum {name} = {}", list(values.collect(), " | ")),
+        of.span,
+    ))
 }
 
 /// Where `file` first gives `component` the argument `prop`, or uses it at all.

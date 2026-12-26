@@ -572,10 +572,13 @@ final class SessionView: SessionViewBase {
     var export = MacExportCommand()
     var field = MacFieldCommand()
     var replacement = MacTextReplacement(self, commands.compactMap { $0.0 == 61 ? $0.1 : nil })
+    var ranges = MacRangeCommits()
     for (kind, arg) in commands {
       let saving = export.consume(self, kind, arg)
       let selection = field.consume(self, kind, arg, replacement)
-      if replacement.consume(self, kind, arg) || selection { continue }
+      if replacement.consume(self, kind, arg) || selection || ranges.consume(self, kind, arg) {
+        continue
+      }
       if !url.consume(self, kind, arg) && !saving {
         applyMacHostCommand(kind, arg, &reveal)
       }
@@ -594,7 +597,7 @@ final class SessionView: SessionViewBase {
       }
       applyWindowScheme(UInt32(scheme))
     case 10...15, 53, 83: sharing.apply(self, kind, arg)
-    case 16...52, 54...56, 100...102, Float.leastNormalMagnitude.bitPattern...:
+    case 16...52, 54...56, 100...101, Float.leastNormalMagnitude.bitPattern...:
       reveal.apply(self, arg, kind)
     case 2: focusMacNodeById(arg, notifyEngine: true)
     case 60: selectMacFieldText(self, arg)

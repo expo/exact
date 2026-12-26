@@ -687,3 +687,75 @@ component App:
         assert!(errors[0].message.contains("cancelLocal"), "{errors:?}");
     }
 }
+
+#[test]
+fn a_button_with_a_symbol_names_its_titles_except_on_apple_hosts() {
+    let path = std::path::Path::new("reveal.contract");
+    let refusing = |button: &str| {
+        let source = format!("component App:\n  state shown = true\n  view:\n{button}");
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        let mut hosts = vec!["web", "ios", "macos", "android", "linux", "windows"];
+        hosts.retain(
+            |host| match contract::check_plan_target(&plan, host, Some(&map), path) {
+                Ok(()) => false,
+                Err(errors) => {
+                    assert_eq!((errors.len(), errors[0].span.line), (1, 4), "{errors:?}");
+                    assert!(errors[0].message.contains("a `width` instead of"));
+                    true
+                }
+            },
+        );
+        hosts
+    };
+    let button = "    button -exact-sizing-titles=[\"Hide\", \"Reveal character\"]:\n      image \"symbol:sf/book.closed\"\n      text (shown ? \"Hide\" : \"Reveal character\")\n";
+    assert_eq!(refusing(button), ["ios", "macos"]);
+    let alone = button.replace("      image \"symbol:sf/book.closed\"\n", "");
+    assert!(refusing(&alone).is_empty());
+}
+
+#[test]
+fn only_web_and_ios_stack_the_two_texts_of_a_native_button() {
+    let path = std::path::Path::new("grade.contract");
+    let check = |button: &str| {
+        let source = format!(
+            "component App:\n  state next = \"10 minutes\"\n  action grade:\n    next = \"\"\n  view:\n{button}\ncomponent Line:\n  props:\n    value: string\n  view:\n    text value\n"
+        );
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        let refusals = ["web", "ios", "macos", "android", "linux", "windows"].map(|host| {
+            let errors = contract::check_plan_target(&plan, host, Some(&map), path)
+                .err()
+                .unwrap_or_default();
+            assert!(errors
+                .iter()
+                .all(|e| e.message.contains("cannot stack them")));
+            errors.len()
+        });
+        (exact_core_plan::button_subtitles(&plan), refusals)
+    };
+    let stacks = (true, [0, 0, 1, 1, 1, 1]);
+    for button in [
+        "    button press=grade flex-direction=\"column\":\n      text \"Good\"\n      text next\n",
+        "    button press=grade flex-direction=(next == \"\" ? \"row\" : \"column\"):\n      text \"Good\"\n      if next != \"\":\n        text next\n",
+        "    button press=grade flex-direction=\"column\":\n      Line(value=\"Good\")\n      Line(value=next)\n",
+    ] {
+        assert_eq!(check(button), stacks, "{button}");
+    }
+    for button in [
+        "    button press=grade:\n      text \"Good\"\n      text next\n",
+        "    button press=grade flex-direction=\"column\":\n      image \"symbol:close\"\n      text \"Good\"\n",
+        "    button press=grade appearance=\"none\" flex-direction=\"column\":\n      text \"Good\"\n      text next\n",
+    ] {
+        assert_eq!(check(button), (false, [0; 6]), "{button}");
+    }
+    let menu = "    column:\n      button \"More\" popovertarget=\"more\"\n      column id=\"more\" popover=\"auto\" role=\"menu\":\n        button press=grade flex-direction=\"column\":\n          text \"Good\"\n          text next\n";
+    assert_eq!(
+        check(&menu.replace(" role=\"menu\"", "")),
+        stacks,
+        "a panel"
+    );
+    assert_eq!(
+        check(menu).1,
+        [0; 6],
+        "a menu shows it as the row's subtitle"
+    );
+}

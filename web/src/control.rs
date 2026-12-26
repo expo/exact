@@ -98,10 +98,7 @@ pub(crate) fn retain_focus(plan: &Plan) -> bool {
             return false;
         };
         let mut selection = plan.unselected();
-        selection
-            .facts
-            .route_arms
-            .clone_from(&plan.facts.route_arms);
+        selection.facts.route_arms = (*plan.facts.route_arms).clone().into();
         let scope = crate::expr::Scope::at_arm(&selection, node.arm);
         crate::focus::reachable(&selection, site)
             && crate::expr::constant(&selection, binding.expr, &scope)
@@ -155,6 +152,8 @@ pub(crate) struct ColdControls {
     pub frames: bool,
     /// The module schedules activation in a later task while the boot holds input.
     pub deferred_media: bool,
+    /// The document sends its first request before its modules arrive.
+    pub launch: bool,
     pub inert: Inert,
 }
 

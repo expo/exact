@@ -196,9 +196,12 @@ fn seeded_text_area_undo_cannot_escape_the_edited_note() {
             "extension SessionView {",
         ),
         include_str!("../../../apple/selection/TextReplacement.swift"),
+        include_str!("../../../apple/selection/EditorText.swift"),
         include_str!("../swift/ReplaceText.swift"),
         include_str!("../swift/PlainReplacement.swift"),
         include_str!("FieldSelectionStub.swift"),
+        // The stub of a plan without `maxlength`.
+        "@MainActor func insertAppText(_ editor: NSTextView, _ text: String, _ range: NSRange) { editor.insertText(text, replacementRange: range) }",
         include_str!("../swift/Composition.swift")
             .split("extension SessionView")
             .next()
@@ -206,6 +209,7 @@ fn seeded_text_area_undo_cannot_escape_the_edited_note() {
         include_str!("Replacement.swift"),
         include_str!("../swift/MarkdownImages.swift"),
         include_str!("ImageReplacement.swift"),
+        include_str!("EditorText.swift"),
     ]);
 }
 
@@ -258,7 +262,10 @@ fn appkit_reports_title_and_toolbar_bands_at_fixed_size() {
         include_str!("../swift/ViewInsets.swift"),
         include_str!("Viewport.swift"),
     ]);
-    let leaked = source.replace(", window.contentView === view", "");
+    let leaked = source.replace(
+        "window.contentView === view || pageBesideSidebar(window) === view",
+        "true",
+    );
     assert_ne!(leaked, source);
     let result = Command::new("xcrun")
         .args(["swift", "-e", &leaked])
@@ -449,6 +456,7 @@ fn build_window_fixture(
             "App.swift" => entry.clone(),
             "Input.swift" if live => mail::window_input(&root, "MailWheelWindow"),
             "Input.swift" if name == "ListWindows" => mail::window_input(&root, "PageWindow"),
+            "Input.swift" if name == "ListScreen" => mail::window_input(&root, "ScreenWindow"),
             "Input.swift" if name == "ListWeights" => mail::window_input(&root, "LabelScaleWindow"),
             "Input.swift" if name == "Words" => mail::window_input(&root, "WordsWindow"),
             "Input.swift" if name == "ListEditorEvents" => {
@@ -554,6 +562,7 @@ fn build_window_fixture(
         (selected.transport, "TransportHost"),
         (selected.video_controls, "VideoControls"),
         (selected.video_picture, "MacVideoPicture"),
+        (selected.video_reports, "MacVideoReports"),
     ] {
         if enabled {
             compile.arg(host.join(format!("{file}.swift")));
@@ -583,6 +592,9 @@ fn build_window_fixture(
     }
     if selected.video_picture {
         compile.arg(ws.join("apple/video/VideoPicture.swift"));
+    }
+    if selected.video_reports {
+        compile.arg(ws.join("apple/video/VideoReports.swift"));
     }
     if selected.video {
         compile
@@ -674,6 +686,10 @@ fn run_window<'a>(home: &tempfile::TempDir, name: &str, args: impl IntoIterator<
     let stderr = String::from_utf8_lossy(&result.stderr);
     if name == "ListProtocol" && result.status.success() {
         assert!(stderr.contains("CommitRefused"), "{stderr}");
+    }
+    if name == "ListScreen" && result.status.success() {
+        let refused = stderr.matches("this window cannot enter full screen now");
+        assert_eq!(refused.count(), 4, "{stderr}");
     }
     if !result.status.success() || (name == "Fieldbook" && stderr.contains("exact-macos refusal:"))
     {

@@ -367,6 +367,10 @@ pub unsafe fn deliver_host_commands(
         Some(ack) => engine.take_acknowledged_host_commands(ack),
         None => engine.take_host_commands(),
     };
+    #[cfg(all(target_vendor = "apple", exact_core_dynamic))]
+    if let Some(id) = engine.take_missed_reveal() {
+        crate::settings::log(&format!("scrollIntoView({id:?}): no such id on screen."));
+    }
     let count = commands.len() as u32;
     if let Some(cb) = receive {
         for (kind, arg) in commands.into_iter().flat_map(host_command_wire) {
@@ -464,7 +468,7 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::ScrollBy(node, deltas) => fixed(54..=56, node, &deltas),
         HostCommand::SetPageZoom(bits) => fixed(74..=75, bits as u32, &[(bits >> 32) as u32]),
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
-        HostCommand::RevealTicket(ticket, target) => (kind_at(100..=102, target as u32), ticket),
+        HostCommand::RevealTicket(ticket, target) => (kind_at(100..=101, target as u32), ticket),
         #[cfg(any(not(exact_core_product), exact_audio_reports))]
         HostCommand::SeekMedia(node, bits) => {
             fixed(80..=82, node, &[bits as u32, (bits >> 32) as u32])
@@ -511,6 +515,19 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
                 range.mode as u32,
             ],
         ),
+        #[cfg(any(not(exact_core_product), exact_text_ranges))]
+        HostCommand::CommitRange(commit) => {
+            let ([node, mount, edits], [start, end]) = (commit.text, commit.offsets);
+            let ticket = [commit.ticket as u32, (commit.ticket >> 32) as u32];
+            let replacement = commit.replacement.as_deref();
+            parts.extend((replacement.unwrap_or("").chars()).map(|c| (97, u32::from(c))));
+            parts.push((98, replacement.is_some().into()));
+            fixed(
+                90..=96,
+                node,
+                &[mount, edits, start, end, ticket[0], ticket[1]],
+            )
+        }
         HostCommand::ReplaceText(node, edit) => {
             parts.reserve(usize::from(edit.range.is_some()) * 2 + edit.text.chars().count() + 1);
             if let Some([start, end]) = edit.range {
@@ -533,7 +550,7 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::FocusWindow => (5, 0),
         HostCommand::HideWindow => (6, 0),
         HostCommand::SetWindowOpacity(bits) => (7, bits),
-        HostCommand::ExitFullscreen => (8, 0),
+        HostCommand::Fullscreen(on) => (8, u32::from(on)),
         // Kind 9 releases a worker shortcut. Keep the full node id in the second word.
         HostCommand::Reveal(node, position) => {
             let kind = match position {

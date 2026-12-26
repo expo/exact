@@ -222,6 +222,17 @@ fn duplicate<T>(what: &str, name: &str, span: Span, first: Span) -> R<T> {
     })
 }
 
+/// The place of a task is checked after every body has parsed, so the refusal of a child's body
+/// also names the places where no body helps.
+fn place_before_body(error: &mut SyntaxError) {
+    if error.id == "contract-task-body" {
+        error.message = format!(
+            "a component that a tab or a route shows cannot own a task: declare it in the root. Elsewhere, {}",
+            error.message
+        );
+    }
+}
+
 impl Parser<'_> {
     fn named_ident(&mut self, owner: Span) -> R<String> {
         let (name, span) = self.ident()?;
@@ -433,7 +444,13 @@ impl Parser<'_> {
         loop {
             let start = self.pos;
             self.in_block = false;
-            let declared = self.declaration(&mut file);
+            // The root is the first component of the app's own file.
+            let child = !file.components.is_empty() || self.tokens[0].span.source_id != 0;
+            let mut declared = self.declaration(&mut file);
+            if child {
+                let refused = self.recovered.iter_mut().chain(declared.as_mut().err());
+                refused.for_each(place_before_body);
+            }
             errors.append(&mut self.recovered);
             match declared {
                 Ok(true) => {}
@@ -1066,7 +1083,10 @@ impl Parser<'_> {
             self.expect_punct("=")?;
             let source = self.parse_source_target(span)?;
             self.expect_punct("(")?;
-            let args = self.call_args()?;
+            let mut args = self.call_args()?;
+            if source == "commitTextRange" {
+                args = self.range_args(args, span)?;
+            }
             let key = self.view_key()?;
             self.item_end()?;
             return Ok(Stmt::Send {

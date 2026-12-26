@@ -466,6 +466,20 @@ fn atoms_draw_speak_and_copy_as_one_item() -> Result<()> {
 }
 
 #[test]
+#[ignore = "measures, presses and copies padded runs on the iOS simulator"]
+fn padding_stands_beside_the_text_of_an_inline_element() -> Result<()> {
+    let source = include_str!("fields/runs.contract");
+    run_checks("inline-runs", "runs", source, &[]).map(drop)
+}
+
+#[test]
+#[ignore = "touches a selectable paragraph without a command on the iOS simulator"]
+fn a_paragraph_of_elements_takes_the_touches_that_select_it() -> Result<()> {
+    let source = include_str!("fields/selected-runs.contract");
+    run_checks("selected-runs", "selected-runs", source, &[]).map(drop)
+}
+
+#[test]
 #[ignore = "presses inline atoms on the iOS simulator"]
 fn a_press_on_an_atom_runs_its_action() -> Result<()> {
     let source = include_str!("fields/press-atoms.contract");

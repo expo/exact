@@ -13,7 +13,8 @@ use super::{compiler_call, digest, name_error, unknown, ByLocal, Import, Loader,
 use crate::CompileError;
 use crate::RelatedLocation;
 use contract_syntax::scope::{Elsewhere, Kind, Missing, Scope};
-use exact_module_schema::local::{maps, standard_view, MAPS, MAPS_PROVIDER};
+use exact_module_schema::local::{maps, shader, standard_view, MAPS, MAPS_PROVIDER};
+use exact_plan_analysis::surface_record::SHADER;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -127,7 +128,7 @@ impl Loader<'_, '_> {
                 ));
             }
         }
-        // A `by platform` line names components only, and stays as it is.
+        // A name in a `by platform` line must be in each platform's file, so the fix adds none there.
         let plain = |spec: &str| (unit.file.uses.iter()).find(|u| u.path == spec && !u.by_platform);
         let lines: Vec<UseLine> = groups
             .into_iter()
@@ -675,6 +676,11 @@ impl Loader<'_, '_> {
                 continue;
             };
             let provider = match id.as_str() {
+                shader::PACKAGE_ID => {
+                    let surface = (Kind::Call, shader::SURFACE.to_owned());
+                    names.insert(surface, SHADER.to_owned());
+                    continue;
+                }
                 MAPS => MAPS_PROVIDER,
                 name if name.starts_with("local/") => name,
                 name => match standard_view(name) {

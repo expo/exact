@@ -238,10 +238,12 @@ impl Selected {
                 _ => {}
             }
         }
-        self.config.timer_delays = plan.has_timer_delays();
+        self.config.timer_delays = plan.has_timer_delays() || self.config.any_expression;
         self.config.button_hints = selection::control_hints(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.button_metrics = per_app && super::button_metrics::sized(plan);
+        self.config.remote_tab_icons =
+            per_app && exact_core_link::native_tabs(plan, true).remote_icons;
         self.config.playback =
             crate::admit::playback(plan, manifest, per_app).map_err(|(_, message)| message)?;
         let local = (!self.account_files && super::native_views::local::has_calls(plan))
@@ -288,7 +290,8 @@ impl Selected {
         reject_if!(hatches && !per_app =>
             "UIKit element hatches require a per-app standalone UIKit archive".into());
         let screen = self.config.wakelock || self.config.orientationlock;
-        if !self.config.playback.needs_own_app()
+        if !self.config.remote_tab_icons
+            && !self.config.playback.needs_own_app()
             && self.config.data_actor.is_empty()
             && !local
             && !self.config.field_decorations
@@ -552,6 +555,7 @@ impl Selected {
         self.config.shared_streams = exact_core_plan::shares_streams(plan);
         self.config.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
         self.config.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
+        self.config.section_rows = exact_core_plan::lists::windows_sections(plan);
         if !self.text_root && !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
             return Ok(());
         }
@@ -566,8 +570,8 @@ impl Selected {
             self.config.context_events = crate::selection::context_events(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
             self.config.localized = exact_origin_state::time::reads_region(plan);
-            self.config.wall_clock =
-                exact_origin_state::time::reads_wall_clock(plan) || plan.has_live_sources();
+            self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
+            self.config.page = exact_core_plan::host_facts::reads_window_visibility(plan);
             self.config.root_settings = plan.root_settings_required();
             self.config.later_rows = exact_core_plan::lists::opens_long_pages(plan);
             let mut gaps = exact_core_link::ProductGaps::default();
@@ -585,7 +589,8 @@ impl Selected {
                 failure.unwrap_or_else(|| Failure::finding(message, &build_fix("device")))
             })?);
             if !self.development && !self.config.worlds {
-                self.delivery = Some(delivery::LinkedValues::collect(plan, images)?);
+                let any = self.config.any_expression;
+                self.delivery = Some(delivery::LinkedValues::collect(plan, images, any)?);
             }
         }
         header.clear();
@@ -753,7 +758,7 @@ pub fn link_wall_clock(header: &mut String, swift: &mut String, worker: bool, or
 #[path = "core_product_tests.rs"]
 mod tests;
 #[cfg(test)]
-pub(super) use tests::command;
+pub(super) use tests::{command, registered_product};
 
 #[cfg(test)]
 #[path = "menu_hooks_tests.rs"]

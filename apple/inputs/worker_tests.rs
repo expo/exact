@@ -1482,3 +1482,6 @@ mod retention;
 
 #[path = "worker_batch_tests.rs"]
 mod batch_tests;
+
+#[path = "worker_page_tests.rs"]
+mod page;

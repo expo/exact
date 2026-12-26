@@ -102,6 +102,30 @@ pub const DYNAMIC: Links = Links {
     native: Some(&NativeTables::DYNAMIC),
 };
 
+#[cfg(not(exact_core_product))]
+const fn test_columns(authored: bool) -> exact_core_plan::ColumnLink {
+    let mut columns = *DYNAMIC.columns.unwrap();
+    columns.lenient = true;
+    columns.authored = authored;
+    columns
+}
+
+/// The links of an authored test with no host. The app can give a style a value that only
+/// a host reads.
+#[cfg(not(exact_core_product))]
+pub fn lenient(mut links: Links) -> Links {
+    links.columns = Some(&const { test_columns(false) });
+    links
+}
+
+/// As [`lenient`], and the test carries `visibility` and ignores what only a host shows or
+/// performs.
+#[cfg(not(exact_core_product))]
+pub fn authored(mut links: Links) -> Links {
+    links.columns = Some(&const { test_columns(true) });
+    links
+}
+
 // A dynamic session can evaluate the full condition. Product admission must
 // also prove that the selected filter reader can evaluate it.
 const fn product_styles<const ROWS: u32>(base: StyleUnit) -> StyleUnit {
@@ -152,10 +176,10 @@ fn delivered(p: &Plan) -> impl Iterator<Item = (u32, u32)> {
 
 pub(crate) const BOUND_ROWS: u32 =
     exact_core_plan::UNREAD_ROWS | exact_core_plan::GUARD_CALLS | exact_core_plan::ROOT_FONT;
-const IMAGE_ROWS: u32 = BOUND_ROWS | exact_core_plan::IMAGES;
+pub(crate) const IMAGE_ROWS: u32 = BOUND_ROWS | exact_core_plan::IMAGES;
 const REGION_ROWS: u32 = IMAGE_ROWS | COMPONENTS | HIDDEN_TEXT | exact_core_plan::TIMERS;
 
-const fn loader_paint<const ROWS: u32, const PREVIEW: bool>() -> paint::PaintUnit {
+pub(crate) const fn loader_paint<const ROWS: u32, const PREVIEW: bool>() -> paint::PaintUnit {
     paint::loader_with::<ROWS, PREVIEW>()
         .rotation_checks::<{ exact_core_plan::presentation::ROTATION_GUARDS }, true>()
         .with_scale_origin()

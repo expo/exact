@@ -846,16 +846,17 @@ fn account_product_accepts_bundled_typescript_and_images_together() {
     assert!(super::selected(app.path()).unwrap_err().contains("welcome"));
 }
 
-#[test]
-fn account_files_require_the_storage_grant_and_standard_shape() {
-    let app = account_app_with(&[
+/// A sign-in app that keeps files of the account from `app.ts`.
+fn files_app(edits: &[(&str, &str)]) -> tempfile::TempDir {
+    let mut all = vec![
         ("  resource account =", "  resource greeting = welcome() as shape Profile else empty(subject=\"\")\n  resource account ="),
         ("      button \"Sign in\"", "      text greeting.subject\n      button \"Sign in\""),
-    ]);
+    ];
+    all.extend(edits);
+    let app = account_app_with(&all);
     let dir = app.path();
-    let module = dir.join("modules/storage");
     for (file, content) in exact_module_schema::local::install::files("storage").unwrap() {
-        let path = module.join(file);
+        let path = dir.join("modules/storage").join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, content).unwrap();
     }
@@ -865,23 +866,51 @@ fn account_files_require_the_storage_grant_and_standard_shape() {
 export async function welcome() { return {subject: (await listFiles({cache:false})).join(",")} }"#,
     )
     .unwrap();
+    edit_manifest(dir, "packages", serde_json::json!(["local/storage"]));
+    edit_manifest(dir, "grants", serde_json::json!(["storage.files"]));
+    app
+}
+
+fn edit_manifest(dir: &Path, key: &str, value: serde_json::Value) {
     let path = dir.join("app.json");
     let mut m: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    m["packages"] = serde_json::json!(["local/storage"]);
+    m[key] = value;
     fs::write(&path, m.to_string()).unwrap();
-    assert!(super::selected(dir).unwrap_err().contains("storage.files"));
-    m["grants"] = serde_json::json!(["storage.files"]);
-    fs::write(&path, m.to_string()).unwrap();
+}
+
+#[test]
+fn account_files_require_the_storage_grant_and_standard_shape() {
+    let app = files_app(&[]);
+    let dir = app.path();
     assert!(super::selected(dir).unwrap().is_some());
-    let schema = module.join("module.contract");
-    fs::write(
-        &schema,
-        fs::read_to_string(&schema)
-            .unwrap()
-            .replace("removeFile", "erase"),
-    )
-    .unwrap();
+    edit_manifest(dir, "grants", serde_json::json!([]));
+    assert!(super::selected(dir).unwrap_err().contains("storage.files"));
+    edit_manifest(dir, "grants", serde_json::json!(["storage.files"]));
+    let schema = dir.join("modules/storage/module.contract");
+    let standard = fs::read_to_string(&schema).unwrap();
+    fs::write(&schema, standard.replace("removeFile", "erase")).unwrap();
     assert!(super::selected(dir).is_err());
+}
+
+/// The host keeps the files itself, so the build links no provider for them.
+#[test]
+fn seeded_an_app_with_account_files_keeps_its_record() {
+    let app = files_app(&[]);
+    let dir = app.path();
+    let manifest = contract::Manifest::read(dir).unwrap();
+    let action = BuildAction::LinkPath {
+        core: true,
+        out: None,
+    };
+    let (own, admitted) = admit(dir, &manifest, action, Options::development(true)).unwrap();
+    assert!(own.account_files && !own.packages.selected());
+    let plan = &admitted.compiled.unwrap().0 .0;
+    let target = exact_module_schema::Target::Ios;
+    let inspected = native_views::local::inspect(dir, plan, target).unwrap();
+    assert!(inspected.implementations.contains_key("local/storage"));
+    let receipt = own.packages.receipt.as_deref().expect("a record");
+    let record: exact_module_schema::local::Release = serde_json::from_slice(receipt).unwrap();
+    assert_eq!(record, inspected);
 }
 
 #[test]
@@ -1037,32 +1066,42 @@ fn account_composition_selects_only_available_entries() {
     }
 }
 
+fn admit(
+    dir: &Path,
+    manifest: &contract::Manifest,
+    action: BuildAction<'_>,
+    options: Options,
+) -> crate::Result<(core_product::Selected, admission::Admitted)> {
+    let mut own = core_product::Selected::of(&action);
+    assert!(own.is_core());
+    own.select_watch(&action, manifest).unwrap();
+    let admitted = admission::admit(
+        &mut own,
+        &action,
+        admission::Request {
+            source: &dir.join("app.contract"),
+            app_dir: dir,
+            manifest,
+            options,
+            platform: catalogue::names(options.simulator).0,
+            compile_only: false,
+            qualify_origin: false,
+            shared_host: false,
+            resident: None,
+            selected_canvas: None,
+            app_worlds: &BTreeMap::new(),
+        },
+    )?;
+    Ok((own, admitted))
+}
+
 #[test]
 fn a_build_by_path_admits_the_account_product_in_place_of_the_core() {
     let app = account_app(true);
     let manifest = contract::Manifest::read(app.path()).unwrap();
     let admit = |manifest: &contract::Manifest, action: BuildAction<'_>, options: Options| {
-        let mut own = core_product::Selected::of(&action);
-        assert!(own.is_core());
-        own.select_watch(&action, manifest).unwrap();
-        let admitted = admission::admit(
-            &mut own,
-            &action,
-            admission::Request {
-                source: &app.path().join("app.contract"),
-                app_dir: app.path(),
-                manifest,
-                options,
-                platform: catalogue::names(options.simulator).0,
-                compile_only: false,
-                qualify_origin: false,
-                shared_host: false,
-                resident: None,
-                selected_canvas: None,
-                app_worlds: &BTreeMap::new(),
-            },
-        )?;
-        crate::Result::Ok((own.is_core(), admitted.origin.unwrap().account.is_some()))
+        admit(app.path(), manifest, action, options)
+            .map(|(own, admitted)| (own.is_core(), admitted.origin.unwrap().account.is_some()))
     };
     let path = || BuildAction::LinkPath {
         core: true,
@@ -1087,4 +1126,52 @@ fn a_build_by_path_admits_the_account_product_in_place_of_the_core() {
     let resident = resident.to_string();
     let command = "`exact build ios --sdk simulator`";
     assert!(resident.contains(command), "{resident}");
+}
+
+#[test]
+fn account_origin_keeps_the_authored_profile_photo() -> Result<()> {
+    let app = account_app_with(&[
+        (
+            "component Notebook:",
+            "routes nav:\n  tab home \"/\"\n  tab profile \"/profile\"\ncomponent Notebook:",
+        ),
+        (
+            "  view:\n    column:",
+            r#"  action pick(tab: string):
+    nav = select(nav, tab)
+  view:
+    column:
+      main:
+        for e in stack(nav) key=e.id:
+          column navigationKey=`${e.id}`:
+            text "Notes"
+      row role="tablist":
+        button role="tab" press=pick("home"):
+          image "symbol:house" width=22 height=22
+          text "Home"
+        button role="tab" press=pick("profile"):
+          image "https://example.org/me.png" width=22 height=22
+          text "Profile""#,
+        ),
+    ]);
+    let dir = app.path();
+    let ((plan, _), origin) = origin::compile_for_build(
+        None,
+        &dir.join("app.contract"),
+        origin::Target::Standalone(dir, false),
+        false,
+        |errors| contract::format_compile_errors(&errors).into(),
+    )?;
+    assert!(origin.as_ref().unwrap().account.is_some());
+    assert!(exact_core_link::native_tabs(&plan, true).remote_icons);
+    let mut own = core_product::Selected::of(&BuildAction::Link);
+    own.configure_plan_providers(
+        &plan,
+        &serde_json::Value::Null,
+        (false, false, origin.is_some()),
+    )?;
+    let hosts =
+        swift_link::select_opt_in_hosts(&plan, dir, false, false, false, &mut Vec::new(), &own)?;
+    assert!(!hosts.remote_tab_icons && !hosts.native_tab_bar);
+    Ok(())
 }
