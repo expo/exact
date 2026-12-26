@@ -368,6 +368,8 @@ fn fold_env_selection_omits_hello_and_selects_fold_regions_1245() {
 
     for (name, ty, selected) in [
         ("pointer", "string", false),
+        ("differentiateWithoutColor", "bool", true),
+        ("showBorders", "bool", true),
         ("prefersReducedMotion", "bool", true),
         ("prefersReducedTransparency", "bool", true),
         ("prefersContrast", "string", true),
@@ -384,6 +386,11 @@ fn fold_env_selection_omits_hello_and_selects_fold_regions_1245() {
             "{name}"
         );
         assert_eq!(crate::selection::fold_env(&plan), selected, "{name}");
+        // Only a reader links the setting and its notification.
+        let color = crate::selection::color_differentiation(&plan);
+        assert_eq!(color, name == "differentiateWithoutColor", "{name}");
+        let borders = crate::selection::show_borders(&plan);
+        assert_eq!(borders, name == "showBorders", "{name}");
     }
 }
 
