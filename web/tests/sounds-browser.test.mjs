@@ -390,13 +390,15 @@ async function player(browser, loops = false) {
     globalThis.OfflineAudioContext = class { decodeAudioData(file) { return ctx.decodeAudioData(file); } };
     // Settle the promises of a delivered file.
     globalThis.settle = () => new Promise(done => setTimeout(done));
-  }, `const SOUND_FILES=[['a',['/a',1]],['b',['/b',1]]];${select(select(playerSource,'loop-routes',false),'loop',loops)}`);
+  }, `const SOUND_FILES=[['a',['/a',1]],['b',['/b',1]]];${select(oneRoute,'loop',loops)}`);
   return page;
 }
 const playerSource = readFileSync(process.env.EXACT_SOUND_PLAYER ?? join(import.meta.dir,'../src/sounds.js'),'utf8')+';return soundCommand;';
 // The publisher keeps one side of each alternative.
 const select = (source, name, yes) => source.replace(
   new RegExp(`/\\*${name}\\{\\*/([^]*?)/\\*\\}else\\{\\*/([^]*?)/\\*\\}${name}\\*/`,'g'), yes ? '$1' : '$2');
+// `loop-modal` lies inside `loop-routes`, and that inside `loop`.
+const oneRoute = select(select(playerSource,'loop-modal',false),'loop-routes',false);
 const unlock = async page => {
   await page.mouse.click(5,5);
   await page.evaluate(async () => { open(); await settle(); log.length = 0; drops = 0; });
