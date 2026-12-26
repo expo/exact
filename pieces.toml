@@ -3383,7 +3383,7 @@ grow = [
   [12, "A keyboard on a Linux panel, the system's own included, stops at a field's maxlength, and an input type to which HTML gives no maxlength reports none."],
   [36, "A Linux menu opens beside the box that position-anchor names, in the painted window and in the GTK window, and moves to its button when the box is gone."],
   [11, "The compiler and the terminal host decide by one rule whether two keyboard shortcuts are the same, whatever the order of the modifiers and the letter case."],
-  [4, "Give media and the workspace table their own files in the native tables. `native_tables.rs` held 1,480 of the 1,500 lines that a file may have."],
+  [3, "Give navigation its own file in the engine's native rows. `native.rs` held 1,477 of the 1,500 lines that a file may have, and most changes to dialogs, menus or bars add to it."],
 ]
 
 [[piece]]
