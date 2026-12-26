@@ -4706,6 +4706,7 @@ grow = [
   [64, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
   [64, "Bring back an unsaved package after the app stops. A document of a Swift module that was never saved now comes back at the next launch if the app stopped."],
   [430, "@exact/barcode-scanner: a live camera view for iOS with its schema, provider, sightings rule and declaration, requested in a public issue"],
+  [40, "An Android app can receive push messages through Firebase Cloud Messaging. The package pins the libraries with a checksum for each archive and reviews what they may add, so that no app author has to. The provider, the service that shows a message without the app's activity, the build's checks of the Firebase settings and the tests that hold them together belong to the same behaviour."],
 ]
 
 [[piece]]
@@ -4979,6 +4980,7 @@ grow = [
   [9, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
   [220, "An Android library can bring asset files and name shared libraries of the device, and every library gets Android's default shrinker rules."],
   [2, "Pass the arguments of a module stream on the web and Android. A page could ask a stream of its own module for a filtered list, as in `observeDeck(deck=\"birds\", search=query)`, only on iOS, macOS and Windows."],
+  [280, "An Android app can receive push messages through Firebase Cloud Messaging. The package pins the libraries with a checksum for each archive and reviews what they may add, so that no app author has to. The provider, the service that shows a message without the app's activity, the build's checks of the Firebase settings and the tests that hold them together belong to the same behaviour."],
 ]
 
 [[piece]]
