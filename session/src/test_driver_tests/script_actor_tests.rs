@@ -176,6 +176,17 @@ test "an answer that comes with the reset":
   release fetch "https://api.example.test/session"
   expect state guest == "g200/1"
   expect tree has "notJoined"
+test "a call that had not started":
+  answer fetch "https://api.example.test/plain" with 200 "ok"
+  defer fetch "https://api.example.test/plain"
+  tap "load"
+  tap "add"
+  tap "signOut"
+  release fetch "https://api.example.test/plain"
+  expect state plain == "200/0"
+  expect state saved == none
+  tap "add"
+  expect state list == "Milk"
 test "sent with the reset":
   answer fetch "https://api.example.test/session" with 200 "ok"
   tap "login"
@@ -184,7 +195,7 @@ test "sent with the reset":
   tap "change"
   expect state token == "c200/1"
 "#,
-        3,
+        4,
     );
 }
 
