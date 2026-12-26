@@ -73,6 +73,7 @@ impl Browser for Web {
             live: request["live"] == true,
             stream: request["stream"] == true,
             imported: request["imported"] == true,
+            awaited: request["awaited"].as_bool(),
             work,
         }))
     }

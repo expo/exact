@@ -71,7 +71,7 @@ component Search:
       text (typing ? "Typing" : "Not typing")
 ```
 
-- The web, iOS, Android, macOS and Linux send `focus` and `blur`, while Windows refuses both events. On iOS and Android only a text field sends them. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches a text field, and a `canvas` or box with `tabindex` and `keydown`.
+- The web, iOS, Android, macOS and Linux send `focus` and `blur`, while Windows refuses both events. On iOS and Android only a text field sends them. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches a text field and the [canvases and boxes that take keys](#type-into-a-canvas).
 - On the web, iOS, macOS and Android, a field with `opacity=0` still takes focus and typing, so it can receive the keyboard for something you draw yourself. On iOS and Android a tap passes through it, so call `focus("id")` from the element behind it.
 - `maxlength` limits what a person can type or paste into an `input` or `textarea`, in UTF-16 code units. A server may count bytes instead: [set a third of its limit, or count them](contract.md#send-a-mutation). The web, iOS, Android, macOS, Linux and [terminal apps](platforms/terminal.md) cut a paste to fit and never keep half an emoji. Text that an input method composes is cut when it is committed. An action can still assign a longer value. Windows takes a limit from 1 to 4,096 and refuses a whole edit that does not fit. A field with `type="email" multiple` has no limit on iOS, Android or macOS.
 - The web, iOS, macOS and Linux accept [commands to select or replace text](contract-grammar.md#focus-and-selection). A field can report `selectionchange` on the web, iOS and macOS. The `select` event is web only. For text that arrives later, such as a transcript, [replace the range it was asked for](contract-grammar.md#replace-a-range-later).
@@ -172,8 +172,11 @@ Each software key calls `keydown` once, with the character, `Enter` or `Backspac
 
 A canvas does not show text while a person composes it, as in Japanese or Chinese, and has no selection or paste menu. The page hears only the finished characters. Use an `input` or a `textarea` for messages, names and any other text that people write in their own language.
 
+- `exact check` for the web and iOS refuses a `canvas` that nothing draws, such as the one above. Give it a `surface` from a [drawing module or a game](contract-grammar.md#media-and-embedded-content), or on iOS from the app's Rust data crate.
+- Linux and Windows refuse `tabindex`, so a canvas cannot take keys there, even with a `surface`. Use an `input` for typing.
+- On iOS, the canvas takes the focus only when the app's Rust data crate (`data/Cargo.toml`) draws it. The canvas of a game, or of a type under `surfaces` in `app.json`, passes `exact check ios`, but a tap or `focus("id")` does not give it the focus.
 - On the web, a phone opens its keyboard only for a field. `exact check web` warns about a canvas that asks for it. A hardware keyboard works.
-- On iOS and Android, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. It never opens the software keyboard, so it takes no `inputmode`.
+- On iOS and Android, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. On iOS, it must not have a `press` or `role="separator"`. It never opens the software keyboard, so it takes no `inputmode`.
 - On Android, Tab and Shift+Tab call `keydown` and then move the focus to the next text field or Material button, unless the action calls `preventDefault()`. A terminal that uses Tab needs that call. To reach another `canvas` or box with Tab, call `focus("id")` in the action. The arrow keys never move the focus away.
 - On Android, Back closes the software keyboard first and does not call `keydown`. The volume keys and other system keys do not call it either, and Android keeps every chord with Meta for itself. In a canvas that a game draws, the game gets each key first and `keydown` hears the ones that the game does not take.
 

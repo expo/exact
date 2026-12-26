@@ -18,7 +18,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Date (`input type="date"`) | Yes | Yes | Yes | Yes | Yes | Refused |
 | Time (`input type="time"`) | Yes | Yes | Yes | Refused | Yes | Refused |
 | Date and time (`input type="datetime-local"`) | Yes | Yes | Yes | Refused | Refused | Refused |
-| Colour (`input type="color"`) | Yes | Not yet | Refused | Refused | Not yet | Refused |
+| Colour (`input type="color"`) | Yes | Yes | Yes | Refused | Not yet | Refused |
 | File (`input type="file"`) | Refused | Yes | Yes | Refused | Yes | Refused |
 | Progress bar (`progress value=…`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Spinner (`progress`) | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -26,8 +26,8 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 "Refused" means `exact check` refuses the control, and "Not yet" means `exact check` accepts it without drawing a native widget yet. Each host draws these controls where the table says "Yes":
 
 - **Web:** `<button>`, `<input>`, `<textarea>`, `<input role="switch">`, `<select>`, and `<progress>`.
-- **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with `UIMenu` (picker), `UISlider`, `UIStepper`, `UIDatePicker`, `UIDocumentPickerViewController`, `UIProgressView`, and `UIActivityIndicatorView`.
-- **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSStepper`, `NSDatePicker` (date, time or both), `NSOpenPanel` behind an `NSButton` (file), a drawn bar (progress), and `NSProgressIndicator` (spinner).
+- **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with `UIMenu` (picker), `UISlider`, `UIStepper`, `UIDatePicker`, `UIColorWell` with `UIColorPickerViewController`, `UIDocumentPickerViewController`, `UIProgressView`, and `UIActivityIndicatorView`.
+- **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSStepper`, `NSDatePicker` (date, time or both), `NSColorWell`, `NSOpenPanel` behind an `NSButton` (file), a drawn bar (progress), and `NSProgressIndicator` (spinner).
 - **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker, a `DatePickerDialog` for a date, and a canvas for buttons, switches, checkboxes, sliders, progress bars and spinners. [What Android shows](platforms/android.md#what-android-shows) covers the controls marked "Not yet".
 - **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A file button opens a `GtkFileDialog`.
 - **Windows:** drawn by Exact, with a system menu for a `select` and a native text editor over the focused field. A spinner is a still ring.
@@ -340,6 +340,31 @@ The iOS wheel shows 00, 15, 30 and 45. On macOS an arrow key goes to the next or
 Both system pickers count minutes from the hour, so a `step` has to divide the hour into whole minutes and a `min` has to be a literal on a step. Without `step`, the pickers offer every minute. They offer every day of a date input. `exact check` refuses any other step (`host.ios.time-step`, `host.ios.date-step` and the same keys for `macos`). For Mondays only, use a `select` with those days, or check the day in the action.
 
 A browser accepts a typed time between two steps, so check the value in the action there. Linux offers every minute.
+
+### Choose a colour
+
+`input type="color"` shows a colour and opens the system's colour picker. Its value is text such as `"#336699"`: a `#`, six lower-case hex digits and no opacity. This app shows each colour in the preview while you try it, and saves the one you keep:
+
+```contract
+component App:
+  state tint = "#336699"
+  state saved = "#336699"
+  action preview(value: string):
+    tint = value
+  action save(value: string):
+    saved = value
+  action reset:
+    tint = saved
+  view:
+    column gap=12 padding=16 align-items="flex-start":
+      input type="color" value=tint input=preview change=save aria-label="Highlight color"
+      text "Highlighted text" background-color=tint
+      button "Reset" press=reset
+```
+
+`input` runs for each colour that you try. `change` runs once, when the picker closes on another colour than it opened on. When the app writes another colour in between, the control and the open picker show it. As in a browser, a value that is not written `#rrggbb` shows black.
+
+On iOS the picker is a sheet on an iPhone and a popover on an iPad. On macOS it is the system's colour panel, which closes the choice when you close the panel or open it for another control. VoiceOver reads the `aria-label` and the colour. Android and Windows refuse the control, and Linux shows a text field. There, offer the colours as buttons or in a `select`.
 
 ### State-bound attributes on the web
 

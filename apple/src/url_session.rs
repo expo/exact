@@ -14,6 +14,8 @@ use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, T
 use std::os::{fd::AsRawFd, unix::net::UnixStream};
 use std::sync::mpsc::{sync_channel, SyncSender};
 
+#[cfg(any(exact_app_download, test))]
+pub(crate) mod download;
 #[cfg(any(exact_app_upload, test))]
 pub(crate) mod upload;
 
@@ -34,6 +36,8 @@ pub(crate) struct Sender<C> {
     pub(crate) control: Control,
     #[cfg(any(exact_app_upload, test))]
     pub(crate) upload: Option<upload::Upload>,
+    #[cfg(any(exact_app_download, test))]
+    pub(crate) download: Option<download::Download>,
 }
 
 #[cfg(feature = "data-actor")]
@@ -46,6 +50,8 @@ impl<C> Sender<C> {
             control: self.control,
             #[cfg(any(exact_app_upload, test))]
             upload: self.upload,
+            #[cfg(any(exact_app_download, test))]
+            download: self.download.clone(),
         }
     }
 }
@@ -196,6 +202,22 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
         exact_js_ibex::upload::whole(upload.open(path).map_err(|e| e.to_string())?)
     }
 
+    fn file_replies(&self) -> Result<exact_js_ibex::download::Read, &'static str> {
+        #[cfg(any(exact_app_download, test))]
+        return Ok(exact_js_ibex::download::read);
+        #[cfg(not(any(exact_app_download, test)))]
+        Err("exactBodyTo needs an `fs.write` line for its path in `grants`")
+    }
+
+    #[cfg(any(exact_app_download, test))]
+    fn stage_file(
+        &self,
+        path: &str,
+    ) -> Result<Box<dyn exact_js_ibex::download::StagedFile>, String> {
+        let to = (self.download.as_ref()).ok_or("the app has no folder")?;
+        exact_js_ibex::download::stage(&to.folder, path)
+    }
+
     fn send_hop(
         &self,
         req: &HttpRequest,
@@ -245,6 +267,12 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
         }
         let (events, received) = sync_channel(4);
         let (data, len) = (req.body.as_ptr(), req.body.len());
+        let start = self.start;
+        #[cfg(any(exact_app_download, test))]
+        let start = match &self.download {
+            Some(to) if req.saves => to.start,
+            _ => start,
+        };
         // The host reads through a descriptor of its own, which can outlive this call.
         #[cfg(any(exact_app_upload, test))]
         let upload = match (&req.file, self.upload) {
@@ -262,8 +290,7 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
                     return (Task(task, self.control), cancel);
                 }
                 let out = Box::into_raw(Box::new(events)).cast::<c_void>();
-                let task =
-                    unsafe { (self.start)(head.as_ptr(), head.len(), data, len, out, event) };
+                let task = unsafe { start(head.as_ptr(), head.len(), data, len, out, event) };
                 (Task(task, self.control), cancel)
             },
             |(task, _)| unsafe { (task.1)(task.0, true) },

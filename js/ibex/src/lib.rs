@@ -153,16 +153,6 @@ pub fn fetch_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
     verified_module(bytes).map(|module| module.fetch)
 }
 
-/// Refuse a module that writes a reply to an app file, for a host whose transport cannot. The
-/// TypeScript build keeps an `fs.write` line only for a bundle that names `exactBodyTo`.
-pub fn refuse_reply_files(bytes: &[u8]) -> Result<(), String> {
-    let lines = fetch_grants(bytes).map_err(|e| e.to_string())?;
-    if lines.iter().any(|line| line.starts_with("fs.write ")) {
-        return Err("app.ts: `exactBodyTo` works on Linux and Windows. For this host, read the reply from `body`".into());
-    }
-    Ok(())
-}
-
 /// What a call may do through its capabilities: the `(mutation, source)` calls allowed to
 /// send `exact:http` requests and change kept secrets, the flag both carriers read, and the
 /// engine's own view of the secrets, which it has when a store backs the module's

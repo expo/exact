@@ -1297,8 +1297,19 @@ module’s later calls in that session fail too. Save files under
 directory first.
 
 Arguments and results are those of a Linux operation, as in
-`type Page = { rows: Row[], best: Row? }`. A result has no bytes or enums. A
-provider in Rust can [send a stream](#send-a-stream-from-rust) on Android. On
+`type Page = { rows: Row[], best: Row? }`. A result has no enums.
+
+On Android, `bytes` can also be an argument, a result, or part of a result,
+as in `type Thumbnail = { pixels: bytes, width: number }`. In Rust they are a
+`Vec<u8>`. Call such an operation from `app.ts`, where they are a
+`Uint8Array`, because Contract has no bytes. A call copies its bytes several
+times within the 64 MiB of memory that `app.ts` has. On an Android 16 emulator,
+1 MB crossed to a module and back, and 3 MB was too much. Keep a larger file
+under `context.data_dir()` and pass its name. On iOS and macOS, a module whose
+operations use `bytes` needs a provider in Swift. Linux and Windows refuse such
+a module, because `app.ts` cannot call a module there.
+
+A provider in Rust can [send a stream](#send-a-stream-from-rust) on Android. On
 other hosts, streams need a provider in the host’s own folder, if that host has
 them. So do views, published values and `present` operations on every host.
 

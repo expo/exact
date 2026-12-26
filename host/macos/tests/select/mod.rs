@@ -186,6 +186,36 @@ fn stepper_previews_while_held_and_saves_on_release() {
 }
 
 #[test]
+#[ignore = "chooses colours in the system panel over an offscreen window"]
+fn a_color_well_previews_while_open_and_saves_once() {
+    exercise_color("target/macos-color-window", false, "");
+}
+
+#[test]
+#[ignore = "chooses colours in the system panel, with Core on a worker"]
+fn a_color_well_previews_and_saves_on_a_worker() {
+    exercise_color("target/macos-worker-color", true, ROWS);
+}
+
+fn exercise_color(out: &str, worker: bool, rows: &str) {
+    let app = tempfile::tempdir().unwrap();
+    let manifest = serde_json::json!({
+        "app": {"name": "Tint", "id": "org.example.tint"},
+        "host": {"macos": {"workerEngine": worker}},
+    });
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    let source = [include_str!("color.contract"), rows].concat();
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join(out),
+        "Tint",
+        include_str!("ColorWindow.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "clicks controls that call a module in an offscreen window"]
 fn a_choice_starts_a_presenting_call_and_a_drag_does_not() {
     exercise_activation("target/macos-activation-window", false);
