@@ -40,6 +40,8 @@ pub(super) type Read = Box<dyn FnOnce() -> Option<Vec<u8>> + Send>;
 pub(super) struct Load {
     pub source: String,
     pub serial: u64,
+    /// The device pixels that a large JPEG has to cover.
+    pub cover: (u32, u32),
     pub codec: Codec,
     pub events: Sender<Action>,
 }
@@ -59,30 +61,34 @@ impl Load {
         }
         let (source, serial, events) = (self.source.clone(), self.serial, self.events.clone());
         if !self.spawn(EDGE, Box::new(move || bytes)) {
-            let _ = events.send(Action::Image(source, serial, Loaded::Failed));
+            let _ = events.send(Action::Image(source, serial, Loaded::failed()));
         }
     }
 
     fn decode(self, bytes: Option<Vec<u8>>, edge: u16) {
+        let read = bytes.is_some();
         let image = match bytes {
             Some(bytes) if api::heif(&bytes) => {
                 let decode = self.codec.0.lock().unwrap_or_else(PoisonError::into_inner);
                 match decode(&bytes, edge) {
-                    Ok((raster, natural)) => Loaded::Ready(raster, natural),
-                    Err(error) => {
-                        // What follows the address can be a secret.
-                        let address = self.source.split(['?', '#']).next().unwrap_or_default();
-                        eprintln!("Linux cannot show {address}: {error}");
-                        Loaded::Undecoded
-                    }
+                    Ok((raster, natural)) => Loaded::Ready(raster, natural, None),
+                    Err(error) => Loaded::Undecoded(error),
                 }
             }
-            Some(bytes) => api::raster(&bytes).map_or(Loaded::Failed, |raster| {
-                let natural = (raster.width, raster.height);
-                Loaded::Ready(raster, natural)
-            }),
-            None => Loaded::Failed,
+            Some(bytes) => match api::still(&bytes, self.cover) {
+                Ok(still) => {
+                    let again = still.more.then(|| Arc::new(bytes));
+                    Loaded::Ready(still.raster, still.natural, again)
+                }
+                Err(error) => Loaded::Failed(error),
+            },
+            None => Loaded::failed(),
         };
+        if let (true, Loaded::Failed(error) | Loaded::Undecoded(error)) = (read, &image) {
+            // What follows the address can be a secret.
+            let address = self.source.split(['?', '#']).next().unwrap_or_default();
+            eprintln!("Linux cannot show {address}: {error}");
+        }
         let _ = self
             .events
             .send(Action::Image(self.source, self.serial, image));

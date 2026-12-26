@@ -5,6 +5,8 @@ use exact_windows::{place::Place, tree::Watch, Display, Input};
 use exact_windows_api::{admit, describe, encode, App, Art};
 use exact_windows_app::{check, saved::Folder, Notify, Standard};
 use std::{
+    io::{BufRead, BufReader, Write},
+    net::TcpListener,
     path::Path,
     sync::mpsc,
     time::{Duration, Instant},
@@ -173,4 +175,27 @@ impl Page {
             assert!(!late, "no {text:?} in {:?}", tree.items);
         }
     }
+}
+
+/// Answer every request with `body`.
+pub fn serve(body: Vec<u8>) -> String {
+    serve_each(move |_| body.clone())
+}
+
+/// Answer each request with what `body` gives for its number.
+pub fn serve_each(mut body: impl FnMut(usize) -> Vec<u8> + Send + 'static) -> String {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/photo", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for (turn, stream) in server.incoming().enumerate() {
+            let body = body(turn);
+            let mut stream = stream.unwrap();
+            let lines = BufReader::new(&stream).lines();
+            lines.map_while(Result::ok).find(|line| line.is_empty());
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n", body.len());
+            let _ = write!(stream, "{head}Connection: close\r\n\r\n");
+            let _ = stream.write_all(&body);
+        }
+    });
+    address
 }

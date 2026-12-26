@@ -53,24 +53,62 @@ impl Default for Codec {
     }
 }
 
-/// Decode a still with `raster` or `codec`, and bound its longer side. Answers its natural
-/// size too.
+/// The longer side of a picture from the package or the network, in a box of unknown size.
+#[cfg(feature = "web-pictures")]
+pub(crate) const EDGE: u16 = 1024;
+
+/// A picture for the page.
+#[cfg(feature = "web-pictures")]
+#[derive(Clone)]
+pub(crate) struct Shown {
+    pub picture: Picture,
+    /// The size of its file.
+    #[cfg_attr(not(feature = "artwork"), expect(dead_code))]
+    pub natural: (f32, f32),
+    /// Its own size, while a larger box would get more pixels.
+    pub held: Option<(u32, u32)>,
+}
+
+/// Decode a still for a box of `cover` device pixels, or bound its longer side to `limit`.
+/// Only a large JPEG follows the box. An app's `own` picture can be a whole display.
 #[cfg(feature = "web-pictures")]
 pub(crate) fn still(
     bytes: &[u8],
-    raster: fn(&[u8]) -> Result<exact_linux_api::Raster, String>,
+    own: bool,
     codec: &Codec,
-    limit: u16,
-) -> Result<(Picture, (f32, f32)), String> {
-    let (raster, width, height) = if heif(bytes) {
-        let decode = codec.0.lock().unwrap();
-        decode(bytes, limit)?
+    cover: Option<(u32, u32)>,
+) -> Result<Shown, String> {
+    let limit = if own { u16::MAX } else { EDGE };
+    if heif(bytes) {
+        let (raster, width, height) = codec.0.lock().unwrap()(bytes, limit)?;
+        return Ok(Shown {
+            picture: fit(raster, limit)?,
+            natural: (width as f32, height as f32),
+            held: None,
+        });
+    }
+    let decode = if own {
+        exact_linux_api::own_still
     } else {
-        let raster = raster(bytes)?;
-        let (width, height) = (raster.width, raster.height);
-        (raster, width, height)
+        exact_linux_api::still
     };
-    Ok((fit(raster, limit)?, (width as f32, height as f32)))
+    let edge = u32::from(limit);
+    let still = decode(bytes, cover.unwrap_or((edge, edge)))?;
+    let (width, height) = still.natural;
+    let reduced = still.natural != (still.raster.width, still.raster.height);
+    let large = u64::from(width) * u64::from(height) > 4 << 20;
+    let limit = if large && cover.is_some() {
+        u16::MAX
+    } else {
+        limit
+    };
+    let picture = fit(still.raster, limit)?;
+    let less = still.more || (reduced && !own && cover.is_none());
+    Ok(Shown {
+        held: less.then_some((picture.width, picture.height)),
+        natural: (width as f32, height as f32),
+        picture,
+    })
 }
 
 /// A window's serial worker publishes one preview and a separate group of
@@ -140,21 +178,20 @@ impl PicturePreview {
     }
 
     fn decode(&self, bytes: &[u8], limit: u16) -> Result<(Picture, u32, u32), String> {
-        let (raster, width, height) = match exact_linux_api::raster(bytes) {
-            Ok(r) => {
-                let (width, height) = (r.width, r.height);
-                (r, width, height)
-            }
-            #[cfg(all(windows, feature = "local-photos"))]
-            Err(_) if self.granted_file && bytes.len() <= 8 << 20 && heif(bytes) => {
-                wic::installed(bytes, limit)?
-            }
-            #[cfg(feature = "local-photos")]
-            Err(error) if self.granted_file => {
-                exact_linux_api::Raster::reduced_jpeg(bytes, limit).ok_or(error)?
-            }
-            Err(error) => return Err(error),
-        };
+        #[cfg(all(windows, feature = "local-photos"))]
+        if self.granted_file && bytes.len() <= 8 << 20 && heif(bytes) {
+            let (raster, width, height) = wic::installed(bytes, limit)?;
+            return Ok((fit(raster, limit)?, width, height));
+        }
+        #[cfg(feature = "local-photos")]
+        if self.granted_file {
+            let edge = u32::from(limit);
+            let still = exact_linux_api::still(bytes, (edge, edge))?;
+            let (width, height) = still.natural;
+            return Ok((fit(still.raster, limit)?, width, height));
+        }
+        let raster = exact_linux_api::raster(bytes)?;
+        let (width, height) = (raster.width, raster.height);
         Ok((fit(raster, limit)?, width, height))
     }
 

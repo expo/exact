@@ -126,6 +126,8 @@ mod tests;
 mod viewport;
 #[cfg(feature = "web-pictures")]
 mod web_pictures;
+#[cfg(feature = "web-pictures")]
+mod detail;
 #[path = "win32/wheel.rs"]
 mod wheel;
 use display::paint::Effects;
