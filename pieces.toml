@@ -994,6 +994,7 @@ grow = [
   [8, "Generate the text trait for roles that add one to their UIKit presentation (LLP 1263.004 D9)."],
   [45, "Read accessible names by paragraph and let a descendant label replace its subtree in the shared walk (LLP 1172.023.000 R8)."],
   [83, "Resolve navigation history and document titles with shared scope and tie rules, including nested visit and removal checks (LLP 1172.023.000 R8)."],
+  [141, "When an app opens a long page on iOS, the scene holds back the rows far below the screen and hands them out in parts that a frame can take, so the page starts to move at once."],
 ]
 
 [[piece]]
@@ -2190,6 +2191,7 @@ grow = [
   [1, "A build packages the files that `assets` in app.json lists for the app's own modules, and refuses a missing one."],
   [11, "A host tells commands apart by their number alone, and no build holds the commands of both hosts. So a test reads all numbers from the source, and each command names its own there."],
   [3, "An iOS session can ask for soft scroll edges on all its lists and editors, and reuse and disposal give the system defaults back."],
+  [31, "The build of an iOS app finds out whether one of its pages can be long and links the waiting rows only then."],
 ]
 
 [[piece]]
@@ -3400,6 +3402,7 @@ grow = [
   [3, "Give navigation its own file in the engine's native rows. `native.rs` held 1,477 of the 1,500 lines that a file may have, and most changes to dialogs, menus or bars add to it."],
   [4, "Give media and the workspace table their own files in the native tables. `native_tables.rs` held 1,480 of the 1,500 lines that a file may have."],
   [7, "Send dblclick to every element of a macOS window. macOS accepted `dblclick` outside a workspace list and never sent it, so one click could select a card but a double-click could not edit it."],
+  [55, "The engine gives out the waiting rows between the frames of an opening page, and all of them before a command that can name one."],
 ]
 
 [[piece]]
@@ -6567,6 +6570,7 @@ grow = [
   [27, "Info.plist keys of an app, with the ones Exact writes itself refused by name"],
   [15, "An inset shadow falls on the padding box, so a highlight line on a bordered button or card is not hidden by the border."],
   [69, "Send dblclick to every element of a macOS window. macOS accepted `dblclick` outside a workspace list and never sent it, so one click could select a card but a double-click could not edit it."],
+  [1, "The selection of a Mac app states that its pages come whole."],
 ]
 
 [[piece]]
