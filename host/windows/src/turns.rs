@@ -217,6 +217,24 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             let at = at.map(|(x, y)| position(host, view.as_deref(), x, y));
             host.context_menu(at)?;
         }
+        #[cfg(feature = "pointers")]
+        Input::MouseDown(px, py, held) => {
+            let (x, y) = position(host, view.as_deref(), px, py);
+            host.pointer_down_with(x, y, held)?;
+        }
+        #[cfg(feature = "pointers")]
+        Input::MouseMove(px, py, held, button) => {
+            let (x, y) = position(host, view.as_deref(), px, py);
+            host.pointer_move_with(x, y, held, button)?;
+        }
+        #[cfg(feature = "pointers")]
+        Input::Lift(px, py, held) => {
+            let (x, y) = position(host, view.as_deref(), px, py);
+            host.pointer_lift(x, y, held)?;
+        }
+        #[cfg(feature = "pointers")]
+        Input::Cancel => host.pointer_cancel()?,
+        #[cfg(not(feature = "pointers"))]
         Input::Cancel => host.pointer_leave(),
         Input::Wheel(px, py, dy) => {
             let (x, y) = position(host, view.as_deref(), px, py);
@@ -440,14 +458,21 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             let moved = host.presented().is_none_or(|old| {
                 old.controls != painted.controls || old.scrollers != painted.scrollers
             });
+            #[cfg(feature = "pointers")]
+            let moved = moved
+                || host
+                    .presented()
+                    .is_some_and(|old| old.pointers != painted.pointers);
             let changed = moved || v.revision != revision;
             #[cfg(feature = "shell")]
             let moved = {
                 // Another element can take a node's number and its place.
                 let scene = host.snapshot();
-                let live = painted.controls.iter().map(|c| scene.item(c.node));
+                let live = painted.controls.iter();
+                #[cfg(feature = "pointers")]
+                let live = live.chain(painted.pointers.iter().map(|(p, _)| p));
                 let live = live
-                    .map(|item| item.map_or(0, |i| i.node.generation))
+                    .map(|c| scene.item(c.node).map_or(0, |i| i.node.generation))
                     .collect();
                 std::mem::replace(&mut v.generations, live) != v.generations || moved
             };

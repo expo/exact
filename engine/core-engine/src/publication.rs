@@ -701,7 +701,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     exact_plan::EventKind::Scrolldragstart
                     | exact_plan::EventKind::Scrolldragend => drags = true,
                     exact_plan::EventKind::Scroll => listeners |= exact_scene::flag::SCROLLCHANGES,
-                    exact_plan::EventKind::Scrollend => {
+                    exact_plan::EventKind::Scrollend | exact_plan::EventKind::Scrollsnapchange => {
                         listeners |= exact_scene::flag::SCROLLCOMPLETION
                     }
                     #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
@@ -1066,7 +1066,12 @@ impl<const SELECT: u32> Sites<SELECT> {
             exact_scene::Role::None as u32,
         );
         let role = authored.unwrap_or(default_role as u32);
-        if authored.is_some() || state.0 != 0 {
+        // UIKit gives a plain text its access itself, unless the text has this row.
+        #[cfg(all(exact_access_options, not(exact_host_appkit)))]
+        let placed = carried_ref.is_some_and(carried::places_touch);
+        #[cfg(not(all(exact_access_options, not(exact_host_appkit))))]
+        let placed = false;
+        if authored.is_some() || state.0 != 0 || placed {
             if helpers::custom_segments::<SELECT>(role, row) {
                 state.0 |= exact_scene::state::CUSTOMSEGMENTS;
             }
@@ -1112,7 +1117,11 @@ impl<const SELECT: u32> Sites<SELECT> {
             insert(sides, exact_scene::Shortcut::new(node), keys);
         }
         #[cfg(any(exact_advisory, exact_native))]
-        if let Some(text) = carried::advisory(kind, role, carried_ref).map_err(fault)? {
+        let advice = carried::advisory(kind, role, carried_ref).map_err(fault)?;
+        #[cfg(exact_access_options)]
+        let advice = carried::access_options(advice, carried_ref).map_err(fault)?;
+        #[cfg(any(exact_advisory, exact_native))]
+        if let Some(text) = advice {
             insert(sides, exact_scene::AdvisoryTitle::new(node), text);
         }
         #[cfg(all(exact_native, exact_host_appkit))]

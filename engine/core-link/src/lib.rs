@@ -661,7 +661,9 @@ fn link_product<const EMIT: bool>(
     );
     let edges: Vec<_> = edges.into_iter().collect();
     let clipboard = native::clipboard_admission_link(p);
-    use exact_plan::EventKind::{Scroll, Scrolldragend, Scrolldragstart, Scrollend};
+    use exact_plan::EventKind::{
+        Scroll, Scrolldragend, Scrolldragstart, Scrollend, Scrollsnapchange,
+    };
     let mut property_mask =
         layout_mask | (choices & KEYWORDS) | providers | rows | plan::native_bar(p) | plan::tabs(p);
     let mut select = |bit, needed| {
@@ -678,7 +680,7 @@ fn link_product<const EMIT: bool>(
         p.handlers.iter().any(|h| {
             matches!(
                 h.event,
-                Scroll | Scrollend | Scrolldragstart | Scrolldragend
+                Scroll | Scrollend | Scrolldragstart | Scrolldragend | Scrollsnapchange
             )
         }) || plan::presentation::has_swipe_toggles(p),
     );

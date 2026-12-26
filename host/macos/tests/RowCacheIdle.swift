@@ -17,6 +17,7 @@ struct MacBackground {
   func painted(_ layer: CALayer) {}
 }
 struct MacSmoothing: Hashable { func apply(to _: CGContext?) {} }
+struct TextLanguage: Hashable {}
 struct MacInlineRuns: Hashable {
   var joined: String? { nil }
   var hasPills: Bool { false }

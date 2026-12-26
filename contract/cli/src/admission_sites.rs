@@ -35,7 +35,11 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
             let shared = |id: &BindingsId| plan.binding(*id).is_prop(PropId::SharedElement);
             if let Some(id) = node.bindings.iter().find(shared) {
                 let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
-                uses.push((site, "iOS and macOS do not play `sharedElement` yet. The element shows in its new place at once.".into()));
+                let mut message = "iOS and macOS do not play `sharedElement` yet. The element shows in its new place at once.".to_string();
+                if node.node_type == NodeType::Text as u8 {
+                    message.push_str(" To move a label on one screen, keep it mounted in one row with `-exact-layout-transition`, and put only what appears beside it in an `if`.");
+                }
+                uses.push((site, message));
             }
         }
     }
