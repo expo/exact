@@ -82,7 +82,7 @@ private class NearbySearch(
 ) : ConnectivityManager.NetworkCallback(), Application.ActivityLifecycleCallbacks {
     private val main = Handler(Looper.getMainLooper())
     private val nsd = activity.getSystemService(NsdManager::class.java)
-    /** Where [Discovery.Resolver] asks. The app shares the first client, and a question stays open in it until it is answered. */
+    /** Where the resolver asks. The app shares the first client, and an open question blocks it until the answer. */
     private var resolving = nsd
     private val connectivity = activity.getSystemService(ConnectivityManager::class.java)
     private val networks = HashSet<Network>()
