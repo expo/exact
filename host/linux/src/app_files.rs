@@ -3,7 +3,7 @@ use crate::{
     app_http::Sender,
     worker::{Owner, Requests},
 };
-use exact_js_ibex::download::StagedFile;
+use exact_js_ibex::download::{self, StagedFile};
 use exact_js_ibex::upload::{whole, AppFile, FilePart};
 use exact_js_ibex::IbexAppCarrier;
 use std::{
@@ -67,23 +67,7 @@ impl AppFiles {
     }
 
     pub(crate) fn stage(&self, name: &str) -> Result<Box<dyn StagedFile>, String> {
-        if !name.starts_with("app:/data/") {
-            return Err("write a reply below app:/data/".into());
-        }
-        let file = exact_fs::stage_data_file(&self.folder()?, name);
-        Ok(Box::new(Staged(file.map_err(|e| e.to_string())?)))
-    }
-}
-
-struct Staged(exact_fs::Staged);
-
-impl StagedFile for Staged {
-    fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
-        self.0.write_all(bytes).map_err(|e| e.to_string())
-    }
-
-    fn publish(self: Box<Self>) -> Result<(), String> {
-        self.0.publish().map_err(|e| e.to_string())
+        download::stage(&self.folder()?, name)
     }
 }
 

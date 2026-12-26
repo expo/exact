@@ -632,12 +632,12 @@ The button is as wide as the longest of these titles and its own, in its current
 `image "symbol:<name>"` draws an icon. `color` paints it, and `font` sets its natural size: `font="-exact-title1"` follows the reader's text size. `width` and `height` size its box. A symbol comes from one of three sources:
 
 - `symbol:<role>` names an icon that each host draws from its own set, such as `add`, `search` or `heart-fill`. Run `contract vocab symbol` for the full list. An unknown role on an `image` is refused with `lower-attr-value`. In data that an image may read, such as a record's field, it warns with `lower-symbol-unknown`. Another name for a role, such as `gearshape`, warns with `lower-symbol-alias` in either place.
-- `symbol:sf/<name>` names an SF Symbol. If the name matches a Forma icon or a role, the compiler uses that icon or role and warns with `lower-symbol-alias`. For example, `symbol:sf/gearshape` becomes `symbol:settings`. For other SF Symbols, `exact check` warns with `lower-symbol-platform` about hosts listed under `host` in `app.json` that leave the image blank.
+- `symbol:sf/<name>` names an SF Symbol. If the name matches a Forma icon or a role, the compiler uses that icon or role and warns with `lower-symbol-alias`. For example, `symbol:sf/gearshape` becomes `symbol:settings`. For other SF Symbols, `exact check` warns with `lower-symbol-platform` about hosts listed under `host` in `app.json` that leave the image blank. `exact check <host>`, such as `exact check web`, limits this warning to that host.
 - `symbol:icon.<name>` is an icon token from the `icons` block of `app.forma` (see [Design tokens with Forma](forma.md)), such as `icon.split = icon(sf "rectangle.split.2x1", svg "icons/split.svg")`. `sf` names an SF Symbol, and `svg` names a file under `assets/` by its path there.
 
 On iOS and macOS, a symbol that points along the line, such as `symbol:forward-chevron`, points left under `direction="rtl"`. On Linux, `symbol:back` and `symbol:forward` turn around there too.
 
-To change a symbol, write each one in the image's source, as in `image (liked ? "symbol:heart-fill" : "symbol:heart") alt=""`. Unless the app declares icons in `app.forma` or template images in `app.json`, an image on the web cannot take a changing symbol from a state or a function call, and cannot change between a symbol and a file. For the latter, use two images and an `if`.
+To change a symbol, write each one in the image's source, as in `image (liked ? "symbol:heart-fill" : "symbol:heart") alt=""`. On the web, the name can also come from [a state, a record](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) or a function call. To choose between a symbol and a file, use two images and an `if`, because the web can refuse a source that lists both.
 
 This `app.forma` declares the icon for the app below:
 
@@ -657,13 +657,13 @@ component App:
       image "symbol:icon.split" aria-label="Split view" width=24 height=24 color="AccentColor"
 ```
 
-With a template SVG at `assets/icons/split.svg`, this app passes `exact check` on the web, iOS, Android, macOS and Linux. A template SVG holds filled `<path>` elements in one opaque colour under the `<svg>`'s `viewBox`, all with one `fill-rule` (`nonzero` or `evenodd`), and no stroke, transform, opacity or other element. It is at most 64 KiB. When `app.json` lists hosts under `host`, `exact check` refuses an icon that one of them cannot draw (`forma-icon-missing`): an icon with `sf` alone needs an `svg` for the web, Android and Linux.
+With a template SVG at `assets/icons/split.svg`, this app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. A template SVG holds filled `<path>` elements in one opaque colour under the `<svg>`'s `viewBox`, all with one `fill-rule` (`nonzero` or `evenodd`), and no stroke, transform, opacity or other element. It is at most 64 KiB. When `app.json` lists hosts under `host`, `exact check` refuses an icon that one of them cannot draw (`forma-icon-missing`): an icon with `sf` alone needs an `svg` for the web, Android, Linux and Windows.
 
-| Source | Web | iOS | macOS | Android | Linux |
-| --- | --- | --- | --- | --- | --- |
-| `symbol:<role>` | Yes | Yes | Yes | Yes | Yes |
-| `symbol:icon.<name>` with an `svg` | Yes | Yes | Yes | Yes | Yes |
-| `symbol:sf/<name>` with no matching icon or role | Refused | Yes | Yes | Not yet | Refused |
+| Source | Web | iOS | macOS | Android | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- |
+| `symbol:<role>` | Yes | Yes | Yes | Yes | Yes | Yes |
+| `symbol:icon.<name>` with an `svg` | Yes | Yes | Yes | Yes | Yes | Yes |
+| `symbol:sf/<name>` with no matching icon or role | Refused | Yes | Yes | Not yet | Refused | Refused |
 
 ### Scale a symbol and badge with Dynamic Type
 

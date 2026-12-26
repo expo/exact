@@ -197,14 +197,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return [0., top];
         }
         let offset = numbers.scroll_offset(id);
-        let horizontal = offset != 0.
-            && session
-                .core()
-                .computed_style(id)
-                .is_some_and(|style| style.horizontal_scroll());
-        match horizontal {
-            true => [offset, 0.],
-            false => [0., offset],
+        let core = session.core();
+        let [horizontal, left] = core.computed_style(id).map_or([false; 2], |style| {
+            [style.horizontal_scroll(), style.scrolls_left()]
+        });
+        // The children lie to the right of the left edge that a host scrolls from.
+        let end = || {
+            core.scroll_port(id)
+                .map_or(0., |port| port.horizontal_maximum)
+        };
+        match (horizontal, left) {
+            (true, true) => [end() - offset, 0.],
+            (true, false) => [offset, 0.],
+            (false, _) => [0., offset],
         }
     }
 

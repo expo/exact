@@ -484,9 +484,9 @@ class SceneState : ElementActionOwner() {
                 for (sid in scrollableIds) {
                     if (renewedSet != null && renewedSet.contains(sid)) continue
                     val prev = nodes[sid] ?: continue
-                    if (prev.scrollX != 0f || prev.scrollY != 0f) {
+                    if (prev.scrollX != 0f || prev.scrollY != 0f || prev.leftward) {
                         val map = savedScrolls ?: HashMap<Int, SavedScroll>(scrollableIds.size).also { savedScrolls = it }
-                        map[sid] = SavedScroll(prev.generation, prev.scrollX, prev.scrollY)
+                        map[sid] = SavedScroll(prev)
                     }
                 }
             }
@@ -539,8 +539,7 @@ class SceneState : ElementActionOwner() {
                         if (trackAx) axTopologyChanged = true
                         if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
                     }
-                    node.scrollX = 0f
-                    node.scrollY = 0f
+                    node.resetScroll()
                 }
                 node.renderDirty = true
                 dirtyVisual.add(id)

@@ -55,6 +55,9 @@ exact-svg-parse = { path = "../../svg-parse" }
 [target.'cfg(any(exact_wall_clock, not(exact_core_product)))'.dependencies]
 exact-origin-state = { path = "../../engine/origin-state" }
 
+[target.'cfg(exact_app_download)'.dependencies]
+exact-js-ibex = { path = "../../js/ibex", features = ["reply-files"] }
+
 [target.'cfg(exact_root_settings)'.dependencies]
 exact-plan-observe = { path = "../../plan/observe" }
 
@@ -148,6 +151,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_no_module_calls)',
   'cfg(exact_app_http)',
   'cfg(exact_app_upload)',
+  'cfg(exact_app_download)',
   'cfg(exact_single_line_inputs)',
   'cfg(exact_rust_sources)',
   'cfg(exact_field_length)',

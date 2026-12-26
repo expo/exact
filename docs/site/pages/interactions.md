@@ -577,6 +577,8 @@ On iOS, `scroll-behavior="smooth"` on a `scroll` animates changes to
 Motion apply the offset immediately. To reveal a mounted date by its id,
 call `scrollIntoView("week-2", block="nearest", inline="start", behavior="smooth")`.
 
+In a right-to-left layout, a sideways `scroll` starts at its right edge and continues to the left. `scrollLeft` is 0 at the start and counts down, as in a browser: `scrollLeft=(-240)` opens 240 pixels further on. A `scroll` action receives the same values. Content that arrives later leaves the reader in place.
+
 A browser scrolls a page that is taller than its window. On iOS, Android and macOS the page stays still, so put one that can grow in `scroll width="100%" height="100%":`. `exact check ios`, `android` or `macos` warns when a `for` can make a page taller than its window and nothing around it scrolls. Ignore the warning if the rows always fit the smallest window. A list that ends in `.slice(0, 5)`, or fewer, has no warning.
 
 A `scroll` element scrolls its content. Its `scroll` event calls an action with the horizontal and vertical offsets, and `scrollend` fires when scrolling stops. `scrollIntoView("id")` scrolls an element into view.
@@ -699,7 +701,7 @@ component App:
 - If the content loads later, the scroll moves to its end once the content is wider than the box. After that, new content leaves the reader where they are. If the content shrinks to fit the box and then outgrows it again, the scroll returns to its end.
 - The scroll must move sideways only, so write both `overflow-x="scroll"` and `overflow-y="hidden"`. For a vertical transcript, use a [virtualized list](#long-and-grouped-lists).
 - Leave out `scrollLeft` and `scrollTop`, which also say where the scroll opens. The compiler refuses either one beside `scroll-start` (`lower-scroll-start`).
-- In a right-to-left layout, only the web opens at the end. iOS, macOS and Android ignore `scroll-start` there, and `exact check` does not warn.
+- In a right-to-left layout the trailing edge is the left one, and the scroll opens there.
 - Linux and Windows refuse `scroll-start` on a `scroll`. For those hosts, leave it out and put the newest item first.
 
 ### Know when an element comes into view

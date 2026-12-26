@@ -685,9 +685,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     // Read only the target and its scroll ancestors, from the same scene as the command.
-    fn reveal_insets(&mut self, target: exact_core::SlotId) {
+    /// Whether the inline axis of the nearest scroll container starts at the right.
+    fn reveal_insets(&mut self, target: exact_core::SlotId) -> bool {
+        let mut rtl = None;
         let Some(session) = self.session.as_ref() else {
-            return;
+            return false;
         };
         let core = session.core();
         let reader = session.reader();
@@ -701,6 +703,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if !margin && !matches!(self.view.sites.site(core, slot), Some((Kind::Scroll, _))) {
                 continue;
             }
+            if !margin && rtl.is_none() {
+                rtl = Some(layout.direction == exact_core_plan::Direction::Rtl);
+            }
             let edges = exact_core_plan::native_tables::scroll_edges(core, slot, margin);
             if edges != [0; 4] {
                 if let Some(node) = self.view.numbers.held(slot).or_else(|| reader.number(slot)) {
@@ -710,6 +715,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             }
         }
+        rtl == Some(true)
     }
 
     // Keep the first mounted match that nothing covers: a screen or tab under the open one
@@ -848,8 +854,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         commands.push(RevealTicket(ticket, found));
                     }
                     let Some((node, slot)) = node else { continue };
-                    if matches!(position, RevealPosition::Align { .. }) {
-                        self.reveal_insets(slot);
+                    let mut position = position;
+                    if let RevealPosition::Align { inline, .. } = &mut position {
+                        // Hosts align the left edge at the start.
+                        if self.reveal_insets(slot) && *inline != 3 {
+                            *inline = 2 - *inline;
+                        }
                     }
                     Some(Reveal(node, position))
                 }

@@ -225,7 +225,7 @@ swarm-trial = ["world-trial"]
 plant-trial = ["world-trial"]
 script-worker = ["dep:exact-js-ibex"]
 # Send what app.ts asks of `exact:http` (LLP 1209.001 D1).
-app-http = ["script-worker", "http-tls", "dep:exact-fs"]
+app-http = ["script-worker", "http-tls", "dep:exact-fs", "exact-js-ibex/reply-files"]
 script = ["commands", "exact-linux-api/script", "script-worker"]
 script-http = ["script", "app-http"]
 documents = ["script", "dep:sha2"]

@@ -246,7 +246,7 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
          ExactPickerHostStubKt CaretStubKt CompositionStubKt DisclosureStubKt FieldLengthStubKt FieldCommandsStubKt ProgressStubKt TogglesStubKt SliderStubKt SpinbuttonStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
         FieldSchemeStubKt ExactDynamicPaletteStubKt
          ExactLocalCallsStubKt ExactAudioHostStubKt ExactWallClockStubKt PreferredLanguagesStubKt OffsetWakeStubKt ExactPageStubKt PlayerReportsStubKt WindowSchemeStubKt MotionPreferenceStubKt KeyboardMotionStubKt KeyboardDismissalStubKt KeySurfaceStubKt
-        RustSourcesStubKt AppHttpStubKt AppUploadStubKt
+        RustSourcesStubKt AppHttpStubKt AppUploadStubKt AppDownloadStubKt
          ExactNativeViewHostStubKt ExactFrameHostStubKt GrowingFieldStubKt InputEditTextStubKt DeliveryStubKt"
         .split_whitespace()
         .chain(src.join("ExactFrameHostStub.kt").is_file().then_some("ExactFrameHost"))
