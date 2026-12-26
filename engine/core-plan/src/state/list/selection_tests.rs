@@ -599,7 +599,8 @@ fn a_range_leaves_out_disabled_rows_that_are_not_built() {
     }
 }
 
-/// Two uses of a component, pressed at random, against the same component as the root of an app.
+/// Two rows that each own a selection, used at random, against the same component as the root of
+/// an app.
 #[test]
 fn an_owned_selection_does_what_a_root_selection_does() {
     let deck = r#"  state selected: string[4] = ["c", "gone", "a"]
@@ -651,7 +652,7 @@ fn an_owned_selection_does_what_a_root_selection_does() {
         let own = "selected.length == 2 ? cards.concat([\"z\"]) : cards";
         let deck = deck.replace(own, if seed % 2 == 0 { own } else { "cards" });
         let mut pair = selection_session(&format!(
-            "component App:\n  view:\n    column:\n      Deck(name=\"x\")\n      Deck(name=\"y\")\ncomponent Deck(name: string):\n{deck}"
+            "component App:\n  view:\n    column:\n      for name in [\"x\", \"y\"] key=name:\n        Deck(name=name)\ncomponent Deck(name: string):\n{deck}"
         ));
         let root = |name| {
             let app = format!("component App:\n{deck}").replace("${name}", name);
