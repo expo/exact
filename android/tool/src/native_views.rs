@@ -122,11 +122,16 @@ fn bindings(
                 .join(", ");
             let operation = &cmd.name;
             let target = fields.len();
-            let call = format!("command(\"{tag}\", a{target}, \"{operation}\", mapOf({pairs}))");
+            let mut call =
+                format!("command(\"{tag}\", a{target}, \"{operation}\", mapOf({pairs}))");
+            call += &match cmd.answers() {
+                true => format!(" as {}", codec(&cmd.result, "", 0)?.0),
+                false => ".let {}".into(),
+            };
             let target = TypeRef::String { max_bytes: None };
             fields.push(("target", Cow::Owned(target)));
             let name = format!("{}.{}", view.name, cmd.name);
-            calls.insert(name, (fields, &TypeRef::Unit, Some(call)));
+            calls.insert(name, (fields, &cmd.result, Some(call)));
         }
     }
     if calls.is_empty() {

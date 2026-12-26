@@ -43,6 +43,14 @@ mod drive;
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub mod identifiers;
+#[cfg(any(
+    exact_text_language,
+    all(
+        target_os = "macos",
+        not(any(exact_core_product, exact_no_scene_colours))
+    )
+))]
+mod language;
 #[cfg(not(exact_core_product))]
 #[doc(hidden)]
 pub mod links;
@@ -69,6 +77,12 @@ mod watch_clock;
     any(test, not(feature = "captured-archive"))
 ))]
 mod watch_state;
+#[cfg(all(
+    target_vendor = "apple",
+    not(exact_core_product),
+    any(test, not(feature = "captured-archive"))
+))]
+mod widget;
 #[cfg(not(exact_core_no_std))]
 pub mod window;
 pub use exact_core_plan::NativeBand;

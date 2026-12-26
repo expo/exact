@@ -69,10 +69,14 @@ mod app_http;
 mod clipboard;
 #[cfg(exact_dynamic_colours)]
 mod dynamic_colours;
+#[cfg(exact_exit_motion)]
+mod exit;
 #[cfg(not(exact_no_gestures))]
 mod gestures;
 #[cfg(exact_layout_motion)]
 mod layout;
+#[cfg(exact_orientationlock)]
+mod orientation;
 #[cfg(exact_page)]
 mod page;
 #[cfg(all(exact_native, exact_android_placement))]
@@ -1364,7 +1368,7 @@ session_jni!(Java_exact_android_LocalCalls_complete(
     env, session: &mut Session,
     id: JLong,
     reply: JByteArray,
-    too_large: JBoolean,
+    failure: JInt,
     now: JLong,
 ) -> JBoolean, fallback(0) {
     // Kotlin sends null for a call that failed.
@@ -1373,7 +1377,11 @@ session_jni!(Java_exact_android_LocalCalls_complete(
     } else {
         read_byte_array(env, reply)
     };
-    let failure = (too_large != 0).then_some("TooLarge");
+    let failure = match failure {
+        1 => Some("targetGone"),
+        2 => Some("TooLarge"),
+        _ => None,
+    };
     session.answer_local_call(id as u64, bytes.ok_or(failure), now as u64) as JBoolean
 });
 

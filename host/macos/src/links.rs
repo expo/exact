@@ -1160,6 +1160,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
   glyphView.axHidden = snapshot.isAccessibilityHidden(id)
   nameMacText(glyphView, snapshot, id)
   glyphView.pointerEventsNone = pointerNone
+  glyphView.keepsPress = macKeepsTextPress(snapshot, id)
   glyphView.apply(
     wire: snapshot.sideText(id, .glyphlines),
     lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil, host: host,
@@ -1287,9 +1288,8 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
   let paint: ExactScenePaint? = snapshot.row(id, .paint)
   imgView.axHidden = snapshot.isAccessibilityHidden(id)
   imgView.symbolPaintConfiguration = symbolPaint(style, tint)
-  // Without a direction of its own, a symbol points as the app runs.
   imgView.userInterfaceLayoutDirection =
-    node.flags & SceneFlag.layoutRtl != 0 ? .rightToLeft : NSApp.userInterfaceLayoutDirection
+    node.flags & SceneFlag.layoutRtl != 0 ? .rightToLeft : .leftToRight
   {sync}
   imgView.imageEdges = style?.extend ?? 0
   imgView.applyBoxChrome(paint, dark: dark)

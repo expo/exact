@@ -140,23 +140,26 @@ export function staticPublication(dist) {
     throw error;
   }
   const {exit_code: status, artifacts, result, receipt, verb} = envelope ?? {};
-  const out = receipt?.input?.out;
-  if (receipt?.tool !== 'exact-static-web' || verb !== 'build' || typeof out !== 'string' || !out) {
+  // `exact build web` names the folder in its result, and the files as artifacts alone.
+  const site = receipt?.tool === 'exact' && result?.target === 'web';
+  const out = site ? result.bundle : receipt?.input?.out;
+  if (!site && receipt?.tool !== 'exact-static-web' || verb !== 'build' || typeof out !== 'string' || !out) {
     throw Error('The build envelope must describe a static web build');
   }
-  if (status !== 0 || !Array.isArray(artifacts) || !Array.isArray(result?.files)) {
+  if (status !== 0 || !Array.isArray(artifacts) || !site && !Array.isArray(result?.files)) {
     throw Error('A successful static web build envelope is required');
   }
   const root = realpathSync(dist);
-  const names = new Set(result.files.map(({file}) => file));
+  const prefix = out.replace(/\/+$/, '') + '/';
+  const listing = site ? artifacts.map(({path}) => String(path).slice(prefix.length)) : result.files.map(({file}) => file);
+  const names = new Set(listing);
   if (!names.size) throw Error('The build envelope has an empty inventory');
-  if (names.size !== result.files.length) throw Error('The build envelope must record every file once');
+  if (names.size !== listing.length) throw Error('The build envelope must record every file once');
   for (const file of names) {
     if (typeof file !== 'string' || /[\\\0]/.test(file) || file.split('/').some(part => !part || part === '.' || part === '..')) {
       throw Error('The build envelope names a file outside the publication');
     }
   }
-  const prefix = out.replace(/\/+$/, '') + '/';
   const files = new Map(artifacts.map(({path, revision}) => {
     const file = typeof path === 'string' && path.startsWith(prefix) && path.slice(prefix.length);
     if (!names.has(file) || !/^[0-9a-f]{64}$/.test(revision)) {
@@ -205,8 +208,9 @@ export function staticPublication(dist) {
   }
   const localWorkers = result.local_workers ?? false;
   const holds = directory => [...files.keys()].some(file => file.startsWith(directory));
-  if (localWorkers !== false && (localWorkers !== true || !holds('exact-pkg/local/')
-      || !holds('exact-app-modules/') && !holds('exact-pkg/barcode-scanner/'))) {
+  const surfaces = [...files.keys()].some(file => /^worlds\/[0-9a-f]{64}\/surface\.wasm$/.test(file));
+  if (localWorkers !== false && (localWorkers !== true || !surfaces && (!holds('exact-pkg/local/')
+      || !holds('exact-app-modules/') && !holds('exact-pkg/barcode-scanner/')))) {
     throw Error('Invalid recorded local workers');
   }
   const policies = new Map(Object.entries(result.regions?.policies ?? reader ?? {}));

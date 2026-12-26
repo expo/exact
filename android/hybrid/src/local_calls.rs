@@ -30,9 +30,13 @@ fn unavailable() -> Reply {
 
 /// The app reads `code` from the failure, or `error` without one.
 fn failed(code: Option<&str>) -> Reply {
+    let message = match code {
+        Some("targetGone") => "View command target is gone",
+        _ => "Android module operation failed",
+    };
     Reply::Called(Err(CallFailure::with_source_code(
         CallFailureKind::Unavailable,
-        "Android module operation failed",
+        message,
         code.map(str::to_owned),
     )))
 }

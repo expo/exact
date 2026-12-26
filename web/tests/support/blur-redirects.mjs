@@ -505,7 +505,7 @@ export function blurRedirectTests(page,once){
     expect(s.match(/routeFence(?:Next|Bump|Commit)/)?.[0]).toBeUndefined();
     return s;
    })).toEqual(outcome('next'));
-   const stale=await run(s=>once(s,'if(tr===true&&historyEntry().key===routeBlur.restore)routeRestore();','if(tr)routeRestore();'));
+   const stale=await run(s=>once(s,'if(tr===true&&historyEntry().key===routeBlur.restore)routeRestore();','if(tr){$c.r._claim=false;routeRestore();}'));
    expect(stale).toEqual(outcome('next',kind==='link'?'head-redirected':'push'));
   });
  }

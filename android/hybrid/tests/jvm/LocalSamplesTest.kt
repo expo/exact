@@ -3,6 +3,7 @@ package exact.android.app
 import android.app.Activity
 import android.os.Handler
 import android.os.TransactionTooLargeException
+import exact.android.CommandTargets
 import exact.android.ExactCommand
 import exact.android.ExactModuleContext
 import exact.android.ExactOperationEntry
@@ -17,7 +18,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
 class GeneratedLocalCalls : ExactOperationEntry {
-    override fun presentation(packageId: String, operation: String) = if (operation in listOf("now", "raw", "sys")) null else emptySet<String>()
+    override fun presentation(packageId: String, operation: String) = if (operation in listOf("now", "ink.undo", "raw", "sys")) null else emptySet<String>()
 
     override suspend fun invoke(
         context: ExactModuleContext,
@@ -31,6 +32,7 @@ class GeneratedLocalCalls : ExactOperationEntry {
         }
         if (operation == "raw") throw TransactionTooLargeException()
         if (operation == "sys") throw RuntimeException(TransactionTooLargeException())
+        if (operation == "ink.undo") return byteArrayOf((command("ink", "a", "undo", emptyMap()) as Int).toByte())
         // A prompt over the screen, until the person answers or the call ends.
         return suspendCoroutine { reply ->
             var open = true
@@ -48,6 +50,7 @@ private val prompts = CopyOnWriteArrayList<() -> Unit>()
 
 fun main() {
     samples()
+    commands()
     for (answered in listOf(false, true)) presents(answered)
     fails()
 }
@@ -65,7 +68,7 @@ private fun presents(answered: Boolean) {
     val frames = ArrayDeque(listOf(frame(words(7, 1) + text), frame(words(-7, 1)), frame(words(8, 2) + text)))
     val calls = object : LocalCalls(Activity()) {
         override fun take(handle: Long): ByteArray? = frames.removeFirstOrNull()
-        override fun complete(handle: Long, id: Long, reply: ByteArray?, tooLarge: Boolean, now: Long) = replies.add(reply)
+        override fun complete(handle: Long, id: Long, reply: ByteArray?, failure: Int, now: Long) = replies.add(reply)
     }
     fun drain() = calls.drainCalls(5, OwnerGate(posts::offer), { 5L }, { 100L }, false) {}
     fun land() = checkNotNull(posts.poll(20, TimeUnit.SECONDS)) { "no reply" }.invoke()
@@ -97,7 +100,7 @@ private fun presents(answered: Boolean) {
 /** The app reads `TooLarge` for a transaction that the module or the system refuses. */
 private fun fails() {
     val posts = LinkedBlockingQueue<() -> Unit>()
-    val codes = mutableListOf<Boolean>()
+    val codes = mutableListOf<Int>()
     val names = ArrayDeque(listOf("raw", "sys", "ask"))
     val calls = object : LocalCalls(Activity()) {
         override fun take(handle: Long): ByteArray? = names.removeFirstOrNull()?.let { name ->
@@ -106,9 +109,9 @@ private fun fails() {
                 .putInt(5).put("large".toByteArray()).putInt(3).put(name.toByteArray()).array()
         }
 
-        override fun complete(handle: Long, id: Long, reply: ByteArray?, tooLarge: Boolean, now: Long): Boolean {
+        override fun complete(handle: Long, id: Long, reply: ByteArray?, failure: Int, now: Long): Boolean {
             check(reply == null) { "a failed call answered" }
-            return codes.add(tooLarge)
+            return codes.add(failure)
         }
     }
     try {
@@ -122,9 +125,55 @@ private fun fails() {
                 posts.poll(10, TimeUnit.MILLISECONDS)?.invoke()
             }
         }
-        check(codes == listOf(true, true, false)) { "codes $codes" }
+        check(codes == listOf(2, 2, 0)) { "codes $codes" }
     } finally {
         calls.closeCalls()
+    }
+}
+
+/** The caller of a command gets the answer of its view, or hears that the view has gone. */
+private fun commands() {
+    val key = "ink" to "a"
+    val mounted = Any()
+    fun view(token: Any, answer: Any?): CommandTargets = mapOf(key to Pair(token, { _, _ -> answer }))
+    val cases = listOf(
+        Triple(view(mounted, 0), view(mounted, 3), 3 to 0),
+        Triple(emptyMap(), view(mounted, 4), 4 to 0),
+        Triple(view(mounted, 0), view(mounted, "three"), null to 0),
+        Triple(view(mounted, 0), view(Any(), 5), null to 1),
+        Triple(view(mounted, 0), emptyMap(), null to 1),
+    )
+    for ((before, after, expected) in cases) {
+        val posts = LinkedBlockingQueue<() -> Unit>()
+        var answer: Pair<Int?, Int>? = null
+        val calls = object : LocalCalls(Activity()) {
+            private var taken = false
+            override fun take(handle: Long): ByteArray? {
+                if (taken) return null
+                taken = true
+                return ByteBuffer.allocate(39).order(ByteOrder.LITTLE_ENDIAN)
+                    .putInt(35).putLong(9).putLong(0)
+                    .putInt(3).put("ink".toByteArray()).putInt(8).put("ink.undo".toByteArray()).array()
+            }
+            override fun complete(handle: Long, id: Long, reply: ByteArray?, failure: Int, now: Long): Boolean {
+                answer = reply?.single()?.toInt() to failure
+                return true
+            }
+        }
+        try {
+            calls.publishTargets(before)
+            calls.drainCalls(5, OwnerGate(posts::offer), { 5L }, { 100L }, true) {}
+            calls.publishTargets(after)
+            val deadline = System.nanoTime() + 20_000_000_000
+            while (answer == null) {
+                check(System.nanoTime() < deadline) { "no answer" }
+                Handler.drain()
+                posts.poll(5, TimeUnit.MILLISECONDS)?.invoke()
+            }
+            check(answer == expected) { "$answer instead of $expected" }
+        } finally {
+            calls.closeCalls()
+        }
     }
 }
 
@@ -148,7 +197,7 @@ private fun samples() {
             }
         }
 
-        override fun complete(handle: Long, id: Long, reply: ByteArray?, tooLarge: Boolean, now: Long): Boolean {
+        override fun complete(handle: Long, id: Long, reply: ByteArray?, failure: Int, now: Long): Boolean {
             answer = reply
             return true
         }

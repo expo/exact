@@ -19,9 +19,15 @@ internal const val EXACT_LOCAL_CALLS = true
 internal typealias LocalCallSlot = LocalCalls
 internal fun localCallHost(context: Activity) = LocalCalls(context)
 
-/** The system wraps its own refusal of a transaction in a `RuntimeException`. */
-private fun tooLarge(failure: Throwable?) =
-    failure is TransactionTooLargeException || failure?.cause is TransactionTooLargeException
+/**
+ * The number of the failure's code in `jni.rs`, or 0. The system wraps its own refusal of a
+ * transaction in a `RuntimeException`.
+ */
+private fun failure(error: Throwable?) = when {
+    error is ExactTargetGone -> 1
+    error is TransactionTooLargeException || error?.cause is TransactionTooLargeException -> 2
+    else -> 0
+}
 
 /** Implemented by the generated, isolated Kotlin library. */
 interface ExactOperationEntry {
@@ -72,7 +78,7 @@ internal class LocalCalls(context: Activity) {
     private val deferred = ArrayList<(CommandTargets?) -> Unit>()
 
     private external fun take(handle: Long): ByteArray?
-    private external fun complete(handle: Long, id: Long, reply: ByteArray?, tooLarge: Boolean, now: Long): Boolean
+    private external fun complete(handle: Long, id: Long, reply: ByteArray?, failure: Int, now: Long): Boolean
 
     private external fun sample(handle: Long, id: Long, sequence: Long, bytes: ByteArray, now: Long): Int
 
@@ -229,8 +235,8 @@ internal class LocalCalls(context: Activity) {
         after: CommandTargets?,
     ): ExactCommand = { tag, id, op, args ->
         val key = tag to id
-        val (token, command) = checkNotNull(after?.get(key))
-        before[key]?.let { check(it.first === token) }
+        val (token, command) = after?.get(key) ?: throw ExactTargetGone()
+        before[key]?.let { if (it.first !== token) throw ExactTargetGone() }
         suspendCoroutine { continuation ->
             moduleContext.postMain {
                 continuation.resumeWith(runCatching {
@@ -306,7 +312,7 @@ internal class LocalCalls(context: Activity) {
                             // An answer can already wait here when its screen goes.
                             val gone = lease.orphaned && lease.orphan != null
                             val answer = if (gone) ByteArray(0) else result.getOrNull()
-                            complete(h, id, answer, tooLarge(result.exceptionOrNull()), now())
+                            complete(h, id, answer, failure(result.exceptionOrNull()), now())
                             drain()
                         }
                     }

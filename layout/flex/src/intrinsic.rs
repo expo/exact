@@ -53,7 +53,7 @@ impl Intrinsic {
         // A ratio transfer supplies a content basis for distribution. Only a resolved basis
         // length, or the width that an automatic basis takes, can clamp the preferred
         // contribution (§9.9.3).
-        let sized = s.flex_basis == LengthValue::Auto && item.metrics.size[item.axis].is_some();
+        let sized = s.flex_basis.is_auto() && item.metrics.size[item.axis].is_some();
         let basis = item
             .base
             .filter(|_| c.main == 0 && (item.basis_from_length || sized))
@@ -399,8 +399,12 @@ pub(crate) fn content_width_over(
     if padding_reads_width(s) {
         return None;
     }
+    // The widths of a box without a percentage in it follow no width around it, and a resize
+    // asks for them again.
+    let resized = cold.resizes() && !info.deps.reads_basis(0, false);
     if widest {
-        if let Some((_, cached)) = cold.intrinsic_memos.get(&node) {
+        let keeps = s.display == Display::Flex || resized;
+        if let Some((_, cached)) = keeps.then(|| cold.intrinsic_memos.get(&node)).flatten() {
             return Some(cached.max_content);
         }
     } else if s.writing != Writing::default()
@@ -460,10 +464,10 @@ pub(crate) fn content_width_over(
             };
             let child = ctx.cold_child(node);
             let sizes = cold.try_widths(s.display, input, enough, &child, 0, budget)?;
-            // Without a percentage in it, its widths follow no width around it, and the next
-            // resize asks for them again.
-            if widest && cold.resizes() && !info.deps.reads_basis(0, false) {
-                cold.intrinsic_memos.insert(node, true, sizes);
+            if widest && resized {
+                // The question left out its least width.
+                let widest = MinMaxSizes::fixed(sizes.max_content);
+                cold.intrinsic_memos.insert(node, true, widest);
             }
             sizes
         }
@@ -497,7 +501,7 @@ pub(crate) fn grows_by_percentage(tree: &dyn LayoutTree, node: NodeKey) -> bool 
             let calc = tree.calc_table();
             let own = [cs.size[1], cs.min_size[1], cs.flex_basis];
             let fixed = cs.size[1].is_nonneg_finite_px()
-                && (cs.flex_basis == LengthValue::Auto || !cs.automatic_content_minimum(1));
+                && (cs.flex_basis.is_auto() || !cs.automatic_content_minimum(1));
             own.iter().any(|v| v.reads_basis(calc) || v.is_stretch())
                 || !fixed && walk(tree, ch, left)
         })
@@ -509,9 +513,9 @@ pub(crate) fn grows_by_percentage(tree: &dyn LayoutTree, node: NodeKey) -> bool 
 /// A flex basis is its height in a column.
 fn wraps_to_one_column(s: &BoxStyle) -> bool {
     s.flex_direction.is_column()
-        && s.size[1] == LengthValue::Auto
-        && s.max_size[1] == LengthValue::Auto
-        && s.flex_basis == LengthValue::Auto
+        && s.size[1].is_auto()
+        && s.max_size[1].is_auto()
+        && s.flex_basis.is_auto()
 }
 
 /// Whether the content width of an image among the items of the container follows from its own
@@ -524,11 +528,10 @@ fn image_width_is_simple(s: &BoxStyle, container: &BoxStyle) -> bool {
         AlignItems::Stretch | AlignItems::Normal
     );
     s.size[0].is_nonneg_finite_px()
-        || (s.size[0] == LengthValue::Auto || s.size[0].is_percentage())
+        || (s.size[0].is_auto() || s.size[0].is_percentage())
             && [s.min_size[1], s.max_size[1]] == [LengthValue::Auto; 2]
-            && (s.size[1].is_nonneg_finite_px()
-                || s.size[1] == LengthValue::Auto && !(in_row && stretched))
-            && !(in_row && s.flex_basis != LengthValue::Auto)
+            && (s.size[1].is_nonneg_finite_px() || s.size[1].is_auto() && !(in_row && stretched))
+            && !(in_row && !s.flex_basis.is_auto())
 }
 
 /// The intrinsic widths of a simple flex subtree. The minimum is exact where it is over
@@ -608,9 +611,7 @@ fn simple_flex_intrinsic(
     let sum_room = room.filter(|&room| sum_min && max_x > room);
     // Such a height can break a wrapping column's lines and so set that column's width. The
     // caller answers for a height that the boxes around this one give it.
-    let bounds_height = s.size[1] != LengthValue::Auto
-        || s.max_size[1] != LengthValue::Auto
-        || s.flex_basis != LengthValue::Auto;
+    let bounds_height = !s.size[1].is_auto() || !s.max_size[1].is_auto() || !s.flex_basis.is_auto();
     let mut sums = [0i64; 2];
     let mut count = 0usize;
 
@@ -630,7 +631,7 @@ fn simple_flex_intrinsic(
         ) || cs.writing != Writing::default()
             || cs.uses_ratio()
             // Beside another basis than its own width, the ratio's minimum counts.
-            || (is_row && cs.aspect_ratio.is_some() && cs.flex_basis != LengthValue::Auto)
+            || (is_row && cs.aspect_ratio.is_some() && !cs.flex_basis.is_auto())
             || cs.block.is_some()
             || cs.uses_intrinsic_keyword(0) && !cs.fits_content()
             || cs.has_intrinsic_bounds(0)
@@ -743,18 +744,24 @@ fn simple_flex_intrinsic(
                 MinMaxSizes::fixed(clamp_c(cedges))
             }
         } else if cs.display == Display::Flex && depth > 0 {
-            simple_flex_intrinsic(
-                ch,
-                env,
-                None,
-                false,
-                enough,
-                ctx,
-                cold,
-                budget,
-                cost.as_deref_mut(),
-                depth - 1,
-            )?
+            let recorded = (enough == U::MAX)
+                .then(|| cold.recorded_width(tree, ch, env, None))
+                .flatten();
+            match recorded {
+                Some(width) => MinMaxSizes::fixed(width),
+                None => simple_flex_intrinsic(
+                    ch,
+                    env,
+                    None,
+                    false,
+                    enough,
+                    ctx,
+                    cold,
+                    budget,
+                    cost.as_deref_mut(),
+                    depth - 1,
+                )?,
+            }
         } else if matches!(cs.display, Display::Grid | Display::Block)
             && !cinfo.has_leaf
             && depth > 0
@@ -766,16 +773,24 @@ fn simple_flex_intrinsic(
                 ignore_preferred_inline_size: auto_min && csize.is_some(),
                 ignore_inline_bounds: auto_min
                     && cbasis.is_none()
-                    && (cs.min_size[0] != LengthValue::Auto || cs.max_size[0] != LengthValue::Auto),
+                    && (!cs.min_size[0].is_auto() || !cs.max_size[0].is_auto()),
                 max_content_only: enough == U::MAX,
                 ..Default::default()
             };
-            let child = ctx.cold_child(ch);
-            let sizes = cold.try_widths(cs.display, input, enough, &child, 0, budget)?;
-            if enough == U::MAX {
-                MinMaxSizes::fixed(sizes.max_content)
+            let mut find = |cold: &mut ColdContext<'_>| {
+                let child = ctx.cold_child(ch);
+                cold.try_widths(cs.display, input, enough, &child, 0, budget)
+            };
+            let widest = enough == U::MAX;
+            if !input.ignore_preferred_inline_size && !input.ignore_inline_bounds && cold.edits() {
+                cold.kept_widths(ch, enough, widest, find)?
             } else {
-                sizes
+                let sizes = find(cold)?;
+                if widest {
+                    MinMaxSizes::fixed(sizes.max_content)
+                } else {
+                    sizes
+                }
             }
         } else {
             return None;
@@ -818,7 +833,7 @@ fn simple_flex_intrinsic(
             {
                 // One that cannot shrink stays at its flex base size. A percentage basis that
                 // refers to no width is `content`, and the item's own width is not the base size.
-                let own = csize.filter(|_| cs.flex_basis == LengthValue::Auto);
+                let own = csize.filter(|_| cs.flex_basis.is_auto());
                 let base = cbasis.or(own).filter(|_| sum && cs.flex_shrink == 0.);
                 border = base.map_or(cmin, |base| clamp_c(base).max(auto_floor));
             }

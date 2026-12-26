@@ -327,6 +327,7 @@ impl Motion {
         let mut script = include_str!("layout-motion.js").to_owned();
         for (choice, selected) in [
             ("windows", crate::list_window::enabled(plan)),
+            ("still", crate::commands::selected(plan).still),
             ("embed", embed),
             ("page", root == crate::embed_build::script_root(None)),
         ] {
