@@ -148,11 +148,14 @@ for (const dev of [false, true]) test('a local view starts a worker of modules/w
   }
 }, 60000);
 
-// `format` is CommonJS and `caller` and `other` share `common`, so a lazy import needs two files.
+// `caller` and `other` share `common`, so a lazy import needs two files. `format` is CommonJS, and Node's
+// rules give the `.mjs` files that import it all of its exports as `default`, but not `typed.ts`.
 const caller = {
   ...viewer,
   'modules/viewer/web/index.mjs': `import { count } from "./count.mjs";
 import { moduleURL } from "exact:modules";
+import { byTypes } from "./typed.ts";
+const __exactImport = "kept";
 export const roster = {"viewer-view": {view: class {
   constructor({element}) {
     const show = (name, load) => {
@@ -167,6 +170,8 @@ export const roster = {"viewer-view": {view: class {
       return format.upper(call()) + " " + count() + " " + (format.default.upper === format.upper);
     });
     show("Other", async () => (await import("./other.mjs")).other());
+    show("Both", async () => (await Promise.all([import("./other.mjs"), import("./caller.mjs")])).length);
+    show("Typed", async () => await byTypes() + " " + __exactImport);
     show("Address", async () => moduleURL("model.bin").split("/").pop());
   }
 }}};
@@ -178,7 +183,12 @@ import { count } from "./count.mjs";
 export const call = () => common + count();
 `,
   'modules/viewer/web/other.mjs': 'import { common } from "./common.mjs";\nexport const other = () => common;\n',
-  'modules/viewer/web/format.cjs': 'exports.__esModule = true;\nexports.upper = text => text.toUpperCase();\n',
+  'modules/viewer/web/typed.ts': 'export const byTypes = async () => (await import("./format.cjs")).default;\n',
+  'modules/viewer/web/format.cjs': `/*! A license, which the bundler moves to the end. */
+exports.__esModule = true;
+exports.default = "own default";
+exports.upper = text => text.toUpperCase();
+`,
 };
 
 test('a provider fetches a lazy import at its first use and runs only the published bytes', async () => {
@@ -194,7 +204,7 @@ test('a provider fetches a lazy import at its first use and runs only the publis
       const file = Bun.file(join(out, path || 'index.html'));
       if (path.startsWith('exact-pkg/')) requests.push(path);
       if (altered.has(path)) return altered.get(path)(await file.text());
-      return await file.exists() ? new Response(file) : new Response(null, {status: 404});
+      return await file.exists() ? new Response(file, {headers: {'Cache-Control': 'no-store'}}) : new Response(null, {status: 404});
     }});
     browser = await suiteBrowser();
     const open = async () => {
@@ -222,6 +232,11 @@ test('a provider fetches a lazy import at its first use and runs only the publis
     expect(requests).toHaveLength(opening.length + 4);
     expect(new Set(requests).size).toBe(requests.length);
     expect(await page.evaluate(() => commonRuns)).toBe(1);
+    await press(page, 'Typed', 'own default kept');
+
+    page = await open();
+    await press(page, 'Both', '2');
+    expect(new Set(requests).size).toBe(requests.length);
 
     const common = lazy.find(path => readFileSync(join(out, path), 'utf8').includes('commonRuns'));
     altered.set(common, () => new Response(null, {status: 503}));

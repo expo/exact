@@ -61,12 +61,12 @@ fn spelled_name<'a>(
     }
 }
 
-/// Publishes `modules/web` for a provider that imports `moduleURL`, checks the names it spells out
-/// and returns the directory of the files.
-fn link_modules(
+/// Publishes `modules/web` for a provider that imports `moduleURL`, checks the names that its files
+/// spell out and returns the directory of `modules/web`.
+fn link_modules<'a>(
     app: &Path,
     file: &str,
-    text: &str,
+    texts: impl Iterator<Item = &'a String>,
     assets: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<String, Refused> {
     let mut published = BTreeMap::new();
@@ -86,6 +86,17 @@ fn link_modules(
         .keys()
         .map(|path| path[APP_FILES.len()..].to_owned())
         .collect();
+    for text in texts {
+        check_names(file, text, &names)?;
+    }
+    for (path, bytes) in published {
+        // The entry of an account app differs from its source.
+        assets.entry(path).or_insert(bytes);
+    }
+    Ok(addressed_directory(assets, APP_FILES).1)
+}
+
+fn check_names(file: &str, text: &str, names: &[String]) -> Result<(), Refused> {
     let alloc = oxc_allocator::Allocator::default();
     let program = oxc_parser::Parser::new(&alloc, text, oxc_span::SourceType::mjs())
         .parse()
@@ -120,11 +131,7 @@ fn link_modules(
             .into());
         }
     }
-    for (path, bytes) in published {
-        // The entry of an account app differs from its source.
-        assets.entry(path).or_insert(bytes);
-    }
-    Ok(addressed_directory(assets, APP_FILES).1)
+    Ok(())
 }
 
 /// Calls the generated helper by the name that the provider imports in what the bundler reports.
@@ -377,13 +384,14 @@ pub(super) fn bundle(
     let Some(links) = split::links(&files) else {
         return Err(format!("{file}: use static paths to bundle every imported dependency").into());
     };
+    files.retain(|name, _| links.contains_key(name));
     let lazy = links.values().any(split::Links::any);
     if has("__exact") {
         return Err(format!("{file}: __exact is reserved for generated bindings").into());
     }
     if let Some(name) = generated {
+        let directory = link_modules(&app, &file, files.values(), assets)?;
         for text in files.values_mut() {
-            let directory = link_modules(&app, &file, text, assets)?;
             // The bundler names an input in a comment, and in a string if a script loads it with
             // `require()`. The helper's path is new in each build.
             *text = text

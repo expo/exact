@@ -923,6 +923,44 @@ fn a_lazy_import_stays_in_a_file_of_its_own() {
     assert_ne!(directory, build("second").0);
 }
 
+// The bundler writes a file for a lazy import in code that it drops.
+#[test]
+fn a_lazy_import_that_nothing_reaches_is_left_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = LAZY_VIEWER.replace("export const files", "const unused");
+    let source = format!("import {{ used }} from \"./library.mjs\";\nused();\n{source}");
+    let files = [
+        ("modules/web/worker.mjs", ""),
+        (
+            "modules/viewer/web/count.mjs",
+            "export const count = {n: 0};\n",
+        ),
+        ("modules/viewer/web/late.mjs", "export const late = 1;\n"),
+        ("modules/viewer/web/format.cjs", "exports.upper = 1;\n"),
+        (
+            "modules/viewer/web/library.mjs",
+            "export const used = () => {};\nexport const old = () => import(\"./dropped.mjs\");\n\
+             export const older = () => import(\"./dropped.cjs\");\n",
+        ),
+        (
+            "modules/viewer/web/dropped.mjs",
+            "export const more = name => [import(name), import(\"./format.cjs\"), \"dropped text\"];\n",
+        ),
+        (
+            "modules/viewer/web/dropped.cjs",
+            "exports.text = \"dropped text\";\n",
+        ),
+    ];
+    let app = viewer(tmp.path(), &source, &files);
+    let out = tmp.path().join("out");
+    crate::tests::publish(&app, &out);
+    let entry = crate::tests::addressed(&out, "exact-pkg/local/viewer/*/index.mjs").unwrap();
+    for file in fs::read_dir(entry.parent().unwrap()).unwrap() {
+        let text = fs::read_to_string(file.unwrap().path()).unwrap();
+        assert!(!text.contains("dropped text"), "{text}");
+    }
+}
+
 #[test]
 fn a_provider_that_imports_from_outside_the_bundle_is_refused() {
     for import in [

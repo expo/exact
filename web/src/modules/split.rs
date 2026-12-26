@@ -2,13 +2,13 @@
 //! integrity of each file before it runs, also of the files that another one imports.
 use super::*;
 use crate::chunk_api::inline_digest;
+use oxc_ast::ast::{Expression, Statement};
 use oxc_span::Span;
 
 /// The file of the bundler's output that holds the provider's exports.
 pub(super) const ENTRY: &str = "index.mjs";
 /// The generated file that loads the others.
 const LAZY: &str = "lazy.mjs";
-const IMPORT: &str = "__exactImport";
 
 /// Whether the publisher wrote this script of a provider itself.
 pub(crate) fn generated(path: &str) -> bool {
@@ -25,6 +25,8 @@ pub(crate) fn pinned(split: bool) -> String {
 pub(super) struct Links {
     fixed: Vec<(Span, String)>,
     lazy: Vec<(Span, String)>,
+    /// The file exports only what a CommonJS module exports, as `default`.
+    common: bool,
 }
 
 impl Links {
@@ -33,15 +35,21 @@ impl Links {
     }
 }
 
-/// Returns `None` if a file imports something outside the bundle.
+/// Reads the files that the entry reaches. The bundler also writes files for lazy imports in code that
+/// it drops. Returns `None` if a file imports something outside the bundle.
 pub(super) fn links(files: &BTreeMap<String, String>) -> Option<BTreeMap<String, Links>> {
-    let read = |(name, text): (&String, &String)| {
+    let mut reached = BTreeMap::new();
+    let mut next = vec![ENTRY.to_owned()];
+    while let Some(name) = next.pop() {
+        if reached.contains_key(&name) {
+            continue;
+        }
+        let text = files.get(&name)?;
         let alloc = oxc_allocator::Allocator::default();
         let parsed = oxc_parser::Parser::new(&alloc, text, oxc_span::SourceType::mjs()).parse();
         let mut links = Links::default();
         for (from, requests) in &parsed.module_record.requested_modules {
             let from = from.strip_prefix("./")?;
-            files.get(from)?;
             let spans = requests.iter().map(|request| (request.span, from.into()));
             links.fixed.extend(spans);
         }
@@ -49,12 +57,26 @@ pub(super) fn links(files: &BTreeMap<String, String>) -> Option<BTreeMap<String,
         for import in &parsed.module_record.dynamic_imports {
             let from = import.module_request.source_text(text);
             let from = from.strip_prefix("\"./")?.strip_suffix('"')?;
-            files.get(from)?;
             links.lazy.push((import.span, from.into()));
         }
-        Some((name.clone(), links))
+        links.common = parsed.program.body.iter().any(is_common);
+        let found = links.fixed.iter().chain(&links.lazy);
+        next.extend(found.map(|(_, from)| from.clone()));
+        reached.insert(name, links);
+    }
+    Some(reached)
+}
+
+/// Whether this is `export default require_name()`, which the bundler writes only for a CommonJS
+/// module. It gives the default export of an ES module a name first.
+fn is_common(statement: &Statement) -> bool {
+    let Statement::ExportDefaultDeclaration(export) = statement else {
+        return false;
     };
-    files.iter().map(read).collect()
+    let Some(Expression::CallExpression(call)) = export.declaration.as_expression() else {
+        return false;
+    };
+    matches!(&call.callee, Expression::Identifier(id) if id.name.starts_with("require_"))
 }
 
 /// Files with their integrity, in the order in which they run. No file imports another one of its
@@ -96,24 +118,11 @@ fn follows_node(app: &Path, source: &str) -> bool {
     nearest.is_some_and(|package| package["type"] == "module")
 }
 
-/// The CommonJS files that a lazy import names, each with whether its importer follows Node.
-fn common(app: &Path, graph: &Value, files: &BTreeMap<String, String>) -> BTreeMap<String, bool> {
-    let outputs = graph["outputs"].as_object().into_iter().flatten();
-    let common = outputs.filter_map(|(path, output)| {
-        let name = path.rsplit('/').next()?;
-        // The bundler ends only the file of a CommonJS module like this.
-        let last = files.get(name)?.trim_end().lines().last()?;
-        last.strip_prefix("export default require_")?;
-        let mut importers = graph["inputs"].as_object()?.iter().filter(|(_, input)| {
-            let mut imports = input["imports"].as_array().into_iter().flatten();
-            imports.any(|import| {
-                import["kind"] == "dynamic-import" && import["path"] == output["entryPoint"]
-            })
-        });
-        let node = importers.any(|(source, _)| follows_node(app, source));
-        Some((name.to_owned(), node))
-    });
-    common.collect()
+/// The source file of the code at `at`. The bundler writes a comment with its path before it.
+fn source<'a>(graph: &Value, text: &'a str, at: u32) -> Option<&'a str> {
+    let paths = text[..at as usize].lines().rev();
+    let mut paths = paths.filter_map(|line| line.strip_prefix("// "));
+    paths.find(|path| graph["inputs"].get(path).is_some())
 }
 
 /// Appends `file` after the files that it imports, in the order in which a browser runs them.
@@ -157,16 +166,26 @@ pub(super) fn publish(
         .chain([(ENTRY, ENTRY.to_owned())])
         .collect();
 
+    // No file may use the loader's name for something else.
+    let mut import = "__exactImport".to_owned();
+    while files.values().any(|text| text.contains(&import)) {
+        import.push('_');
+    }
     let mut published = BTreeMap::new();
     for file in &order {
-        let Links { fixed, lazy } = &links[*file];
+        let Links { fixed, lazy, .. } = &links[*file];
         let fixed = fixed.iter().map(|(span, from)| {
             let name = quote(&format!("./{}", names[from.as_str()]));
             (*span, name)
         });
         let calls = lazy.iter().map(|(span, from)| {
-            let name = quote(&names[from.as_str()]);
-            (*span, format!("{IMPORT}({name})"))
+            let mut call = format!("{import}({}", quote(&names[from.as_str()]));
+            if links[from].common {
+                let source = source(graph, &files[*file], span.start);
+                let node = source.is_some_and(|source| follows_node(app, source));
+                call += &format!(", {node}");
+            }
+            (*span, call + ")")
         });
         let mut edits: Vec<_> = fixed.chain(calls).collect();
         edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
@@ -175,7 +194,10 @@ pub(super) fn publish(
             text.replace_range(span.start as usize..span.end as usize, &with);
         }
         if !lazy.is_empty() {
-            text.insert_str(0, &format!("import {{ {IMPORT} }} from \"./{LAZY}\";\n"));
+            // At the end, since the text can start with a `#!` line.
+            text.push_str(&format!(
+                "\nimport {{ __exactImport as {import} }} from \"./{LAZY}\";\n"
+            ));
         }
         published.insert(names[file].clone(), text);
     }
@@ -194,14 +216,10 @@ pub(super) fn publish(
         needs.insert(&names[file.as_str()], files);
     }
     let table = serde_json::json!(needs).to_string();
-    let common = common(app, graph, files);
-    let interop: BTreeMap<_, _> = common
-        .iter()
-        .map(|(file, node)| (&names[&**file], node))
-        .collect();
-    let loader = select_template(include_str!("lazy.js"), "common", !common.is_empty())
-        .replace("/*files*/{}", &table)
-        .replace("/*interop*/{}", &serde_json::json!(interop).to_string());
+    let mut lazy = links.values().flat_map(|links| &links.lazy);
+    let common = lazy.any(|(_, file)| links[file].common);
+    let loader =
+        select_template(include_str!("lazy.js"), "common", common).replace("/*files*/{}", &table);
     let loader = pinned(true).replace("export ", "") + &loader;
 
     published.insert(LAZY.into(), loader);
