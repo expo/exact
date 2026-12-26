@@ -266,11 +266,11 @@ than the beta still needs that reason answered.
   local static clips and opaque white geometric masks on UIKit. A shipping
   app port uses 369 clip paths. The owner released local static linear and
   radial gradients on UIKit on 2026-12-23. The standing waiver of the same
-  day admits transitions and a bound dash offset on UIKit, which were
-  requested. Motion on the other hosts, keyframes in a drawing, computed
-  lists on its elements, external references, bounding-box
-  content units, translucent masks, repeated gradients and focal points
-  remain outside this subset.
+  day admits transitions and a bound dash offset on UIKit, and keyed loops
+  on UIKit and AppKit, which were requested. Motion on the other hosts,
+  keyframes in a drawing, computed lists on its elements, external
+  references, bounding-box content units, translucent masks, repeated
+  gradients and focal points remain outside this subset.
 
 - **Mutation failure handlers** (LLP 1217.000 D4, LLP 1172.013 E11), granted 2026-12-18 under the owner's delegation, pending ratification.
   The waiver covers `on failed(e)` on mutations.

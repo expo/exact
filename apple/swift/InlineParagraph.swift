@@ -117,6 +117,7 @@ func inlineParagraph(
     if let pill { attributes[inlinePillKey] = pill }
     // Keep ownership through whitespace collapse, styled descendants and repeated words.
     if let control { attributes[inlineTarget] = NSNumber(value: control) }
+    markLanguage(&attributes, snapshot, child)
     markRoom(&attributes, snapshot, child)
     markHover(&attributes, snapshot, child, in: id)
     markSymbol(&attributes, symbol ? child : nil)
@@ -151,6 +152,9 @@ let inlineTarget = NSAttributedString.Key("ExactInlineTarget")
 @inline(__always) private func isRunSymbol<T>(_: T) -> Bool { false }
 @inline(__always) private func markSymbol<T>(_: inout T, _: UInt32?) {}
 @inline(__always) private func symbolText<T>(_: T) -> String { "" }
+
+// An app with `lang` links the concrete overload.
+@inline(__always) private func markLanguage<T>(_: inout T, _: Snapshot, _: UInt32) {}
 
 // A paragraph with padding inside it links the concrete overloads.
 @inline(__always) private func markRoom<T>(_: inout T, _: Snapshot, _: UInt32) {}

@@ -6,6 +6,7 @@
 mod face;
 pub(crate) mod multiple;
 mod native_rows;
+mod text_axis;
 use face::{badges, sizing_titles_edit};
 pub(crate) use face::{face_counts, is_badge};
 use multiple::{check_multiple, MULTIPLE_OWNER};
@@ -310,6 +311,7 @@ pub(crate) fn control(
     attrs: &[contract_syntax::Attr],
     native_button: bool,
 ) -> Result<Option<&'static str>, LowerError> {
+    text_axis::vertical(tag, attrs)?;
     if tag != "textarea" {
         if let Some(a) = attrs.iter().find(|a| a.name == "rows") {
             return err("lower-attr-tag", "HTML rows belongs to textarea", a.span);

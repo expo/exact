@@ -139,6 +139,8 @@ fn exercise_scroll_actions(worker: bool) {
   state moves = 0
   state position = "-"
   state page = "-"
+  state pagerAt = 0
+  state pagerEnds = 0
   state selected = 50
   state stage = 0
   action advance
@@ -180,6 +182,10 @@ fn exercise_scroll_actions(worker: bool) {
     scrollBy("strip", 200, 0)
     scrollBy("inbox", 0, -16)
     scrollBy("strip", -48, 0)
+  action pagerMoved(x: number, y: number, e: ScrollEvent)
+    pagerAt = x
+  action pagerEnded
+    pagerEnds = pagerEnds + 1
   action paged(x: number, y: number, e: ScrollEvent)
     page = `${x}:${y}:${e.scrollLeft}:${e.scrollWidth}:${e.clientWidth}`
   view
@@ -231,6 +237,12 @@ fn exercise_scroll_actions(worker: bool) {
           else
             column width=200 height=40
           column width=200 height=40 scroll-snap-align="start"
+      column width=300 height=0 flex-shrink=0
+        scroll width=(stage == 0 ? 200 : 260) height=40 flex-shrink=0 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scroll=pagerMoved scrollend=pagerEnded testId="pager"
+          row height=40
+            for page in range(4) key=page
+              column width=(stage == 0 ? 200 : 260) height=40 flex-shrink=0 scroll-snap-align="start"
+        text `${pagerAt}:${pagerEnds}` flex-shrink=0 testId="pager-reports"
       scroll width=200 height=40 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scroll-padding-left=(stage == 0 ? 0 : 5) scroll-padding-right=8 testId="other-pages"
         row width=800 height=40 flex-shrink=0
           column width=(stage == 0 ? 180 : 190) height=40

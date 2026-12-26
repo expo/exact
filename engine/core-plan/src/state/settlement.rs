@@ -55,10 +55,14 @@ impl StyleTarget {
 
 impl MountedRegion {
     pub(super) fn reads_any(&self, changed: &BTreeSet<usize>) -> bool {
-        match &self.rows {
-            Some((k, rows)) => (k.fns.reads_any)(rows.as_ref(), changed),
-            None => self.reads.reads_any(changed),
-        }
+        (self.rows.as_ref()).is_some_and(|(k, rows)| (k.fns.reads_any)(rows.as_ref(), changed))
+            || self.has_sites() && self.reads.reads_any(changed)
+    }
+
+    /// Whether the region renders through its root's sites, whose reads it holds: all of
+    /// it, or the content around the lists it keeps.
+    pub(super) fn has_sites(&self) -> bool {
+        self.rows.as_ref().is_none_or(|(k, _)| k.fns.around)
     }
 }
 
@@ -822,7 +826,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     image.questions = Some(&questions);
                     // A family aggregate and each page projection read the
                     // value cell of the resource whose draft they consult.
-                    if DATA && region.rows.is_none() {
+                    if DATA && region.has_sites() {
                         for &resource in questions.keys() {
                             changed.insert(cell(&self.plan, resource, ResourcePart::Value));
                         }
@@ -857,7 +861,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         if !reads_changed && outer.is_empty() {
                             return Ok(false);
                         }
-                        if region.rows.is_none() {
+                        if region.has_sites() {
                             image.siblings = Some(region.reads.candidate(&changed, &locals));
                         }
                         let kept = match (&region.rows, &program) {

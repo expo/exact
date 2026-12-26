@@ -204,6 +204,8 @@ pub struct Sites {
     pub block_handles: Option<Span>,
     /// First layout pan that starts only near one side of its box.
     pub pan_start: Option<Span>,
+    /// First layout pan that a condition turns on and off.
+    pub pan_switch: Option<Span>,
     /// Explicit iframe sizing declarations, including the default `auto`.
     pub frame_sizing: std::collections::BTreeSet<Span>,
     /// First tooltip invoker for host admission.

@@ -21,6 +21,50 @@ fn a_conditional_handler_is_told_to_be_one_action_that_chooses() {
 }
 
 #[test]
+fn only_a_pan_takes_a_condition_with_none() {
+    let source = |attrs: &str| {
+        format!(
+            "component App\n  state off = false\n  state n = 0\n  action move(dx: number, dy: number)\n    n = dx\n  action scaled(by: number, dx: number, dy: number)\n    n = by * dx\n  action tap\n    n = 1\n  view\n    column {attrs}\n      text `${{n}}`\n"
+        )
+    };
+    for pan in [
+        "off ? none : move",
+        "off ? move : none",
+        "!off && n < 9 ? scaled(n + 1) : none",
+    ] {
+        contract::compile(&source(&format!("pan=({pan}) pancancel=tap"))).unwrap();
+    }
+    for (attrs, id, says) in [
+        (
+            "press=(off ? none : tap)",
+            "type-branches",
+            "Only `pan=` takes `none`",
+        ),
+        (
+            "pan=(off ? move : scaled(2))",
+            "analyze-handler-shape",
+            "write `pan=(cond ? none : a)`",
+        ),
+        (
+            "pan=(off ? none : none)",
+            "analyze-handler-shape",
+            "write `pan=(cond ? none : a)`",
+        ),
+        (
+            "pan=(n ? none : move)",
+            "type-condition",
+            "a condition must be a bool",
+        ),
+        ("pan=(off ? none : tap)", "analyze-handler-arity", "`tap`"),
+        ("pan=(off ? none : missing)", "type-unknown-name", "missing"),
+    ] {
+        let e = refused(&source(attrs));
+        assert_eq!(e.id, id, "{attrs}: {e}");
+        assert!(e.message.contains(says), "{attrs}: {e}");
+    }
+}
+
+#[test]
 fn a_conditional_action_prop_is_refused_at_its_argument() {
     let source = |value: &str| {
         format!(

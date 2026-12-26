@@ -3,6 +3,7 @@ use exact_secrets::OAuthMemoryStore;
 
 fn settings() -> AuthConfig {
     AuthConfig {
+        grant: Default::default(),
         issuer: "https://issuer.test".into(),
         authorization_endpoint: "https://issuer.test/authorize".into(),
         token_endpoint: "https://issuer.test/token".into(),

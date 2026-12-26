@@ -54,7 +54,7 @@ test "adding two tasks gives each one its own row":
 - `flex="1 1 280px"`: as many 280-point columns as fit share the width; a phone
   shows one per line. Else read `exactViewport`'s `width`.
 - A list beside its detail when wide: the [list and detail starter](../patterns/list-detail/app.contract) (`contract vocab list-detail`).
-  iOS and Linux refuse it as written.
+  iOS, macOS and Android accept it. The web, Linux and Windows refuse it as written.
 - Sideways on a phone: a `scroll overflow-x="scroll"` of fixed-width columns, never
   squeezed ones.
 - `flex="1 1 12rem"`: a `rem` basis grows with the text size, so at the largest the

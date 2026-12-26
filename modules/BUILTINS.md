@@ -183,7 +183,7 @@ instead of reading it. Standalone iOS, macOS and Android apps without
 collections can also follow the network with `networkChanges()` from
 [`@exact/device`](PACKAGES.md#exactdevice) and [ask the server again after a
 reconnect](PACKAGES.md#send-again-after-a-reconnect). On iOS, the app must
-also omit Canvas drawers and `worlds`.
+also omit Canvas drawers, `surfaces` and `worlds`.
 
 On iOS, `visibilityState` is `"hidden"` while the window's
 [scene](https://developer.apple.com/documentation/uikit/uiscene/activationstate-swift.enum)
@@ -517,11 +517,8 @@ component App:
   open a tab or window.
 - On Android, it opens as a separate task. macOS and Linux open a window.
 - On iOS, an iPad app built with the standalone `core` host opens a second
-  scene, unless it has an [account
-  collection](../docs/site/pages/sign-in.md#keep-records-per-account). An
-  app with an account collection, an app that `exact build ios` stamps onto
-  a prebuilt host, and any app on an iPhone open the route in the current
-  window. See
+  scene. An app that `exact build ios` stamps onto a prebuilt host and any
+  app on an iPhone open the route in the current window. See
   [Build the app](../docs/site/pages/platforms/ios.md#build-the-app).
 
 ## Save a file
@@ -608,9 +605,9 @@ app has focus. Hiding, fully covering or minimizing the window withdraws
 its request.
 
 On iOS and macOS, `exact check` refuses `wakelock` if the app declares an
-origin collection or has a nonempty `worlds` object in `app.json`. On iOS,
-it also refuses `wakelock` if the app has both a `canvas` element and a
-`data/Cargo.toml` file.
+origin collection or has a nonempty `surfaces` or `worlds` object in
+`app.json`. On iOS, it also refuses `wakelock` if the app has both a `canvas`
+element and a `data/Cargo.toml` file.
 
 ## Lock the screen orientation
 
@@ -970,6 +967,8 @@ game](../web/AUTHORING.md#mount-a-built-game).
   Android](../docs/site/pages/sign-in.md#sign-in-on-android).
 - On iOS, macOS and Linux, the app needs an `auth` block with
   `"kind": "oauth2-pkce"` and an account-partitioned origin collection.
+  Linux also takes [`"kind":
+  "password"`](../docs/site/pages/sign-in.md#sign-in-with-a-password-on-linux).
   On macOS, sign-in is [unverified for
   distribution](../docs/site/pages/sign-in.md#try-sign-in-on-macos). See
   the [Notes example](../docs/site/pages/notes.md).
