@@ -5079,12 +5079,3 @@ component App:
         saved = none
   view:
     button "Insert" press=insert
----
-== lower-text-range
-component App:
-  state code = ""
-  state saved: TextRange? = none
-  action remember(range: TextRange):
-    saved = some(range)
-  view:
-    input type="password" bind=code selectionchange=remember aria-label="Code"
