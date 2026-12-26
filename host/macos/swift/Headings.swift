@@ -29,10 +29,10 @@ extension SceneBoxView {
     return row.map { Int($0.level) }
   }
 
+  /// The name follows a text inside without a change to this view.
   override func accessibilityTitle() -> String? {
     guard isMacHeading(axRole) else { return super.accessibilityTitle() }
-    guard axLabel.isEmpty else { return axLabel }
-    return headingText(self)
+    return enclosingSessionView()?.snapshot?.name(nodeId)
   }
 
   /// The title has said the plain texts. A link or a button stays a stop of its own.
@@ -44,13 +44,4 @@ extension SceneBoxView {
       return role != .staticText && role != .textArea
     }
   }
-}
-
-/// A heading takes its name from all that it holds.
-@MainActor private func headingText(_ view: NSView) -> String {
-  view.subviews.filter { !$0.isAccessibilityHidden() }.map {
-    guard $0.isAccessibilityElement() else { return headingText($0) }
-    let label = $0.accessibilityLabel() ?? ""
-    return label.isEmpty ? $0.accessibilityValue() as? String ?? "" : label
-  }.filter { !$0.isEmpty }.joined(separator: " ")
 }

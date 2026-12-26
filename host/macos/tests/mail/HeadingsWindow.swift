@@ -63,6 +63,9 @@ extension ExactMacAppDelegate {
     check("named", expectsWorker ? "AXHeading|9 h|2|-" : "AXHeading|Nine hours|2|-")
     check("selectable", "AXHeading|Inbox|4|-")
     check("box", "AXHeading|Inbox today More|2|-", below: [more])
+    // A row with a colour of its own, a selectable text with a link, and a heading inside.
+    let stops = ["AXButton|-|-|All", "AXLink|-|-|guide", "AXHeading|Part|3|-"]
+    check("mixed", "AXHeading|Read All the guide Part|2|-", below: stops)
     check("link", "AXHeading|Inbox|5|-")
     check("plain", "AXStaticText|-|text Plain|Plain")
 
@@ -76,6 +79,7 @@ extension ExactMacAppDelegate {
     until("the change") { say(view("line")) == "AXHeading|Archive|3|-" }
     check("box", "AXHeading|Archive today More|3|-", below: [more])
     check("selectable", "AXHeading|Archive|4|-")
+    check("mixed", "AXHeading|Read All the guide later Part|2|-", below: stops)
     until("the new description") { help("to") == "Sent weekly" }
 
     press("flatten")

@@ -24,6 +24,15 @@ component App:
         row gap=4:
           text "today"
           button "More" press=change testId="more"
+      row role="heading" aria-level=2 gap=8 testId="mixed":
+        row gap=4 padding=4 background-color="#eeeeee":
+          text "Read"
+          button "All" press=change
+        text user-select="text":
+          text "the "
+          text "guide" href="https://example.com/"
+        text "later" display=(old ? "none" : "flex")
+        text "Part" role="heading" aria-level=3
       text title href="https://example.com/" role="heading" aria-level=5 testId="link"
       text "Plain" testId="plain"
       if old:
