@@ -29,6 +29,7 @@ fn a_still_drawing_links_no_motion() {
             "r=4 stroke=\"red\" stroke-dasharray=4 stroke-dashoffset=n",
             true,
         ),
+        ("r=4 stroke=\"red\" stroke-dasharray=n", true),
     ] {
         assert_eq!(links(shape, false, false), moves, "{shape}");
     }

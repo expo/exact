@@ -852,7 +852,9 @@ extension SessionView {
       return reuse({ $0 === surface }) { surface }
     }
     if isVideoSceneKind(node.kind) { return reuse(isMacVideoView) { makeMacVideoView(id) } }
-    if isWorldSceneKind(node.kind) { return reuse(isMacWorldView) { makeMacWorldView() } }
+    if isWorldSceneKind(node.kind) {
+      return reuse(isMacWorldView) { makeMacWorldView(id, snapshot) }
+    }
     let kind = SceneKind(rawValue: node.kind) ?? .box
     let wantedType: NSView.Type
     switch kind {

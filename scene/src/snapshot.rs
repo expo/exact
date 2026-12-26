@@ -78,6 +78,10 @@ impl ItemStore {
         self.dense.is_empty()
     }
 
+    pub(crate) fn at(&self, place: usize) -> Option<&Item> {
+        self.dense.get(place)
+    }
+
     #[inline]
     pub(crate) fn get(&self, id: &u32) -> Option<&Item> {
         self.index.get(id).map(|&idx| &self.dense[idx as usize])

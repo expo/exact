@@ -229,7 +229,7 @@ impl<const F: usize> Mutation<F> {
     ) -> bool {
         #[cfg(exact_send_keys)]
         let key = self.take_key(seq);
-        if (OWNERS != 0 && seq == DETACHED) || matches!(answer, Err(Failure(Cause::Retired))) {
+        if (OWNERS != 0 && seq == DETACHED) || matches!(answer, Err(Failure(Cause::Retired, _))) {
             return false;
         }
         let row = &plan.mutations[index];

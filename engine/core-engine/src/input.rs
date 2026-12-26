@@ -344,7 +344,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         use exact_scene::NativeEvent as E;
         // Finishing a drag or hover needs the original mount, even under a modal.
         let finish = match kind {
-            E::DragEnd | E::LocalLeave | E::HoverLeave => native_kind(kind),
+            E::DragEnd | E::LocalLeave | E::HoverLeave | E::ScrollDragEnd => native_kind(kind),
             // Sound goes on behind a modal.
             #[cfg(any(not(exact_core_product), exact_audio_reports))]
             E::Play | E::Pause | E::Ended | E::MediaError | E::TimeUpdate | E::DurationChange => {
@@ -735,10 +735,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                     (EventKind::Press, None)
                 };
-                #[cfg(exact_selection_events)]
-                if matches!(event, Event::Text { .. }) {
-                    self.session.as_mut().unwrap().forget_selection_frame();
-                }
                 self.deliver_action(id, kind, payload, writes)
             }
             #[cfg(exact_engine_development)]
@@ -889,8 +885,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let Some(id) = id else {
                     return Verdict::Dropped;
                 };
-                #[cfg(exact_selection_events)]
-                self.session.as_mut().unwrap().forget_selection_frame();
                 #[cfg(exact_mac_focus)]
                 if self.view.sites.focus_bubbles {
                     if let Err(verdict) = self.observe_focus(id, check) {
@@ -1035,6 +1029,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             NativeEvent::Refresh | NativeEvent::ScrollDragStart => {
                 self.dispatch_scroll_action(target, event_kind, request, value, writes)
             }
+            #[cfg(exact_scroll_drags)]
+            NativeEvent::ScrollDragEnd => {
+                self.dispatch_scroll_drag_end(target, request, value, writes)
+            }
             #[cfg(any(not(exact_core_product), exact_composition))]
             NativeEvent::MarkedInput
             | NativeEvent::CompositionStart
@@ -1054,8 +1052,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if self.locked_field(id) {
                     return Verdict::Dropped;
                 }
-                #[cfg(exact_selection_events)]
-                self.session.as_mut().unwrap().forget_selection_frame();
                 let sample = self.prepare_input();
                 let result =
                     self.session

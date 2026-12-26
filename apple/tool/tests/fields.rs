@@ -480,6 +480,13 @@ fn a_paragraph_of_elements_takes_the_touches_that_select_it() -> Result<()> {
 }
 
 #[test]
+#[ignore = "measures ranges of fields and a scroller on the iOS simulator"]
+fn fields_and_scrollers_answer_where_they_are() -> Result<()> {
+    let source = include_str!("fields/measured.contract");
+    run_checks("measured", "measured", source, &[]).map(drop)
+}
+
+#[test]
 #[ignore = "presses inline atoms on the iOS simulator"]
 fn a_press_on_an_atom_runs_its_action() -> Result<()> {
     let source = include_str!("fields/press-atoms.contract");

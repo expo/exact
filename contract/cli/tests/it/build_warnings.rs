@@ -270,7 +270,7 @@ fn check_reports_inputs_that_meet_at_the_same_places_in_one_warning() {
     for part in [
         "Carried state `kept`: nothing limits",
         " 11 places: app.contract:5:3 derive `open`, app.contract:6:3 action `keep0`, ",
-        ", and 5 more. `split` can",
+        ", and 5 more. `split` and `graphemes` can",
         " These have no limit there either: Carried state `who`, Carried state `draft`, Input `v` to action `type`.",
     ] {
         assert!(kept.message.contains(part), "missing {part:?}: {kept}");

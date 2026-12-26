@@ -208,8 +208,8 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Swipeleft => Disposition::Lowered(Lowered { dom: "swipeleft", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
         E::Compositionstart => Disposition::Lowered(Lowered { dom: "compositionstart", inline: false, carried: Carried::Composition, attachment: Attachment::Listener }),
         E::Compositionend => Disposition::Lowered(Lowered { dom: "compositionend", inline: false, carried: Carried::Composition, attachment: Attachment::Listener }),
-        E::Scrolldragstart => Disposition::Refused("scrolldragstart needs its own web delivery mechanism"),
-        E::Scrolldragend => Disposition::Refused("scrolldragend needs its own web delivery mechanism"),
+        E::Scrolldragstart => Disposition::Refused("The web does not send `scrolldragstart`. Use `scroll` and `scrollend` here: they run while the content moves and once it has come to rest. Only Android and a standalone iOS app report the start of a drag."),
+        E::Scrolldragend => Disposition::Refused("The web does not send `scrolldragend`. Use `scrollend` here: it runs once the content has come to rest, momentum included. Only Android reports that a finger let go or lost the touch."),
         E::Detentrelease => Disposition::Lowered(Lowered { dom: "detentrelease", inline: false, carried: Carried::Fixed(&["e.target", "e.velocity"]), attachment: Attachment::Gesture }),
         E::Longpress => Disposition::Lowered(Lowered { dom: "longpress", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
     }
@@ -520,6 +520,12 @@ pub(crate) mod drops;
 #[path = "reach.rs"]
 pub(crate) mod reach;
 use drops::DropTokens;
+/// Keeps an event from the elements around its handler. They hear a press and its lift too, unless
+/// the action calls `stopPropagation()`.
+pub(crate) fn stop(kind: EventKind) -> &'static str {
+    let passes = matches!(kind, EventKind::Pointerdown | EventKind::Pointerup);
+    pick(!passes, "e.stopPropagation();")
+}
 pub(crate) fn handles(plan: &Plan, node: &NodesRow, kind: EventKind) -> bool {
     node.handlers
         .iter()
@@ -798,13 +804,15 @@ fn runtime_for(
         removal.push_str(&compact_script(include_str!("intersect.js")));
     }
     if pointers || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu)) {
-        let owner = pick(pointers, "e.currentTarget===window?activePointer.node:");
+        let owner = pick(pointers, "pointerOwner??");
         let payload = include_str!("pointer-payload.js").replace("/*pointer.owner*/", owner);
         let payload = select_template(&payload, "character", hooks.character);
         removal.push_str(&select_template(&payload, "primary", hooks.primary));
         removal.push_if(hooks.character, include_str!("character-range.js"));
     }
-    removal.push_if(pointers, include_str!("pointer.js"));
+    if pointers {
+        removal.push_str(&compact_script(include_str!("pointer.js")));
+    }
     let ownership = retire && (routed || owned);
     if ownership {
         removal.push_str(if routed {

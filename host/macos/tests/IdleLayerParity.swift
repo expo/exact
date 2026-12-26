@@ -83,7 +83,7 @@ struct MacHeaderFace: Equatable {
 }
 
 struct MacGroupedLines {
-  var shape: CAShapeLayer? = nil
+  var active: Bool { false }
   mutating func clear() {}
   func paint(_ layer: CALayer, _ fill: CALayer?, _ dark: Bool) {}
 }

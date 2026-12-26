@@ -42,11 +42,10 @@ fn html(shown: &Shown) -> &str {
 
 fn measure(display: &mut Display<Standard>, shown: &Shown, height: f32) {
     let (document, width) = (shown.document, shown.width);
-    let inside = (shown.area.w as f32, height);
     let measured = Measured {
         document,
         width,
-        inside,
+        height,
     };
     hear(display, Heard::Measured(measured));
 }

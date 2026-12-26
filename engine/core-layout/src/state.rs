@@ -20,6 +20,7 @@ impl CoreLayoutDriver {
             key_to_slot,
             nodes,
             roots,
+            top_layer: _, // Read from the boxes, and one that has left stays until a commit.
             abs_nodes,
             buttons,
             measurer: _,
@@ -259,6 +260,11 @@ impl super::NodeMeta {
     }
     pub(crate) fn viewport(&self) -> Option<NodeKey> {
         self.root.as_ref().and_then(|root| root.viewport)
+    }
+
+    /// Whether this box is in the top layer: a root that still has a parent.
+    pub(crate) fn in_top_layer(&self) -> bool {
+        self.parent.is_some() && self.viewport().is_some()
     }
     pub(crate) fn root_mut(&mut self) -> &mut RootMeta {
         self.root.get_or_insert_with(Default::default)

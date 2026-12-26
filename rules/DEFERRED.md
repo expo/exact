@@ -536,9 +536,9 @@ than the beta still needs that reason answered.
   preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`). Standalone iOS
   `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
   `currentTime` and `fastSeek`. A `video` in a standalone iOS or Mac app reports the same events, and
-  so do both elements in an Android app. `fastSeek` also moves a Web `video` or `audio` and a video of a
-  standalone iOS or Mac app, and such a video can float above other apps (picture in picture)
-  (owner waiver 2026-12-23).
+  so do both elements in an Android app. `fastSeek` also moves a `video` or `audio` on the Web and on
+  Android and a video of a standalone iOS or Mac app, which can float above other apps (picture in
+  picture) (owner waiver 2026-12-23).
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)
