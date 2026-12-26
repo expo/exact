@@ -243,7 +243,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
         };
         #[cfg(not(exact_core_no_std))]
-        if !apple && host != AdmissionHost::Portable && presentation::swipe_group(p, &b).is_some() {
+        if !apple && host != AdmissionHost::Portable && presentation::authored_swipe_group(p, &b) {
             emit("value.SwipeActions");
         }
         missing_typography |= !missing_typography

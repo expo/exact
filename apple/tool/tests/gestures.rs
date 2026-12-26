@@ -28,6 +28,12 @@ fn a_card_swipe_takes_the_drag_from_full_width_back() -> Result<()> {
 }
 
 #[test]
+#[ignore = "swipes cards in a scrolling page to their Delete with real touches on an owned iOS simulator"]
+fn a_card_is_swiped_to_delete_like_a_list_row() -> Result<()> {
+    drag_test("gestures/card-delete", "card-delete", "testCardDelete")
+}
+
+#[test]
 #[ignore = "flips, chooses and drags controls that call a module on an owned iOS simulator"]
 fn a_choice_starts_a_presenting_call_and_a_drag_does_not() -> Result<()> {
     drag_test("gestures/activation", "activation", "testChoiceActivates")

@@ -4,8 +4,9 @@
 //! the scroll owns the separator and the content owns the row insets.
 
 use crate::metrics::grouped as metric;
-use crate::LowerError;
+use crate::{tags, LowerError};
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl, TemplatePart, VisitSpans};
+use exact_kernel_style::StyleId;
 use std::borrow::Cow;
 
 const HORIZONTAL: &[(&str, &str)] = &[
@@ -132,6 +133,10 @@ pub(super) fn actions(
         .collect::<Result<_, _>>()?;
     Ok(Some(result))
 }
+
+/// A card's `swipeTrailing`: a group of one that a full swipe presses. Its own policy word tells
+/// Android, which reveals Delete and has no groups, that it is no `SwipeActions`.
+const CARD: &str = "delete exact-swipe-delete";
 
 /// The names the expansion gives the content and the action, where the
 /// row has no `id` of its own. Every row repeats them: a swipe row's names
@@ -297,12 +302,12 @@ fn parts(node: &Node, sheet: &dyn Fn(Attr) -> Attr) -> Option<Parts> {
 }
 
 /// The scroll holding `content` and `action`, with `rows` under its own.
-fn scroll(parts: Parts, rows: Vec<Attr>, span: Span, instance: u32) -> Node {
+fn scroll(parts: Parts, rows: Vec<Attr>, trailing: &str, span: Span, instance: u32) -> Node {
     let mut attrs = rows;
     attrs.extend(HORIZONTAL.iter().map(|(name, value)| s(name, value, span)));
     attrs.extend([
         implied("swipeContent", parts.name, span),
-        s("swipeTrailing", ACTION, span),
+        s("swipeTrailing", trailing, span),
         s("scrollbar-width", "none", span),
     ]);
     Node::Element {
@@ -337,7 +342,7 @@ pub(crate) fn grouped(node: &Node, row: &dyn Fn(&Node) -> Node) -> Node {
         _ => unreachable!("parts reads an element"),
     };
     let (content, outer) = swiped(&parts.content, row, span);
-    scroll(Parts { content, ..parts }, outer, span, instance)
+    scroll(Parts { content, ..parts }, outer, ACTION, span, instance)
 }
 
 pub(super) fn content_matcher(name: &Expr) -> impl Fn(&[Attr]) -> bool {
@@ -525,19 +530,13 @@ fn swiped(content: &Node, row: &dyn Fn(&Node) -> Node, span: Span) -> (Node, Vec
     (content, outer)
 }
 
-/// The rows of a list whose rows are cells (`cells.rs`), each that says
-/// `delete=` put in its swipe; `None` when none does.
-pub(crate) fn cells(children: &[Node]) -> Option<Vec<Node>> {
-    fn says(node: &Node) -> bool {
+/// The rows of a list whose rows are cells, or the children of a box of cards (`cells.rs`),
+/// each that says `delete=` put in its swipe by `swipe`.
+pub(crate) fn in_swipes(children: &[Node], swipe: &dyn Fn(&Node) -> Node) -> Vec<Node> {
+    fn expand(node: &Node, swipe: &dyn Fn(&Node) -> Node) -> Node {
+        let all = |nodes: &[Node]| nodes.iter().map(|n| expand(n, swipe)).collect();
         match node {
-            Node::Element { attrs, .. } => attrs.iter().any(|a| a.name == "delete"),
-            Node::Use { .. } | Node::Children { .. } => false,
-            node => node.children().any(says),
-        }
-    }
-    fn expand(node: &Node) -> Node {
-        match node {
-            Node::Element { .. } => cell(node),
+            Node::Element { .. } => swipe(node),
             Node::When {
                 tag,
                 cond,
@@ -547,8 +546,8 @@ pub(crate) fn cells(children: &[Node]) -> Option<Vec<Node>> {
             } => Node::When {
                 tag: *tag,
                 cond: cond.clone(),
-                then: then.iter().map(expand).collect(),
-                otherwise: otherwise.iter().map(expand).collect(),
+                then: all(then),
+                otherwise: all(otherwise),
                 span: *span,
             },
             Node::Each {
@@ -565,7 +564,7 @@ pub(crate) fn cells(children: &[Node]) -> Option<Vec<Node>> {
                 index: index.clone(),
                 list: list.clone(),
                 key: key.clone(),
-                body: body.iter().map(expand).collect(),
+                body: all(body),
                 span: *span,
             },
             Node::Match {
@@ -577,36 +576,116 @@ pub(crate) fn cells(children: &[Node]) -> Option<Vec<Node>> {
             } => Node::Match {
                 tag: *tag,
                 subject: subject.clone(),
-                some: (some.0.clone(), some.1.iter().map(expand).collect()),
-                none: none.iter().map(expand).collect(),
+                some: (some.0.clone(), all(&some.1)),
+                none: all(none),
                 span: *span,
             },
             other => other.clone(),
         }
     }
-    children
-        .iter()
-        .any(says)
-        .then(|| children.iter().map(expand).collect())
+    children.iter().map(|n| expand(n, swipe)).collect()
 }
 
-fn cell(node: &Node) -> Node {
+/// Whether a child of a box, through the regions that choose or repeat it, says `delete=`.
+pub(crate) fn says(child: &Node) -> bool {
+    match child {
+        Node::Element { attrs, .. } => attrs.iter().any(|a| a.name == "delete"),
+        Node::Use { .. } | Node::Children { .. } => false,
+        region => region.children().any(says),
+    }
+}
+
+pub(crate) fn cell(node: &Node) -> Node {
     match node {
         Node::Element { span, instance, .. } => match parts(node, &|a| a) {
-            Some(parts) => scroll(parts, Vec::new(), *span, *instance),
+            Some(parts) => scroll(parts, Vec::new(), ACTION, *span, *instance),
             None => node.clone(),
         },
         _ => node.clone(),
     }
 }
 
+/// A card that says `delete=`, in its swipe: the scroll takes the card's place in its
+/// container and its corners, so that Delete stands inside them. `class` gives the rows of the
+/// card's class. @ref LLP 1263.004 D13
+pub(crate) fn card(node: &Node, class: &dyn Fn(&[Attr]) -> Option<Vec<Attr>>) -> Node {
+    let Node::Element {
+        tag,
+        positional,
+        attrs,
+        children,
+        span,
+        instance,
+    } = node
+    else {
+        return node.clone();
+    };
+    let mut attrs = attrs.clone();
+    if let Some(rows) = class(&attrs) {
+        attrs.retain(|a| a.name != "class");
+        attrs.splice(0..0, rows);
+    }
+    let place = |a: &Attr| tags::rows(a).into_iter().any(placed);
+    let corner = |a: &Attr| tags::rows(a).into_iter().any(rounds);
+    let outer = attrs.iter().filter(|a| place(a) || corner(a)).cloned();
+    let outer = outer.collect();
+    attrs.retain(|a| !place(a));
+    let card = Node::Element {
+        tag: tag.clone(),
+        positional: positional.clone(),
+        attrs,
+        children: children.clone(),
+        span: *span,
+        instance: *instance,
+    };
+    match parts(&card, &|a| a) {
+        Some(parts) => scroll(parts, outer, CARD, *span, *instance),
+        None => node.clone(),
+    }
+}
+
+/// Whether a style says how a box stands in its container.
+fn placed(style: StyleId) -> bool {
+    use StyleId::*;
+    matches!(
+        style,
+        MarginTop
+            | MarginRight
+            | MarginBottom
+            | MarginLeft
+            | MarginInlineStart
+            | MarginInlineEnd
+            | Width
+            | MinWidth
+            | MaxWidth
+            | AlignSelf
+            | FlexGrow
+            | FlexShrink
+            | FlexBasis
+            | GridColumn
+            | GridRow
+    )
+}
+
+fn rounds(style: StyleId) -> bool {
+    use StyleId::*;
+    matches!(
+        style,
+        BorderRadiusTopLeft
+            | BorderRadiusTopRight
+            | BorderRadiusBottomRight
+            | BorderRadiusBottomLeft
+    )
+}
+
 /// Where an element stands, for `lower-delete-row`: a list's row, a
-/// grouped list's section, or anywhere else.
+/// grouped list's section, a box of cards, or anywhere else.
 #[derive(Clone, Copy, PartialEq)]
 enum At {
     Row,
     Sections,
     Section,
+    Card,
     Other,
 }
 
@@ -647,6 +726,16 @@ impl At {
             {
                 Cow::Owned(cell(node))
             }
+            Node::Element { attrs, .. }
+                if self == Self::Card && attrs.iter().any(|a| a.name == "delete") =>
+            {
+                let style = |name: &str| {
+                    let style = styles.iter().find(|s| s.name == name)?;
+                    Some(style.attrs.as_slice())
+                };
+                let class = |attrs: &[Attr]| Some(crate::class::rows(attrs, &style, &[]).ok()??.1);
+                Cow::Owned(card(node, &class))
+            }
             _ => Cow::Borrowed(node),
         }
     }
@@ -656,10 +745,13 @@ impl At {
             match crate::grouped::style(tag, attrs) {
                 Ok(Some(_)) => Self::Sections,
                 Ok(None) if crate::cells::rows(tag, attrs, children, false) => Self::Row,
+                Ok(None) if crate::cells::cards(tag, attrs) => Self::Card,
                 _ => Self::Other,
             }
         } else if tag == "section" && self == Self::Sections {
             Self::Section
+        } else if crate::cells::cards(tag, attrs) {
+            Self::Card
         } else {
             Self::Other
         }
@@ -669,7 +761,7 @@ impl At {
 /// Expand admitted list rows' `delete=` for the semantics embedding,
 /// using the plan lowerer's swipe parts and grouped-row precedence.
 /// Classes decide list admission; regions preserve the surrounding row
-/// context. A `delete=` outside a list row is dropped as in plan lowering.
+/// context. A `delete=` elsewhere is dropped as in plan lowering.
 pub fn expand_row_deletes(view: &[Node], styles: &[StyleDecl]) -> Vec<Node> {
     fn nodes(view: &[Node], at: At, styles: &[StyleDecl]) -> Vec<Node> {
         view.iter().map(|n| node(n, at, styles)).collect()
@@ -689,12 +781,7 @@ pub fn expand_row_deletes(view: &[Node], styles: &[StyleDecl]) -> Vec<Node> {
                 else {
                     unreachable!("row expansion keeps an element")
                 };
-                let all = if tag == "list" {
-                    drawn(attrs, styles)
-                } else {
-                    Vec::new()
-                };
-                let inside = at.inside(tag, &all, children);
+                let inside = at.inside(tag, &placing(tag, attrs, children, styles), children);
                 let mut element = Node::Element {
                     tag: tag.clone(),
                     positional: positional.clone(),
@@ -783,9 +870,10 @@ fn swipes(target: Option<&str>) -> Option<&'static str> {
     })
 }
 
-/// `lower-delete-row`: a `delete=` on an element that is no list row, which lowering drops.
-/// Read as the expansion reads rows: a grouped list's section rows, a cell list's children,
-/// through `if`, `for` and `match`, each list's attributes after its class's rows, as
+/// `lower-delete-row`: a `delete=` on an element that is no row and no card, which lowering
+/// drops. Read as the expansion reads rows: a grouped list's section rows, a cell list's
+/// children, a box's cards, through `if`, `for` and `match`, each list's and box's
+/// attributes after its class's rows, as
 /// lowering reads them (`class::rows`, over `styles`). @ref LLP 1116.021 D5 —
 /// `lower-row-delete-button`: a `button destructive=true` inside the row a `for` repeats,
 /// which says no `delete=`, on a host that draws the swipe. Advice, keyed on structure alone:
@@ -817,10 +905,10 @@ pub(crate) fn unplaced(
                     let at = w.at;
                     let row = at.row(tag);
                     let delete = attrs.iter().find(|a| a.name == "delete");
-                    if let Some(a) = delete.filter(|_| !row) {
+                    if let Some(a) = delete.filter(|_| !row && at != At::Card) {
                         out.push(LowerError {
                             id: "lower-delete-row",
-                            message: "`delete=` is a list row's swipe to delete, and this element is no row of a `list`, so it does nothing here: put it on a row of a grouped list's `section`, or on a row of a `list` whose rows go down the page. The web, Linux and Windows refuse it there (docs/recipes/list-rows.md)".into(),
+                            message: "`delete=` is swipe to delete, for a row of a `list` or a card in a box whose children go down the page, and this element is neither, so it does nothing here: put it on a row of a grouped list's `section` or of a `list`, or on a child of a `column` or `scroll`. The web, Linux and Windows refuse it there (docs/recipes/list-rows.md)".into(),
                             span: a.span,
                         });
                     }
@@ -850,9 +938,9 @@ pub(crate) fn unplaced(
                     else {
                         unreachable!("row expansion keeps an element")
                     };
-                    let list = (tag == "list").then(|| drawn(attrs, styles));
-                    if let Some(all) = &list {
-                        section_list(all, children, *span, out);
+                    let all = placing(tag, attrs, children, styles);
+                    if tag == "list" {
+                        section_list(&all, children, *span, out);
                     }
                     let destructive = attrs
                         .iter()
@@ -872,7 +960,7 @@ pub(crate) fn unplaced(
                             span: *span,
                         });
                     }
-                    let inside = at.inside(tag, list.as_deref().unwrap_or(&[]), children);
+                    let inside = at.inside(tag, &all, children);
                     let w = Walk {
                         at: inside,
                         repeated: false,
@@ -928,9 +1016,18 @@ fn section_list(all: &[Attr], children: &[Node], span: Span, out: &mut Vec<Lower
     {
         out.push(LowerError {
             id: "lower-list-section",
-            message: "this `list` holds a `section` but has no `listStyle`, so it is neither a grouped list nor a list of cells: its rows are drawn as written, with none of the platform's separators or pressed-row highlight, and a row's `delete=` does nothing. Sections are a grouped list's: write `listStyle=\"inset-grouped\"` (`\"grouped\"`, or `\"plain\"` for a plain list's look) on the list and put each of its children in a `section`, or drop the `section` so each child of the list is a cell; rows of your own drawing say `listStyle=\"none\"` (docs/recipes/list-rows.md)".into(),
+            message: "this `list` holds a `section` but has no `listStyle`, so it is neither a grouped list nor a list of cells: its rows are drawn as written, with none of the platform's separators or pressed-row highlight. Sections are a grouped list's: write `listStyle=\"inset-grouped\"` (`\"grouped\"`, or `\"plain\"` for a plain list's look) on the list and put each of its children in a `section`, or drop the `section` so each child of the list is a cell; rows of your own drawing say `listStyle=\"none\"` (docs/recipes/list-rows.md)".into(),
             span,
         });
+    }
+}
+
+/// The attributes that decide what an element's children are ([`At::inside`]).
+fn placing(tag: &str, attrs: &[Attr], children: &[Node], styles: &[StyleDecl]) -> Vec<Attr> {
+    if tag == "list" || children.iter().any(says) {
+        drawn(attrs, styles)
+    } else {
+        Vec::new()
     }
 }
 
@@ -963,7 +1060,7 @@ fn drawn(attrs: &[Attr], styles: &[StyleDecl]) -> Vec<Attr> {
         .collect()
 }
 
-/// An element's attributes without a `delete=` that is no list row's,
+/// An element's attributes without a `delete=` that is no row's or card's,
 /// which `lower-delete-row` names; `None` when it has none.
 pub(crate) fn stray(attrs: &[Attr]) -> Option<Vec<Attr>> {
     // `-exact-row-look` speaks only to a grouped list's row (`grouped::row`), which took it out.

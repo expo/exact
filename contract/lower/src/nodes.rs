@@ -4,6 +4,9 @@ use super::*;
 
 use crate::class::omitted_style_rows;
 
+/// [`ElementStep::rows`] of a grouped list: its sections stand between it and its rows.
+const GROUPED: u8 = 3;
+
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
     pub(super) group: Option<Box<fieldset::Group>>,
@@ -101,7 +104,7 @@ impl Lowerer<'_> {
             sheet.retain(|a| grouped::shadow::part(std::slice::from_ref(a)).is_none());
         }
         let attrs = unmarked.as_ref().unwrap_or(attrs);
-        // A `delete=` no list row expanded does nothing (`lower-delete-row`).
+        // A `delete=` that nothing expanded does nothing (`lower-delete-row`).
         let kept = swipe_rows::stray(attrs);
         let attrs = kept.as_ref().unwrap_or(attrs);
         // The props the tag's package declares, written on the tag, are the
@@ -499,7 +502,17 @@ impl Lowerer<'_> {
         let cells = cells::rows(tag, expanded, children, grouped_list);
         // A cell's row is no state part's target (LLP 1121 D8).
         // @ref LLP 1116.020 D1 — a cell's `delete=`, its swipe.
-        let swiped = cells.then(|| swipe_rows::cells(children)).flatten();
+        let swiped = if !children.iter().any(swipe_rows::says) {
+            None
+        } else if cells {
+            Some(swipe_rows::in_swipes(children, &swipe_rows::cell))
+        } else if self.row_depth != GROUPED && cells::cards(tag, expanded) {
+            let class = |attrs: &[Attr]| Some(self.class_rows(attrs).ok()??.1);
+            let card = |node: &Node| swipe_rows::card(node, &class);
+            Some(swipe_rows::in_swipes(children, &card))
+        } else {
+            None
+        };
         // A row list is a flex item of its column like any carousel;
         // CSS's own fix keeps its spacers' extent from widening that
         // column: `min-width: 0`, unless the author set one (LLP 1070
@@ -1446,7 +1459,7 @@ impl Lowerer<'_> {
             // A row that says `delete=` is its swipe's `scroll` (swipe_rows.rs):
             // the author's row is the scroll's content, a row still.
             rows: if grouped_list {
-                3
+                GROUPED
             } else if cells
                 || self.row_depth == 1 && expanded.iter().any(|a| a.name == "swipeTrailing")
             {

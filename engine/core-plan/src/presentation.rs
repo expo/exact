@@ -669,14 +669,23 @@ pub fn grouped_row(b: &BindingsRow) -> bool {
     !b.written && b.is_prop(PropId::GroupedRowSeparator)
 }
 
+/// The policy word of the Delete that `delete=` gives a card.
+const CARD_DELETE: &str = "delete";
+
+/// Whether `b` is a group that its author wrote with `SwipeActions`.
+pub fn authored_swipe_group(plan: &Plan, b: &BindingsRow) -> bool {
+    let policy = |b| Some(BindingsRow::direct_text(b, plan)?.split_once(' ')?.0);
+    swipe_group(plan, b).is_some() && policy(b) != Some(CARD_DELETE)
+}
+
 pub fn swipe_group(plan: &Plan, b: &BindingsRow) -> Option<u32> {
     if b.written || !(b.is_prop(PropId::SwipeLeading) || b.is_prop(PropId::SwipeTrailing)) {
         return None;
     }
-    // Lowering orders the buttons around the content. A generated Delete
+    // Lowering orders the buttons around the content. A list row's generated Delete
     // has a single id without a policy and keeps its own release rule.
     let (policy, ids) = b.direct_text(plan)?.split_once(' ')?;
-    let full = policy == "full";
+    let full = matches!(policy, "full" | CARD_DELETE);
     let edge = if b.is_prop(PropId::SwipeLeading) {
         ((ids.split_whitespace().count() as u32) << 11) | (u32::from(full) << 9)
     } else {
