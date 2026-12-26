@@ -275,7 +275,7 @@ impl Host {
             material => "apple/glass/GlassHost.swift",
             box_shadow => "apple/shadow/BoxShadowHost.swift",
             transform => "apple/transform/TransformHost.swift",
-            hover => "apple/swift/Hover.swift with HOVER",
+            hover => "apple/hover/Hover.swift with HOVER",
             visual_effects => "apple/swift/NativeAppearance.swift with VISUAL_STYLE",
             test_identifiers => "apple/accessibility/TestIdentifiers.swift with TEST_IDENTIFIERS",
             scene_content => "the SceneContent view of apple/swift/App.swift",

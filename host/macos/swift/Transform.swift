@@ -41,6 +41,7 @@ func macScaleCollapsed(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
 @MainActor func placeMacView(
   _ view: NSView, _ layout: CGRect, _ id: UInt32, _ snapshot: Snapshot
 ) -> Bool {
+  let layout = runFrame(view, layout)
   var frame = layout
   var angle: CGFloat = 0
   if let row: ExactSceneTransform = snapshot.row(id, .transform) {
@@ -74,3 +75,6 @@ func macScaleCollapsed(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   if resized { MacTransitions.recentreTurn(view) }
   return true
 }
+
+// A paragraph with a symbol inside it links the concrete overload.
+@inline(__always) private func runFrame<T: NSView>(_: T, _ box: CGRect) -> CGRect { box }

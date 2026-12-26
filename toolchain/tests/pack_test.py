@@ -199,7 +199,8 @@ class PackHost(unittest.TestCase):
             self.assertEqual((core / "bin/android/contract").read_text(), "contract")
             for name in ("android/hybrid/build.sh", "android/hybrid/delivery.sh", "android/hybrid/kotlin.sh",
                          "android/hybrid/host-products.sh", "android/hybrid/plan-features.sh",
-                         "android/hybrid/play-input.sh", "android/hybrid/consumer_rules.py",
+                         "android/hybrid/play-input.sh", "android/hybrid/package-apk.sh",
+                         "android/hybrid/consumer_rules.py",
                          "android/hybrid/rust-modules.sh", "android/hybrid/sounds.sh",
                          "android/hybrid/compile/ExactProtocol.kt",
                          "android/hybrid/compile/ImageResultsStub.kt"):

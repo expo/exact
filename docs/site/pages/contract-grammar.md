@@ -1575,7 +1575,7 @@ Android accepts these events and does not send them. Linux sends only `keydown`,
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS |
-| `hover` | Any element | `hovered: bool` | | All five |
+| `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) | All five. Only the web, iOS and macOS send the record. The other hosts refuse it. |
 | `contextmenu` | Any element | | `PointerEvent` | All five. Only the web, iOS, macOS and Android send the record. |
 | `dblclick` | Any element | | `TapEvent` | All five. The web and iOS need a matching `gesture`. macOS refuses the record. |
 | `longpress` | Any element | | | All five. The web and iOS need a matching `gesture`. |
@@ -1677,7 +1677,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `close`, `cancel` | `dialog` | | | All five |
-| `close` | `iframe` | | | macOS and Windows with a local document, `sandbox="allow-scripts"` and a `message` handler. |
+| `close` | `iframe` | | | macOS, Windows and Linux with a local document, `sandbox="allow-scripts"` and a `message` handler. |
 | `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS |
 | `toggle` | A `details` with `open` | | `ToggleEvent` | Web, iOS, macOS, Linux |
 | `navigate` | The root with `navigationKey` | `location: string` (optional; no call-site arguments) | | All five |
@@ -1836,6 +1836,7 @@ The fields of each record, in order, with each field's Contract type.
 | `MouseEvent` | `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `clientX: number`, `clientY: number`, `detail: number`, `offsetX: number`, `offsetY: number` |
 | `PointerEvent` | `offsetX: number`, `offsetY: number`, `button: number`, `buttons: number`, `pressure: number`, `pointerType: string`, `pointerId: number`, `clientX: number`, `clientY: number`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `isPrimary: bool`, `characterRange: CharacterRange?` ([web, iOS and macOS](#pointer)) |
 | `CharacterRange` | `start: number`, `end: number` |
+| `HoverEvent` | `x: number`, `y: number`, `width: number`, `height: number`, `pointerType: string` (`"mouse"` or `"pen"`) |
 | `ImageLoadEvent` | `naturalWidth: number`, `naturalHeight: number` (web only) |
 | `TapEvent` | `offsetX: number`, `offsetY: number` |
 | `PanEvent` | `dx: number`, `dy: number`, `clause: number` |

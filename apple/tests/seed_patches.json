@@ -2510,8 +2510,8 @@
       "file": "Typography.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0)\n    let cache = typoCache\n",
-      "replace": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0) | (dropUL ? 1 << 58 : 0)\n    let cache = typoCache\n"
+      "find": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0) | (trimmed ? 1 << 58 : 0)\n    let cache = typoCache\n",
+      "replace": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0) | (trimmed ? 1 << 58 : 0)\n      | (dropUL ? 1 << 59 : 0)\n    let cache = typoCache\n"
     },
     {
       "file": "Typography.swift",
@@ -2524,8 +2524,8 @@
       "file": "Typography.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    if !hyphenate && line == nil && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)\n    {\n",
-      "replace": "    if !hyphenate && line == nil && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && !dropUL\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && (!collapse || isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!))\n    {\n"
+      "find": "    if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)\n    {\n",
+      "replace": "    if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && !dropUL\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && (!collapse || isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!))\n    {\n"
     },
     {
       "file": "Typography.swift",

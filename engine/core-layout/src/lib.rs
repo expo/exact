@@ -834,7 +834,10 @@ impl LayoutDriver for CoreLayoutDriver {
                 .is_some_and(|p| {
                     captions_children(p.kind)
                         || (matches!(p.kind, LayoutKind::Text | LayoutKind::AbsentText)
-                            && matches!(kind, LayoutKind::Text | LayoutKind::AbsentText))
+                            && matches!(
+                                kind,
+                                LayoutKind::Text | LayoutKind::AbsentText | LayoutKind::Image
+                            ))
                         || p.is_caption
                 });
         let grid = !is_caption && self.keeps_line_lengths(kind, style);

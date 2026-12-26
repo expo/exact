@@ -138,7 +138,7 @@ extension SessionView {
     if resting, appDefersRestingPointer(hit) { return }
     if let motion { pointerInput.moved(self, motion, hit) }
     interest.update(self, hit, keyboard: false)
-    updateHover(hit)
+    updateHover(hit, windowPoint)
     let handle = blockHover.move(hit, windowPoint)
     if let cursor = handle ?? pointerInput.cursor(hit) ?? macRouteDividerCursor(hit) {
       currentCursor = cursor
@@ -185,7 +185,7 @@ extension SessionView {
       activePointerRoot(in: sender) != nil, tracksPointer(event)
     {
       clearAppPointedPopover(self)
-      updateHover(contentHit(at: event.locationInWindow))
+      updateHover(contentHit(at: event.locationInWindow), event.locationInWindow)
     }
     return handled
   }

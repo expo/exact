@@ -728,6 +728,7 @@ component Groceries:
 ```
 
 - Every host draws a virtualized list and sends `reachend`. Every host except Windows also sends `reachstart`.
+- On iOS, macOS, Android and the web, the rows on screen stay in place when keyed rows arrive or leave above them, also during a scroll. A reader at the very start sees new first rows instead. With `reachstart` the list has asked for those rows, so the reader stays there too. The [long list recipe](../../@main/contract/reference/docs/recipes/long-lists.md) pages in both directions.
 - On the web, on Android and in standalone iOS and macOS apps, `scroll-start="end"` opens a virtualized list at its last row. Add `scrollFollowEnd=true` to keep a reader who is at the end there as rows arrive, as in `list virtualized=true scroll-start="end" scrollFollowEnd=true height=400`. On its own, `scrollFollowEnd` does not need a standalone app. A reader who scrolls away stays where they are until they return to the end. The [chat thread recipe](../../@main/contract/reference/docs/recipes/chat-thread.md) uses both.
 - Write `scrollFollowEnd` as `true` or `false`. Only macOS also takes an expression.
 - On the web, a list with either setting needs a limited height of its own, such as `height=400`, or `flex=1 min-height=0` in a parent with a height. The build refuses both settings on a list that grows with its page or that keeps every row mounted.
@@ -986,6 +987,29 @@ component App:
 A button, a box, a text, an image and an SVG can take `dblclick` there. `exact check` refuses it on every other element, such as a field, a list, a scroll view or a video. Menu, toolbar and status items do not send it.
 
 See [Motion and gestures](motion.md#gestures) for the gesture clauses, their defaults and examples of drag handles.
+
+### Place a card beside the hovered element
+
+On the web, iOS and macOS, an action for `hover` can take a `HoverEvent` after the boolean. `x`, `y`, `width` and `height` are the element's box, measured from the viewport. An element inside a paragraph can wrap, so its box is the part in the line under the pointer. When the pointer leaves, the four numbers are zero.
+
+```contract
+component Task:
+  state open = false
+  state left = 0
+  state top = 0
+  action point(inside: bool, e: HoverEvent):
+    open = inside
+    if inside:
+      left = e.x
+      top = e.y + e.height + 4
+  view:
+    main width="100%" height="100%" position="relative":
+      text:
+        text "Waits for "
+        text "Review" padding="0 6px" border="1px solid -exact-separator" border-radius=6 hover=point
+      if open:
+        text "Two people have it open." position="absolute" left=left top=top
+```
 
 ### Give a button its own hit shape
 

@@ -463,11 +463,11 @@ component A:
       text "inside an input"
 ---
 == lower-leaf-children
-# LLP 1011.002 D1: an image in text is its paragraph's own child.
+# LLP 1011.002 D1: a text with a string of its own holds no image.
 component A
   view
     text
-      text
+      text "a"
         image "app:/a.png"
 ---
 == lower-css-shorthand

@@ -387,11 +387,16 @@ pub(crate) fn section_rows(p: &Plan, region: u32) -> Option<(u32, u32)> {
     Some((p.arm(arm).region.0, card.0))
 }
 
+/// Whether `region` repeats the rows of a section and its list windows them.
+pub(crate) fn windows_section(p: &Plan, region: u32) -> bool {
+    section_rows(p, region)
+        .and_then(|(list, _)| p.regions[list as usize].parent)
+        .is_some_and(|list| enabled(p, list) && has_style(p, list))
+}
+
 /// Whether a list of the plan windows the rows inside its sections.
 pub fn windows_sections(p: &Plan) -> bool {
-    (0..p.regions.len() as u32)
-        .filter_map(|region| p.regions[section_rows(p, region)?.0 as usize].parent)
-        .any(|list| enabled(p, list) && has_style(p, list))
+    (0..p.regions.len() as u32).any(|region| windows_section(p, region))
 }
 
 /// Whether a page of the plan has a scroller that builds every row of a loop.
