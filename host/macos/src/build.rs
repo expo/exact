@@ -861,6 +861,7 @@ fn build_compiled(
     let reuse_host =
         local_dev && !config.store && launch_sources.is_empty() && packages.can_reuse_host();
     // An edit to the plan leaves the archive and Swift of such a host as they are.
+    let mut own = selected.clone();
     let dynamic = local_dev && !use_pack && selected.widen(&config);
     let share = local_dev
         && !use_pack
@@ -881,13 +882,11 @@ fn build_compiled(
         links_swift.push_str(&swift.replace("import AppKit\n", ""));
         Some(archive)
     } else {
-        if !dynamic {
-            match selected.core_links(plan) {
-                Ok(links) => links_source = Some(links),
-                Err(refusal) => {
-                    return Err(presentation(compiled.plan, compiled.map, vec![refusal]))
-                }
-            }
+        // A refusal depends on what the app uses, not on what a widened host has.
+        let used = if dynamic { &mut own } else { &mut selected };
+        match used.core_links(plan) {
+            Ok(links) => links_source = (!dynamic).then_some(links),
+            Err(refusal) => return Err(presentation(compiled.plan, compiled.map, vec![refusal])),
         }
         let fixed_ibc = ibc.as_deref().filter(|_| options.release && !use_pack);
         if let Some(links) = &mut links_source {

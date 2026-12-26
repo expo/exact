@@ -278,6 +278,22 @@ fn a_widened_host_opens_text_that_wraps_anywhere() {
         .contains("unbreakable"));
 }
 
+/// The text needs a host of its own, which `exact dev` compiles without the shared host's check.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_development_host_of_its_own_refuses_what_check_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("own");
+    std::fs::create_dir(&app).unwrap();
+    let source = "component App:\n  view:\n    column:\n      text \"unbreakable\" overflow-wrap=\"anywhere\"\n      view filter=\"hue-rotate(20deg)\"\n";
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    let refused =
+        super::build_dev_generation_observing(&app, &dir.path().join("out"), Some(1), None)
+            .unwrap_err()
+            .to_string();
+    assert!(refused.contains("style.filter"), "{refused}");
+}
+
 /// The shared host links more of the Swift than any app here, so no build of an app checks it.
 #[cfg(target_os = "macos")]
 #[test]
