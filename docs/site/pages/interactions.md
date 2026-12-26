@@ -117,8 +117,9 @@ component Keys:
       text `Last key: ${last}`
 ```
 
-- The web and macOS send `keydown` and `keyup`.
-- iOS sends hardware keyboard presses to the focused editor, `canvas` or box, or to a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing. iOS does not send `keyup`.
+- The web, macOS and iOS send `keydown` and `keyup`.
+- iOS sends hardware keyboard presses to the focused editor, `canvas` or box, or to a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing.
+- On iOS and macOS, `keyup` runs at the element that heard the press, then at the elements around it. It comes once for each held key, also when a sheet covers that element, the focus moves or the app leaves the foreground. An action can therefore hide on `keyup` what it showed on `keydown`. If the element is gone by then, no action runs. On the web, `keyup` goes to the element that has the focus when the key comes up, and no `keyup` follows when the window loses the focus.
 - Android accepts `keydown`, `keyup` and `keycapture`, but does not send them yet. `exact check android` warns once for each of these events and lists every place that uses it.
 - `exact check linux` accepts all three too, but an ordinary window sends none of them. An app with a `canvas` drawer sends `keydown` from the focused field, for a key pressed without Control, Alt or Meta, and `preventDefault()` does not keep the key from the field. Use `submit` for Enter in a field and `aria-keyshortcuts` for a shortcut.
 - Windows does not send them, and `exact check windows` refuses all three. Use `submit` for Enter in a field.
@@ -164,7 +165,7 @@ component Terminal:
       text typed
 ```
 
-With `inputmode="text"`, a focused canvas on iOS opens the software keyboard. With `"none"`, or without `inputmode`, only a hardware keyboard types into it. Changing the value opens or closes the keyboard and keeps the focus. A canvas accepts no other value.
+With `inputmode="text"`, a focused canvas on iOS opens the software keyboard. With `"none"`, or without `inputmode`, only a hardware keyboard types into it. A software key sends `keydown` and then `keyup` at once. Changing the value opens or closes the keyboard and keeps the focus. A canvas accepts no other value.
 
 Each software key calls `keydown` once, with the character, `Enter` or `Backspace` as the key and an empty `code`. The keyboard does not correct, capitalize or replace what a person types, and Backspace always arrives. A held hardware key repeats with `repeat` set to `true`.
 
