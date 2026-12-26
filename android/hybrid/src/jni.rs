@@ -69,6 +69,8 @@ mod app_http;
 mod clipboard;
 #[cfg(exact_dynamic_colours)]
 mod dynamic_colours;
+#[cfg(exact_exit_motion)]
+mod exit;
 #[cfg(not(exact_no_gestures))]
 mod gestures;
 #[cfg(exact_layout_motion)]

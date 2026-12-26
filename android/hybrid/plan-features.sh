@@ -26,6 +26,7 @@ plan_answers \
     --has-dialogs \
     --has-disclosures \
     --has-drag-timelines \
+    --has-exit-motion \
     --has-field-commands \
     --has-field-decorations \
     --has-field-sizing \
@@ -133,6 +134,7 @@ read -r \
     has_dialogs \
     has_disclosures \
     has_drag_timelines \
+    has_exit_motion \
     has_field_commands \
     has_field_decorations \
     has_field_sizing \
