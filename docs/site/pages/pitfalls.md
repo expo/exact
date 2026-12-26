@@ -380,7 +380,9 @@ If no Swift file is in `modules/apple/`, or if `updateHatch` skips `name`, the a
 
 ### `exact dev ios` refuses the Swift file
 
-`exact dev ios` reports `dev.refused` because the prebuilt development host can't load Swift files from `modules/apple/`. [Build a standalone Simulator app](platforms/ios.md#build-a-standalone-simulator-app) to include your hatch.
+The `exact dev ios` of an installed toolchain reports `dev.refused` because the prebuilt development host can't load Swift files from `modules/apple/`. Install the CLI from an Exact checkout, and `exact dev ios` [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout) with your hatch. You can also [build a standalone Simulator app](platforms/ios.md#build-a-standalone-simulator-app) yourself.
+
+Neither build accepts a hatch with Swift in `modules/apple/` in an app that uses a collection, draws a canvas or declares `surfaces` or `worlds`.
 
 ### A change to the view stays after the hatch ends
 

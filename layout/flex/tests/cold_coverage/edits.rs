@@ -768,22 +768,24 @@ fn laid_out_alone(keeps: BoxStyle, beside: &[BoxStyle], between: BoxStyle, depth
     out.nodes_revalidated - out.full_roots
 }
 
-/// Lays out `tree`, gives a box its new style in each turn after it and lays out again, by the
-/// fast path. Returns the boxes the last turn placed alone, and the layout.
+/// Lays out `tree`, gives boxes new styles in each turn after it and lays out again, by the
+/// fast path. Returns the boxes the last turn placed alone, the questions its boxes asked and the layout.
 fn edited_in_turns(
     tree: SimpleTree,
     root: NodeKey,
-    edits: &[(NodeKey, BoxStyle)],
-) -> (Vec<NodeKey>, Vec<Shape>) {
+    turns: &[&[(NodeKey, BoxStyle)]],
+) -> (Vec<NodeKey>, u32, Vec<Shape>) {
     let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
     registry.flex = flex_factory;
     registry.register_measured_leaves();
     let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
     flush(&mut job, root, true);
-    let mut stops = vec![];
-    for (node, style) in edits {
+    let mut last = (vec![], 0);
+    for edits in turns {
         job.begin_txn();
-        job.txn_set_style(*node, style.clone());
+        for (node, style) in *edits {
+            job.txn_set_style(*node, style.clone());
+        }
         let slices = LayoutCheckpoints::default();
         let roots = [(root, ConstraintSpace::default(), Solver::Flex)];
         let mut task = job.txn_revalidate_roots(&roots, &slices);
@@ -792,11 +794,60 @@ fn edited_in_turns(
             .unwrap();
         drop(task);
         while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
-        stops = out.receipts.iter().map(|r| r.0).collect();
+        let stops = out.receipts.iter().map(|r| r.0).collect();
+        last = (stops, out.child_questions);
     }
     let mut shapes = vec![];
     published(&job, job.accepted_fragment(root).unwrap(), &mut shapes);
-    (stops, shapes)
+    (last.0, last.1, shapes)
+}
+
+/// A row records the content width of a container it read that alone of, also where no
+/// keyword asks for it: an edit that keeps the width is laid out below the row, and another
+/// one reaches it.
+#[test]
+fn an_edit_stops_in_a_row_item_that_is_as_wide_as_its_content() {
+    let boxed = |width: f32, height: f32| BoxStyle {
+        size: [width, height].map(LengthValue::Px),
+        ..container()
+    };
+    let rigid = |style| BoxStyle {
+        flex_shrink: 0.,
+        ..style
+    };
+    // Its maximum has the row read its content width without a layout.
+    let item = |most: f32| BoxStyle {
+        size: [LengthValue::Auto; 2],
+        max_size: [LengthValue::Px(most), LengthValue::Auto],
+        align_items: AlignItems::FlexStart,
+        ..rigid(column())
+    };
+    let build = |most, leaf: BoxStyle| {
+        let (mut tree, root) = flat(column(), &[]);
+        let row = BoxStyle {
+            align_items: AlignItems::FlexStart,
+            ..boxed(300., 100.)
+        };
+        let row = tree.insert(Some(root), row);
+        let held = tree.insert(Some(row), item(most));
+        tree.insert(Some(held), boxed(60., 10.));
+        let leaf = tree.insert(Some(held), leaf);
+        tree.insert(Some(row), rigid(boxed(20., 20.)));
+        (tree, root, [row, held, leaf])
+    };
+    // The item is 60 px wide until the leaf is wider.
+    for (after, stops_at) in [(50., "item"), (90., "row")] {
+        let after = boxed(after, 20.);
+        let (tree, root, [row, held, leaf]) = build(200., boxed(40., 20.));
+        // The fast path lays out and records the item in the first turn.
+        let turns = [&[(held, item(210.))][..], &[(leaf, after.clone())]];
+        let (stops, _, layout) = edited_in_turns(tree, root, &turns);
+        let (tree, root, _) = build(210., after);
+        let fresh = turn(tree, root, general_flex_factory, false);
+        assert_eq!(layout, shapes(&fresh), "{stops_at}");
+        let stop = if stops_at == "item" { held } else { row };
+        assert_eq!(stops, [stop], "{stops_at}");
+    }
 }
 
 /// Where a container only had to allow the width it was given, an edit in it stops there while
@@ -862,14 +913,107 @@ fn an_edit_stops_in_a_container_that_still_allows_its_width() {
             let after = boxed(width, 20.);
             let (tree, root, [item, leaf]) = build(around, held(1.), boxed(60., 20.));
             // The fast path lays out and records the item in the first turn.
-            let edits = [(item, held(2.)), (leaf, after.clone())];
-            let (stops, layout) = edited_in_turns(tree, root, &edits);
+            let turns = [&[(item, held(2.))][..], &[(leaf, after.clone())]];
+            let (stops, _, layout) = edited_in_turns(tree, root, &turns);
             let (tree, root, _) = build(around, held(2.), after);
             let fresh = turn(tree, root, general_flex_factory, false);
             assert_eq!(layout, shapes(&fresh), "{width}");
             assert_eq!(stops == [item], stops_inside, "{width} {stops:?}");
         }
     }
+}
+
+/// A box whose widths were read without records of the boxes inside is asked for them again by
+/// the fast path, and a parent laid out in the same turn does not take them for recorded.
+#[test]
+fn widths_asked_again_alone_are_not_taken_for_recorded() {
+    let sized = |width: f32, height: f32| BoxStyle {
+        size: [width, height].map(LengthValue::Px),
+        flex_shrink: 0.,
+        ..container()
+    };
+    let around = |padding| BoxStyle {
+        size: [300., 200.].map(LengthValue::Px),
+        padding: [LengthValue::Px(padding); 4],
+        align_items: AlignItems::Center,
+        ..column()
+    };
+    let held = |padding| BoxStyle {
+        size: [LengthValue::Auto; 2],
+        padding: [LengthValue::Px(padding); 4],
+        ..column()
+    };
+    // Only the width of the item shows how wide the leaf in it is.
+    let clip = BoxStyle {
+        size: [LengthValue::Auto; 2],
+        overflow: [Overflow::Hidden; 2],
+        ..container()
+    };
+    // The fast path has no record of the content height that this grows from. Once an edit in
+    // it was placed alone, the general solver lays out the parent.
+    let beside = BoxStyle {
+        size: [LengthValue::Auto; 2],
+        flex_grow: 1.,
+        ..column()
+    };
+    let build = |outer: BoxStyle, wide: f32, high: f32| {
+        let (mut tree, root) = flat(column(), &[]);
+        let outer = tree.insert(Some(root), outer);
+        let beside = tree.insert(Some(outer), beside.clone());
+        let high = tree.insert(Some(beside), sized(10., high));
+        let inner = tree.insert(Some(outer), held(1.));
+        let clip = tree.insert(Some(inner), clip.clone());
+        let leaf = tree.insert(Some(clip), sized(wide, 20.));
+        (tree, root, [outer, high, leaf])
+    };
+    let (tree, root, [outer, high, leaf]) = build(around(1.), 60., 10.);
+    let turns = [
+        &[(outer, around(2.))][..],
+        &[(high, sized(10., 15.))],
+        &[(leaf, sized(80., 20.))],
+        &[(leaf, sized(100., 20.))],
+        &[(leaf, sized(120., 20.))],
+    ];
+    let (_, _, layout) = edited_in_turns(tree, root, &turns);
+    let (tree, root, _) = build(around(2.), 120., 15.);
+    let fresh = turn(tree, root, general_flex_factory, false);
+    assert_eq!(layout, shapes(&fresh));
+}
+
+/// The fast path answers for the widths of a box asked again alone: they put no question to the
+/// boxes in it.
+#[test]
+fn the_fast_path_answers_for_widths_asked_again_alone() {
+    let sized = |width: f32| BoxStyle {
+        size: [LengthValue::Px(width), LengthValue::Px(10.)],
+        flex_shrink: 0.,
+        ..container()
+    };
+    let held = |padding| BoxStyle {
+        size: [LengthValue::Auto; 2],
+        flex_grow: 1.,
+        flex_basis: LengthValue::Px(0.),
+        padding: [LengthValue::Px(padding); 4],
+        ..container()
+    };
+    let questions = |boxes: usize| {
+        let (mut tree, root) = flat(sized(900.), &[]);
+        let item = tree.insert(Some(root), held(1.));
+        let leaves: Vec<_> = (0..boxes)
+            .map(|_| {
+                let auto = BoxStyle {
+                    size: [LengthValue::Auto; 2],
+                    ..container()
+                };
+                let around = tree.insert(Some(item), auto);
+                tree.insert(Some(around), sized(5.))
+            })
+            .collect();
+        let turns = [&[(item, held(2.))][..], &[(leaves[0], sized(6.))]];
+        edited_in_turns(tree, root, &turns).1
+    };
+    // The layout of the item asks one for each box in it. The widths would ask as many.
+    assert_eq!([10, 40].map(questions), [11, 41]);
 }
 
 fn column() -> BoxStyle {
@@ -1071,6 +1215,8 @@ fn saved_rows_whose_layout_is_replaced_are_not_read() {
 /// resize after it replaces them, and the next ones reuse what the last one laid out.
 #[test]
 fn an_edit_makes_no_resize_after_the_next_dearer() {
+    // More than a question brings up to date, as each counts for sixteen.
+    const COLUMNS: usize = RENEWED_CHILDREN / 16;
     let wide = |width| BoxStyle {
         size: [LengthValue::Px(width), LengthValue::Auto],
         flex_shrink: 0.,
@@ -1079,8 +1225,7 @@ fn an_edit_makes_no_resize_after_the_next_dearer() {
     let asked = |edited: bool| {
         let (mut tree, root) = flat(wide(500.), &[]);
         let list = tree.insert(Some(root), wide(300.));
-        // Their earlier layouts together are more than a question brings up to date.
-        let edits = [(); 40].map(|()| {
+        let edits = [(); COLUMNS].map(|()| {
             let column = tree.insert(Some(list), wide(100.));
             let row = [(); 14].map(|()| tree.insert(Some(column), sized(20.)))[7];
             tree.insert(Some(row), sized(5.))
@@ -1108,7 +1253,7 @@ fn an_edit_makes_no_resize_after_the_next_dearer() {
         [470., 460., 470., 450.].map(|width| turn(root, wide(width)))
     };
     let (edited, plain) = (asked(true), asked(false));
-    assert!(edited[0] >= 40, "{plain:?} {edited:?}");
+    assert!(edited[0] as usize >= COLUMNS, "{plain:?} {edited:?}");
     assert_eq!(edited[1..], plain[1..]);
 }
 

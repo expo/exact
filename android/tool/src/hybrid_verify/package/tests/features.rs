@@ -74,6 +74,30 @@ fn only_a_drag_listener_selects_the_drag_reports() {
 }
 
 #[test]
+fn only_a_listening_scroller_that_snaps_selects_the_snap_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let snaps = r#"scroll-snap-type="y mandatory""#;
+    for (attrs, selected) in [
+        (format!("scrollend=moved {snaps}"), false),
+        ("scrollsnapchange=moved".into(), false),
+        (format!("scrollsnapchange=moved {snaps}"), true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component Hello:\n  state moves = 0\n  action moved:\n    moves = moves + 1\n  view:\n    scroll height=80 {attrs}:\n      text \"Hello\"\n"
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("scroll/SnapChanges.kt"), selected, "{attrs}");
+        assert_eq!(has("SnapChangesStub.kt"), !selected, "{attrs}");
+        let flag = "--cfg=exact_snap_changes";
+        assert_eq!(features.link_flags.contains(&flag), selected, "{attrs}");
+    }
+}
+
+#[test]
 fn only_a_text_with_faces_selects_the_pills() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -284,6 +308,33 @@ fn a_scroll_clip_margin_selects_its_scene_row_and_the_canvas_that_reads_it() {
         assert_eq!(has("ScrollClipStub.kt"), !selected, "{body}");
     }
     assert!(!compile_only_classes(&root).any(|name| name == "ScrollClipKt"));
+}
+
+#[test]
+fn a_hover_look_selects_its_scene_row_and_brings_the_roles_that_it_names() {
+    let dir = tempfile::tempdir().unwrap();
+    for (look, selected, plain) in [
+        ("", false, true),
+        (":\n      :hover:\n        color=\"#ff0000\"", true, true),
+        (
+            ":\n      :hover:\n        background-color=\"AccentColor\"",
+            true,
+            false,
+        ),
+    ] {
+        let body = format!("button \"Add\" background-color=\"red\"{look}");
+        let flags = Features::for_plan(&hello_plan(dir.path(), &body)).link_flags;
+        assert_eq!(
+            flags.contains(&"--cfg=exact_hover_look"),
+            selected,
+            "{look}"
+        );
+        assert_eq!(
+            flags.contains(&"--cfg=exact_no_scene_colours"),
+            plain,
+            "{look}"
+        );
+    }
 }
 
 #[test]
@@ -558,6 +609,8 @@ fn each_box_feature_ships_only_its_own_reader() {
         ("press/PressFeedback.kt", "PressFeedbackStub.kt"),
         ("paint/ImageBlur.kt", "ImageBlurStub.kt"),
         ("keyframes/Keyframes.kt", "KeyframesStub.kt"),
+        ("hover/HoverLook.kt", "HoverLookStub.kt"),
+        ("motion/ExitMotion.kt", "ExitMotionStub.kt"),
     ];
     for (style, selected) in [
         ("", None),
@@ -578,6 +631,19 @@ fn each_box_feature_ships_only_its_own_reader() {
         (
             " animation=\"show 200ms\"\n\nkeyframes show:\n  to opacity=1",
             Some(5),
+        ),
+        (
+            " padding=8 background-color=\"red\":\n      :hover:\n        opacity=0.5",
+            Some(6),
+        ),
+        // No native host draws an outline.
+        (
+            " padding=8 background-color=\"red\":\n      :hover:\n        outline=\"1px solid red\"",
+            None,
+        ),
+        (
+            " -exact-exit-animation=\"hide 200ms\"\n\nkeyframes hide:\n  to opacity=0",
+            Some(7),
         ),
     ] {
         let body = format!("button \"Add\"{style}");

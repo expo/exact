@@ -119,6 +119,25 @@ fn a_plain_button_draws_the_same_caption_in_both_directions() {
 }
 
 #[test]
+fn a_right_to_left_progress_bar_fills_from_the_right() {
+    let bar = |direction: &str| {
+        let page = format!(
+            r#"component App:
+  view:
+    column direction="{direction}":
+      progress value=0.25 aria-label="Load" width=100 height=20
+"#
+        );
+        let frame = painted(&page, (100, 20));
+        (0..100).map(|x| frame.pixel(x, 10)).collect::<Vec<_>>()
+    };
+    let (mut left, right) = (bar("ltr"), bar("rtl"));
+    assert_ne!(left[10], left[90], "a quarter is filled");
+    left.reverse();
+    assert_eq!(left, right);
+}
+
+#[test]
 fn seeded_emergency_wrap_matches_line_breaks_and_the_following_row() {
     let width = exact_linux::font::width("wwwww");
     let render = |text, space, policy| {

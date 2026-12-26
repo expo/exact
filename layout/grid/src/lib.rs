@@ -313,7 +313,7 @@ impl GridFrame {
         // Reconstruct the rows used to fit the grid only when an orthogonal
         // item can resolve its sizing edges differently in the final column.
         if let QuestionKind::Layout(space) | QuestionKind::Measure(space) = &self.kind {
-            let fitted = style.size[0] == LengthValue::Auto
+            let fitted = style.size[0].is_auto()
                 && (space.auto_inline == AutoInline::FitContent
                     || style.display == Display::InlineGrid);
             if self.lanes.is_none() && (fitted || style.uses_intrinsic_keyword(0)) {
@@ -447,7 +447,7 @@ impl GridFrame {
                 if block_independent {
                     let natural_ok = natural_grid_item(ctx.tree, ctx.arena, node, style);
                     let fixed_or_non_stretch = deps.available_block == 0
-                        && (style.size[1] != LengthValue::Auto
+                        && (!style.size[1].is_auto()
                             || !matches!(
                                 geometry.align[1],
                                 AlignSelf::Normal | AlignSelf::Stretch

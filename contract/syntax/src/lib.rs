@@ -196,6 +196,9 @@ pub const HOST_COMMANDS: &[&str] = &[
     "format",
     // @ref LLP 1077 D14 — `haptic("success" | "warning" | "error" | …)`.
     "haptic",
+    // `motion(transition="none")`: the update that this action makes shows its new
+    // values without playing a transition.
+    "motion",
     "openURL",
     "openWindow",
     // `showPane("library")`, `hidePane("library")`: the list of a declared

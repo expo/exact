@@ -474,6 +474,7 @@ pub fn schema() -> ModuleSchema {
                     optional: false,
                     doc: "Camera zoom factor.".into(),
                 }],
+                result: TypeRef::Unit,
                 replay: ViewReplayPolicy::CoalesceLatest,
                 doc: "Adjust live viewfinder zoom.".into(),
             }],

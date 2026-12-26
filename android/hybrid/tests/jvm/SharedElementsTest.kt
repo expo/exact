@@ -25,13 +25,14 @@ object SharedElementsTest {
     fun main(args: Array<String>) {
         val buf = ByteBuffer.wrap(File(args.single()).readBytes()).order(ByteOrder.LITTLE_ENDIAN)
         fun field() = ByteArray(buf.int).also { buf.get(it) }
-        val scene = SceneState()
+        var scene = SceneState()
         var step = ""
-        fun change(expected: String, part: Double = 0.0) {
+        fun change(expected: String, part: Double = 0.0, still: Boolean = false) {
             step = field().decodeToString()
             same(expected, step, "step")
             along(part)
-            scene.applyDelta(field())
+            // The last tail of these scenes. `motion(transition="none")` adds it.
+            scene.applyDelta(if (still) field() + "TMXE".toByteArray() else field())
         }
         fun frame(part: Double) {
             along(part)
@@ -96,6 +97,7 @@ object SharedElementsTest {
         animations(false)
         change("card-1", 0.5)
         same(emptyList<String>(), air(), "no flight with animations off")
+        same(false, scene.shared.flying, "and none that stops the preview of the next Back")
         change("back", 0.5)
         same(emptyList<String>(), air(), "no flight back")
         animations(true)
@@ -113,6 +115,19 @@ object SharedElementsTest {
         scene.shared.held = floatArrayOf(0.5f, 20f, 30f)
         change("back")
         same(listOf("20 30 195 100 0 ff0000ff"), air(), "the picture starts from the page under the finger")
+        frame(1.0)
+
+        // An update that skips its transitions starts no flight, nor one out of a page that Back let go of.
+        change("card-2", still = true)
+        same(false to false, scene.shared.flying to named("photo").animatingLayout, "the picture is in its place")
+        scene.shared.held = floatArrayOf(0.5f, 20f, 30f)
+        change("back", still = true)
+        same(false to false, scene.shared.flying to named("card-2").animatingLayout, "the card is in its place")
+        same(null, scene.shared.held, "the page is let go")
+        change("card-2")
+        same(listOf("0 160 100 80 10 ffff0000"), air(), "the next update flies from the card")
+        frame(1.0)
+        change("back")
         frame(1.0)
 
         // A dialog has a window of its own.
@@ -151,6 +166,42 @@ object SharedElementsTest {
         scene.shared.clear()
         same(emptyList<String>(), air(), "cleared")
         change("back")
+
+        // A label moves from the middle of its row to the start of the field's. The middle of its leading edge
+        // travels, and the label has its new size from the start.
+        scene = SceneState()
+        change("start")
+        change("edit")
+        val scaled = "155 190 79 45 0 0"
+        same(listOf("0 235 100 40 0 0", "155 110 44 25 0 0", scaled, "191 155 44 25 0 0"), air().sorted(), "labels leave")
+        for (still in listOf("none", "zero")) {
+            same(false, named(still).animatingLayout, "a label with the transition $still is in its place at once")
+        }
+        fun duration(testId: String) = Class.forName("exact.android.LayoutNative")
+            .getMethod("duration", Int::class.java).invoke(null, named(testId).id) as Double
+        same(300L, Math.round(duration("label") * 1000), "a label with a transition uses its time")
+        same(250L, Math.round(duration("title") * 1000), "and one without the time of a flight")
+        val query = named("query")
+        same(false, query.animatingLayout, "the field is in its place at once")
+        same(52f to 338f, query.shownX to query.shownWidth, "beside the label")
+        frame(0.5)
+        same(true, "78 110 44 25 0 0" in air(), "half way at the same size")
+        change("edit")
+        val turned = listOf("233 145 79 45 0 0", "78 100 79 45 0 0")
+        same(turned, air().filter { it.endsWith(" 79 45 0 0") }.sorted(), "labels turn round at their new size")
+
+        // A Back gesture that starts during a flight ends it. The label keeps its own transition for the next move.
+        change("edit")
+        scene.shared.land(scene)
+        same(false, scene.shared.flying || named("label").animatingLayout, "the label has landed")
+        change("shift")
+        same(0f to 60f, named("label").let { it.shownX to it.x }, "it moves on from where it landed")
+        same(300L, Math.round(duration("label") * 1000), "in the time of its transition")
+        same(false, scene.shared.flying, "as any other element does")
+        change("edit")
+        change("leave")
+        same(20f, named("kept").run { fontSize }, "the label that stays has its new size")
+        same(false, scene.shared.flying, "a label in the same place does not fly")
         same(false, buf.hasRemaining(), "steps left over")
         println("SharedElementsTest passed")
     }

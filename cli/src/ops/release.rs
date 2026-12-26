@@ -906,6 +906,7 @@ fn publish_web(options: &exact_static_web::Build, toolchain: &str) -> exact_op::
         toolchain,
         previous: None,
         app_source_maps: false,
+        surfaces: Some(crate::web_surfaces::compile),
     };
     // Compressing every file is slow, so only the largest page is measured.
     let mut envelope = exact_static_web::build_recorded_with_measure(
@@ -964,7 +965,17 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
         return Outcome::refused(envelope.findings);
     }
     result["bundle"] = json!(options.out.display().to_string());
-    for key in ["route_loading", "largest_page"] {
+    // A server needs the policies, statuses and workers beside the artifacts.
+    for key in [
+        "route_loading",
+        "largest_page",
+        "statuses",
+        "regions",
+        "head_policies",
+        "reader_policies",
+        "reader_worker",
+        "local_workers",
+    ] {
         if let Some(value) = envelope.result.get(key) {
             result[key] = value.clone();
         }
