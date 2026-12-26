@@ -69,6 +69,20 @@ fn a_text_range_ends_with_the_text_it_was_taken_from() {
 }
 
 #[test]
+#[ignore = "measures the text of AppKit fields on both session owners"]
+fn fields_and_scrollers_answer_where_they_are() {
+    let app = include_str!("../../../../apple/tool/tests/fields/measured.contract");
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "Measured",
+            &with_list(app),
+            include_str!("MeasuredWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "compares a native clip and authored padding on both delivery paths"]
 fn editor_insets_on_appkit() {
     for worker in [true, false] {

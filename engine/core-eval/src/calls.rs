@@ -207,6 +207,7 @@ roster! {
     Fragment => fragment,
     Frame => frame,
     RangeFrame => range_frame,
+    ScrollMetrics => scroll_metrics,
     Measure => measure,
     T => t,
 }
@@ -331,6 +332,10 @@ impl Args<'_> {
     }
     fn measure(&mut self) -> Result<Value, Trap> {
         self.scope.geometry(Stdlib::Measure, self.values, self.pc)
+    }
+    fn scroll_metrics(&mut self) -> Result<Value, Trap> {
+        self.scope
+            .geometry(Stdlib::ScrollMetrics, self.values, self.pc)
     }
     fn element_from_point(&mut self) -> Result<Value, Trap> {
         self.scope

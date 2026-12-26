@@ -64,6 +64,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if kind != Kind::Scroll || session.handler(id, EventKind::Scroll).is_some() {
             return None;
         }
+        // An action can ask for the position in the middle of a gesture.
+        #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+        if self.reads_scroll_metrics() {
+            return None;
+        }
         if const { SELECT & WINDOWS != 0 } && session.window_position(id).is_some() {
             return session.window_quiet_interval(id);
         }
@@ -569,26 +574,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 port.maximum
             }
         } else {
-            let (origin, client, side) = if horizontal {
-                (port.left, port.width, 1)
+            let (client, side) = if horizontal {
+                (port.width, 1)
             } else {
-                (port.top, port.height, 2)
+                (port.height, 2)
             };
             let padding = match style.padding[side] {
                 exact_core::style_ir::StyleValue::Length(units) => f64::from(units) / 64.,
                 _ => 0.,
             };
-            let order = session.reader().child_order(id);
-            let mut extent = 0.0_f64;
-            for child in (0..order.len()).filter_map(|i| core.layout_output(order.get(i)?)) {
-                let r = child.rect;
-                let edge = if horizontal {
-                    r.x + r.width
-                } else {
-                    r.y + r.height
-                };
-                extent = extent.max(f64::from(edge) / 64. - f64::from(origin));
-            }
+            let extent = Self::children_end(session, id, &port, horizontal);
             (extent + padding - f64::from(client)).max(0.)
         };
         drop(style);
@@ -619,6 +614,29 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             previous.max(0.) != offset,
             prior_action,
         )))
+    }
+
+    /// Where the children of a scroller end, from the start of its port.
+    pub(crate) fn children_end(
+        session: &exact_core_plan::Session<DATA, SELECT>,
+        id: SlotId,
+        port: &exact_core::layout_seam::ScrollPort,
+        horizontal: bool,
+    ) -> f64 {
+        let core = session.core();
+        let origin = if horizontal { port.left } else { port.top };
+        let order = session.reader().child_order(id);
+        let mut extent = 0.0_f64;
+        for child in (0..order.len()).filter_map(|i| core.layout_output(order.get(i)?)) {
+            let r = child.rect;
+            let edge = if horizontal {
+                r.x + r.width
+            } else {
+                r.y + r.height
+            };
+            extent = extent.max(f64::from(edge) / 64. - f64::from(origin));
+        }
+        extent
     }
 
     fn scroll_action(

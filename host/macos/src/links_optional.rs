@@ -89,6 +89,12 @@ struct MacScrollGeometry {
   func retry(_ host: SessionView) {}
 }
 "#);
+    if selected.range_frame {
+        exact_apple_tool::build::range_frames::emit(selected.view_prefix(), header, swift);
+        swift.push_str(include_str!("../swift/RangeFrames.swift"));
+    } else {
+        swift.push_str("@inline(__always) func attachRangeReader(_: SessionView, _: UnsafeMutableRawPointer) {}\n");
+    }
     if let Some(prefix) = list_placement_prefix(selected) {
         let worker = selected.worker_engine;
         let result = if worker { "bool" } else { "void" };

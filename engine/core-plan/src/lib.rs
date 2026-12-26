@@ -114,6 +114,10 @@ const VIDEO_PICTURE: bool = cfg!(any(
 const REVEAL_RESULTS: bool = cfg!(any(not(exact_core_product), exact_reveal_results));
 /// Whether a field gives an action its range and takes it back (LLP 1258.001 D3.2).
 const TEXT_RANGES: bool = cfg!(any(not(exact_core_product), exact_text_ranges));
+/// Whether an action can ask where a scroller is.
+pub const SCROLL_METRICS: bool = cfg!(any(not(exact_core_product), exact_scroll_metrics));
+/// Whether an action can ask the host where a field draws a range of its text.
+pub const RANGE_FRAMES: bool = cfg!(any(not(exact_core_product), exact_range_frames));
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
 
 /// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
@@ -137,7 +141,7 @@ pub use queries::{
     hears_paste, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
     open_url_required, paste_html_required, root_font_command_required, route_sheets,
     share_html_required, share_required, shares_stream, shares_streams, sounds_required,
-    surface_resource_reads, uses_range_frame, FRAME_EVENTS,
+    surface_resource_reads, uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -170,7 +174,9 @@ pub use exact_scroll_placement::{
     Ack as PlacementAck, Payload as PlacementPayload, Request as PlacementRequest,
 };
 #[cfg(not(exact_core_no_std))]
-pub use state::hooks::{geometry_record, ActionHook, CanonicalPlanOptions, RootSettings};
+pub use state::hooks::{
+    geometry_record, ActionHook, CanonicalPlanOptions, Geometry, RangeReader, RootSettings,
+};
 #[cfg(not(exact_core_product))]
 pub use state::DevelopmentLaunch;
 #[cfg(exact_host_appkit)]
@@ -814,6 +820,8 @@ impl Links {
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.compositionend"))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
+                .or_else(|| metadata(SCROLL_METRICS && apple && key == "stdlib.scrollMetrics"))
+                .or_else(|| metadata(RANGE_FRAMES && apple && key == "stdlib.rangeFrame"))
                 .or_else(|| metadata(support::ATOM_PRESS && (apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.atompress"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,

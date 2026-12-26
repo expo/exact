@@ -841,6 +841,7 @@ pub(crate) fn scroll_drag_start(plan: &Plan) -> bool {
 /// only for authored callbacks (LLP 1172.005 E2).
 pub fn reports(plan: &Plan) -> bool {
     has_node(plan, NodeType::List)
+        || exact_core_plan::uses_scroll_metrics(plan)
         || plan.handlers.iter().any(|handler| {
             matches!(
                 handler.event,
@@ -1213,8 +1214,9 @@ pub mod inset_readers;
 pub(crate) use inset_readers::style_reads;
 use inset_readers::{reads_local_safe_area, reads_window_safe_area};
 
+/// `scrollMetrics` leaves out what a bar covers, which only the scroll view knows.
 pub fn geometry_scroll(plan: &Plan) -> bool {
-    reads_resource(plan, "exactGeometry", &["scroll"])
+    reads_resource(plan, "exactGeometry", &["scroll"]) || exact_core_plan::uses_scroll_metrics(plan)
 }
 
 pub fn viewport(plan: &Plan) -> bool {
