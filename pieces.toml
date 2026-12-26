@@ -2214,6 +2214,7 @@ grow = [
   [38, "Open a dialog from a menu item on every host. An item of an iOS menu can carry `commandfor` and `command=\"show-modal\"`."],
   [129, "An iOS or macOS app with signed updates draws each svg in the shape of the plan that runs, and it refuses an update whose drawings or font table it cannot take, by name."],
   [2, "A package view on iOS and macOS receives a prop that is one of several names."],
+  [290, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
 ]
 
 [[piece]]
@@ -3880,6 +3881,7 @@ grow = [
     [5, "Keep the readback staging preference across Vulkan recovery (LLP 1187 D2)."],
     [202, "Reuse bounded CPU stroke coverage and test invalidation and eviction (LLP 1187 D5)."],
     [31, "Retain a single overlay replay through completion (LLP 1231.000 D11)."],
+  [949, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
 ]
 
 [[piece]]
@@ -4051,6 +4053,7 @@ grow = [
   [43, "Preview and package a game with the files it declares. A name in `files` may begin with ./ in the web preview and in a delivery, as `html` may."],
   [1, "An Android app can play, schedule and change its own short sounds."],
   [27, "Allow the loader of an app's own provider in the reload policy. The provider that an author writes in Rust for a desktop app is a library in the program's folder, which the program loads."],
+  [199, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
 ]
 
 [[piece]]
@@ -5393,7 +5396,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1383
+ceiling = 1384
 
 [[piece]]
 path = "host/windows/app"
@@ -6684,6 +6687,7 @@ grow = [
   [6, "Open a dialog from a menu item on every host. An item of an iOS menu can carry `commandfor` and `command=\"show-modal\"`."],
   [29, "An iOS or macOS app with signed updates draws each svg in the shape of the plan that runs, and it refuses an update whose drawings or font table it cannot take, by name."],
   [284, "The Mac shows the root tabs of an app in the sidebar of its window, with keyboard and accessibility selection."],
+  [3, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
 ]
 
 [[piece]]
