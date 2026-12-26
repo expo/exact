@@ -5,9 +5,18 @@ extension ExactMacAppDelegate {
       fatalError("missing card window or wrong engine")
     }
     func find(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
-    func view(_ name: String) -> NSView { host.views[find(name)!]! }
+    func check(_ ok: Bool, _ message: @autoclosure () -> String) {
+      if !ok { fatalError(message()) }
+    }
+    func view(_ name: String) -> NSView {
+      guard let view = find(name).flatMap({ host.views[$0] }) else { fatalError("no view \(name)") }
+      return view
+    }
     func scroll(_ name: String) -> SceneScrollView {
-      view(name).enclosingScrollView as! SceneScrollView
+      guard let scroll = view(name).enclosingScrollView as? SceneScrollView else {
+        fatalError("no swipe around \(name)")
+      }
+      return scroll
     }
     func at(_ view: NSView) -> NSPoint {
       view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
@@ -16,7 +25,9 @@ extension ExactMacAppDelegate {
     func until(_ label: String, _ ready: () -> Bool) {
       let deadline = Date().addingTimeInterval(15)
       while !ready() {
-        if Date() > deadline { fatalError("waiting for \(label)") }
+        if Date() > deadline {
+          fatalError("waiting for \(label), cards at \(["A short story", "An essay"].map(edge))")
+        }
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
       }
     }
@@ -45,9 +56,9 @@ extension ExactMacAppDelegate {
     let width = view("\(cards[0])-delete").frame.width
     func open(_ name: String) -> Bool { abs(edge(name) - (closed - width)) < 1 }
     func shut(_ name: String) -> Bool { abs(edge(name) - closed) < 1 }
-    precondition(cards.allSatisfy { shut($0) } && width > 40, "a card starts open")
+    check(cards.allSatisfy { shut($0) } && width > 40, "a card starts open")
     let shadow = appOuterShadowCarriers(host, scroll(cards[0]).nodeId)
-    precondition(shadow.count == 1, "the card lost its shadow")
+    check(shadow.count == 1, "the card has \(shadow.count) shadows")
 
     swipe(cards[0], -60)
     until("the first card's Delete") { open(cards[0]) }
@@ -70,8 +81,8 @@ extension ExactMacAppDelegate {
     swipe(cards[2], -scroll(cards[2]).bounds.width * 0.7)
     until("a full swipe to delete") { find(cards[2]) == nil }
     until("Delete for VoiceOver") { actions(cards[1]).map(\.name) == ["Delete"] }
-    precondition(actions(cards[1])[0].handler?() == true, "Delete refused")
+    check(actions(cards[1])[0].handler?() == true, "Delete refused")
     until("VoiceOver's Delete") { find(cards[1]) == nil }
-    precondition(find(cards[0]) != nil && shut(cards[0]), "another card went")
+    check(find(cards[0]) != nil && shut(cards[0]), "another card went")
   }
 }
