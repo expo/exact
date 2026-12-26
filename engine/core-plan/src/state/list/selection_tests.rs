@@ -1,5 +1,6 @@
 //! Selection in a list whose rows stay unmounted outside its window.
 use super::super::section_tests::Dice;
+use super::super::selection::keys;
 use super::*;
 
 #[test]
@@ -106,6 +107,144 @@ fn selection_normalizes_initial_keys_and_leaves_unbound_presses_alone() {
             assert_eq!(s.slot(SlotsId(0)), Some(&original));
             assert_eq!(s.slot(SlotsId(1)), Some(&Value::Number(1.)));
         }
+    }
+}
+
+/// What an `NSTableView` of thirty rows selected on macOS 27.2 after the same clicks and keys.
+/// A number is a click, with `^` for Command and `+` for Shift; a key in capitals has Shift; `far`
+/// has Option; `!` takes rows out of the selection's reach; `=` is a selection that the app sets.
+#[test]
+fn clicks_and_keys_select_what_appkits_table_selects() {
+    let source = r#"component App:
+  state selected: number[] = []
+  state locked: number[] = []
+  action set(ids: number[]):
+    selected = ids
+  action lock(ids: number[]):
+    locked = ids
+  view:
+    list virtualized=true bind=selected height=100 testId="rows":
+      for i in range(30) key=i:
+        button `${i}` disabled=locked.includes(i) height=20 testId=`row-${i}`
+"#;
+    let one = &source.replace("selected: number[] = []", "selected: number? = none");
+    let one = &one.replace("set(ids: number[])", "set(ids: number?)");
+    let all: Vec<_> = (0..30).collect();
+    let but = |off: &[usize]| all.iter().copied().filter(|i| !off.contains(i)).collect();
+    let from = |i: usize| all[i..].to_vec();
+    for (steps, selected) in [
+        ("down", vec![0]),
+        ("DOWN", vec![0]),
+        ("up", vec![29]),
+        ("UP", vec![29]),
+        ("28 down down", vec![29]),
+        ("29 DOWN UP UP", vec![27, 28, 29]),
+        ("0 up", vec![0]),
+        ("5 DOWN DOWN UP", vec![5, 6]),
+        ("5 DOWN DOWN UP UP UP", vec![4, 5]),
+        ("5 +8 down", vec![9]),
+        ("5 +8 up", vec![7]),
+        ("8 +5 down", vec![6]),
+        ("8 +5 up", vec![4]),
+        ("3 ^9 ^6 down", vec![7]),
+        ("3 ^9 ^6 DOWN", vec![3, 6, 7, 9]),
+        ("3 ^9 ^6 DOWN DOWN", vec![3, 6, 7, 8, 9]),
+        ("3 ^9 ^6 DOWN DOWN UP UP", vec![3, 6, 7]),
+        ("3 ^9 ^6 UP UP UP", vec![2, 3, 4, 5, 6, 9]),
+        ("3 ^9 ^6 ^6 DOWN", vec![3, 9, 10]),
+        ("3 ^9 ^6 ^9 UP", vec![3, 5, 6]),
+        ("5 +8 ^6 UP", vec![5, 7]),
+        ("5 ^6 DOWN", vec![5, 6, 7]),
+        ("5 ^6 UP", vec![5]),
+        ("6 ^5 DOWN", vec![6]),
+        ("5 ^7 ^6 DOWN DOWN", vec![5, 6, 7, 8]),
+        ("=4,10 down", vec![11]),
+        ("=4,10 UP", vec![4, 9, 10]),
+        ("9 =4,10 DOWN", vec![4, 10, 11]),
+        ("!1 0 DOWN", vec![0, 2]),
+        ("!1 0 DOWN UP", vec![0]),
+        ("!1 0 down up", vec![0]),
+        ("!0 1 up", vec![1]),
+        ("!6,7 5 down", vec![8]),
+        ("!6 4 DOWN DOWN DOWN UP", vec![4, 5, 7]),
+        ("!6 4 DOWN DOWN DOWN UP UP UP UP", vec![3, 4]),
+        ("10 far-down", vec![29]),
+        ("10 far-up", vec![0]),
+        ("10 far-DOWN", from(10)),
+        ("5 +8 far-UP", (0..9).collect()),
+        ("8 +5 far-DOWN", from(5)),
+        ("3 ^6 far-DOWN", from(6)),
+        ("!2,20 all", but(&[2, 20])),
+        ("all down", vec![29]),
+        ("all up", vec![28]),
+        ("all UP UP", but(&[28, 29])),
+        ("9 all +5", vec![5, 6, 7, 8, 9]),
+        ("2 ^4 +6", vec![2, 4, 5, 6]),
+        ("2 ^8 +6", vec![2, 6, 7, 8]),
+        ("8 ^2 +6", vec![2, 3, 4, 5, 6, 8]),
+        ("5 ^6 +9", vec![6, 7, 8, 9]),
+        ("2 ^5 +7 +4", vec![2, 4, 5]),
+        ("4 DOWN DOWN DOWN +2", vec![2, 3, 4]),
+        ("4 down down +9", vec![6, 7, 8, 9]),
+        ("5 ^6 UP +9", vec![5, 6, 7, 8, 9]),
+        ("=4,10 +13", vec![4, 10, 11, 12, 13]),
+        ("=4,10 DOWN +13", vec![4, 11, 12, 13]),
+        ("3 ^6 ^9 ^9 +11", vec![3, 6, 7, 8, 9, 10, 11]),
+        ("+5", vec![0, 1, 2, 3, 4, 5]),
+        ("2 ^5 ^+8", vec![2, 5, 8]),
+        ("one 10 +12", vec![12]),
+        ("one 10 ^14", vec![14]),
+        ("one 14 ^14", vec![]),
+        ("one 5 DOWN down UP", vec![6]),
+        ("one 5 all", vec![5]),
+        ("one 4 4", vec![4]),
+    ] {
+        let single = steps.starts_with("one");
+        let mut s = selection_session(if single { one } else { source });
+        let list = s.target("rows").unwrap();
+        for step in steps.split(' ').filter(|step| *step != "one") {
+            let far = step.starts_with("far-");
+            let word = step.trim_start_matches("far-");
+            let rows = |ids: &str| {
+                let ids = ids.split(',').map(|i| Value::Number(i.parse().unwrap()));
+                [Value::list(ids.collect())]
+            };
+            let key = match word {
+                "all" => keys::ALL,
+                "down" => 0,
+                "up" => keys::UP,
+                "DOWN" => keys::EXTEND,
+                "UP" => keys::UP | keys::EXTEND,
+                word if word.starts_with('=') => {
+                    s.action(ActionsId(0), &rows(&word[1..])).unwrap();
+                    continue;
+                }
+                word if word.starts_with('!') => {
+                    s.action(ActionsId(1), &rows(&word[1..])).unwrap();
+                    continue;
+                }
+                word => {
+                    let flags = u8::from(word.contains('+')) | u8::from(word.contains('^')) * 8;
+                    let row = word.trim_start_matches(['^', '+']);
+                    let row = format!("row-{row}");
+                    show(&mut s, list, &row);
+                    select_row(&mut s, &row, flags);
+                    continue;
+                }
+            };
+            let key = key | if far { keys::TO_END } else { 0 };
+            let (changed, reached) = s.move_selection(list, key, None).unwrap();
+            changed.unwrap();
+            assert_eq!(reached.is_some(), !(single && word == "all"), "{steps}");
+        }
+        let kept = match s.slot(SlotsId(0)).unwrap() {
+            Value::List(keys) => keys.iter().map(|k| k.as_number().unwrap()).collect(),
+            Value::Option(key) => key.iter().map(|k| k.as_number().unwrap()).collect(),
+            other => panic!("{other:?}"),
+        };
+        let selected: Vec<_> = selected.into_iter().map(|i: usize| i as f64).collect();
+        let kept: Vec<f64> = kept;
+        assert_eq!(kept, selected, "{steps}");
     }
 }
 
@@ -300,16 +439,15 @@ fn selection_rejects_an_oversized_gesture_without_moving_the_anchor() {
 
 #[test]
 fn selection_forgets_a_deleted_anchor() {
-    let mut s = selection_session(LETTERS);
+    let mut s = selection_session(&LETTERS.replace("string[2]", "string[]"));
     select_row(&mut s, "A", 0);
     select_row(&mut s, "C", 8);
     s.action(ActionsId(0), &[]).unwrap();
     s.action(ActionsId(1), &[]).unwrap();
-    select_row(&mut s, "D", 1);
-    assert_eq!(
-        s.slot(SlotsId(0)),
-        Some(&Value::list(vec![Value::str("D")]))
-    );
+    // The range starts at the last row that is still selected.
+    select_row(&mut s, "B", 1);
+    let rows = ["A", "B"].map(Value::str);
+    assert_eq!(s.slot(SlotsId(0)), Some(&Value::list(rows.into())));
 }
 
 #[test]

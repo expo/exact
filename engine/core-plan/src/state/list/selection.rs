@@ -146,13 +146,40 @@ fn retained_position(i: usize, edit: &exact_core_regions::template::Occurrences)
     .then_some(i)
 }
 
-pub(in crate::state) struct RowSelection<'a> {
+pub(in crate::state) struct ListSelection<'a> {
     list: &'a List,
     binding: Binding,
     value: Value,
+    /// The row where a range starts. The row that the arrow keys go on from follows it after a
+    /// NUL when it is another one.
     anchor: Value,
-    row: usize,
     maximum: usize,
+}
+
+pub(in crate::state) struct RowSelection<'a> {
+    list: ListSelection<'a>,
+    row: usize,
+}
+
+/// The bits of a key that a focused list answers. `ListKeys.swift` writes the same ones.
+pub(super) mod keys {
+    /// Towards the first row, and not the last.
+    pub const UP: u8 = 1;
+    /// Shift: the rows that are selected stay.
+    pub const EXTEND: u8 = 2;
+    /// Option: as far as the list goes.
+    pub const TO_END: u8 = 4;
+    /// Select All.
+    pub const ALL: u8 = 8;
+}
+
+/// What a click or a key does to the selected rows.
+#[derive(Clone, Copy)]
+enum Step {
+    Only(usize),
+    Toggle(usize),
+    Range(usize),
+    Key(u8),
 }
 
 impl State {
@@ -193,13 +220,38 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         selected: bool,
         now: Option<f64>,
     ) -> Option<Result<Vec<SlotsId>, ActionError>> {
-        let row = self.row_selection(target)?;
-        let (action, args) = row.change(false, true, Some(selected), &|_| false);
-        let context = row.list.site.context.clone();
+        let RowSelection { list, row } = self.row_selection(target)?;
+        let held = list.binding.held(&list.value).unwrap_or_default();
+        let toggles = list.list.selected_positions(held).contains(&row) != selected;
+        let step = toggles.then_some(Step::Toggle(row));
+        let (action, args, _) = list.change(step, &|_| false);
+        let context = list.list.site.context.clone();
         let missing = ActionError::Event(EventError::UnknownTarget(target));
         Some(self.sampled(now, missing, |s| {
             s.invoke(action, &args, context, |_, _| Ok(()))
         }))
+    }
+
+    /// Answer a key of a focused list as AppKit's table does. The second result is the row that
+    /// the key reached.
+    pub fn move_selection(
+        &mut self,
+        list: SlotId,
+        key: u8,
+        now: Option<f64>,
+    ) -> Option<(Result<Vec<SlotsId>, ActionError>, Option<usize>)> {
+        let selection = self.list_selection(self.list(list)?)?;
+        if !selection.editing() {
+            return None;
+        }
+        let step = Some(Step::Key(key));
+        let (action, args, reached) = selection.change(step, &self.refusals(selection.list));
+        let context = selection.list.site.context.clone();
+        let missing = ActionError::Event(EventError::UnknownTarget(list));
+        let changed = self.sampled(now, missing, |s| {
+            s.invoke(action, &args, context, |_, _| Ok(()))
+        });
+        Some((changed, reached))
     }
 
     pub(in crate::state) fn press_row(
@@ -211,16 +263,24 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             Some(Value::Record(fields)) => fields.get(i) == Some(&Value::Bool(true)),
             _ => false,
         };
+        let RowSelection { list, row } = row;
         // A second tap on iOS takes a row out of several, and keeps the only one.
-        let extend = flag(3) || cfg!(target_os = "ios") && !row.binding.single;
-        let list = row.list;
-        let (action, args) = if flag(0) && crate::lists::refuses_rows(&self.plan, list.site.region)
-        {
-            row.change(true, extend, None, &|i| self.refuses_selection(list, i))
+        let step = if flag(3) {
+            Step::Toggle(*row)
+        } else if flag(0) {
+            Step::Range(*row)
+        } else if cfg!(target_os = "ios") && !list.binding.single {
+            Step::Toggle(*row)
         } else {
-            row.change(flag(0), extend, None, &|_| false)
+            Step::Only(*row)
         };
-        (action, args, list.site.context.clone())
+        let (action, args, _) = list.change(Some(step), &self.refusals(list.list));
+        (action, args, list.list.site.context.clone())
+    }
+
+    fn refusals<'s>(&'s self, list: &'s List) -> impl Fn(usize) -> bool + 's {
+        let any = crate::lists::refuses_rows(&self.plan, list.site.region);
+        move |row| any && self.refuses_selection(list, row)
     }
 
     /// A range leaves out a disabled row, also one that is not built. AppKit's table does the
@@ -280,6 +340,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub(in crate::state) fn row_selection(&self, target: SlotId) -> Option<RowSelection<'_>> {
         let wrapper = self.core.layout_output(target)?.parent?;
         let list = self.list(self.core.layout_output(wrapper)?.parent?)?;
+        let Child::Row(row) = list.mounted.iter().find(|m| m.slot == Some(wrapper))?.child else {
+            return None;
+        };
+        let list = self.list_selection(list)?;
+        Some(RowSelection { list, row })
+    }
+
+    fn list_selection<'s>(&'s self, list: &'s List) -> Option<ListSelection<'s>> {
         let binding = Binding::at(&self.plan, list.site.region)?;
         let read = |slot| {
             bound(
@@ -290,15 +358,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             )
         };
         let value = read(binding.keys)?;
-        let Child::Row(row) = list.mounted.iter().find(|m| m.slot == Some(wrapper))?.child else {
-            return None;
-        };
         let anchor = read(binding.anchor)?;
         let mut ty = self.plan.slot(binding.keys).ty;
         if matches!(value, Value::Option(_)) {
             ty = self.plan.type_(ty).elem?;
         }
-        Some(RowSelection {
+        Some(ListSelection {
             maximum: self
                 .plan
                 .list_maximum(ty)
@@ -307,64 +372,148 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             binding,
             value,
             anchor,
-            row,
         })
     }
 }
 
 impl RowSelection<'_> {
     pub(in crate::state) fn editing(&self) -> bool {
+        self.list.editing()
+    }
+}
+
+impl ListSelection<'_> {
+    fn editing(&self) -> bool {
         self.binding.held(&self.value).is_some()
     }
 
+    /// The action that a step takes, and the row that it reached. The rules are those of AppKit's
+    /// table (`NSTableView`), which leaves out each row that its delegate refuses.
     fn change(
         &self,
-        shift: bool,
-        extend: bool,
-        set: Option<bool>,
+        step: Option<Step>,
         refuses: &dyn Fn(usize) -> bool,
-    ) -> (ActionsId, Vec<Value>) {
-        let index = self.list.index.borrow();
-        let held = self.binding.held(&self.value).unwrap_or_default();
-        let before = self.list.selected_positions(held);
-        // One key can only be replaced, or taken away again from its own row.
-        let single = self.binding.single;
-        let (shift, extend) = (
-            shift && !single,
-            extend && !(single && !before.contains(&self.row)),
-        );
-        let anchor = if shift {
-            let anchor = self.anchor.as_str().and_then(|id| index.position(id));
-            anchor.unwrap_or(self.row)
-        } else {
-            self.row
+    ) -> (ActionsId, Vec<Value>, Option<usize>) {
+        let (list, action) = (self.list, self.binding.action);
+        let before = list.selected_positions(self.binding.held(&self.value).unwrap_or_default());
+        let Some((selected, anchor, lead)) =
+            step.and_then(|step| self.stepped(step, &before, refuses))
+        else {
+            return (action, vec![self.value.clone(), self.anchor.clone()], None);
         };
-        // The anchor stays selected when the app disables it later.
-        let kept = before.contains(&anchor);
-        let mut selected = if extend { before } else { BTreeSet::new() };
-        let action = self.binding.action;
-        let unchanged = || (action, vec![self.value.clone(), self.anchor.clone()]);
-        if set == Some(selected.contains(&self.row)) {
-            return unchanged();
-        }
-        if shift || !selected.remove(&self.row) {
-            for i in anchor.min(self.row)..=anchor.max(self.row) {
-                if (i != anchor || !kept) && refuses(i) {
-                    continue;
+        let keys = selected.into_iter().map(|i| list.row(i).key.clone());
+        let next = self.binding.selection(&self.value, keys);
+        let id = |i: usize| list.row(i).identity.clone();
+        let ends = match (anchor, lead) {
+            (Some(anchor), Some(lead)) if anchor != lead => format!("{}\0{}", id(anchor), id(lead)),
+            (_, lead) => lead.map(id).unwrap_or_default(),
+        };
+        (action, vec![next, Value::str(&ends)], lead)
+    }
+
+    /// The selected rows after a step, the row where the next range starts, and the row that the
+    /// arrow keys go on from. `None` is a step that changes nothing.
+    #[allow(clippy::type_complexity)]
+    fn stepped(
+        &self,
+        step: Step,
+        before: &BTreeSet<usize>,
+        refuses: &dyn Fn(usize) -> bool,
+    ) -> Option<(BTreeSet<usize>, Option<usize>, Option<usize>)> {
+        let len = self.list.len();
+        let single = self.binding.single;
+        let (anchor, lead) = {
+            let ends = self.anchor.as_str().unwrap_or_default();
+            let (anchor, lead) = ends.split_once('\0').unwrap_or((ends, ends));
+            let index = self.list.index.borrow();
+            let find = |id| index.position(id).filter(|i| before.contains(i));
+            (find(anchor), find(lead).or(before.last().copied()))
+        };
+        // The nearest row beyond `from`, or from the edge of the list, that can be selected.
+        let next = |from: Option<usize>, up: bool| {
+            let takes = |i: &usize| before.contains(i) || !refuses(*i);
+            if up {
+                (0..from.unwrap_or(len)).rev().find(takes)
+            } else {
+                (from.map_or(0, |i| i + 1)..len).find(takes)
+            }
+        };
+        let only = |row| (BTreeSet::from([row]), Some(row), Some(row));
+        let (selected, from, lead) = match step {
+            Step::Toggle(row) if before.contains(&row) => {
+                let mut selected = before.clone();
+                selected.remove(&row);
+                let last = selected.last().copied();
+                (selected, last, last)
+            }
+            Step::Only(row) | Step::Toggle(row) | Step::Range(row) if single => only(row),
+            Step::Only(row) => only(row),
+            Step::Toggle(row) => {
+                let mut selected = before.clone();
+                selected.insert(row);
+                (selected, Some(row), Some(row))
+            }
+            Step::Range(row) => {
+                // The new range takes the place of the run that holds its first row.
+                let from = anchor.or(lead).or_else(|| next(None, false)).unwrap_or(row);
+                let mut selected = before.clone();
+                for up in [true, false] {
+                    let mut at = Some(from);
+                    while let Some(i) = at.filter(|i| before.contains(i)) {
+                        selected.remove(&i);
+                        at = next(at, up);
+                    }
                 }
-                selected.insert(i);
-                if selected.len() > self.maximum {
-                    // A partial range could send the wrong keys to a batch action.
-                    return unchanged();
+                let range = from.min(row)..=from.max(row);
+                selected.extend(range.filter(|i| *i == from && before.contains(i) || !refuses(*i)));
+                (selected, Some(from), Some(row))
+            }
+            Step::Key(keys::ALL) if single => return None,
+            Step::Key(keys::ALL) => {
+                let selected: BTreeSet<_> = (0..len).filter(|i| !refuses(*i)).collect();
+                let last = selected.last().copied();
+                (selected, anchor, last)
+            }
+            Step::Key(key) => {
+                let up = key & keys::UP != 0;
+                let extend = key & keys::EXTEND != 0 && !single;
+                let to = if key & keys::TO_END != 0 {
+                    next(None, !up)
+                } else {
+                    next(lead, up)
+                };
+                let to = to.or(lead)?;
+                match lead {
+                    Some(lead) if extend && key & keys::TO_END != 0 => {
+                        let range = lead.min(to)..=lead.max(to);
+                        let selected = range.filter(|i| before.contains(i) || !refuses(*i));
+                        (selected.collect(), anchor, Some(to))
+                    }
+                    Some(lead) if extend => {
+                        let mut selected = before.clone();
+                        let behind = next(Some(lead), !up).filter(|i| before.contains(i));
+                        let mut end = to;
+                        if behind.is_none() && to != lead && before.contains(&to) {
+                            selected.remove(&lead);
+                        } else {
+                            selected.insert(to);
+                            // It goes on to the end of a run that it meets.
+                            while let Some(i) = next(Some(end), up).filter(|i| before.contains(i)) {
+                                end = i;
+                            }
+                        }
+                        (selected, anchor, Some(end))
+                    }
+                    _ => only(to),
                 }
             }
+        };
+        // A partial range could send the wrong keys to a batch action.
+        if selected.len() > self.maximum {
+            return None;
         }
-        let selected = selected.into_iter().map(|i| self.list.row(i).key.clone());
-        let next = self.binding.selection(&self.value, selected);
-        (
-            action,
-            vec![next, Value::str(&self.list.row(anchor).identity)],
-        )
+        let from = from.filter(|i| selected.contains(i)).or(lead);
+        Some((selected, from, lead))
     }
 }
 
@@ -475,7 +624,6 @@ impl data::Staging<'_> {
             self.stage_bound(turn, locals, site, binding.anchor, Value::str(""))?;
             return Ok(false);
         };
-        let mut clear_anchor = false;
         let next = if let Some(list) = unchanged {
             list.ordered(&binding, previous, values)
         } else {
@@ -502,16 +650,12 @@ impl data::Staging<'_> {
                 })
             })?;
             let retained = |id: &str| retained_position(index.as_ref()?.position(id)?, &found);
-            let origin = read(binding.anchor)?;
-            let origin = origin.as_str().unwrap_or_default();
-            let mut anchored = origin.is_empty() || retained(origin).is_some();
             let mut wanted: BTreeMap<_, _> = values
                 .iter()
                 .filter_map(|v| Some((key_identity(v)?, v)))
                 .collect();
             let mut selected = BTreeMap::new();
             for (pos, row) in &found.keyed {
-                anchored |= row.identity == origin;
                 if wanted.remove(&row.identity).is_some() {
                     selected.insert(*pos, row.key.clone());
                 }
@@ -521,13 +665,9 @@ impl data::Staging<'_> {
                     selected.insert(i, key.clone());
                 }
             }
-            clear_anchor = !anchored;
             binding.selection(previous, selected.into_values())
         };
         let reordered = previous != &next;
-        if clear_anchor {
-            self.stage_bound(turn, locals, site, binding.anchor, Value::str(""))?;
-        }
         if reordered {
             self.stage_bound(turn, locals, site, binding.keys, next)?;
         }
