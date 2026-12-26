@@ -702,7 +702,8 @@ fn box_and_ring(image: &Pixels, lane: usize) -> Option<([usize; 4], [usize; 4])>
 }
 
 /// A negative delay starts each transition halfway, and its length holds it there for a capture.
-/// The fourth shadow gets wider while its box grows, and the last box is see-through.
+/// The fourth shadow gets wider while its box grows, and the last box is see-through. The boxes
+/// scroll while they are held. With Reduce Motion each box and its shadow are at the end at once.
 #[test]
 #[ignore = "measures the rendered shadows of moving boxes on an iOS simulator"]
 fn outer_shadows_follow_a_box_in_transition() -> Result<()> {
@@ -720,17 +721,18 @@ fn outer_shadows_follow_a_box_in_transition() -> Result<()> {
   action widen:
     wide = true
   view:
-    row height="100%" background-color="#000000" padding-top=200:
-      column width="20%" height=400 align-items="center":
-        view width=20 height=20 background-color="#0000ff" box-shadow="0 0 0 6px #ff0000" translate=(moved ? "0px 200px" : "0px 0px") transition="translate 2000s linear -1000s"
-      column width="20%" height=400 align-items="center":
-        view width=20 height=20 background-color="#0000ff" box-shadow="0 0 0 6px #ff0000" scale=(moved ? 3 : 1) transition="scale 2000s linear -1000s"
-      column width="20%" height=400 align-items="center":
-        view width=20 height=20 background-color="#0000ff" box-shadow="0 0 0 6px #ff0000" rotate=(moved ? "90deg" : "0deg") transition="rotate 2000s linear -1000s"
-      column width="20%" height=400 align-items="center":
-        view width=20 height=(moved ? 300 : 20) background-color="#0000ff" box-shadow=(wide ? "0 0 0 12px #ff0000" : "0 0 0 6px #ff0000") transition="height 2000s linear -1000s"
-      column width="20%" height=400 align-items="center" padding-top=(moved ? 200 : 0):
-        view width=(moved ? 40 : 20) height=(moved ? 100 : 20) background-color="#0000fffe" box-shadow="0 0 0 6px #ff0000" -exact-layout-transition="2000s linear -1000s"
+    scroll height="100%" background-color="#000000" scrollTop=(wide ? 60 : 0):
+      row height=1400 padding-top=200:
+        column width="20%" height=400 align-items="center":
+          view width=20 height=20 background-color="#0000ff" box-shadow="0 0 0 6px #ff0000" translate=(moved ? "0px 200px" : "0px 0px") transition="translate 2000s linear -1000s"
+        column width="20%" height=400 align-items="center":
+          view width=20 height=20 background-color="#0000ff" box-shadow="0 0 0 6px #ff0000" scale=(moved ? 2 : 1) transition="scale 2000s linear -1000s"
+        column width="20%" height=400 align-items="center":
+          view width=20 height=20 background-color="#0000ff" box-shadow="0 0 0 6px #ff0000" rotate=(moved ? "90deg" : "0deg") transition="rotate 2000s linear -1000s"
+        column width="20%" height=400 align-items="center":
+          view width=20 height=(moved ? 300 : 20) background-color="#0000ff" box-shadow=(wide ? "0 0 0 12px #ff0000" : "0 0 0 6px #ff0000") transition="height 2000s linear -1000s"
+        column width="20%" height=400 align-items="center" padding-top=(moved ? 200 : 0):
+          view width=(moved ? 40 : 20) height=(moved ? 100 : 20) background-color="#0000fffe" box-shadow="0 0 0 6px #ff0000" -exact-layout-transition="2000s linear -1000s"
 "##,
     )?;
     let product = build::build_app_core_from(
@@ -745,28 +747,53 @@ fn outer_shadows_follow_a_box_in_transition() -> Result<()> {
     let mut device =
         Simulator::named_for_automation(&format!("moving-shadows-{}", std::process::id()))?;
     device.install(&product)?;
-    let pid = device.start(&product, &[])?;
     let path = source.with_extension("png");
-    let mut seen = [None; 5];
-    for _ in 0..SCREENSHOT_ATTEMPTS {
-        simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
-        let image = Pixels::read(&path)?;
-        seen = [0, 1, 2, 3, 4].map(|lane| box_and_ring(&image, lane));
-        // Halfway, the second box has twice its size and the third stands on a corner.
-        let due = [6.0, 12.0, 6.0 * 2f64.sqrt(), 12.0, 6.0];
-        let point = seen[0].map_or(1.0, |(first, _)| (first[2] - first[0] + 1) as f64 / 20.0);
-        let follows = seen.iter().zip(due).all(|(lane, due)| {
-            lane.is_some_and(|(_, ring)| {
-                ring.iter()
-                    .all(|&side| (side as f64 / point - due).abs() < 1.0)
-            })
-        });
-        if follows {
-            eprintln!("Edges of each box and width of its ring: {seen:?}");
-            device.stop(pid)?;
-            return device.delete();
+    // The width of each ring and the height of its box. Halfway, the third box stands on a corner.
+    let corner = 2f64.sqrt();
+    let held = [
+        (6.0, 20.0),
+        (9.0, 30.0),
+        (6.0 * corner, 20.0 * corner),
+        (12.0, 160.0),
+        (6.0, 60.0),
+    ];
+    let ended = [
+        (6.0, 20.0),
+        (12.0, 40.0),
+        (6.0, 20.0),
+        (12.0, 300.0),
+        (6.0, 100.0),
+    ];
+    for (reduced, due) in [("NO", held), ("YES", ended)] {
+        let domain = "com.apple.Accessibility";
+        let setting = [domain, "ReduceMotionEnabled", "-bool", reduced];
+        simctl(&[&["spawn", &device.id, "defaults", "write"], &setting[..]].concat())?;
+        let pid = device.start(&product, &[])?;
+        let (mut seen, mut follows) = ([None; 5], false);
+        for _ in 0..SCREENSHOT_ATTEMPTS {
+            simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
+            let image = Pixels::read(&path)?;
+            seen = [0, 1, 2, 3, 4].map(|lane| box_and_ring(&image, lane));
+            let point = seen[0].map_or(1.0, |(first, _)| (first[2] - first[0] + 1) as f64 / 20.0);
+            follows = seen.iter().zip(due).all(|(lane, (width, height))| {
+                lane.is_some_and(|(edges, ring)| {
+                    let tall = (edges[3] - edges[1] + 1) as f64 / point;
+                    (tall - height).abs() < 1.0
+                        && ring
+                            .iter()
+                            .all(|&side| (side as f64 / point - width).abs() < 1.0)
+                })
+            });
+            if follows {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500));
         }
-        std::thread::sleep(Duration::from_millis(500));
+        eprintln!("Reduce Motion {reduced}, edges of each box and width of its ring: {seen:?}");
+        if !follows {
+            return Err("a shadow left its box".into());
+        }
+        device.stop(pid)?;
     }
-    Err(format!("a shadow left its box, edges and ring widths: {seen:?}").into())
+    device.delete()
 }
