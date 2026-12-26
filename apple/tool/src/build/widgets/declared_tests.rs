@@ -79,6 +79,8 @@ struct Choices_plan_2dcard: WidgetConfigurationIntent, WidgetChoices {
 
 /// Each view that the check admits, with what the extension draws of it.
 const CARD: &str = r##"component Card
+  inject
+    snapshot_configuration: Choices
   props
     title: string
   view
@@ -97,6 +99,9 @@ const CARD: &str = r##"component Card
           image "symbol:sf/train" width=20 height=10 color="#ff0000"
           image "assets/kettle.png" width=20 height=10 object-fit="cover" alt="A kettle"
           progress value=3 max=4 width=40
+        if snapshot_configuration.note != "off"
+          text snapshot_configuration.note font-size=10 line-height=12px
+type Choices = { note: enum<"off", "°C"> }
 type CardProps = { title: string }
 type Fast = { left: number, note: string? }
 component FastActivity
@@ -133,7 +138,10 @@ fn card() -> (tempfile::TempDir, Entries) {
     let manifest = json!({
         "app": {"id": "example.card", "name": "Card"},
         "widgets": [{"kind": "card", "families": ["systemSmall"], "component": "Card",
-            "props": "CardProps", "refresh": "card", "preview": {"title": "Kettle"}}],
+            "props": "CardProps", "refresh": "card", "preview": {"title": "Kettle"},
+            "configuration": {"title": "Card", "parameters": [{"name": "note", "type": "enum",
+                "title": "Note", "values": [{"value": "off", "title": "None"},
+                    {"value": "°C", "title": "Unit"}]}]}}],
         "live_activities": [{"kind": "fast", "component": "FastActivity", "state": "Fast",
             "preview": {"left": 3, "note": null}}]
     });
@@ -231,16 +239,17 @@ import UIKit
 @main struct Probe {
   static func main() {
     draw("card", nil, nil)
+    draw("card", nil, nil, "note\0°C")
     for place in [0, 1, 2, 7] { draw("fast", #"{"note":"Eat","left":1}"#, place) }
     draw("fast", #"{"left":1}"#, 0)
   }
-  static func draw(_ kind: String, _ props: String?, _ place: Int?) {
+  static func draw(_ kind: String, _ props: String?, _ place: Int?, _ choices: String = "") {
     do {
       let plan = try Data(contentsOf: URL(fileURLWithPath: "\(plans)/\(kind).plan"))
       let size = CGSize(width: 140, height: 200)
       print("\(kind) \(place ?? 0)")
       for item in try widgetFrame(
-        plan: plan, props: props, size: size, body: 17, date: Date(), place: place)
+        plan: plan, props: props, choices: choices, size: size, body: 17, date: Date(), place: place)
       {
         let frame = item.frame
         var line = "\(Int(frame.minX)),\(Int(frame.minY)) \(Int(frame.width))x\(Int(frame.height))"

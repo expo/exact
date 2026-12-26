@@ -31,7 +31,8 @@ struct WidgetContent: View {
     let drawn = entry.plan.flatMap { plan in
       do {
         return try widgetFrame(
-          plan: plan, props: entry.props, size: size, body: textSize.body, date: entry.date)
+          plan: plan, props: entry.props, choices: entry.choices, size: size, body: textSize.body,
+          date: entry.date)
       } catch {
         NSLog("widget %@: %@", entry.kind, String(describing: error))
         return nil

@@ -178,6 +178,42 @@ A [signed update](../../toolchain/guides/app.md) can change the values of a widg
 
 Build from source with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. For a device, provision the app and its `<bundle-id>.widgets` extension separately. Both profiles need the App Group `group.<bundle-id>.widgets`, which holds the values. Sign `PlugIns/ExactWidgets.appex` first with `widgets-entitlements.plist`, then sign the app with `entitlements.plist`. No other host shows these widgets, and `exact check` says so there.
 
+#### Choices in Edit Widget
+
+A `configuration` lets a person choose what one placed widget shows. Each of its `parameters` is a row of the Edit Widget sheet with a fixed list of values:
+
+```json
+"configuration": {
+  "title": "Departures",
+  "parameters": [
+    { "name": "detail", "type": "enum", "title": "Show", "default": "time",
+      "values": [{ "value": "time", "title": "Departure time" }, { "value": "countdown", "title": "Time left" }] }
+  ]
+}
+```
+
+The component reads the choices through `snapshot_configuration`, a shape with one field for each parameter:
+
+```text
+type Departures = { detail: enum<"time", "countdown"> }
+
+component NextTrain:
+  inject:
+    snapshot_configuration: Departures
+  props:
+    station: string
+    leaves: number
+  view:
+    column gap=4:
+      text station font-weight=600 line-clamp=1
+      if snapshot_configuration.detail == "time":
+        time datetime=leaves format="time-short" font-size=22
+      else:
+        time datetime=leaves format="countdown" font-size=22
+```
+
+Until the person chooses, and in the gallery, each field has its `default`, or the first value without one. The choices change what the component draws, and `refresh` does not receive them: every placed widget of the `kind` gets the same `props`, so give it what each choice needs. iOS keeps the choices when the app is updated, as long as `kind`, `name` and `value` stay the same. A choice whose value is gone shows the default.
+
 ### Your own WidgetKit extension
 
 To keep widgets that you wrote in SwiftUI, put the extension's Swift files and resources in a folder beside `app.json` and name it:
