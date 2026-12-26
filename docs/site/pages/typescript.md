@@ -444,7 +444,7 @@ Check what the server applied and reconcile your app’s state before retrying. 
 
 ### Send an app file
 
-On iOS and macOS, `exactBodyFrom` sends an app file, or part of one, as the body. The host reads the file while it sends it, so a video of several gigabytes needs no more memory than a small one.
+On iOS, macOS, Linux and Windows, `exactBodyFrom` sends an app file, or part of one, as the body. The host reads the file while it sends it, so a video of several gigabytes needs no more memory than a small one.
 
 ```ts
 import { fetch } from "exact:http";
@@ -461,6 +461,8 @@ export function sendPart(url: string, path: string, start: number, end: number):
 
 - Pass a path to send the whole file, or `{ path, start, end }` to send part of it. `end` is exclusive. Leave out `start` to begin at 0 and `end` to stop at the end of the file.
 - A path starts with `app:/data/`, `app:/cache/` or `app:/tmp/`. `grants` needs an `fs.read` line that covers it, beside the `net.fetch` line for the URL.
+- To send a file that a person picked with [`input type="file"`](controls.md) on iOS, macOS or Linux, pass the `path` of its `Picked` record and grant `fs.read app:/tmp`. On Linux the path works until the window closes.
+- On Windows, only `app:/data/` holds files. A [native module](platforms/windows.md) saves its files in `app:/data/modules/<name>/`. On Linux, send a picked file or one in `app:/data/`, which is the app's folder below `$XDG_DATA_HOME/exact`. An app that sends requests there cannot have a native module.
 - A missing file, an ungranted path, a number that is not a whole number of bytes, or a range past the end of the file throws and sends nothing.
 - The file is opened once. Replacing it during the upload changes nothing. If the open file is cut short, the request fails.
 - `Content-Length` is the length of the part. Set `Content-Type` yourself if the server needs one.
@@ -472,7 +474,7 @@ While an ordinary function sends a file, the other functions in `app.ts` wait fo
 
 In an app with `dataActor`, the other functions keep running. While `await fetch(…)` sends a file, `uploadProgress()` from `exact:http` returns `{ loaded, total }` in bytes of the part. Return it from another source of the actor, and refresh that resource from an [`every` task](contract.md#timers).
 
-Linux and Windows cannot send an app file yet, so pass bytes in `body` there. Android has no `exact:http` yet, and `exact test` has no app files to send. On the web, slice the `File` in a page module.
+Android has no `exact:http` yet, and `exact test` has no app files to send. On the web, slice the `File` in a page module.
 
 The native build admits one use of a forbidden global: a single property read directly behind a `typeof` test that the same name exists, joined by `&&` or `?`. Examples are `typeof navigator !== "undefined" ? navigator.userAgent : ""` and `typeof window === "object" && window.name`. The read can itself be under `typeof`, as in `typeof navigator !== "undefined" && typeof navigator.userAgent === "string"`. ibex defines none of these globals, so the read never runs and the expression gives its other value. Every other use is checked as before, including a call, a longer chain such as `navigator.userAgent.length`, a write, the reversed test `typeof navigator === "undefined" ? "" : navigator.userAgent`, and a read inside an `if` block. So is `typeof navigator.userAgent` with no test before it: unlike `typeof navigator`, it reads `navigator`, and the native build refuses it in app code.
 

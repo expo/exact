@@ -1,8 +1,6 @@
 //! Pictures that a module of the app saved in the app's folder (LLP 1271.003 D1).
 use crate::picture::{still, Codec};
 use display::Picture;
-use exact_fs::AppDirectories;
-use exact_grants::GrantSet;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -144,21 +142,7 @@ fn expire(own: &Held) -> bool {
 }
 
 fn read(folder: &Path, source: &str, codec: &Codec) -> Result<Picture, String> {
-    let mut names = source.strip_prefix(ROOT).unwrap_or_default().split('/');
-    if names.any(|name| matches!(name, "" | "." | "..") || name.contains(['\\', '%'])) {
-        return Err(
-            "name the file by its exact path below app:/data/, without `..`, `%` or `\\`.".into(),
-        );
-    }
-    // The system can keep the app's folder behind a link. Below it, this opens each folder
-    // from the one before it, and no link, device or stream.
-    let folder = folder.canonicalize().map_err(|e| e.to_string())?;
-    let folders = AppDirectories::snapshot(&folder, &folder, &folder);
-    let folders = folders.map_err(|e| e.to_string())?;
-    let grant = GrantSet::parse("fs.read app:/data").map_err(|e| e.to_string())?;
-    let file = folders
-        .open_file(&grant, source)
-        .map_err(|e| e.to_string())?;
+    let file = exact_fs::open_data_file(folder, source).map_err(|e| e.to_string())?;
     let within = |length: u64| match length {
         0..=MOST_BYTES => Ok(()),
         _ => Err(format!(

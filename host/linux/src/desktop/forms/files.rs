@@ -95,7 +95,7 @@ impl Drop for Reservation {
 }
 
 struct Copies {
-    file: File,
+    file: Arc<File>,
     _reservation: Reservation,
 }
 
@@ -117,6 +117,13 @@ impl Preview {
             .read_exact_at(&mut bytes, self.offset)
             .ok()?;
         Some(bytes)
+    }
+
+    /// The copies that hold this file, and where it is in them.
+    #[cfg(feature = "script-http")]
+    fn place(&self) -> (&Arc<File>, std::ops::Range<u64>) {
+        let end = self.offset + self.size as u64;
+        (&self.copies.file, self.offset..end)
     }
 }
 
@@ -193,7 +200,7 @@ fn copy(
         format!("{} files selected", records.len())
     };
     let copies = Arc::new(Copies {
-        file,
+        file: Arc::new(file),
         _reservation: reservation,
     });
     let entries = records
@@ -308,6 +315,12 @@ impl Store {
                         return Ok(false);
                     }
                 };
+                // The action that gets the names can already send the files.
+                #[cfg(feature = "script-http")]
+                for (id, preview) in &batch.entries {
+                    let (copy, bytes) = preview.place();
+                    host.picked(id, copy, bytes);
+                }
                 if !host.pick_files(target, &batch.wire)? {
                     let _ = reply.send(Err("This control cannot receive the selection."));
                     return Ok(false);

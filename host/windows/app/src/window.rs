@@ -94,6 +94,10 @@ fn run(
         return Ok(());
     }
     let (app, plan, _page) = load(runner, package, link)?;
+    #[cfg(feature = "script")]
+    if let Ok(folder) = folder(&app) {
+        _page.sends_from(folder);
+    }
     let dev = request == Request::Dev;
     match (request, runner) {
         (Request::Verify, _) => Ok(()),

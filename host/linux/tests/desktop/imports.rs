@@ -174,6 +174,80 @@ fn seeded_file_import_requires_the_original_live_session_even_after_copying() {
     assert_eq!(budget.storage.lock().unwrap().files, 0);
 }
 
+/// The action that receives a picked file sends a part of it through app.ts (LLP 1185.002 D4).
+#[cfg(feature = "script-http")]
+#[test]
+fn seeded_the_change_action_sends_a_part_of_the_picked_file() {
+    use std::io::{BufRead, BufReader};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", server.local_addr().unwrap());
+    let source = format!(
+        r#"import {{ fetch }} from "exact:http";
+function put(path) {{
+    return "" + fetch("{origin}/part", {{ method: "PUT", exactBodyFrom: {{ path, start: 3, end: 8 }} }}).status;
+}}
+export {{ put }};"#
+    );
+    let range = source.rfind("export {").unwrap()..source.len();
+    let names = [("put".to_owned(), "put".to_owned())];
+    let input = exact_js_ibex_compile::BundleInput::admit(&source, range.clone(), &names);
+    let input = input.unwrap().with_http();
+    let module = exact_js_ibex_compile::compile_bundle("app.bundle.mjs", &input, Some(range));
+    let grants = [format!("net.fetch {origin}"), "fs.read app:/tmp".into()];
+    let module = module.unwrap().with_fetch_grants(&grants).bytes;
+    let plan = contract::compile(
+        r#"component Attach:
+  mutation answer as shape string
+  action picked(items: Picked[]):
+    send answer = put(match items.at(1) { case some(f) => f.path, case none => "" })
+  view:
+    input type="file" change=picked testId="attach" aria-label="Attachment"
+"#,
+    )
+    .unwrap();
+    let calls = crate::worker::Worker::sending(&plan, module).unwrap();
+    let mut host = crate::Host::<_, ()>::boot(plan, "/", calls, (), (300, 300)).unwrap();
+    host.frame().unwrap();
+    let node = host.find("attach").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    // A second file shares the window's copy with it.
+    let paths = ["other", "file"].map(|name| dir.path().join(name));
+    std::fs::write(&paths[0], b"another").unwrap();
+    std::fs::write(&paths[1], b"0123456789").unwrap();
+    let (tx, rx) = mpsc::channel();
+    let mut store = Store::default();
+    let (reply, _result) = futures_channel::oneshot::channel();
+    let request = Request {
+        target: Target {
+            visit: 0,
+            node,
+            generation: 0,
+        },
+        field: Arc::new(host.engine.picker(node).unwrap()),
+        step: Step::Read(paths.to_vec()),
+        cancel: gio::Cancellable::new(),
+        reply,
+    };
+    assert!(!store.handle(request, &tx, None, &mut host).unwrap());
+    let limit = std::time::Duration::from_secs(20);
+    let Action::Files(done) = rx.recv_timeout(limit).unwrap() else {
+        panic!("missing selection")
+    };
+    assert!(store.handle(*done, &tx, None, &mut host).unwrap());
+    let (tx, sockets) = mpsc::channel();
+    std::thread::spawn(move || tx.send(server.accept().unwrap().0));
+    let socket = sockets.recv_timeout(limit).unwrap();
+    socket.set_read_timeout(Some(limit)).unwrap();
+    let mut socket = BufReader::new(socket);
+    let mut head = String::new();
+    while !head.ends_with("\r\n\r\n") {
+        assert!(socket.read_line(&mut head).unwrap() > 0, "{head}");
+    }
+    let mut body = [0; 5];
+    socket.read_exact(&mut body).unwrap();
+    assert_eq!(&body, b"34567", "{head}");
+}
+
 #[cfg(feature = "origin")]
 pub(in crate::desktop) fn pick(
     input: &Sender<Action>,

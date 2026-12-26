@@ -67,7 +67,7 @@ pub struct Standard {
     #[cfg(feature = "standard")]
     pub place: Option<exact_windows::place::Read>,
     #[cfg(feature = "script")]
-    script: Option<exact_windows::Script<true>>,
+    script: Option<exact_windows::Script<std::sync::Arc<exact_windows::AppFiles>>>,
     #[cfg(feature = "modules")]
     pub modules: Option<exact_windows::modules::Services>,
     #[cfg(feature = "web")]
@@ -103,6 +103,16 @@ impl Standard {
             notify,
         });
         Ok(())
+    }
+}
+
+#[cfg(feature = "script")]
+impl Standard {
+    /// Let app.ts send the files below `folder`, which `app:/data/` names (LLP 1185.002 D4).
+    pub fn sends_from(&self, folder: PathBuf) {
+        if let Some(script) = &self.script {
+            exact_windows::Requests::keep(&script.files, folder);
+        }
     }
 }
 

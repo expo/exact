@@ -52,7 +52,7 @@ pub fn launch(
     begin(root, app, plan, keep, wake)
 }
 
-fn begin(
+pub fn begin(
     root: &Path,
     app: App,
     plan: Plan,
