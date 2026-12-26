@@ -47,8 +47,9 @@ fn every_generated_event_has_one_disposition() {
             ),
         }
     }
-    assert_eq!(kinds.len(), 93);
+    assert_eq!(kinds.len(), 94);
     assert_eq!(admit(E::Compositionend).unwrap().dom, "compositionend");
+    assert_eq!(admit(E::Compositionstart).unwrap().dom, "compositionstart");
     assert!(admit(E::Dragstart).is_err());
     assert!(admit(E::Dragend).is_err());
     assert!(admit(E::Dragover).is_err());
@@ -233,6 +234,31 @@ fn event_payloads_only_require_a_picker_for_a_drop_that_takes_files() {
     let html = std::fs::read_to_string(out.join("index.html")).unwrap();
     assert!(html.contains("dragover"));
     assert!(!html.contains("exact-modules."));
+}
+
+#[test]
+fn a_rows_toggle_is_refused_where_it_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.rows","name":"Rows"}}"#,
+    )
+    .unwrap();
+    let source = r#"component App:
+  state shown = false
+  action remove:
+    shown = false
+  action swiped(event: ToggleEvent):
+    shown = event.newState == "open"
+  view:
+    column:
+      row delete=remove toggle=swiped:
+        text `${shown}`
+"#;
+    let findings = exact_static_web::check_source(&dir.path().join("app.contract"), source);
+    let refused =
+        |d: &exact_diag::Diagnostic| d.message.contains("reports no `toggle`") && d.range.is_some();
+    assert!(findings.iter().any(refused), "{findings:?}");
 }
 
 #[test]

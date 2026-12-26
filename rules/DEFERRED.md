@@ -347,8 +347,8 @@ than the beta still needs that reason answered.
   Shop item lookup may use app-local packages on web, iOS and Android.
   The owner waiver of 2026-12-23 covers simulator development with
   local Swift providers and executable reuse across compatible Contract
-  edits, including providers that import one self-contained Swift library
-  (LLP 1199 D3).
+  edits, including providers that import one Swift library, alone or
+  with pinned dependencies (LLP 1199 D3).
   Qualify macOS independently. Keep the standard package roster locked
   and require separate service and view evidence on each app host.
 

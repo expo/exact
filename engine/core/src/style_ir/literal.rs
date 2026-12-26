@@ -202,7 +202,7 @@ pub fn value_in(
             Literal::Str("-exact-hairline") => return Some(V::Hairline),
             Literal::Str(s) if s.ends_with("rem") => {
                 let n: f32 = s.strip_suffix("rem")?.parse().ok()?;
-                return n.is_finite().then_some(V::Rem(n.to_bits()));
+                return (n >= 0. && n.is_finite()).then_some(V::Rem(n.to_bits()));
             }
             Literal::Str(s) => s.strip_suffix("px")?.parse().ok()?,
             _ => return None,

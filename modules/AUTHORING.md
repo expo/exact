@@ -56,15 +56,20 @@ reinstalls the bundle and relaunches the app. Press Read again to see
 save. Exact names the file and links a new executable.
 
 Reuse lasts for one run of `exact dev`. It covers plain Swift providers,
-including shared Apple sources, and one self-contained Swift library in
+including shared Apple sources, and one Swift library in
 `ios/SDK/<Product>/`. Use SwiftPM’s default source layout with Swift files
 only. For example, import `MeterKit` in `Meter.swift` and return
 `reading()` from `read`. Changing the string in
 `ios/SDK/MeterKit/Sources/MeterKit/Reading.swift` triggers a new link even
 when the provider and `modules/Package.resolved` stay the same.
 
-Exact links on every save for packages with dependencies, custom target
-paths, exclusions, build settings or resources. It builds a library that
+The library can depend on packages from Git, such as SQLiteData.
+[Pin them](#pin-swift-dependencies) in `modules/Package.resolved`. A changed
+pin triggers a new link.
+
+Exact links on every save for a library that depends on a package at a
+local path, uses a build plugin or has custom target paths, exclusions,
+build settings or resources. It builds a library that
 uses `#filePath` or another source location directive in place so it sees
 the original paths. Toolchain and Rust providers, frameworks, resource
 bundles and inputs Exact cannot verify also require a new link.

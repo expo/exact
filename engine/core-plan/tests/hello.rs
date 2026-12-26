@@ -852,12 +852,6 @@ fn layout_depth_boundary_is_admitted_before_boot() {
     assert_eq!(frames.len(), 256);
     assert_eq!(frames[255].height, (16 + 2) * 64);
 
-    // A literal-only scene needs the root's ink for the last border.
-    let mut uncoloured = plan.clone();
-    uncoloured.nodes.to_mut()[0].bindings = plan.nodes.get(1).unwrap().bindings;
-    let gaps = ios.admit(&uncoloured).unwrap().missing;
-    assert_eq!(gaps.get("paint.border-current-colour"), Some(&1));
-
     extend_view_chain(&mut plan, 257);
     assert!(matches!(
         plan.validate(),

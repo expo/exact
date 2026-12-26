@@ -44,7 +44,7 @@ final class ScrollDragsTest {
                 (revision, id, generation, kind, value) -> {
                     heard.add(switch (kind) {
                         case 40 -> "start";
-                        case 64 -> "end " + value;
+                        case 65 -> "end " + value;
                         case CanvasTouchMathKt.SCROLL_ENDED -> "rest";
                         default -> throw new AssertionError("kind " + kind);
                     });

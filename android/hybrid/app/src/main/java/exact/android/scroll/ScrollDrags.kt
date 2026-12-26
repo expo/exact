@@ -5,7 +5,7 @@ import android.widget.OverScroller
 internal const val SCROLL_DRAGS = true
 
 private const val SCROLL_DRAG_START = 40
-private const val SCROLL_DRAG_END = 64
+private const val SCROLL_DRAG_END = 65
 
 internal fun scrollDrags(view: ExactCanvasView, scene: SceneState) = ScrollDrags(view, scene)
 

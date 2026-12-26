@@ -979,6 +979,11 @@ echo "$f"
             "scroll/ScrollDrags.kt",
         ),
         (
+            "PullRefreshStub.kt",
+            "has_pull_refresh",
+            "scroll/PullRefresh.kt",
+        ),
+        (
             "KeySurfaceStub.kt",
             "has_key_routes",
             "keyboard/KeySurface.kt",
@@ -1130,6 +1135,7 @@ printf '%s' "$rustflags""#
         "--has-select",
         "--has-toggles",
         "--has-slider",
+        "--has-pull-refresh",
         "--has-own-spinbutton",
         "--has-text-selection",
         "--has-resize",
@@ -1144,6 +1150,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_select_control ",
             "--cfg exact_android_toggles --cfg exact_control_label ",
             "--cfg exact_android_slider --cfg exact_slider_text ",
+            "--cfg exact_pull_refresh ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
             "--cfg exact_android_selection ",
             "--cfg exact_geometry_observers ",

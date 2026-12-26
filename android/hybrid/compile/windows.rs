@@ -34,6 +34,7 @@ pub(crate) struct Features {
     decoration: bool,
     overflow: bool,
     scroll_snap: bool,
+    pull_refresh: bool,
     rounded_clips: bool,
     gradients: bool,
     atoms: bool,
@@ -94,6 +95,8 @@ impl Features {
             plan.reads_mouse_record()
                 .then_some("--cfg=exact_press_detail"),
         );
+        let swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
+        flags.extend(swipe_toggles.then_some("--cfg=exact_swipe_toggles"));
         let localized = plan.locale.is_some();
         if localized {
             flags.extend(["--cfg=exact_localized", "--cfg=exact_wall_clock"]);
@@ -141,6 +144,7 @@ impl Features {
             material_backdrop: crate::needs_material_backdrop(plan),
             overflow: link::plan_uses_android_overflow(plan),
             scroll_snap: exact_core_plan::native_tables::uses_scroll_snap(plan),
+            pull_refresh: link::plan_uses_refresh(plan),
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
             child_order: crate::needs_child_order(plan),
             select: link::plan_uses_select(plan),
@@ -220,6 +224,7 @@ impl Features {
             (self.overflow, "scroll", "SceneOverflow"),
             (self.scroll_snap, "scroll", "ScrollSnap"),
             (self.scroll_drags, "scroll", "ScrollDrags"),
+            (self.pull_refresh, "scroll", "PullRefresh"),
             (self.rounded_clips, "scroll", "RoundedClips"),
             (self.child_order, "order", "ChildOrder"),
             (self.keyboard, "order", "NodeViews"),
@@ -477,6 +482,7 @@ pub(crate) fn compile_rust(
         (features.select, "--cfg=exact_select_control"),
         (features.toggles, "--cfg=exact_android_toggles"),
         (features.toggles, "--cfg=exact_control_label"),
+        (features.pull_refresh, "--cfg=exact_pull_refresh"),
         (features.slider, "--cfg=exact_android_slider"),
         (
             features.slider || features.own_spinbutton,

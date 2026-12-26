@@ -41,6 +41,7 @@ fn the_shared_host_restores_persisted_state() {
         "exact_interest",
         "exact_text_popover",
         "exact_geometry_observers",
+        "exact_advisory",
     ] {
         assert_eq!(
             flags.matches(&format!("'{flag}'")).count(),
@@ -48,7 +49,7 @@ fn the_shared_host_restores_persisted_state() {
             "{flag} in {flags}"
         );
     }
-    for ios in ["advisory", "key_routes", "section_reorder"] {
+    for ios in ["key_routes", "section_reorder"] {
         assert!(!flags.contains(&format!("exact_{ios}")), "{flags}");
     }
     assert!(!flags.contains("EXACT_CORE_LINKS"));

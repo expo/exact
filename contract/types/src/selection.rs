@@ -95,7 +95,7 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "selectionchange" => Some("Selection"),
         // The target as HTML's `input` and `change` leave it: its value, checked state and selection.
         "input" | "change" | "beforeinput" | "fieldselection" => Some("InputEvent"),
-        "compositionend" => Some("CompositionEvent"),
+        "compositionstart" | "compositionend" => Some("CompositionEvent"),
         "focus" | "blur" | "focusin" | "focusout" => Some("FocusEvent"),
         "resize" => Some("DOMRectReadOnly"),
         "intersect" => Some("IntersectionObserverEntry"),

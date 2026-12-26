@@ -47,7 +47,7 @@ const val FLAG_SELECTABLE = FLAG_FIELD_LITERAL
 const val FLAG_KEYBOARD_ON_DRAG = FLAG_FIELD_LITERAL
 const val FLAG_KEYBOARD_FOLLOWS = FLAG_FIELD_COMPUTED
 /** On a scroller: it hears a finger begin and end a drag. */
-const val FLAG_SCROLL_DRAGS = FLAG_FIELD_INPUT
+const val FLAG_SCROLL_DRAGS = FLAG_FIELD_FOCUS
 const val FLAG_AX_SELECTED = 1 shl 20
 const val FLAG_AX_CHECKED = 1 shl 21
 const val FLAG_AX_PRESSED = 1 shl 22

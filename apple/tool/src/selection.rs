@@ -340,6 +340,7 @@ pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
         || exact_core_link::plan_uses_alpha_shadow(plan)
         || control_label(plan)
         || menu_commands(plan)
+        || list_placement && icon_rows(plan)
         || selection_actions(plan)
         || marked_input(plan)
         || composition_end(plan)
@@ -365,6 +366,11 @@ pub fn menu_commands(plan: &Plan) -> bool {
                 })
             })
     })
+}
+
+/// Whether a button or link stands in the menu of the app's icon.
+pub fn icon_rows(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::plan_uses_menu_placement(plan, "dock")
 }
 
 /// Whether a button joins the selection menu of a field.

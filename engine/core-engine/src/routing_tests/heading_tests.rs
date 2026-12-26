@@ -276,6 +276,54 @@ component App:
     }
 }
 
+#[test]
+fn a_header_publishes_its_tabs_as_title_segments() {
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/"
+component App:
+  state tab = "deck"
+  action show(name: string):
+    tab = name
+  view:
+    main:
+      column navigationKey="1":
+        header:
+          h2 "Kanji"
+          row role="tablist" testId="list":
+            button "Deck" role="tab" aria-selected=(tab == "deck") press=show("deck") testId="deck"
+            text "New" role="status"
+            button "Old" role="tab" display="none" press=show("old") testId="old"
+            button "Cards" role="tab" aria-selected=(tab == "cards") press=show("cards") testId="cards"
+            button "Add" press=show("cards") testId="add"
+          button "Edit" press=show("deck") testId="edit"
+        row role="tablist":
+          button "Due" role="tab" press=show("deck") testId="due"
+"#,
+    )
+    .unwrap();
+    let (mut h, _) = host(&plan);
+    let list = h.node("list");
+    let flags = |h: &mut super::Host, name: &str| {
+        let id = h.node(name);
+        let row = h.scene.row::<exact_scene::ChromeItem>(id);
+        row.map(|(item, _)| (item.flags, item.ordinal, item.results))
+    };
+    const SEGMENT: u32 = 1 << 17;
+    const SELECTED: u32 = 1 << 9;
+    for (deck, cards) in [(SELECTED, 0), (0, SELECTED)] {
+        assert_eq!(flags(&mut h, "deck"), Some((SEGMENT | deck, 0, list)));
+        assert_eq!(flags(&mut h, "cards"), Some((SEGMENT | cards, 1, list)));
+        // The page no longer shows the header, so a button in the list stays within reach.
+        assert_eq!(flags(&mut h, "add"), Some((SEGMENT, 2, list)));
+        assert_eq!(flags(&mut h, "edit"), Some((1, 0, 0)));
+        assert_eq!((flags(&mut h, "old"), flags(&mut h, "due")), (None, None));
+        h.apply(&Op::Press("cards"));
+        h.apply(&Op::Take);
+        h.apply(&Op::Present);
+    }
+}
+
 /// The navigation root can carry the key of its top page. It has no bar of its own.
 #[test]
 fn only_a_page_gives_its_header_and_toolbar_to_a_bar() {
