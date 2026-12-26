@@ -383,6 +383,19 @@ fn list_windows_on_main() {
 }
 
 #[test]
+#[ignore = "builds a window that stands in for AppKit's full screen, with direct and worker sessions"]
+fn seeded_the_window_enters_and_leaves_full_screen() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Screen",
+            include_str!("screen.contract"),
+            include_str!("ScreenWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "returns from a native dialog without the route sheet implementation"]
 fn fullscreen_dialog_on_main() {
     exercise_list_fixture(

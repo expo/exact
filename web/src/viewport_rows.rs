@@ -60,7 +60,9 @@ pub(crate) fn viewport_admit(
             let name = plan.str(field.name);
             let ty = plan.type_(field.ty);
             let (kind, expected) = match Field::named(name) {
-                Some(Field::ReducedMotion | Field::ReducedTransparency) => (TypeKind::Bool, "bool"),
+                Some(Field::ReducedMotion | Field::ReducedTransparency | Field::Fullscreen) => {
+                    (TypeKind::Bool, "bool")
+                }
                 Some(Field::ColorScheme | Field::Contrast | Field::DisplayMode) => {
                     (TypeKind::String, "string")
                 }

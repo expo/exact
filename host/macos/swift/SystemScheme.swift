@@ -4,6 +4,10 @@ struct SchemeReading: Equatable {
   var dark: Bool?
   /// Whether VoiceOver runs, in an app that asks for it.
   var reader: Bool?
+  /// Whether the window has the full screen, in an app that asks for it.
+  var fullscreen = false
+
+  mutating func read(fullscreen: Bool) { self.fullscreen = fullscreen }
 }
 
 struct SchemeObservation {
@@ -20,7 +24,7 @@ extension WindowSample {
     reportWindowInsets(
       session, width, height, font, insets, content != nil, edges(content), screen != nil,
       edges(screen), frames, scheme.dark != nil, scheme.dark ?? false,
-      scheme.reader != nil, scheme.reader ?? false)
+      scheme.reader != nil, scheme.reader ?? false, scheme.fullscreen)
   }
 }
 

@@ -22,7 +22,15 @@
   case 74, 75:
     applyMacPageZoom(host, kind, arg)
   case 8:
-    if window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
+    guard window.styleMask.contains(.fullScreen) != (arg == 1) else { return }
+    let fits =
+      window.styleMask.contains(.resizable)
+      && !window.collectionBehavior.contains(.fullScreenNone)
+    if arg == 1, !fits || !window.isVisible || window.isMiniaturized {
+      fputs("exact-macos: this window cannot enter full screen now\n", stderr)
+      return
+    }
+    window.toggleFullScreen(nil)
   default:
     break
   }

@@ -36,6 +36,7 @@ fn viewport_project_covers_segments_preferences_overflow_fallback_and_refusals()
             ("colorGamut", str_ty),
             ("dynamicRange", str_ty),
             ("displayMode", str_ty),
+            ("fullscreen", bool_ty),
             ("arrangementAvailable", bool_ty),
             ("devicePosture", str_ty),
             ("horizontalViewportSegments", num),
@@ -75,19 +76,30 @@ fn viewport_project_covers_segments_preferences_overflow_fallback_and_refusals()
         let Value::Record(fields) = viewport::project(&plan, full_ty, &sample).unwrap() else {
             panic!("expected record");
         };
-        assert_eq!(fields.len(), 26);
+        assert_eq!(fields.len(), 27);
         assert_eq!(fields[0], Value::Number(800.0));
         assert_eq!(fields[8], Value::str("on"));
         assert_eq!(fields[9], Value::Bool(true));
         assert_eq!(fields[11], Value::str("more"));
         assert_eq!(fields[12], Value::str("dark"));
-        assert_eq!(fields[16], Value::Bool(true));
+        assert_eq!(fields[15], Value::str("browser"));
+        assert_eq!(fields[16], Value::Bool(false));
+        let full = viewport::Sample {
+            preferences: 2 << 11,
+            ..sample
+        };
+        let Value::Record(full) = viewport::project(&plan, full_ty, &full).unwrap() else {
+            panic!("expected record");
+        };
+        assert_eq!(full[15], Value::str("fullscreen"));
+        assert_eq!(full[16], Value::Bool(true));
+        assert_eq!(fields[17], Value::Bool(true));
         assert_eq!(
-            fields[17],
+            fields[18],
             Value::str(if count > 0 { "folded" } else { "continuous" })
         );
-        assert_eq!(fields[23], Value::Bool(true));
-        let Value::List(segs) = &fields[25] else {
+        assert_eq!(fields[24], Value::Bool(true));
+        let Value::List(segs) = &fields[26] else {
             panic!("expected segments list");
         };
         assert_eq!(segs.len(), usize::from(count));

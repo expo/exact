@@ -15,6 +15,7 @@ let macOpensStore = false
 let readsWindowContent = false
 let readsScreen = false
 let readsNativeChain = false
+let readsFullscreen = false
 let readsScreenReader = false
 
 private enum FirstLaunch: ExactLaunchDefaults, ExactQuitDelay {
@@ -138,7 +139,8 @@ func loadBundledPlan(_ data: NSData) -> NSData? {
   _ raw: UnsafeMutableRawPointer, _ width: Float, _ height: Float, _ font: Float,
   _ insets: ExactSafeAreaInsets, _ hasContent: Bool, _ content: ExactSafeAreaInsets,
   _ hasScreen: Bool, _ screen: ExactSafeAreaInsets, _ frames: UnsafePointer<ExactWindowFrames>?,
-  _ hasScheme: Bool, _ dark: Bool, _ hasReader: Bool, _ reader: Bool
+  _ hasScheme: Bool, _ dark: Bool, _ hasReader: Bool, _ reader: Bool,
+  _ fullscreen: Bool
 ) -> Int32 {
   precondition(hasScheme)
   let view = Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue()

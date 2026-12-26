@@ -114,7 +114,8 @@ browser that does not report week data gives 7.
 | `horizontalViewportSegments`, `verticalViewportSegments` | `number` | Web, iOS, Android | 1 |
 | `segments` | list of `x`, `y`, `width` and `height` | Web, iOS, Android | Empty |
 | `devicePixelRatio` | `number?` | Web | `none` |
-| `displayMode` | `string` | Web | `"standalone"` on iOS, `"browser"` on Android, macOS, Linux and Windows |
+| `displayMode` | `string` | Web, macOS (`"fullscreen"` or `"browser"`) | `"standalone"` on iOS, `"browser"` on Android, Linux and Windows |
+| `fullscreen` | `bool` | Web, macOS | `false` |
 | `pointer` | `string` | Web | `"fine"` |
 | `hover` | `string` | None | `"hover"`. The web refuses it |
 | `update` | `string` | None | `"fast"`. The web refuses it |

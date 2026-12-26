@@ -470,6 +470,7 @@ fn window_commands_link_without_a_field_or_a_sibling() {
         ("focus()", true),
         ("hideWindow()", true),
         ("exitFullscreen()", true),
+        ("requestFullscreen()", true),
         ("setWindowOpacity(0.25)", true),
         (r#"focus("editor")"#, false),
         ("blur()", false),

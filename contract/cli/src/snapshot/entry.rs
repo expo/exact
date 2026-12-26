@@ -528,7 +528,8 @@ fn viewport_shape(
             | "horizontalViewportSegments"
             | "verticalViewportSegments"
             | "keyboardHeight" => "number",
-            "prefersReducedMotion"
+            "fullscreen"
+            | "prefersReducedMotion"
             | "prefersReducedTransparency"
             | "accessibilityTextSize"
             | "arrangementAvailable" => "bool",
