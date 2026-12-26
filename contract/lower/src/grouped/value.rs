@@ -8,7 +8,7 @@
 //! space for the title before wrapping. A symbol button stays an accessory.
 
 use super::cell::text_lines;
-use super::{attr, hidden, m, n, s, ClassRows, Count, MARK};
+use super::{attr, field_kind, hidden, m, n, s, ClassRows, Count, MARK};
 use contract_syntax::{Attr, Expr, Node, Span};
 
 /// The width a text keeps beside its row's trailing button: about ten
@@ -67,6 +67,8 @@ pub(super) fn boxed(
         |k: usize| matches!(texts(k), Some((_, 1))) && matches!(&counts[k].0, Count::Known(1));
     let text = texts(title) == Some((1, 1));
     let rows = written(&children[title], class);
+    // Two texts before a field are its labels, and that row wraps as a whole.
+    let labels = || children.iter().any(|c| field_kind(c).is_some());
     let columns = || {
         let values = written(&children[value], class);
         let both = |f: &dyn Fn(&Attr) -> bool| rows.iter().any(f) && values.iter().any(f);
@@ -75,7 +77,8 @@ pub(super) fn boxed(
             || both(&|a| a.name == "width")
     };
     if !(button || second(value))
-        || !(tag(title) == Some("column") || text && (button || end > value || !columns()))
+        || !(tag(title) == Some("column")
+            || text && (button || end > value || !labels() && !columns()))
     {
         return parts;
     }

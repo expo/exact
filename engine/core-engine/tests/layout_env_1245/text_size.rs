@@ -310,6 +310,9 @@ fn a_grouped_row_keeps_the_layout_its_author_gave_it() {
             let (title, value) = grouped_pair("", &[&title(" flex=1"), &value], ios, font);
             assert_eq!((title.2, title.1), (value.2, value.1), "halves at {font}");
         }
+        let field = "input aria-label=\"Name\"";
+        let (title, value) = grouped_pair("", &[TITLE, VALUE, field], ios, font);
+        assert!(value.0 > title.0 && value.1 == title.1, "labels at {font}");
         let (title, value) = grouped_pair(" class=Boxy", &[TITLE, VALUE], ios, font);
         assert_eq!((title.2, title.0), (value.2, value.0), "a grid at {font}");
         let (title, value) = grouped_pair(
