@@ -382,7 +382,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux. A range
 3. For an `input`, `textarea` or `select`, the nonempty `text` title in a `label` that wraps the title and that one control.
 4. For a button, link, option or role named from its content, the text inside it or an image with nonempty `alt`.
 
-An `option` always needs text, because that is what the menu shows. Its `aria-label` replaces the text for a screen reader on the web and iOS and in the open menu on macOS, as in `option "Arc." value="deck-42" aria-label="Archived"`. The menus of Android, Linux and Windows read the text.
+An `option` always needs text, because that is what the menu shows. Its `aria-label` replaces the text for a screen reader on the web, iOS and macOS, as in `option "Arc." value="deck-42" aria-label="Archived"`. On iOS and macOS the closed control has it as its value too. The menus of Android, Linux and Windows read the text.
 
 On Android, a `label` can wrap a text field, a `textarea`, a checkbox, a switch or a slider. Put `aria-label` directly on any other control.
 
