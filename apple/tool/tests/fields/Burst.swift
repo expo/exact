@@ -127,12 +127,14 @@ final class Observe: XCTestCase {
   }
 
   /// The compact menu shows its later actions on another page or in a full menu, by iOS version.
+  /// A full menu scrolls when it does not fit above the keyboard.
   func testSelectionMenu() {
     let app = XCUIApplication(
       bundleIdentifier: "org.exact.skeleton.phase-field-composition-core.development")
     app.launch()
     let field = app.textFields["word"]
     XCTAssertTrue(field.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["ask"].exists && !app.buttons["quote"].exists, app.debugDescription)
     field.tap()
     field.doubleTap()
     // The page has its own button with this label.
@@ -145,7 +147,7 @@ final class Observe: XCTestCase {
     let next = app.buttons.matching(NSPredicate(format: "label IN {'Forward', 'Next Page'}"))
       .firstMatch
     for _ in 1...4 where !(action.waitForExistence(timeout: 1) && action.isHittable) {
-      next.tap()
+      if next.exists { next.tap() } else { app.collectionViews.firstMatch.swipeUp() }
     }
     let picture = XCTAttachment(screenshot: app.screenshot())
     picture.lifetime = .keepAlways

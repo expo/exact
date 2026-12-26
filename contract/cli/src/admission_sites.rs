@@ -5,8 +5,8 @@ use contract_syntax::Span;
 use exact_core_plan::AdmissionSite;
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{
-    bytecode::Instruction, ActionsId, BindingKind, BindingsId, EventKind, NodesId, Opcode, Plan,
-    StrId,
+    bytecode::Instruction, ActionsId, BindingKind, BindingsId, EventKind, HandlersId, NodesId,
+    Opcode, Plan, StrId,
 };
 use exact_plan_analysis::page;
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,21 +30,32 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
     let native = matches!(target, "android" | "ios" | "macos");
     let rows = native.then(|| crate::page_growth::unscrolled_rows(plan));
     let mut uses = Vec::from_iter(rows.flatten());
+    if matches!(target, "ios" | "macos") {
+        for (index, node) in plan.nodes.iter().enumerate() {
+            let shared = |id: &BindingsId| plan.binding(*id).is_prop(PropId::SharedElement);
+            if let Some(id) = node.bindings.iter().find(shared) {
+                let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
+                uses.push((site, "iOS and macOS do not play `sharedElement` yet. The element shows in its new place at once.".into()));
+            }
+        }
+    }
     if target != "android" {
         return uses;
     }
+    let heard = heard_keys(plan);
     for (index, node) in plan.nodes.iter().enumerate() {
         for id in node.handlers.iter() {
-            let event = match plan.handler(id).event {
+            let sends = match plan.handler(id).event {
+                EventKind::Key | EventKind::Keycapture if heard.contains(&id) => continue,
                 // TalkBack sends it the arrow keys.
                 EventKind::Key if exact_core_plan::is_own_spinbutton(plan, &node) => continue,
-                EventKind::Key => "keydown",
-                EventKind::Keycapture => "keycapture",
-                EventKind::Keyup => "keyup",
+                EventKind::Key => "sends `keydown` only to a `canvas` or `view` with `tabindex`, and to what is around it",
+                EventKind::Keycapture => "sends `keycapture` only around a `canvas` or `view` with `tabindex` and `keydown`",
+                EventKind::Keyup => "does not send `keyup`",
                 _ => continue,
             };
             let site = AdmissionSite::Handler(NodesId(index as u32), id);
-            uses.push((site, format!("Android does not send `{event}`, so its action never runs, even with a hardware keyboard. Offer the same action as a button, or as `submit` on a field.")));
+            uses.push((site, format!("Android {sends}, so this action never runs, even with a hardware keyboard. Offer the same action as a button, or as `submit` on a field.")));
         }
         for id in node.bindings.iter() {
             let binding = plan.binding(id);
@@ -69,6 +80,33 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
         }
     }
     uses
+}
+
+/// The `keydown` and `keycapture` handlers on the way of a key to a canvas or box that takes it.
+fn heard_keys(plan: &Plan) -> BTreeSet<HandlersId> {
+    let mut index = exact_core_plan::ComponentCache::default();
+    let mounts = exact_core_plan::Mounts::new(plan, &mut index);
+    let bubbling = exact_core_plan::bubbling_keys(plan);
+    let mut heard = BTreeSet::new();
+    for surface in exact_core_plan::key_surfaces(plan) {
+        let around = mounts.ancestors(&surface);
+        let mut bubbles = true;
+        for node in [surface]
+            .into_iter()
+            .chain(around.iter().map(|&id| plan.node(id)))
+        {
+            for id in node.handlers.iter() {
+                let handler = plan.handler(id);
+                if handler.event == EventKind::Keycapture {
+                    heard.insert(id);
+                } else if handler.event == EventKind::Key && bubbles {
+                    heard.insert(id);
+                    bubbles = bubbling.contains(&handler.action);
+                }
+            }
+        }
+    }
+    heard
 }
 
 /// Expand shared declarations in plan order. A node-specific refusal stays
@@ -531,6 +569,12 @@ impl SourceMap {
                 Plan::SPLIT_REMEDY.into(),
             ));
         }
+        if let Some((name, span)) = &sites.pane_choice {
+            let name = format!("`{name}`");
+            errors.extend(crate::module_targets::pane_choice_refusal(
+                target, &name, *span,
+            ));
+        }
         if let Some(span) = sites
             .list_selection
             .filter(|_| !crate::module_targets::can_select_rows(target))
@@ -546,6 +590,12 @@ impl SourceMap {
         if let Some(error) = sites
             .access_actions
             .and_then(|span| crate::module_targets::access_actions_refusal(target, span))
+        {
+            errors.push(error);
+        }
+        if let Some(error) = sites
+            .text_language
+            .and_then(|span| crate::module_targets::text_language_refusal(target, span))
         {
             errors.push(error);
         }
@@ -610,6 +660,18 @@ impl SourceMap {
                 format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web, iOS or macOS."),
             ));
         }
+        if let Some(span) = sites.pan_start {
+            let instead = if matches!(target, "ios" | "macos" | "android") {
+                " and put `pan` on a narrow box along that side"
+            } else {
+                ""
+            };
+            errors.push(refusal(
+                "lower-attr-tag",
+                span,
+                format!("`{target}` cannot limit where a `pan` starts. Remove `-exact-pan-start`{instead}, or target web."),
+            ));
+        }
         let apple_atoms = sites.apple_atoms.filter(|_| target == "android");
         if let Some(span) = apple_atoms {
             errors.push(refusal(
@@ -635,6 +697,13 @@ impl SourceMap {
                 format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source, or target web, iOS, macOS or Android."),
             ));
         }
+        if let Some(span) = sites.input_decorations.filter(|_| target == "ios") {
+            errors.push(refusal(
+                "lower-decoration-field",
+                span,
+                "`ios` paints `decorations` in a plain `textarea`, not in an `input`. Use a `textarea`, or remove `decorations` to keep the plain field. The web and Android paint both.".into(),
+            ));
+        }
         for (tag, uses) in &sites.svg_filters {
             let mut uses = uses.iter().copied();
             let Some(span) = uses.next() else { continue };
@@ -654,12 +723,18 @@ impl SourceMap {
         for &span in &sites.grid_reorder {
             errors.push(crate::collection::grid_refusal(target, span).into());
         }
-        for &span in &sites.frame_sizing {
+        let unfitted = sites.frame_sizing.iter().filter(|_| target != "android");
+        for &span in unfitted {
+            let own = if matches!(target, "macos" | "linux" | "windows") {
+                " Without `height`, a document of the app already sets the height of its `iframe` there."
+            } else {
+                ""
+            };
             errors.push(refusal(
                 "lower-attr-tag",
                 span,
                 format!(
-                    "`{target}` does not support `frame-sizing`. Omit `frame-sizing` or target web."
+                    "`{target}` does not support `frame-sizing`. Omit `frame-sizing` or target web or Android.{own}"
                 ),
             ));
         }
@@ -954,6 +1029,8 @@ impl SourceMap {
                     _ if clipboard => exact_core_plan::clipboard_command(plan, called),
                     "scrollBy.page" => called == "scrollBy" && arity == 2,
                     "requestFullscreen.window" => called == "requestFullscreen" && arity == 0,
+                    "scrollIntoView.then" => called.starts_with(exact_plan::REVEAL_THEN),
+                    "setSelectionRange.then" => called.starts_with(exact_plan::SELECTION_THEN),
                     "openURL.reply" => called == "openURL" && arity == 2,
                     "setSelectionRange.direction" => called == "setSelectionRange" && arity == 4,
                     _ if host == "macos" && AppKit.is_text_export(plan, called, arity) => {

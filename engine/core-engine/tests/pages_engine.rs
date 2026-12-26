@@ -10,7 +10,7 @@ fn only_demand_advances_the_live_chain() {
 }
 
 #[test]
-fn window_changes_restart_only_the_feed_that_reads_the_changed_field() {
+fn window_changes_restart_only_the_feed_that_asks_with_the_changed_field() {
     let plan = contract::compile(
         r#"
 type Window = { hasFocus: bool }
@@ -24,6 +24,7 @@ component App:
     pages cursor: string
     next p => some(p)
     limit 3
+    when window.hasFocus || history.restores < 9
   resource local = load(window.hasFocus ? "active" : "inactive", cursor ?? "first")
     pages cursor: string
     next p => some(p)

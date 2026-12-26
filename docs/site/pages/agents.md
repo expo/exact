@@ -84,7 +84,9 @@ This server runs on your machine. To search these guides, use the docs site's ow
 
 ## Declare tools in your app
 
-A `tool` describes one of the root component's actions to an agent. You can export these descriptions, but no host offers the actions to a caller yet. `exact check web` checks the declarations. iOS, macOS, Android and Linux refuse them (`table.tools`), so leave them out of an app for those hosts.
+A `tool` describes one of the root component's actions to an agent. A site built with `exact --static-web build` can offer its `reads` and `writes` tools to the assistant of a browser that supports WebMCP. You can also [export the descriptions](#export-the-tool-list).
+
+`exact check web` checks the declarations. `exact check` refuses them for iOS, macOS, Android, Linux and Windows (`table.tools`). In an app for those hosts, leave out the `tool` lines with their clauses and the `intents` entry in `app.json`.
 
 ```contract
 routes nav:
@@ -195,6 +197,33 @@ The agent sees five tools:
 - `query` reads up to 64 rows at a time.
 
 A session allows 1,024 calls, 64 commits, 256 changed rows and 1,024 changed fields. Change those limits with `set_session_budget`. `audit_log` and `commit_audit_log` return the latest calls and commits to your program, and the agent cannot read them.
+
+### Serve an open Mac app over HTTP
+
+A Mac app with a native store can serve MCP clients that connect while it is open, several at once. Grant the listener in `app.json` with the URL that clients will use. Choose a port from 1024 to 65535.
+
+```json
+{
+  "host": {
+    "macos": { "store": true, "mcpHttp": "http://localhost:7391/mcp" }
+  }
+}
+```
+
+Nothing listens until `store.rs` asks. Open the listener once, with the text of `app.json` and a token, and keep the handle for as long as clients may connect:
+
+```rust
+let token = LocalMcpHttp::new_token()?;
+let server = LocalMcpHttp::bind(include_str!("app.json"), &token, move |cancelled| {
+    ask_the_user(cancelled).then(|| new_session())
+})?;
+```
+
+The function runs for each new client, one at a time. Return a new `McpSession`, or `None` to refuse. Call `cancelled(wait)` while you wait for an answer, and return `None` when it returns `true`. Dropping the handle closes the listener.
+
+Give the client the URL that `server.url()` returns, which can differ from the one in `app.json`, and the token, which it sends as `Authorization: Bearer <token>`. Other accounts on the Mac can reach the port, so keep the token where they cannot read it, such as the Keychain. The listener refuses requests from web pages, requests without the token and messages over 65,536 bytes.
+
+`store.rs` reaches `LocalMcpHttp` through the Rust library that `rust.module.package` names, which must depend on `exact-agent-mcp` and export it. App Sandbox blocks a listener unless the app is signed with `com.apple.security.network.server`.
 
 ## Search these docs
 

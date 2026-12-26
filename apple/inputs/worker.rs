@@ -626,6 +626,10 @@ impl Engine for WorkerCore {
     }
 }
 
+/// The host measures a range of a field's text on its main thread while the action waits.
+#[cfg(any(exact_range_frames, not(exact_core_product)))]
+type ReadRange = Box<dyn Fn([u32; 2], [u32; 2]) -> Option<[f64; 4]> + Send>;
+
 /// Main-thread handle to an off-main `CoreEngine` session (`LLP 1250.001`).
 #[derive(Default)]
 pub struct WorkerSession {
@@ -633,6 +637,8 @@ pub struct WorkerSession {
     meta: Arc<(Mutex<PublishedMeta>, Condvar)>,
     fixtures_rx: FixturesRx,
     clock: Arc<Mutex<SharedClock>>,
+    #[cfg(any(exact_range_frames, not(exact_core_product)))]
+    ranges: Arc<Mutex<Option<ReadRange>>>,
     pending_signals: Arc<Mutex<VecDeque<WorkerSignal>>>,
     pending_kept_seed: Arc<Mutex<Option<Vec<u8>>>>,
     drained: exact_engine_worker::Published<WorkerCapability>,
@@ -682,6 +688,8 @@ impl WorkerSession {
         let fixtures_construct = session.fixtures_rx.clone();
         let clock_construct = session.clock.clone();
         let clock_core = session.clock.clone();
+        #[cfg(any(exact_range_frames, not(exact_core_product)))]
+        let ranges = session.ranges.clone();
         let signals_construct = session.pending_signals.clone();
         let kept_construct = session.pending_kept_seed.clone();
         let meta_wake = session.meta.clone();
@@ -705,6 +713,10 @@ impl WorkerSession {
                     Ok(mut e) => {
                         let _ = e
                             .live_clock(Box::new(move || clock_construct.lock().unwrap().sample()));
+                        #[cfg(any(exact_range_frames, not(exact_core_product)))]
+                        e.read_ranges(std::rc::Rc::new(move |field, range| {
+                            ranges.lock().unwrap().as_ref()?(field, range)
+                        }));
                         e
                     }
                     Err(err) => {

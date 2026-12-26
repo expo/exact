@@ -73,6 +73,10 @@ public class Canvas {
         return count;
     }
 
+    public void restore() {
+        restoreToCount(stack.size());
+    }
+
     public void restoreToCount(int saveCount) {
         while (stack.size() >= saveCount) {
             Frame f = stack.pop();

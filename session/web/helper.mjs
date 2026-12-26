@@ -41,7 +41,7 @@ function coldDocument(held,authored){
 // until the test has its reply. Only then does the browser send it.
 function holdRequests(){
   const {fetch:load,Worker}=self,rows=[];
-  // Calls have no tickets of the app's.
+  // Calls, and requests that the app has no record of, have no tickets of the app's.
   let next=0,calls=2**40;
   const requests=()=>document.body?.sessionHost?.frame().requests??[];
   const painted=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -62,41 +62,54 @@ function holdRequests(){
       {get target(){return record?.target??'';},get ticket(){return record?.ticket;},live:()=>!record||requests().some(w=>w.ticket===record.ticket)});
   }
   function hold(row){
-    // The app has a record of each request it makes once the turn ends, except for a stream. The
-    // page loads its own files, such as texts, without one.
+    // The app has a record of each request it makes once the turn ends, except for a stream and for
+    // a request that one of its functions makes. The page loads its own files, such as texts,
+    // without one.
     queueMicrotask(()=>{
-      const {method,href,stream}=row;
+      const {method,href,stream}=row,{origin,protocol}=new URL(href);
       const record=claim(method,href);
       if(record||stream)rows.push({...row,record});
-      else if(new URL(href).origin===location.origin)row.send();
+      else if(origin===location.origin||!protocol.startsWith('http'))row.send();
+      else rows.push({...row,bare:{awaited:!!self.exactCase?.busy()},record:{ticket:calls++}});
     });
   }
+  // The requests without a record that will still get a reply.
+  const open=()=>rows.filter(r=>r.bare&&!r.bare.done&&!r.bare.skipped&&!r.signal?.aborted);
   self.exactRequests={
     // The addresses that sign a person in and out, and the calls that wait: each one, or named sources.
     accounts:[],
     calls:[],
     // The oldest request the test has not read.
-    next(){
+    async next(){
       const row=rows[next];
       if(!row)return null;
       next++;
-      const {signal,stream=false,method,body}=row;
+      const {signal,stream=false,method,bare}=row;
+      const body=typeof row.body==='string'?row.body:[...new Uint8Array(await row.body.arrayBuffer())];
       const {ticket=0,target='',forced=false,headers=row.headers}=
         row.caller?{ticket:row.ticket,target:row.caller.target}:row.record??{};
       // The test server's port is not the app's. A source of the page's origin declares a path.
       const {origin}=location,url=row.url.startsWith(origin+'/')?row.url.slice(origin.length):row.url;
-      return {live:!signal?.aborted,stream,imported:!!row.caller?.imported,work:{ticket,target,method,url,body,headers,forced:!!forced}};
+      return {live:!signal?.aborted,stream,imported:!!row.caller?.imported,awaited:bare?.awaited,work:{ticket,target,method,url,body,headers,forced:!!forced}};
     },
     waiting:()=>next<rows.length,
+    open:()=>open().length>0,
+    skip(ticket){rows.find(r=>r.record?.ticket===ticket).bare.skipped=true;},
+    unanswered:()=>rows.filter(r=>r.stream||r.bare?.skipped).map(r=>r.method+' '+r.href),
     // Empty if the app cancelled the request.
     url(ticket){
       const {signal,href}=rows.find(r=>r.record?.ticket===ticket);
       return signal?.aborted?'':href.split('#')[0];
     },
-    // The app has the reply once the request leaves its list.
+    // The app has the reply once the request leaves its list, and a function once its `fetch` ends.
     async send(ticket,failure){
-      if(failure)document.body.sessionHost.reply(ticket,failure);
-      else rows.find(r=>r.record?.ticket===ticket).send();
+      const {bare,send,reject}=rows.find(r=>r.record?.ticket===ticket);
+      if(bare){
+        bare.done=true;
+        if(!failure)await send();
+        else reject(failure.kind==='Timeout'?new DOMException(failure.message,'TimeoutError'):new TypeError(failure.message));
+      }else if(failure)document.body.sessionHost.reply(ticket,failure);
+      else send();
       do await painted();while(requests().some(w=>w.ticket===ticket));
     },
     // Run the call's own function, or give the app a result.
@@ -109,22 +122,23 @@ function holdRequests(){
       else row.resolve(value===undefined?row.own:value);
       await painted();
     },
-    live:()=>[...requests(),...rows.filter(r=>r.caller?.live())].map(w=>w.ticket),
+    live:()=>[...requests(),...rows.filter(r=>r.caller?.live()),...open().map(r=>r.record)].map(w=>w.ticket),
     // The runner knows a call by the ticket of its row.
     failed:found=>found.map(({read,...f})=>({...f,ticket:rows.find(({caller})=>caller&&
       (f.ticket?caller.ticket===f.ticket:read&&caller.read===read))?.ticket??f.ticket})),
   };
   self.fetch=(url,options)=>new Promise((resolve,reject)=>{
-    const {method='GET',headers,body='',signal}=options??{},given=[...new Headers(headers)];
+    const whole=url instanceof Request,sent=new Request(whole?url.clone():url,options);
+    const {method,url:href}=sent,given=[...sent.headers],signal=options?.signal??(whole?url.signal:undefined);
     signal?.throwIfAborted();
     signal?.addEventListener('abort',()=>reject(signal.reason));
-    const {href}=new URL(url,location);
     const asked=exactRequests.accounts.find(a=>a.method===method&&new URL(a.url,location).href===href);
     if(asked)return account(asked.name,method,href).then(value=>{
       const [,sent]=given.find(([name])=>name==='exact-login')??[];
       resolve(Response.json(value,{headers:{'Exact-Login':sent??login(value),'Cache-Control':'no-store'}}));
     },reject);
-    hold({url,href,method,headers:given,body,signal,
+    hold({url:whole?href:String(url),href,method,headers:given,signal,reject,
+      body:typeof options?.body==='string'?options.body:sent.body?sent:'',
       stream:given.some(([name,value])=>name==='accept'&&value==='text/event-stream'),
       send:()=>load(url,options).then(resolve,reject)});
   });
@@ -327,11 +341,16 @@ function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[]},origi
   }
   self.exactCase={
     run,
+    busy:()=>calls.size>0,
     // Wait for the app calls that can finish without another reply.
     async calls(){
       const start=performance.now();
-      while(calls.size&&!exactRequests.waiting()){
-        if(performance.now()-start>10000)throw Error('`'+[...calls.values()][0]+'` did not finish in 10 seconds');
+      while(calls.size&&!exactRequests.waiting()&&!exactRequests.open()){
+        if(performance.now()-start>10000){
+          const unanswered=exactRequests.unanswered().join(', ');
+          throw Error('`'+[...calls.values()][0]+'` did not finish in 10 seconds'+
+            (unanswered&&'. These requests have no reply: '+unanswered));
+        }
         await new Promise(requestAnimationFrame);
       }
     },
@@ -378,8 +397,10 @@ async function configure(launch){
   }
   if(context)generation++;
   await fresh();
-  const {size,media,zone='UTC',locale='en-US'}=launch;
+  const {size,media,touch,zone='UTC',locale='en-US'}=launch;
   if(size)await viewport(size);
+  // A screen for fingers: `pointer: coarse` and `hover: none`.
+  if(touch)await call('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
   await call('Emulation.setTimezoneOverride',{timezoneId:zone})
     .catch(refused('TimeZone','time-zone '+JSON.stringify(zone)));
   await call('Emulation.setLocaleOverride',{locale})
@@ -1376,6 +1397,11 @@ try{
       if(authored&&record.answer_call){
         await evaluate(`exactRequests.call(${JSON.stringify(record.answer_call)})`);
         emit({answered:true});
+        continue;
+      }
+      if(authored&&record.skip_request){
+        await evaluate(`exactRequests.skip(${record.skip_request})`);
+        emit({skipped:true});
         continue;
       }
       if(authored&&record.live_requests){

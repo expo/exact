@@ -145,7 +145,7 @@ pub type Effect = fn(u32, Option<f32>, Option<bool>, bool, &mut Sides);
 pub type Dialog = fn(&Properties) -> Result<(u32, String, u32), String>;
 pub type Part = fn(&Properties) -> Result<(Option<u32>, bool), String>;
 pub type Snap =
-    fn(&CoreSession, SlotId, u32, u8, [f32; 4], Option<(u32, u8, [f32; 2])>, &mut Sides);
+    fn(&CoreSession, SlotId, u32, u8, [f32; 4], Option<(u32, u8, bool, [f32; 2])>, &mut Sides);
 
 pub(super) fn dialog(props: &Properties) -> Result<(u32, String, u32), String> {
     let closes = closedby_value(
@@ -447,7 +447,7 @@ pub(super) fn snap(
     node: u32,
     snap: u8,
     frame: [f32; 4],
-    port: Option<(u32, u8, [f32; 2])>,
+    port: Option<(u32, u8, bool, [f32; 2])>,
     sides: &mut Sides,
 ) {
     let (x, y, mandatory) = literal::scroll_snap_type_axes(snap);
@@ -469,7 +469,7 @@ pub(super) fn snap(
     if align == 0 {
         return;
     }
-    let Some((owner, owner_type, [dx, dy])) = port else {
+    let Some((owner, owner_type, rtl, [dx, dy])) = port else {
         return;
     };
     let (px, py, _) = literal::scroll_snap_type_axes(owner_type);
@@ -480,7 +480,12 @@ pub(super) fn snap(
             0
         }
     };
-    let (x_align, y_align) = (axis(px, false), axis(py, true));
+    // The scroller's direction says which side is the start (CSS Scroll Snap 1 §6.1).
+    let x_align = match axis(px, false) {
+        side @ (1 | 2) if rtl => 3 - side,
+        align => align,
+    };
+    let y_align = axis(py, true);
     if x_align != 0 || y_align != 0 {
         let [top, right, bottom, left] =
             super::scroll_edges(core, slot, true).map(|v| v as f32 / 64.);

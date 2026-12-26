@@ -99,6 +99,7 @@ internal class TextRun(buf: ByteBuffer) {
             it.fontFamily = family
             it.letterSpacing = node.letterSpacing
             it.textFlags = (numeric and 1) or (if (italic) 2 else 0) or (decoration and 3 shl 2)
+            if (TEXT_LANGUAGE) it.language = node.language
         },
         ink,
     )

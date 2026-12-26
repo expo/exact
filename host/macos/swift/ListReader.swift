@@ -36,7 +36,7 @@ extension SceneScrollView: MacResizeReader {
     }
     visit(nodeId)
     guard let (id, text, _) = best, let generation = snapshot.node(id)?.generation,
-      let value = text.accessibilityValue() as? String, !value.isEmpty
+      let value = words(text), !value.isEmpty
     else { return nil }
     let point = text.convert(CGPoint(x: port.midX, y: port.minY), from: clip)
     let line = text.readingLine(at: point)
@@ -49,7 +49,7 @@ extension SceneScrollView: MacResizeReader {
       guard !self.isLiveScrolling, self.readingRows == rows, !snapshot.inert(self.nodeId),
         host.views[id] === text, snapshot.node(id)?.generation == generation,
         text.isDescendant(of: clip), !text.isHiddenOrHasHiddenAncestor,
-        let current = text.accessibilityValue() as? String, macSameUTF8(current, value),
+        let current = words(text), macSameUTF8(current, value),
         let after = position(), abs(after - original) > clip.scrollPixel / 2
       else { return }
       self.moveReadingRow(y: clip.scrollPosition.y + after - original)
@@ -82,3 +82,12 @@ extension SceneTextView: MacReadingText {
     }
   }
 }
+
+/// The value of a heading is its level.
+@MainActor private func words(_ text: NSView) -> String? {
+  isMacHeading(text.accessibilityRole())
+    ? text.accessibilityTitle() : text.accessibilityValue() as? String
+}
+
+// An app with a heading links the concrete overload.
+@inline(__always) private func isMacHeading<T>(_: T) -> Bool { false }

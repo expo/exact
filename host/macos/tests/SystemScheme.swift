@@ -7,6 +7,8 @@ private let readsScreen = false
 private let readsNativeChain = false
 private let readsFullscreen = false
 private let readsScreenReader = true
+private let readsColorScheme = true
+extension WindowSource { func followDisplay() {} }
 @MainActor private var readers: [Bool] = []
 
 struct ExactWindowRect {
@@ -26,7 +28,7 @@ struct ExactWindowFrames {
   _ insets: ExactSafeAreaInsets, _ hasContent: Bool, _ content: ExactSafeAreaInsets,
   _ hasScreen: Bool, _ screen: ExactSafeAreaInsets, _ frames: UnsafePointer<ExactWindowFrames>?,
   _ hasScheme: Bool, _ dark: Bool, _ hasReader: Bool, _ reader: Bool,
-  _ fullscreen: Bool
+  _ fullscreen: Bool, _ display: UInt32
 ) -> Int32 {
   let view = Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue()
   if hasScheme { view.schemes.append(dark) }

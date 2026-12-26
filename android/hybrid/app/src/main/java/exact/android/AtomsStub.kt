@@ -2,6 +2,7 @@
 
 package exact.android
 
+import android.text.SpannableStringBuilder
 import android.text.StaticLayout
 import android.view.accessibility.AccessibilityNodeInfo
 import java.nio.ByteBuffer
@@ -28,3 +29,4 @@ internal inline fun SceneNode.describeAtoms(info: AccessibilityNodeInfo) {}
 internal inline fun SceneNode.atomPaint(measurer: TextMeasurer, ink: Int): LabelPaint? = null
 internal inline fun CanvasPrimitives.textLeading(node: SceneNode, layout: StaticLayout) = leading(node, layout.paint as LabelPaint)
 internal inline fun SceneNode.atomNamed(action: Int): Atom? = null
+internal inline fun SpannableStringBuilder.appendMeasured(piece: String, style: LabelPaint, limit: Int, density: Float) {}

@@ -18,7 +18,7 @@ pub fn accepts(prop: PropId) -> Option<&'static str> {
         PropId::AudiovisualBackgroundPlaybackPolicy => Some(r#""automatic", "pauses" or "continuesIfPossible""#),
         PropId::LiftInset => Some("inset(<px>) with an optional round <px> radius"),
         PropId::LiftBackground => Some("auto, transparent, or an Exact background or grouped background role"),
-        PropId::DropAccept => Some("one literal x-exact/<name> with a drop action"),
+        PropId::DropAccept => Some("one literal x-exact/<name> with a drop action, or on the web a list of file types"),
         PropId::TextReservation => Some(r#"a list of strings, as in ["Hide", "Reveal character"]"#),
         PropId::DropReject => Some("a list of local item ids excluded by dropAccept"),
         PropId::NavigationDetent => Some("space-separated large, medium, finite positive point heights, or percentages of the sheet's maximum height above 0% and at most 100%; fit-content alone or as fit-content large; otherwise ascending, point heights and percentages (or medium) not mixed, large last"),
@@ -38,7 +38,7 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             "The titles a native `button` can show. The button is as wide as the longest of them and its own title, so a title that changes moves nothing beside it. An authored `width` wins. Only the title it shows is read aloud, copied and found. The button holds one `text`, itself or in an `if`. It can also show a symbol that stays the same, such as `image \"symbol:search\"` outside every `if`, which counts once in the width.",
         ),
         "text-fit" => Some(
-            r#"`text-fit="shrink 90%"` draws a line that is too wide at the largest size that fits, down to 90% of its font size. The web, iOS, macOS, Android, Linux and Windows support it. Everywhere but on the web, put it on a `text` that has a literal `white-space="nowrap"` and no elements inside it. There, `text-overflow="ellipsis"` truncates only a line that is still too wide at the limit. Chrome 159 truncates before it shrinks. To truncate a line at its font size on every target, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#,
+            r#"`text-fit="shrink 90%"` draws a line that is too wide at the largest size that fits, down to 90% of its font size. The web, iOS, macOS, Android, Linux and Windows support it for a line with `white-space="nowrap"`. iOS and macOS also shrink a `text` that wraps: until it fits its `line-clamp`, its `height` or `max-height`, and no word is wider than the box. The `text` elements inside it shrink by the same share. Browsers draw such a text at its font size and cut it off. Android, Linux and Windows refuse it, and refuse elements inside a line that shrinks. Everywhere but on the web, `text-overflow="ellipsis"` truncates only a line that is still too wide at the limit. Chrome 159 truncates before it shrinks. To truncate a line at its font size on every target, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#,
         ),
         "text-overflow" => Some(
             r#"`text-overflow="-exact-middle"` puts the ellipsis in the middle of a line that is too long, so the end of a file name or an address stays in view. iOS, macOS, Android and Linux support it on a `text` that has a literal `white-space="nowrap"`, `overflow="hidden"` and no elements inside it. Screen readers and copied text have the whole line. On the web, on Windows and in the terminal, give the ending a `text` of its own or write `ellipsis`."#,
@@ -55,11 +55,20 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "-exact-accessibility-default-focus" => Some(
             "Where VoiceOver starts when a window opens on iOS or macOS. The first marked element in the window's opening scene is suggested once. Keyboard focus stays where it is.",
         ),
+        "speak-as" => Some(
+            "How a screen reader reads a `text`, or a `text` inside one: \"spell-out\" letter by letter, \"literal-punctuation\" with the names of the punctuation, \"normal\" as usual. The shown and the copied words stay the same. iOS and macOS support it. The web writes the CSS property, which few browsers follow yet. Android, Linux and Windows refuse it.",
+        ),
+        "aria-details" => Some(
+            "The `id` of a `dl` in the same component, or several, whose terms and descriptions VoiceOver offers on this element under More Content on iOS and macOS. On a box with `role=\"group\" a11y-merge=true` the list can stand inside the box and stays out of its name. In a browser the attribute points at the list. Android, Linux and Windows refuse it.",
+        ),
         "-exact-neutral-value" => Some(
             "Where the fill of an `input type=\"range\"` starts on iOS and macOS 26, such as 1 for a playback speed from 0.5 to 2. The fill runs from there to the value, and at the neutral value there is none. The value, its bounds, its step and what VoiceOver reads stay the same. Earlier systems fill from `min`.",
         ),
         "-exact-button-role" => Some(
-            r#""close", "cancel" or "confirm" on a button directly in a route's `header`, on iOS and macOS. A button with no title gets the system's: iOS draws its own symbol, macOS shows the word, and both speak it in the app's language. A title replaces what the button shows. An `aria-label` replaces the word and leaves the symbol. "confirm" is prominent on iOS. For Return on a Mac add `-exact-return-presses="default"`. The button's `press` or command still decides what happens."#,
+            r#""close", "cancel" or "confirm" on a button directly in a route's `header`, on iOS and macOS. A button with no title gets the system's: iOS draws its own symbol, macOS shows the word, and both speak it in the app's language. A title replaces what the button shows. An `aria-label` replaces the word and leaves the symbol. "confirm" is prominent on iOS. For Return on a Mac add `-exact-return-presses="default"`. The button's `press` or command still decides what happens. The web, Android, Linux and Windows show an ordinary button with its title, or with its `-exact-fallback-title`, and refuse a role without either."#,
+        ),
+        "-exact-fallback-title" => Some(
+            r#"The title of a button with an `-exact-button-role` on the web, Android, Linux and Windows and in `exact test`, which have no system toolbar buttons. iOS and macOS leave it out and show the system's symbol or word."#,
         ),
         "searchBarPlacement" => Some(
             r#""stacked" on the `input type="search"` of a route's `header`, on iOS. The field gets a row of its own below the title on every width. "automatic" (the default) lets UIKit choose, which puts it beside the title on iPad and in the bottom toolbar on iPhone."#,
@@ -102,10 +111,16 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
         note: "On web and macOS, drag the current block by its handle or open the handle menu to move it up or down. On iOS and macOS, VoiceOver and the menu of the text offer both moves. Off by default.",
     },
     CompileAttr {
+        name: crate::dataset::PAN_START,
+        accepts: r#""auto", or a side (left, right, top, bottom, inline-start, inline-end) and a positive length in px such as "inline-start 20px"; a literal or a choice between literals"#,
+        only: "an element with `pan` and no `gesture` on web",
+        note: "The pan starts only if the finger or mouse lands inside the element's box, within that distance of that side. A drag that starts elsewhere calls none of its handlers and is left to a `pan` around the element. A pan that has started continues anywhere. With auto, the default, it can start at any point.",
+    },
+    CompileAttr {
         name: crate::dataset::FRAME_SIZING,
         accepts: r#"a literal "auto" or "content-height""#,
-        only: "an `iframe` on web",
-        note: "With content-height, the browser uses the hosted document's height if the document permits the embedding origin. Leave height unset and use max-height to set a limit. The default is auto.",
+        only: "an `iframe` on web and Android",
+        note: "With content-height, the frame is as tall as its document. On web the document must permit the embedding origin. Leave height unset and use max-height to set a limit. The default is auto.",
     },
     CompileAttr {
         name: "class",
@@ -118,6 +133,12 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
         accepts: r#"a literal string of clauses separated by `;`, such as `gesture="tap(taps=2)"`: `swipe(...)`, `detents(...)`, `height-drag(...)`, `photo-transform(...)`, `tap(...)`, `long-press(...)` and `pan`, joined by `simultaneous(i, j)`, `exclusive(i, j)`, `sequence(i, j)` or `require-failure(i, j)`"#,
         only: "an element of the view",
         note: "Moves the element under the finger. Handlers on the same element take the release: `swipeleft` and `swiperight`, `detentrelease`, `heightrelease`, `transformrelease`, `dblclick` for `tap(taps=2)`, and `longpress`. iOS needs a standalone build, Linux takes a few literal shapes, and macOS runs only `swipe(...)`. More: https://exact.expo.dev/docs/learn/motion#gestures",
+    },
+    CompileAttr {
+        name: "label",
+        accepts: "a string, a literal or a value that changes",
+        only: "`optgroup`",
+        note: "The heading over the group's options in the menu. An `optgroup` needs it. To name any other element, write `aria-label`.",
     },
     CompileAttr {
         name: "open",
@@ -179,9 +200,14 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
         "`text`, plain text `input`, `textarea` or a web `column` with `data-markdown-source`",
     ),
     ("beforeinput", "plain text `input` or `textarea`"),
+    ("compositionstart", "plain text `input` or `textarea`"),
     ("compositionend", "plain text `input` or `textarea`"),
     ("name", "`input type=\"radio\"` or `iframe`"),
     ("markup", "`text` or `textarea`"),
+    (
+        "-exact-fallback-title",
+        "a `button` with an `-exact-button-role`",
+    ),
     ("-exact-lift-shape", "a draggable link"),
     ("-exact-lift-background", "a draggable link"),
     ("draggable", "`link` with `href` and `dataTransfer`"),
@@ -247,6 +273,7 @@ pub const BUTTON_DEFAULT_NOTE: &str = button_default!();
 /// What a tag means beyond its node, where the hosts make more of it than
 /// the web: `contract vocab <tag>` prints it under the tag.
 pub const TAG_NOTES: &[(&str, &str)] = &[
+    ("optgroup", "In a `select`, options under a heading in the menu: `optgroup label=\"Installed\":` and its `option`s. `label` is required, and `disabled` disables them all. Web only."),
     ("text", "A `text` can hold others, each with its own style, `href` or `press`: `contract vocab rich-text`."),
     (
         "iframe",
@@ -263,9 +290,8 @@ pub const TAG_NOTES: &[(&str, &str)] = &[
     (
         "header",
         // @ref LLP 1116.003 D2.2, LLP 1115.000 D5.2, D5.3 —
-        // NavigationBarIOS.swift's `HeaderShape`, `NavigationRules.bar`;
-        // LLP 1153 D8, the web's site header (navigation.js `siteHeader`).
-        "on iOS a route's `header` is its navigation bar when it is the route's first child after any `head` metadata, is shown, and holds exactly one heading (`text role=\"heading\"`), whatever the stack's other routes have. The heading is the title, large at `aria-level=1`, else inline; buttons that press, open a popover, show a dialog (`commandfor` with `command=\"show-modal\"`, pressing nothing else) or say `disabled=true` (dimmed, as UIKit's), and `link`s (dimmed when `disabled=true` or `href` is empty), are the bar's items, leading before the heading and trailing after it (on iOS 26 and later neighbours share one glass capsule; `buttonStyle=\"glass\"` gives an item its own); the first text after the heading is the subtitle; a readout (`role=\"status\"`, which nothing presses: a dot and a monospaced \"Clock\" beside the title) is an item placed as a button is, its custom view drawn as written (its fonts, colours and dot) and read by VoiceOver as static text; one `input type=\"search\"` is the bar's search field and one `role=\"tablist\"` its segmented title; the root's `navigationBack` control is the system Back button. The rest of the header is hidden (warning `lower-header-unplaced`). A header with no heading is the bar with no title when the bar places all of it (buttons, links, readouts, a search field, a tablist, and plain boxes around or between them): its buttons and links trail, and the root's `navigationBack` control leads. A header with no heading that holds anything else (a text, a picture), or with two headings, is no bar and is drawn in the page as written (warning `lower-header-no-bar`), and so is one a box down from the route, such as a screen component's root `column` holding it inside the route column that uses it: put `navigationKey` on that root (warning `lower-header-nested`). A heading header at the head of an app with no navigation route (a keyed screen inside a keyed navigation root) stays in the page on iOS: add a navigation root holding a separately keyed screen whose first child is the header, or give the header `appearance=\"none\"` to keep it drawn as written (warning `lower-header-routeless`). A pushed route with no bar of its own (no header, or one that is no bar) still gets a bar holding the system Back button alone, with no title; a stack's first route with none has no bar. A route that draws its own chrome says `navigationBar=\"none\"`: no bar, and the edge swipe still goes back. A route whose scroller starts with a full-bleed picture says `navigationBar=\"transparent\"`: the bar as before, drawn clear at the top of the scroller, whose content starts under it as under a fixed transparent header on the web, with the bar's material coming as the content scrolls; without either, a `navigationBack` control drawn in a pushed route's page is a second Back under the bar's (warning `lower-back-twice`). On the Mac the same header is the window's title bar and toolbar (LLP 1115.002 D2): the window's title is the page's `head title`, or the app's name without one, and only a sheet and the Settings window show the heading there; there is no large title; the first plain text after the heading is the window's subtitle; the buttons and links are toolbar items, one whose popover is a menu a menu item; a `role=\"tablist\"` of text tabs is the centred segments; the search input is the toolbar's search field. The rest of that header is hidden there too. On the web a route's header is the app bar, sticky at the top of the page (docs/recipes/web-look.md); one holding a `nav`, a popover's too, or more than one `link` outside a menu (a `popover` or `dialog`, whose links are its button's) is a site's header and is drawn as written with no bar, as is any that says `appearance=\"none\"`, which is how to write a site's header. docs/recipes/navigation-stack.md",
+        // `HeaderShape` in kernel/schema/src/bars.rs.
+        "on iOS a route's `header` is its navigation bar when it is the route's first child after any `head` metadata, is shown, and holds exactly one heading (`text role=\"heading\"`), whatever the stack's other routes have. The heading is the title, large at `aria-level=1`, else inline; buttons that press, open a popover, show a dialog (`commandfor` with `command=\"show-modal\"`, pressing nothing else) or say `disabled=true` (dimmed, as UIKit's), and `link`s (dimmed when `disabled=true` or `href` is empty), are the bar's items, leading before the heading and trailing after it (on iOS 26 and later neighbours share one glass capsule; `buttonStyle=\"glass\"` gives an item its own); the first text after the heading is the subtitle; a readout (`role=\"status\"`, which nothing presses: a dot and a monospaced \"Clock\" beside the title) is an item placed as a button is, its custom view drawn as written (its fonts, colours and dot) and read by VoiceOver as static text; one `input type=\"search\"` is the bar's search field and one `role=\"tablist\"` its segmented title; the root's `navigationBack` control is the system Back button. The rest of the header is hidden (warning `lower-header-unplaced`). A header with no heading is the bar with no title when the bar places all of it (buttons, links, readouts, a search field, a tablist, and plain boxes around or between them): its buttons and links trail, and the root's `navigationBack` control leads. A header with no heading that holds anything else (a text, a picture), or with two headings, is no bar and is drawn in the page as written (warning `lower-header-no-bar`), and so is one a box down from the route, such as a screen component's root `column` holding it inside the route column that uses it: put `navigationKey` on that root (warning `lower-header-nested`). A heading header at the head of an app with no navigation route (a keyed screen inside a keyed navigation root) stays in the page on iOS: add a navigation root holding a separately keyed screen whose first child is the header, or give the header `appearance=\"none\"` to keep it drawn as written (warning `lower-header-routeless`). A pushed route with no bar of its own (no header, or one that is no bar) still gets a bar holding the system Back button alone, with no title; a stack's first route with none has no bar. A route that draws its own chrome says `navigationBar=\"none\"`: no bar, and the edge swipe still goes back. A route whose scroller starts with a full-bleed picture says `navigationBar=\"transparent\"`: the bar as before, drawn clear at the top of the scroller, whose content starts under it as under a fixed transparent header on the web, with the bar's material coming as the content scrolls; without either, a `navigationBack` control drawn in a pushed route's page is a second Back under the bar's (warning `lower-back-twice`). On the Mac the same header is the window's title bar and toolbar (LLP 1115.002 D2): the window's title is the page's `head title`, or the app's name without one, and only a sheet and the Settings window show the heading there; there is no large title; the first plain text after the heading is the window's subtitle; the buttons and links are toolbar items, one whose popover is a menu a menu item; a `role=\"tablist\"` of text tabs is the centred segments; the search input is the toolbar's search field. The rest of that header is hidden there too. Android, Linux and the web draw the header in the page as an ordinary box and add no Back button: `display=\"flex\" align-items=\"center\"` on it and `flex=1` on the heading, or on a `column` around the heading and its subtitle, put its parts in one row. The web keeps one that stands before a `scroll document` at the top of the window. A header that says `appearance=\"none\"` is drawn as written on every host, which is how to write a site's header. docs/recipes/navigation-stack.md",
     ),
     (
         "button",

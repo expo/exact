@@ -2,7 +2,6 @@ use crate::{
     binding_name, catalog,
     code::{self, Value},
     node_bindings,
-    paint::{PaintField, PaintValue},
     support::{Field, Lower},
     vocab::PropId,
     AdmissionHost, BindingKey, Declaration, Links, RegionLinks, StyleColumn, STYLE_MASK,
@@ -24,7 +23,7 @@ pub const UIKIT_GROUPED_ROW_INSET: i32 = 20;
 pub(super) enum Binding {
     Text(StrId),
     NoLayout,
-    Paint(PaintField, bool),
+    Paint,
     Style(StylePropId, StyleValue),
     Linked(StylePropId, StyleValue),
     Clear(StylePropId),
@@ -197,38 +196,33 @@ fn binding_in<const SELECT: u32>(
         }
         (Lower::PlaceholderColour, Value::Str(s)) if SELECT & STYLE_MASK != 0 => {
             let raw = exact_plan::Value::str(plan.str(s));
-            let value = resolve_theme_literal(plan, binding, links.theme, raw);
+            let value = resolve_theme_literal(plan, binding, &links, raw);
             let decl = styles?(plan, binding, &value)?;
             matches!(decl, Declaration::PlaceholderColour(_)).then_some(Binding::NoLayout)
         }
         (Lower::Paint(_), _) if SELECT & STYLE_MASK != 0 => {
             let value = crate::literal_value(plan, binding)?;
-            let value = resolve_theme_literal(plan, binding, links.theme, value);
+            let value = resolve_theme_literal(plan, binding, &links, value);
             let decl = links
                 .styles
                 .and_then(|s| s.metric?(plan, binding, &value, links.style_column?))
                 .or_else(|| styles?(plan, binding, &value))?;
-            let field = match decl {
-                Declaration::Palette(_) => PaintField::SymbolPalette,
-                Declaration::Gradient(_) => PaintField::Gradient,
-                Declaration::Shadows(_) => PaintField::Shadows,
-                Declaration::Timeline(t) => t.field(),
-                Declaration::KeyframeAnims(list) if list.is_exit() => PaintField::ExitAnimation,
-                Declaration::KeyframeAnims(_) => PaintField::Animation,
+            Some(match decl {
+                Declaration::Palette(_)
+                | Declaration::Gradient(_)
+                | Declaration::Shadows(_)
+                | Declaration::Timeline(_)
+                | Declaration::KeyframeAnims(_)
+                | Declaration::Paint(_) => Binding::Paint,
+                #[cfg(any(not(exact_core_product), exact_vectors))]
+                Declaration::Dashes(_) => Binding::Paint,
                 #[cfg(not(exact_core_no_std))]
-                Declaration::Transition(_) => return Some(Binding::NoLayout),
+                Declaration::Transition(_) => Binding::NoLayout,
                 Declaration::EmptyShadow | Declaration::EmptyAnim(_) | Declaration::Clear => {
-                    return Some(Binding::NoLayout)
-                }
-                Declaration::Paint(op) => {
-                    return Some(Binding::Paint(
-                        op.field,
-                        matches!(op.value, PaintValue::Current),
-                    ))
+                    Binding::NoLayout
                 }
                 _ => return None,
-            };
-            Some(Binding::Paint(field, false))
+            })
         }
         (Lower::Style(id), _) if id.grid_template() && links.styles?.grid.is_none() => None,
         (Lower::Style(id), v) if SELECT & STYLE_MASK != 0 => {
@@ -240,7 +234,9 @@ fn binding_in<const SELECT: u32>(
                 Value::Str(s) => {
                     let raw = plan.str(s);
                     let named = theme.and_then(|t| {
-                        if id == StylePropId::FIELD_SIZING {
+                        if id == StylePropId::FIELD_SIZING
+                            || crate::theme::follows_accent(&links, plan, raw)
+                        {
                             None
                         } else if t.contextual {
                             crate::theme::token(plan, raw, true)
@@ -283,8 +279,10 @@ fn binding_in<const SELECT: u32>(
                     _ => {}
                 }
             }
-            let original =
-                resolve_theme_literal(plan, binding, theme, crate::literal_value(plan, binding)?);
+            let mut original = crate::literal_value(plan, binding)?;
+            if theme.is_some() {
+                original = resolve_theme_literal(plan, binding, &links, original);
+            }
             // The controller supplies outer margins separately. Inside a card
             // the cell and its separator share the platform's text inset.
             let grouped = !binding.written
@@ -460,7 +458,7 @@ pub(super) fn scene<'a, const SELECT: u32>(
                 })
                 .ok_or(key)?
             {
-                Binding::NoLayout | Binding::Paint(..) => {}
+                Binding::NoLayout | Binding::Paint => {}
                 Binding::Clear(property) => rules.retain(|r| r.property != property),
                 Binding::Text(s) => text = Some(s),
                 Binding::Style(property, value) | Binding::Linked(property, value) => {
@@ -515,12 +513,15 @@ pub(super) fn scene<'a, const SELECT: u32>(
 fn resolve_theme_literal(
     plan: &Plan,
     binding: &BindingsRow,
-    theme: Option<crate::ThemeLink>,
+    links: &Links,
     value: exact_plan::Value,
 ) -> exact_plan::Value {
-    match theme {
-        Some(t) => (t.themed)(plan, &[], Field::HostStyle(binding.id), value),
-        None => value,
+    let kept = |name| crate::theme::follows_accent(links, plan, name);
+    match links.theme {
+        Some(t) if !value.as_str().is_some_and(kept) => {
+            (t.themed)(plan, &[], Field::HostStyle(binding.id), value)
+        }
+        _ => value,
     }
 }
 

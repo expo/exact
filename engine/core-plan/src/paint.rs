@@ -155,6 +155,9 @@ impl PaintInputs<'_> {
 /// The linked declaration owns the storage, shared by repeated mounts.
 pub type Palette = alloc::sync::Arc<[[u32; 3]]>;
 
+/// The lengths of a dash list as text, one space apart, which the scene carries as it is.
+pub type Dashes = alloc::sync::Arc<str>;
+
 #[path = "paint/accents.rs"]
 mod accents;
 pub use accents::{AccentPairs, AccentUse};
@@ -199,6 +202,9 @@ pub struct PaintInputs<'a> {
     /// Radius, stroke width, stroke opacity, cx, cy, x, y, rx, ry and dash offset, in field order.
     #[cfg(any(not(exact_core_product), exact_vectors))]
     pub vector_metrics: [f32; 10],
+    /// A computed `stroke-dasharray`. The vector catalogue has a literal one.
+    #[cfg(any(not(exact_core_product), exact_vectors))]
+    pub dashes: Option<Dashes>,
     pub translate: Option<[f32; 2]>,
     pub translate_percent: Option<[f32; 2]>,
     pub translate_z: Option<f32>,
@@ -574,6 +580,8 @@ enum Op {
     Shadows(ShadowList),
     Gradient(Option<Gradient>),
     Palette(Palette),
+    #[cfg(any(not(exact_core_product), exact_vectors))]
+    Dashes(Dashes),
     Anims(AnimList),
     Timeline(Timeline),
     ClearAnims(bool),
@@ -682,6 +690,8 @@ impl Op {
                 })
             }
             Declaration::Palette(p) => Some(Self::Palette(p)),
+            #[cfg(any(not(exact_core_product), exact_vectors))]
+            Declaration::Dashes(d) => Some(Self::Dashes(d)),
             Declaration::Gradient(g) => Some(Self::Gradient(g)),
             Declaration::Shadows(s) => Some(Self::Shadows(s)),
             #[cfg(not(exact_core_no_std))]
@@ -1048,6 +1058,8 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
         match op {
             Op::Scalar(op) | Op::RootScalar(op) => (op.apply)(&mut out, op.value, op.detail, basis),
             Op::Palette(p) => out.symbol_palette = Some(p.clone()),
+            #[cfg(any(not(exact_core_product), exact_vectors))]
+            Op::Dashes(d) => out.dashes = Some(d.clone()),
             Op::Gradient(g) => out.gradient = g.clone(),
             Op::Shadows(s) => (s.read)(s, &mut out),
             #[cfg(not(exact_core_no_std))]

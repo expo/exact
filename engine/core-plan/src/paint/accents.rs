@@ -31,6 +31,13 @@ impl PaintUnit {
             self
         }
     }
+
+    pub const fn keeps_accent_roles(&self) -> bool {
+        #[cfg(exact_accent_roles)]
+        return self.accents.is_some();
+        #[cfg(not(exact_accent_roles))]
+        false
+    }
 }
 
 #[cfg(exact_accent_roles)]

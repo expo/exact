@@ -155,7 +155,7 @@ fn only_apple_apps_have_system_toolbar_buttons() {
         let refusal = &built.unwrap_err()[0];
         assert_eq!(refusal.span.line, 14);
         assert!(refusal.message.contains(&format!("`{host}`")));
-        assert!(refusal.message.contains("Remove `-exact-button-role`"));
+        assert!(refusal.message.contains("`-exact-fallback-title="));
         assert_eq!(saved.unwrap_err()[0].message, refusal.message);
     }
 }
@@ -217,5 +217,131 @@ component App:
         let error = contract::compile(source).unwrap_err();
         assert_eq!(error.id, "lower-route-bar", "{error}");
         assert!(error.message.contains("declares no `routes`"), "{error}");
+    }
+}
+
+/// The plan of `source` for each target, or the first refusal. One without a target runs in a test.
+pub(super) fn each_target(
+    name: &str,
+    source: &str,
+) -> Vec<(&'static str, Result<exact_plan::Plan, String>)> {
+    let files = crate::diagnostics::App::new(name);
+    let path = files.write("app.contract", source);
+    let mut built = vec![("test", contract::compile(source).map_err(|e| e.to_string()))];
+    for &host in contract::MODULE_TARGETS {
+        let plan = match contract::compile_path_ported_for_target(&path, host) {
+            Ok(contract::PortCompiled::Ordinary(plan, _)) => Ok(plan),
+            Ok(_) => panic!("expected an ordinary plan"),
+            Err(errors) => Err(errors[0].to_string()),
+        };
+        built.push((host, plan));
+    }
+    built
+}
+
+/// One header button serves the hosts that have system toolbar buttons and those without.
+#[test]
+fn a_role_shows_its_fallback_title_where_the_system_has_no_words() {
+    let start = EDITOR.replace(r#" -exact-return-presses="default""#, "");
+    let editor = |confirm: &str| {
+        start
+            .replace(
+                r#"button press=leave -exact-button-role="confirm""#,
+                confirm,
+            )
+            .replace(r#"-exact-button-role="cancel""#, "\"Cancel\"")
+            .replace(r#"-exact-button-role="close""#, "\"Close\"")
+    };
+    let rest = r#"press=leave disabled=dirty aria-label="Finish editing""#;
+    let role = editor(&format!(r#"button {rest} -exact-button-role="confirm""#));
+    let title = editor(&format!("button (dirty ? \"Wait\" : \"Done\") {rest}"));
+    let fallback = editor(&format!(
+        r#"button {rest} -exact-button-role="confirm" -exact-fallback-title=(dirty ? "Wait" : "Done")"#
+    ));
+    let (roles, titles) = (each_target("role", &role), each_target("title", &title));
+    for (at, (host, plan)) in each_target("fallback", &fallback).into_iter().enumerate() {
+        let system = matches!(host, "ios" | "macos");
+        let same = if system { &roles } else { &titles };
+        let plan = plan.unwrap_or_else(|e| panic!("{host}: {e}"));
+        assert_eq!(exact_core_plan::button_role(&plan), system, "{host}");
+        assert_eq!(
+            plan.encode(),
+            same[at].1.as_ref().unwrap().encode(),
+            "{host}"
+        );
+        if !system && host != "test" {
+            let refusal = roles[at].1.as_ref().unwrap_err();
+            assert!(
+                refusal.contains("-exact-fallback-title"),
+                "{host}: {refusal}"
+            );
+        }
+    }
+}
+
+/// A title already shows on every host, so it is the title of the ordinary button too.
+#[test]
+fn a_role_with_a_title_is_an_ordinary_button_elsewhere() {
+    let source = |button: &str| {
+        EDITOR
+            .replace(
+                r#"button press=leave -exact-button-role="confirm" -exact-return-presses="default""#,
+                button,
+            )
+            .replace(r#"-exact-button-role="cancel""#, "\"Cancel\"")
+            .replace(r#"-exact-button-role="close""#, "\"Close\"")
+    };
+    let plain = each_target("plain-title", &source(r#"button "Save Deck" press=leave"#));
+    let role = r#"button "Save Deck" press=leave -exact-button-role="confirm""#;
+    for ((host, plan), (_, plain)) in each_target("titled-role", &source(role))
+        .into_iter()
+        .zip(plain)
+    {
+        let same = plan.unwrap().encode() == plain.unwrap().encode();
+        // A plan without a target can still go to a host with a prominent button.
+        assert_eq!(same, !matches!(host, "ios" | "macos" | "test"), "{host}");
+    }
+    let sometimes = source(
+        "button press=leave aria-label=\"Save\" -exact-button-role=\"confirm\":\n              if dirty:\n                text \"Save Deck\"",
+    );
+    for (host, plan) in each_target("sometimes", &sometimes).into_iter().skip(1) {
+        assert_eq!(plan.is_ok(), matches!(host, "ios" | "macos"), "{host}");
+    }
+}
+
+#[test]
+fn a_fallback_title_belongs_to_a_role_that_shows_nothing_of_its_own() {
+    let words = r#"-exact-fallback-title="Close""#;
+    let close = r#"-exact-button-role="close" press=leave"#;
+    let with = |button: &str| EDITOR.replace(&format!("button {close}"), button);
+    for (bad, reason) in [
+        (with(&format!("button press=leave {words}")), "beside it"),
+        (
+            EDITOR.replace("h1 \"Editor\"", &format!("h1 \"Editor\" {words}")),
+            "beside it",
+        ),
+        (
+            with(&format!("button \"Leave\" {close} {words}")),
+            "its own title or image",
+        ),
+        (
+            with(&format!("button {close} -exact-fallback-title=\"\"")),
+            "the words to show",
+        ),
+        (
+            with(&format!("button {close} -exact-fallback-title=dirty")),
+            "the words to show",
+        ),
+        (
+            with(&format!("button {close} {words}")).replace("header:", "column:"),
+            "`header`",
+        ),
+    ] {
+        for (host, plan) in each_target("bad-fallback", &bad) {
+            let error = plan
+                .err()
+                .unwrap_or_else(|| panic!("{host} takes {reason}"));
+            assert!(error.contains(reason), "{host}: {reason}: {error}");
+        }
     }
 }

@@ -528,6 +528,15 @@ fn tracked_target_files_and_home_directory_roots_are_checked() {
 }
 
 #[test]
+fn an_address_with_a_wide_character_at_its_seventh_byte_is_checked() {
+    let repo = Repo::new();
+    let home = ["/", "Users/fixture"].concat();
+    repo.write("wide.txt", &format!("//abcd\u{2026}/x {home}\n"));
+    let report = check(&options(&repo)).unwrap();
+    assert_eq!(report.by_category.get("home-path"), Some(&1), "{report:?}");
+}
+
+#[test]
 fn repository_discovery_counts_owner_and_cargo_input_probes() {
     let fixture = tempfile::tempdir().unwrap();
     crate::test_environment::isolate_cargo(fixture.path());

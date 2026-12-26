@@ -20,7 +20,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   }
 
   weak var host: SessionView?
-  private var wireString: String = "", ink: (UInt32, UInt32)?
+  private var wireString: String = "", ink: (UInt32, UInt32)?, inks: [ExglWire.Ink] = []
   private(set) var document = ExglWire.DecodedDocument.empty
   var decodedLines: [ExglWire.DecodedLine] { document.lines }
   var sourceText: String { document.sourceText }
@@ -53,7 +53,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
     setBoxPaint(nil)
     textMark = MacGlyphMark()
     clearSelection()
-    if wire == nil { (host, ink, cachedGlyphBounds) = (nil, nil, nil) }
+    if wire == nil { (host, ink, inks, cachedGlyphBounds) = (nil, nil, [], nil) }
     // The wire includes font, positions and run paint. The old row owns both highlights.
     if wire.map({ macSameUTF8($0, wireString) }) != true {
       (wireString, document, cachedGlyphBounds) = ("", .empty, nil)
@@ -68,14 +68,18 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
 
   func apply(
     wire: String, lightInk: UInt32, darkInk: UInt32, hasInk: Bool, host: SessionView,
-    paint: ExactScenePaint? = nil
+    paint: ExactScenePaint? = nil, inks: [ExglWire.Ink] = []
   ) {
     setBoxPaint(paint)
     let nextInk = hasInk ? (lightInk, darkInk) : nil
     let sameGlyphs = macSameUTF8(wire, wireString)
-    if sameGlyphs && ink?.0 == nextInk?.0 && ink?.1 == nextInk?.1 && self.host === host { return }
+    if sameGlyphs && ink?.0 == nextInk?.0 && ink?.1 == nextInk?.1 && self.inks == inks
+      && self.host === host
+    {
+      return
+    }
     if self.host !== host { cachedGlyphBounds = nil }
-    (self.host, ink) = (host, nextInk)
+    (self.host, ink, self.inks) = (host, nextInk, inks)
     if !sameGlyphs {
       let old = sourceText
       (wireString, document, cachedGlyphBounds) = (wire, ExglWire.decodeWire(wire) ?? .empty, nil)
@@ -226,8 +230,8 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
     ctx.setShouldSmoothFonts(false)
     ExglWire.draw(
       decodedLines, in: ctx, origin: .zero, height: bounds.height,
-      font: { macTier2FontRef(session, $0, $1) },
-      ink: { $0 == 0 ? inkCG : packedCGColor($0) })
+      font: { macTier2FontRef(session, $0, $1) }, ink: inkCG, inks: inks, dark: dark,
+      color: packedCGColor)
   }
 
   private func glyphEdge(_ session: UnsafeMutableRawPointer) -> CGFloat {
@@ -285,7 +289,10 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   }
 
   override func isAccessibilityElement() -> Bool { !axHidden }
-  override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+  private var headingLevel: Int? { macHeadingLevel(super.accessibilityValue()) }
+  override func accessibilityRole() -> NSAccessibility.Role? {
+    headingLevel == nil ? .staticText : headingRole(.staticText)
+  }
 
   // AppKit uses UTF-16 offsets and screen coordinates. The wire indexes UTF-8 bytes.
   func glyphRange(_ range: NSRange) -> Range<Int>? {
@@ -334,9 +341,9 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
 
   // A name replaces the value, so no range can count in it.
   private var valueName: String? { macName(super.accessibilityValue() as? String) }
-  override func accessibilityValue() -> Any? { valueName ?? sourceText }
+  override func accessibilityValue() -> Any? { headingLevel ?? valueName ?? sourceText }
   override func accessibilityLabel() -> String? {
-    macName(super.accessibilityLabel()) ?? sourceText
+    headingLevel == nil ? macName(super.accessibilityLabel()) ?? sourceText : nil
   }
 }
 

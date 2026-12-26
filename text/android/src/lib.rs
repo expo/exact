@@ -735,6 +735,10 @@ impl<B: AndroidShaperBridge> Shaper for AndroidShaper<B> {
         })
     }
 
+    fn language(&mut self, tag: &str) -> Lang {
+        self.fonts.lang(tag)
+    }
+
     fn capabilities(&self) -> ShaperCapabilities {
         ShaperCapabilities {
             range_in_context: true,

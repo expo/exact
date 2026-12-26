@@ -8,24 +8,7 @@ const dropped = (event, {message}) => console.error(`exact: dropped the view eve
 
 /*streams{*/const standardStreams = {};
 /*}else{*//*}streams*//*local{*/
-// Populate the browser module map with an integrity-checked response before
-// importing the exact same URL. No blob, eval, or mutable "latest" path.
-// WebKit ignores integrity on a modulepreload link but checks it on a script.
-export function pinned(url, integrity) {
-  return new Promise((resolve, reject) => {
-    const script = document.createElement("script");
-    if (!("integrity" in script)) return reject(new Error("integrity unavailable"));
-    script.type = "module";
-    script.integrity = integrity;
-    const asset = new URL(url, document.baseURI);
-    if (asset.origin !== location.origin || !/\/exact-pkg\/local\/[a-z0-9-]+\/[a-f0-9]{64}\.mjs$/.test(asset.pathname))
-      return reject(new Error("invalid provider URL"));
-    script.src = asset.href;
-    script.onload = () => { script.remove(); resolve(import(script.src)); };
-    script.onerror = () => { script.remove(); reject(new Error("Provider missing or changed: " + url)); };
-    document.head.append(script);
-  });
-}
+/*pinned*/
 
 function mapFields(api, fields, value, encode) {
   return Object.fromEntries(Object.entries(fields).map(([name, type]) =>
@@ -263,13 +246,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   }
   mounted.dataSources = async () => (await ensure("app")).impl;
   mounted.call = (extension, op, args = [], signal, command, sample) => {
-    /*waits{*/
-    // This call waits for a person. Other calls must not queue behind it.
-    if (extension === "location") return ensure(extension).then(entry => {
-      if (!entry || destroyed) throw Error("Cancelled");
-      return entry.impl[op](args[0], signal);
-    });
-    /*}else{*//*}waits*//*typed{*/
+    /*typed{*/
     if (extension.startsWith("local/")/*streams{*/ || standardStreams[extension]?.streams[op]/*}else{*//*}streams*/) {
       if (destroyed || signal?.aborted) return Promise.reject(Error("module-cancelled"));
       const lease = new AbortController(), cancel = () => lease.abort();
@@ -284,7 +261,13 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
         calls.delete(lease);
       });
     }
-    /*}else{*//*}typed*/
+    /*}else{*//*}typed*//*waits{*/
+    // This call waits for a person. Other calls must not queue behind it.
+    if (extension === "location") return ensure(extension).then(entry => {
+      if (!entry || destroyed || signal?.aborted) throw Error("Cancelled");
+      return entry.impl[op](args[0], signal);
+    });
+    /*}else{*//*}waits*/
     /*login{*/const login = extension === "app" && options.login?.();
     /*}else{*//*}login*/const run = callQueue.then(async () => {
       /*login{*/if (login) login.signal.throwIfAborted();
@@ -297,7 +280,10 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       signal?.throwIfAborted();
       return signal ? fn(args[0], signal) : fn(...args);
     });
-    callQueue = run.catch(() => {});
+    /*reads{*/
+    // The browser can ask the person before it reads the clipboard. Later calls must not wait for that.
+    if (extension === "clipboard" && op === "readText") return run;
+    /*}else{*//*}reads*/callQueue = run.catch(() => {});
     return run;
   };
   /*typed{*/
@@ -327,7 +313,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     const fn = impl?.[op];
     if (Object.hasOwn(api.streams, op)) {
       if (!sample) throw Error("stream needs a resource");
-      const [type, delivery/*local{*/, fields/*}else{*//*}local*/] = api.streams[op], context = Object.freeze({signal});
+      const [type, delivery/*local{*/, fields/*}else{*//*}local*/] = api.streams[op], context = Object.freeze({signal/*keyed{*/, ...(mod.__exact ? {} : {options})/*}else{*//*}keyed*/});
       const stream = liveValues(/*local{*/fields ? fn.call(impl, mapFields(api, fields, options, false), context) : /*}else{*//*}local*/fn.call(impl, context), signal);
       const values = delivery.kind === "latest-value" ? latestValues(stream, doc?.defaultView ?? globalThis, signal) : stream;
       let seen = false, last;

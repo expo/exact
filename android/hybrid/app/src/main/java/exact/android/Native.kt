@@ -228,10 +228,10 @@ internal inline fun SceneNode.syncFieldTypeface(previous: Long, apply: (Int, Int
  * Caches Typeface and TextPaint instances per session so repeated measurements avoid allocation.
  */
 open class TextMeasurer(
-    protected val density: Float,
-    private val fonts: ExactFontRegistry? = null,
+    @JvmField internal val density: Float,
+    @JvmField internal val fonts: ExactFontRegistry? = null,
     @JvmField val tier2Shaper: Any? = null,
-) {
+) : LanguageMeasurer() {
     // Separate caches per thread: owner thread calls measure()/paintFor(); UI thread calls drawPaintFor().
     private val typefaces = HashMap<Long, Typeface>(16)
     private class MeasuredPaint(val key: Long, val spacing: Float, val paint: LabelPaint) {
@@ -272,6 +272,7 @@ open class TextMeasurer(
             it.typeface = face
             if (tabularNums) it.fontFeatureSettings = "tnum"
             if (spacing != 0f) it.letterSpacing = spacing
+            if (TEXT_LANGUAGE) speak(it)
         }
 
     fun paintFor(
@@ -306,6 +307,10 @@ open class TextMeasurer(
     }
 
     fun drawPaintFor(node: SceneNode, argb: Int): LabelPaint {
+        if (TEXT_LANGUAGE) {
+            val measurer = inLanguage(node.language)
+            if (measurer !== this) return measurer.drawPaintFor(node, argb)
+        }
         val size = if (node.fontSize > 0f) node.fontSize else 14f
         val weight = if (node.fontWeight > 0) node.fontWeight else 400
         val spacing = node.letterSpacing / size
@@ -368,10 +373,10 @@ open class TextMeasurer(
 
     /** The narrowest line in which StaticLayout breaks no word. In a narrower one it breaks between any two letters. */
     private fun longestWordPx(text: CharSequence, paint: TextPaint): Int {
-        lineBreaks.setText(text)
+        if (!TEXT_LANGUAGE) lineBreaks.setText(text)
         var widest = 0f
         var start = 0
-        var end = lineBreaks.next()
+        var end = if (TEXT_LANGUAGE) breakAfter(text, paint, 0) else lineBreaks.next()
         while (end != BreakIterator.DONE) {
             // After other text StaticLayout moves a whole URL to the next line, and keeps its scheme with its host.
             if (end == text.length || text[end - 1] !in HYPHENS && !text.startsWith("//", end - 2)) {
@@ -379,7 +384,7 @@ open class TextMeasurer(
                 widest = maxOf(widest, Layout.getDesiredWidth(text, start, ink, paint))
                 start = end
             }
-            end = lineBreaks.next()
+            end = if (TEXT_LANGUAGE) breakAfter(text, paint, end) else lineBreaks.next()
         }
         return ceil(widest).toInt()
     }

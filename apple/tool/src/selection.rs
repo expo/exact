@@ -108,7 +108,7 @@ fn scan_required_links(units: &impl exact_plan::units::Units, origin: bool) -> R
                     ) => format = true,
                     Some(
                         Frame | Measure | RangeFrame | ElementFromPoint | ElementsFromPoint
-                        | QuerySelectorAll | ScrollMetrics,
+                        | QuerySelectorAll | ScrollMetrics | LangOf,
                     ) => geometry = true,
                     _ => {}
                 },
@@ -340,6 +340,7 @@ pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
         || exact_core_link::plan_uses_alpha_shadow(plan)
         || control_label(plan)
         || menu_commands(plan)
+        || list_placement && icon_rows(plan)
         || selection_actions(plan)
         || marked_input(plan)
         || composition_end(plan)
@@ -349,7 +350,7 @@ pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
             exact_core_plan::paint::field(id.name()).is_some_and(|field| field.is_timeline())
         })
         || exact_core_plan::field_decorations(plan)
-        || !plan.reveal_actions().is_empty()
+        || !plan.result_actions().is_empty()
 }
 
 // MenuCommand is in the native catalogue. A shortcut alone has a standalone row.
@@ -360,11 +361,16 @@ pub fn menu_commands(plan: &Plan) -> bool {
                 value.split_whitespace().any(|word| {
                     !matches!(
                         word,
-                        "none" | "dock" | "status" | "selection" | "search" | "separator"
+                        "none" | "dock" | "status" | "selection" | "only" | "search" | "separator"
                     )
                 })
             })
     })
+}
+
+/// Whether a button or link stands in the menu of the app's icon.
+pub fn icon_rows(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::plan_uses_menu_placement(plan, "dock")
 }
 
 /// Whether a button joins the selection menu of a field.
@@ -408,7 +414,7 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
         || exact_core_plan::uses_text_selection(plan)
         || exact_core_link::plan_uses_gradient(plan)
         || window_keys(plan)
-        || fields::content_insets(plan, NodeType::Text)
+        || fields::content_insets(plan, |node| node.node_type == NodeType::Text as u8)
         || exact_core_plan::symbol_runs(plan)
         || exact_core_link::plan_uses_foreground_blur(plan)
         || plan
@@ -523,6 +529,10 @@ pub(crate) fn slider(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
 
 pub(crate) fn stepper(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
     !canvas && (all_controls || exact_core_plan::needs_stepper(plan))
+}
+
+pub(crate) fn color_well(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
+    !canvas && (all_controls || exact_core_plan::needs_color_well(plan))
 }
 
 /// Whether this UIKit product links `Switch.swift`.
@@ -846,6 +856,7 @@ pub(crate) fn scroll_drag_start(plan: &Plan) -> bool {
 /// only for authored callbacks (LLP 1172.005 E2).
 pub fn reports(plan: &Plan) -> bool {
     has_node(plan, NodeType::List)
+        || exact_core_plan::uses_scroll_metrics(plan)
         || plan.handlers.iter().any(|handler| {
             matches!(
                 handler.event,
@@ -922,7 +933,34 @@ pub fn accessibility(plan: &Plan) -> bool {
         || accessibility_rows(plan, None)
         || exact_core_plan::presentation::has_swipe_groups(plan)
         || exact_core_plan::access_actions(plan)
+        || exact_core_plan::access_details(plan)
+        || exact_core_plan::speak_as(plan)
         || separator_keys(plan)
+        // Its reader leaves out a button that only a menu shows.
+        || exact_core_plan::native_tables::plan_uses_menu_placement(plan, "only")
+}
+
+/// The Swift files for the actions and the details that elements offer and for `speak-as`.
+pub(crate) fn element_access(plan: &Plan, reloadable: bool) -> Vec<&'static str> {
+    let parts: [(fn(&Plan) -> bool, &[&str]); 3] = [
+        (
+            exact_core_plan::access_actions,
+            &["accessibility/AccessActions"],
+        ),
+        (
+            exact_core_plan::access_details,
+            &["accessibility/AccessDetails", "scene/SceneDetails"],
+        ),
+        (
+            exact_core_plan::speak_as,
+            &["accessibility/SpokenText", "scene/SceneSpeech"],
+        ),
+    ];
+    parts
+        .into_iter()
+        .filter(move |(used, _)| reloadable || used(plan))
+        .flat_map(|(_, files)| files.iter().copied())
+        .collect()
 }
 
 /// Whether an element says that the content it opens is shown.
@@ -1112,7 +1150,7 @@ pub fn scroll_indicators(plan: &Plan) -> bool {
 pub fn snap(plan: &Plan) -> bool {
     native_style_group(plan, "snap")
 }
-pub(crate) fn press_haptics(plan: &Plan) -> bool {
+pub fn press_haptics(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
         node_bindings(plan, &node).any(|b| exact_core_plan::active_press_cue(plan, &b))
             && (matches!(
@@ -1218,8 +1256,9 @@ pub mod inset_readers;
 pub(crate) use inset_readers::style_reads;
 use inset_readers::{reads_local_safe_area, reads_window_safe_area};
 
+/// `scrollMetrics` leaves out what a bar covers, which only the scroll view knows.
 pub fn geometry_scroll(plan: &Plan) -> bool {
-    reads_resource(plan, "exactGeometry", &["scroll"])
+    reads_resource(plan, "exactGeometry", &["scroll"]) || exact_core_plan::uses_scroll_metrics(plan)
 }
 
 pub fn viewport(plan: &Plan) -> bool {
@@ -1285,6 +1324,14 @@ fn reads_viewport(plan: &Plan, names: &[&str]) -> bool {
 
 pub use exact_core_plan::reads_resource;
 
+pub fn color_differentiation(plan: &Plan) -> bool {
+    reads_viewport(plan, &["differentiateWithoutColor"])
+}
+
+pub fn show_borders(plan: &Plan) -> bool {
+    reads_viewport(plan, &["showBorders"])
+}
+
 /// Preferences need reports on trait changes even at a fixed window size.
 pub fn viewport_preferences(plan: &Plan) -> bool {
     reads_viewport(
@@ -1294,6 +1341,8 @@ pub fn viewport_preferences(plan: &Plan) -> bool {
             "prefersReducedMotion",
             "prefersReducedTransparency",
             "prefersContrast",
+            "differentiateWithoutColor",
+            "showBorders",
             "prefersColorScheme",
         ],
     )

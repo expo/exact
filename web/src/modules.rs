@@ -1,6 +1,7 @@
 //! Pay-for-use native-module web package bundling and runtime wiring (`LLP 1241` D3, P9, P12).
 //! Emits zero bytes and zero files when a plan reaches no native modules, views, or events.
 pub(crate) mod local;
+mod split;
 use crate::control_emission::{optional, pick};
 use crate::diagnostic::{input_error, Refused};
 use crate::regions::data_library::word;
@@ -34,6 +35,17 @@ const APP_FILES: &str = "exact-app-modules/";
 pub(crate) const PUSH_WORKER: &str = "exact-pkg/notifications/push-worker.js";
 const PICTURES: [&str; 8] = ["avif", "gif", "ico", "jpeg", "jpg", "png", "svg", "webp"];
 const BROWSER: &str = "in-app-browser";
+/// The standard packages whose calls wait for a person.
+const WAITS: [&str; 8] = [
+    "auth-session",
+    "contacts",
+    "location",
+    "media",
+    "notifications",
+    "passkeys",
+    "photos",
+    "sign-in",
+];
 const BETA: &[(&str, &[Adapter])] = &[
     package!("auth-session"),
     package!("background"),
@@ -44,7 +56,7 @@ const BETA: &[(&str, &[Adapter])] = &[
     package!("local-auth"),
     package!("local-server"),
     package!("location"),
-    package!("media", "audio", "camera"),
+    package!("media", "audio", "camera", "playback"),
     package!("oauth"),
     package!("passkeys"),
     package!("photos"),
@@ -59,6 +71,8 @@ pub(crate) struct Modules {
     host: String,
     /// Extension short name -> asset path.
     pub(crate) loaders: BTreeMap<String, String>,
+    /// Extension short name -> the files that open a provider with lazy imports.
+    split: BTreeMap<String, split::Batches>,
     /// Extension short name -> admitted settings for the web adapter.
     pub(crate) configs: BTreeMap<String, Value>,
     /// Normalized newline-joined grant lines from `app.json` `"grants"`.
@@ -286,14 +300,20 @@ impl Modules {
                 };
                 let files = single.map_or(files, std::slice::from_ref);
                 let path = |name: &str| format!("exact-pkg/{slug}/{name}.mjs");
+                let live = |name| {
+                    streams
+                        .get(ext)
+                        .is_some_and(|s| !s["streams"][name].is_null())
+                };
                 for &(name, bytes) in files {
                     let bytes = if pkg == media::PACKAGE_ID {
-                        select_template(
-                            std::str::from_utf8(bytes).unwrap(),
-                            "levels",
-                            streams.contains_key(ext),
-                        )
-                        .into_bytes()
+                        if name == media::PLAYBACK && !live(media::PLAYBACK_LEVEL) {
+                            continue;
+                        }
+                        let source = std::str::from_utf8(bytes).unwrap();
+                        let source = select_template(source, "levels", live(media::LEVEL));
+                        select_template(&source, "playback", live(media::PLAYBACK_LEVEL))
+                            .into_bytes()
                     } else {
                         bytes.to_vec()
                     };
@@ -323,9 +343,12 @@ impl Modules {
         }
 
         let trusted = app_sources(manifest);
-        let file_drop = plan
-            .view_handlers()
-            .any(|h| h.event == EventKind::Drop && plan.action(h.action).params.len > h.args.len);
+        let file_drop = plan.view_nodes().any(|(_, node)| {
+            crate::events::drops::DropTokens::on(plan, &node).files
+                && node.handlers.iter().map(|h| plan.handler(h)).any(|h| {
+                    h.event == EventKind::Drop && plan.action(h.action).params.len > h.args.len
+                })
+        });
         let file_paste = plan.view_handlers().any(|h| plan.reads_paste_files(&h));
         let mut inputs = plan
             .view_nodes()
@@ -418,6 +441,9 @@ impl Modules {
                 .press_free
                 .extend(free.map(|op| (ext.to_owned(), op)));
             modules.local_workers |= bundle.workers;
+            if !bundle.split.is_empty() {
+                modules.split.insert(ext.to_owned(), bundle.split);
+            }
             loaders.insert(ext.to_owned(), bundle.path);
         }
 
@@ -440,8 +466,13 @@ impl Modules {
 
         let files = assets.contains_key("exact-pkg/media/audio.mjs");
         let has_streams = !streams.is_empty();
+        let reads_a_player = !streams
+            .values()
+            .all(|api| api["streams"][media::PLAYBACK_LEVEL].is_null());
         let mut runtime = select_template(include_str!("modules.js"), "streams", has_streams);
-        runtime = select_template(&runtime, "local", local);
+        runtime = select_template(&runtime, "local", local)
+            .replace("/*pinned*/\n", &split::pinned(!modules.split.is_empty()));
+        runtime = select_template(&runtime, "keyed", reads_a_player);
         runtime = select_template(&runtime, "typed", local || has_streams);
         if has_streams {
             runtime = runtime.replace(
@@ -450,19 +481,18 @@ impl Modules {
             );
         }
         runtime = select_template(&runtime, "files", files);
-        // The packages of this app whose calls wait for a person.
-        let waits: Vec<_> = ["contacts", "location", "passkeys"]
+        let reads = waits(&loaders, "clipboard")
+            && plan.modules.iter().any(|row| {
+                row_name(plan, row) == "clipboard" && plan.str(row.declared) == "readText"
+            });
+        let waits: Vec<_> = WAITS
             .into_iter()
-            .filter(|name| {
-                let standard = format!("exact-pkg/{name}/");
-                loaders
-                    .get(*name)
-                    .is_some_and(|path| path.starts_with(&standard))
-            })
+            .filter(|name| waits(&loaders, name))
             .map(|name| format!("extension === \"{name}\""))
             .collect();
         runtime = select_template(&runtime, "waits", !waits.is_empty())
             .replace("extension === \"location\"", &waits.join(" || "));
+        runtime = select_template(&runtime, "reads", reads);
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account_sources);
         let runtime = runtime.into_bytes();
@@ -497,7 +527,7 @@ impl Modules {
         // files are the workers of a provider, which the page's policy does not govern.
         let workers = modules.local_workers;
         let beyond_policy = assets.iter().any(|(path, js)| {
-            let page = path.starts_with("exact-pkg/local/")
+            let page = path.starts_with("exact-pkg/local/") && !split::generated(path)
                 || providers.contains(path)
                 || path.starts_with(APP_FILES) && loaders.contains_key("app");
             page && beyond_policy(path, js, workers)
@@ -604,6 +634,10 @@ impl Modules {
             .collect()
     }
 
+    pub(crate) fn waits(&self, extension: &str) -> bool {
+        WAITS.contains(&extension) && waits(&self.loaders, extension)
+    }
+
     pub(crate) fn uses_module_request(&self, plan: &Plan, name: &str) -> bool {
         self.ops.get(name).is_some_and(|&i| {
             let row = &plan.modules[i];
@@ -640,6 +674,15 @@ impl Modules {
             return Ok(None);
         };
         let row = &plan.modules[index];
+        if plan.str(row.declared) == media::PLAYBACK_LEVEL
+            && plan.str(row.package) == media::PACKAGE_ID
+        {
+            // The options are one tuple, here of the `id` alone.
+            let id = args
+                .first()
+                .and_then(|a| a.strip_prefix('[')?.strip_suffix(']'));
+            crate::media::level_target(plan, id.unwrap_or_default())?;
+        }
         let values = crate::app_data::esm::source_arguments(plan, name, args)?;
         let command = serde_json::from_str::<Value>(plan.str(row.substitute))
             .ok()
@@ -765,6 +808,14 @@ pub(crate) fn resource(plan: &Plan, row: &ResourcesRow) -> bool {
         .uses_module_request(plan, plan.str(row.source))
 }
 
+/// Whether the app loads the standard package of this name.
+fn waits(loaders: &BTreeMap<String, String>, extension: &str) -> bool {
+    let standard = format!("exact-pkg/{extension}/");
+    loaders
+        .get(extension)
+        .is_some_and(|path| path.starts_with(&standard))
+}
+
 pub(crate) fn is_file_input(plan: &Plan, site: usize, node: &NodesRow) -> bool {
     node.node_type == NodeType::Control as u8
         && props::literal(plan, site, PropId::Type).as_deref() == Some("file")
@@ -787,12 +838,15 @@ pub(crate) fn handler(
     if plan.action(h.action).params.len > h.args.len {
         match event.carried {
             Carried::Files => return Ok(format!("fileChange({handler})")),
-            Carried::Drag => {
-                return Ok(if marks_drop(plan) {
-                    format!("fileDrop({handler})")
-                } else {
-                    format!("fileChange({handler},readDrop)")
-                })
+            Carried::Drag(tokens) => {
+                let marks = marks_drop(plan);
+                return Ok(match (tokens.files, tokens.text) {
+                    (true, false) if marks => format!("fileDrop({handler})"),
+                    (true, false) => format!("fileChange({handler},readDrop)"),
+                    (true, true) if marks => format!("textDrop({handler},fileDrop)"),
+                    (true, true) => format!("textDrop({handler},h=>fileChange(h,readDrop))"),
+                    (false, _) => format!("textDrop({handler})"),
+                });
             }
             Carried::Paste(_) if plan.reads_paste_files(h) => {
                 return Ok(format!("filePaste({handler})"))
@@ -889,7 +943,16 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     let base = if routed { "/" } else { "./" };
     let import = |file: &str| quote(&format!("{base}{file}"));
     let bound = crate::resource::comma(m.loaders.iter().map(|(ext, path)| {
-        if let Some(asset) = path.strip_prefix("exact-pkg/local/") {
+        if let Some(batches) = m.split.get(ext) {
+            let batches = batches.iter().map(|files| {
+                let files = files
+                    .iter()
+                    .map(|(path, integrity)| format!("[{},'{integrity}']", import(path)));
+                format!("[{}]", crate::resource::comma(files))
+            });
+            let batches = crate::resource::comma(batches);
+            format!("{}:()=>m.pinnedAll([{batches}])", quote(ext))
+        } else if let Some(asset) = path.strip_prefix("exact-pkg/local/") {
             use base64::Engine;
             let hex = asset.rsplit('/').next().unwrap().trim_end_matches(".mjs");
             let bytes = (0..hex.len())

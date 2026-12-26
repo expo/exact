@@ -614,10 +614,10 @@ for(const name of ['blur-guard-save','blur-guard-save-release']){
   const published=path=>[['store',path,path,true],['message',path,path,true]];
   expect(await run('cancel')).toEqual(['/','/','restored','true',false,[],[]]);
   expect(await run('keep')).toEqual(['/login','/login','kept','false',true,published('/login'),[]]);
-  const missed=await run('cancel',s=>once(s,'if(routeFenceNext){const {next}=',
+  const missed=await run('cancel',s=>once(s,'if(routeFenceNext&&published){const {next}=',
    'if(routeFenceNext&&routeFenceNext!==saved.fence){const {next}='));
   expect(missed).toEqual(['/','/','restored','true',true,published('/'),[]]);
-  const lost=await run('keep',s=>once(s,'published||saved.navigation','saved.navigation'));
+  const lost=await run('keep',s=>once(s,'const {next}=published;','const {next}=saved.navigation;'));
   expect(lost).toEqual(['/login','/login','kept','false',false,[],[]]);
  });
  test(name+' advances the generation only for a reset of the live router',async()=>{
@@ -766,8 +766,8 @@ for(const name of ['blur-guard','blur-guard-release','blur-guard-cold-release'])
   // Disable each protection alone, then both, to expose an escaped reset.
   const skipRestore=s=>once(s,(s.includes('$c.routeFenceNext=saved.fence;')?'$c.':'')+'routeFenceNext=saved.fence;','');
   const skipCheck=s=>{
-   const next=(s.includes('if($c.routeFenceNext){const {next}=')?'$c.':'')+'routeFenceNext';
-   return once(s,'if('+next+'){const {next}=', 'if('+next+'&&'+next+'!==saved.fence){const {next}=');
+   const [check,next]=s.match(/if\(((?:\$c\.)?routeFenceNext)&&(?:\$c\.)?published\)\{const \{next\}=/);
+   return once(s,check,'if('+next+'&&'+next+'!==saved.fence){const {next}=');
   };
   for(const seed of [skipRestore,skipCheck])expect(await run(true,seed)).toEqual([home,home,clean('/detail')]);
   const stale=await run(true,s=>skipCheck(skipRestore(s)));

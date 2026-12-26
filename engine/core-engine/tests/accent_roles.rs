@@ -196,10 +196,32 @@ fn a_role_outside_every_accent_keeps_its_own_pair() {
 /// The colour that a design gives `AccentColor` stands outside every scope, and a scope wins.
 #[test]
 fn the_accent_of_a_design_yields_to_a_scope() {
-    let app = format!("theme:\n  AccentColor=\"#aa5500\"\n\n{APP}");
-    let (mut engine, scene) = open(&app);
-    assert_eq!(text(&mut engine, &scene, "outside"), [0xaa5500ff; 2]);
-    assert_eq!(text(&mut engine, &scene, "text"), [0x8844ccff; 2]);
+    let app = format!("theme:\n  AccentColor=\"#aa5500\"\n\n{APP}").replace(
+        "\"Red\" testId=\"fixed\" color=\"#ff0000\"",
+        "\"Own\" testId=\"fixed\" color=\"#aa5500\"",
+    );
+    let (mut engine, mut scene) = open(&app);
+    let design = [0xaa5500ff; 2];
+    for (id, colour) in [
+        ("outside", design),
+        ("text", [0x8844ccff; 2]),
+        ("nested", [0xcc4411ff; 2]),
+    ] {
+        assert_eq!(text(&mut engine, &scene, id), colour, "{id}");
+        let id = if id == "text" {
+            "fill"
+        } else {
+            &format!("{id}-fill")
+        };
+        assert_eq!(fill(&mut engine, &scene, id), colour, "{id}");
+    }
+    assert_eq!(text(&mut engine, &scene, "auto"), design);
+    press(&mut engine, &mut scene, "reset");
+    assert_eq!(text(&mut engine, &scene, "text"), design);
+    press(&mut engine, &mut scene, "recolour");
+    assert_eq!(text(&mut engine, &scene, "text"), [0x117733ff, 0x55dd88ff]);
+    // A colour that the app writes itself stays, though the design has the same one.
+    assert_eq!(text(&mut engine, &scene, "fixed"), design);
 }
 
 #[cfg(exact_canvas_images)]

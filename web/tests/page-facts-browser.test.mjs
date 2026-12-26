@@ -204,4 +204,45 @@ for (const flags of [[], ['--dev']]) {
       server.stop(true);
     }
   }, 60_000);
+
+  test(`${mode}: a component reads the language of its place, and the page's after a choice`, async () => {
+    // No text of a table is on the page, so only the actions read the language.
+    const { server } = publish('languages-' + mode, {
+      'strings/en.json': '{}', 'strings/de.json': '{}', 'app.json': manifest({ lang: 'en-GB' }), 'app.contract': `component App:
+  action german:
+    setLocale("de")
+  view:
+    column:
+      Quote()
+      column lang="fr":
+        Quote()
+      button "German" press=german
+
+component Quote:
+  state seen = ""
+  derive own = localId("own")
+  action look:
+    seen = \`\${langOf(own)} \${langOf("none")}\`
+  view:
+    column id=own:
+      button "Look" press=look
+      text seen testId="seen"
+`,
+    }, flags);
+    const page = await browser.newPage({ locale: 'en' });
+    const look = async () => {
+      for (const button of await page.getByText('Look').all()) await button.click();
+      return page.getByTestId('seen').allTextContents();
+    };
+    try {
+      await page.goto(server.url.href);
+      expect(await look()).toEqual(['en-GB en-GB', 'fr en-GB']);
+      await page.getByText('German').click();
+      await page.waitForFunction(() => document.documentElement.lang === 'de');
+      expect(await look()).toEqual(['de de', 'fr de']);
+    } finally {
+      await page.close();
+      server.stop(true);
+    }
+  }, 60_000);
 }

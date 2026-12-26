@@ -165,7 +165,13 @@ pub struct State {
     rate: Option<f64>,
     settled: bool,
     pub minimized: bool,
+    /// The size of the video's box in pixels.
+    pub room: (u32, u32),
     picture: Option<display::Picture>,
+    /// A frame of this load has come.
+    arrived: bool,
+    /// The box that the paused frame was last copied for.
+    still: Option<(u32, u32)>,
     readers: Option<Arc<()>>,
     finished: bool,
     live: bool,
@@ -242,6 +248,8 @@ impl State {
             self.sent = Clock::default();
             self.seeks = Seeks::default();
             self.picture = None;
+            self.arrived = false;
+            self.still = None;
         }
         self.track = next.cloned();
         true
@@ -254,14 +262,55 @@ impl State {
         Arc::downgrade(self.readers.get_or_insert_with(Default::default))
     }
 
+    /// While the video plays, a frame is wanted once the window has taken the last one.
     pub fn wants_frame(&self, load: u64) -> bool {
+        self.shows(load, false) && self.picture.is_none()
+    }
+
+    fn shows(&self, load: u64, paused: bool) -> bool {
         self.video
             && self.load == load
             && !self.finished
             && !self.minimized
-            && self.track.is_some()
-            && self.picture.is_none()
+            && self.track.as_ref().is_some_and(|t| t.paused == paused)
             && self.seeks.started.is_none()
+    }
+
+    /// The decoder has another frame. Returns whether the window must ask for a paused one.
+    pub fn arrived(&mut self, load: u64) -> bool {
+        if self.load != load {
+            return false;
+        }
+        self.arrived = true;
+        self.still = None;
+        self.wants_still(load)
+    }
+
+    /// Whether the paused frame still has to be copied at the size of its box.
+    pub fn wants_still(&self, load: u64) -> bool {
+        self.shows(load, true)
+            && self.arrived
+            && self.room.0 != 0
+            && self.room.1 != 0
+            && self.still != Some(self.room)
+    }
+
+    /// The box to copy the paused frame for. A frame that comes during the copy asks again.
+    pub fn begin_still(&mut self, load: u64) -> Option<(u32, u32)> {
+        if !self.wants_still(load) {
+            return None;
+        }
+        self.still = Some(self.room);
+        self.still
+    }
+
+    pub fn still(&mut self, load: u64, epoch: Option<u64>, picture: display::Picture) -> bool {
+        if !self.shows(load, true) || self.epoch() != epoch {
+            self.still = None;
+            return false;
+        }
+        self.picture = Some(picture);
+        true
     }
 
     pub fn frame(&mut self, load: u64, picture: display::Picture) -> bool {
@@ -319,6 +368,7 @@ impl State {
         self.seeks.started = Some(Instant::now());
         self.seeks.epoch += 1;
         self.picture = None;
+        self.still = None;
         self.latest.position = self.sent.position;
         self.seeks.targets.pop_front()
     }

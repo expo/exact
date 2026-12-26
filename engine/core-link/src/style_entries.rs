@@ -59,8 +59,8 @@ pub(super) fn style_entries<const EMIT: bool>(
     };
     let mut arms = BTreeSet::new();
     let mut accents = BTreeSet::new();
-    let follows = base_links.property_mask & exact_core_plan::LITERAL_COLOURS != 0
-        && plan_uses_accent_color(p);
+    let follows =
+        styles.paint.is_some_and(|paint| paint.keeps_accent_roles()) && plan_uses_accent_color(p);
     let mut theme_inputs = false;
     let mut metric_inputs = false;
     let mut open_values = BTreeSet::new();
@@ -123,6 +123,9 @@ pub(super) fn style_entries<const EMIT: bool>(
         if b.kind != exact_plan::BindingKind::Style {
             photo |= b.id == exact_kernel_style::PropId::TransformDragFor as u16;
             styled |= b.id == exact_kernel_style::PropId::FontShorthand as u16;
+            if exact_core_plan::typography_style(&b) {
+                (styled, typography) = (true, true);
+            }
             continue;
         }
         if exact_core_plan::typography_style(&b) {
@@ -303,6 +306,8 @@ pub(super) fn style_entries<const EMIT: bool>(
                     if id == StyleId::TextShadow { "text" } else { "new" }, s.layers()
                 ),
                 Declaration::Palette(p) => format!("Palette(vec!{p:?}.into())"),
+                #[cfg(any(not(exact_core_product), exact_vectors))]
+                Declaration::Dashes(d) => format!("Dashes({d:?}.into())"),
                 Declaration::Transition(list) => format!(
                     "{{ use exact_core_plan::presentation::{{CssList, TransitionTiming}}; Transition(CssList(std::borrow::Cow::Borrowed(&{:?}))) }}", list.0
                 ),

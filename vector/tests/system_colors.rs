@@ -47,13 +47,15 @@ fn only_uikit_draws_a_system_colour() {
 /// The engine gives a role that follows `accent-color` its pair, as it gives a bound paint its colour.
 #[test]
 fn a_role_that_follows_the_accent_is_a_bound_paint() {
-    let bound = "component App:\n  state tint = \"#112233\"\n  action recolour:\n    tint = \"#445566\"\n  view:\n    svg width=20 height=20:\n      rect width=20 height=20 fill=tint press=recolour\n";
-    let bound = contract::compile(bound).unwrap();
-    let role = |name: &str| compile("", &format!("fill=\"{name}\""));
+    let drawn = |fill: &str| {
+        let source = format!("component App:\n  state tint = \"#112233\"\n  action recolour:\n    tint = \"#445566\"\n  view:\n    column:\n      svg width=20 height=20:\n        rect width=20 height=20 fill={fill}\n      button \"Recolour\" press=recolour\n");
+        contract::compile(&source).unwrap()
+    };
+    let (bound, role) = (drawn("tint"), |name: &str| drawn(&format!("\"{name}\"")));
     for name in ["AccentColor", "Highlight", "-exact-link", "-exact-symbol"] {
-        assert_eq!(bake_uikit(&role(name)), bake_uikit(&bound), "{name}");
+        assert_eq!(bake_uikit(&role(name)).unwrap(), bake_uikit(&bound).unwrap(), "{name}");
     }
-    assert_eq!(bake_appkit(&role("AccentColor")), bake_appkit(&bound));
+    assert_eq!(bake_appkit(&role("AccentColor")).unwrap(), bake_appkit(&bound).unwrap());
     // AppKit draws a link in a colour of its own, and the other renderers know no accent.
     assert!(bake_appkit(&role("-exact-link")).is_err());
     for bake in [exact_vector::bake, exact_vector::bake_android] {

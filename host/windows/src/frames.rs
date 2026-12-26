@@ -118,8 +118,8 @@ pub struct Measured {
     pub document: u64,
     /// The [`Shown::width`] of that frame.
     pub width: f32,
-    /// The width that the document has inside the border and its height, in pixels.
-    pub inside: (f32, f32),
+    /// The height of the document inside the border, in pixels.
+    pub height: f32,
 }
 
 struct Open {
@@ -311,11 +311,9 @@ impl Frames {
             Heard::Closed(_) => return host.page_said(&open.page, None),
         };
         let (_, scale) = Grid::new(host.size(), shown).scale();
-        let (width, height) = measured.inside;
-        // A whole unit more is better than a scroll bar. The engine keeps the proportions of a
-        // size, and the border takes a part of the width.
-        let height = (height / scale).ceil() * scale;
-        let size = (measured.width, height * measured.width / width.max(1.));
+        // A whole unit more is better than a scroll bar.
+        let height = (measured.height / scale).ceil() * scale;
+        let size = (measured.width, height);
         let first = !open.loaded;
         open.loaded |= host.measure_page(&open.page, size, first)?;
         Ok(())

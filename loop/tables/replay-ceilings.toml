@@ -119,6 +119,7 @@ grow = [
   [-499, "The iOS Simulator defect runner holds what its candidates hold, the simulator and their caches, and builds in its own target instead of holding the shared build directory: macOS reads 3,408.3 s and Linux 3,226.8 s; the bound is macOS's."],
   [60, "The iOS Simulator defect runner checks the visible detail and UIKit history in three builds. The macOS cold replay takes 3,479.225 s."],
   [57, "Adding bound field edits to defects-ios-simulator alongside native history brings the macOS cold replay to 3,536.684 s."],
+  [131, "The multi-touch game row, apportioned its declared 150 s until an hourly run measures it, builds the game crates with its own configuration in the shared build directory."],
 ]
 
 [shared_writers]
@@ -267,6 +268,7 @@ grow = [
   [1, "The shown-row replay of long list drags writes to the shared build directory."],
   [1, "The Android app HTTP unit builds the host with the TypeScript carrier in the shared build directory."],
   [1, "The staged push calls of an Android app run against doubles of Firebase, and their staging links Firebase with Gradle."],
+  [1, "The multi-touch game row builds the game crates with its own configuration in the shared build directory."],
 ]
 
 [measured_seconds]

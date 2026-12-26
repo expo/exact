@@ -223,6 +223,7 @@ fn apps_shop_auto_promotes_to_tier2_without_stress_lab_while_hello_and_notes_sta
     let glyphs = [
         "apple/swift/GlyphTextView.swift",
         "apple/selection/GlyphLayout.swift",
+        "apple/selection/GlyphInks.swift",
     ];
     for file in glyphs {
         assert!(
@@ -1078,6 +1079,19 @@ fn selectable_paragraph_selects_native_text_alone_and_in_mixed_apps() {
                 .is_empty()
         );
         assert!(!crate::selection::style_refusals_for_product(&plan, false, true).is_empty());
+    }
+}
+
+#[test]
+fn element_details_select_the_tables_that_hold_them() {
+    let source = "component App:\n  view:\n    column:\n      text \"Cat\" aria-details=\"history\"\n      dl id=\"history\":\n        dt:\n          text \"Seen\"\n        dd:\n          text \"Twice\"\n";
+    for (source, selected) in [
+        (source.to_owned(), true),
+        (source.replace(" aria-details=\"history\"", ""), false),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(crate::selection::native_hints(&plan), selected, "{source}");
+        assert_eq!(crate::selection::accessibility(&plan), selected);
     }
 }
 

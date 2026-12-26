@@ -42,7 +42,7 @@ fn a_walk_calls_a_module_that_keeps_secrets() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("app.contract"), APP).unwrap();
     std::fs::write(dir.path().join("app.ts"), SCRIPT).unwrap();
-    let build = AppBuilder { typescript: compile, rust: |_, _| Ok(None) };
+    let build = AppBuilder { typescript: compile, rust: |_, _| Ok(None), web: |_| false };
     let options = Options { depth: 2, build: Some(build), ..Options::default() };
     let receipt = verify(dir.path(), &options, exact_session::built_carrier(), None)
         .map_err(|e| format!("{e:?}"))
