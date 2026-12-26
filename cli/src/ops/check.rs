@@ -446,7 +446,8 @@ fn widgets_elsewhere(host: &str, manifest: &serde_json::Value) -> Option<Diagnos
     Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"))
 }
 
-/// The refusals of the iPhone's widgets, or a warning for each that gets no values.
+/// The refusals of the iPhone's widgets and Live Activities, or a warning for each that shows
+/// nothing of the app.
 fn widgets(
     app_dir: &Path,
     manifest: &contract::Manifest,
@@ -462,15 +463,20 @@ fn widgets(
             .then_some("canvas drawers")
     };
     let valued = |kind: &str| product.is_none() && timelines.iter().any(|t| t.kind == kind);
-    let missing = entries.keys().filter(|kind| !valued(kind));
+    let missing = entries.iter().filter(|(kind, _)| !valued(kind));
     Ok(missing
-        .map(|kind| {
+        .filter_map(|(kind, entry)| {
+            if let contract::snapshot::Declaration::Activity(_) = entry.declaration {
+                let message = format!("live activity {kind}: an iPhone app with a collection cannot start it yet.");
+                let warning = Diagnostic::new(ids::CHECK_WARNING, message);
+                return collection.then(|| warning.actual("live_activities"));
+            }
             let reason = match product {
                 Some(product) => format!("An app with {product} gives its widgets no values yet."),
                 None => "An iPhone calls no function for it: name a `derive`, `state` or `resource` of the root component in `refresh`.".into(),
             };
             let message = format!("widget {kind}: on the Home Screen it shows only the app's name. {reason}");
-            Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets")
+            Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"))
         })
         .collect())
 }
