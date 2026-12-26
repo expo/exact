@@ -74,6 +74,7 @@ const QUERIES: &[&str] = &[
     "--has-select",
     "--has-set-scheme",
     "--has-share",
+    "--has-shared-settings",
     "--has-sizing-titles",
     "--has-slider",
     "--has-sounds=<app.json>",
@@ -120,6 +121,10 @@ fn main() {
                 "--has-share" => exact_core_plan::share_required(&plan),
                 "--has-wakelock" => exact_core_plan::wakelock_required(&plan),
                 "--has-root-settings" => plan.root_settings_required(),
+                "--has-shared-settings" => {
+                    plan.root_settings_required()
+                        && exact_core_link::plan_opens_android_windows(&plan)
+                }
                 "--has-clock" => {
                     // A sound has a time on the session's clock.
                     !exact_core_plan::never_wakes(&plan) || exact_core_plan::sounds_required(&plan)

@@ -314,6 +314,14 @@ pub fn plan_uses_open_window(p: &Plan) -> bool {
     exact_core_plan::any_command(p, |name, _| name == "openWindow")
 }
 
+/// Whether `p` can start a second Android activity: a route declares `window=`, an action
+/// calls `openWindow`, or a link asks for a new window.
+pub fn plan_opens_android_windows(p: &Plan) -> bool {
+    !p.route_windows.is_empty()
+        || plan_uses_open_window(p)
+        || exact_core_plan::native_tables::plan_uses_android_window_links(p)
+}
+
 /// Whether `p` declares any `color-scheme` binding (`Table::ColourScope` scheme override).
 pub fn plan_uses_color_scheme(p: &Plan) -> bool {
     binds_style(p, &[StyleId::ColorScheme])
