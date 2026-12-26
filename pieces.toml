@@ -2178,6 +2178,7 @@ grow = [
   [2, "Index once what each element of a plan holds. Admission asks a selection group, a hidden box and a line that shrinks to its box what they hold."],
   [136, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
   [59, "A bar button or a page button on iOS runs its action on a tap and opens a menu on a hold."],
+  [11, "A host tells commands apart by their number alone, and no build holds the commands of both hosts. So a test reads all numbers from the source, and each command names its own there."],
 ]
 
 [[piece]]
