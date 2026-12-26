@@ -278,11 +278,14 @@ pub(super) struct SwiftHooks {
     pub button_hints: bool,
     pub textarea: bool,
     pub field_selection: bool,
+    pub smart_typing: bool,
     pub field_decorations: bool,
     pub field_atoms: bool,
+    pub field_presses: bool,
     pub decoration_checks: bool,
     pub atom_checks: bool,
     pub field_atom_checks: bool,
+    pub atom_press_checks: bool,
     pub growing_textarea: bool,
     pub markdown: bool,
     pub native_hints: bool,
@@ -415,6 +418,7 @@ pub(super) struct SwiftHooks {
     pub gestures: bool,
     pub gesture_commits: bool,
     pub tap_positions: bool,
+    pub percent_knees: bool,
     pub layout_pan: Option<LayoutPan>,
     pub window_host: bool,
     pub back_history: bool,
@@ -523,6 +527,7 @@ impl SwiftHooks {
             decoration_checks, "decorations", "DecorationChecks";
             atom_checks, "atoms", "AtomChecks";
             field_atom_checks, "field-atoms", "FieldAtomChecks";
+            atom_press_checks, "press-atoms", "AtomPressChecks";
             fields_acceptance, "fields", "FieldChecks";
             image_acceptance, "image", "ImageProductChecks";
             list_acceptance, "list", "ListChecks";
@@ -829,7 +834,7 @@ struct HistoryPop {
                 }
             }
             if self.native_hints {
-                out.push_str(&text_input_hints(self.field_selection));
+                out.push_str(&text_input_hints(self.field_selection, self.smart_typing));
             }
             out.when(self.text_styles, TEXT_INPUT_ALIGNMENT);
             out.when(self.typography, TEXT_INPUT_DIRECTION);

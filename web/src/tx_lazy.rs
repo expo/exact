@@ -9,6 +9,7 @@
 //! compact synchronous capture-phase Wake-Up Door preserves 0-RTT inline delivery (zero extra
 //! HTTP requests on Safari/4G) while eliminating cold load JS execution and waking
 //! synchronously on the first user gesture (or settled pre-launched route request).
+use crate::tx_opt::{door_address, open_address};
 use crate::{census::Census, plan::Plan, resource::range_rows::plain_label};
 use crate::{
     control_emission::{optional, pick},
@@ -91,7 +92,7 @@ impl Boot {
         init
     }
 
-    pub fn body(self, raw: &str, external: bool) -> Option<String> {
+    pub fn body(self, raw: &str, external: bool, plan: &Plan) -> Option<String> {
         fn remove(body: &mut String, at: usize, expected: &str) -> Option<()> {
             body.get(at..)?.strip_prefix(expected)?;
             body.replace_range(at..at + expected.len(), "");
@@ -122,6 +123,10 @@ impl Boot {
                 .get(span.end..end)?
                 .replacen("===routeAddress()", "===initUrl", 1);
             body.replace_range(span.start..end, &(replacement + &restore));
+            // The door does this as the page opens.
+            let open = open_address(plan);
+            let at = start + body.get(start..span.start)?.find(open)?;
+            remove(&mut body, at, open)?;
         } else if self.session_len != 0 {
             // Only the initializer uses the opening address. Fragment changes compare the live URL.
             let mut session = raw.get(start..end)?.replacen(
@@ -424,7 +429,7 @@ fn build_wrap_payload(
         return None;
     }
     let is_startup = boot.startup.is_some();
-    let mut boot_body = boot.body(raw_body, external)?;
+    let mut boot_body = boot.body(raw_body, external, plan)?;
     let mut first_link = String::from("wake().nav?.(e);");
     let ret_tail = if boot.nav.is_some() {
         let scroll = crate::route_scroll::link_scroll(plan, "u");
@@ -455,6 +460,7 @@ fn build_wrap_payload(
     // The first gesture can reach the recorder before the wake listeners exist.
     let queued = pick(boot.early_actions, "if(r._log?.length)wake();");
     let resume = format!("{queued}{resume}");
+    let address = door_address(plan, boot.nav.is_some());
     if external {
         let kept_wake = match kept_prefix {
             Some(prefix) if is_startup => format!(
@@ -473,7 +479,7 @@ const ed=r._ed;delete r._ed;if(ed)for(const[n,k]of ed)dirty.set(n,k);\
 for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wake();{on_settle}{resume}"
         );
         let ext_body = build_lazy_door_body(
-            "const r=document.body,iu=location.pathname+location.search;",
+            &format!("const r=document.body,{address}"),
             &boot_body,
             &settle_hook,
             &first_link,
@@ -495,7 +501,7 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
     }
 
     let door_body = build_lazy_door_body(
-        "const s=document.currentScript,r=s.parentElement,iu=location.pathname+location.search;s.remove();",
+        &format!("const s=document.currentScript,r=s.parentElement,{address}s.remove();"),
         &boot_body,
         &resume,
         &first_link,
@@ -703,9 +709,17 @@ mod tests {
         // goes to the part that this link names. The commit places the others.
         let part = "scroll:u.hash?undefined:'manual'";
         assert!(!wrapped.contains(part));
-        let nav = "coldPatch=true;let nav=routeAddress();if(start.router)nav=start.router;";
-        let deferred = big_html.replacen("coldPatch=true;", nav, 1);
-        assert!(wrap_document(&plan, &deferred).0.contains(part));
+        let open = open_address(&plan);
+        let nav = format!(
+            "coldPatch=true;{open}let nav=routeAddress();if(start.router)nav=start.router;"
+        );
+        let deferred = big_html.replacen("coldPatch=true;", &nav, 1);
+        let (deferred, _) = wrap_document(&plan, &deferred);
+        assert!(deferred.contains(part));
+        // The door drops the undeclared query, so the session does not.
+        let (before, _) = deferred.split_once("function _boot(").unwrap();
+        assert!(before.contains(&door_address(&plan, true)));
+        assert!(!deferred.contains(open));
 
         // Startup route-request documents extract to SRI-verified external `<script defer>`.
         let mut startup_html = String::from(
@@ -863,6 +877,7 @@ document.currentScript.remove();let coldPatch=false;coldPatch=true;",
             );
             html.push_str(extra);
             html.push_str(&pad);
+            html.push_str(open_address(&plan));
             html.push_str(
                 "let nav=routeShape({tabs:[[\"doc\",[[1,\"doc\",routeAddress(),\"doc\",[\"",
             );

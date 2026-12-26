@@ -62,6 +62,7 @@ Under `rules/DEFERRED.md` and LLP 1207 D8, public beta targets Web, iOS, and And
   - Point padding, margin, and gap quantize to whole cells on their axis.
   - Control/field leaves report whole-cell intrinsic metrics rather than mobile pixel defaults.
   - `CellPlatform: exact_scene::text::StyledPlatform` (UAX #29 grapheme clusters, UAX #14 line breaking, East Asian wide = 2, emoji presentation = 2, ambiguous = 1) floors offered definite widths to whole columns (`floor(w / 8) * 8`) before wrapping so layout line breaks, painting, caret placement, and link hit rects agree exactly.
+  - A line of plain ASCII ends only after a space; any other line ends where UAX #14 allows, or between two kept spaces. A piece wider than the line breaks between clusters. A collapsible space past the last column hangs (CSS Text 3 §4.1.2), and a kept space takes its column. The min-content width is the widest piece between two such line ends.
 
 ### D3. Revision-stamped terminal companion snapshot (zero `scene.json` bloat)
 
@@ -109,6 +110,8 @@ The terminal dispatches key presses and repeats. Kitty keyboard flag replies and
 After any bound arguments, a `keydown` action receives the full chord, such as `Control+Space`. Build a `KeyboardEvent` only if the resolved action takes it. Its `key` holds the key without modifiers, including a literal space for `Space`. The modifier flags come from the chord. A chord carries no physical code, repeat flag or composition state, so these fields are empty or false (`a_terminal_key_supplies_the_keyboard_event_an_action_declares`).
 
 In the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/#functional-key-definitions), keypad Enter, arrows, Page Up, Page Down, Home, End and Delete act like their main keyboard equivalents. Keypad digits and signs type their text, because some terminals report them in `CSI u` too. The host recognizes both encodings of F1, F2 and F4 and uses `CSI 13 ~` for F3. It ignores unsupported private-use key codes in `CSI u` and preserves private-use text in xterm `modifyOtherKeys` sequences.
+
+The kitty modifiers super, hyper and meta, and xterm's Meta, all become `Meta` in the chord, as in `Control+Meta+a`, so such a chord does not run a handler for the key alone. Caps Lock and Num Lock add nothing to a chord (`super_hyper_and_meta_are_the_web_meta_and_never_drop`).
 
 Without the kitty protocol, ESC prefixes one key with Alt. This includes DEL (`Alt+Backspace`), C0 keys such as `Control+Alt+a`, space, punctuation and UTF-8 characters split across reads. The next key keeps its own modifiers. ESC before `P`, `X`, `^` or `_` also means Alt because the host requests no DCS, SOS, PM or APC replies. CSI, OSC and SS3 keep their protocol meanings. A late OSC 11 reply ends at BEL or ESC followed by a backslash, without sending a key. Check with `cargo test -p exact-terminal --lib keys::tests`.
 

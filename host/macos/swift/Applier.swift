@@ -277,6 +277,7 @@ extension SessionView {
     let changedRoots = routeRoots.update(self, snapshot, revision)
     refreshShownAuthority(session!, snapshot)
     if macosHasDialogs { syncAppDialogs(self, snapshot, revision) }
+    returnMacDisclosureFocus(self, snapshot)
 
     if let session, macosHasTestIdentifiers {
       collectTestIdentifiers(session, &identifierCursor, &testIdSlots, &testIds)
@@ -556,7 +557,8 @@ extension SessionView {
         continue
       }
       let (targetParent, frame, absOrigin, surface) = cachedPlacement(id, node)
-      let snapped = surface.snapRect(frame, origin: absOrigin, in: targetParent)
+      let snapped = swiped(
+        surface.snapRect(frame, origin: absOrigin, in: targetParent), id, snapshot)
       if !whole { transitions.placing(self, snapshot, id) }
       var attachedOrMoved = false
       var placedBeforeAttachment = false
@@ -1047,6 +1049,7 @@ extension SessionView {
         linkText != nil && rawText.isEmpty
         ? MacInlineRuns() : MacInlineRuns(self, snapshot, id, rawText, &fonts)
       textView.axHidden = linkText != nil || axHidden
+      if linkText == nil { nameMacText(textView, snapshot, id) }
       textView.applyTextBox(ts)
       textView.configure(
         text: rawText, font: font,
@@ -1123,6 +1126,7 @@ extension SessionView {
         bindDragLink(control, node, snapshot)
         bindSpringLink(control, node, snapshot)
         syncMacChoice(control, snapshot)
+        syncMacDisclosure(control, snapshot)
         if control.onPress == nil {
           control.onPress = { [weak self] in _ = self?.performAccessiblePress(id, mouse: $0) }
         }

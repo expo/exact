@@ -5,8 +5,8 @@ use exact_scene::Snapshot;
 use exact_scene::{NativeDecision, Observed};
 mod delivery;
 pub(crate) mod fields;
-#[cfg(all(exact_native, exact_android_frames))]
-mod frames;
+#[cfg(any(all(exact_native, exact_android_frames), feature = "document-reader"))]
+pub(crate) mod frames;
 mod host_commands;
 #[cfg(exact_native)]
 mod kinds;
@@ -749,6 +749,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !self.native_receiver(kind) {
             return Verdict::AppRefused;
         }
+        #[cfg(any(not(exact_core_product), exact_reveal_results))]
+        if kind == NativeEvent::RevealEnd {
+            return self.finish_reveal(request, value, writes);
+        }
         let Some(event_kind) = native_kind(kind) else {
             return self.dispatch_native_size(target, request, value);
         };
@@ -945,6 +949,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_geometry_observers)]
             NativeEvent::Resize | NativeEvent::Intersect => {
                 self.observe(target, event_kind, request, value, writes)
+            }
+            #[cfg(exact_atom_press)]
+            NativeEvent::AtomPress => {
+                let Some(id) = listener(event_kind) else {
+                    return Verdict::Dropped;
+                };
+                let reader = session.reader();
+                let row = reader.get(id);
+                let Some(event) = row.and_then(|r| carried::atoms::press(&r.properties, value))
+                else {
+                    return Verdict::Dropped;
+                };
+                self.deliver_action(id, event_kind, Some(event), writes)
             }
             NativeEvent::Refresh | NativeEvent::ScrollDragStart => {
                 self.dispatch_scroll_action(target, event_kind, request, value, writes)
