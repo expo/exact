@@ -141,9 +141,10 @@ pub fn generate_textmate_grammar() -> Value {
                 "name": "support.function.command.contract",
                 "match": word(&commands)
             },
+            // A colon that ends its line opens a block. The one in `label: string` does not.
             "tag": {
                 "name": "entity.name.tag.contract",
-                "match": format!("(?<=^|\\s)({})(?=\\s|\\(|\\{{|$)", alternation(&tags))
+                "match": format!("(?<=^|\\s)({})(?=\\s|\\(|\\{{|:\\s*(?://.*)?$|$)", alternation(&tags))
             },
             "attribute": {
                 "name": "entity.other.attribute-name.contract",
@@ -171,13 +172,14 @@ module.exports = grammar({{
   extras: $ => [/\s/, $.comment],
   rules: {{
     source_file: $ => repeat($._item),
-    _item: $ => choice($.group, $.slashdash, $.directive, $.pseudo, $.attribute, $.label, $.member, $.template_string, $.string, $.number, $.color, $.operator, $.identifier),
+    _item: $ => choice($.group, $.slashdash, $.directive, $.pseudo, $.attribute, $.block, $.label, $.member, $.template_string, $.string, $.number, $.color, $.operator, $.identifier),
     group: $ => choice(seq('(', repeat($._item), ')'), seq('[', repeat($._item), ']'), seq('{{', repeat($._item), '}}')),
     comment: _ => token(seq('//', /.*/)),
     slashdash: _ => '/-',
     directive: _ => /@[A-Za-z_][A-Za-z0-9_-]*/,
     pseudo: _ => /(?:&?:|::)[a-z][a-z-]*/,
     attribute: $ => seq(alias($.identifier, $.attribute_name), token.immediate('=')),
+    block: $ => seq($.identifier, token.immediate(':'), '\n'),
     label: $ => seq($.identifier, token.immediate(':')),
     member: _ => /\??\.[A-Za-z_][A-Za-z0-9_-]*/,
     string: _ => /"([^"\\\n]|\\.)*"/,
@@ -227,7 +229,7 @@ pub fn generate_treesitter_highlights() -> String {
 ["(" ")" "[" "]" "{{" "}}"] @punctuation.bracket
 ((identifier) @keyword (#any-of? @keyword {keywords}))
 ((identifier) @function (#any-of? @function {commands}))
-(source_file (identifier) @tag (#any-of? @tag {tags}))
+(source_file [(identifier) @tag (block (identifier) @tag)] (#any-of? @tag {tags}))
 "#
     )
 }

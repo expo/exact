@@ -63,6 +63,8 @@ function activate(context, vscode = require('vscode')) {
         diagnostics: (params) => { if (client === own) publish(params); },
         missing: () => tell(`Install exact to see errors and completion in Contract files, then reload the window. "${program}" did not start.`,
           'How to install', () => vscode.env.openExternal(vscode.Uri.parse(INSTALL))),
+        foreign: () => tell(`"${program}" is not an Exact language server. Correct exactContract.command, or install exact.`,
+          'Show messages', () => output.show()),
         failed: () => {
           diagnostics.clear();
           tell('exact lsp stopped too often. Reload the window to start it again.', 'Show messages', () => output.show());
@@ -73,6 +75,14 @@ function activate(context, vscode = require('vscode')) {
     client.start();
     for (const document of workspace.textDocuments) if (ours(document)) client.open(...args(document));
   };
+
+  // Restarts run one after another, so that none clears what the next server found.
+  let restarted = Promise.resolve();
+  const restart = () => restarted = restarted.catch(() => {}).then(async () => {
+    await deactivate();
+    diagnostics.clear();
+    start();
+  });
 
   const provide = (method, convert) => async (document, at, extra) => {
     const params = { textDocument: { uri: document.uri.toString() }, ...extra };
@@ -97,7 +107,8 @@ function activate(context, vscode = require('vscode')) {
     signature: provide('signatureHelp', (from) => {
       const help = new vscode.SignatureHelp();
       help.activeSignature = from.activeSignature;
-      help.activeParameter = from.activeParameter ?? 0;
+      // The editor reads a missing index as the first parameter.
+      help.activeParameter = from.activeParameter ?? -1;
       help.signatures = from.signatures.map(({ label, parameters }) => {
         const signature = new vscode.SignatureInformation(label);
         signature.parameters = parameters.map((p) => new vscode.ParameterInformation(p.label));
@@ -130,13 +141,8 @@ function activate(context, vscode = require('vscode')) {
     workspace.onDidOpenTextDocument((d) => { if (ours(d)) client?.open(...args(d)); }),
     workspace.onDidChangeTextDocument(({ document: d }) => { if (ours(d)) client?.change(...args(d)); }),
     workspace.onDidCloseTextDocument((d) => { if (ours(d)) client?.close(d.uri.toString()); }),
-    workspace.onDidGrantWorkspaceTrust(start),
-    workspace.onDidChangeConfiguration(async (change) => {
-      if (!change.affectsConfiguration('exactContract')) return;
-      await deactivate();
-      diagnostics.clear();
-      start();
-    }),
+    workspace.onDidGrantWorkspaceTrust(restart),
+    workspace.onDidChangeConfiguration((change) => change.affectsConfiguration('exactContract') ? restart() : undefined),
   );
   start();
 }

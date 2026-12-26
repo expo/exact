@@ -40,7 +40,7 @@ function channel() {
 
 /** The editor API the extension uses, over one open document. */
 function editor(dir, text, { command = EXACT, trusted = true, hosts = [] } = {}) {
-  const handlers = {}, providers = {}, shown = channel(), errors = channel();
+  const handlers = {}, providers = {}, shown = channel(), errors = channel(), steps = [];
   const uri = { toString: () => pathToFileURL(join(dir, 'app.contract')).href, scheme: 'file' };
   const document = { uri, languageId: 'contract', version: 1, getText: () => text };
   const settings = { command, hosts };
@@ -49,7 +49,7 @@ function editor(dir, text, { command = EXACT, trusted = true, hosts = [] } = {})
   const plain = (...names) => function (...values) { names.forEach((name, i) => { this[name] = values[i]; }); };
   const vscode = {
     window: {
-      createOutputChannel: () => ({ append() {}, appendLine() {}, show() {}, dispose() {} }),
+      createOutputChannel: () => ({ append() {}, appendLine() { steps.push('start'); }, show() {}, dispose() {} }),
       showErrorMessage: async (message) => { errors.push(message); },
     },
     workspace: {
@@ -61,7 +61,7 @@ function editor(dir, text, { command = EXACT, trusted = true, hosts = [] } = {})
       onDidGrantWorkspaceTrust: on('trust'), onDidChangeConfiguration: on('settings'),
     },
     languages: {
-      createDiagnosticCollection: () => ({ set: (_, list) => shown.push(list), clear() {}, dispose() {} }),
+      createDiagnosticCollection: () => ({ set: (_, list) => shown.push(list), clear() { steps.push('clear'); }, dispose() {} }),
       registerHoverProvider: provider('hover'), registerDefinitionProvider: provider('definition'),
       registerReferenceProvider: provider('references'), registerRenameProvider: provider('rename'),
       registerDocumentFormattingEditProvider: provider('format'), registerDocumentSymbolProvider: provider('symbols'),
@@ -73,12 +73,15 @@ function editor(dir, text, { command = EXACT, trusted = true, hosts = [] } = {})
     Diagnostic: plain('range', 'message', 'severity'),
     TextEdit: plain('range', 'newText'),
     CompletionItem: plain('label', 'kind'),
+    SignatureHelp: plain(),
+    SignatureInformation: plain('label'),
+    ParameterInformation: plain('label'),
     CodeActionKind: { QuickFix: 'quickfix' },
   };
   activate({ subscriptions: [] }, vscode);
   cleanups.push(deactivate);
   return {
-    handlers, providers, document, settings, shown, errors, vscode,
+    handlers, providers, document, settings, shown, errors, steps, vscode,
     type(next) {
       text = next;
       document.version += 1;
@@ -110,6 +113,37 @@ test('the hosts setting adds the checks of a platform', async () => {
   await app.handlers.settings({ affectsConfiguration: () => true });
   // The web check also needs the app.json that this folder does not have.
   expect(await app.shown.next()).toMatchObject([{ code: 'web.environment' }]);
+});
+
+test('two changes of the settings restart the server one after the other', async () => {
+  const app = editor(folder({ 'app.contract': GOOD }), GOOD);
+  const change = () => app.handlers.settings({ affectsConfiguration: () => true });
+  await Promise.all([change(), change(), app.handlers.trust()]);
+  expect(app.steps).toEqual(['start', 'clear', 'start', 'clear', 'start', 'clear', 'start']);
+});
+
+test('signature help marks no parameter once every one has its argument', async () => {
+  const call = 'component Tile(title: string):\n  view:\n    text title\ncomponent App:\n  view:\n    Tile(title="a", ';
+  const app = editor(folder({ 'app.contract': GOOD }), call);
+  const row = call.split('\n')[5];
+  const help = (character) => app.providers.signature.provideSignatureHelp(app.document, { line: 5, character });
+  expect((await help(row.indexOf('"'))).activeParameter).toBe(0);
+  expect((await help(row.length)).activeParameter).toBe(-1);
+});
+
+test('a program that is no language server is named once and stopped', async () => {
+  for (const answer of ['Usage: tool\\n', 'Usage: tool\\r\\n\\r\\nMore', 'Content-Length: 4\\r\\n\\r\\nnull', 'Content-Length: x\\r\\n\\r\\n']) {
+    const dir = folder();
+    const program = join(dir, 'tool');
+    writeFileSync(program, `#!/bin/sh\necho run >> "${join(dir, 'runs')}"\nprintf '${answer}'\nexec cat > /dev/null\n`);
+    chmodSync(program, 0o755);
+    const app = editor(dir, GOOD, { command: program });
+    const message = await app.errors.next();
+    expect(message).toContain(program);
+    expect(message).toContain('not an Exact language server');
+    await deactivate();
+    expect(runs(dir)).toBe(1);
+  }
 });
 
 test('an untrusted workspace starts no program', async () => {
@@ -157,4 +191,11 @@ test('a keyword is not coloured inside an attribute or a field', () => {
   const { repository } = JSON.parse(readFileSync(join(import.meta.dir, 'contract.tmLanguage.json'), 'utf8'));
   const keyword = new RegExp(repository.keyword.match, 'g');
   expect('state first = item.state font-size=12px load-data'.match(keyword)).toEqual(['state']);
+});
+
+test('a tag is coloured with or without the colon that opens its block', () => {
+  const { repository } = JSON.parse(readFileSync(join(import.meta.dir, 'contract.tmLanguage.json'), 'utf8'));
+  const tag = new RegExp(repository.tag.match);
+  const found = ['    column:', '    header: // The top.', '    row gap=8:', '  label: string'].map((line) => line.match(tag)?.[0]);
+  expect(found).toEqual(['column', 'header', 'row', undefined]);
 });

@@ -14,4 +14,4 @@ paths = ["editors", "cli/src/ops/lsp", "cli/src/ops/lsp.rs", "contract/lower/src
 
 requires = ["command -v bun"]
 
-reason = "The VS Code client runs the built server: a mistake is reported and cleared, a dead server starts again at most three times and an untrusted workspace starts none. The committed grammars and parser match what the compiler tables generate. Contract lowering also checks the grammars when its vocabulary changes."
+reason = "The VS Code client runs the built server: a mistake is reported and cleared, a dead server starts again at most three times and an untrusted workspace starts none. The committed grammars and parser match what the compiler tables generate, and the parser colours each tag that opens a block. The Zed extension compiles for wasm32-wasip2 where that target is installed. Contract lowering also checks the grammars when its vocabulary changes."

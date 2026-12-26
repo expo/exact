@@ -47,9 +47,11 @@ The [extension](https://github.com/expo/exact/tree/main/editors/zed) colours Con
 rustup target add wasm32-wasip2
 ```
 
-Then run **zed: extensions** from the command palette, choose **Install Dev Extension** and select the `editors/zed` folder of the clone. Zed takes the colours from the `main` branch on GitHub, so the first install downloads a copy of the repository that takes about 400 MB on disk.
+We have compiled the extension for this target but have not yet run it in Zed.
 
-To run another copy of Exact, or to check your target platforms, add this to `settings.json`. `contract-lsp` is the server's [name in Zed](https://zed.dev/docs/configuring-languages).
+Run **zed: extensions** from the command palette, choose **Install Dev Extension** and select the `editors/zed` folder of the clone. Zed takes the colours from the `main` branch on GitHub, so the first install downloads a copy of the repository that takes about 400 MB on disk.
+
+To run another copy of Exact, or to check your target platforms, add this to `settings.json`. `contract-lsp` is the server's [name in Zed](https://zed.dev/docs/configuring-languages). `binary` can also have an `env` object, whose variables replace those of your shell.
 
 ```json
 {

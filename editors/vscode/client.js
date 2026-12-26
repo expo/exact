@@ -2,13 +2,24 @@
 const { spawn } = require('node:child_process');
 
 const RESTARTS = 3;
+/** How each header field of the protocol begins. */
+const HEADER = 'content-';
+
+function parse(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * An `exact lsp` process and the documents open in it. A server that dies is
  * started again with the same documents, at most three times.
  *
  * `events` has `diagnostics(params)`, `log(text)`, `missing()` when there is no
- * such program, and `failed()` when the server has died too often.
+ * such program, `foreign()` when the program is no language server, and
+ * `failed()` when the server has died too often.
  */
 class Client {
   constructor(command, { cwd, hosts, events }) {
@@ -67,16 +78,29 @@ class Client {
     return (chunk) => {
       bytes = Buffer.concat([bytes, chunk]);
       for (;;) {
+        const start = bytes.toString('latin1', 0, HEADER.length).toLowerCase();
+        if (!HEADER.startsWith(start)) return this.refuse(bytes);
         const head = bytes.indexOf('\r\n\r\n');
         if (head < 0) return;
-        const length = Number(/Content-Length: *(\d+)/i.exec(bytes.toString('latin1', 0, head))[1]);
-        const end = head + 4 + length;
+        const length = /^Content-Length: *(\d+)/im.exec(bytes.toString('latin1', 0, head));
+        if (!length) return this.refuse(bytes);
+        const end = head + 4 + Number(length[1]);
         if (bytes.length < end) return;
-        const message = JSON.parse(bytes.toString('utf8', head + 4, end));
+        const message = parse(bytes.toString('utf8', head + 4, end));
+        if (!message) return this.refuse(bytes);
         bytes = bytes.subarray(end);
         this.receive(message);
       }
     };
+  }
+
+  /** Stops a program that answers with something other than messages. */
+  refuse(bytes) {
+    if (this.stopping) return;
+    this.stopping = true;
+    this.server.kill();
+    this.events.log(`${bytes.toString()}\n`);
+    this.events.foreign();
   }
 
   receive({ id, method, params, result, error }) {

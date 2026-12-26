@@ -8,7 +8,6 @@ publish = false
 
 [lib]
 crate-type = ["cdylib"]
-test = false
 doctest = false
 bench = false
 
@@ -16,4 +15,7 @@ bench = false
 zed_extension_api = "0.7.0"
 
 [dev-dependencies]
+libloading = "0.8.9"
+tree-sitter = "0.27.3"
+tree-sitter-language = "0.1.9"
 tree-sitter-generate = { version = "0.27.3", default-features = false, features = ["load"] }
