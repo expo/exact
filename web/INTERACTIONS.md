@@ -221,4 +221,4 @@ window.addEventListener("message", event => {
 
 The Contract `ready` action receives the string from that frame. Navigating to a new URL or removing a frame retires its previous document.
 
-A preview can finish loading before the page's script runs. Exact then keeps the frame's messages and delivers them in order once the `message` action is attached, after `load`. It keeps the latest 32 messages of a frame, up to 64 KiB of text. A development build reports in the console how many it dropped. A frame that navigates, changes its `src` or leaves the page loses the messages kept for it.
+A preview can finish loading before the page's script runs. Exact then keeps the frame's messages and delivers them in order once the `message` action is attached, after `load`. It keeps the latest 32 messages of a frame, up to 64 KiB of text in all, so it drops a longer message. A development build reports in the console how many it dropped. A frame that navigates, changes its `src` or leaves the page loses the messages kept for it.

@@ -25,8 +25,9 @@ fn hears(plan: &Plan, node: &NodesRow) -> bool {
         && crate::active::events::handles(plan, node, EventKind::Message)
 }
 
-/// Reported on delivery, so a frame without a `message` action never reports.
-const DROPPED: &str = "if (dropped) console.warn(`exact: dropped the oldest ${dropped} of a preview's messages. Exact keeps 32 messages or 64 KiB until the page is ready.`);
+/// Reported on delivery, so a frame without a `message` action never reports. Neither does one that
+/// has lost its messages.
+const DROPPED: &str = "if (dropped && current()) console.warn(`exact: dropped the oldest ${dropped} of a preview's messages. Exact keeps 32 messages or 64 KiB until the page is ready.`);
         ";
 
 /// The part of `attachEvent` that hands a frame the messages kept for it.
