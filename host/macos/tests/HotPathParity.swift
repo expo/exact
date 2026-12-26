@@ -336,7 +336,7 @@ func isMacVideoView(_ v: NSView) -> Bool { false }
 func makeMacVideoView(_ id: UInt32) -> NSView { NSView() }
 func isWorldSceneKind(_ k: UInt32) -> Bool { false }
 func isMacWorldView(_ v: NSView) -> Bool { false }
-func makeMacWorldView() -> NSView { NSView() }
+func makeMacWorldView(_ id: UInt32, _ snapshot: Snapshot) -> NSView { NSView() }
 func macFormControlView(_: UInt32, _: NSView?, _: UInt32, _: Snapshot) -> NSView? { nil }
 func hasGlyphLinesRow(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func isMacGlyphTextView(_ v: NSView) -> Bool { false }

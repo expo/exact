@@ -464,6 +464,7 @@ fn prepare_inner(
     let mut plan = plan::Plan::new(&compiled);
     plan.event_fields = Some(map.event_fields());
     plan.expansions = Some(&expansions);
+    plan.places = Some((map, app));
     readers.check_baked(&plan, &mut replies, map, app)?;
     plan.facts.replies = replies;
     plan.locations = Some(&locations);

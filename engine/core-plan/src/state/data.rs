@@ -273,7 +273,7 @@ pub(super) fn boot_question<const SELECT: u32>(
                 Question::Sample(_) | Question::Baked { .. } | Question::Rejected { .. }
             )
         {
-            state.settled_guard_resources.insert(resource);
+            state.settled.resources.insert(resource);
         }
         questions.insert(resource, question);
     }

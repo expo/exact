@@ -5300,6 +5300,17 @@
           "str"
         ]
       ]
+    },
+    {
+      "name": "TextLanguage",
+      "rows": "text_languages",
+      "feature": "text_language",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["tag", "str", "The BCP 47 tag that the text inherits from the nearest `lang`."]
+      ]
     }
   ],
   "uikit_styles": {

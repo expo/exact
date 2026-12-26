@@ -520,6 +520,12 @@ pub(crate) mod drops;
 #[path = "reach.rs"]
 pub(crate) mod reach;
 use drops::DropTokens;
+/// Keeps an event from the elements around its handler. They hear a press and its lift too, unless
+/// the action calls `stopPropagation()`.
+pub(crate) fn stop(kind: EventKind) -> &'static str {
+    let passes = matches!(kind, EventKind::Pointerdown | EventKind::Pointerup);
+    pick(!passes, "e.stopPropagation();")
+}
 pub(crate) fn handles(plan: &Plan, node: &NodesRow, kind: EventKind) -> bool {
     node.handlers
         .iter()
@@ -798,13 +804,15 @@ fn runtime_for(
         removal.push_str(&compact_script(include_str!("intersect.js")));
     }
     if pointers || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu)) {
-        let owner = pick(pointers, "e.currentTarget===window?activePointer.node:");
+        let owner = pick(pointers, "pointerOwner??");
         let payload = include_str!("pointer-payload.js").replace("/*pointer.owner*/", owner);
         let payload = select_template(&payload, "character", hooks.character);
         removal.push_str(&select_template(&payload, "primary", hooks.primary));
         removal.push_if(hooks.character, include_str!("character-range.js"));
     }
-    removal.push_if(pointers, include_str!("pointer.js"));
+    if pointers {
+        removal.push_str(&compact_script(include_str!("pointer.js")));
+    }
     let ownership = retire && (routed || owned);
     if ownership {
         removal.push_str(if routed {

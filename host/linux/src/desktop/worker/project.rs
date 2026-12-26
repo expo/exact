@@ -329,6 +329,14 @@ pub(super) fn project<const MOTION: bool>(
                 .test_id
                 .as_ref()
                 .is_some_and(|name| panes.contains(name));
+        // The scene gives a language to texts alone. A control draws its caption's.
+        let spoken = match kind {
+            Kind::Button | Kind::Pressable => {
+                let mut children = item.children.iter().copied();
+                children.find(|&id| scene.row::<Text>(id).is_some())
+            }
+            _ => Some(node),
+        };
         let mut runs = Vec::new();
         let mut caption = || {
             let mut shown = item.children.iter().filter(|&&id| !scene.display_none(id));
@@ -642,6 +650,7 @@ pub(super) fn project<const MOTION: bool>(
             modal: in_dialog,
             font,
             ink,
+            language: spoken.map_or_else(Default::default, |id| text::language(scene, id)),
             style,
             meta,
             motion: match motion.map(|m| motion::Motion::read(*m, host.engine.plan())) {

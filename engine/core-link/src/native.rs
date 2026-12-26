@@ -317,6 +317,7 @@ pub fn enable_plan_updates(links: &mut String) {
         GRID_ROWS,
         ITEM_ORDER,
         TEXT_FIT,
+        TEXT_LANGUAGE,
         REREADS,
         SHARED_ANSWERS,
         FORMAT_HOURS,

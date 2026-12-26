@@ -769,6 +769,7 @@ has_fonts=0
 has_font_typography=0
 has_text_box=0
 has_text_decoration=0
+has_text_language=0
 has_atoms=0
 has_atom_press=0
 has_scene_admission=0

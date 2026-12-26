@@ -696,6 +696,7 @@ grow = [
   [13, "A build packages the files that `assets` in app.json lists for the app's own modules, and refuses a missing one."],
   [3, "A latest-value stream delivers while there are no display frames."],
   [5, "Show the question of an alert that names it with `aria-label`, as the other platforms do."],
+  [26, "A guard that refuses a person's tab from the start leaves the open screen and the other tabs alone (LLP 1212.001 D1)."],
 ]
 
 [[piece]]
@@ -3523,6 +3524,7 @@ grow = [
   [54, "Complete the controls of the search field in an iOS header."],
   [17, "Show a page or a Mac window full screen from a press."],
   [3, "Match the corners and footers of UIKit's inset-grouped lists."],
+  [27, "A guard that refuses a person's tab from the start leaves the open screen and the other tabs alone (LLP 1212.001 D1)."],
 ]
 
 [[piece]]

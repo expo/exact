@@ -111,7 +111,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Only actions that read geometry need the current root-relative frames.
     pub(super) fn sync_geometry_frames(&mut self) {
         if let Some(session) = &mut self.session {
-            Self::refresh_frames(session, &mut self.view, &self.inspect, &self.admitted);
+            Self::refresh_frames(session, &mut self.view, &self.inspect);
         }
     }
 
@@ -119,11 +119,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session: &mut Session<DATA, SELECT>,
         view: &mut PublicationState<SELECT>,
         _inspect: &InspectionState,
-        admitted: &Admitted<DATA, SELECT>,
     ) {
         use exact_core::scene_delta::StringProperty;
         let epoch = session.core().scene_base().head;
-        let reads = session.layout_reads(admitted.layout_reads());
+        let reads = session.layout_reads();
         if !reads.any {
             return;
         }

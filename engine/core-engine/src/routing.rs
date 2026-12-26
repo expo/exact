@@ -269,7 +269,7 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
         &routes.table,
         &router,
         routes.presentations(),
-        routes.splits(),
+        session.split_panes(routes),
         geom,
         |visit| session.presentation_request(visit),
     );
@@ -330,7 +330,7 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
             let active = exact_route::active_split_layout(
                 &router,
                 &projected,
-                routes.splits(),
+                session.split_panes(routes),
                 geom,
                 outlet_x,
                 outlet_w,
@@ -453,10 +453,10 @@ pub fn checked(routes: RouteLinks) -> RouteLinks {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// Whether a mounted page has changed the presentation it requests since the entries were
-    /// projected. The panes' layout already follows the new request.
+    /// Whether a mounted page has changed the presentation or the column width it requests since
+    /// the entries were projected. The panes' layout already follows the new request.
     pub(super) fn requests_changed(&self) -> bool {
-        let changed = |session: &Session<DATA, SELECT>| session.presentation_requests_changed();
+        let changed = |session: &Session<DATA, SELECT>| session.pane_requests_changed();
         ROUTES && self.session.as_ref().is_some_and(changed)
     }
 
@@ -505,7 +505,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 now.follow(*before);
             }
             (self.url, *entries) = (next_url, next);
-            session.presentation_requests_projected();
+            session.pane_requests_projected();
         }
     }
 

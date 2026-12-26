@@ -106,10 +106,12 @@ pub struct Archive {
     pub shared_derives: bool,
     /// Keep room beside the text of an element inside a paragraph.
     pub run_room: bool,
+    /// Carry the language of a text.
+    pub text_language: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 16] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 17] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -127,6 +129,7 @@ impl Archive {
             (&mut self.send_keys, "+send-keys"),
             (&mut self.shared_derives, SHARED_SUFFIX),
             (&mut self.run_room, "+run-room"),
+            (&mut self.text_language, "+text-language"),
         ]
     }
 
@@ -154,6 +157,7 @@ impl Archive {
             FIRST_DAY => self.first_day,
             LOCALE_CHOICE => self.locale_choice,
             RUN_ROOM => self.run_room,
+            TEXT_LANGUAGE => self.text_language,
             _ => true,
         }
     }
@@ -223,6 +227,9 @@ pub const FIRST_DAY: &str = "// first day of the week\n";
 
 /// Fixed products only keep a size apart from the style when a text can shrink to its box.
 pub const TEXT_FIT: &str = "// shrinking text\n";
+
+/// Fixed products only carry a text's language when an element declares `lang`.
+pub const TEXT_LANGUAGE: &str = "// text language\n";
 
 /// Fixed products only keep room beside a run when an element inside a paragraph has padding.
 pub const RUN_ROOM: &str = "// room beside runs\n";
