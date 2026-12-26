@@ -257,6 +257,9 @@ fn seeded_markdown_keeps_tags_within_the_revealed_paragraph() {
     wake.remove();
     let mut editor = Editor::new(&view);
     let buffer = view.buffer();
+    // On X11 a late loss of the primary selection collapses the next one.
+    let primary = view.primary_clipboard();
+    buffer.remove_selection_clipboard(&primary);
     let applied = Rc::new(Cell::new(0));
     let count = applied.clone();
     buffer.connect_apply_tag(move |_, _, _, _| count.set(count.get() + 1));
@@ -273,6 +276,9 @@ fn seeded_markdown_keeps_tags_within_the_revealed_paragraph() {
     assert!(at(4).has_tag(&hidden));
     assert_eq!(move_to(3, 1), 0);
     assert_eq!(move_to(3, 3), 0);
+    assert!(move_to(1, 6) > 0);
+    assert!(!at(4).has_tag(&hidden));
+    assert!(move_to(3, 3) > 0);
     // The heading ends at character 3, UTF-16 offset 4.
     assert!(move_to(4, 4) > 0);
     assert!(!at(4).has_tag(&hidden));
@@ -281,6 +287,12 @@ fn seeded_markdown_keeps_tags_within_the_revealed_paragraph() {
     assert!(!at(0).has_tag(&hidden));
     assert!(move_to(5, 6) > 0);
     assert!(at(0).has_tag(&hidden));
+    gtk4::prelude::GtkWindowExt::set_focus(&window, None::<&gtk4::Widget>);
+    while context.iteration(false) {}
+    assert!(at(4).has_tag(&hidden));
+    view.grab_focus();
+    assert!(move_to(5, 6) > 0);
+    assert!(!at(4).has_tag(&hidden));
     buffer.place_cursor(&at(6));
     buffer.set_text(source);
     assert!(move_to(6, 6) > 0);
@@ -290,6 +302,8 @@ fn seeded_markdown_keeps_tags_within_the_revealed_paragraph() {
     editor.show(&view, true, source);
     assert!(move_to(6, 6) > 0);
     assert!(at(0).has_tag(&hidden));
+    // The view removes this clipboard when it closes.
+    buffer.add_selection_clipboard(&primary);
     window.close();
 }
 
