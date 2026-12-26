@@ -512,10 +512,12 @@ More: docs/recipes/navigation-stack.md, docs/recipes/error-alert.md
 names: day, today, clock, time, Date, exactTime
 
 With `resource time = exactTime()`, read `time.epochAtZero + performanceNow()` when
-writing an entry. A display clock can be a minute behind at midnight. For an imported
-UTC timestamp, `utcOffsetAt(at, time.timeZone)` gives the reader’s offset at that
-instant in minutes east of UTC. It returns `none` for an unknown zone or invalid instant.
-Use the result in `formatDate(at, offset, "iso")` for a day key such as `"2026-03-14"`.
+writing an entry. A display clock can be a minute behind at midnight. `time.utcOffset`
+is the offset now. For a stored or imported time, `utcOffsetAt(at, time.timeZone)` gives
+the reader’s offset at that instant in minutes east of UTC, so a time in July reads the
+same in December. It returns `none` for an unknown zone or invalid instant. Use the
+result in `formatTime(at, offset, "short")`, and in `formatDate(at, offset, "iso")` for
+a day key such as `"2026-03-14"`.
 
 ```contract
 component App

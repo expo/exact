@@ -211,6 +211,7 @@ selection_flags! {
         field_length: true,
         popover_side: true from selection::mac_popover_side(plan),
         text_popover: true from selection::text_popover(plan),
+        popover_anchor: true from selection::mac_popover_anchor(plan),
         background_layers: true from exact_core_link::plan_uses_background_layers(plan),
         mac_split_resize: false,
         mac_replacements: false,

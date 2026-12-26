@@ -689,6 +689,8 @@ grow = [
   [21, "`exact check web` plans the development page too, and an image takes a symbol's name from a record or a state."],
   [81, "Let a browser test move the page's clock and read its state, sends and failures"],
   [127, "Let the controls of a modal dialog in an inert part take input on the web. The browser lets an open modal dialog escape the `inert` of its ancestors, but the web runtime asked only for an inert ancestor."],
+  [286, "A live Markdown field and page draw nested lists, quotations and code panels as fixed Markdown does; about half is the browser cases"],
+  [7, "Pass the arguments of a module stream on the web and Android. A page could ask a stream of its own module for a filtered list, as in `observeDeck(deck=\"birds\", search=query)`, only on iOS, macOS and Windows."],
 ]
 
 [[piece]]
@@ -919,7 +921,9 @@ grow = [
   [4, "Deny a kept-secret write before reading its value. `exact:secrets` checked the size of a value, and recorded it for the disclosure check, before it knew whether the call may write."],
   [75, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
   [66, "Name the hosts that refuse sounds in `exact migrate`. `exact migrate` said that no host plays a declared `sound`."],
+  [5, "`exact check <host>` says when errors in the app kept it from asking the host."],
   [8, "Keep a query's panic in its call, and follow deletions and broken links in dev. Three gaps for an app that brings its own Rust:"],
+  [4, "`exact check` refuses `--stdin-as` without `--stdin`, so an editor never gets a result for a saved file in place of its buffer."],
 ]
 
 [[piece]]
@@ -928,6 +932,9 @@ check = "cargo test -p exact-diag"
 seeded = "cargo test -p exact-diag --test fixtures seeded::seeded_"
 interface = "diag/src/lib.rs"
 ceiling = 903
+grow = [
+  [5, "Every printed finding starts its message with its code, so a reader who looks for one form misses none."],
+]
 
 [[piece]]
 path = "scene"
@@ -2168,7 +2175,7 @@ grow = [
   [1, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
   [18, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
   [2, "Index once what each element of a plan holds. Admission asks a selection group, a hidden box and a line that shrinks to its box what they hold."],
-  [57, "A bar button or a page button on iOS runs its action on a tap and opens a menu on a hold."],
+  [136, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
 ]
 
 [[piece]]
@@ -2286,6 +2293,7 @@ grow = [
   [285, "The queue's static checks reported no piece over its ceiling."],
   [6, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
   [481, "Let a browser test move the page's clock, reload, and check state, sends, layout, names, focus and failures with the rules of the hostless driver"],
+  [27, "Let an app that calls an Exact package pass exact verify. `exact verify` stopped with `verify.incomplete` in an app that sends to an `@exact/` package, because no hostless model presents one."],
 ]
 
 [[piece]]
@@ -3365,8 +3373,9 @@ grow = [
   [10, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
   [9, "Compile only the plan validator that a product selects."],
   [27, "Index once what each element of a plan holds. Admission asks a selection group, a hidden box and a line that shrinks to its box what they hold."],
+  [21, "A test that cannot run without a host names a layout that a state changes, with its line."],
   [13, "Keep a query's panic in its call, and follow deletions and broken links in dev. Three gaps for an app that brings its own Rust:"],
-  [33, "A button with an action names the menu that a hold opens, and Android refuses such a button with the edit that works there."],
+  [89, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
 ]
 
 [[piece]]
@@ -4961,6 +4970,7 @@ grow = [
   [8, "Android serves the passkeys package: the build stages its adapter and checks the grant."],
   [9, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
   [220, "An Android library can bring asset files and name shared libraries of the device, and every library gets Android's default shrinker rules."],
+  [2, "Pass the arguments of a module stream on the web and Android. A page could ask a stream of its own module for a filtered list, as in `observeDeck(deck=\"birds\", search=query)`, only on iOS, macOS and Windows."],
 ]
 
 [[piece]]
@@ -6507,7 +6517,8 @@ grow = [
   [1, "Bring back an unsaved package after the app stops. A document of a Swift module that was never saved now comes back at the next launch if the app stopped."],
   [5, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
   [2, "A blurred inset shadow draws the same way on screen and in a picture, and its spread keeps the authored opacity."],
-  [45, "A right click or a Control-click on a toolbar button opens the button's menu."],
+  [35, "A large paste into a macOS textarea is reported once, and AppKit's own edits have the names of a browser."],
+  [136, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
 ]
 
 [[piece]]
