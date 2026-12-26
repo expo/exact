@@ -299,7 +299,7 @@ component App:
         let errors = contract::check_plan_target(&plan, "windows", Some(&map), path).unwrap_err();
         let message = &errors[0].message;
         assert!(
-            message.contains("windows") && !message.contains(option),
+            message.contains("windows") && !message.contains("call runs"),
             "{errors:?}"
         );
     }
