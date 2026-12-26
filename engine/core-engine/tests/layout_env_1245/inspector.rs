@@ -1382,3 +1382,62 @@ fn a_hidden_pane_leaves_the_route_and_both_scroll_positions() {
     engine.resize_with_sample(wide);
     check(&mut engine, &mut scene, "false false", 320., 880.);
 }
+
+/// The page of a list and the person each hide it, and neither answers for the other. An app that
+/// names one of its lists lets the person hide the others too.
+#[test]
+fn a_pane_is_in_view_while_neither_its_page_nor_the_person_hides_it() {
+    let plan = compile(
+        r#"
+routes nav:
+  tab library "/" split width=320 minWidth=700:
+    article "/article"
+  tab archive "/archive" split width=300 minWidth=700:
+    item "/item"
+component App:
+  state closed = false
+  action turn:
+    closed = !closed
+  action other:
+    nav = select(nav, "archive")
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+      button "Turn" press=turn testId="turn"
+      button "Other" press=other testId="other"
+      text (paneHidden(nav, "library") ? "hidden" : "shown") testId="answer"
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationSplit=(e.name != "library" ? "" : closed ? "collapsed" : "280") position="absolute" inset=0:
+          text e.name
+"#,
+    );
+    let mut engine = split_reader(&plan, sample_at(1200., 800.));
+    engine.open("/article").unwrap();
+    let mut scene = Snapshot::default();
+    let mut check = |engine: &mut CoreEngine, answer: &str, columns: &[(u32, bool)]| {
+        sync_snapshot(engine, &mut scene);
+        let rects = engine.column_rects();
+        let found: Vec<_> = rects.iter().map(|c| (c.width_px, c.visible)).collect();
+        assert_eq!(found, columns);
+        assert_eq!(node_text(engine, &scene, "answer"), answer);
+    };
+    check(&mut engine, "shown", &[(280, true), (920, true)]);
+    assert_eq!(engine.set_split_width(1, 0), Verdict::Accepted);
+    check(&mut engine, "hidden", &[(280, false), (1200, true)]);
+    let press = |engine: &mut CoreEngine, name| {
+        let node = node_id(engine, name);
+        engine.post(exact_engine_api::Event::Press { node });
+        assert_eq!(engine.run(), Verdict::Accepted);
+    };
+    press(&mut engine, "turn");
+    check(&mut engine, "hidden", &[(1200, true)]);
+    assert_eq!(engine.set_split_width(1, u32::MAX), Verdict::Accepted);
+    check(&mut engine, "shown", &[(1200, true)]);
+    press(&mut engine, "turn");
+    check(&mut engine, "shown", &[(280, true), (920, true)]);
+
+    press(&mut engine, "other");
+    check(&mut engine, "shown", &[(300, true), (900, true)]);
+    let archive = 1 + plan.route_splits[1].route.0;
+    assert_eq!(engine.set_split_width(archive, 0), Verdict::Accepted);
+    check(&mut engine, "shown", &[(300, false), (1200, true)]);
+}

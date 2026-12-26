@@ -286,7 +286,7 @@ impl<'a> NodeContext<'a> {
         });
         let mut editor = crate::live_replies::editor(plan, id, tag, &mut attrs);
         let mut style_parts = crate::bindings::styles::Parts::default();
-        let (mut split_key, mut split_width) = (None, None);
+        let (mut split_key, mut split_width, mut split_ask) = (None, None, String::new());
         let form = crate::active::events::form(plan, &node);
         let login = crate::control::submit::live(plan, id, census.fragment.as_deref(), &mut attrs);
         let mut form_attrs = (form && !plan.route_splits.is_empty()).then(Vec::new);
@@ -464,6 +464,10 @@ impl<'a> NodeContext<'a> {
                     {
                         let raw = read(census);
                         split_width = Some(keep(census, raw)?);
+                    }
+                    if split && prop == PropId::NavigationSplit && split::asks(plan, node_site) {
+                        let raw = read(census);
+                        split_ask = format!(",ask:{}", keep(census, raw)?);
                     }
                     split::push_placeholder_attr(split, plan, node_site, prop, &mut attrs);
                     if (prop == PropId::Destructive
@@ -1084,7 +1088,7 @@ impl<'a> NodeContext<'a> {
                 props::artwork::namespace(namespace, &node, census.defer_art)
             });
             let row = format!(
-                "{{tag:'{tag}'{namespace_field}{},{fields},{content}{interaction}{event}{within}{inert}{split_row}{scroll_frame}{choice}{pins}{pin}{window}{focus}{media}{native_view}{editor}}}",
+                "{{tag:'{tag}'{namespace_field}{},{fields},{content}{interaction}{event}{within}{inert}{split_row}{split_ask}{scroll_frame}{choice}{pins}{pin}{window}{focus}{media}{native_view}{editor}}}",
                 ["", ",control:1", ",control:2"][control as usize]
             );
             let row = props::artwork::wrap(plan, &node, row);

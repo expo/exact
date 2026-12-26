@@ -5,6 +5,9 @@ use super::{
 
 const TOOL: u32 = 1 << 6;
 const SPACE: u32 = 1 << 7;
+const READOUT: u32 = 1 << 5;
+const SELECTED: u32 = 1 << 9;
+const SEGMENT: u32 = 1 << 17;
 
 impl Navigation {
     pub(super) fn find_back_control(&self, route: u32, back_name: &str, sides: &Sides) -> u32 {
@@ -80,6 +83,36 @@ impl Navigation {
         }
     }
 
+    /// The tabs of the header's tab list, each with the list it belongs to.
+    pub(super) fn publish_segments(&self, sides: &mut Sides, list: u32, route: u32, header: u32) {
+        let mut ordinal = 0;
+        let mut stack = vec![list];
+        while let Some(id) = stack.pop() {
+            let Some(node) = self.nodes.get(&id) else {
+                continue;
+            };
+            if node.props.facts & (fact::HIDDEN | fact::LAYER) != 0 {
+                continue;
+            }
+            let item = (id != list)
+                .then(|| self.bar_item(sides, id, route, header, ordinal, SEGMENT))
+                .flatten()
+                .filter(|(item, _)| item.flags & READOUT == 0);
+            let Some((mut item, spec)) = item else {
+                stack.extend(node.children.iter().rev().copied());
+                continue;
+            };
+            let selected = sides
+                .roles
+                .get(&u64::from(id))
+                .is_some_and(|(a, _)| a.state & exact_scene::state::SELECTED != 0);
+            item.flags |= if selected { SELECTED } else { 0 };
+            item.results = list;
+            insert(sides, item, spec);
+            ordinal += 1;
+        }
+    }
+
     pub(super) fn bar_item(
         &self,
         sides: &Sides,
@@ -111,7 +144,8 @@ impl Navigation {
             || (!readout
                 && facts & (fact::PRESS | fact::OPENS) == 0
                 && !sides.hrefs.contains_key(&u64::from(id)));
-        let mut row = item((u32::from(disabled) << 1) | (u32::from(readout) << 5) | (role << 13));
+        let mut row =
+            item((u32::from(disabled) << 1) | if readout { READOUT } else { 0 } | (role << 13));
         if node.props.search_control {
             let pressed = sides
                 .roles

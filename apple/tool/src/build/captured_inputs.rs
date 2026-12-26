@@ -42,7 +42,7 @@ impl CapturedInputs {
             || super::sharing::uses_share(plan)
             || crate::selection::alerts(plan)
             || crate::selection::hrefs(plan)
-            || ["Field", "Range", "Stepper", "Switch"]
+            || ["Color", "Field", "Range", "Stepper", "Switch"]
                 .iter()
                 .any(|kind| crate::selection::native(plan, kind))
             || crate::selection::date_picker(plan, false, false)

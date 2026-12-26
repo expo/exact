@@ -77,7 +77,9 @@ internal class CanvasHitResult(
     private fun includeScroll(node: SceneNode) {
         if (!node.isScrollable || axes == 0) return
         if (axes == ExactCanvasView.SCROLL_AXIS_X && !node.canScrollX) return
-        if (axes == ExactCanvasView.SCROLL_AXIS_Y && !node.canScrollY) return
+        // A list too short to scroll can still be pulled to refresh.
+        val pulls = PULL_REFRESH && node.flags and FLAG_REFRESH != 0
+        if (axes == ExactCanvasView.SCROLL_AXIS_Y && !node.canScrollY && !pulls) return
         candidates.add(Candidate(node, axes))
         scrollables.add(node.id)
         if (scrollId == 0) scrollId = node.id

@@ -22,7 +22,7 @@ pub(crate) fn cold_doors(
         html.insert_str(0, ordinary::RELOAD_EDITS);
     }
     let recording = cold.media;
-    if active && (cold.actions() || cold.reader || recording) {
+    if active && (cold.actions() || cold.reader || cold.starts || recording) {
         ((cold.actions() || cold.reader) && !cold.queued).then(admission::writer);
         // With only button clicks to hold, replay can check trust. There are no
         // fields whose history restoration needs the recorder's place in the tree.
@@ -30,6 +30,7 @@ pub(crate) fn cold_doors(
             && root.is_none()
             && !cold.mounted
             && !cold.edits()
+            && !cold.starts
             && !cold.submit
             && !cold.control_press
             && !cold.press_point
@@ -115,6 +116,9 @@ pub(crate) fn cold_doors(
                     .replace("/*control.targets*/", &targets),
             );
             script.push_if(!cold.reader, "r.oninput=choiceInput;");
+        }
+        if cold.starts {
+            script.push_str("for(const type of ['compositionstart','compositionend'])r.addEventListener(type,e=>{e.target._began=e.type==='compositionstart'?{value:e.target.value,data:e.data}:null;});");
         }
         if cold.reader {
             let edit = pick(cold.ordered(), "if(e.type==='input'){sample(n);edit(n);}");

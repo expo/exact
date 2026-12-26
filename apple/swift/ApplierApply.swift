@@ -219,6 +219,7 @@ extension SessionView {
     let recycle = prepareRowRecycle(snapshot, revision, removed)
     if rootsChanged { containers.insert(-1) }
     #if SCROLL || NOTES
+      var leftward = LeftwardScrolls(self, snapshot, revision, replaced)
       func scrollPort(_ view: UIView?) -> UIScrollView? {
         guard let scroll = view as? UIScrollView, !(scroll is UITextView) else { return nil }
         return scroll
@@ -398,7 +399,10 @@ extension SessionView {
       }
     }
     #if REPORTS
-      resetRenewedViews(touched)
+      let renewed = resetRenewedViews(touched)
+      #if SCROLL || NOTES
+        leftward.restart(renewed)
+      #endif
     #endif
     #if COLOUR_SCOPES
       // Raster preparation can change the mount list after the scene moves are known.
@@ -652,6 +656,11 @@ extension SessionView {
       syncScrollExtents(&scrolls, removals: removals, snapshot: snapshot) {
         resizeScroll($0, $1, listSizeHook(self, $0, $1, $2))
       }
+      leftward.restore(self, snapshot) { id, scroll in
+        #if VIEWPORT && SCROLL
+          positions[id] = positions[id].map { .init(horizontal: .init(scroll), vertical: $0) }
+        #endif
+      }
       syncListSelection(self, touched, ancestors)
     #endif
     let movedSubtrees = snapshot.subtree(movedChildren)
@@ -759,10 +768,12 @@ extension SessionView {
         navChanged || !replaced.isEmpty || !revision.chrome.isEmpty || nativeScrollChanged
         || removals.contains { $0.table == SceneTable.chrome.rawValue }
       itemRoutes.formUnion(readoutRoutes)
-      // A wrapper can change groups without changing any button row.
+      // A wrapper can change groups, or the name of a tab list, without changing any button row.
       if !chromeChanged,
-        !reordered.isEmpty || !revision.roles.isEmpty
-          || removals.contains(where: { $0.table == SceneTable.authored.rawValue })
+        !reordered.isEmpty || !revision.roles.isEmpty || !revision.labels.isEmpty
+          || removals.contains(where: {
+            $0.table == SceneTable.authored.rawValue || $0.table == SceneTable.label.rawValue
+          })
       {
         for route in ancestors where entryByNode[route] != nil {
           if let header = chrome(route)?.header, header != 0,

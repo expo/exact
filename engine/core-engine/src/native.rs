@@ -563,7 +563,7 @@ impl Dialogs {
                 }
             }
             let context = if UIKIT_BAR_MENUS {
-                menus.resolve(reader, self, node, props)?
+                menus.resolve(reader, node, props)?
             } else {
                 self.context_menu(node, props)
             };

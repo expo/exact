@@ -276,6 +276,18 @@ fn only_a_section_that_closes_selects_the_host_code_that_puts_its_editors_away()
 }
 
 #[test]
+fn only_a_row_that_hears_its_swipe_links_the_report() {
+    for (toggle, selected) in [("", false), (" toggle=swiped", true)] {
+        let source = format!(
+            "component App:\n  state shown = true\n  action remove:\n    shown = false\n  action swiped(e: ToggleEvent):\n    shown = e.newState == \"open\"\n  view:\n    column:\n      row delete=remove{toggle}:\n        text `${{shown}}`\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let flags = Features::for_plan(&plan).link_flags;
+        assert_eq!(flags.contains(&"--cfg=exact_swipe_toggles"), selected);
+    }
+}
+
+#[test]
 fn a_document_head_selects_the_scene_that_admits_it() {
     let dir = tempfile::tempdir().unwrap();
     for (body, selected) in [(r#"text "Cart""#, false), (r#"head title="Cart""#, true)] {
@@ -544,6 +556,21 @@ fn only_a_select_ships_its_menu() {
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("SelectMenuStub.kt"), !opens);
         assert_eq!(has("pickers/SelectMenu.kt"), opens);
+    }
+}
+
+#[test]
+fn only_a_refresh_ships_its_indicator() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (attributes, ships) in [("", false), ("refreshing=true ", true)] {
+        let body = format!("scroll {attributes}height=200:\n      text \"Hello\"");
+        let sources = Features::for_plan(&hello_plan(dir.path(), &body))
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("PullRefreshStub.kt"), !ships);
+        assert_eq!(has("scroll/PullRefresh.kt"), ships);
     }
 }
 

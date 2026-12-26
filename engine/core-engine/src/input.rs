@@ -196,7 +196,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::Shown { input, .. } => return self.secure(input),
             #[cfg(exact_native)]
             Event::Native {
-                kind: E::ControlChange | E::MarkedInput | E::CompositionEnd,
+                kind: E::ControlChange | E::MarkedInput | E::CompositionStart | E::CompositionEnd,
                 request,
                 ..
             } if *request & 1 != 0 => return true,
@@ -210,6 +210,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     | E::RangeReplacement
                     | E::Paste
                     | E::MarkedInput
+                    | E::CompositionStart
                     | E::CompositionEnd,
                 ..
             } => target.node,
@@ -280,6 +281,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     mask: self.is_secure_slot(session, id, site).then_some(MASKED),
                 }),
                 Some((Kind::Progress | Kind::Select, _)) => Some(TextQuery::Field { mask: None }),
+                Some((Kind::Color, _)) if exact_core_plan::COLOR_WELLS => {
+                    Some(TextQuery::Field { mask: None })
+                }
                 #[cfg(any(not(exact_core_product), exact_date_input))]
                 Some((Kind::Date | Kind::Time | Kind::DateTimeLocal, _)) => {
                     Some(TextQuery::Field { mask: None })
@@ -301,6 +305,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let item = scene.item(t.node)?;
         let current = (1..=scene.header.revision).contains(&t.revision);
         (current && item.node.generation == t.generation).then_some(item)
+    }
+
+    /// An app that hears a composition start hears its end, even if it disabled the field.
+    #[cfg(exact_native)]
+    fn ends_composition(&self, target: Target, kind: exact_scene::NativeEvent) -> bool {
+        cfg!(any(not(exact_core_product), exact_composition))
+            && kind == exact_scene::NativeEvent::CompositionEnd
+            && self.live_native_slot(target, false).is_some_and(|id| {
+                let session = self.session.as_ref().expect("mounted target");
+                session.handler(id, EventKind::Compositionstart).is_some()
+            })
     }
 
     /// The owner of a held key hears its release also when a sheet covers it or it is disabled.
@@ -368,6 +383,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     | E::Toggle
                     | E::RequestClose
                     | E::MarkedInput
+                    | E::CompositionStart
                     | E::CompositionEnd
             ) || cfg!(exact_selection_events)
                 && matches!(kind, E::SelectionChange | E::RangeReplacement);
@@ -377,7 +393,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let refused = &self.receiver.refused;
             // A view reports on its own, so another page over it does not stop the report.
             // A search can also close after its field was disabled.
-            (node.flags & exact_scene::flag::DISABLED == 0 || kind == E::Toggle)
+            (node.flags & exact_scene::flag::DISABLED == 0
+                || kind == E::Toggle
+                || self.ends_composition(target, kind))
                 && (node.kind != Kind::NativeView as u32
                     || refused.binary_search(&target.revision).is_err())
                 && (!scene.inert(t.node)
@@ -615,15 +633,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         }
                         self.authored_kind(id, kind)
                     };
-                    if self.locked_field(id) {
+                    // In HTML, `readonly` does not apply to a colour.
+                    if !matches!(site, Some((Kind::Color, _))) && self.locked_field(id) {
                         return Verdict::Dropped;
                     }
                     if paste {
                         return Verdict::AppRefused;
                     }
-                    #[cfg(any(not(exact_core_product), exact_date_input))]
-                    if let Some((k @ (Kind::Date | Kind::Time | Kind::DateTimeLocal), _)) = site {
-                        return self.dispatch_date_or_time_text(
+                    #[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
+                    if let Some((k, _)) = site.filter(|(kind, _)| controls::settles_text(*kind)) {
+                        return self.dispatch_settled_text(
                             id,
                             k,
                             text,
@@ -809,7 +828,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             {
                 session.shown_target(&self.view.numbers, target.node, target.generation)
             } else {
-                self.live_native_slot(target, true)
+                self.live_native_slot(target, !self.ends_composition(target, kind))
             };
             slot.filter(|&id| session.handler(id, event).is_some())
         };
@@ -1017,7 +1036,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 self.dispatch_scroll_action(target, event_kind, request, value, writes)
             }
             #[cfg(any(not(exact_core_product), exact_composition))]
-            NativeEvent::MarkedInput | NativeEvent::CompositionEnd => {
+            NativeEvent::MarkedInput
+            | NativeEvent::CompositionStart
+            | NativeEvent::CompositionEnd => {
                 let Some(id) = listener(event_kind) else {
                     return Verdict::Dropped;
                 };
@@ -1027,8 +1048,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 ) {
                     return Verdict::Dropped;
                 }
-                if event_kind == EventKind::Compositionend {
-                    return self.composition_end(id, request, value, writes);
+                if kind != NativeEvent::MarkedInput {
+                    return self.composition(id, event_kind, request, value, writes);
                 }
                 if self.locked_field(id) {
                     return Verdict::Dropped;

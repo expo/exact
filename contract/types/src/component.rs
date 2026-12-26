@@ -1000,6 +1000,7 @@ fn refine_element_handlers(
                     }
                     "change"
                     | "input"
+                    | "compositionstart"
                     | "compositionend"
                     | "keydown"
                     | "key"

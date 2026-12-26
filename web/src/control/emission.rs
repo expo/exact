@@ -109,6 +109,11 @@ pub(crate) const CONTROL: &str = if AUDIT {
     "e.target.type==='checkbox'?e.target.checked:e.target.type==='range'?Number(e.target.value):e.target.value"
 };
 
+/// Ends a composition where the browser sends no `compositionend`. Only a field that hears
+/// the start tells the app.
+pub(crate) const LOST_END: &str =
+    "if(n._starts)n._composition?.end({data:'',stopPropagation(){}});else n._composition=null";
+
 pub(crate) fn owned(template: &str) -> Cow<'_, str> {
     if !AUDIT {
         return template.into();

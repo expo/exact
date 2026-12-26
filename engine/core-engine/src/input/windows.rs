@@ -30,6 +30,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 || exact_route::PANES && self.plan.pane_slots().any(|(_, id)| slots.contains(&id)))
     }
 
+    /// Publish a turn's scene, and its columns and entries where a mounted page asks for others.
+    pub(crate) fn publish_turn(&mut self, routed: bool) {
+        let routed = routed || self.requests_changed();
+        if routed {
+            self.reproject(self.window.split_geometry());
+        }
+        self.view.status.changed(routed);
+    }
+
     pub(crate) fn project_window(&mut self, routed: bool, offset_only: bool) -> WindowCommit {
         let routed = routed || self.requests_changed();
         if routed {

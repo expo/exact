@@ -24,7 +24,7 @@ impl Plan {
     /// rest of its name is the zero-based split row.
     pub const PANE_HIDDEN: &str = "@paneHidden:";
 
-    /// The split row and the slot of each pane that the app can hide or asks about.
+    /// The row and the slot of every split, in an app that names a pane in one of the three calls.
     pub fn pane_slots(&self) -> impl Iterator<Item = (usize, crate::SlotsId)> + '_ {
         self.slots.iter().enumerate().filter_map(|(at, slot)| {
             let split = self.str(slot.name).strip_prefix(Self::PANE_HIDDEN)?;

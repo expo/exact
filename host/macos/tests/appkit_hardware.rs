@@ -581,7 +581,7 @@ fn build_window_fixture(
         compile.arg(ws.join("apple/native-views/AppWorker.swift"));
     }
     if selected.tier2 {
-        for file in ["GlyphLayout", "GlyphCharacter"] {
+        for file in ["GlyphLayout", "GlyphInks", "GlyphCharacter"] {
             compile.arg(ws.join(format!("apple/selection/{file}.swift")));
         }
         compile.arg(work.join("ExglWire.swift"));

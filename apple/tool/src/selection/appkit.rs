@@ -47,14 +47,15 @@ fn is_link(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 pub fn plan_uses_form_controls(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|n| {
-        n.node_type == NodeType::Control as u8
-            && !matches!(
-                crate::admit::last_prop(plan, &n, PropId::Type)
-                    .and_then(|b| super::literal_string(plan, b.expr)),
-                Some("button" | "progress")
-            )
-    })
+    exact_core_plan::needs_color_well(plan)
+        || plan.nodes.iter().any(|n| {
+            n.node_type == NodeType::Control as u8
+                && !matches!(
+                    crate::admit::last_prop(plan, &n, PropId::Type)
+                        .and_then(|b| super::literal_string(plan, b.expr)),
+                    Some("button" | "progress")
+                )
+        })
 }
 
 /// Whether a run inside a paragraph has a background or a border.

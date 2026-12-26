@@ -8,7 +8,10 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.TextView
+import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import java.io.ByteArrayInputStream
 import java.util.UUID
@@ -127,10 +130,20 @@ class ExactSduiBridge(
         onWidgetEvent: (String) -> Unit,
     ) {
         dismissArtifactSheet()
+        val needs = listOf(WebViewFeature.WEB_MESSAGE_LISTENER, WebViewFeature.DOCUMENT_START_SCRIPT)
+        if (!needs.all(WebViewFeature::isFeatureSupported)) {
+            activeSheet = BottomSheetDialog(context).apply {
+                setContentView(
+                    TextView(context).apply { text = "Update Android System WebView to open this." }
+                )
+                setOnDismissListener { if (activeSheet === it) activeSheet = null }
+                show()
+            }
+            return
+        }
         nativeOpenArtifactSheet(handle, artifactId, largeDetent)
         val nonce = UUID.randomUUID().toString().replace("-", "").take(16)
-        val syntheticOrigin = "https://w-$nonce.exact.invalid"
-        val docUrl = "$syntheticOrigin/index.html"
+        val docUrl = "https://w-$nonce.exact.invalid/index.html"
 
         val webView = WebView(context).apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -177,18 +190,20 @@ class ExactSduiBridge(
                 }
             }
         }
+        // The sandbox gives the document an opaque origin, which no origin rule can name.
         WebViewCompat.addWebMessageListener(
             webView,
             "exactArtifactBridge",
-            setOf(syntheticOrigin),
-        ) { _, message, sourceOrigin, isMainFrame, _ ->
-            if (isMainFrame && sourceOrigin.toString() == syntheticOrigin) {
+            setOf("*"),
+        ) { _, message, _, isMainFrame, _ ->
+            if (isMainFrame && message.type == WebMessageCompat.TYPE_STRING) {
                 val data = message.data ?: return@addWebMessageListener
                 if (data.toByteArray(Charsets.UTF_8).size <= 4096) {
                     onWidgetEvent(data)
                 }
             }
         }
+        WebViewCompat.addDocumentStartJavaScript(webView, FIRST_SCRIPT, setOf("*"))
         webView.loadUrl(docUrl)
 
         val dialog = BottomSheetDialog(context).apply {
@@ -225,11 +240,28 @@ class ExactSduiBridge(
         const val ERR_BUFFER_TOO_SMALL: Int = -5
         const val ERR_QUARANTINED: Int = -6
 
+        /**
+         * Neither the content policy nor `shouldInterceptRequest` covers WebRTC. WebView runs this
+         * first in every frame except a blank one. The sandbox keeps the document out of a blank
+         * frame, which refuses a `javascript:` address because it has no default policy for trusted
+         * types. The document needs that policy for `innerHTML`.
+         */
+        private const val FIRST_SCRIPT = """
+            delete window.RTCPeerConnection;
+            delete window.webkitRTCPeerConnection;
+            trustedTypes.createPolicy("default", {
+              createHTML: text => text,
+              createScript: text => text,
+              createScriptURL: text => text,
+            });
+        """
+
         private const val ARTIFACT_CSP =
             "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
                 "img-src data:image/png data:image/jpeg data:image/webp data:image/gif; " +
                 "font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; " +
-                "base-uri 'none'; form-action 'none'"
+                "base-uri 'none'; form-action 'none'; sandbox allow-scripts allow-forms; " +
+                "require-trusted-types-for 'script'"
 
         fun loadLibrary(name: String = "sdui_android") {
             System.loadLibrary(name)
