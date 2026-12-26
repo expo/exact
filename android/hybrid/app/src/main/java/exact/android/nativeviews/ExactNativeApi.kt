@@ -193,7 +193,7 @@ class ExactModuleContext internal constructor(
     @Volatile internal var orphaned = false
     @Volatile internal var orphan: (() -> Unit)? = null
 
-    /** Only a foreground present operation can request an app-approved module permission. */
+    /** Asks for a permission the app declares. Throws SecurityException if no press in the foreground started the call. */
     suspend fun requestPermission(name: String): Boolean =
         checkNotNull(permission) { "No permission request slot" }(name)
 
@@ -215,6 +215,13 @@ class ExactModuleContext internal constructor(
     private var dispatchingFrame = false
     private var paused = false
     @Volatile private var closed = false
+    @Volatile private var hidden = false
+
+    /** Whether the activity of this call is stopped. What a call reads now, it reads in the background. */
+    var stopped: Boolean
+        get() = (session ?: this).hidden
+        internal set(value) { hidden = value }
+
     private class CaptureScope {
         val lock = Any()
         val tickets = ArrayList<ExactTicket>(2)

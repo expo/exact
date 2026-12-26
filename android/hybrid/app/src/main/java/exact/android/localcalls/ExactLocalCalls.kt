@@ -23,8 +23,8 @@ interface ExactOperationEntry {
     /** A null entry runs on the worker and has no presenter. */
     fun presentation(packageId: String, operation: String): Set<String>?
 
-    /** Permissions an ordinary call can request if a press started it. */
-    fun prompts(packageId: String, operation: String): Set<String>? = null
+    /** Names the permissions an ordinary call can request if a press started it. */
+    fun prompts(packageId: String, operation: String, slot: ExactPromptSlot) = Unit
 
     suspend fun invoke(
         context: ExactModuleContext,
@@ -37,6 +37,17 @@ interface ExactOperationEntry {
     suspend fun emitSample(context: ExactModuleContext, bytes: ByteArray, latest: Boolean) {
         if (latest) context.publishLatest(bytes) else checkNotNull(context.publish)(bytes)
     }
+}
+
+/** R8 drops the permission request from an app whose generated code never calls [allow]. */
+class ExactPromptSlot internal constructor(
+    private val calls: LocalCalls,
+    private val id: Long,
+    private val activation: Long,
+    private val observed: Long,
+    private val lease: ExactModuleContext,
+) {
+    fun allow(names: Set<String>) = calls.permit(id, activation, observed, lease, names)
 }
 
 /** The worker can outlive the activity until an SDK resumes. Only the owner can deliver a reply. */
@@ -108,7 +119,9 @@ internal class LocalCalls(context: Activity) {
     ) {
         val activity = lease.requireAndroidContext() as Activity
         check(leases[id] === lease && !activity.isFinishing && !activity.isDestroyed)
-        check(presentation.acquire(id, activation, observed)) { "Cannot present without a foreground activation" }
+        if (!presentation.acquire(id, activation, observed)) {
+            throw SecurityException("Cannot present without a foreground activation")
+        }
         lease.onStop { releasePresentation(id, activity) }
         lease.permission = { name ->
             check(name in permissions) { "Undeclared Android permission" }
@@ -150,7 +163,7 @@ internal class LocalCalls(context: Activity) {
     }
 
     /** An ordinary call holds the presentation slot only while its permission dialog is open. */
-    private fun permit(
+    internal fun permit(
         id: Long, activation: Long, observed: Long, lease: ExactModuleContext, names: Set<String>,
     ) {
         lease.permission = { name ->
@@ -173,6 +186,7 @@ internal class LocalCalls(context: Activity) {
         for (lease in leases.values) lease.onResume()
         presentation.resume()
     }
+    fun stopCalls(stopped: Boolean) { moduleContext.stopped = stopped }
     fun closeCalls() {
         worker.shutdownNow()
         if (provider.isInitialized()) (entry as? AutoCloseable)?.close()
@@ -298,7 +312,7 @@ internal class LocalCalls(context: Activity) {
                         try {
                             val permissions = entry.presentation(pkg, op)
                             if (permissions == null) {
-                                entry.prompts(pkg, op)?.let { permit(id, activation, observed, lease, it) }
+                                entry.prompts(pkg, op, ExactPromptSlot(this, id, activation, observed, lease))
                                 invoke.startCoroutine(reply)
                             } else {
                                 lease.orphan = {
