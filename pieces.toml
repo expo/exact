@@ -4771,6 +4771,7 @@ grow = [
   [1, "Protocol handlers and background audio of an app without a native module enter its release record"],
   [218, "The installable desktop-window module adds its Swift provider, its declaration and the accessor that gives a provider the window of the calling page."],
   [268, "An app can let a person choose contacts in the system's picker on iOS, Android and the web, and receives only the names, numbers and addresses that the person chose."],
+  [316, "The installable desktop-window module adds its Windows provider, which places the window on displays of any scale."],
 ]
 
 [[piece]]
@@ -5377,6 +5378,7 @@ grow = [
   [2, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
   [5, "An app sends requests from app.ts on Linux and Windows: host/linux holds the sender and the worker that can end a request, host/linux/api chooses the Linux program for an app that sends and checks its module, host/windows/app connects both to the window, and cli adds the certificates that such a Linux package needs."],
   [2, "An app sends an app file, or a range of it, as a request body on Linux and Windows without holding it in memory: host/linux opens the files that the app can name, those in its folder and those a person picked, and streams them, and host/windows/app names its folder."],
+  [2, "The interface of a provider names the window calls that the host gives it."],
 ]
 
 [[piece]]
@@ -5577,6 +5579,7 @@ grow = [
   [339, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
   [13, "A textarea reports its caret after a new frame and after a key that moves it, and the page stays where it is when the app writes on its own."],
   [211, "Decoding a JPEG in strips at the size of its box, so a 48 megapixel phone photo opens within the memory limit on Windows and Linux; asked for in an issue."],
+  [132, "The host keeps the shape of a page at WM_SIZING for an app that installs a module."],
 ]
 
 [[piece]]
