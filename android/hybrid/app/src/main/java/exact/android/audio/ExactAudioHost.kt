@@ -145,7 +145,7 @@ internal class ExactAudioHost(
         val to = sound.goal
         sound.goal = -1
         try {
-            sound.rewinds = !sound.started && player.duration in 1..to
+            sound.rewinds = (sound.ended || !sound.wanted) && player.duration in 1..to
             if (PLAYER_REPORTS) reports?.moves(sound.node, to)
             player.seekTo(to.toLong(), MediaPlayer.SEEK_CLOSEST)
         } catch (e: RuntimeException) {

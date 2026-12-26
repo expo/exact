@@ -918,7 +918,7 @@ internal class ExactVideoHost(
         val durationMs: Int
         if (mp != null && binding.prepared) {
             posMs = try {
-                durationMs = if (ended) mp.duration else 0
+                durationMs = mp.duration
                 if (binding.completed && durationMs > 0) durationMs else mp.currentPosition
             } catch (_: Throwable) {
                 return
@@ -1031,7 +1031,8 @@ internal class ExactVideoHost(
                     binding.appliedLifecyclePaused = pausedByLifecycle
                     binding.hasAppliedPlayback = true
                     binding.ended = plan.completed
-                    binding.completed = plan.completed && saved?.completed == true
+                    binding.completed = !plan.shouldStart &&
+                        (saved?.completed == true || atEnd(plan.seekToMs ?: 0, durationMs))
                     if (plan.seekToMs != null) {
                         if (PLAYER_REPORTS) reports?.moves(binding.nodeId, plan.seekToMs, back = true)
                         player.seekTo(plan.seekToMs.toLong(), MediaPlayer.SEEK_CLOSEST)
@@ -1170,7 +1171,7 @@ internal class ExactVideoHost(
         fun move(ms: Int) {
             moved = true
             positionMs = ms
-            completed = ended && atEnd(ms, durationMs)
+            completed = atEnd(ms, durationMs)
         }
     }
 

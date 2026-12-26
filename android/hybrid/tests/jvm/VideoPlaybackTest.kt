@@ -523,6 +523,23 @@ internal object VideoPlaybackTest {
         }
         playOffScreen(75f, "start")
         playOffScreen(5f, "seek 5000 closest start")
+        val unplayed = Clip { row(PAUSED, position = 60f) }
+        unplayed.player.prepare()
+        unplayed.told("volume 1.0,1.0 seek 60000 closest", "paused at its end from the start")
+        unplayed.row(PLAYING, position = 60f)
+        unplayed.told("seek 0 start", "the first Play")
+        unplayed.row(PAUSED)
+        unplayed.row(PAUSED, position = 60f)
+        unplayed.row(PLAYING, position = 60f)
+        unplayed.told("pause seek 60000 closest seek 0 start", "Play after a bound time at the end")
+        unplayed.row(PAUSED, position = 60f)
+        unplayed.player.take()
+        unplayed.leaveAndReturn(offScreen = {
+            unplayed.row(PAUSED, position = 75f)
+            unplayed.row(PLAYING, position = 75f)
+        })
+        unplayed.player.prepare()
+        unplayed.told("volume 1.0,1.0 start", "Play at the end off screen")
     }
 
     private fun beforePreparation() {
@@ -585,6 +602,8 @@ internal object VideoPlaybackTest {
         clip.seek(60_000)
         clip.row(PLAYING or TICKS)
         clip.told("pause seek 60000 closest seek 0 start", "Play at the end that a move reached")
+        clip.seek(60_000)
+        clip.told("seek 60000 closest", "a playing video ends")
         clip.host.onDestroy()
     }
 
@@ -602,6 +621,13 @@ internal object VideoPlaybackTest {
         clip.leaveAndReturn { clip.seek(1_000) }
         clip.player.prepare()
         clip.told("volume 1.0,1.0 seek 1000 closest start", "off screen")
+        clip.row(PAUSED)
+        clip.seek(60_000)
+        clip.player.position = 59_900
+        clip.leaveAndReturn()
+        clip.player.prepare()
+        clip.row(PLAYING)
+        clip.told("volume 1.0,1.0 seek 60000 closest seek 0 start", "Play at the end after a return")
         clip.row(PLAYING, file = "next.mp4", seek = 6_000)
         MediaPlayer.latest.prepare()
         check(MediaPlayer.latest.take() == "volume 1.0,1.0 seek 6000 closest start") { "with another source" }

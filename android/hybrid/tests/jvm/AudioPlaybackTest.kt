@@ -218,6 +218,14 @@ internal object AudioPlaybackTest {
         val calls = song.take()
         check("seek 60000 closest" in calls && calls.endsWith("seek 0 closest start")) { "Play at the end that a move reached: $calls" }
         room.onDestroy()
+
+        val early = Room()
+        early.send(Row(1))
+        early.seek(60_000)
+        MediaPlayer.latest.prepare()
+        val opened = MediaPlayer.latest.take()
+        check(opened.endsWith("seek 60000 closest start")) { "a sound that plays ends at once: $opened" }
+        early.onDestroy()
     }
 
     /** The system's controls show the picture of the last address, and only once it is decoded. */
