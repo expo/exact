@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(feature = "commands")]
 #[path = "length.rs"]
 mod length;
 

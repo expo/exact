@@ -25,6 +25,7 @@ fn seeded_maxlength_cuts_what_a_person_inserts() {
         let c = frames[0].controls.iter_mut().find(is_field).unwrap();
         let (tx, rx) = mpsc::channel();
         let (mut native, widget) = mounted_field(c, tx);
+        native::Editors::default().register(&native);
         let window = Window::builder().child(&native.widget).build();
         window.present();
         widget.grab_focus();
@@ -51,20 +52,36 @@ fn seeded_maxlength_cuts_what_a_person_inserts() {
                 .unwrap()
                 .emit_by_name::<()>("commit", &[&text]);
         };
-        // A paste or a drop inserts without the input method.
-        let insert = |text: &str| match widget.downcast_ref::<Text>() {
-            Some(field) => {
-                let mut at = field.position();
-                field.insert_text(text, &mut at);
-                field.set_position(at);
-            }
-            None => widget
-                .downcast_ref::<TextView>()
-                .unwrap()
-                .buffer()
-                .insert_at_cursor(text),
+        // The signal that GTK binds to a key.
+        let key = |name: &str| widget.emit_by_name::<()>(name, &[]);
+        let keys = widget
+            .observe_controllers()
+            .iter::<glib::Object>()
+            .flatten()
+            .filter_map(|c| c.downcast::<gtk4::EventControllerKey>().ok())
+            .find(|k| {
+                k.propagation_phase() == gtk4::PropagationPhase::Capture && k.im_context().is_none()
+            })
+            .unwrap();
+        let undo = || {
+            let (z, control) = (gtk4::gdk::Key::z, gtk4::gdk::ModifierType::CONTROL_MASK);
+            keys.emit_by_name::<bool>("key-pressed", &[&z, &0u32, &control]);
         };
-        let act = |name: &str| widget.activate_action(name, None).unwrap();
+        let paste = |text: &str, kept: &str| {
+            widget.clipboard().set_text(text);
+            key("paste-clipboard");
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let wake = glib::timeout_add_local_once(Duration::from_secs(5), || {});
+            while read() != kept {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{kind}: {} for {kept}",
+                    read()
+                );
+                glib::MainContext::default().iteration(true);
+            }
+            wake.remove();
+        };
         let caret = |at: i32| match widget.downcast_ref::<Text>() {
             Some(field) => field.set_position(at),
             None => {
@@ -73,16 +90,20 @@ fn seeded_maxlength_cuts_what_a_person_inserts() {
             }
         };
         caret(2);
-        insert("cd🙂");
-        assert_eq!(read(), "abcd", "{kind}: half an emoji has no room");
+        // Half of the emoji would fit.
+        paste("cd🙂", "abcd");
         commit("é界");
         assert_eq!(read(), "abcdé", "{kind}");
         commit("x");
         assert_eq!(read(), "abcdé", "{kind}: a full field takes no key");
         assert_eq!(edits(), [(1, "abcd".into()), (2, "abcdé".into())], "{kind}");
-        while read() != "ab" {
-            act("text.undo");
+        // GTK can take the paste and the key back in one step or in two.
+        for _ in 0..2 {
+            if read() != "ab" {
+                undo();
+            }
         }
+        assert_eq!(read(), "ab", "{kind}: Undo takes back what was inserted");
         edits();
 
         // The app's own text may be longer. It can only become shorter.
@@ -91,9 +112,16 @@ fn seeded_maxlength_cuts_what_a_person_inserts() {
         assert_eq!(read(), "🙂long text", "{kind}");
         assert!(edits().is_empty(), "{kind}");
         caret(10);
-        act("misc.backspace");
+        key("backspace");
         commit("z");
         assert_eq!(read(), "🙂long tex", "{kind}");
+        undo();
+        assert_eq!(
+            read(),
+            "🙂long text",
+            "{kind}: Undo restores the app's text"
+        );
+        key("backspace");
 
         // Without a limit the same insertion is whole.
         c.meta.preferences.as_mut().unwrap().max_length = None;
