@@ -822,6 +822,7 @@ fn account_origin_refuses_client_id_newline_injection_and_bundled_ibc() {
         );
 
         let direct = contract::AuthManifest {
+            password: false,
             issuer: "https://id.example".into(),
             authorization_endpoint: "https://id.example/authorize".into(),
             token_endpoint: "https://id.example/token".into(),

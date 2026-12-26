@@ -1036,6 +1036,7 @@ fn missing_native_features_prevent_reuse() {
     assert!(host.capabilities().contains("core.select_control"));
     assert!(host.capabilities().contains("vector_metrics"));
     assert!(host.capabilities().contains("vector_dashes"));
+    assert!(host.capabilities().contains("vector_loops"));
     let mut app = host.clone();
     app.dialog_commands = false;
     assert!(app.capabilities().is_subset(&host.capabilities()));

@@ -250,7 +250,7 @@ fn check_typed_action_props(
                 check_handler_expr(
                     &a.name,
                     control,
-                    &a.value,
+                    contract_syntax::switched_handler(&a.name, &a.value).0,
                     &typed_props,
                     scope,
                     shapes,

@@ -616,7 +616,16 @@ impl super::CoreLayoutDriver {
             .then_some((em, em))
         });
         let (measured_kind, text, reservation) =
-            if kind == LayoutKind::TextArea && style.content_sized_field() {
+            if matches!(kind, LayoutKind::Field | LayoutKind::TextArea)
+                && style.content_sized_field()
+            {
+                // HTML drops the line breaks of an `input`'s value.
+                let breaks = |c| matches!(c, '\n' | '\r');
+                let text = if kind == LayoutKind::Field && text.contains(breaks) {
+                    DriverText::from_owned(text.replace(breaks, ""))
+                } else {
+                    text
+                };
                 let value = if text.is_empty() {
                     reservation.as_deref().unwrap_or("")
                 } else {

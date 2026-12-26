@@ -35,7 +35,9 @@ pub(crate) fn field_padding(kind: LayoutKind, style: &ComputedStyle) -> [i32; 2]
     [style.padding[0], style.padding[2]].map(|side| match side {
         exact_core::style_ir::StyleValue::Length(units) => units,
         exact_core::style_ir::StyleValue::Points(bits) => {
-            (f32::from_bits(bits) * 64.).ceil() as i32
+            // Rounds up without `ceil`, which only `std` has.
+            let units = f32::from_bits(bits) * 64.;
+            units as i32 + i32::from(units > units as i32 as f32)
         }
         _ => 0,
     })

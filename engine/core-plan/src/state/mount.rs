@@ -696,7 +696,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         links.regions = Some(link);
         let mut image = Image::<DATA>::new(&state, &changes);
         image.questions = Some(&questions);
-        let keyed = link
+        let mut keyed = link
             .kept
             .and_then(|k| (k.rows)(program.as_ref()))
             .filter(|_| !windowed || direct);
@@ -707,13 +707,28 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         } else {
             BTreeSet::new()
         };
+        // The root's lists turn apart from the content among them. A window's or a panel's
+        // program keeps its own.
+        let beside = link.beside.map(|lists| lists.0).filter(|_| {
+            keyed.is_none()
+                && !windowed
+                && regions.is_empty()
+                && crate::links::forest(program.as_ref()).is_ok()
+                && rows::beside::has_lists(p)
+        });
+        if let Some((kept, fns)) = link.kept.as_mut().zip(beside) {
+            kept.fns = fns;
+            kept.rows = |_| Some(0);
+            keyed = Some(0);
+            links.regions = Some(link);
+        }
         let positions =
             (keyed.is_some() || !regions.is_empty()) && used.contains_key("opcode.LoadIndex");
         let base = link.kept.map(|links| {
             rows::Program::new::<SELECT>(&state, links, program.as_ref(), positions, &publish_row)
         });
         let unwritten = LocalWrites::new();
-        image.siblings = keyed.is_none().then(Box::default);
+        image.siblings = (keyed.is_none() || beside.is_some()).then(Box::default);
         let mut render = |sites: Option<&core::cell::RefCell<_>>| {
             let hook = list::forest::row_hook::<SELECT>(sites);
             let rows = base.map(|row| rows::Program { hook, ..row });

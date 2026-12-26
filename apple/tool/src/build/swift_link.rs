@@ -103,6 +103,12 @@ impl swift_hooks::SwiftHooks {
 "#];
             self.scroll && self.scrolls_left => [include_str!("../../../swift/LeftwardScrolls.swift")]
                 else include_str!("../../../swift/NoLeftwardScrolls.swift");
+            !self.snap => ["struct SnapRests {
+  @inline(__always) init(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {}
+  @inline(__always) func restart(_ renewed: [UInt32]) {}
+  @inline(__always) func restore(_ host: SessionView, _ snapshot: Snapshot) {}
+}
+"];
             self.scroll && self.native_hints => [
                 include_str!("../../../swift/ScrollPositionAxes.swift"),
                 include_str!("../../../swift/ScrollPosition.swift")
@@ -605,6 +611,7 @@ pub(super) fn host_defines(
         (hooks.vectors, "VECTORS"),
         (hooks.vector_acceptance, "VECTOR_ACCEPTANCE"),
         (hooks.vector_motion, "VECTOR_MOTION"),
+        (hooks.vector_loops, "VECTOR_LOOPS"),
         (hooks.accessibility, "ACCESSIBILITY"),
         (hooks.test_identifiers, "TEST_IDENTIFIERS"),
         (hooks.window_host, "NAVIGATION"),
@@ -928,6 +935,7 @@ pub(super) fn compile_and_link(
                 ctx.shared_host || ctx.own.config.uikit.vector_clips,
                 ctx.shared_host || ctx.own.config.uikit.vector_gradients,
                 ctx.shared_host || hooks.vector_motion,
+                ctx.shared_host || hooks.vector_loops,
             ],
             &hooks.vector_colours,
             ctx.swift_cache_root,

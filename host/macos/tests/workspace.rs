@@ -340,6 +340,9 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
     let end = plain.find("func applyMacSectionHeaders(").unwrap();
     let headers = &plain[start..end + plain[end..].find('\n').unwrap()];
     let swipe = &plain[plain.find("struct MacSwipe").unwrap()..];
+    let snap = &plain[plain.find("struct SnapRests").unwrap()..];
+    let last = snap.find("func snapMacScrollTarget(").unwrap();
+    let snap = &snap[..last + snap[last..].find('\n').unwrap()];
     let scroll_links = plain
         .lines()
         .filter(|line| {
@@ -419,6 +422,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             include_str!("../swift/TabStrip.swift"),
             include_str!("../swift/WorkspaceRules.swift"),
             &swipe[..swipe.find("\n}").unwrap() + 2],
+            snap,
             &scroll_links,
             include_str!("../swift/Scroll.swift"),
             include_str!("../swift/ScrollReports.swift"),
