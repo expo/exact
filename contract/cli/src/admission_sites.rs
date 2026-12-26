@@ -215,6 +215,55 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
     plan.nodes.iter().enumerate().filter_map(refusal).collect()
 }
 
+/// A button in the menu bar or the tray has no place in a window that these rows could change.
+fn status_place_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    use exact_core_plan::{native_tables::binding_uses_menu_placement, node_bindings, BindingKey};
+    const MOVES: [(StyleId, &str); 9] = [
+        (StyleId::PositionType, "position"),
+        (StyleId::Top, "top"),
+        (StyleId::Right, "right"),
+        (StyleId::Bottom, "bottom"),
+        (StyleId::Left, "left"),
+        (StyleId::InsetBlockStart, "inset-block-start"),
+        (StyleId::InsetBlockEnd, "inset-block-end"),
+        (StyleId::InsetInlineStart, "inset-inline-start"),
+        (StyleId::InsetInlineEnd, "inset-inline-end"),
+    ];
+    let place = match target {
+        "macos" => "the menu bar",
+        "linux" | "windows" => "the tray",
+        _ => return Vec::new(),
+    };
+    let mut errors = Vec::new();
+    for (index, node) in plan.nodes.iter().enumerate() {
+        let mut bindings = node_bindings(plan, &node);
+        if !bindings.any(|b| binding_uses_menu_placement(plan, &b, "status")) {
+            continue;
+        }
+        let mut places: Vec<(Option<Span>, &str)> = Vec::new();
+        for (row, name) in MOVES {
+            if !node_bindings(plan, &node).any(|b| b.is_style(row)) {
+                continue;
+            }
+            let source = map.and_then(|m| m.binding_source(index, BindingKind::Style, row as u16));
+            let span = source.map(|(_, span)| span);
+            match places.last_mut() {
+                // One `inset` sets all four sides.
+                Some((at, said)) if span.is_some() && *at == span => *said = "inset",
+                _ => places.push((span, name)),
+            }
+        }
+        errors.extend(places.into_iter().map(|(span, name)| {
+            CompileError::from(contract_lower::LowerError {
+                id: "lower-attr-value",
+                span: span.unwrap_or_default(),
+                message: format!("`{target}` shows a button with `-exact-menu=\"status\"` in {place}, and it takes no room in a window. Remove `{name}`, or remove `-exact-menu` to place the button in the window."),
+            })
+        }));
+    }
+    errors
+}
+
 fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
     let remedy = if target == "ios" {
         "Use a plain `dialog` without `role=\"alertdialog\"` and add `switch` to the checkbox."
@@ -430,6 +479,7 @@ pub(crate) fn check_saved_host_support(
     errors.extend(middle_ellipsis_refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
     errors.extend(value_refusals(plan, target, None));
+    errors.extend(status_place_refusals(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
@@ -537,6 +587,7 @@ impl SourceMap {
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         errors.extend(value_refusals(full, target, Some(map)));
+        errors.extend(status_place_refusals(full, target, Some(map)));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
