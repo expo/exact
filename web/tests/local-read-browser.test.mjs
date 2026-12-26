@@ -8,6 +8,16 @@ import {webPublisher} from './support/browser.mjs';
 
 const fixture = join(import.meta.dir, 'fixtures/local-read');
 
+function serveSite(out) {
+  const serve = staticPublication(out);
+  return Bun.serve({hostname: '127.0.0.1', port: 0, fetch: async request => {
+    const {pathname} = new URL(request.url);
+    const {found} = await serve(pathname);
+    const type = /\.m?js$/.test(pathname) ? 'text/javascript' : 'text/html; charset=utf-8';
+    return new Response(found.body, {headers: {'Content-Type': type}});
+  }});
+}
+
 for (const dev of [false, true]) test('a routed local read keeps its guard and latest answer, dev=' + dev, async () => {
   const root = mkdtempSync(join(tmpdir(), 'exact-local-read-'));
   const out = join(root, 'site');
@@ -17,13 +27,7 @@ for (const dev of [false, true]) test('a routed local read keeps its guard and l
       fixture, ...dev ? ['--dev'] : [], '--out', out, '--json']);
     expect(built.exitCode, built.stdout.toString().slice(0, 1300)).toBe(0);
     writeFileSync(out + '.json', built.stdout);
-    const serve = staticPublication(out);
-    server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: async request => {
-      const {pathname} = new URL(request.url);
-      const {found} = await serve(pathname);
-      const type = /\.m?js$/.test(pathname) ? 'text/javascript' : 'text/html; charset=utf-8';
-      return new Response(found.body, {headers: {'Content-Type': type}});
-    }});
+    server = serveSite(out);
     browser = await suiteBrowser();
     const page = await browser.newPage(), errors = [];
     page.setDefaultTimeout(5000);
@@ -92,9 +96,9 @@ postMessage(reply.ok ? await reply.text() : "missing");
   'modules/web/model.bin': 'first model',
 };
 
-function viewerApp(root) {
+function writeApp(root, files) {
   const app = join(root, 'app');
-  for (const [name, text] of Object.entries(viewer)) {
+  for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(app, name)), {recursive: true});
     writeFileSync(join(app, name), text);
   }
@@ -108,7 +112,7 @@ async function loads(page, text) {
 
 for (const dev of [false, true]) test('a local view starts a worker of modules/web under a base path and from an older deployment, dev=' + dev, async () => {
   const root = mkdtempSync(join(tmpdir(), 'exact-module-url-'));
-  const app = viewerApp(root), site = join(root, 'site');
+  const app = writeApp(root, viewer), site = join(root, 'site');
   let browser, server;
   try {
     // A deployment adds its files to those of the one before.
@@ -185,7 +189,7 @@ component App:
 `],
 ]) test('the recorded policy lets a local view start its worker: ' + kind, async () => {
   const root = mkdtempSync(join(tmpdir(), 'exact-module-policy-'));
-  const app = viewerApp(root), out = join(root, 'site');
+  const app = writeApp(root, viewer), out = join(root, 'site');
   let browser, server;
   try {
     writeFileSync(join(app, 'app.json'), JSON.stringify({...JSON.parse(viewer['app.json']), ...manifest}));
@@ -231,3 +235,88 @@ component App:
     rmSync(root, {recursive: true, force: true});
   }
 }, 60000);
+
+// Each observation waits for the test, so an answer or an error can come after its search is gone.
+const search = {
+  'app.json': '{"app":{"id":"test.search","name":"Search"},"packages":["local/deck"]}',
+  'app.contract': `use DeckPage, observeDeck from "local/deck"
+component App:
+  state query = ""
+  state open = true
+  resource page = observeDeck(deck="birds", search=query) when open as shape DeckPage else empty()
+  action find(value: string):
+    query = value
+  action close:
+    open = false
+  view:
+    column:
+      text \`\${page.count}: \${page.rows.join(",")}\${failed(page) ? " failed" : ""}\` testId="page"
+      button "All" press=find("")
+      button "Jays" press=find("jay")
+      button "Close" press=close
+`,
+  'modules/deck/module.contract': `type DeckPage = { rows: string[], count: int }
+module:
+  stream observeDeck(deck: string, search: string): DeckPage latest-value
+`,
+  'modules/deck/web/index.mjs': `const observed = window.observed = [];
+export function observeDeck({deck, search}, {signal}) {
+  const waiting = [], one = {deck, search, stopped: false};
+  signal.addEventListener("abort", () => { one.stopped = true; });
+  one.answer = (rows, error) => {
+    const {resolve, reject} = waiting.shift();
+    error ? reject(Error(error)) : resolve({done: false, value: {rows, count: rows.length}});
+  };
+  observed.push(one);
+  return {[Symbol.asyncIterator]() { return this; }, next: () => new Promise((resolve, reject) => waiting.push({resolve, reject}))};
+}
+`,
+};
+
+for (const dev of [false, true]) test('a search that returns to its first text ignores the first observation, dev=' + dev, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'exact-local-search-'));
+  const out = join(root, 'site');
+  let browser, server;
+  try {
+    const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build',
+      writeApp(root, search), ...dev ? ['--dev'] : [], '--out', out, '--json']);
+    expect(built.exitCode, built.stdout.toString().slice(0, 1300)).toBe(0);
+    writeFileSync(out + '.json', built.stdout);
+    server = serveSite(out);
+    browser = await suiteBrowser();
+    const page = await browser.newPage(), errors = [];
+    page.setDefaultTimeout(5000);
+    page.on('pageerror', error => errors.push(error.message));
+    const press = name => page.getByRole('button', {name, exact: true}).click();
+    const shows = text => page.getByTestId('page').and(page.getByText(text, {exact: true})).waitFor();
+    // What each observation was asked, and whether the page still wants it.
+    const observes = calls => page.waitForFunction(calls => JSON.stringify(window.observed?.map(
+      ({deck, search, stopped}) => [deck, search, stopped])) === calls, JSON.stringify(calls));
+    const answer = (index, rows, error) => page.evaluate(async ([index, rows, error]) => {
+      window.observed[index].answer(rows, error);
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    }, [index, rows, error]);
+
+    await page.goto(server.url.href);
+    await observes([['birds', '', false]]);
+    await press('Jays');
+    await observes([['birds', '', true], ['birds', 'jay', false]]);
+    await press('All');
+    await observes([['birds', '', true], ['birds', 'jay', true], ['birds', '', false]]);
+    await answer(0, ['old']);
+    await shows('0: ');
+    await answer(2, ['robin', 'jay']);
+    await shows('2: robin,jay');
+    await answer(1, [], 'late');
+    await shows('2: robin,jay');
+    await answer(2, ['robin', 'jay', 'wren']);
+    await shows('3: robin,jay,wren');
+    await press('Close');
+    await observes([['birds', '', true], ['birds', 'jay', true], ['birds', '', true]]);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser?.close();
+    server?.stop(true);
+    rmSync(root, {recursive: true, force: true});
+  }
+}, 30000);

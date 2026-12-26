@@ -91,8 +91,10 @@ fn bindings(
         let (ty, _, encode) = codec(&stream.item, "sample", 0)?;
         use exact_module_schema::StreamContract;
         let latest = matches!(stream.contract, StreamContract::LatestValue { .. });
-        let call = format!("{receiver}.`{name}`(context) {{ sample: {ty} ->\n            val out = Answer()\n            {encode}\n            emit(out.finish(), {latest})\n        }}");
-        calls.insert(name.clone(), (Vec::new(), &stream.item, Some(call)));
+        let args: Vec<_> = stream.args.iter().map(arg).collect();
+        let passed: String = (0..args.len()).map(|i| format!(", a{i}")).collect();
+        let call = format!("{receiver}.`{name}`(context{passed}) {{ sample: {ty} ->\n            val out = Answer()\n            {encode}\n            emit(out.finish(), {latest})\n        }}");
+        calls.insert(name.clone(), (args, &stream.item, Some(call)));
     }
     for view in &schema.views {
         let tag = local::view_tag(&schema.package_id, &view.name);

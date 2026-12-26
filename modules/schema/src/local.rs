@@ -459,10 +459,9 @@ fn add_sources(
         let mut refusal = None;
         // A declaration lists every host. Preserve a broken adapter's
         // diagnostic there until the corresponding target is selected.
-        // The adapters of iOS, macOS and Windows read them.
+        // The adapters of Linux and tvOS do not read them.
         let mut keyed = schema.streams.iter().filter(|st| !st.args.is_empty());
-        let keyed =
-            keyed.find(|_| !matches!(target, Target::Ios | Target::Macos | Target::Windows));
+        let keyed = keyed.find(|_| matches!(target, Target::Linux | Target::Tvos));
         let files = if let Some(st) = keyed {
             refusal = Some(format!(
                 "`{}` cannot take stream arguments on {}. Replace it with a parameterless revision stream and a keyed `read`.",

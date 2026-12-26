@@ -680,8 +680,17 @@ grow = [
   [357, "A web box animates to its new place and size after an update or typing, with its content laid out once, and only an app that declares a layout transition has the script."],
   [84, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
   [9, "A Mac app can hold a disclosure that speaks whether it is open and takes the focus back when its content closes, and in a grouped list on the web the line below one starts at the row's inset."],
+  [8, "A textarea on the web has the font family around it instead of the browser's monospaced font (LLP 1172.004)."],
+  [2, "Name the persisted state whose saved value was not read, and why, in the page's console or the device's log (LLP 1172.009 E9)."],
+  [4, "A page asked for during a refresh of a paginated resource follows the new first page (LLP 1262)."],
   [30, "A web page has to know when an answer is current whatever way it draws, and to compare arguments that come from another answer"],
   [35, "Open a page whatever parameters other sites add to its address. An address such as `/a?_gl=abc` did not open its page."],
+  [31, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
+  [21, "`exact check web` plans the development page too, and an image takes a symbol's name from a record or a state."],
+  [81, "Let a browser test move the page's clock and read its state, sends and failures"],
+  [127, "Let the controls of a modal dialog in an inert part take input on the web. The browser lets an open modal dialog escape the `inert` of its ancestors, but the web runtime asked only for an inert ancestor."],
+  [286, "A live Markdown field and page draw nested lists, quotations and code panels as fixed Markdown does; about half is the browser cases"],
+  [7, "Pass the arguments of a module stream on the web and Android. A page could ask a stream of its own module for a filtered list, as in `observeDeck(deck=\"birds\", search=query)`, only on iOS, macOS and Windows."],
 ]
 
 [[piece]]
@@ -912,6 +921,9 @@ grow = [
   [4, "Deny a kept-secret write before reading its value. `exact:secrets` checked the size of a value, and recorded it for the disclosure check, before it knew whether the call may write."],
   [75, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
   [66, "Name the hosts that refuse sounds in `exact migrate`. `exact migrate` said that no host plays a declared `sound`."],
+  [5, "`exact check <host>` says when errors in the app kept it from asking the host."],
+  [8, "Keep a query's panic in its call, and follow deletions and broken links in dev. Three gaps for an app that brings its own Rust:"],
+  [4, "`exact check` refuses `--stdin-as` without `--stdin`, so an editor never gets a result for a saved file in place of its buffer."],
 ]
 
 [[piece]]
@@ -920,6 +932,9 @@ check = "cargo test -p exact-diag"
 seeded = "cargo test -p exact-diag --test fixtures seeded::seeded_"
 interface = "diag/src/lib.rs"
 ceiling = 903
+grow = [
+  [5, "Every printed finding starts its message with its code, so a reader who looks for one form misses none."],
+]
 
 [[piece]]
 path = "scene"
@@ -2151,12 +2166,17 @@ grow = [
   [7, "Move three groups out of files near the line limit. Three files stand within 21 lines of the 1,500 that a source file may have, so the next change to any of them would fail the gate."],
   [247, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
   [50, "The iPad tab bar can turn into a sidebar, and each tab keeps its screens while the tabs beside it change."],
+  [55, "Cut an iOS box shadow off at the border of its box, so that a ring or a glass card keeps what is behind it visible (LLP 1258.003 D2)."],
   [7, "Move three more groups out of files near the line limit."],
   [2, "A box with a swipe gesture moves under a click-drag on macOS and sends its action, and apps without one link none of it"],
   [5, "The device table feeds the module grants of both Apple hosts, with a Bluetooth row, its background rule and a test for each host."],
   [333, "The iOS and macOS presenters, the engine and the compiler gain the press on an inline atom, which only an app with atompress links."],
   [1, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
+  [3, "Name the persisted state whose saved value was not read, and why, in the page's console or the device's log (LLP 1172.009 E9)."],
   [1, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
+  [18, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
+  [2, "Index once what each element of a plan holds. Admission asks a selection group, a hidden box and a line that shrinks to its box what they hold."],
+  [136, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
 ]
 
 [[piece]]
@@ -2273,6 +2293,8 @@ grow = [
   [14, "Deny a kept-secret write before reading its value. `exact:secrets` checked the size of a value, and recorded it for the disclosure check, before it knew whether the call may write."],
   [285, "The queue's static checks reported no piece over its ceiling."],
   [6, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
+  [481, "Let a browser test move the page's clock, reload, and check state, sends, layout, names, focus and failures with the rules of the hostless driver"],
+  [27, "Let an app that calls an Exact package pass exact verify. `exact verify` stopped with `verify.incomplete` in an app that sends to an `@exact/` package, because no hostless model presents one."],
 ]
 
 [[piece]]
@@ -3347,7 +3369,14 @@ grow = [
   [38, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
   [47, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
   [112, "The iOS and macOS presenters, the engine and the compiler gain the press on an inline atom, which only an app with atompress links."],
+  [19, "A page asked for during a refresh of a paginated resource follows the new first page (LLP 1262)."],
   [7, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
+  [10, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
+  [9, "Compile only the plan validator that a product selects."],
+  [27, "Index once what each element of a plan holds. Admission asks a selection group, a hidden box and a line that shrinks to its box what they hold."],
+  [21, "A test that cannot run without a host names a layout that a state changes, with its line."],
+  [13, "Keep a query's panic in its call, and follow deletions and broken links in dev. Three gaps for an app that brings its own Rust:"],
+  [89, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
 ]
 
 [[piece]]
@@ -3544,6 +3573,9 @@ check = "cargo test -p exact-plan-observe --lib"
 seeded = "cargo test -p exact-plan-observe --lib seeded_oversize_observed_input_is_refused"
 interface = "plan/observe/src/lib.rs"
 ceiling = 400
+grow = [
+  [8, "Name the persisted state whose saved value was not read, and why, in the page's console or the device's log (LLP 1172.009 E9)."],
+]
 
 [[piece]]
 path = "plan/analysis"
@@ -4692,6 +4724,7 @@ interface = "contract/validate/src/lib.rs"
 ceiling = 900
 grow = [
   [2, "`exact verify` accepts a call of a local module's operation that answers nothing."],
+  [29, "`exact verify` reads a localized text as the compiler does, so an app with several languages is not reported as compiled wrongly."],
   [5, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
 ]
 
@@ -4720,6 +4753,7 @@ grow = [
   [3, "Discard the retired node’s native gesture feedback and motion values."],
   [193, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
   [504, "An Android app can play, schedule and change its own short sounds."],
+  [4, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
 ]
 
 [[piece]]
@@ -4857,7 +4891,10 @@ grow = [
   [16, "A page grows out of the element that opened it as a part of the preview of Back; apps without navigationSource link none of it."],
   [5, "Scale a box by a factor for each axis on Android."],
   [38, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
+  [2, "Name the persisted state whose saved value was not read, and why, in the page's console or the device's log (LLP 1172.009 E9)."],
   [6, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
+  [44, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
+  [4, "Tell an Android app that its native call failed. Since 5d41657e66e, an Android app heard nothing when a call to a native module failed: `failure(...)` stayed empty and the screen showed no error, for example after a refused permission or without a network."],
 ]
 
 [[piece]]
@@ -4935,6 +4972,7 @@ grow = [
   [8, "Android serves the passkeys package: the build stages its adapter and checks the grant."],
   [9, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
   [220, "An Android library can bring asset files and name shared libraries of the device, and every library gets Android's default shrinker rules."],
+  [2, "Pass the arguments of a module stream on the web and Android. A page could ask a stream of its own module for a filtered list, as in `observeDeck(deck=\"birds\", search=query)`, only on iOS, macOS and Windows."],
 ]
 
 [[piece]]
@@ -5235,7 +5273,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1382
+ceiling = 1383
 
 [[piece]]
 path = "host/windows/app"
@@ -5797,6 +5835,7 @@ grow = [
   [9, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
   [9, "Move three groups out of files near the line limit. Three files stand within 21 lines of the 1,500 that a source file may have, so the next change to any of them would fail the gate."],
   [32, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
+  [4, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
 ]
 
 [[piece]]
@@ -6478,6 +6517,10 @@ grow = [
   [65, "A Mac app can hold a disclosure that speaks whether it is open and takes the focus back when its content closes, and in a grouped list on the web the line below one starts at the row's inset."],
   [257, "The iOS and macOS presenters, the engine and the compiler gain the press on an inline atom, which only an app with atompress links."],
   [1, "Bring back an unsaved package after the app stops. A document of a Swift module that was never saved now comes back at the next launch if the app stopped."],
+  [5, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
+  [2, "A blurred inset shadow draws the same way on screen and in a picture, and its spread keeps the authored opacity."],
+  [35, "A large paste into a macOS textarea is reported once, and AppKit's own edits have the names of a browser."],
+  [136, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
 ]
 
 [[piece]]
