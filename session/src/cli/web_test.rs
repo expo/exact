@@ -1,4 +1,4 @@
-//! One development publication per file. Each case opens in an isolated browser context.
+//! One development publication per app. Each case opens in an isolated browser context.
 use super::*;
 use crate::hosts::journal::TestJournal;
 use crate::state::CALL;
@@ -6,6 +6,7 @@ use crate::test_driver::{
     clock::{unsettled, SETTLE_ROUNDS},
     fetch::{mismatch, selector},
     interval, launch as launching,
+    layout::Layouts,
     unarranged::Unarranged,
     undeclared_call, Request as Issued, TestResult,
 };
@@ -178,6 +179,7 @@ fn preflight<'a>(
             Step::Resize { width, height, .. } => Action::Resize(*width, *height),
             Step::ExpectState { .. }
             | Step::ExpectSent { .. }
+            | Step::RememberLayout { .. }
             | Step::ExpectLayout { .. }
             | Step::ExpectName { .. }
             | Step::ExpectFocused { .. }
@@ -672,17 +674,24 @@ fn settings(browser: &dyn Browser, launch: &[Step]) -> Result<Value, (Span, Prob
     Ok(config)
 }
 
+/// A test beside the text and the folder of the file that declares it.
+#[derive(Clone, Copy)]
+pub(super) struct Case<'a> {
+    pub root: &'a Path,
+    pub source: &'a str,
+    pub test: &'a TestDecl,
+}
+
 pub(super) fn run(
     publish: &Publish,
     app: &Path,
-    root: &Path,
-    source: &str,
-    tests: &[TestDecl],
+    tests: &[Case<'_>],
 ) -> impl Iterator<Item = (TestResult, Vec<String>)> {
     let mut rows: Vec<_> = tests.iter().map(|_| Row::default()).collect();
     let mut published = None;
     let mut last = 0;
-    for (index, (test, row)) in tests.iter().zip(&mut rows).enumerate() {
+    for (index, (case, row)) in tests.iter().zip(&mut rows).enumerate() {
+        let Case { root, source, test } = *case;
         let result = &mut row.result;
         let steps = match preflight(source, test, root) {
             Ok(steps) => steps,
@@ -733,7 +742,7 @@ pub(super) fn run(
             result.unknown = Some((span, format!("Browser setup: {why}")));
             continue;
         }
-        let mut screenshots = BTreeMap::new();
+        let mut remembered = Remembered::default();
         let mut journal = TestJournal::new(&config);
         let mut requests = Requests::new(test);
         let mut finished = true;
@@ -771,7 +780,7 @@ pub(super) fn run(
                         &mut journal,
                         &mut requests,
                         &mut row.inputs,
-                        &mut screenshots,
+                        &mut remembered,
                     )
                 })
                 .and_then(|()| match turn {
@@ -807,7 +816,9 @@ pub(super) fn run(
         if !errors.is_empty() {
             let i = last;
             let result = &mut rows[i].result;
-            let (_, why) = result.unknown.get_or_insert((tests[i].span, String::new()));
+            let (_, why) = result
+                .unknown
+                .get_or_insert((tests[i].test.span, String::new()));
             if !why.is_empty() {
                 why.push_str(". ");
             }
@@ -820,10 +831,25 @@ pub(super) fn run(
     rows.into_iter().map(|r| (r.result, r.inputs))
 }
 
+/// What one test keeps for later checks, by name.
+#[derive(Default)]
+struct Remembered<'a> {
+    screenshots: BTreeMap<&'a str, Vec<u8>>,
+    layouts: Layouts<Problem>,
+}
+
+#[derive(Clone)]
 pub enum Problem {
     Failed(String),
     /// The browser cannot answer, so the case is `unknown`.
     Incomplete(String),
+}
+
+/// A reading that the runner cannot use.
+impl From<String> for Problem {
+    fn from(why: String) -> Self {
+        Self::Incomplete(why)
+    }
 }
 
 impl Problem {
@@ -846,7 +872,7 @@ impl<'a> Action<'a> {
         journal: &mut TestJournal,
         requests: &mut Requests,
         inputs: &mut Vec<String>,
-        screenshots: &mut BTreeMap<&'a str, Vec<u8>>,
+        remembered: &mut Remembered<'a>,
     ) -> Result<(), Problem> {
         use Problem::{Failed, Incomplete};
         let mut send = |record, stage: &str| {
@@ -882,7 +908,7 @@ impl<'a> Action<'a> {
                 let by = clock(arg).expect("preflight admits only these moves");
                 requests.clock(browser, journal, by)?;
             }
-            Self::Check(step) => checks::check(browser, requests, step)?,
+            Self::Check(step) => checks::check(browser, requests, &mut remembered.layouts, step)?,
             Self::Resize(width, height) => {
                 browser
                     .ask(&json!({"resize":{"width":width,"height":height}}))
@@ -899,7 +925,7 @@ impl<'a> Action<'a> {
                     .map_err(|why| Problem::browser("reload", why))?;
                 requests.reload();
                 inputs.push("reload".into());
-                Self::Open(url).execute(browser, journal, requests, inputs, screenshots)?;
+                Self::Open(url).execute(browser, journal, requests, inputs, remembered)?;
             }
             Self::Input(record, name) => match send(record, &name)? {
                 Hosted::Input {
@@ -940,7 +966,8 @@ impl<'a> Action<'a> {
                 let pixels = rgba(&png, width, height)
                     .map_err(|why| Incomplete(format!("screenshot {id:?}: {why}")))?;
                 if let Some(tolerance) = within {
-                    let saved = screenshots
+                    let saved = remembered
+                        .screenshots
                         .get(name)
                         .ok_or_else(|| Incomplete(format!("no screenshot named {name:?}")))?;
                     if let Some(byte) = saved
@@ -955,7 +982,7 @@ impl<'a> Action<'a> {
                         )));
                     }
                 } else {
-                    screenshots.insert(name, pixels);
+                    remembered.screenshots.insert(name, pixels);
                 }
             }
             Self::Text(id, expected) => {
