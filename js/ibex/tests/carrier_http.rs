@@ -25,6 +25,8 @@ struct Recorded {
 
 const SHORT_LIMIT: Duration = Duration::from_millis(300);
 
+const COOKIES: [&str; 2] = ["a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT", "b=2"];
+
 /// Every byte value, so a lossy text conversion anywhere on the way changes it.
 fn every_byte() -> Vec<u8> {
     (0..=255).collect()
@@ -62,6 +64,8 @@ impl HttpTransport for Recorded {
                     trace.map_or(String::new(), |(_, v)| v.clone()),
                 ),
                 ("x-echo".into(), "second".into()),
+                ("Set-Cookie".into(), COOKIES[0].into()),
+                ("set-cookie".into(), COOKIES[1].into()),
             ],
             body: Box::new(std::io::Cursor::new(every_byte())),
         })
@@ -89,8 +93,8 @@ function upload(url) {
     const headers = { Authorization: "Bearer t", "Content-Type": "application/octet-stream", "x-trace": "abc", "x-tab": "a\tb" };
     try {
         const r = request(url, { method: "PUT", headers, body: bytes });
-        if (!Object.isFrozen(r) || !Object.isFrozen(r.headers)) return "mutable response";
-        return [r.status, r.headers["content-type"], r.headers["x-echo"], new Uint8Array(r.body).join(",")].join("|");
+        if (!Object.isFrozen(r) || !Object.isFrozen(r.headers) || !Object.isFrozen(r.setCookies)) return "mutable response";
+        return [r.status, r.headers["content-type"], r.headers["x-echo"], ...r.setCookies, new Uint8Array(r.body).join(",")].join("|");
     } catch (e) { return "refused:" + (e.reason || e.message); }
 }
 function parts(url) {
@@ -305,7 +309,8 @@ fn the_options_form_carries_headers_and_bytes_both_ways() {
     assert_eq!(
         call(&mut carrier, "uploaded", "upload", vec![url]),
         format!(
-            "201|application/octet-stream|abc, second|{}",
+            "201|application/octet-stream|abc, second|{}|{}",
+            COOKIES.join("|"),
             every.join(",")
         )
     );

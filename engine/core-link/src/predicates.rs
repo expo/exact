@@ -284,7 +284,8 @@ pub fn plan_uses_field_commands(p: &Plan) -> bool {
 }
 
 fn window_command(name: &str, argc: u64) -> bool {
-    exact_core_plan::appkit_command(name) || (name == "focus" && argc == 0)
+    exact_core_plan::appkit_command(name)
+        || (argc == 0 && matches!(name, "focus" | "requestFullscreen"))
 }
 
 /// Only a bare focus() brings a window forward. Named focus targets a field.

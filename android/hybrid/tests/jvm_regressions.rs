@@ -545,6 +545,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("StatusBarStubKt.class")).unwrap();
     fs::remove_file(android.join("BorderPatternStubKt.class")).unwrap();
     fs::remove_file(android.join("BoxShadowStubKt.class")).unwrap();
+    fs::remove_file(android.join("ImageBlurStubKt.class")).unwrap();
     fs::remove_file(android.join("HitSlopStubKt.class")).unwrap();
     fs::remove_file(android.join("PressFeedbackStubKt.class")).unwrap();
     fs::remove_file(android.join("CaretStubKt.class")).unwrap();
@@ -609,6 +610,7 @@ object PlainStubParityTest {
                 "StatusBarStubKt",
                 "BorderPatternStubKt",
                 "BoxShadowStubKt",
+                "ImageBlurStubKt",
                 "HitSlopStubKt",
                 "PressFeedbackStubKt",
                 "FieldCommandsStubKt",
@@ -674,6 +676,7 @@ object PlainStubParityTest {
             "ShadowHost.class",
             "BorderHost.class",
             "BorderStroke.class",
+            "ImageBlurHost.class",
             "HitSlopHost.class",
             "PressHost.class",
             "PressFeedback.class",
@@ -843,6 +846,7 @@ object PlainStubParityTest {
     image_kt.retain(|p| !p.ends_with("ExactWallClockStub.kt"));
     image_kt.push(java.join("clock/ExactWallClock.kt"));
     image_kt.push(java.join("images/ImageSizes.kt"));
+    image_kt.push(java.join("images/ImageShrink.kt"));
     image_kt.push(java.join("images/ImageStore.kt"));
     image_kt.push(java.join("images/stubs/ImageDataStub.kt"));
     image_kt.push(java.join("images/ImageDiskCache.kt"));

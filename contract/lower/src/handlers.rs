@@ -11,11 +11,22 @@ use exact_plan::{ActionsId, Code, EventKind};
 /// every host dispatches it only to an element with `popover`, so here the
 /// handler would never run. On a `button` it would also cost the button
 /// its native face: a native button takes no `toggle` (LLP 1069.011 D5).
-pub(crate) fn unheard_toggle(tag: &str, attrs: &[Attr], a: &Attr) -> Option<LowerError> {
-    if a.name != "toggle" || attrs.iter().any(|a| a.name == "popover") {
+/// The search of a route's header opens and closes too (LLP 1263.002 D1).
+pub(crate) fn unheard_toggle(
+    tag: &str,
+    attrs: &[Attr],
+    a: &Attr,
+    in_header: bool,
+) -> Option<LowerError> {
+    if a.name != "toggle"
+        || attrs.iter().any(|a| a.name == "popover")
+        || in_header && crate::search::is_search(tag, attrs)
+    {
         return None;
     }
-    let instead = if tag == "summary" {
+    let instead = if tag == "input" {
+        "an `input type=\"search\"` in a route's `header` says that its search opened or closed"
+    } else if tag == "summary" {
         "a `summary` runs the `toggle` of its `details`"
     } else if tag == "dialog" {
         "a `dialog` says it closed with `close`"
