@@ -188,6 +188,8 @@ pub(crate) fn style_literal(plan: &RawPlan, code: Code) -> Option<Value> {
 pub(crate) struct Plan<'p> {
     plan: &'p exact_plan::Plan,
     pub(crate) idref_sources: Option<&'p contract::SourceMap>,
+    /// The source map and the app's directory, for the places that a refusal names.
+    pub(crate) places: Option<(&'p contract::SourceMap, &'p std::path::Path)>,
     pub(crate) event_fields: Option<&'p contract_lower::EventFields>,
     pub(crate) expansions: Option<&'p contract_lower::Expansions>,
     pub(crate) router_cache: Option<&'p RouterCache>,
@@ -680,6 +682,7 @@ impl<'p> Plan<'p> {
         Plan {
             plan,
             idref_sources: None,
+            places: None,
             event_fields: None,
             expansions: None,
             router_cache: None,
@@ -728,6 +731,7 @@ impl<'p> Plan<'p> {
         plan.router_cache = self.router_cache;
         plan.event_fields = self.event_fields;
         plan.expansions = self.expansions;
+        plan.places = self.places;
         plan.timers = self.timers;
         plan.locations = self.locations;
         plan.facts.name_guards.clone_from(&self.facts.name_guards);
@@ -762,6 +766,7 @@ impl<'p> Plan<'p> {
             .tx_constant_derives
             .clone_from(&source.facts.tx_constant_derives);
         out.expansions = source.expansions;
+        out.places = source.places;
         out.locations = source.locations;
         out
     }
