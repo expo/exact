@@ -183,6 +183,21 @@ fn a_plain_app_gives_its_switch_the_same_target() -> Result<()> {
 }
 
 #[test]
+#[ignore = "moves the controls of a signed-out account app through XCTest"]
+fn an_account_app_hears_its_native_controls() -> Result<()> {
+    let name = "account-controls";
+    let source = root().join("apple/tool/tests/accessibility/account-controls/app.contract");
+    let observer = include_str!("accessibility/AccountControls.swift");
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_from(options, name, &source)?;
+    observe_product(name, &product, observer, "AccountControls")
+}
+
+#[test]
 #[ignore = "scrolls from the title of a grouped control through XCTest"]
 fn scrolling_a_label_cancels_its_press() -> Result<()> {
     observe_controls(
@@ -234,6 +249,15 @@ fn observe_controls(
         name,
         &root().join(entry),
     )?;
+    observe_product(name, &product, observer, prefix)
+}
+
+fn observe_product(
+    name: &str,
+    product: &build::Product,
+    observer: &str,
+    prefix: &str,
+) -> Result<()> {
     let out = tempfile::tempdir().map_err(|error| error.to_string())?;
     let mut device = Simulator::named_for_automation(&format!("{name}-{}", std::process::id()))?;
     let result = (|| -> Result<()> {
