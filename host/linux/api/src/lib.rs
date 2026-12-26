@@ -578,7 +578,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if cfg!(not(feature = "tray")) {
             return Err(TRAY_REPAIR.into());
         }
-        if !presenter.status_items() {
+        if !presenter.context_menus() {
             return Err(presenter::STATUS_REFUSAL.into());
         }
     }

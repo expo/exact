@@ -290,13 +290,11 @@ impl Provider {
         )
     }
 
-    /// Whether this presenter opens context menus.
+    /// Whether this presenter opens context menus, and puts status items in a panel.
     pub(super) fn context_menus(self) -> bool {
         match self {
             #[cfg(feature = "providers")]
             Self::Providers => return true,
-            #[cfg(feature = "drawing-activities")]
-            Self::DrawingActivities => return true,
             #[cfg(feature = "wall-clock")]
             Self::TimedCommands => return true,
             _ if self.collection() => return COLLECTION_MENUS,
@@ -307,15 +305,6 @@ impl Provider {
             #[cfg(feature = "script")]
             Self::Script | Self::Documents => true,
             base => base.data_commands(),
-        }
-    }
-
-    /// Whether this presenter puts status items in a panel.
-    pub(super) fn status_items(self) -> bool {
-        match self {
-            #[cfg(feature = "drawing-activities")]
-            Self::DrawingActivities => false,
-            _ => self.context_menus(),
         }
     }
 
