@@ -127,13 +127,18 @@ private final class PlayerObservers {
     case .playing where !running:
       (running, ended) = (true, false)
       send(.play)
-    case .paused where running && !pausedByLeaving(player):
+    case .paused where running && isStopped && !pausedByLeaving(player):
       if isAtEnd { return reachedEnd() }
       running = false
       reportTime()
       send(.pause)
     default: break
     }
+  }
+
+  /// While a new `loop` replaces the items of a player, its status says that it is paused.
+  private var isStopped: Bool {
+    player?.rate == 0 && player?.currentItem?.status == .readyToPlay
   }
 
   private var isAtEnd: Bool {
@@ -152,6 +157,7 @@ private final class PlayerObservers {
     let item = player?.currentItem
     if looper?.status == .failed || item?.status == .failed { return fail() }
     guard let item, item.status == .readyToPlay else { return }
+    statusChanged()
     let seconds = item.duration.seconds
     guard seconds.isFinite, seconds > 0, seconds != length else { return }
     length = seconds
