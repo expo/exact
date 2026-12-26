@@ -47,6 +47,7 @@ fn view_types(view: &crate::ViewDecl) -> impl Iterator<Item = &TypeRef> {
         .iter()
         .chain(view.commands.iter().flat_map(|c| &c.args))
         .map(|f| &f.ty)
+        .chain(view.commands.iter().map(|c| &c.result))
         .chain(view.events.iter().map(|e| &e.payload))
 }
 
@@ -1028,6 +1029,19 @@ fn refuse_sender(schema: &ModuleSchema) -> Result<(), String> {
     Ok(())
 }
 
+fn refuse_windows_grants(schema: &ModuleSchema) -> Result<(), String> {
+    for grant in schema.slices.iter().flat_map(|slice| &slice.grants) {
+        if !matches!(grant, GrantSpec::Capability { name } if name == "clipboard.write" || name.starts_with("device."))
+        {
+            return Err(format!(
+                "Windows gives a module only `clipboard.write` and `device` grants. {} requires {grant:?}",
+                schema.package_id
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Emit the bindings of a Windows package (LLP 1271.008).
 pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
     const HOST: service::Host = service::Host {
@@ -1043,14 +1057,7 @@ pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
     }
     let (schema, streams) = &split_streams(schema);
     let operations = worker_operations(HOST, schema)?;
-    for grant in schema.slices.iter().flat_map(|slice| &slice.grants) {
-        if !matches!(grant, GrantSpec::Capability { name } if name == "clipboard.write" || name.starts_with("device."))
-        {
-            return Err(format!(
-                "Windows gives a module only `clipboard.write` and `device` grants. {id} requires {grant:?}"
-            ));
-        }
-    }
+    refuse_windows_grants(schema)?;
     refuse_sender(schema)?;
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str(
@@ -1101,6 +1108,9 @@ pub fn generate_rust_provider(schema: &ModuleSchema, target: Target) -> Result<S
     let operations = worker_operations(host, schema)?;
     if operations.is_empty() {
         return Err(format!("{id} needs an operation in Rust"));
+    }
+    if target == Target::Windows {
+        refuse_windows_grants(schema)?;
     }
     if !streams.is_empty() {
         refuse_sender(schema)?;

@@ -14,6 +14,7 @@ fn appkit_draws_a_stroke_along_a_bound_outline_as_the_browser_does() {
         &super::vector_sources(false),
         include_str!("../../../../apple/vectors/swift/VectorDashes.swift"),
         "protocol MacAccessibilityLeaf: AnyObject { var axHidden: Bool { get set } }",
+        include_str!("../../../../vector/tests/dashes/Screen.swift"),
         include_str!("../../../../vector/tests/dashes/Dashes.swift"),
     ]
     .join("\n");

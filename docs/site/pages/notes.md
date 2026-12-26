@@ -47,8 +47,8 @@ exact check macos apps/notes/release/app.contract
 exact check linux apps/notes/release/app.contract
 ```
 
-A macOS account app can [open several
-windows](windows.md#share-an-account-between-mac-windows). Its sign-in is
+A macOS or iPad account app can [open several
+windows](windows.md#share-an-account-between-windows). Its sign-in is
 [unverified for distribution](sign-in.md#try-sign-in-on-macos). Android and the static web
 build refuse the origin collection.
 

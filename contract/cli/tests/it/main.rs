@@ -4,6 +4,7 @@
 
 mod account_cli;
 mod action_related;
+mod activation_point;
 mod agent_manifest;
 mod ahead;
 mod alert_parts;
@@ -52,6 +53,7 @@ mod disabled_look;
 mod disclosure;
 mod docs;
 mod document;
+mod drag_timelines;
 mod enum_prop_literals;
 #[path = "../support/core_runner.rs"]
 pub(crate) mod exact_runner;
@@ -110,6 +112,7 @@ mod icon_menu;
 mod icon_path_readers;
 mod image_data;
 mod inference_order;
+mod input_labels;
 mod insets;
 mod keyframes;
 mod launch_identity;
@@ -172,6 +175,7 @@ mod routeless_header;
 mod row_lookup;
 mod rust_shapes;
 mod scope_review;
+mod scroll_clip_margin;
 mod scroll_grows;
 mod sdk_root;
 mod search;

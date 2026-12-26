@@ -3,6 +3,7 @@
 package dev.exact.sdui
 
 import android.content.Context
+import android.content.DialogInterface
 import android.os.Build
 import android.os.SystemClock
 import android.webkit.WebResourceRequest
@@ -137,7 +138,7 @@ class ExactSduiBridge(
                 setContentView(
                     TextView(context).apply { text = "Update Android System WebView to open this." }
                 )
-                setOnDismissListener { if (activeSheet === it) activeSheet = null }
+                setOnDismissListener(::sheetClosed)
                 show()
             }
             return
@@ -219,8 +220,7 @@ class ExactSduiBridge(
             setContentView(webView)
             setOnDismissListener {
                 webView.destroy()
-                nativeDismissArtifactSheet(handle)
-                activeSheet = null
+                sheetClosed(it)
             }
         }
         activeSheet = dialog
@@ -228,8 +228,16 @@ class ExactSduiBridge(
     }
 
     fun dismissArtifactSheet() {
-        activeSheet?.dismiss()
+        val sheet = activeSheet ?: return
+        sheet.dismiss()
+        sheetClosed(sheet)
+    }
+
+    /** A dialog calls its listener later, when the next sheet can already be open. */
+    private fun sheetClosed(sheet: DialogInterface) {
+        if (activeSheet !== sheet) return
         activeSheet = null
+        nativeDismissArtifactSheet(handle)
     }
 
     override fun close() {

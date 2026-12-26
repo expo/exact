@@ -50,9 +50,10 @@ fn every_generated_event_has_one_disposition() {
             ),
         }
     }
-    assert_eq!(kinds.len(), 94);
+    assert_eq!(kinds.len(), 95);
     assert_eq!(admit(E::Compositionend).unwrap().dom, "compositionend");
     assert_eq!(admit(E::Compositionstart).unwrap().dom, "compositionstart");
+    assert_eq!(admit(E::Pointercancel).unwrap().dom, "pointercancel");
     assert!(admit(E::Dragstart).is_err());
     assert!(admit(E::Dragend).is_err());
     assert!(admit(E::Dragover).is_err());
@@ -642,6 +643,7 @@ fn cases() -> serde_json::Value {
         include_str!("fixtures/pointer-rows.contract"),
         include_str!("fixtures/selection-popover.contract"),
         include_str!("fixtures/atom-press.contract"),
+        include_str!("fixtures/snap-change.contract"),
         &copy_source(" tabindex=0"),
     ] {
         let (_, result) = build_source(source);

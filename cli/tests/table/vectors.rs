@@ -1,7 +1,7 @@
 use super::{finding, finding_sites, run};
 
 #[test]
-fn ios_suggests_one_svg_per_independent_series() {
+fn a_loop_in_a_drawing_is_drawn_or_answered_with_one_svg_per_series() {
     let chart = r##"component App:
   state paths = ["M0 0L10 10"]
   view:
@@ -12,53 +12,46 @@ fn ios_suggests_one_svg_per_independent_series() {
     let grouped = chart
         .replace("      for", "      g opacity=0.5:\n        for")
         .replace("        path", "          path");
-    let repair = |source: &str| {
-        let files = &[("app.contract", source.as_bytes())];
-        let (check, _) = run("exact check ios --json", files);
-        assert_eq!(check.exit_code, 1);
-        let issue = finding(&check, "host.ios.vector").unwrap();
-        assert!(issue.message.contains("`for` loop inside an SVG"));
-        let json = serde_json::to_value(issue).unwrap();
-        let fix = json["expected"].as_str().unwrap();
-        assert_eq!(exact_cli::render::envelope(&check).matches(fix).count(), 1);
-        let (plan, _) = run("exact build ios --sdk simulator --plan --json", files);
-        assert_eq!(plan.exit_code, 0);
-        assert_eq!(plan.result["stampable"], false);
-        let blockers = plan.result["native_reasons"].as_array().unwrap();
-        let svg = blockers
-            .iter()
-            .find(|r| r["kind"] == "svg_bake_refused")
-            .unwrap();
-        assert!(svg["detail"].as_str().unwrap().contains(fix), "{svg}");
-        (fix.to_owned(), exact_cli::render::envelope(&plan))
+    let app = br#"{"app":{"id":"org.example.chart","name":"Chart"}}"#;
+    let check = |source: &str, host: &str| {
+        let files = &[("app.contract", source.as_bytes()), ("app.json", app)];
+        run(&format!("exact check {host} --json"), files).0
     };
-    let (fix, text) = repair(chart);
-    assert!(fix.contains("stable series ID"), "{fix}");
-    assert_eq!(text.matches(&fix).count(), 1, "{text}");
-    let (_, example) = fix.split_once('\n').unwrap();
-    assert!(example.contains("for s in series key=s.id:"));
-    assert!(example.contains(r#"svg position="absolute" inset=0"#));
-    let repaired = format!(
-        r#"type Series = {{ id: string, d: string }}
+    let repair = |source: &str, host: &str| {
+        let refused = check(source, host);
+        assert_eq!(refused.exit_code, 1);
+        let mut messages = refused.findings.iter().map(|f| &f.message);
+        let found = messages.find_map(|m| m.split_once("a `for` loop inside an SVG. "));
+        let fix = found.unwrap_or_else(|| panic!("{host}: {:?}", refused.findings));
+        fix.1.to_owned()
+    };
+    for host in ["ios", "macos"] {
+        for source in [chart, &grouped] {
+            let out = check(source, host);
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        }
+    }
+    for host in ["linux", "windows"] {
+        let fix = repair(chart, host);
+        let (advice, example) = fix.split_once('\n').unwrap();
+        assert!(advice.contains("stable series ID"), "{fix}");
+        assert!(example.contains("for s in series key=s.id:"));
+        assert!(example.contains(r#"svg position="absolute" inset=0"#));
+        let repaired = format!(
+            r#"type Series = {{ id: string, d: string }}
 component App:
   state series = [Series(id="sales", d="M0 0L10 10")]
   view:
 {example}
 "#
-    );
-    let app = br#"{"app":{"id":"org.example.chart","name":"Chart"}}"#;
-    let files = &[("app.contract", repaired.as_bytes()), ("app.json", app)];
-    for host in ["ios", "linux", "windows"] {
-        let (out, _) = run(&format!("exact check {host}"), files);
-        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        );
+        for host in ["ios", "linux", "windows"] {
+            let out = check(&repaired, host);
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        }
+        let fix = repair(&grouped, host);
+        assert!(fix.starts_with("Draw the items as one `path`"), "{fix}");
     }
-
-    let (original, text) = repair(&grouped);
-    assert_eq!(
-        original,
-        "Choose SVG children with literal component arguments and constants."
-    );
-    assert!(!text.contains(example));
 }
 
 fn android_vectors(source: &str, accepted: bool) -> [exact_op::Envelope; 2] {
@@ -374,5 +367,77 @@ fn a_refused_svg_transition_is_named_once_with_its_element() {
         }
         said.sort_unstable();
         assert_eq!(said, expected, "{:?}", check.findings);
+    }
+}
+
+/// The refusal names the author's value, points at the shapes and gives a drawing that passes.
+#[test]
+fn a_changing_child_of_an_svg_is_refused_with_a_drawing_that_the_host_accepts() {
+    let app = |shapes: &str| {
+        format!("fn dots(points: number[]) -> string = points.map(x => `M${{x}} 50h4`).join(\"\")\n\ncomponent App:\n  state points = [4, 40]\n  state show = true\n  derive whole = show && points.length > 1\n  view:\n    column:\n{shapes}")
+    };
+    let svg = |shapes: &str| {
+        app(&format!(
+            "      svg viewBox=\"0 0 24 24\" width=24 height=24:\n{shapes}"
+        ))
+    };
+    let twice = svg("        if whole:\n          circle cx=5 cy=5 r=4\n        if show:\n          circle cx=15 cy=5 r=4\n");
+    let grouped =
+        svg("        g opacity=0.5:\n          if whole:\n            circle cx=5 cy=5 r=4\n");
+    let each = svg("        for x in points key=x:\n          circle cx=x cy=5 r=4\n");
+    let chosen = svg(
+        "        for x in points key=x:\n          if x > 5:\n            circle cx=x cy=5 r=4\n",
+    );
+    let painted = svg("        circle cx=5 cy=5 r=4 fill=(whole ? \"red\" : \"none\")\n        if show:\n          circle cx=15 cy=5 r=4\n");
+    let sized = svg("        g opacity=0.5:\n          circle cx=5 cy=5 r=(whole ? 10 : 0)\n");
+    let sized_items =
+        svg("        for x in points key=x:\n          circle cx=x cy=5 r=(x > 5 ? 10 : 0)\n");
+    let joined = svg("        path d=dots(points) stroke=\"red\"\n");
+    let around = app("      for x in points key=x:\n        svg viewBox=\"0 0 24 24\" width=24 height=24:\n          circle cx=5 cy=5 r=4\n");
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        let check = |source: &str| {
+            let manifest = br#"{"app":{"id":"org.example.drawing","name":"Drawing"}}"#;
+            let files = [
+                ("app.contract", source.as_bytes()),
+                ("app.json", manifest.as_slice()),
+            ];
+            let (out, _) = run(&format!("exact check {host}"), &files);
+            (out.exit_code, exact_cli::render::envelope(&out))
+        };
+        let refused = |source: &str, words: &[&str], lines: &[u32]| {
+            let (code, text) = check(source);
+            assert_eq!(code, 1, "{host}: {text}");
+            assert!(words.iter().all(|w| text.contains(w)), "{host}: {text}");
+            assert!(!text.contains("Load"), "{host}: {text}");
+            // Linux reports no place in the source.
+            let placed = |line| text.contains(&format!("app.contract:{line}:"));
+            assert!(
+                host == "linux" || lines.iter().all(placed),
+                "{host}: {text}"
+            );
+        };
+        let hide = "hide it with a value: fill=(on ? colour : \"none\")";
+        let named = ["an `if` on `whole` inside an SVG", hide];
+        refused(&twice, &named, &[11, 13]);
+        refused(&grouped, &named, &[12]);
+        let mut repairs = vec![&painted, &around];
+        if host != "android" {
+            repairs.extend([&sized, &joined]);
+        }
+        if matches!(host, "ios" | "macos") {
+            refused(&chosen, &["an `if` inside an SVG", hide], &[12]);
+            repairs.extend([&each, &sized_items]);
+        } else {
+            let fix = if host == "android" {
+                "`for` around the `svg`"
+            } else {
+                "path d=dots(points)"
+            };
+            refused(&each, &["a `for` loop inside an SVG", fix], &[11]);
+        }
+        for repair in repairs {
+            let (code, text) = check(repair);
+            assert_eq!(code, 0, "{host}: {text}");
+        }
     }
 }

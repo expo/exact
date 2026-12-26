@@ -3292,6 +3292,23 @@ component App:
 5:5 [type-more-not-paginated] `more feed` needs a resource declared with `pages`
 ```
 
+### `type-motion`
+
+```contract
+component App:
+  state x = 0
+  action restore:
+    motion(transition="opacity 200ms")
+    x = 0
+  view:
+    button press=restore:
+      text `${x}`
+```
+
+```text
+4:5 [type-motion] `motion(transition="none")` is the one form: the changes that this action makes show at once, and the next action plays each element's own `transition` again
+```
+
 ### `type-named-argument`
 
 ```text
@@ -4608,7 +4625,7 @@ component A:
 ```
 
 ```text
-3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameMessage`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `Grapheme`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
+3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameMessage`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `Grapheme`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `SnapEvent`, `SnapTarget`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
 ```
 
 ### `type-unknown-action`
@@ -4629,7 +4646,7 @@ component A:
 ```
 
 ```text
-3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, openURL, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, replyMessage, captureScreenshot, openDevTools, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
+3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, openURL, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
 ```
 
 ### `type-unknown-component`
@@ -7883,7 +7900,7 @@ component App:
 ```text
 `-exact-menu="icon"` lists a row on iOS only in an app without collections. Write `dock` to list it in the Dock of the Mac
 `-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon` and `separator`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`
-a button with `-exact-menu="selection only"` has no box, so `display` has no effect. Remove it, and put the button inside `if` to take the action away
+a button with `-exact-menu="selection only"` has no box, so `display` has no effect. Remove it. To take the action away, set `disabled`, or put the button and its field together inside `if`
 ```
 
 ### `lower-menu-remove`
@@ -9961,7 +9978,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `contract-ts-tools-missing`
 
 ```text
-TypeScript native driver unavailable; set `EXACT_TS_TOOLS_DIR` to the directory containing bin/exact-ts-build
+This build compiles app.ts with exact-ts-build, which is not installed. Run this from the clone: cargo install --locked --path js/ts-build --root "…"
 ```
 
 ### `contract-types`
@@ -10826,7 +10843,9 @@ Rebuild the plan for … to read exactPage().platform
 
 ### `target-account-unsupported`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+app.json auth.kind `password` is not yet supported on `…`. It signs in on Linux. Here, sign in through the browser with `oauth2-pkce` where the target supports it
+```
 
 ### `target-secret-header`
 
@@ -11853,6 +11872,12 @@ invalid refresh signature: …
 invalid snapshot plan: …
 ```
 
+### `snapshot-family`
+
+```text
+widget …: `accessoryCorner` is a family of the watch; move it to `watchFamilies`
+```
+
 ### `snapshot-gradient`
 
 ```text
@@ -12017,6 +12042,13 @@ a snapshot image cannot fetch; the refresh must download it into the app group, 
 
 ```text
 a snapshot has no timer or `every`; return dated entries from the refresh function and use `time` for ticking text
+```
+
+### `snapshot-undrawn`
+
+```text
+the iPhone widget does not draw `…`; …
+the iPhone widget draws a `text` in one style; put the pieces beside each other in a `row`
 ```
 
 ### `snapshot-value`

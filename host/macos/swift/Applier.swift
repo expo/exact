@@ -271,6 +271,7 @@ extension SessionView {
     }
     restoreMacCovers(self, snapshot, revision, &inertRoots)
     let positions = ScrollPositionWrites(revision, snapshot)
+    let rests = SnapRests(self, snapshot, revision)
     captureAppListRows(self, revision)
     let covered = macosHasRouter ? snapshot.entries.map(\.node).filter(snapshot.inert) : []
     accessibilityRoots += try snapshot.apply(revision)
@@ -351,7 +352,7 @@ extension SessionView {
       if resnapRoots.isEmpty { motion.apply(self, snapshot, &set, hasSurfaces ? nil : grid) }
       set.formUnion(changedRoots)
       for id in changedColumns where snapshot.node(id) != nil { set.insert(id) }
-      let presented = revision.presented
+      let presented = withLanguages(revision.presented, revision)
       if !placementOnly.isEmpty {
         // A different ancestor can change link ink or accessibility without a label edit.
         if newScale || !resnapRoots.isEmpty || !inertRoots.isEmpty || !accessibilityRoots.isEmpty
@@ -656,6 +657,7 @@ extension SessionView {
     syncMacTabs(self, snapshot, placementIds)
     syncMacWorkspace(self, snapshot, whole, touched, removed, revision)
     if macosHasScroll { for restore in readers { restore() } }
+    rests.restore(self, snapshot)
     positions.apply(self, revision, touched, mounted: newlyMountedIds)
     followAppNamedBoxes(self, snapshot)
     drainMacWorldCommands(self)
@@ -1081,7 +1083,7 @@ extension SessionView {
         keepsEnd: macosHasMiddleEllipsis && macTextKeepsEnd(clampInfo.overflow),
         whitespace: clampInfo.whitespace,
         paint: snapshot.row(id, .paint), runs: runs, insets: macFieldInsets(snapshot, id),
-        smoothing: MacSmoothing(snapshot, id))
+        smoothing: MacSmoothing(snapshot, id), language: textLanguage(snapshot, id))
       guard let linkText else {
         textView.syncMacIdentifier(identifier ?? "")
         MacParagraph.configure(self, textView, snapshot, id, !inert && !disabled, pointerNone)
@@ -1126,7 +1128,7 @@ extension SessionView {
         let value = authored.flatMap {
           $0.state & macValuedMask != 0 ? Double($0.value) / 1_000_000 : nil
         }
-        progress.configureProgress(value)
+        progress.configureProgress(value, rtl: node.flags & SceneFlag.layoutRtl != 0)
         role = value == nil ? .busyIndicator : .progressIndicator
         subrole = nil
       }
@@ -1170,6 +1172,7 @@ extension SessionView {
             drawBezel: drawBezel, bezels: buttonBezels, spec: faceSpec,
             isRtl: (node.flags & SceneFlag.layoutRtl) != 0, disabled: dim)
           stack?.show(face, snapshot, &fonts)
+          if stack == nil { showLanguage(face, snapshot, owner) }
           tintMacButton(face, snapshot, id)
           configureMacButtonSymbol(face, caption.symbol, leading: caption.leading, snapshot, self)
         } else {

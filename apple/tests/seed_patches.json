@@ -148,6 +148,7 @@
     "keeps-dialog-stack-private",
     "keeps-failure",
     "keeps-first-action-button",
+    "keeps-first-language",
     "keeps-first-spoken",
     "keeps-inactive-dialog",
     "keeps-outgoing-backing",
@@ -225,6 +226,7 @@
     "skips-native-sheet-focus",
     "skips-order",
     "skips-sibling-outlet-order",
+    "snap-forgets-stop",
     "snap-ignores-flick",
     "sorts-dialog-stack",
     "stack-in-own-entry",
@@ -345,8 +347,8 @@
         "progress-keeps-value"
       ],
       "infrastructure": false,
-      "find": "      if let bar = view as? UIProgressView {\n        bar.setProgress(accessValue(id), animated: false)\n      } else if let spinner = view as? UIActivityIndicatorView {\n",
-      "replace": "      if let bar = view as? UIProgressView {\n        if !(seeded(\"progress-keeps-value\") && bar.progress != 0) {\n          bar.setProgress(accessValue(id), animated: false)\n        }\n      } else if let spinner = view as? UIActivityIndicatorView {\n"
+      "find": "      if let bar = view as? UIProgressView {\n        bar.setProgress(accessValue(id), animated: false)\n",
+      "replace": "      if let bar = view as? UIProgressView {\n        if !(seeded(\"progress-keeps-value\") && bar.progress != 0) {\n          bar.setProgress(accessValue(id), animated: false)\n        }\n"
     },
     {
       "file": "../accessibility/Accessibility.swift",
@@ -2329,6 +2331,15 @@
       "replace": "    target.pointee = s.snapAreas.target(\n      id, port, target.pointee, range: range, visible: visible, dragOrigin: origin, flick: flick)\n    if view?.snapDragOrigin == nil, seeded(\"css-snap\") { target.pointee.x += 17 }\n"
     },
     {
+      "file": "SnapRests.swift",
+      "seeds": [
+        "snap-forgets-stop"
+      ],
+      "infrastructure": false,
+      "find": "    for (id, area) in areas {\n",
+      "replace": "    for (id, area) in areas where !host.seeded(\"snap-forgets-stop\") {\n"
+    },
+    {
       "file": "Snap.swift",
       "seeds": [
         "snap-ignores-flick"
@@ -2502,6 +2513,15 @@
       "replace": "      if !host.seeded(\"keeps-first-spoken\") { Self.clear(element) }\n"
     },
     {
+      "file": "LabelLanguage.swift",
+      "seeds": [
+        "keeps-first-language"
+      ],
+      "infrastructure": false,
+      "find": "  shownLanguage(label.attributedText) == host.language(id)\n",
+      "replace": "  host.seeded(\"keeps-first-language\")\n    || shownLanguage(label.attributedText) == host.language(id)\n"
+    },
+    {
       "file": "TextStyle.swift",
       "seeds": [
         "dropped-weight",
@@ -2554,8 +2574,8 @@
       "file": "Typography.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)\n    {\n",
-      "replace": "    if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && !dropUL\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && (!collapse || isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!))\n    {\n"
+      "find": "    if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && typo?.projectsText != true && !hasLanguage(self, id) && !text.contains(\"\\t\")\n      && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)\n    {\n",
+      "replace": "    if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && !dropUL\n      && typo?.projectsText != true && !hasLanguage(self, id) && !text.contains(\"\\t\")\n      && (!collapse || isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!))\n    {\n"
     },
     {
       "file": "Typography.swift",

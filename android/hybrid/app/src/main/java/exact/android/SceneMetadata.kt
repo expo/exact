@@ -59,7 +59,7 @@ const val FIT_NONE = 3
 const val FIT_SCALE_DOWN = 4
 internal const val FIT_MASK = 7
 
-class SceneNode(var id: Int) : AccessSetNode() {
+class SceneNode(var id: Int) : ScrollClipNode() {
     var generation: Int = 0
     var kind: Int = KIND_BOX
     var role: Int = 0
@@ -231,6 +231,7 @@ class SceneNode(var id: Int) : AccessSetNode() {
         textColor = 0; fontSize = 0f; fontWeight = 400; fontFamily = 0; textFlags = 0; maxLines = 0; lineHeight = 0f
         textAlign = 0; opacity = 1f; objectFit = FIT_FILL
         clipEnabled = false; clipX = 0f; clipY = 0f; clipW = 0f; clipH = 0f
+        if (SCROLL_CLIP) resetScrollClip()
         contentWidth = 0f; contentHeight = 0f
         scrollFlags = 0
         quietLo = Float.POSITIVE_INFINITY; quietHi = Float.NEGATIVE_INFINITY
@@ -501,13 +502,19 @@ internal fun SceneState.queueScrollWrites(
     pending: LinkedHashMap<Int, ScrollOwner>?, root: Int, onWrite: (SceneNode) -> Unit = {},
 ): LinkedHashMap<Int, ScrollOwner>? {
     var reports = pending
+    if (SCROLL_SNAP) takeKeptStops(nodes) { canReplayScroll(it, root) }?.let { stops ->
+        reports = (reports ?: LinkedHashMap()).apply { putAll(stops) }
+    }
     for ((id, request) in scrollRequests ?: return reports) {
         if (!request.reportDue) continue
         val node = nodes[id] ?: continue
         if (node.generation != request.generation || !canReplayScroll(node, root)) continue
         request.reportDue = false
         // Placement reports authored vertical writes when it commits the mount.
-        if (LIST_PLACEMENT && !node.reportsScrollX && placements.owns(node)) continue
+        if (LIST_PLACEMENT && !node.reportsScrollX && placements.owns(node)) {
+            if (SNAP_CHANGES) onWrite(node)
+            continue
+        }
         if (reports == null) reports = LinkedHashMap()
         reports[id] = ScrollOwner(node, settled = true)
         onWrite(node)

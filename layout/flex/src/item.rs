@@ -130,7 +130,7 @@ impl Item {
             metrics.min[axis] = metrics.min[axis].max(edge);
             metrics.size[axis] = metrics.size[axis].map(|n| n.max(edge));
         }
-        let auto = s.margin.map(|v| v == LengthValue::Auto);
+        let auto = s.margin.map(|v| v.is_auto());
         let (align, stretch) = s.cross_alignment(parent, other);
         let single_line = parent.flex_wrap == FlexWrap::Nowrap;
         let mut keywords = s.flex_item_keywords;
@@ -157,7 +157,7 @@ impl Item {
             }
         });
         let specified = metrics.size[axis].map(|v| v - metrics.edges[axis]);
-        let auto_basis = s.flex_basis == LengthValue::Auto && keywords.basis().is_none();
+        let auto_basis = s.flex_basis.is_auto() && keywords.basis().is_none();
         let base = explicit.or(specified.filter(|_| auto_basis));
         let measure_cross = leaf_fits_bounds(s, other);
         // A table's height does not cover its caption, or cells that need more.
@@ -186,8 +186,8 @@ impl Item {
         let ratio_inline_bounds = ratio_block && s.has_intrinsic_bounds(0);
         // Like an intrinsic height, a percentage without a basis uses the
         // fitted width to resolve the automatic minimum through the ratio.
-        let unresolved_height = keywords.preferred(1).is_some()
-            || s.size[1] != LengthValue::Auto && metrics.size[1].is_none();
+        let unresolved_height =
+            keywords.preferred(1).is_some() || !s.size[1].is_auto() && metrics.size[1].is_none();
         let ratio_column = ratio_block && c.main == 1;
         let transfer_main_limits = ratio_column && (s.has_intrinsic_bounds(1) || unresolved_height);
         let fit_cross =
@@ -329,14 +329,9 @@ impl Item {
         } else if self.minimum.is_none() {
             let replaced = s.leaf_sizing.is_replaced();
             let cross = 1 - a;
-            // A percentage width or maximum makes a replaced item's least contribution zero,
-            // not its automatic minimum.
-            let cyclic = !s.size[0].is_non_basis() || !s.max_size[0].is_non_basis();
-            let mut suggestion = if replaced && a == 0 && cyclic {
-                max
-            } else {
-                min
-            };
+            // A percentage width or maximum makes a replaced item's least contribution zero, and so
+            // does a native view. Its automatic minimum is still its natural width.
+            let mut suggestion = if replaced && a == 0 { max } else { min };
             if let Some(lower) = self.metrics.ratio(s, a, self.metrics.min[cross]) {
                 suggestion = suggestion.max(lower);
             }
@@ -831,7 +826,7 @@ impl Item {
         }
         let basis = match self.keywords.basis() {
             Some(keyword) => Some(keyword_size(keyword, offer, sizes)),
-            None if s.flex_basis == LengthValue::Auto => preferred,
+            None if s.flex_basis.is_auto() => preferred,
             None => None,
         };
         if let Some(value) = basis {
@@ -850,8 +845,7 @@ impl Item {
         let mut space = self.base_space(s, c, env);
         // A maximum that reaches a replaced item through its ratio and back can lose 1/64 px.
         space.ignore_own_bounds[self.axis] = (self.base.is_none() || s.leaf_sizing.is_replaced())
-            && (s.min_size[self.axis] != LengthValue::Auto
-                || s.max_size[self.axis] != LengthValue::Auto);
+            && (!s.min_size[self.axis].is_auto() || !s.max_size[self.axis].is_auto());
         if let Some(inline) = fitted_inline {
             space.fixed[0] = Some((inline, Definite(true)));
             space.available[0] = Available::Definite(inline);
@@ -1280,9 +1274,9 @@ fn compute_natural_width_item(
 ) -> bool {
     if s.writing.mode != WritingMode::HorizontalTb
         || s.aspect_ratio.is_some()
-        || s.size[0] != LengthValue::Auto
-        || !(s.min_size[0] == LengthValue::Auto || s.min_size[0].is_zero_px())
-        || s.max_size[0] != LengthValue::Auto
+        || !s.size[0].is_auto()
+        || !(s.min_size[0].is_auto() || s.min_size[0].is_zero_px())
+        || !s.max_size[0].is_auto()
         || !non_scrolling_overflow(s)
         || s.block.is_some()
         || !matches!(s.position, Position::Static | Position::Relative)
@@ -1360,7 +1354,7 @@ fn natural_width_flex(
             || cs.has_item_keywords()
             || !non_scrolling_overflow(cs)
             || cs.block.is_some()
-            || (is_row && cs.flex_basis != LengthValue::Auto)
+            || (is_row && !cs.flex_basis.is_auto())
         {
             return false;
         }

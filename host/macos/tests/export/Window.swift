@@ -136,5 +136,11 @@ extension ExactMacAppDelegate {
         "Retry.tsv", "Table.tsv",
       ]
     else { fail("wrong UTF-8 bytes, duplicate panel or lost edits") }
+
+    let copied = URL(fileURLWithPath: stick).appendingPathComponent("\(expectsWorker).tsv")
+    guard MacTextExport.write(Data("first".utf8), to: copied),
+      !MacTextExport.write(Data("later".utf8), to: copied),
+      (try! Data(contentsOf: copied)) == Data("first".utf8)
+    else { fail("an exFAT volume took no copy or lost one") }
   }
 }

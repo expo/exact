@@ -858,6 +858,7 @@ has_font_typography=0
 has_text_box=0
 has_text_decoration=0
 has_text_language=0
+has_scroll_clip=0
 has_atoms=0
 has_atom_press=0
 has_field_decorations=0
@@ -1064,9 +1065,19 @@ echo "$f"
             "keyboard/KeyboardDismissal.kt",
         ),
         (
+            "ScrollClipStub.kt",
+            "has_scroll_clip",
+            "scroll/ScrollClip.kt",
+        ),
+        (
             "ScrollDragsStub.kt",
             "has_scroll_drags",
             "scroll/ScrollDrags.kt",
+        ),
+        (
+            "SnapChangesStub.kt",
+            "has_snap_changes",
+            "scroll/SnapChanges.kt",
         ),
         (
             "PullRefreshStub.kt",
@@ -1222,7 +1233,7 @@ plan_answers() {{
     done
     echo
 }}
-rustflags= app_dir=app
+rustflags= app_dir=app has_audio_level=0
 {questions}
 {flags}
 done

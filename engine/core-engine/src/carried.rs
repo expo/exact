@@ -70,7 +70,7 @@ pub(super) fn column_text(set: &dyn Set, key: PropId) -> Option<&Text> {
     exact_native,
     feature = "form-controls"
 ))]
-fn number(set: &dyn Set, key: PropId) -> Option<f64> {
+pub(super) fn number(set: &dyn Set, key: PropId) -> Option<f64> {
     match set.get(key as u16)? {
         Value::Int(n) => Some(*n as f64),
         Value::Float(bits) => Some(f64::from_bits(*bits)).filter(|n| n.is_finite()),
@@ -818,9 +818,10 @@ pub(super) fn transform_row(
         // Scaling around P with a centre-anchored layer adds (P - centre) * (1 - scale).
         tx += x * (1. - scale);
         ty += y * (1. - scale_y);
-        // Recomputing the pivot on resize is not a translate transition.
+        // Recomputing the pivot on resize is not a translate transition. The pivot follows the
+        // clock of the scale or of the height.
         policy.transitions &= !4;
-        if policy.transitions & 1 != 0 {
+        if policy.transitions & 9 != 0 {
             policy.transitions |= 32;
         }
     }
@@ -1375,6 +1376,40 @@ pub(super) fn advisory(
     }
     let hint = hint.try_string()?;
     Ok((!hint.is_empty()).then_some(hint))
+}
+
+#[cfg(all(exact_access_options, not(exact_host_appkit)))]
+pub(super) fn places_touch(set: &dyn Set) -> bool {
+    column_text(set, PropId::AccessibilityActivationPoint).is_some()
+}
+
+/// What the accessibility of Apple's platforms reads beside the advice, which it follows:
+/// the names for Voice Control, then where a touch of VoiceOver starts. The point is a share
+/// of the width and an offset, then the same of the height. U+0001 stands before each part.
+#[cfg(exact_access_options)]
+pub(super) fn access_options(
+    advice: Option<String>,
+    set: Option<&dyn Set>,
+) -> Result<Option<String>, exact_core::CoreFault> {
+    let text = |id| {
+        let text = set.and_then(|s| column_text(s, id));
+        Ok::<_, exact_core::CoreFault>(
+            text.map(|t| t.try_string())
+                .transpose()?
+                .unwrap_or_default(),
+        )
+    };
+    let labels = text(PropId::AccessibilityInputLabels)?;
+    let point = text(PropId::AccessibilityActivationPoint)?;
+    let point = exact_schema::activation_point::parse(&point);
+    if labels.is_empty() && point.is_none() {
+        return Ok(advice);
+    }
+    let mut row = advice.unwrap_or_default() + "\u{1}" + &labels;
+    if let Some([x, y]) = point {
+        row += &format!("\u{1}{} {} {} {}", x.0, x.1, y.0, y.1);
+    }
+    Ok(Some(row))
 }
 
 pub(super) fn display_fields(
