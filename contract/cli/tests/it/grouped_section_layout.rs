@@ -345,3 +345,77 @@ fn a_component_can_require_the_title_and_value_layout() {
     let plain = contract::compile(&src("column\n      column", "text name")).unwrap_err();
     assert!(plain.message.contains("grouped `listStyle`"), "{plain}");
 }
+
+const PAIR: &str = "dl\n  dt\n    text \"Meaning\"\n  dd\n    text \"Cat\" line-clamp=1";
+
+fn in_section(row: &str) -> String {
+    let row = row.replace('\n', "\n    ");
+    app(
+        "",
+        &format!("list listStyle=\"inset-grouped\"\n  section\n    {row}"),
+    )
+}
+
+/// The plan's images and the `semanticTag`s of a description list.
+fn images_and_terms(plan: &exact_plan::Plan) -> (usize, usize) {
+    use exact_core_plan::BindingKey as _;
+    let images = plan
+        .nodes
+        .iter()
+        .filter(|node| node.node_type == exact_kernel_style::NodeType::Image as u8);
+    let terms = plan.bindings.iter().filter(|b| {
+        b.is_prop(exact_kernel_style::PropId::SemanticTag)
+            && matches!(b.direct_text(plan), Some("dl" | "dt" | "dd"))
+    });
+    (images.count(), terms.count())
+}
+
+#[test]
+fn a_description_pair_is_a_value_row() {
+    let nested = PAIR.replace('\n', "\n  ");
+    for (row, images) in [
+        (PAIR.to_owned(), 0),
+        (format!("link href=\"/meaning\"\n  {nested}"), 1),
+        (
+            format!("link href=\"/meaning\"\n  image \"symbol:star\" alt=\"\"\n  {nested}"),
+            2,
+        ),
+        (
+            format!("link href=\"/meaning\"\n  {nested}\n  image \"symbol:forward-chevron\" alt=\"\""),
+            1,
+        ),
+        (
+            format!("link href=\"/meaning\"\n  {nested}\n  if on\n    image \"symbol:forward-chevron\" alt=\"\""),
+            1,
+        ),
+        (format!("row\n  image \"symbol:star\" alt=\"\"\n  {nested}"), 1),
+    ] {
+        let plan = contract::compile(&in_section(&row)).unwrap();
+        assert_eq!(images_and_terms(&plan), (images, 0), "{row}");
+        let (first, rest) = row.split_once('\n').unwrap();
+        let required = format!("{first} requires=\"value-row\"\n{rest}");
+        let required = contract::compile(&in_section(&required)).unwrap();
+        assert_eq!(required.encode(), plan.encode(), "{row}");
+    }
+}
+
+#[test]
+fn other_description_lists_keep_their_elements() {
+    let two = format!("{PAIR}\n  dt\n    text \"Gender\"\n  dd\n    text \"Feminine\"");
+    let grid = PAIR.replacen("dl", "dl display=\"grid\"", 1);
+    let button = PAIR.replace("text \"Cat\" line-clamp=1", "button \"Cat\"");
+    for (row, terms) in [(two, 5), (grid, 3), (button, 3)] {
+        let plan = contract::compile(&in_section(&row)).unwrap();
+        assert_eq!(images_and_terms(&plan), (0, terms), "{row}");
+    }
+    let outside = contract::compile(&app("", PAIR)).unwrap();
+    assert_eq!(images_and_terms(&outside), (0, 3));
+}
+
+#[test]
+fn a_link_stands_around_its_description_list() {
+    let inside = "dl\n  link href=\"/meaning\"\n    text \"Meaning\"";
+    let error = contract::compile(&in_section(inside)).unwrap_err();
+    assert_eq!(error.id, "lower-dl-content");
+    assert!(error.message.contains("put the `link` around"), "{error}");
+}

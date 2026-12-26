@@ -346,3 +346,24 @@ fn seeded_no_reader_means_no_tree() {
     click(&mut display, "more");
     assert_eq!(places(&display), 0);
 }
+
+#[test]
+fn a_description_pair_in_a_grouped_list_is_one_stop() {
+    let source = r#"component App:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        dl:
+          dt:
+            text "Meaning"
+          dd:
+            text "Cat"
+"#;
+    let mut display = open(source);
+    let watch = read(&mut display);
+    let tree = watch.tree();
+    named(&tree, "Meaning, Cat");
+    let all = outline(&tree);
+    let texts = ["Meaning", "Cat"];
+    assert!(!all.iter().any(|(_, name)| texts.contains(name)), "{all:?}");
+}
