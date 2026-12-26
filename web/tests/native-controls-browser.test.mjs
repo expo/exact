@@ -190,6 +190,24 @@ test('a group that leaves after the choice is written fails that check', async (
   const late = s => once(s, "||node.localName==='optgroup'", '');
   expect(await page('select-groups', choiceGroups, late)).not.toEqual(groupRows);
 });
+test('an option in a disabled group is no default choice', async () => {
+  await page('select-group-default', async (e, send) => {
+    const value = () => e("document.querySelector('select').value");
+    const toggle = async () => { await pointer(e, send, '[data-testid=toggle]'); return value(); };
+    expect(await value()).toBe('basic');
+    expect(await toggle()).toBe('listening');
+    expect(await toggle()).toBe('basic');
+  });
+});
+test('a button renames and enables a group on a page with no other control', async () => {
+  await page('select-group-heading', async (e, send) => {
+    const group = () => e("(({label, disabled, ariaLabel}) => [label, disabled, ariaLabel])(document.querySelector('optgroup'))");
+    expect(await group()).toEqual(['Suggested', true, null]);
+    expect(await e("document.querySelector('select').value")).toBe('basic');
+    await pointer(e, send, '[data-testid=rename]');
+    expect(await group()).toEqual(['For you', false, null]);
+  });
+});
 async function key(send,key,code,number){await send('Input.dispatchKeyEvent',{type:'keyDown',key,code,windowsVirtualKeyCode:number,...(key==='Enter'?{text:'\r'}:{})});await send('Input.dispatchKeyEvent',{type:'keyUp',key,code,windowsVirtualKeyCode:number})}
 async function pointer(e,send,selector,fraction=0.5){const [x,y]=await e(`(()=>{const b=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return [b.x+8+(b.width-16)*${fraction},b.y+b.height/2]})()`);await send('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',clickCount:1});await send('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',clickCount:1})}
 test('activation shares a rejected boolean with the change listener',async()=>{await page('checkbox-activation',async(e,send)=>{await e(`document.querySelector('input').focus()`);await key(send,' ','Space',32);expect(await e(`document.querySelector('[data-testid=seen]').textContent`)).toBe('true');expect(await e(`document.querySelector('input').checked`)).toBe(false)})});

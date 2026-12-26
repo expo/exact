@@ -234,6 +234,11 @@ fn an_option_group_stands_in_a_select_with_a_label_and_options() {
             "takes no `color`",
         ),
         (
+            format!("style Red:\n  color=\"red\"\n\n{}", select(&format!("optgroup label=\"A\" class=Red:\n        {option}"))),
+            "lower-attr-tag",
+            "takes no `class`",
+        ),
+        (
             app("button \"Go\" label=\"A\""),
             "lower-unknown-attr",
             "`aria-label`",
@@ -243,4 +248,18 @@ fn an_option_group_stands_in_a_select_with_a_label_and_options() {
         assert_eq!(found, id, "{source}{message}");
         assert!(message.contains(text), "{source}{message}");
     }
+}
+
+#[test]
+fn the_lint_beside_another_error_knows_the_label_of_a_group() {
+    let lint = |view: &str| -> Vec<_> {
+        let source = format!("component App:\n  view:\n    {view}\n");
+        contract_lower::lint(&contract_syntax::parse(&source).unwrap())
+            .into_iter()
+            .map(|e| e.id)
+            .collect()
+    };
+    let group = "select aria-label=\"Type\":\n      optgroup label=\"A\":\n        option \"Basic\" value=\"basic\"";
+    assert!(lint(group).is_empty(), "{:?}", lint(group));
+    assert_eq!(lint("button \"Go\" label=\"A\""), ["lower-unknown-attr"]);
 }

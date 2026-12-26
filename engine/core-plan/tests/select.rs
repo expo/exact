@@ -158,4 +158,20 @@ fn native_hosts_refuse_a_heading_by_name() {
     for host in [AndroidCanvas, Gtk, UIKit, AppKit] {
         assert_eq!(refused(host), ["select.optgroup"]);
     }
+    // The iOS and Android builds admit their plans here, and refuse a group of fixed options too.
+    let fixed = compile(
+        r#"component App:
+  view:
+    select aria-label="Type":
+      optgroup label="Installed":
+        option "Basic" value="basic"
+"#,
+    );
+    for error in [
+        exact_core_link::admit_ios(&fixed, false).map(drop),
+        exact_core_link::emit_android(&fixed).map(drop),
+    ] {
+        let error = error.unwrap_err();
+        assert!(error.contains("select.optgroup"), "{error}");
+    }
 }

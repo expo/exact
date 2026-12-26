@@ -915,8 +915,22 @@ fn select_groups_publish_as_optgroup_elements() {
     let (listening, _) = listening.split_once(">Listening<").unwrap();
     assert!(listening.contains(" selected"), "{html}");
 
-    let source = include_str!("fixtures/select-groups.contract");
-    publish("select-groups", source, false);
+    for (name, source) in [
+        (
+            "select-groups",
+            include_str!("fixtures/select-groups.contract"),
+        ),
+        (
+            "select-group-default",
+            include_str!("fixtures/select-group-default.contract"),
+        ),
+        (
+            "select-group-heading",
+            include_str!("fixtures/select-group-heading.contract"),
+        ),
+    ] {
+        publish(name, source, false);
+    }
     let plain = publish_one(
         "select-plain",
         include_str!("fixtures/native-select.contract"),
