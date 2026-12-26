@@ -880,7 +880,13 @@ Android 17 a person can take the access away in Settings.
 
 The app's own requests use HTTPS, which few devices at home speak. For
 `http://${host}:${port}`, call the device from an [app-owned
-module](AUTHORING.md).
+module](AUTHORING.md):
+
+- On iOS and macOS, set `appTransportSecurity.allowsLocalNetworking` to `true`
+  under `host.ios` and `host.macos` in `app.json`. `URLSession` then accepts
+  plain HTTP to local hosts.
+- On Android, open a `Socket`. The system's HTTP clients refuse plain HTTP in a
+  built app.
 
 In `app.test.contract`, send the services with `answer events`.
 
