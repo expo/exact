@@ -90,7 +90,11 @@ pub fn text_method(name: &str) -> Option<TextMethod> {
 pub fn appkit_command(name: &str) -> bool {
     matches!(
         name,
-        "hideWindow" | "setWindowOpacity" | "exitFullscreen" | PAGE_ZOOM_COMMAND
+        "hideWindow"
+            | "setWindowOpacity"
+            | "exitFullscreen"
+            | "requestFullscreen.window"
+            | PAGE_ZOOM_COMMAND
     )
 }
 
@@ -150,10 +154,10 @@ pub use runs::{any_run, pads_runs, run_binds};
 pub use sites::literal_text;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, cuts_middle,
-    enclosing_row, file_inputs, follows_box_around, gaps_lines, handles, keyboard_dismissal,
-    mount_parents, needs_clips, needs_date_picker, needs_slider_text, needs_switch, needs_toggle,
-    node_bindings, permanent_title, plain_line, range_input, range_inputs, shrinks_one_line,
-    sizing_titles, BindingKey, Site,
+    enclosing_row, file_inputs, follows_box_around, gaps_lines, handles, hosts_spinbutton,
+    keyboard_dismissal, mount_parents, needs_clips, needs_date_picker, needs_slider_text,
+    needs_switch, needs_toggle, node_bindings, own_spinbutton, permanent_title, plain_line,
+    range_input, range_inputs, shrinks_one_line, sizing_titles, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -798,7 +802,8 @@ impl Links {
                         && (!matches!(rule, Lower::Style(exact_core::style_ir::StylePropId::WRITING_MODE)) || self.native.is_some_and(|n| n.vertical_text))
                         // A terminal cell has one size.
                         && (!cfg!(exact_text_fit) || !terminal || key != "style.fit")
-                        && (host == AdmissionHost::UIKit || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16 || *id == crate::vocab::StyleId::TextShadow as u16))
+                        && (matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16))
+                        && (host == AdmissionHost::UIKit || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::TextShadow as u16))
                         && (host != AdmissionHost::Portable || uikit || spacing || !matches!(rule, Lower::Style(p) if p.scroll_spacing()))
                         && (appkit || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
                 })

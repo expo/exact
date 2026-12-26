@@ -10,6 +10,8 @@ To animate a sibling as a card scrolls into view, set `timeline-scope="--card"` 
 
 A `scale` can give separate horizontal and vertical factors, as in `scale="0.4 0.55"`, on a box and in a keyframe. A single factor applies to both axes. With `animation`, the browser runs the rule as CSS.
 
+A `transform` on a box takes up to 8 of CSS's 2D functions in any order, as in `transform="skewX(-3deg) scaleY(1.06)"`, and is written to the page as CSS. It animates with `transition="transform 300ms ease"` and in a keyframe.
+
 Use `-exact-exit-animation="fade 200ms linear both"` with a `keyframes fade` rule that ends at `opacity=0`. Use a literal or choose between complete strings.
 
 A finite exit works in nested `if` branches, keyed rows, routed pages and embedded views. Exit keyframes take the same properties as entry keyframes, including border colors, `box-shadow` and `font-variation-settings`.

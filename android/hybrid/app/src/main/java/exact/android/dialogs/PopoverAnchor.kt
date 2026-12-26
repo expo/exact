@@ -26,8 +26,14 @@ internal fun ExactDialogHost.placePopovers(insets: ExactWindowInsets) {
         val corner = IntArray(2).also((hostCanvas().parent as View)::getLocationInWindow)
         free.offset(corner[0], corner[1])
         val (width, height) = record.lastCardW to record.lastCardH
-        val box = shownBox(place.box, whole) ?: shownBox(place.button, whole)
-        val at = box?.let { placeBeside(place.area, it, width, height, free) }
+        val atPoint = place.box == POINT
+        val box = if (atPoint) pressedPoint(place) else shownBox(place.box, whole) ?: shownBox(place.button, whole)
+        val area = when {
+            !atPoint -> place.area
+            (hostCanvas().scene.nodes[record.spec.node]?.flags ?: 0) and FLAG_LAYOUT_RTL != 0 -> BELOW_LEFT
+            else -> BELOW_RIGHT
+        }
+        val at = box?.let { placeBeside(area, it, width, height, free) }
             ?: intArrayOf((free.left + free.right - width) / 2, (free.top + free.bottom - height) / 2)
         val now = window.attributes
         if (now.gravity == TOP_LEFT && now.x == at[0] && now.y == at[1]) continue
@@ -42,6 +48,23 @@ internal fun ExactDialogHost.placePopovers(insets: ExactWindowInsets) {
 
 /** What the session sends for a box that leaves in the press that closes its popover. */
 private const val HOLD = -1
+
+/** What the session sends for a menu that a finger asked for. Two page coordinates follow. */
+private const val POINT = -2
+
+/** `bottom span-right` and `bottom span-left`, as `anchors::area` writes them. */
+private const val BELOW_RIGHT = 2 or (4 shl 3)
+private const val BELOW_LEFT = 2 or (3 shl 3)
+
+/** The point that was pressed, in the app's window. */
+private fun ExactDialogHost.pressedPoint(place: ExactDialogHost.PopoverPlace): Rect {
+    val page = hostCanvas()
+    val origin = IntArray(2).also(page::getLocationOnScreen)
+    val window = IntArray(2).also(activity.window.decorView::getLocationOnScreen)
+    val x = (Float.fromBits(place.button) * page.density).roundToInt() + origin[0] - window[0]
+    val y = (Float.fromBits(place.area) * page.density).roundToInt() + origin[1] - window[1]
+    return Rect(x, y, x, y)
+}
 
 private const val TOP_LEFT = Gravity.TOP or Gravity.LEFT
 

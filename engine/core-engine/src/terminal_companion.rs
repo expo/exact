@@ -324,7 +324,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     | RemoveAllRanges | ScrollBy(..) | Reveal(..) => continue,
                     FocusWindow => ("focus", Vec::new()),
                     HideWindow => ("hideWindow", Vec::new()),
-                    ExitFullscreen => ("exitFullscreen", Vec::new()),
+                    Fullscreen(true) => ("requestFullscreen", Vec::new()),
+                    Fullscreen(false) => ("exitFullscreen", Vec::new()),
                     SetWindowOpacity(bits) => {
                         let value = Value::Number(f32::from_bits(bits).into());
                         ("setWindowOpacity", alloc::vec![value])
@@ -699,12 +700,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .into_iter()
             .filter_map(|(name, args)| crate::EditorCommand::read(&name, &args))
             .collect()
-    }
-
-    /// Whether an action called `preventDefault()` since this was last asked.
-    pub fn take_prevented(&mut self) -> bool {
-        let session = self.session.as_mut();
-        session.is_some_and(|s| !s.drain_named_commands("preventDefault").is_empty())
     }
 
     /// Whether an action called `close()` since this was last asked.

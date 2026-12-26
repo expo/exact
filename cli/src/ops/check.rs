@@ -193,7 +193,8 @@ pub fn run(request: &Request) -> Outcome {
     if request.flag("grammar-treesitter") {
         let grammar = contract_lower::editor_grammar::generate_treesitter_grammar();
         return Outcome::new(
-            json!({ "file": null, "ok": true, "errors": 0, "holes": [], "grammar": Value::String(grammar.clone()) }),
+            json!({ "file": null, "ok": true, "errors": 0, "holes": [], "grammar": Value::String(grammar.clone()),
+                "highlights": contract_lower::editor_grammar::generate_treesitter_highlights() }),
             grammar,
         );
     }
@@ -796,6 +797,13 @@ fn check_report(
                     }
                     (_, "android", "value.style.rotate" | "value.style.rotate_axis") => {
                         Some(CANVAS_ROTATION.into())
+                    }
+                    (_, "android", "value.style.filter") => {
+                        Some(exact_core_link::ANDROID_FILTER_REPAIR.into())
+                    }
+                    (_, "android", "style-binding.computed") => {
+                        exact_core_link::uikit_filter_repair(&plan, count, remaining?)
+                            .map(|_| exact_core_link::ANDROID_FILTER_REPAIR.into())
                     }
                     (_, "android", "prop.navigationDetent") => Some(ANDROID_DETENT.into()),
                     _ => exact_macos::format_refusal_guidance(k).1,

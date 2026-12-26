@@ -1213,6 +1213,44 @@ component App:
 }
 
 #[test]
+fn seeded_linux_checks_an_app_with_documents_and_a_web_page() {
+    let source = r#"component App:
+  state said = "Nothing yet"
+  action heard(text: string):
+    said = text
+  action greet:
+    postMessage("Hello", "deck")
+  action again:
+    reload("status")
+  view:
+    column:
+      iframe src="/deck/index.html" id="deck" sandbox="allow-scripts" message=heard width="100%"
+      text said
+      button "Greet" press=greet
+      iframe src="data:text/html,<p>Terms</p>" sandbox="" width="100%"
+      iframe src="https://status.example.com/" id="status" sandbox="allow-scripts" width="100%" height=300
+      button "Load again" press=again
+"#;
+    let page: (&str, &[u8]) = ("deck/index.html", b"<p>Deck</p>");
+    let (check, _) = run(
+        "exact check linux",
+        &[("app.contract", source.as_bytes()), page],
+    );
+    assert_eq!(check.verdict, Verdict::Pass, "{:?}", check.findings);
+    let file = source.replace("https://status.example.com/", "file:///etc/passwd");
+    let (check, _) = run(
+        "exact check linux",
+        &[("app.contract", file.as_bytes()), page],
+    );
+    assert_eq!(check.verdict, Verdict::Findings);
+    assert!(
+        check.findings[0].message.contains("iframe"),
+        "{:?}",
+        check.findings
+    );
+}
+
+#[test]
 fn macos_reader_refuses_remote_frames_on_every_developer_host() {
     let files: Files = &[(
         "app.contract",

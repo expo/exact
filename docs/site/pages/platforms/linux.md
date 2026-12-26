@@ -108,6 +108,53 @@ For an app with a collection, add `origin` to the features, and for one with an 
 
 It adds about 85 KB to every app you build that opens a window with commands. Leave it out if none of your apps has a status item.
 
+## Show a page in an iframe
+
+An `iframe` shows an HTML file of the app, a `data:text/html` source or a page of the web between the native elements.
+
+```contract
+component App:
+  state said = "Nothing yet"
+  action heard(text: string):
+    said = text
+  action greet:
+    postMessage("Hello", "deck")
+  action again:
+    reload("status")
+  view:
+    column:
+      iframe src="/deck/index.html" id="deck" sandbox="allow-scripts" message=heard width="100%"
+      text said
+      button "Greet" press=greet
+      iframe src="https://status.example.com/" id="status" sandbox="allow-scripts" width="100%" height=300
+      button "Load again" press=again
+```
+
+- A document of the app needs `sandbox=""`, or `sandbox="allow-scripts"` with a `message` action. Without a `height`, the `iframe` is as tall as its document. The document loads nothing from the web. All HTML files together can have 4 MB.
+- A document sends a text to the app with `parent.postMessage(text, "*")`. A text from `postMessage` in the app arrives as a `message` event in the document. The limits are those [on Windows](windows.md#exchange-messages-with-a-document).
+- A page of the web needs an `https://` address. It runs scripts only with `allow-scripts`. Give the `iframe` a `height`.
+- `load` runs once each time the page has loaded.
+- A page of the web stays on its own site, which is the first one that answers. Its server can send the `iframe` on to another `https://` address, and not to an `http://` one. A link that the person presses and that leads elsewhere opens in their browser, also from a document of the app. A page opens no window, saves no file and reads no file of the computer.
+- All pages of the app share one private session, which ends with the app. To keep the cookies and storage of a web page, add `allow-same-origin` to its `sandbox` and set `app.id` in `app.json`.
+- Tab goes into the page and out of it. The wheel scrolls the app while the pointer is over a document that shows in full.
+
+The check refuses `navigate`, the other events that report where a page goes, and `close`. An app with a collection, an account, Rust packages or queries, live activities, `exactDelivery()`, signed updates, server regions or a game cannot have an `iframe` on Linux.
+
+An app with an `iframe` needs presenters with the `reader` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,reader,wayland-desktop --bins
+```
+
+Pages appear through WebKitGTK, which the app opens with its first `iframe`. A `.deb` of the app installs it. To run the app in another way, install these packages:
+
+| System | Packages |
+| --- | --- |
+| Debian 13, Ubuntu 24.04 or later | `libwebkitgtk-6.0-4 bubblewrap xdg-dbus-proxy` |
+| Fedora | `webkitgtk6.0` |
+
+If WebKitGTK is not installed, the place of the `iframe` names the package, the terminal prints the same line once, and the rest of the app works. WebKitGTK runs pages in a sandbox. Where the system does not let bubblewrap start one, as on Ubuntu 24.04 with its usual AppArmor settings, the place of the `iframe` says so and shows no page.
+
 ## Show large photos
 
 An `image` can show a JPEG straight from a phone or a camera, from the web, from the app's package or from a file that the person chose. Nothing needs to be set. Linux reads it at 1/2, 1/4 or 1/8 of its size, the smallest that still covers the box on the display, and reads it again when the box grows. The layout keeps the size of the original, and the photo is turned as the camera recorded.

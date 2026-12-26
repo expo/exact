@@ -179,12 +179,23 @@ fn a_button_keeps_the_width_of_the_longest_title_it_names() {
     column width=300 align-items="start":
       button (shown ? "Hide" : "Reveal character") press=flip testId="kept" -exact-sizing-titles=["Hide", "Reveal character"]
       button (shown ? "Hide" : "Reveal character") testId="plain"
+      button testId="marked" -exact-sizing-titles=["Hide", "Reveal character"]:
+        image "symbol:search"
+        text (shown ? "Hide" : "Reveal character")
+      button testId="plain-marked":
+        image "symbol:search"
+        text (shown ? "Hide" : "Reveal character")
 "##,
     );
     let long = bounds(&display, "kept")[2];
     assert_eq!(long, bounds(&display, "plain")[2]);
+    let marked = bounds(&display, "marked")[2];
+    assert_eq!(marked, bounds(&display, "plain-marked")[2]);
+    assert!(marked > long);
     click(&mut display, "kept");
     assert_eq!(bounds(&display, "kept")[2], long);
+    assert_eq!(bounds(&display, "marked")[2], marked);
+    assert!(bounds(&display, "plain-marked")[2] < marked);
     assert!(bounds(&display, "plain")[2] < long);
 }
 

@@ -175,6 +175,7 @@ pub fn stepper(attrs: &[Attr]) -> Option<&Attr> {
 pub fn payload_control(tag: &str, attrs: &[Attr]) -> Option<&'static str> {
     match tag {
         "iframe" => Some("iframe"), // its `navigate=` is the guest's (LLP 1020.002 D2)
+        "image" => Some("image"),
         "button" => (attrs.iter().rev().find(|a| a.name == "-exact-menu"))
             .filter(|a| matches!(&a.value, Expr::Str(menu, _) if menu == "selection"))
             .map(|_| "selection"),
