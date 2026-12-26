@@ -49,8 +49,21 @@ impl Compiled {
             })
             .unwrap_or_default()
             .missing;
-        let named = missing.into_keys().map(|key| {
-            let sites = sites.remove(&key).unwrap_or_default();
+        let named = missing.into_keys().flat_map(|key| {
+            // The key of a computed style does not name the style, so its bindings do.
+            let mut styles = BTreeMap::<String, BTreeSet<AdmissionSite>>::new();
+            for site in sites.remove(&key).unwrap_or_default() {
+                let name = self.computed_style(&key, site).unwrap_or(key.clone());
+                styles.entry(name).or_default().insert(site);
+            }
+            if styles.is_empty() {
+                styles.insert(key.clone(), BTreeSet::new());
+            }
+            styles
+                .into_iter()
+                .map(move |(name, sites)| (key.clone(), name, sites))
+        });
+        let named = named.map(|(key, name, sites)| {
             let mut ranges = self.map.admission_ranges(&self.plan, &sites);
             if ranges.is_empty() {
                 ranges = self.map.admission_key_ranges(&self.plan, host, &key);
@@ -62,7 +75,7 @@ impl Compiled {
                     (file, at.line)
                 })
                 .collect();
-            let mut text = written(&key);
+            let mut text = written(&name);
             for (i, (file, line)) in places.iter().enumerate() {
                 text += if i == 0 { " (" } else { ", " };
                 text += &format!("{file}:{line}");
@@ -74,6 +87,19 @@ impl Compiled {
             (key, nodes, text)
         });
         named.collect()
+    }
+
+    fn computed_style(&self, key: &str, site: AdmissionSite) -> Option<String> {
+        let (AdmissionSite::Binding(id) | AdmissionSite::NodeBinding(_, id)) = site else {
+            return None;
+        };
+        let row = self.plan.binding(id);
+        let mut styles = StyleId::ALL
+            .into_iter()
+            .filter(|style| row.is_style(*style));
+        key.ends_with("style-binding.computed")
+            .then(|| styles.next())?
+            .map(|style| format!("style.{}", style.name()))
     }
 
     fn declarations(&self, key: &str, sites: &BTreeSet<AdmissionSite>) -> BTreeSet<u32> {

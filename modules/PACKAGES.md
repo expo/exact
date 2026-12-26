@@ -39,7 +39,8 @@ On **iOS, Android, macOS and Linux**, Contract can call
   can use [`@exact/passkeys`](#exactpasskeys). On iOS, the app must also omit
   Canvas drawers and `worlds`.
 - Standalone macOS and Android apps without collections can call
-  `scheduleLocal`. Those Android apps can also call `cancelLocal`.
+  `scheduleLocal`. Those Android apps can also call `cancelLocal`,
+  `subscribePush` and `unsubscribePush`.
 - On Linux, ordinary apps and device-local collections can call
   `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
@@ -117,7 +118,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
 | iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate` and `translationStatus` |
-| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal` and `cancelLocal` |
+| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush` |
 | macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `translate` and `translationStatus` |
 
 An operation that needs a press runs only from a Contract action. Importing
@@ -882,7 +883,8 @@ component App:
 ### `@exact/notifications`
 
 The web supports local reminders and Web Push. Standalone macOS and Android
-apps without collections support `scheduleLocal`, and Android `cancelLocal`. Linux also supports device-local
+apps without collections support `scheduleLocal`, and Android `cancelLocal`
+and [push through Firebase](#push-on-android). Linux also supports device-local
 collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.package`,
 `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
 calls such as `startActivity`. Linux reminder windows also exclude command
@@ -899,7 +901,7 @@ registration with Apple Push Notification service (APNs).
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
 
-`PushSubscription` is `{ token: string, apnsEnvironment: string? }`.
+`PushSubscription` is `{ token: string, apnsEnvironment: string?, provider: string? }`.
 
 Add `@exact/notifications` to `packages` and `notifications.deliver` to
 `grants` in `app.json`. To ask for permission and show a notification,
@@ -1047,30 +1049,99 @@ or a reply, the test fails when the app calls `scheduleLocal`.
 #### Register for push
 
 Add `notifications.push` to `grants`. On iOS, enable push on the app identifier
-and use a matching provisioning profile. On the web, set the public key as
-described below. Request registration from a button press.
+and use a matching provisioning profile. On Android, add Firebase, and on the
+web, set the public key, as described below. Request registration from a button
+press.
 
 ```contract
 use PushSubscription, subscribePush, unsubscribePush from "@exact/notifications"
+
+source saveToken(token: string, provider: string, environment: string) -> bool:
+  url "https://api.example.com/phones"
+  method "POST"
+  body json
+
 component Alerts:
-  mutation registered as shape PushSubscription
+  state on = false persist
+  mutation registered as shape PushSubscription then report
+  mutation saved as shape bool
   action enable:
+    on = true
     send registered = subscribePush()
   action disable:
+    on = false
     unsubscribePush()
+  action renew:
+    if on:
+      send registered = subscribePush()
+  action report:
+    match registered:
+      case some(phone):
+        send saved = saveToken(phone.token, phone.provider ?? "", phone.apnsEnvironment ?? "")
+      case none:
+        on = false
+  task launch mount:
+    after(1, renew)
   view:
     column:
       button "Enable alerts" press=enable
       button "Stop alerts" press=disable
 ```
 
-On iOS, send the returned hex token and `apnsEnvironment` to your service
-over HTTPS. The development build uses `sandbox` and a distribution
-build uses `production`. Refresh registration on subsequent launches.
+Add the origin of your service to `grants`. A token can change, so this app
+registers again at each launch while alerts are on. `provider` is `"apns"` on
+iOS and `"fcm"` on Android, so your service knows which of them takes the
+token.
+
+On iOS, `token` is a hex string. The development build answers `sandbox` in
+`apnsEnvironment` and a distribution build `production`.
 Unregistering applies to the app on this device. Remove the token
 from your server when the user opts out. The OS delivers visible alerts.
 Silent background wakes and notification actions are outside this API.
 See [Registering your app with APNs](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns).
+
+#### Push on Android
+
+Messages arrive through [Firebase Cloud Messaging](https://firebase.google.com/docs/cloud-messaging),
+on phones with Google Play services. Add the app to a Firebase project under
+its package name, which is `host.android.applicationId` or `app.id`. Save the
+`google-services.json` that Firebase gives you beside `app.json`, and explain
+`android.permission.POST_NOTIFICATIONS` under `permissions`. The build needs
+Gradle on `PATH` and downloads Firebase once. Only an app that calls
+`subscribePush` or `unsubscribePush` contains it.
+
+`subscribePush()` asks for permission if needed and returns the registration
+token of this phone. Firebase can
+[replace it](https://firebase.google.com/docs/cloud-messaging/manage-tokens),
+and the next call returns the new one. `unsubscribePush()` deletes it.
+
+Send messages with the [HTTP v1 API](https://firebase.google.com/docs/cloud-messaging/send/v1-api):
+
+```json
+{
+  "message": {
+    "token": "<token>",
+    "notification": { "title": "Fire", "body": "House 12" },
+    "data": { "navigate": "/alarms/12" },
+    "android": { "priority": "high", "notification": { "channel_id": "urgencies", "tag": "house-12" } }
+  }
+}
+```
+
+The message shows whether the app is open, in the background or closed.
+`channel_id` names a channel that `app.json` declares. Without one, or with one
+that `app.json` lacks, the message shows on the channel `default`. A tap opens
+the route in `navigate`, as `tapUrl` does for a reminder. A message replaces an
+earlier one with the same `tag`. While the app is not open, the small icon is
+your app icon, drawn in one color. Android delivers nothing to an app that the
+person stopped in Settings, until they open it.
+
+A message without `notification` can also show: put `title`, `body`,
+`channelId`, `tag` and `navigate` in `data`. Without a title and a body it
+shows nothing and does not run the app's code.
+
+The app gets no event for a message. Read the new data in the route that the
+tap opens, and when `page.visibilityState` becomes `"visible"`.
 
 #### Web Push
 
@@ -1087,7 +1158,8 @@ directory, leaving the page's own worker in place.
 `PermissionDenied` and a browser without Web Push gives `Unavailable`.
 Send `token` to your server over HTTPS. It holds the browser's
 [subscription](https://developer.mozilla.org/en-US/docs/Web/API/PushManager/subscribe)
-as JSON with an endpoint and keys. The web leaves `apnsEnvironment` empty.
+as JSON with an endpoint and keys. The web leaves `apnsEnvironment` and
+`provider` empty.
 When the user opts out, call `unsubscribePush()` and remove the subscription
 on your server.
 
