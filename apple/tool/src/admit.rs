@@ -7,7 +7,7 @@ use exact_apple_stamp::classify::{touch_action_refusal, TOUCH_ACTION_HINT};
 pub use exact_apple_stamp::popovers::last_prop;
 use exact_apple_stamp::popovers::{self, all_closed_words, node_scope, single_constant_word};
 use exact_core_link::{self as link, PaintGap, COMPUTED, FILTER_VALUE};
-use exact_core_plan::{AdmissionSite, BindingKey};
+use exact_core_plan::{hosts_spinbutton, AdmissionSite, BindingKey};
 use exact_diag::Range;
 use exact_module_schema::local as modules;
 use exact_plan::{NodesId, NodesRow, Plan};
@@ -212,6 +212,7 @@ fn minute_picker_supported(plan: &Plan, node: &NodesRow) -> bool {
         })
 }
 
+pub const SPINBUTTON_REPAIR: &str = "Write the role on a `column`, `row` or `view` with `tabindex=0` and a `keydown` handler for `ArrowUp` and `ArrowDown`, and without `press`.";
 pub const DATE_TIME_REPAIR: &str =
     "Write literal values as YYYY-MM-DDTHH:mm and put min before max.";
 
@@ -1025,6 +1026,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                         .as_deref()
                         == Some("bottom")
                 }
+                Role::Spinbutton if hosts_spinbutton(plan, &node) => true,
                 Role::Combobox | Role::Slider | Role::Spinbutton => native_role == Some(role),
                 Role::Menu | Role::Menuitem | Role::Menuitemradio | Role::Menuitemcheckbox => {
                     role.presented(Host::Uikit) && popovers.menus.contains(&node_id)
@@ -1036,7 +1038,13 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                     Ok(Some(role)) if !presented(role) => {
                         let name = role.name();
                         let key = format!("host.ios.unpresented-role.{name}");
-                        if !rb.written && role == Role::Paragraph {
+                        if role == Role::Spinbutton {
+                            refuse(
+                                key,
+                                "UIKit cannot adjust this `role=\"spinbutton\"`.".into(),
+                                SPINBUTTON_REPAIR,
+                            );
+                        } else if !rb.written && role == Role::Paragraph {
                             refuse(
                                 key,
                                 "UIKit cannot present the `paragraph` role implied by `p`.".into(),

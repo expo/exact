@@ -883,7 +883,9 @@ extension SessionView {
       wantedType = AppSceneControl.self
     default:
       wantedType =
-        (node.flags & SceneFlag.pressable != 0) ? AppSceneControl.self : SceneBoxView.self
+        (node.flags & SceneFlag.pressable != 0)
+        ? AppSceneControl.self
+        : isMacSpinbutton(snapshot, id) ? MacSpinbuttonBox.self : SceneBoxView.self
     }
 
     if let existing, type(of: existing) == wantedType { return (existing, false) }
@@ -892,6 +894,7 @@ extension SessionView {
     if wantedType == AppSceneControl.self {
       return reusePooled(1) ?? install(AppSceneControl(nodeId: id))
     }
+    if isMacSpinbutton(snapshot, id) { return install(MacSpinbuttonBox(nodeId: id)) }
     let fixedFrame =
       !isClosedAppDialog(self, id, snapshot) && !isExternallyHostedAppDialog(self, id)
     if fixedFrame {
@@ -1119,6 +1122,7 @@ extension SessionView {
       box.syncAccessibility(
         role: role, subrole: subrole, label: label, identifier: identifier ?? "",
         enabled: !disabled && !inert, hidden: axHidden)
+      syncMacSpinbutton(box, snapshot)
 
       if let control = box as? SceneControlView {
         // AppKit keeps the focus ring's shape until the view moves or resizes.

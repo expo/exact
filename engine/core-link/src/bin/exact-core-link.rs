@@ -5,6 +5,7 @@ use std::{env, fs, process};
 /// The questions about a plan, sorted, one a line.
 const QUERIES: &[&str] = &[
     "--has-accent-color",
+    "--has-access-actions",
     "--has-app-sources",
     "--has-audio",
     "--has-backdrop-blur",
@@ -174,6 +175,7 @@ fn main() {
                 }
                 "--has-color-scheme" => exact_core_link::plan_uses_color_scheme(&plan),
                 "--has-caret-color" => bindings.iter().any(|b| b.is_style(StyleId::CaretColor)),
+                "--has-access-actions" => exact_core_plan::access_actions(&plan),
                 "--has-accent-color" => exact_core_link::plan_uses_accent_color(&plan),
                 "--has-head" => exact_core_link::plan_uses_head(&plan),
                 "--has-colour-roles" => exact_core_link::plan_uses_android_palette(&plan),

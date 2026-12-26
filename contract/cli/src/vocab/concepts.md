@@ -2387,4 +2387,4 @@ component App:
 
 - The value is one or more literal ids, separated by spaces. Each belongs to a `button` with `press` in the same component and, in a `for`, in the same row.
 - Use it on a `text`, a `button`, a `link` or an element with a widget role.
-- VoiceOver on iOS and macOS offers the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it. Android, Linux and Windows refuse it.
+- VoiceOver on iOS and macOS and TalkBack on Android offer the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it. Linux and Windows refuse it.

@@ -145,6 +145,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         && link::plan_uses_context_menus(plan)
     {
         "contextmenu and contextPopover require --cfg exact_context_events"
+    } else if cfg!(target_os = "android")
+        && !(native && cfg!(exact_access_actions))
+        && exact_core_plan::access_actions(plan)
+    {
+        "aria-actions requires --cfg exact_native --cfg exact_access_actions"
     } else if !(native && cfg!(exact_date_input)) && needs_date_picker(plan) {
         "date inputs require --cfg exact_native --cfg exact_date_input"
     } else if let Err(error) =

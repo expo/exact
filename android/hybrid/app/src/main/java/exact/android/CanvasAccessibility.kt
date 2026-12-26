@@ -861,6 +861,7 @@ internal class CanvasAccessibility(
                 if (scroll.available(node)) info.addAction(scroll.action)
             }
         }
+        if (ELEMENT_ACTIONS) scene.offerElementActions(info, node, view.renderRootOverride)
         if (node.isReorderHandle && !node.reorderHandleDisabled) addReorderActions(info, node)
         if (EXACT_VIDEO_CONTROLS_ENABLED && node.kind == KIND_VIDEO) {
             scene.videoControls?.invoke(node.id)?.accessibilityView?.let { info.addChild(it) }
@@ -967,6 +968,13 @@ internal class CanvasAccessibility(
                 val step = ExactCanvasView.computeAccessibilityScrollStep(node, scroll.forward, scroll.axis)
                     ?: return false
                 onScrollAction(node, step)
+                return true
+            }
+        }
+        if (ELEMENT_ACTIONS) {
+            val button = scene.elementActionButton(node, action, view.renderRootOverride)
+            if (button != null) {
+                onPress(scene.revision, button.id, button.generation)
                 return true
             }
         }

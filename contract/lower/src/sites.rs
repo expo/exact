@@ -174,6 +174,8 @@ pub struct Sites {
     pub button_role: Option<Span>,
     /// Native buttons outside a menu that can stack two texts, for host admission.
     pub button_subtitles: std::collections::BTreeSet<Span>,
+    /// The `-exact-sizing-titles` of each native button that shows a symbol beside its title.
+    pub titles_beside_symbol: std::collections::BTreeSet<Span>,
     /// First keyframe with independent horizontal and vertical scale.
     pub scale_pair: Option<Span>,
     /// First `transform` list on a box or in a keyframe that no row expresses,
@@ -610,6 +612,7 @@ impl Sites {
             return_default: None,
             button_role: None,
             button_subtitles: Default::default(),
+            titles_beside_symbol: Default::default(),
             scale_pair: None,
             transform: None,
             system_spacing: None,
