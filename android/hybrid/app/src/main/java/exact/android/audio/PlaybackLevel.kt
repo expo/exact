@@ -37,7 +37,7 @@ private fun MediaExtractor.open(host: ExactAudioHost, sound: ExactAudioHost.Soun
     { file, start, length -> setDataSource(file, start, length) }, { setDataSource(it) }, { setDataSource(host.context, it, null) },
 )
 
-open class PlaybackLevelActivity : AudioActivity(), ExactPlaybackLevels {
+open class PlaybackLevelActivity : ShortcutActivity(), ExactPlaybackLevels {
     private val main = Handler(Looper.getMainLooper())
     private val asleep = ArrayList<Continuation<Unit>>(1)
 

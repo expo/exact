@@ -6,6 +6,6 @@ import android.content.Context
 
 /** Nothing reads how loud a sound plays. */
 internal const val PLAYBACK_LEVEL = false
-typealias PlaybackLevelActivity = AudioActivity
+typealias PlaybackLevelActivity = ShortcutActivity
 
 internal inline fun Context.soundRuns() {}

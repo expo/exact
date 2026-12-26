@@ -27,7 +27,7 @@ open class ShortcutOwner : SharedOwner() {
 }
 
 /** Adds the buttons to the list that Android shows for Meta+/. */
-open class ShortcutActivity : PlaybackLevelActivity() {
+open class ShortcutActivity : AudioActivity() {
     override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) {
         super.onProvideKeyboardShortcuts(data, menu, deviceId)
         val keys = (this as ExactActivity).run { scene.listShortcuts(dialogHost) }
