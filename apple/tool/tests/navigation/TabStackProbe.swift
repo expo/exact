@@ -89,8 +89,7 @@ struct TabStackProbeMain {
 
     // 3. Revision arrives selecting tab 1: prepareTabStack attaches nav1 in slot1 and leaves nav0 in slot0.
     setBar(selected: 1)
-    prepareTabStack(
-      session, 10, [ExactSceneEntry(visit: 2, node: 20, outlet: 10, presented_stack: 1, column: 0)])
+    prepareTabStack(session, 10, [ExactSceneEntry(visit: 2, node: 20)])
     guard let nav1 = session.navigation[10] else {
       fputs("FAIL: prepareTabStack did not install nav1\n", stderr)
       exit(2)
@@ -158,8 +157,7 @@ struct TabStackProbeMain {
       "in-place multi-column transition must clear nav autoresizingMask")
 
     setBar(selected: 0)
-    prepareTabStack(
-      session, 10, [ExactSceneEntry(visit: 1, node: 10, outlet: 10, presented_stack: 1, column: 0)])
+    prepareTabStack(session, 10, [ExactSceneEntry(visit: 1, node: 10)])
     session.splitCounts[10] = 1
     session.secondaryNavs.removeAll()
     secNav.willMove(toParent: nil)
@@ -259,9 +257,7 @@ struct TabStackProbeMain {
         node: 2, outlet: 10, selected_index: 1, hidden: 0, accessory: 0, item_count: 3)
       sSnap.itemRows[3]?.flags = 0
       sSnap.itemRows[4]?.flags = 1
-      prepareTabStack(
-        sSession, 10,
-        [ExactSceneEntry(visit: 2, node: 20, outlet: 10, presented_stack: 1, column: 0)])
+      prepareTabStack(sSession, 10, [ExactSceneEntry(visit: 2, node: 20)])
       let navB = sSession.navigation[10]
       check(navB != nil && navB !== navA, "structural fixture: tab B must receive its own navB")
       navB?.setViewControllers([vcB], animated: false)
@@ -271,9 +267,7 @@ struct TabStackProbeMain {
         node: 2, outlet: 10, selected_index: 2, hidden: 0, accessory: 0, item_count: 3)
       sSnap.itemRows[4]?.flags = 0
       sSnap.itemRows[5]?.flags = 1
-      prepareTabStack(
-        sSession, 10,
-        [ExactSceneEntry(visit: 3, node: 30, outlet: 10, presented_stack: 1, column: 0)])
+      prepareTabStack(sSession, 10, [ExactSceneEntry(visit: 3, node: 30)])
       let navC = sSession.navigation[10]
       check(
         navC != nil && navC !== navA && navC !== navB,
@@ -288,9 +282,7 @@ struct TabStackProbeMain {
       sSnap.itemRows[5] = ExactSceneTabBarItem(node: 5, bar: 2, ordinal: 1, flags: 0)
       sSnap.tabBarRow = ExactSceneTabBar(
         node: 2, outlet: 10, selected_index: 0, hidden: 0, accessory: 0, item_count: 2)
-      prepareTabStack(
-        sSession, 10,
-        [ExactSceneEntry(visit: 2, node: 20, outlet: 10, presented_stack: 1, column: 0)])
+      prepareTabStack(sSession, 10, [ExactSceneEntry(visit: 2, node: 20)])
       check(
         sSession.navigation[10] === navB && vcB.navigationController === navB,
         "hiding A while selecting B must switch outlet to B's existing navB before presentEntries")
@@ -304,9 +296,7 @@ struct TabStackProbeMain {
       sSnap.itemRows[5]?.flags = 1
       sSnap.tabBarRow = ExactSceneTabBar(
         node: 2, outlet: 10, selected_index: 1, hidden: 0, accessory: 0, item_count: 2)
-      prepareTabStack(
-        sSession, 10,
-        [ExactSceneEntry(visit: 3, node: 30, outlet: 10, presented_stack: 1, column: 0)])
+      prepareTabStack(sSession, 10, [ExactSceneEntry(visit: 3, node: 30)])
       let navC2 = sSession.navigation[10]
       navC2?.setViewControllers([vcC], animated: false)
       sSession.syncTabBarHost()
@@ -315,9 +305,7 @@ struct TabStackProbeMain {
         "2-tab fixture: C active before collapse")
 
       sSnap.tabBarRow = nil
-      prepareTabStack(
-        sSession, 10,
-        [ExactSceneEntry(visit: 2, node: 20, outlet: 10, presented_stack: 1, column: 0)])
+      prepareTabStack(sSession, 10, [ExactSceneEntry(visit: 2, node: 20)])
       check(
         sSession.navigation[10] === navB && vcB.navigationController === navB,
         "collapsing 2-tab to 1-tab while selecting B must switch outlet to B's existing navB even without a bar row"
@@ -359,9 +347,7 @@ struct TabStackProbeMain {
         node: 2, outlet: 10, selected_index: 1, hidden: 0, accessory: 0, item_count: 2)
       rSnap.itemRows[3]?.flags = 0
       rSnap.itemRows[4]?.flags = 1
-      prepareTabStack(
-        rSession, 10,
-        [ExactSceneEntry(visit: 2, node: 20, outlet: 10, presented_stack: 1, column: 0)])
+      prepareTabStack(rSession, 10, [ExactSceneEntry(visit: 2, node: 20)])
       let rNavB = rSession.navigation[10]
       rNavB?.setViewControllers([rB], animated: false)
       rSession.syncTabBarHost()
@@ -369,9 +355,7 @@ struct TabStackProbeMain {
         node: 2, outlet: 10, selected_index: 0, hidden: 0, accessory: 0, item_count: 2)
       rSnap.itemRows[3]?.flags = 1
       rSnap.itemRows[4]?.flags = 0
-      prepareTabStack(
-        rSession, 10,
-        [ExactSceneEntry(visit: 1, node: 10, outlet: 10, presented_stack: 1, column: 0)])
+      prepareTabStack(rSession, 10, [ExactSceneEntry(visit: 1, node: 10)])
       rSession.syncTabBarHost()
       // Replace bar node 2 with node 99 while selecting B.
       rSnap.all = [1, 10, 99, 103, 104]
@@ -385,9 +369,7 @@ struct TabStackProbeMain {
         103: ExactSceneTabBarItem(node: 103, bar: 99, ordinal: 0, flags: 0),
         104: ExactSceneTabBarItem(node: 104, bar: 99, ordinal: 1, flags: 1),
       ]
-      prepareTabStack(
-        rSession, 10,
-        [ExactSceneEntry(visit: 2, node: 20, outlet: 10, presented_stack: 1, column: 0)])
+      prepareTabStack(rSession, 10, [ExactSceneEntry(visit: 2, node: 20)])
       check(
         rSession.navigation[10] === rNavB && rB.navigationController === rNavB,
         "replacing tab bar node while selecting B must switch outlet to B's existing rNavB")
