@@ -267,10 +267,12 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         &mut gestures,
     );
     gestures.push(root.join("android/hybrid/tests/jvm/KeyboardDismissalTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/PullRefreshTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/KeySurfaceTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasHandoffTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasContactTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PressFeedbackTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/WindowBarsTest.java"));
     let gesture_cp =
         std::env::join_paths([&full_classes, &android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
@@ -378,7 +380,7 @@ object PlainStubParityTest {
         check(!MATERIAL_BACKDROPS)
         check(!EXACT_PAGE)
         check(!EXACT_WALL_CLOCK) { "stub build must compile with EXACT_WALL_CLOCK=false" }
-        check(!SCROLL_SNAP)
+        check(!SCROLL_SNAP && !PULL_REFRESH)
         check(!LIST_REVEALS && !FIELD_COMMANDS && !DISCLOSURES)
         check(!CANVAS_SCROLL)
         val measurer = TextMeasurer(1f)
@@ -585,6 +587,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("ExactGradientsStubKt.class")).unwrap();
     fs::remove_file(android.join("AtomsStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
+    fs::remove_file(android.join("PullRefreshStubKt.class")).unwrap();
     fs::remove_file(android.join("TextDecorationStubKt.class")).unwrap();
     fs::remove_file(android.join("TextLanguageStubKt.class")).unwrap();
     fs::remove_file(android.join("TextSelectionStubKt.class")).unwrap();
@@ -645,6 +648,8 @@ object PlainStubParityTest {
                 "CompositionStubKt",
                 "CompositionNative",
                 "sampleComposition",
+                "beforeComposition",
+                "startComposition",
                 "ListRevealsStubKt",
                 "MaterialBackdropStubKt",
                 "RoundedClipsStubKt",
@@ -713,6 +718,7 @@ object PlainStubParityTest {
             "ImageBlurHost.class",
             "HitSlopHost.class",
             "ElementActionOwner.class",
+            "PullRefreshHost.class",
             "PressHost.class",
             "PressFeedback.class",
             "ContextNode.class",
@@ -1128,6 +1134,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_video_classes.join("exact/android/SceneCommandsKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/LayoutPanStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ScrollSnapStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/PullRefreshStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ExactGradientsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/AtomsStubKt.class")).unwrap();
     let stub_video_facade =

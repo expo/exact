@@ -372,12 +372,14 @@ A tab bar is native on iOS and on macOS, but each asks for different content:
 
 | Host | When it draws its own control |
 | --- | --- |
-| iOS | A horizontal bar with at least two visible tabs becomes a `UITabBarController` when each tab has a symbol or bundled image and a name. For an icon alone, supply the name with `aria-label`. |
+| iOS | A horizontal bar with at least two visible tabs becomes a `UITabBarController` when each tab has a name and an icon: a symbol, a bundled PNG or a photo from the web. For an icon alone, supply the name with `aria-label`. |
 | macOS | A row of at least two text-only tabs, one of them selected and with no gap between them, can become an `NSSegmentedControl`. [Tabs and segmented choices](controls.md#tabs-and-segmented-choices) lists what else keeps it a drawn row. |
-| Web, Android, Linux | Never. The row is drawn as you wrote it. |
+| Web, Android, Linux, Windows | Never. The row is drawn as you wrote it. |
 
 So the example has a native tab bar on iOS and a drawn row on the Mac. Without the images it is the other way around.
 
+- On iOS, a tab's icon can be [a photo at an `https://` address](../../@main/contract/reference/docs/recipes/tabs.md) in a [standalone app](platforms/ios.md#build-a-standalone-simulator-app), in `exact dev ios` and in a Simulator app that `exact build ios` stamps. For the last two, the app must not link the [module SDK](platforms/ios.md#build-the-app), as an app with its own native module does.
+- A photo leaves the bar as you wrote it in a stamped device app, and in an app with a canvas, a collection or a declared game world.
 - Text inside a box in a tab, such as `row: text "3"`, is its badge on iOS.
 - `aria-label` on a tab is what VoiceOver says in place of the visible text. The bar and the sidebar keep showing the text.
 - `inert` on a tab, or on the `tablist`, keeps it in the bar and in the sidebar, but VoiceOver and the keyboard pass it. The screens in the tab stay.
@@ -387,7 +389,9 @@ So the example has a native tab bar on iOS and a drawn row on the Mac. Without t
 - `toolbarPlacement="sidebar-adaptable"` on the `tablist` asks for a sidebar. On iOS 18 and later a person can turn the tab bar of a wide iPad window into one and back. iPadOS picks the one that shows first. The selected tab and the screens in it stay, also if other tabs come, go or change their names. A narrow window and an iPhone keep the ordinary bar.
 - To hide a tab, set `display="none"` on it. An `if` around it changes which tabs exist.
 
-On macOS the same word moves the tabs that iOS would show in its bar out of the page and into the sidebar of the window, with their images, badges and order. The page gets the rest of the width. The arrow keys choose a tab. The button in the toolbar, **View > Show Sidebar** and Control-Command-S hide the sidebar and show it again. The main window and each [named window](windows.md#three-ways-to-open-one) remember the width of their sidebar and whether it was hidden. A page that hides the `tablist` hides the sidebar with it, and the button too.
+On macOS the same word moves a tab bar whose tabs each have a symbol or bundled PNG out of the page and into the sidebar of the window, with their images, badges and order. The page gets the rest of the width. The arrow keys choose a tab. The button in the toolbar, **View > Show Sidebar** and Control-Command-S hide the sidebar and show it again. The main window and each [named window](windows.md#three-ways-to-open-one) remember the width of their sidebar and whether it was hidden. A page that hides the `tablist` hides the sidebar with it, and the button too.
+
+On a Mac, if any tab has an `https://` photo, the whole bar stays in the page.
 
 The web, Android, Linux and Windows refuse the word, so an app for them too writes `toolbarPlacement=(page.platform == "ios" || page.platform == "macos" ? "sidebar-adaptable" : "")`, with `page` from `exactPage()`. For a Mac that keeps the row in the page, leave `"macos"` out.
 

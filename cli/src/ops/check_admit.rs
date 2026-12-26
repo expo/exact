@@ -178,6 +178,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "select.child" => "Return only option elements inside a select.",
         _ if picture_in_picture(key) => "Keep the video inline on this host. Remove the picture-in-picture commands and listeners.",
         "command.requestFullscreen" | "handlers.event.fullscreenchange" => "Remove this use from the native entry. Only the web can show an individual element full screen.",
+        "handlers.event.compositionstart" => exact_core_link::COMPOSITION_START_REPAIR,
         "command.requestFullscreen.window" | "command.exitFullscreen" => "Remove this call from this entry. Only the web, macOS, Linux and Windows can show a whole page or window full screen.",
         "handlers.event.toggle" => "Remove `toggle` here. On a row with `delete`, only Android reports it. For a popover, change your state in the action that shows or hides it.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",

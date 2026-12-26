@@ -52,8 +52,8 @@ pub use native::{
     emit_uikit_development, enable_plan_updates, length_refusals, linked_styles, paint_refusal,
     refused_filter, uikit_filter_repair, uikit_paint_repair, unlinked_uikit_paint, AppkitGaps,
     IosArchive, PaintGap, PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal,
-    ProductGaps, ANDROID_FILTER_REPAIR, ANDROID_STYLES, COMPUTED, FILTER_VALUE,
-    UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
+    ProductGaps, ANDROID_FILTER_REPAIR, ANDROID_STYLES, COMPOSITION_START_REPAIR, COMPUTED,
+    FILTER_VALUE, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod post_stream;

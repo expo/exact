@@ -332,14 +332,20 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
   return false
 }
 "#] else "@inline(__always) func macReturnPresses(_ control: SceneControlView) -> Bool { false }\n");
-    hooks! { swift, selected.tooltips;
+    let hints = selected.archive_plan.button_hints;
+    hooks! { swift, selected.tooltips || hints;
         "macHasTitle(_ snapshot: Snapshot, _ id: UInt32) -> Bool" =>
             "exact_snapshot_row(snapshot.raw, SceneTable.advisorytitle.rawValue, UInt64(id)) != nil", "false";
-        "macAdvisoryTitle(_ snapshot: Snapshot, _ id: UInt32) -> String?" => [r#"{
+    }
+    if hints {
+        swift.push_str(include_str!("../swift/Hints.swift"));
+    } else {
+        hooks! { swift, selected.tooltips;
+            "macAdvisoryTitle(_ snapshot: Snapshot, _ id: UInt32) -> String?" => [r#"{
   let text = snapshot.sideText(id, .advisorytitle)
   return text.isEmpty ? nil : text
 }"#], "nil";
-        @MainActor "applyMacTitle(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32)" => [r#"{
+            @MainActor "applyMacTitle(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32)" => [r#"{
   let help = macAdvisoryTitle(snapshot, id)
   if view.toolTip != help {
     view.toolTip = help
@@ -347,6 +353,7 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
     if view is SceneLinkTextView { MacInlineToolTips.changed(view) }
   }
 }"#];
+        }
     }
     let tabs = selected.segmented_controls();
     let title_segments = selected.archive_plan.title_segments && selected.nav_chrome;
@@ -1046,6 +1053,10 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
             "func macName(_ stored: @autoclosure () -> String?) -> String? { stored() }\n",
         );
     }
+    swift_sources!(swift; selected.heading => [include_str!("../swift/Headings.swift")]);
+    swift_sources!(swift; selected.tier2 && !selected.heading => [
+        "@inline(__always) func headMacText(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) {}\n"
+    ]);
     hooks! { swift, selected.text_labels;
         // VoiceOver reads a static text by its value, as SwiftUI names it too. A selection and a
         // module's mark count in the visible text, which stays the value there.

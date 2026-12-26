@@ -741,6 +741,7 @@ fn seeded_data_actor_http_settles_callers_when_a_reset_precedes_the_request() {
         start: prepare,
         control,
         upload: None,
+        download: None,
     };
     let actor = &mut h.jobs.actor;
     *actor = actor::Actor::new(actor::Sources("count"), h.scope.clone(), &[]).unwrap();

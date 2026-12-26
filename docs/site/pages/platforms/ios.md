@@ -39,7 +39,7 @@ The development host cannot do everything a built app can. `exact dev ios` stops
 - An HTTP data source or `app.ts` in an app that draws a canvas. A standalone build runs the `app.ts`, but no iOS build sends requests from such an app yet.
 - Swift files outside a declared module.
 - `keychainGroups`, `appGroups` or `associatedDomains` under `host.ios` in an app without its own Swift or Rust module. The error names the build to run instead.
-- `wakelock`, `scroll-start="end"` on a virtualized list, [declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources), collections or declared game worlds.
+- `wakelock`, `scroll-start="end"` on a virtualized list, [declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources), collections, declared game worlds or `surfaces`.
 - The [`resize` and `intersect` events](../contract-grammar.md#scrolling-and-layout) of an element. For the size of the window alone, read `exactViewport()`. To load more rows, use `reachend` on a virtualized list. `exact check ios` also refuses both events in an app that uses a collection, draws a canvas or declares a game world.
 - Text styles that need the standalone text renderer, such as `text-wrap="balance"` and `shape-outside`. `exact check ios` warns about each one and gives its line, and `--strict` leaves the warnings out because a standalone app draws them. `overflow-wrap="anywhere"` works on a `text` that is not inside another `text` or a `button`.
 
@@ -97,6 +97,65 @@ A value can be a string, boolean, number, array or object. The build refuses a k
 
 The keys are part of the app, so a changed key needs a new build. An update can't bring it to an installed app. On macOS, use `host.macos.infoPlist`.
 
+## Menu of the app's icon
+
+A long press on the app's icon opens a menu. Write `-exact-menu="icon"` on a button or a link to list it there:
+
+```contract
+routes nav:
+  home "/"
+  review "/review"
+
+component App:
+  state decks = 0
+  derive due = 12 - decks
+  action follow(url: string):
+    nav = go(nav, url)
+  action addDeck:
+    decks = decks + 1
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow padding=16:
+      if top(nav).name == "home":
+        link href="/review" -exact-menu="icon":
+          image "symbol:sf/clock"
+          text "Review"
+          text `${due} due`
+        button -exact-menu="icon" press=addDeck:
+          text "New Deck"
+        text `Decks: ${decks}`
+      else:
+        text "Reviewing"
+```
+
+- The first text is the title of the row, or the `aria-label` when there is one. The second text is its subtitle, and the SF Symbol its icon.
+- iOS shows four rows, in the order of the page. They change with the page and stay when the app ends.
+- A link opens its address. A button runs its action. If the button's page is covered, or the app has to start, the app opens that page first.
+- After a new start, the title finds the button again. Put a count that changes in the second text.
+- A `disabled` button is not listed.
+- An app with collections lists no rows, and `exact check ios` refuses `icon` there.
+
+On macOS the same rows are in the menu of the Dock.
+
+For rows that are there before the first launch, list them in `app.json`. Each opens the path in `url`:
+
+```json
+{
+  "host": {
+    "ios": {
+      "infoPlist": {
+        "UIApplicationShortcutItems": [
+          {
+            "UIApplicationShortcutItemType": "review",
+            "UIApplicationShortcutItemTitle": "Review",
+            "UIApplicationShortcutItemUserInfo": { "url": "/review" }
+          }
+        ]
+      }
+    }
+  }
+}
+```
+
 ## Privacy manifest and permission text
 
 The privacy manifest, `PrivacyInfo.xcprivacy`, lists the data an app collects and why it calls certain system APIs. The build determines where the file comes from.
@@ -152,7 +211,7 @@ The device and Simulator templates support HTTP data sources, links, menus, dial
 
 An app whose `app.json` has an `auth` block needs no host pack. In a [clone](../start.md#install-exact) on a Mac with Xcode, `exact build ios` links it from source for `--sdk simulator`, the default for such an app, or `--sdk device --unsigned`. See [Keep records per account](../sign-in.md#keep-records-per-account).
 
-In other apps, an `app.ts` without the module SDK, Swift files outside a module, collections, canvas worlds, `wakelock` or `delivery.json` can still require a native build. When stamping is refused, `exact build ios` stops with `build.stamp-refused` and names the blockers. Run `exact build ios --plan --json` to inspect them in advance. For an app with its own module, `exact check ios` warns when `exact dev ios` cannot run it, names the reasons and gives the command for a standalone build.
+In other apps, an `app.ts` without the module SDK, Swift files outside a module, collections, canvas worlds, `surfaces`, `wakelock` or `delivery.json` can still require a native build. When stamping is refused, `exact build ios` stops with `build.stamp-refused` and names the blockers. Run `exact build ios --plan --json` to inspect them in advance. For an app with its own module, `exact check ios` warns when `exact dev ios` cannot run it, names the reasons and gives the command for a standalone build.
 
 A stamped app keeps one scene on iPad. When a button calls `openWindow`, the route opens in the current window. A route with [`split`](../navigation.md#show-a-list-beside-its-detail) also shows one screen at a time, in this app and in `exact dev ios`. To try a second scene or a split in the iPad Simulator, build a standalone `core` app from the root of the clone.
 

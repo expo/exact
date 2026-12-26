@@ -206,6 +206,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Pictureinpictureerror => Disposition::Lowered(Lowered { dom: "pictureinpictureerror", inline: false, carried: Carried::Fixed(&["e.detail"]), attachment: Attachment::Listener }),
         E::Historyswipe => Disposition::Refused("historyswipe needs its own web delivery mechanism"),
         E::Swipeleft => Disposition::Lowered(Lowered { dom: "swipeleft", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
+        E::Compositionstart => Disposition::Lowered(Lowered { dom: "compositionstart", inline: false, carried: Carried::Composition, attachment: Attachment::Listener }),
         E::Compositionend => Disposition::Lowered(Lowered { dom: "compositionend", inline: false, carried: Carried::Composition, attachment: Attachment::Listener }),
         E::Scrolldragstart => Disposition::Refused("scrolldragstart needs its own web delivery mechanism"),
         E::Scrolldragend => Disposition::Refused("scrolldragend needs its own web delivery mechanism"),
@@ -537,6 +538,7 @@ pub(crate) fn extended_events(
         EventKind::Submit,
         EventKind::Select,
         EventKind::Selectionchange,
+        EventKind::Compositionstart,
         EventKind::Compositionend,
         EventKind::Beforeinput,
         EventKind::Copy,
@@ -1039,16 +1041,37 @@ fn runtime_for(
         out.push_str(INPUT_END);
     }
     out.push_if(hooks.route_blur && kinds.contains(&EventKind::Blur), "if(row.event[0]==='blur'){n.addEventListener('blur',e=>e.isTrusted?routeFieldEvent(e,run):run(e),row.event[1]==='Capture');return;}");
+    let starts = kinds.contains(&EventKind::Compositionstart);
     if kinds.contains(&EventKind::Compositionend) {
         // Managed fields can deliver inside finish, before releasing a held write.
-        out.push_str(&crate::control_emission::owned(
-            "if(row.event[0]==='compositionend'){\
-             const end=e=>{if(!n._composition)return;\
-             n._composition=null;run({target:{value:n.value},data:e.data,stopPropagation:()=>e.stopPropagation()});};\
-             n.addEventListener('compositionstart',()=>{n._composition={end}});\
-             n.addEventListener('focusout',()=>{if(!document.hidden)n._composition=null;});\
-             n.addEventListener('compositionend',end);return;}",
-        ));
+        // An app that hears the start always hears the end.
+        let lost = choose(
+            starts,
+            crate::control_emission::LOST_END,
+            "n._composition=null",
+        );
+        // `run` drops the events of a field that the app has disabled since the start.
+        let deliver = if starts {
+            format!(
+                "(n._starts?e=>{{if(r.isConnected&&r.contains(n)&&!n._retired){call}?.(e)}}:run)"
+            )
+        } else {
+            "run".to_owned()
+        };
+        out.push_str(&crate::control_emission::owned(&format!(
+            "if(row.event[0]==='compositionend'){{\
+             const end=e=>{{if(!n._composition)return;\
+             n._composition=null;{deliver}({{target:{{value:n.value}},data:e.data,stopPropagation:()=>e.stopPropagation()}});}};\
+             {early}n.addEventListener('compositionstart',()=>{{n._composition={{end}}}});\
+             n.addEventListener('focusout',()=>{{if(!document.hidden){lost};}});\
+             n.addEventListener('compositionend',end);return;}}",
+            early = pick(starts, "if(n._began)n._composition={end};"),
+        )));
+    }
+    if starts {
+        out.push_str(&crate::control_emission::owned(&compact_script(
+            include_str!("composition-start.js"),
+        )));
     }
     let selects = kinds.contains(&EventKind::Selectionchange) || kinds.contains(&EventKind::Select);
     if selects {

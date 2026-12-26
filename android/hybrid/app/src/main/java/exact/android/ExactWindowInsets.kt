@@ -124,12 +124,12 @@ internal class ExactWindowInsets(
 @Suppress("DEPRECATION")
 internal fun Window.applyEdgeToEdge(background: Int) {
     if (Build.VERSION.SDK_INT >= 30) setDecorFitsSystemWindows(false)
-    if (Build.VERSION.SDK_INT < 35) {
-        statusBarColor = Color.TRANSPARENT
-        navigationBarColor = Color.TRANSPARENT
-    }
-    if (Build.VERSION.SDK_INT >= 29) isNavigationBarContrastEnforced = false
+    if (Build.VERSION.SDK_INT < 35) statusBarColor = Color.TRANSPARENT
+    // From Android 15, a window without this colour keeps dark buttons while its theme is light.
+    navigationBarColor = Color.TRANSPARENT
     decorView.setBackgroundColor(background)
+    // Installing the decor reads the theme's contrast setting.
+    if (Build.VERSION.SDK_INT >= 29) isNavigationBarContrastEnforced = false
 }
 
 internal fun View.reportVelocity(pxPerSec: Float) {
@@ -162,15 +162,26 @@ internal fun Window.preferFastestRefresh(active: Boolean, displayChanged: Boolea
     }
 }
 
+private const val LIGHT_BARS = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+
+// Android 11 forgets the requested appearance when it copies new window attributes, and then
+// follows the theme. Request it again even when the flags match, as they do for light icons.
+internal inline fun Window.keepBarIcons(update: () -> Unit) {
+    if (Build.VERSION.SDK_INT != 30) return update()
+    val bars = peekDecorView()?.windowInsetsController ?: return update()
+    val icons = bars.systemBarsAppearance
+    update()
+    bars.setSystemBarsAppearance(icons, LIGHT_BARS)
+}
+
 @Suppress("DEPRECATION")
 internal fun Window.applySystemBarAppearance(dark: Boolean) {
     if (Build.VERSION.SDK_INT >= 30) {
         // Seed both bars at launch. Once attached, the canvas owns the status icons.
         val mask = if (STATUS_BAR_STYLE && decorView.isAttachedToWindow) {
             WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-        } else {
-            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-        }
+        } else LIGHT_BARS
         insetsController?.setSystemBarsAppearance(if (dark) 0 else mask, mask)
     } else {
         val decor = decorView

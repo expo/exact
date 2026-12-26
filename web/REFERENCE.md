@@ -703,6 +703,13 @@ text of the field before Exact applies any deferred write. The optional
 second parameter supplies `e.data`, the committed segment or an empty string
 on cancellation.
 
+`compositionstart` runs once before the first `input` of a composition. Its
+`value` is the text of the field before the composition, and `e.data` the
+selected text that it replaces. An action that changes the bound value there
+waits like any other write. A field with both handlers always hears the end
+after a start: at `focusout` when the browser sends none, and at once when an
+action disables the field or makes it read-only.
+
 With only an `input` handler, Exact restores the bound value at the end of
 an edit if the handler leaves that value unchanged. With only a `change`
 handler, the field keeps its draft until it loses focus or the bound value

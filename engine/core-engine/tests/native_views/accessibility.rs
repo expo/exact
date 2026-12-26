@@ -43,17 +43,23 @@ fn advisory_updates_use_the_selected_property() {
             apply_next(&mut engine, &mut scene);
         }
         for (&node, name) in nodes.iter().zip(names) {
-            let expected = match name {
-                "decoration" => None,
-                _ if cfg!(exact_advisory) => hint,
+            let title = match name {
                 "button" => Some(if step == 0 { "Share" } else { "Send" }),
                 "field" => Some("Editor"),
                 _ => None,
             };
+            let expected = if !cfg!(exact_advisory) {
+                title.map(str::to_owned)
+            } else if cfg!(exact_host_appkit) {
+                let both = hint.map(|hint| format!("{}\0{hint}", title.unwrap_or_default()));
+                both.or(title.map(str::to_owned))
+            } else {
+                hint.filter(|_| name != "decoration").map(str::to_owned)
+            };
             let actual = scene
                 .row::<exact_scene::AdvisoryTitle>(node)
                 .map(|r| r.1.as_str());
-            assert_eq!(actual, expected, "{name} at step {step}");
+            assert_eq!(actual, expected.as_deref(), "{name} at step {step}");
         }
     }
 }

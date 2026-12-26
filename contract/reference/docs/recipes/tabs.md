@@ -22,8 +22,13 @@ feed or `never` to keep the bar expanded. Omit the attribute or use
 `automatic` to let UIKit decide. The route needs a vertical scroll view
 that reaches the bottom edge. Other hosts keep their usual behavior.
 
-On iOS and iPadOS, standalone UIKit apps built with a per-app Core or
-Tier 2 archive and the native resident host can show a photo in a tab.
+On iOS and iPadOS, the native bar can show a photo in a tab in a
+[standalone app](../../../../docs/site/pages/platforms/ios.md#build-a-standalone-simulator-app),
+in `exact dev ios` and in a Simulator app that `exact build ios` stamps. For
+the last two, the app must not link the
+[module SDK](../../../../docs/site/pages/platforms/ios.md#build-the-app), as an
+app with its own native module does.
+
 Use a literal or bind the image source to a URL. Use lowercase `https://`,
 an ASCII host with nonempty dot-separated labels of letters, digits and
 interior hyphens and an optional numeric port, with no user info or fragment.
@@ -32,9 +37,9 @@ For a round avatar, use `image avatar width=28 height=28 border-radius=14`.
 The slot crops the photo to fill and keeps its colours. Bundled PNGs still
 ignore the radius.
 
-Account and collection builds, Canvas, worlds, shared development hosts
-and other platforms keep their existing icon rules. If any tab lacks an
-eligible icon, the app draws the bar. A photo with
+Account and collection builds, apps with a canvas or a game world, stamped
+device apps and other platforms show no photo in a native bar. If any tab
+lacks an eligible icon, the app draws the bar. A photo with
 `loading="only-if-cached"` is not eligible.
 
 Use a different URL for each user and each new photo. The session image

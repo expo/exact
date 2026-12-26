@@ -1114,6 +1114,27 @@
       ]
     },
     {
+      "name": "Color",
+      "from": [
+        "TextInput:Color"
+      ],
+      "role": "none",
+      "drawn_by_role": true,
+      "flags": [
+        "pressable",
+        "focusable"
+      ],
+      "tier": {
+        "uikit": "View",
+        "painted": "View",
+        "android": "Nothing"
+      },
+      "presented": [
+        "uikit"
+      ],
+      "uikit_catalogue": "native"
+    },
+    {
       "name": "Field",
       "from": [
         "TextInput"
@@ -2464,8 +2485,8 @@
         [
           "editor_events",
           "u32",
-          [0, 7],
-          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1) or a paste (bit 2), independently."
+          [0, 15],
+          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently."
         ],
         [
           "content_sizing",
@@ -3953,7 +3974,7 @@
       "name": "AdvisoryTitle",
       "rows": "advisory_titles",
       "standalone": "advisory",
-      "source": "UIKit builds with control hints publish aria-description on buttons (including projected tabs), pressables, links, switches, text fields and images. Other native builds publish title.",
+      "source": "UIKit builds with control hints publish aria-description on buttons (including projected tabs), pressables, links, switches, text fields and images. AppKit builds with descriptions publish title, then a NUL and aria-description. Other native builds publish title.",
       "feature": "native",
       "presented": true,
       "key": [
@@ -6489,6 +6510,10 @@
     [
       "range-commit",
       63
+    ],
+    [
+      "composition-start",
+      64
     ]
   ],
   "geometry_events": [

@@ -608,6 +608,57 @@ fn windows_fs_sources_keep_cross_platform_contract() {
     );
 }
 
+/// The system can end an app in the middle of a download.
+#[cfg(unix)]
+#[test]
+fn seeded_staging_removes_what_an_ended_process_left() {
+    const CHILD: &str = "EXACT_FS_ABANDONS_IN";
+    let name = "app:/data/clips/one";
+    if let Some(folder) = std::env::var_os(CHILD) {
+        let mut staged = stage_data_file(folder.as_ref(), name).unwrap();
+        staged.write_all(b"half").unwrap();
+        std::process::exit(9);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let clips = dir.path().join("clips");
+    let abandon = || {
+        let ended = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "seeded_staging_removes_what_an_ended_process_left",
+            ])
+            .env(CHILD, dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(ended.status.code(), Some(9), "{ended:?}");
+    };
+    let names = || {
+        let entries = std::fs::read_dir(&clips).unwrap();
+        let mut names: Vec<_> = entries.map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+    abandon();
+    assert_eq!(names().len(), 1);
+    // An app can give its own files any name.
+    let own = [".exact-notes.partial", "mine.partial"];
+    for name in own {
+        std::fs::write(clips.join(name), b"kept").unwrap();
+    }
+    let mut first = stage_data_file(dir.path(), name).unwrap();
+    first.write_all(b"first").unwrap();
+    assert_eq!(names().len(), own.len() + 1);
+    abandon();
+    // A file that another writer still fills stays.
+    let mut second = stage_data_file(dir.path(), "app:/data/clips/two").unwrap();
+    second.write_all(b"second").unwrap();
+    assert_eq!(names().len(), own.len() + 2);
+    first.publish().unwrap();
+    second.publish().unwrap();
+    assert_eq!(names(), [own[0], own[1], "one", "two"]);
+    assert_eq!(std::fs::read(clips.join("one")).unwrap(), b"first");
+}
+
 #[cfg(unix)]
 #[test]
 fn stage_with_one_descriptor_free() {

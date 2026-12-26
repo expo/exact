@@ -285,7 +285,10 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   }
 
   override func isAccessibilityElement() -> Bool { !axHidden }
-  override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+  private var headingLevel: Int? { macHeadingLevel(super.accessibilityValue()) }
+  override func accessibilityRole() -> NSAccessibility.Role? {
+    headingLevel == nil ? .staticText : headingRole(.staticText)
+  }
 
   // AppKit uses UTF-16 offsets and screen coordinates. The wire indexes UTF-8 bytes.
   func glyphRange(_ range: NSRange) -> Range<Int>? {
@@ -334,9 +337,9 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
 
   // A name replaces the value, so no range can count in it.
   private var valueName: String? { macName(super.accessibilityValue() as? String) }
-  override func accessibilityValue() -> Any? { valueName ?? sourceText }
+  override func accessibilityValue() -> Any? { headingLevel ?? valueName ?? sourceText }
   override func accessibilityLabel() -> String? {
-    macName(super.accessibilityLabel()) ?? sourceText
+    headingLevel == nil ? macName(super.accessibilityLabel()) ?? sourceText : nil
   }
 }
 

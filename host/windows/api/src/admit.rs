@@ -632,6 +632,11 @@ impl Report<'_> {
                                 attr.name
                             )
                         }
+                        None if prop == PropId::WritingSuggestions => {
+                            exact_core_plan::lists::repair_for("prop.writingSuggestions")
+                                .expect("a repair")
+                                .into()
+                        }
                         None => format!("Windows does not support the property {prop:?} yet."),
                     },
                     Some(site),
@@ -821,6 +826,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             report.refuse(
                 if swipe {
                     "Windows does not support `toggle` on a row with swipe actions. Only Android reports it. Use explicit action buttons.".into()
+                } else if handler.event == EventKind::Compositionstart {
+                    "Windows does not deliver `compositionstart` yet. Use `input`, which also runs while an input method composes.".into()
                 } else {
                     format!("Windows does not deliver the event {:?} yet.", handler.event)
                 },
