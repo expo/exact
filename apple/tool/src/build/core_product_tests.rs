@@ -1150,6 +1150,7 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
         "list listStyle=\"inset-grouped\":\n      section:\n        row:\n          text \"Map\"",
     );
     let markdown = app(r#"text "**bold**" markup="markdown""#);
+    let card = contract::compile("component App:\n  state open = false\n  action go:\n    open = false\n  action changed(e: ToggleEvent):\n    open = e.newState == \"open\"\n  view:\n    scroll height=100:\n      row delete=go toggle=changed:\n        text \"Eggs\"\n").unwrap();
     let cases = [
         (
             app("label:\n      text \"Name\"\n      input"),
@@ -1159,6 +1160,7 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
         (toggle, "exact_switch_control"),
         (list, "exact_grouped_rows"),
         (markdown, "exact_apple_markdown"),
+        (card, "exact_swipe_toggles"),
     ];
     let plain = native_archive_args(&hello, true);
     for (app, expected) in &cases {

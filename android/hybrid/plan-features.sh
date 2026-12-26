@@ -58,6 +58,7 @@ plan_answers \
     --has-media-artwork \
     --has-media-seek \
     --has-motion-transaction \
+    --has-orientationlock \
     --has-own-spinbutton \
     --has-page \
     --has-pan \
@@ -165,6 +166,7 @@ read -r \
     has_media_artwork \
     has_media_seek \
     has_motion_transaction \
+    has_orientationlock \
     has_own_spinbutton \
     has_page \
     has_pan \
