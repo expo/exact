@@ -5,6 +5,8 @@ import Network
 import dnssd
 
 private let retry: DispatchTimeInterval = .seconds(1)
+/// How long a new search keeps the services of the last one that it has not found yet.
+private let patience: DispatchTimeInterval = .seconds(5)
 
 final class ExactLocalNetworkModule: ExactModule {
   private var searches: [ObjectIdentifier: (NearbySearch, AsyncStream<NearbyServices>.Continuation)] = [:]
@@ -39,6 +41,8 @@ final class ExactLocalNetworkModule: ExactModule {
   private let paths = NWPathMonitor()
   private var browser: NWBrowser?
   private var found: [String: Found] = [:]
+  /// Found by the search before this one, and not yet by this one.
+  private var unseen: Set<String> = []
   /// Known after the first path that the system reports.
   private var connected: Bool?
   private var denied = false
@@ -92,11 +96,20 @@ final class ExactLocalNetworkModule: ExactModule {
     }
     self.browser = browser
     browser.start(queue: .main)
+    unseen = Set(found.keys)
+    if unseen.isEmpty { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + patience) { [weak self, weak browser] in
+      guard let self, let browser, self.browser === browser else { return }
+      self.found = self.found.filter { !self.unseen.contains($0.key) }
+      self.unseen = []
+      self.publish()
+    }
   }
 
   private func changed(_ state: NWBrowser.State) {
     if case .failed = state {
       // iOS ends the search of an app that was in the background.
+      browser?.cancel()
       browser = nil
       DispatchQueue.main.asyncAfter(deadline: .now() + retry) { [weak self] in
         guard let self, !self.stopped else { return }
@@ -123,20 +136,31 @@ final class ExactLocalNetworkModule: ExactModule {
       if case .bonjour(let record) = result.metadata {
         txt = record.dictionary.sorted { $0.key < $1.key }.map { NearbyServiceText(key: $0.key, value: $0.value) }
       }
-      if let known = found[name], known.txt == txt { continue }
+      if unseen.remove(name) == nil, found[name]?.txt == txt { continue }
       found[name, default: Found(txt: txt)].txt = txt
       ask(name)
     }
-    found = found.filter { names.contains($0.key) }
+    found = found.filter { names.contains($0.key) || unseen.contains($0.key) }
     publish()
   }
 
   /// A service that announces itself again can have moved.
   private func ask(_ name: String) {
-    found[name]?.question = PlaceQuestion(name: name, type: type) { [weak self] host, port in
-      self?.found[name]?.place = (host, port)
-      self?.found[name]?.question = nil
-      self?.publish()
+    let question = PlaceQuestion(name: name, type: type) { [weak self] place in
+      guard let self else { return }
+      self.found[name]?.question = nil
+      guard let place else { return self.askLater(name) }
+      self.found[name]?.place = place
+      self.publish()
+    }
+    found[name]?.question = question
+    if question == nil { askLater(name) }
+  }
+
+  private func askLater(_ name: String) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + retry) { [weak self] in
+      guard let self, let service = self.found[name], service.question == nil else { return }
+      self.ask(name)
     }
   }
 
@@ -157,23 +181,25 @@ final class ExactLocalNetworkModule: ExactModule {
 /// Asks once where a service is. The answer is a `.local` name, which stays right when the address changes.
 @MainActor private final class PlaceQuestion {
   private nonisolated(unsafe) var question: DNSServiceRef?
-  private let answer: (String, Int64) -> Void
+  private let answer: ((host: String, port: Int64)?) -> Void
 
-  init(name: String, type: String, answer: @escaping (String, Int64) -> Void) {
+  /// `answer` may drop this question. It gets `nil` when the system reports an error.
+  init?(name: String, type: String, answer: @escaping ((host: String, port: Int64)?) -> Void) {
     self.answer = answer
     let reply: DNSServiceResolveReply = { _, _, _, error, _, host, port, _, _, context in
-      guard error == kDNSServiceErr_NoError, let host, let context else { return }
-      let name = String(cString: host)
-      let port = Int64(UInt16(bigEndian: port))
-      let question = Unmanaged<PlaceQuestion>.fromOpaque(context).takeUnretainedValue()
-      MainActor.assumeIsolated {
-        question.answer(name.hasSuffix(".") ? String(name.dropLast()) : name, port)
+      guard let context else { return }
+      var place: (host: String, port: Int64)?
+      if error == kDNSServiceErr_NoError, let host {
+        let name = String(cString: host)
+        place = (name.hasSuffix(".") ? String(name.dropLast()) : name, Int64(UInt16(bigEndian: port)))
       }
+      let question = Unmanaged<PlaceQuestion>.fromOpaque(context).takeUnretainedValue()
+      MainActor.assumeIsolated { question.answer(place) }
     }
     let context = Unmanaged.passUnretained(self).toOpaque()
-    guard DNSServiceResolve(&question, 0, 0, name, type, "local.", reply, context) == kDNSServiceErr_NoError
-    else { return }
-    DNSServiceSetDispatchQueue(question, .main)
+    guard DNSServiceResolve(&question, 0, 0, name, type, "local.", reply, context) == kDNSServiceErr_NoError,
+      DNSServiceSetDispatchQueue(question, .main) == kDNSServiceErr_NoError
+    else { return nil }
   }
 
   deinit {
