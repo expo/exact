@@ -43,10 +43,10 @@ extension ExactMacAppDelegate {
     check("no heading in the closed control", title == nil, title ?? "")
     let items = popup.itemArray
     check("the separator", items[3].isSeparatorItem, items)
-    let off = items.map(\.isEnabled)
-    check("headings nobody can choose", !off[0] && !off[5] && off[6] && off[7], off)
     if #available(macOS 14, *) {
       check("native headings", items[0].isSectionHeader && items[5].isSectionHeader, items)
+    } else {
+      check("headings nobody can choose", !items[0].isEnabled && !items[5].isEnabled, items)
     }
     if #available(macOS 14.4, *) {
       let lines = [items[1].subtitle, items[7].subtitle]
@@ -56,6 +56,8 @@ extension ExactMacAppDelegate {
     check("spoken names", names[1] == "Listening, A transcript on the front", names)
     check("two spoken names", names[0] != names[1], names)
 
+    choose(5)
+    check("no choice of a heading", !host.selectPicks.contains(id), popup.itemTitles)
     choose(6)
     expect("the first option of the second group", opened, 6, "listening 1")
     check("the closed title", popup.titleOfSelectedItem == "Listening", popup.itemTitles)
