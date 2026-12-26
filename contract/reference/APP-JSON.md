@@ -374,7 +374,7 @@ On iOS, macOS and the web, import the [`Map` view](../../modules/PACKAGES.md#exa
 | `media.microphone` | `@exact/media` | `startAudioRecording`, `stopAudioRecording`, the latest-value stream `audioLevel` and all three video recording operations. The schema also lists `pcmTap`, but Contract cannot import that live PCM stream on any host (`contract-module-stream-unsupported`). |
 | `net.dns-sd` | `@exact/local-network` | The `nearbyServices` stream. Write a grant for each service type, such as `net.dns-sd _example._tcp` |
 | `net.listen.loopback` | `@exact/local-server` | `bindLoopback`, `closeListener` and the `requests` stream |
-| `notifications.deliver` | `@exact/notifications` | `scheduleLocal`, `cancelLocal` (iOS, macOS, Android and Linux) and the `actions` stream |
+| `notifications.deliver` | `@exact/notifications` | `scheduleLocal`, `cancelLocal` (iOS, macOS, Android and Linux), `setAppBadge` and `clearAppBadge` (iOS, macOS and the web) and the `actions` stream |
 | `notifications.push` | `@exact/notifications` | `subscribePush` and `unsubscribePush` (on the web, set `config["@exact/notifications"]["web.vapidPublicKey"]`, and on Android, add `google-services.json`), the web `pushEvents` stream and the `silentPush` stream |
 | `passkeys` | `@exact/passkeys` | `create`, `get` and `isSupported` (iOS and macOS also need `config["@exact/passkeys"]["passkeys.rpId"]`) |
 | `photos.library` | `@exact/photos` | `queryLibrary`; picking photos (`pickMedia`) needs no grant |

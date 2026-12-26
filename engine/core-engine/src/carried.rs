@@ -878,6 +878,7 @@ pub(super) fn keyframe_anim_row(
             WireTimeline {
                 source: t.source,
                 horizontal: t.horizontal,
+                drag: t.drag,
                 scope: t.scope.to_vec(),
                 consumer: t.consumer,
                 range,

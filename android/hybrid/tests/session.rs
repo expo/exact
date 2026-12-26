@@ -1299,3 +1299,67 @@ mod scroll_drag;
 #[cfg(all(exact_native, exact_dynamic_colours))]
 #[path = "session/swipe_toggle.rs"]
 mod swipe_toggle;
+
+/// TalkBack reads a pressable row's texts as one name, so the count must be a text of the link
+/// and nothing that it stops at by itself.
+#[cfg(all(exact_canvas_images, exact_typography))]
+#[test]
+fn a_links_count_is_a_text_of_its_row_and_zero_is_nothing() {
+    let source = r#"use Count from "exact:content"
+component App:
+  state unread = 128
+  action read:
+    unread = 128 - unread
+  view:
+    column width=240 height=400:
+      button "Read" press=read testId="read"
+      list listStyle="inset-grouped" flex=1:
+        section:
+          link href="https://example.com/notes" testId="notes":
+            text "Notes about the garden and all that grows in it"
+            Count(value=unread)
+"#;
+    let path = std::path::Path::new("app.contract");
+    let plan = contract::compile_path_source(path, source)
+        .unwrap()
+        .encode();
+    let mut session = Session::boot(
+        &plan,
+        1,
+        exact_engine_api::DEFAULT_VIEWPORT,
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let parts = |scene: &wire::Mirror| {
+        let row = &scene.nodes[&scene.by_test_id("notes").unwrap()];
+        assert_ne!(row.flags & wire::PRESSABLE, 0);
+        assert!(row.label.is_empty());
+        let parts = row.children.iter().map(|id| scene.nodes[id].clone());
+        parts.collect::<Vec<_>>()
+    };
+    let read = scene.by_test_id("read").unwrap();
+    let first = parts(&scene);
+    let [title, count, chevron] = first.as_slice() else {
+        panic!("a title, a count and a chevron: {first:?}")
+    };
+    assert_eq!(count.text, "128");
+    assert_eq!(count.flags & wire::PRESSABLE, 0);
+    assert!(count.label.is_empty() && chevron.label.is_empty() && chevron.text.is_empty());
+    assert_eq!(
+        title.text_flags & 0xc0,
+        0xc0,
+        "one line that ends in an ellipsis"
+    );
+    assert!(title.frame[0] + title.frame[2] <= count.frame[0]);
+    assert!(count.frame[0] + count.frame[2] <= chevron.frame[0]);
+    for (time, shown) in [(1, 2), (2, 3)] {
+        let generation = scene.nodes[&read].generation;
+        assert!(session.press(scene.revision, read, generation, time));
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(parts(&scene).len(), shown);
+    }
+    assert_eq!(parts(&scene)[1].text, "128");
+}

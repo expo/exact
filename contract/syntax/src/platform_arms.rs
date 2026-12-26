@@ -41,10 +41,7 @@ pub fn select_platform(file: &File, platform: &str, known: &[&str]) -> Option<Fi
         name: platform,
         known,
     };
-    // A module or an app source of that name answers instead of the device.
-    let taken = file.modules.iter().any(|module| module.name == PAGE)
-        || file.sources.iter().any(|source| source.name == PAGE);
-    if taken || !known.contains(&platform) || !target.compared(file) {
+    if answered(file) || !known.contains(&platform) || !target.compared(file) {
         return None;
     }
     let mut selected = file.clone();
@@ -64,6 +61,25 @@ pub fn select_platform(file: &File, platform: &str, known: &[&str]) -> Option<Fi
         changed |= target.select(&mut component.view, facts);
     }
     changed.then_some(selected)
+}
+
+/// The view of `root`, an expanded root of `file`, with only what `platform` shows.
+pub fn platform_view(file: &File, root: &Component, platform: &str, known: &[&str]) -> Vec<Node> {
+    let target = Platform {
+        name: platform,
+        known,
+    };
+    let mut view = root.view.clone();
+    if known.contains(&platform) && !answered(file) {
+        target.select(&mut view, &target.known_to(root, file, &Facts::new()));
+    }
+    view
+}
+
+/// Whether a module or an app source of [`PAGE`]'s name answers instead of the device.
+fn answered(file: &File) -> bool {
+    file.modules.iter().any(|module| module.name == PAGE)
+        || file.sources.iter().any(|source| source.name == PAGE)
 }
 
 /// The facts of `outer` under `bound` names.

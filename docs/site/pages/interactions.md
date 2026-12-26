@@ -1092,6 +1092,67 @@ a footer (`lower-grouped-list`), unless the section sets a fixed
 `margin-bottom` of its own, such as `margin-bottom=16`. Otherwise, give the
 footer a `text` for every case, or remove `virtualized`.
 
+### Show a count on a link
+
+`Count` shows how many things wait behind a `link` in a grouped list, such as unread notes. Write it directly in the `link`, after the title. The row puts the number at its far edge, before the chevron that a link with one title gets by itself:
+
+```contract
+use Count from "exact:content"
+
+routes nav:
+  home "/" render=build
+  notes "/notes" render=build
+  tasks "/tasks" render=build
+
+component App:
+  state unread = 128
+  state open = 0
+  view:
+    main:
+      list listStyle="inset-grouped":
+        section:
+          link href="/notes":
+            text "Notes"
+            Count(value=unread)
+          link href="/tasks":
+            text "Tasks"
+            Count(value=open)
+```
+
+- `Count` works on the web and on Android. `exact check` refuses it on iOS, macOS, Linux and Windows. There, write the number as a `text` and add the chevron, as in the example below.
+- `Count` can stand in an `if` or a `match` whose other arm is empty or has a `Count` too.
+- Zero takes no space and is not spoken.
+- In a narrow list the title is cut with an ellipsis and the number keeps every digit.
+- The accessible name of the link is the title and the number. An `aria-label` on the link replaces both.
+- To show a zero, or a label in a colour of your own, use [`Badge`](controls.md#content-helpers).
+
+An app for every platform chooses by `page.platform`:
+
+```contract
+use Count from "exact:content"
+
+type Page = { platform: string }
+
+routes nav:
+  home "/" render=build
+  notes "/notes" render=build
+
+component App:
+  resource page = exactPage() as shape Page
+  state unread = 128
+  view:
+    list listStyle="inset-grouped":
+      section:
+        link href="/notes":
+          text "Notes"
+          if page.platform == "web" || page.platform == "android":
+            Count(value=unread)
+          else:
+            if unread > 0:
+              text `${unread}`
+            image "symbol:forward-chevron" alt=""
+```
+
 ### Confirm before removing a row
 
 On the web, bind one `dialog` to an optional item. Put it beside the container of repeated rows so removing a row keeps the dialog mounted. Setting `pending = some(id)` opens the dialog. Its title and its close action read the same ID even if the selection changes.
