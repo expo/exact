@@ -184,6 +184,80 @@ fn seeded_clipboard_write_needs_a_grant_and_a_foreground_press() {
     assert_eq!(driver.reply(3).unwrap(), Value::Bool(true));
 }
 
+#[cfg(feature = "clipboard-read")]
+#[test]
+fn a_clipboard_read_needs_a_grant_and_a_foreground_press() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/clipboard/tests/paste/app.contract");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&app, "linux").unwrap()
+    else {
+        panic!()
+    };
+    let (release, schemas) =
+        local::linux_providers(app.parent().unwrap(), &plan, b"reader", |id| {
+            (id == exact_pkg_clipboard::PACKAGE_ID).then(exact_pkg_clipboard::schema)
+        })
+        .unwrap();
+    let [schema] = &schemas[..] else { panic!() };
+    let capabilities = release.linux_capabilities(&[schema]).unwrap();
+    assert_eq!(capabilities, ["clipboard.read".to_owned()].into());
+    let bytes = serde_json::to_vec(schema).unwrap();
+    let start = |capabilities| {
+        let grants = SessionGrants {
+            capabilities,
+            ..Default::default()
+        };
+        let package = Package::clipboard_reader(&bytes).unwrap();
+        let mut calls = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
+        let (tx, rx) = mpsc::channel();
+        calls.connect(Box::new(move |notice| tx.send(notice).is_ok()));
+        (calls, rx)
+    };
+    let refused = |calls: &mut Services, activated| {
+        let mail = Arc::new(Mailbox::default());
+        let mut answer = Answer::to(1, mail.clone());
+        answer.activated = activated;
+        calls.call("readText", &[], answer);
+        match mail.take(true).pop() {
+            Some(Mail::Called(1, Err(error))) => error.message,
+            _ => panic!("expected a refusal"),
+        }
+    };
+    let (mut denied, _) = start(Default::default());
+    denied.foreground.set(true);
+    assert!(refused(&mut denied, true).contains("GrantDenied"));
+
+    let (mut calls, rx) = start(capabilities);
+    assert!(refused(&mut calls, true).contains("ForegroundRequired"));
+    calls.foreground.set(true);
+    // A timer's call has no press.
+    assert!(refused(&mut calls, false).contains("UserActivationRequired"));
+    assert!(rx.try_recv().is_err());
+
+    let links = exact_linux_api::providers::links(&plan);
+    let mut host =
+        crate::Host::<Services, ()>::boot_product(plan, "/", calls, (), (480, 360), links).unwrap();
+    host.frame().unwrap();
+    for (answer, shown) in [
+        (
+            serde_json::json!({"text": "npm run build"}),
+            "npm run build",
+        ),
+        (serde_json::json!({ "text": null }), "No text"),
+    ] {
+        host.press(host.find("paste").unwrap()).unwrap();
+        let Notice::Open(request) = rx.recv_timeout(LIMIT).unwrap() else {
+            panic!()
+        };
+        assert_eq!(request.package, exact_pkg_clipboard::PACKAGE_ID);
+        request.finish(Ok(answer));
+        host.settle().unwrap();
+        host.frame().unwrap();
+        assert_eq!(host.text("status").as_deref(), Some(shown));
+    }
+}
+
 #[test]
 fn seeded_presentations_require_a_press_and_reserve_until_dismissal() {
     let (plan, schema) = presentation();

@@ -622,6 +622,11 @@ impl<E: Carries + Resolved + Provenance> SessionEngine for Local<E> {
         }
     }
     fn settle(&mut self, faults: Option<&test_faults::Faults>) -> bool {
+        if let Some(faults) = faults {
+            if let Some(text) = self.state.engine.read_engine().copied_text() {
+                faults.lock().copied = Some(text.to_owned());
+            }
+        }
         // A fixture reply can change state before the presenter stop reaches the driver.
         if faults.is_none()
             || self

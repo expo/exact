@@ -3,6 +3,7 @@ use contract_syntax::{
     CallFailure as CallFault, CallFailureKind as CallWord, FetchAssertion, FetchCheck,
     FetchFailure as FetchWord, Span, Step,
 };
+use exact_core_plan::clipboard_identity;
 use exact_engine_api::{
     CallFailure, CallFailureKind, CapabilityInfo, FailureKind, Reply, Ticket, Work,
 };
@@ -197,6 +198,22 @@ fn account_sources(
     })
 }
 
+fn clipboard_reads(plan: &exact_plan::Plan) -> Result<HashMap<String, Shape>, String> {
+    local_modules(plan)
+        .filter(|m| {
+            plan.str(m.package).strip_prefix("local/") == Some(clipboard_identity::PACKAGE_ID)
+                && plan.str(m.declared) == clipboard_identity::READ_TEXT
+        })
+        .map(|m| {
+            let row = plan.source(m.source);
+            Ok((
+                plan.str(row.name).to_owned(),
+                Shape::from_plan(plan, row.ty)?,
+            ))
+        })
+        .collect()
+}
+
 /// Sign-in cannot leave the test process. An authored answer overrides the offline result.
 pub fn offline_account(plan: &exact_plan::Plan) -> Result<HashMap<String, Reply>, String> {
     let mut replies = HashMap::new();
@@ -251,7 +268,8 @@ pub(super) fn module_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = Stri
 pub(super) fn browser_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = String> + '_ {
     let answers = |m: &&exact_plan::ModulesRow| {
         let (package, request) = (plan.str(m.package), plan.str(m.request));
-        !m.live && (package.starts_with("local/") || contract::answers_in_tests(package, request))
+        let answers = contract::answers_in_tests(package, plan.str(m.declared), request);
+        !m.live && (package.starts_with("local/") || answers)
     };
     calls(plan, plan.modules.iter().filter(answers))
 }
@@ -508,6 +526,9 @@ pub(crate) struct Table {
     /// Requests this launch refused because the case's store lacks their secret.
     pub unsigned: BTreeSet<Ticket>,
     modules: Vec<String>,
+    /// The sources that read the clipboard, which in a test holds only what the app copied.
+    clipboard_reads: HashMap<String, Shape>,
+    pub copied: Option<String>,
     calls: HashMap<String, Armed>,
     /// The target and error of the last failed app call, until that target succeeds.
     pub failed_call: Option<(String, String)>,
@@ -654,6 +675,7 @@ impl Table {
     pub fn prepare_browser(&mut self, plan: &exact_plan::Plan) -> Result<(), String> {
         self.prepare_calls(plan)?;
         self.modules.clear();
+        self.clipboard_reads.clear();
         Ok(())
     }
 
@@ -673,6 +695,7 @@ impl Table {
             });
         self.permission = contract::test_permission::permission(plan);
         self.modules = module_calls(plan).collect();
+        self.clipboard_reads = clipboard_reads(plan)?;
         self.accounts = offline_account(plan)?;
         self.secret_headers.clear();
         self.unsigned.clear();
@@ -856,6 +879,11 @@ impl Table {
                 ))
             };
             return Ok(Some(Reply::Called(answer)));
+        }
+        if let Some(shape) = self.clipboard_reads.get(source) {
+            let text = self.copied.as_deref().filter(|text| !text.is_empty());
+            let json = serde_json::json!({ "text": text }).to_string();
+            return call_reply(shape, &json).map(Some);
         }
         let Some(reply) = self.accounts.get(source) else {
             return Ok(None);

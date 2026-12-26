@@ -261,6 +261,18 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
     })
 }
 
+/// The remedy for `readText` on a host that only writes the clipboard.
+pub(crate) fn clipboard_read_refusal(target: &str) -> Option<String> {
+    let instead = match target {
+        "ios" | "macos" => "handle `paste` on a text `input` or `textarea`, whose event has the text that a person pastes",
+        "windows" => "let a person paste into a text field",
+        _ => return None,
+    };
+    Some(format!(
+        "`readText` from `@exact/clipboard` is not available on `{target}` yet. It works on Android, Linux and the web. On `{target}`, {instead}."
+    ))
+}
+
 pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "macos" | "web")).then(|| name_error(
         "route-sizing",

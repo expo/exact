@@ -1066,6 +1066,63 @@ test "{status}":
 }
 
 #[test]
+fn clipboard_reads_answer_on_supported_hosts() {
+    let entry = include_str!("../../../modules/packages/clipboard/tests/paste/app.contract");
+    let manifest = include_str!("../../../modules/packages/clipboard/tests/paste/app.json");
+    let tests = include_bytes!("../../../modules/packages/clipboard/tests/paste/app.test.contract");
+    let files = [
+        ("app.json", manifest.as_bytes()),
+        ("app.contract", entry.as_bytes()),
+        ("app.test.contract", &tests[..]),
+    ];
+    for op in [
+        "exact check android",
+        "exact check linux",
+        "exact check web",
+        "exact test",
+    ] {
+        let (out, _) = run(op, &files);
+        assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+    }
+    let renamed = entry
+        .replace("use readText,", "use readText as clip,")
+        .replace("= readText()", "= clip()");
+    for (host, instead) in [
+        ("ios", "`paste`"),
+        ("macos", "`paste`"),
+        ("windows", "paste into"),
+    ] {
+        for entry in [entry, &renamed] {
+            let (out, _) = run(
+                &format!("exact check {host}"),
+                &[files[0], ("app.contract", entry.as_bytes())],
+            );
+            let [refusal] = &out.findings[..] else {
+                panic!("{host}: {:?}", out.findings)
+            };
+            let text = format!("{refusal:?}");
+            for part in [
+                "contract-module-target-unsupported",
+                "`readText` from `@exact/clipboard`",
+                "Android, Linux and the web",
+                instead,
+            ] {
+                assert!(text.contains(part), "{host}: {text}");
+            }
+        }
+    }
+    let ungranted = manifest.replace(r#""clipboard.read", "#, "");
+    for host in ["android", "linux", "web"] {
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.json", ungranted.as_bytes()), files[1]],
+        );
+        let refusal = format!("{:?}", out.findings);
+        assert!(refusal.contains("clipboard.read"), "{host}: {refusal}");
+    }
+}
+
+#[test]
 fn local_auth_answers_on_supported_hosts() {
     let entry = include_bytes!("../../../modules/packages/local-auth/tests/unlock/app.contract");
     let manifest = include_bytes!("../../../modules/packages/local-auth/tests/unlock/app.json");

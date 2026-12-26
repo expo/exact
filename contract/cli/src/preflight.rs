@@ -724,6 +724,21 @@ impl ModuleRequirements {
                 };
                 issues.named("contract-module-target-unsupported", pointer, name, remedy);
             }
+            let read = (name == local::clipboard::PACKAGE_ID)
+                .then(|| package.operations.get(local::clipboard::READ_TEXT))
+                .flatten();
+            if let Some((call, remedy)) =
+                read.zip(crate::module_targets::clipboard_read_refusal(target))
+            {
+                issues.diagnostics.push(PreflightDiagnostic {
+                    code: "contract-module-target-unsupported".into(),
+                    file: issues.path.into(),
+                    pointer: pointer.into(),
+                    remedy,
+                    name: Some(name.into()),
+                    call: call.map(|(file, span)| Box::new((file.into(), span))),
+                });
+            }
         }
         let mut reached = BTreeSet::new();
         let mut refused_slices = BTreeSet::new();

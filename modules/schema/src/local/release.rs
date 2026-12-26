@@ -562,41 +562,47 @@ fn inspect_selected(
     selected_release(app, plan, target, id, &packages, providers)
 }
 
-/// Keep the provider's schema, grants and reachable symbols bound to the same executable.
+/// Keep each provider's schema, grants and reachable symbols bound to the same executable.
+/// Returns the schemas of the standard packages, in the order of the release.
 pub fn linux_providers(
     app: &Path,
     plan: &exact_plan::Plan,
-    notifications: impl FnOnce() -> ModuleSchema,
     source: &[u8],
-) -> Result<(Release, Option<ModuleSchema>), String> {
-    let standard = provider_ids(plan)
-        .find(|id| provider_interface(id) == NOTIFICATIONS)
-        .map(|id| {
-            let mut schema = reminder_provider(plan, id, notifications())?;
-            // Another target's rule can name a slice that this executable leaves out.
-            let slices: BTreeSet<_> = schema.slices.iter().map(|s| &s.name).collect();
-            for target in schema.providers.iter_mut().flat_map(|p| &mut p.targets) {
-                for rule in &mut target.predicates {
-                    if rule.field == crate::SLICE_PREDICATE {
-                        rule.allowed_values.retain(|name| slices.contains(name));
-                    }
+    declared: impl Fn(&str) -> Option<ModuleSchema>,
+) -> Result<(Release, Vec<ModuleSchema>), String> {
+    let mut standard = vec![];
+    for id in provider_ids(plan) {
+        let Some(schema) = declared(provider_interface(id)) else {
+            continue;
+        };
+        let mut schema = match provider_interface(id) {
+            clipboard::PACKAGE_ID => clipboard_provider(plan, id, schema)?,
+            _ => reminder_provider(plan, id, schema)?,
+        };
+        // Another target's rule can name a slice that this executable leaves out.
+        let slices: BTreeSet<_> = schema.slices.iter().map(|s| &s.name).collect();
+        for target in schema.providers.iter_mut().flat_map(|p| &mut p.targets) {
+            for rule in &mut target.predicates {
+                if rule.field == crate::SLICE_PREDICATE {
+                    rule.allowed_values.retain(|name| slices.contains(name));
                 }
             }
-            // The app checks the schema again when it starts. Refuse a bad one in the build.
-            schema
-                .validate()
-                .map_err(|errors| format!("{id}: {}", errors[0]))?;
-            Ok::<_, String>(schema)
-        })
-        .transpose()?;
-    let mut providers = vec![];
-    if let Some(schema) = &standard {
-        let digest = crate::digest::sha256_hex(source);
-        providers.push((
-            schema.clone(),
-            BTreeMap::from([(schema.package_id.clone(), digest)]),
-        ));
+        }
+        // The app checks the schema again when it starts. Refuse a bad one in the build.
+        schema
+            .validate()
+            .map_err(|errors| format!("{id}: {}", errors[0]))?;
+        standard.push(schema);
     }
+    standard.sort_by(|a, b| a.package_id.cmp(&b.package_id));
+    let digest = crate::digest::sha256_hex(source);
+    let providers = standard
+        .iter()
+        .map(|schema| {
+            let implementation = (schema.package_id.clone(), digest.clone());
+            (schema.clone(), BTreeMap::from([implementation]))
+        })
+        .collect();
     let release = inspect_selected(app, plan, Target::Linux, providers)?;
     Ok((release, standard))
 }

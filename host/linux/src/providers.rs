@@ -4,7 +4,7 @@ use exact_js_value::{from_json, Shape};
 pub use exact_module_door::CallContext;
 pub use exact_module_schema::Target;
 use exact_module_schema::{
-    local::{linux_access, provider_interface, LinuxAccess, NOTIFICATIONS},
+    local::{clipboard, linux_access, provider_interface, LinuxAccess, NOTIFICATIONS},
     ExecutionAffinity, ModuleSchema, StreamContract, StreamDecl,
 };
 use exact_plan::{Plan, Value};
@@ -434,7 +434,9 @@ impl Services {
                 Target::Linux => linux_access(&schema)?,
                 _ => LinuxAccess::Plain,
             };
-            exact_module_schema::local::check_operation_modes(plan, &schema)?;
+            if *package != clipboard::PACKAGE_ID {
+                exact_module_schema::local::check_operation_modes(plan, &schema)?;
+            }
             let streams = schema.streams.iter().map(StreamDecl::call);
             schema.operations.extend(streams.collect::<Vec<_>>());
             let data_dir = if schema.kind == exact_module_schema::ModuleKind::AppLocal {
@@ -453,6 +455,7 @@ impl Services {
                 .modules
                 .iter()
                 .filter(|m| provider_interface(plan.str(m.package)) == package)
+                .filter(|m| !exact_core_plan::clipboard_module(plan, m))
             {
                 let result = &plan.sources[row.source.0 as usize];
                 let source = plan.str(result.name);
@@ -479,7 +482,8 @@ impl Services {
                         operation: op.name.clone(),
                         access,
                         fields,
-                        present: op.affinity == ExecutionAffinity::Main,
+                        present: op.affinity == ExecutionAffinity::Main
+                            || *package == clipboard::PACKAGE_ID,
                         result: Shape::from_plan(plan, result.ty)?,
                         stream: schema
                             .streams

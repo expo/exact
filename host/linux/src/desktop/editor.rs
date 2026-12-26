@@ -75,7 +75,7 @@ impl Inbox {
             .iter()
             .filter_map(|b| Some((b.package, b.present?)))
             .collect();
-        if factories.is_empty() && !cfg!(feature = "clipboard") {
+        if factories.is_empty() && !cfg!(any(feature = "clipboard", feature = "clipboard-read")) {
             return Ok(None);
         }
         let (tx, requests) = unbounded();
@@ -212,6 +212,12 @@ pub(super) async fn serve(
                     let written = write_text(parent, &text).unwrap_or(false);
                     inbox.writer.finish(request, written);
                 }
+            }
+            #[cfg(feature = "clipboard-read")]
+            Notice::Open(request)
+                if request.package == exact_module_schema::local::clipboard::PACKAGE_ID =>
+            {
+                super::clipboard_read::answer(parent, &card, request);
             }
             Notice::Open(request) => {
                 let result = inbox.show(parent, &card, &request).await;
