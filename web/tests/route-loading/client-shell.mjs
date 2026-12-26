@@ -88,13 +88,51 @@ ${tabs.map(name => `      button "${name}" press=pick("${name}") testId="tab-${n
         text "Open"
 ${view}`;
 
+// A shell whose session listens in loops, opens a channel, reads the clock and imports a module.
+const acting = `use getInfo, DeviceInfo from "local/hardware"
+
+type Page = { onLine: bool }
+type Clock = { timeZone: string }
+routes nav:
+  home "/" render=client
+  verify "/verify" ?next: string = "" render=client
+${names.slice(2, 10).map(name => `  ${name} "/${name}" render=client\n    when session == "in" else redirect verify\n`).join('')}component App:
+  resource page = exactPage() as shape Page
+  resource clock = exactTime() as shape Clock
+  mutation info as shape DeviceInfo
+  state session = "in" persist
+  state draft = ""
+  action inspect:
+    send info = getInfo()
+  action open:
+    openWindow("/page3", reuse=true)
+  action write(value: string):
+    draft = value
+  action visit(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=visit:
+      button "Inspect" press=inspect
+      button "Window" press=open
+      input value=draft input=write aria-label="Draft"
+      text \`\${page.onLine} \${clock.timeZone} \${fragment(top(nav))}\`
+      if !pending(info):
+        text (failed(info) ? "Refused" : "Answered") testId="info"
+      scroll max-height=100 overflow="auto":
+        text "Long" height=400
+${names.slice(0, 10).map(view).join('')}`;
+
 // `publish` writes the app at a directory beside `work()` and returns where and its regions.
 export function clientShellTests(engines, work, publish) {
   let sites;
   beforeAll(() => {
-    const site = (name, text, options = {}) => {
+    const site = (name, text, options = {}, files = {}) => {
       const app = join(work(), name + '-app');
       mkdirSync(app);
+      for (const [path, body] of Object.entries(files)) {
+        mkdirSync(join(app, path, '..'), {recursive: true});
+        writeFileSync(join(app, path), body);
+      }
       writeFileSync(join(app, 'app.contract'), text);
       writeFileSync(join(app, 'app.json'), JSON.stringify({
         app: {id: 'test.' + name, name: 'Guarded'}, web_routes: {client_shell: true}, ...options,
@@ -108,13 +146,21 @@ export function clientShellTests(engines, work, publish) {
       list: site('list', tabbed(stacks(''))),
       members: site('members', tabbed(stacks(' role="tabpanel"'), '    when session == "in" else redirect verify\n')),
       entries: site('entries', source('session == "in"'), {web_entries: ['/verify', '/page3']}),
+      heads: site('heads', source('session == "in"').replace('      button count', `      head title=top(nav).name
+      link "Sign in" href="/verify"
+      link "Third" href="/page3"
+      button count`)),
       apart: site('apart', source('session == "in"',
         '  resource who = whoami() when top(nav).name == "page3" as shape Who else empty()\n'), {web_entries: ['/verify', '/page3']}),
       sent: site('sent', source('session == "in"', '  resource who = whoami() as shape Who else empty()\n', names.slice(0, 10))
         .replace('h1 "home"', 'text who.id testId="who"\n        h1 "home"')),
+      acting: site('acting', acting, {packages: ['local/hardware']}, {
+        'modules/hardware/module.contract': 'type DeviceInfo = {\n  os: string,\n}\n\nmodule:\n  async getInfo() -> DeviceInfo\n',
+        'modules/hardware/web/index.mjs': readFileSync(new URL('../../../modules/packages/device/web/device.mjs', import.meta.url)),
+      }),
       asked: site('asked', source('who.id == "me"', '  resource who = whoami() as shape Who else empty()\n')),
     };
-  });
+  }, 60000);
 
   for (const [engine, options] of Object.entries(engines)) {
     // Runs `check` on a page that records the modules it requests by the screens they hold.
@@ -316,6 +362,43 @@ export function clientShellTests(engines, work, publish) {
       assert.deepEqual(asked, ['runtime', 'page2']);
     });
 
+    run('attaches and opens nothing before its view arrives', 'acting', async ({page, asked, errors, at, origin, module}) => {
+      await page.addInitScript(() => {
+        const acts = globalThis.acts = [];
+        const watch = (owner, key, name = () => key) => {
+          const original = owner[key];
+          owner[key] = function(...args) {
+            if (Error().stack.includes('/regions/')) acts.push(name(...args));
+            return new.target ? new original(...args) : original.apply(this, args);
+          };
+        };
+        watch(EventTarget.prototype, 'addEventListener', type => type);
+        for (const key of ['BroadcastChannel', 'setTimeout', 'requestAnimationFrame']) watch(globalThis, key);
+      });
+      const held = Promise.withResolvers(), waits = Promise.withResolvers(), hosts = [];
+      page.on('request', request => { if (request.url().includes('/exact-modules')) hosts.push(request.url()); });
+      await page.route(module('page2'), async route => {
+        waits.resolve();
+        await held.promise;
+        await route.fallback();
+      });
+      await page.goto(origin + 'page2', {waitUntil: 'commit'});
+      await waits.promise;
+      assert.deepEqual(await page.evaluate(() => acts), []);
+      assert.deepEqual(hosts, []);
+      held.resolve();
+      await at('page2');
+      // One session lives: each of these attaches once.
+      const counts = await page.evaluate(() => Object.fromEntries(['touchmove', 'online', 'BroadcastChannel']
+        .map(name => [name, acts.filter(act => act === name).length])));
+      assert.deepEqual(counts, {touchmove: 1, online: 1, BroadcastChannel: 2});
+      await page.getByRole('button', {name: 'Inspect'}).click();
+      await page.getByTestId('info').waitFor();
+      assert.equal(hosts.length, 1);
+      assert.deepEqual(asked, ['runtime', 'page2']);
+      assert.deepEqual(errors, []);
+    });
+
     run('takes over the request that the document sent', 'sent', async ({page, errors, at, origin, module}) => {
       const reads = [], held = Promise.withResolvers();
       await page.route('https://routes.example/**', route => {
@@ -389,9 +472,10 @@ export function clientShellTests(engines, work, publish) {
       assert.deepEqual(errors, []);
     });
 
-    for (const [site, first, second] of [['entries', [], []], ['apart', ['$start:0'], ['$start:1']]])
+    for (const [site, first, second] of [['entries', [], []], ['heads', [], []], ['apart', ['$start:0'], ['$start:1']]])
       run(`opens a page with a document of its own (${site})`, site, async ({page, asked, errors, at, origin}) => {
-        const reads = [];
+        const reads = [], titled = async name => { if (site === 'heads') await page.waitForFunction(name => document.title === name, name); };
+        assert.ok(['home', 'verify', 'page3'].every(name => Object.values(sites[site].regions.entries).some(entry => entry.route === name)));
         await page.route('https://routes.example/**', route => {
           reads.push(route.request().url());
           return route.fulfill({json: {id: 'me'}, headers: {'access-control-allow-origin': '*'}});
@@ -409,6 +493,7 @@ export function clientShellTests(engines, work, publish) {
         await modules([...second, 'runtime', 'verify'], async () => {
           await page.goto(origin + 'page3');
           await at('verify', '/verify?next=%2Fpage3');
+          await titled('verify');
         });
         reads.length = 0;
         await modules(['page3'], async () => {
@@ -418,6 +503,7 @@ export function clientShellTests(engines, work, publish) {
         await modules([...second, 'runtime', 'page3'], async () => {
           await page.goto(origin + 'page3');
           await at('page3');
+          await titled('page3');
         });
         await modules([...first, 'home', 'runtime'], async () => {
           await page.goto(origin);

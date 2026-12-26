@@ -454,8 +454,9 @@ splits only if it sends data or a request reads the route. A guard is asked
 before its page's view loads, so the browser requests no view that a guard
 refuses. The file of that view stays public. The first page of a tab loads
 when the tab first shows. A list that shows every tab at once needs all of
-them at the start. Shells with a drawing, a world, a height drag or no
-qualifying views keep one script. So does an app whose own module or
+them at the start. Shells with cookie sign-in, a drawing, a world, a height
+drag or no qualifying views keep one script. So do shells whose `outlet` has
+a guard that waits for a resource. So does an app whose own module or
 installed provider has code that can start a worker, run Wasm or `eval`, or
 load a script. An app with a live Markdown reader splits in that case too,
 because its page has the same policy without the split.

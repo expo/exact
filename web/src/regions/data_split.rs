@@ -971,9 +971,14 @@ fn share_start(library: &mut String, modules: &mut BTreeMap<&str, String>) -> Re
 const START: &str = "$start:";
 const SHARED_START: &str = "regionLibrary.start=function";
 
+/// The declarations of a start that act on the page: they import the module host, open the channel
+/// between windows, and watch the clock.
+const ACTING: [&str; 3] = ["const $modReady=", "let routeWinBc=", "const wallStop="];
+
 /// Moves what the start in `source` runs before its question (`route_requests::OPENING`) to after
 /// it, so that a start that is only asked attaches no listener, claims no request and changes no
-/// page. Declarations stay, and so do the loops and the `try` that fill them.
+/// page. The declarations that the question can read stay, and so do the loops and the `try` that
+/// fill them.
 fn ask_first(source: &str) -> Result<String, String> {
     use oxc_ast::ast::{ExportDefaultDeclarationKind as Default, Expression, Statement};
     use oxc_span::GetSpan;
@@ -1011,9 +1016,12 @@ fn ask_first(source: &str) -> Result<String, String> {
                 &cuts,
             ));
         }
-        let stays = statement.is_declaration()
-            || statement.is_iteration_statement()
-            || matches!(statement, Statement::TryStatement(_));
+        let stays = if statement.is_declaration() {
+            !ACTING.iter().any(|name| text.starts_with(name))
+        } else {
+            (statement.is_iteration_statement() || matches!(statement, Statement::TryStatement(_)))
+                && !text.contains("addEventListener(")
+        };
         if !stays {
             late.push_str(text);
             late.push_str(pick(!text.ends_with(';'), ";"));
