@@ -7,6 +7,7 @@ component App:
   state said = "none"
   state ticks = 0
   state locked = false
+  state armed = false
   derive current = cards.find(c => c.id == shown) ?? Card(id="", word="")
   mutation result as shape RangeResult then landed
   action keep(range: TextRange):
@@ -28,6 +29,13 @@ component App:
         send result = commitTextRange(range=range, replacement=some(text))
       none:
         said = "nothing"
+  action arm:
+    armed = true
+  action late:
+    armed = false
+    put("せ\nい")
+  task wait when armed:
+    after(500, late)
   action check:
     match pending:
       some(range):
@@ -49,6 +57,7 @@ component App:
       for card in [current] key=card.id:
         Word(card=card, keep=keep)
       button "Put" press=put("せ\nい") testId="put"
+      button "Later" press=arm testId="later"
       button "Check" press=check testId="check"
       button "Tick" press=tick testId="tick"
       button "Lock" press=lock testId="lock"

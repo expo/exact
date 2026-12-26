@@ -70,11 +70,13 @@ extension ExactMacAppDelegate {
     until("restore") { note.string == "生と生" }
     put("a write by the app ends the range", "stale")
 
+    // A press would finish the composition, so the late answer comes from a timer.
     keep()
+    press("later")
     let end = NSRange(location: 3, length: 0)
     note.setMarkedText(
       "せい", selectedRange: NSRange(location: 2, length: 0), replacementRange: end)
-    put("a composition keeps its text", "composing")
+    until("a composition keeps its text") { text("said") == "composing" }
     check(note.hasMarkedText() && note.string == "生と生せい", "composing \(note.string)")
     note.insertText("", replacementRange: note.markedRange())
     until("canceled") { note.string == "生と生" }
