@@ -517,6 +517,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   @discardableResult
   fileprivate func sampleAndApply(now: Double) -> Bool {
     guard let pose = sample(now: now) else { return false }
+    if targetDepth == 0 { followDragTimeline(hostSession.sessionView, nodeId, pose.offset) }
     if targetDepth == 0,
       let (matrix, alpha) = gestureMotionVisual(hostSession.sessionView, nodeId, pose)
     {
