@@ -19,6 +19,7 @@ public final class MotionEvent {
     private int action;
     private int flags;
     private int metaState;
+    private int button;
     private int pointerId;
     private int secondId = -1;
     private float secondRawX;
@@ -56,6 +57,7 @@ public final class MotionEvent {
         copy.pointerId = o.pointerId;
         copy.flags = o.flags;
         copy.metaState = o.metaState;
+        copy.button = o.button;
         copy.setSecondForTest(o.secondId, o.secondRawX, o.secondRawY);
         copy.original = o.original == null ? o : o.original;
         copy.original.liveCopies++;
@@ -85,7 +87,12 @@ public final class MotionEvent {
         secondRawY = ry;
     }
     public void setPointerIdForTest(int id) { pointerId = id; }
-    public int getHistorySize() { return 0; }
+    /** An earlier point of the same batch. */
+    private float[] earlier;
+    public void setEarlierForTest(float x, float y) { earlier = new float[] {x, y}; }
+    public int getHistorySize() { return earlier == null ? 0 : 1; }
+    public float getHistoricalX(int pos) { return earlier[0]; }
+    public float getHistoricalY(int pos) { return earlier[1]; }
     public int getPointerCount() { return secondId < 0 ? 1 : 2; }
     public int getActionMasked() { return action & 0xff; }
     public float getX(int index) { return x + (getRawX(index) - rawX); }
@@ -121,7 +128,9 @@ public final class MotionEvent {
     public long getDownTime() { return downTime; }
     public long getEventTime() { return eventTime; }
     public int getDeviceId() { return 1; }
-    public int getToolType(int index) { return 1; }
+    public int getToolType(int index) { return button == 0 ? 1 : 3 /* TOOL_TYPE_MOUSE */; }
+    public boolean isButtonPressed(int which) { return button == which; }
+    public void setButtonForTest(int button) { this.button = button; }
     public int getSource() { return source; }
     public void setSource(int src) { this.source = src; }
     public boolean isFromSource(int sourceClass) { return (source & sourceClass) == sourceClass; }

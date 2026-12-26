@@ -140,6 +140,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         && exact_core_plan::uses_text_selection(plan)
     {
         "user-select=\"text\" requires --cfg exact_android_selection"
+    } else if cfg!(target_os = "android")
+        && !cfg!(exact_context_events)
+        && link::plan_uses_context_menus(plan)
+    {
+        "contextmenu and contextPopover require --cfg exact_context_events"
     } else if !(native && cfg!(exact_date_input)) && needs_date_picker(plan) {
         "date inputs require --cfg exact_native --cfg exact_date_input"
     } else if let Err(error) =

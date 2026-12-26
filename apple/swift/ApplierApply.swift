@@ -560,6 +560,7 @@ extension SessionView {
         var positions: [UInt32: ViewportScrollInsets.Position] = [:]
         let followCaret = followVisibleCaret(in: self, framing: frameSet)
       #endif
+      let placeField = placeFieldAgain(in: self, framing: frameSet)
       func resizeScroll(_ scroll: UIScrollView, _ id: UInt32, _ size: CGSize) {
         guard scroll.contentSize != size else { return }
         #if VIEWPORT && SCROLL
@@ -799,6 +800,9 @@ extension SessionView {
         #endif
         followCaret?()
       #endif
+    #endif
+    #if SCROLL || NOTES
+      placeField?()
     #endif
     #if VIEWPORT
       applyViewportFit(cover: cover, revision: revision)
@@ -1472,6 +1476,7 @@ private func applySystemBars(_: some UIView, _: Revision) {}
 private func syncControllerMargins(_: some UIView, _: Revision, _: Bool) {}
 private func applyViewMargins(_: some UIView, _: UIView, _: UInt32) {}
 private func followVisibleCaret(in _: some UIView, framing _: Set<UInt32>) -> (() -> Void)? { nil }
+private func placeFieldAgain(in _: some UIView, framing _: Set<UInt32>) -> (() -> Void)? { nil }
 @MainActor @inline(__always)
 private func foldFrameView<T: UIView>(_: T, _: UInt32, _: UIView, _ f: () -> Void) { f() }
 @MainActor private func cancelFoldAnimations(_: some UIView, _: CALayer, verticalOnly: Bool) {}

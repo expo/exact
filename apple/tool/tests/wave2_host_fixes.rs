@@ -726,6 +726,11 @@ extension SessionView {{
             "search replaced autocorrection",
         ),
         (
+            "controller.scopeBarActivation = .manual\n      bar.showsScopeBar = false",
+            "",
+            "a closed search showed its scopes",
+        ),
+        (
             "preserveDisabledSearch(view, disabled)",
             "",
             "sidebar enabled a disabled search field",
@@ -739,6 +744,32 @@ extension SessionView {{
             "exact_snapshot_native_chrome_control_exposed(scene.raw, node.node)",
             "true",
             "search exposure ignored coverage",
+        ),
+        (
+            "item.searchBarPlacementAllowsToolbarIntegration = true",
+            "",
+            "the search kept its old place",
+        ),
+        (
+            "if let search { _ = search.events.current(search.searchBar) }",
+            "",
+            "the search lost its editor on the way",
+        ),
+        ("search?.isActive != true", "true", "an open search moved"),
+        (
+            "    cancelled = true\n    controller.isActive = false\n",
+            "",
+            "the command left the search open",
+        ),
+        (
+            "defer { self.report(false, host) }",
+            "self.report(false, host)",
+            "the search closed before its query was kept or cleared",
+        ),
+        (
+            "if let host { events.report(false, host) }",
+            "",
+            "a header closed its search without a report",
         ),
     ] {
         assert_eq!(defaults.matches(from).count(), 1);

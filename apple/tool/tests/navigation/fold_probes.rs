@@ -88,6 +88,12 @@ pub fn compile_applier_probe(
             "border missed a row",
         ),
         (
+            "skip_field_place",
+            "      placeField?()\n",
+            "",
+            "a taller port did not place its field again",
+        ),
+        (
             "leaf_rows_only",
             "sameChildren, let view = views[n.node]",
             "oldKids.isEmpty, sameChildren, let view = views[n.node]",

@@ -731,7 +731,8 @@ fn classify_native_key(
         ),
         "link" | "modules" | "launch" | "widgets" | "live_activities" | "protocol_handlers"
         | "data" | "background_tasks"
-            if list.is_some_and(Vec::is_empty) =>
+            // Only the web reads `app-sources`. Every other module is an element's tag.
+            if list.is_some_and(|l| l.iter().all(|v| key == "modules" && v == "app-sources")) =>
         {
             return
         }

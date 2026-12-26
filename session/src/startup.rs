@@ -231,7 +231,9 @@ fn process(
             return start(begun, &app, prepared, carriers);
         }
     };
-    map.admit_hostless_calls()?;
+    if !matches!(mode, CompileMode::Authored) {
+        map.admit_hostless_calls()?;
+    }
     let read = || SourceSites::read(&plan, &map);
     let sites =
         (build.sites.as_ref()).map_or_else(read, |shared| shared.get_or_init(read).clone())?;

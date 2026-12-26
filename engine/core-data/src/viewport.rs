@@ -178,7 +178,11 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
         "continuous"
     };
     let (any_pointer, any_hover) = any_input(cfg!(any(target_os = "ios", target_os = "android")));
-    let display = if cfg!(target_os = "ios") {
+    // The display-mode bits of plan analysis's Preferences.
+    let fullscreen = (prefs >> 11) & 7 == 2;
+    let display = if fullscreen {
+        "fullscreen"
+    } else if cfg!(target_os = "ios") {
         "standalone"
     } else {
         "browser"
@@ -213,6 +217,7 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
             "colorGamut" => Value::str("srgb"),
             "dynamicRange" => Value::str("standard"),
             "displayMode" => Value::str(display),
+            "fullscreen" => Value::Bool(fullscreen),
             "arrangementAvailable" => Value::Bool(sample.preferences & (1 << 31) != 0),
             "devicePosture" => Value::str(posture),
             "horizontalViewportSegments" => Value::Number(f64::from(sample.fold.cols.max(1))),

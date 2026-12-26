@@ -23,6 +23,8 @@ mod app_scheme;
 pub mod audio;
 #[cfg(all(exact_native, exact_backdrop_blur))]
 mod backdrop_blur;
+#[cfg(all(exact_native, exact_context_events))]
+mod context;
 mod core_engine;
 #[cfg(any(not(exact_core_product), exact_clock))]
 pub mod deadlines;
@@ -1052,6 +1054,10 @@ impl Session {
             let Some(kind) = NativeEvent::of(wire_kind & !HIDDEN_TEXT) else {
                 return false;
             };
+            #[cfg(exact_context_events)]
+            if kind == NativeEvent::Contextmenu {
+                return self.context_press(target, value, now_ms);
+            }
             let press =
                 cfg!(exact_press_detail) && kind == NativeEvent::Activate && !value.is_empty();
             if press {

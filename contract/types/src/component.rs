@@ -1034,12 +1034,12 @@ fn refine_element_handlers(
                             _ => false,
                         };
                     if fits
-                        && matches!(event, "dblclick" | "panrelease")
+                        && matches!(event, "dblclick" | "panrelease" | "imageload")
                         && shapes.declared.contains(record)
                     {
                         return err(
                             "type-handler-payload",
-                            format!("`{event}` supplies the built-in `{record}`. Please rename the app's `{record}` type to read the event, or omit the event parameter."),
+                            format!("`{}` supplies the built-in `{record}`. Please rename the app's `{record}` type to read the event, or omit the event parameter.", a.name),
                             a.span,
                         );
                     }

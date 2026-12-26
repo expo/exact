@@ -90,6 +90,8 @@ pub(crate) struct Census {
     pub route_launch: bool,
     pub boots: BTreeMap<String, crate::tx_lazy::Boot>,
     pub defer_cover: bool,
+    /// A request takes its scripts from the published page (`request_document.rs`).
+    pub(crate) markup_only: bool,
     pub pattern_cover: bool,
     pub development: bool,
     pub(crate) session_selection: bool,
@@ -259,8 +261,8 @@ impl Census {
         self.keep_omitted_style_reader || self.has_omitted_styles()
     }
 
-    pub(crate) fn worker(&self) -> impl Fn() -> Self + Copy + Send + '_ {
-        let inputs = crate::route_documents::worker_inputs!(
+    pub(crate) fn inputs(&self) -> impl Fn() -> Self + Send + Sync + use<> {
+        crate::route_documents::worker_inputs!(
             self,
             agent_manifest,
             test_hooks,
@@ -283,6 +285,7 @@ impl Census {
             route_launch,
             development,
             session_selection,
+            prepare_requests,
             title,
             lang,
             app_id,
@@ -295,7 +298,11 @@ impl Census {
             pointer,
             edit_scheme,
             mixed,
-        );
+        )
+    }
+
+    pub(crate) fn worker(&self) -> impl Fn() -> Self + Send + Sync + '_ {
+        let inputs = self.inputs();
         let sheet = &self.css_sheet;
         let shared_cache = self.activation_cache.as_ref();
         move || {
@@ -615,7 +622,11 @@ impl Census {
             false => recorded,
         };
         let planned = crate::regions::handler_count(plan);
-        if count == recorded && count == planned {
+        // A refused handler has its own message, and no record.
+        let refused = (self.refusals.keys())
+            .filter_map(|(site, ..)| site.strip_prefix("handler:"))
+            .collect::<BTreeSet<_>>();
+        if count == recorded && count <= planned && planned - count <= refused.len() {
             Ok(())
         } else {
             Err(format!(

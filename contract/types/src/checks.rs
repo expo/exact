@@ -614,7 +614,7 @@ pub(super) fn check_command(
     if name == "exitFullscreen" && !args.is_empty() {
         return err(
             "type-exit-fullscreen",
-            "`exitFullscreen()` takes no arguments: the document (on the Mac, the window) leaves full screen",
+            "`exitFullscreen()` takes no arguments: the page or window leaves full screen",
             span,
         );
     }
@@ -648,7 +648,7 @@ pub(super) fn check_command(
     if name == "close" && args.len() > 1 {
         return err(
             "type-close",
-            "`close()` closes the window this session shows, without asking its `beforeunload` again; `close(id)` closes the dialog with that `id`; nothing else",
+            "`close()` closes the window this session shows, without asking its `beforeunload` again; `close(id)` closes the dialog with that `id`, or on iOS the search of a header whose field has it; nothing else",
             span,
         );
     }

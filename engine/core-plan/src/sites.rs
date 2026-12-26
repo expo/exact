@@ -137,7 +137,8 @@ fn foreground_box(p: &Plan, n: &NodesRow) -> bool {
 
 pub(crate) struct FilterChecks {
     pub inputs: Option<fn(&Plan, &BindingsRow) -> Option<bool>>,
-    pub label: for<'p> fn(
+    /// Whether the host can blur what this leaf draws.
+    pub surface: for<'p> fn(
         &'p Plan,
         Option<&'p crate::ComponentCache<'p>>,
         NodesRow,
@@ -146,7 +147,7 @@ pub(crate) struct FilterChecks {
 }
 
 impl crate::paint::PaintUnit {
-    /// A literal needs only the label check. A choice can call a function
+    /// A literal needs only the surface check. A choice can call a function
     /// through a derive or local state initializer, which needs the input walk.
     pub const fn filter_checks<
         const COMPONENTS: bool,
@@ -158,7 +159,7 @@ impl crate::paint::PaintUnit {
         self.filter = Some(
             &const {
                 FilterChecks {
-                    label: foreground_surface::<COMPONENTS>,
+                    surface: foreground_surface::<COMPONENTS>,
                     inputs: match (CHOICES, INDIRECT) {
                         (false, _) => None,
                         (true, false) => Some(crate::paint::direct_filter_calls),
@@ -169,9 +170,25 @@ impl crate::paint::PaintUnit {
         );
         self
     }
+
+    /// The checks of a host that blurs only decoded pictures.
+    pub const fn picture_filters(mut self) -> Self {
+        self.filter = Some(&FilterChecks {
+            surface: |plan, _, node, _| {
+                let symbol = |b: BindingsRow| {
+                    b.is_prop(PropId::ImageSource)
+                        && b.direct_text(plan)
+                            .is_some_and(|s| s.starts_with("symbol:"))
+                };
+                node.node_type == NodeType::Image as u8 && !node_bindings(plan, &node).any(symbol)
+            },
+            inputs: Some(|p, b| Some(crate::paint::filter_calls(p, b))),
+        });
+        self
+    }
 }
 
-/// A filter draws the box’s own fill or the label’s own ink.
+/// A filter draws an image, the box’s own fill or the label’s own ink.
 fn foreground_surface<'p, const COMPONENTS: bool>(
     plan: &'p Plan,
     index: Option<&'p crate::ComponentCache<'p>>,
@@ -179,6 +196,9 @@ fn foreground_surface<'p, const COMPONENTS: bool>(
     opt_out: &dyn Fn(exact_plan::BindingsId, &BindingsRow) -> Option<bool>,
 ) -> bool {
     use crate::vocab::StyleId as S;
+    if node.node_type == NodeType::Image as u8 {
+        return true;
+    }
     if node.node_type == NodeType::View as u8 {
         return foreground_box(plan, &node);
     }
@@ -299,8 +319,7 @@ pub(super) fn shadow_refusal<'p, const SELECT: u32>(
         }
     }
     let check = filters?;
-    let supported = leaf
-        && (node.node_type == NodeType::Image as u8 || (check.label)(plan, index, node, linked));
+    let supported = leaf && (check.surface)(plan, index, node, linked);
     (!supported).then_some("value.style.filter")
 }
 

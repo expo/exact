@@ -259,6 +259,22 @@ impl ConstraintSpace {
         }
     }
 
+    /// Whether the answer can follow `available[1]`.
+    #[inline(always)]
+    fn reads_block_offer(&self, deps: &SubtreeDeps, hints: SubtreeHints) -> bool {
+        match self.available[1] {
+            Available::MaxContent => false,
+            Available::Definite(_) if hints.node_no_own_block_offer() => {
+                self.block_measurement_target().is_some()
+            }
+            _ => {
+                deps.available_block != 0
+                    || self.needs_orthogonal_fallback(deps)
+                    || self.block_measurement_target().is_some()
+            }
+        }
+    }
+
     #[inline]
     pub fn normalize_in_place(&mut self, deps: &SubtreeDeps, hints: SubtreeHints) {
         if !deps.reads_basis(0, self.orthogonal_flow)
@@ -286,10 +302,7 @@ impl ConstraintSpace {
         {
             self.available[0] = Available::MaxContent;
         }
-        if deps.available_block == 0
-            && !self.needs_orthogonal_fallback(deps)
-            && self.block_measurement_target().is_none()
-        {
+        if !self.reads_block_offer(deps, hints) {
             self.available[1] = Available::MaxContent;
         }
         if self.exclusions.is_none() && self.clearance_floor.is_none() && deps.clearance == 0 {
@@ -478,13 +491,10 @@ impl ConstraintSpace {
         } else {
             self.available[0]
         };
-        let a1 = if deps.available_block == 0
-            && !self.needs_orthogonal_fallback(deps)
-            && self.block_measurement_target().is_none()
-        {
-            Available::MaxContent
-        } else {
+        let a1 = if self.reads_block_offer(deps, hints) {
             self.available[1]
+        } else {
+            Available::MaxContent
         };
         Some(pack_fields(
             a0,

@@ -549,10 +549,16 @@ Use [the request fixture](tests/route-requests/app.contract) for a detail page w
 and a link back to the list. Publish the static files as usual. Call
 `exact_static_web::request::prepare` once with the app directory. Pass that server, the encoded
 path and query, `Limits` and a fetch function to `request::render_compiled` for each page request.
+For a page with buttons, state or mutations, call `request::render_interactive` with the same arguments. It
+returns the page with its scripts and the answers. The browser keeps the elements on screen and
+fetches none of those answers again until a `refresh`.
 
 - The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
 - For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
-- Request documents contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A request view with button handlers needs the published shell. A guard that reads persisted state or an account runs in the browser. The renderer refuses a request graph with app calls, account data, persisted state, timers, viewport or clock reads even when the page does not display them.
+- An interactive document holds each whole reply, with the fields that the page does not show. Call only sources whose reply any visitor may read. A reply over 512 KiB stays out: the browser fetches it, and `answer.left_out` names the resource for your development log. A reply that a guard waits for is always in the document.
+- If a reply fails, does not decode or has another shape, the interactive document holds only its status or the kind of failure. It adds `code` and `reason` when the app reads `failure(resource)`. The browser has a `message` only for an HTTP status.
+- Serve the published files of the same build beside interactive documents. Preparation also refuses paginated resources, live replies and a client shell for them. `None` also means that the app has no HTTP data, so the published page is complete.
+- Documents from `render_compiled` contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A view with button handlers needs `render_interactive`. A guard that reads persisted state or an account runs in the browser. The renderer refuses a request graph with app calls, account data, persisted state, timers, viewport or clock reads even when the page does not display them.
 - Handle an unavailable answer on the page you send with `failed(first) ? "Unavailable" : first.value` to keep the page status. For details, match `failure(first)` and read its `code` and `reason` fields. If only a covered page or an unselected tab handles the failure, the server returns 502.
 
 ### URL snapshots

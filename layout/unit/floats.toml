@@ -115,10 +115,11 @@ reason = "Length resolution turns authored pixels, binary percentages, and calc 
 
 ["layout/api/src/style/undo.rs"]
 class = "distribution"
-reason = "The flex factors are tested against zero to find whether an edit of an item's edges changes how far it shrinks, and which items grow."
+reason = "The flex factors are tested against zero to find whether an edit of an item's edges changes how far it shrinks, and which items grow or shrink."
 "height_readers" = "comparison 1, constant 1, field 1"
 "may_be_beside_excused" = "comparison 1, constant 1, field 1"
 "self_only_style_change" = "comparison 1, constant 1, field 1"
+"style_hints" = "comparison 1, constant 1, field 1"
 
 ["layout/api/src/ratio.rs"]
 class = "style"
@@ -163,6 +164,7 @@ reason = "The flex factors are tested against zero and one, and an authored perc
 "is_full_height" = "constant 1"
 "keeps_item_full" = "comparison 1, constant 1, field 1"
 "natural_height_column_item" = "comparison 2, constant 2, field 2"
+"percentages_shorten_items" = "local 1, comparison 1, constant 1"
 "stretches_a_ratio" = "comparison 1, constant 1, field 1"
 
 ["layout/api/src/shaper.rs"]

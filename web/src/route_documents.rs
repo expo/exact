@@ -71,11 +71,11 @@ pub(crate) struct Alone<'a, 'p> {
     pub(crate) readers: &'a mut markup::row::Readers,
 }
 
-// Borrow only the inputs a worker can read across threads. Each invocation
-// starts with fresh caches and accumulators.
+// Copy only the inputs that a projection elsewhere can read: on another thread, or for a request.
+// Each invocation starts with fresh caches and accumulators.
 macro_rules! worker_inputs {
     ($source:ident, $($field:ident),+ $(,)?) => {{
-        $(let $field = &$source.$field;)+
+        $(let $field = $source.$field.clone();)+
         move || Self {
             $($field: $field.clone(),)+
             ..Self::default()
@@ -989,6 +989,7 @@ pub(crate) fn project_parallel(
             .chunks(chunk)
             .map(|docs| {
                 let (routing, checked_locations) = (&routing, &checked_locations);
+                let (facts, worker_census) = (&facts, &worker_census);
                 let worker = std::thread::Builder::new().stack_size(stack);
                 let run = move || {
                     let mut plan = plan::Plan::with_facts(raw, facts());
@@ -1027,6 +1028,7 @@ pub(crate) fn project_parallel(
             .map(|handle| handle.join().expect("a route projection thread panicked"))
             .collect::<Vec<Result<_, Box<Diagnostic>>>>()
     });
+    drop(worker_census);
     for (index, result) in results.into_iter().enumerate() {
         let (part, delta) = result?;
         census.merge_worker(delta, index * chunk);

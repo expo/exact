@@ -76,17 +76,24 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.legacy_reoffered
             .retain(|ticket| books.held.contains_key(ticket));
         self.legacy_offers.clear();
+        // Neither the journal nor the checkpoint holds the replies that a function of `app.ts`
+        // waited for, so it starts again.
+        self.waited.retain(|t| books.held.contains_key(t));
+        self.restarted = true;
         self.saved_calls
-            .retain(|ticket, _| books.held.contains_key(ticket));
+            .retain(|t, _| books.held.contains_key(t) && !self.waited.contains(t));
         for entry in &self.journal[n..] {
             if let Entry::Deliver(ticket, Some(reply)) = entry {
-                if books.outstanding.contains(ticket) && books.is_call(ticket) {
+                if books.outstanding.contains(ticket)
+                    && books.is_call(ticket)
+                    && !self.waited.contains(ticket)
+                {
                     self.saved_calls.insert(*ticket, reply.clone());
                 }
             }
         }
         self.dispatched_calls
-            .retain(|ticket| books.held.contains_key(ticket));
+            .retain(|t| books.held.contains_key(t) && !self.waited.contains(t));
         self.browsers
             .retain(|ticket| books.outstanding.contains(ticket));
         self.withheld.retain(|t| books.outstanding.contains(t));

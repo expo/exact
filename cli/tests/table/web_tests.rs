@@ -57,6 +57,42 @@ fn fullscreen_commands_and_changes_name_their_supported_hosts() {
 }
 
 #[test]
+fn the_page_and_the_mac_window_take_the_full_screen() {
+    let app = br#"type Window = { fullscreen: bool }
+component App:
+  resource view = exactViewport() as shape Window
+  action toggle:
+    if view.fullscreen:
+      exitFullscreen()
+    else:
+      requestFullscreen()
+  view:
+    button "Toggle" press=toggle
+"#;
+    let files: super::Files = &[
+        ("app.contract", app),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.viewer","name":"Viewer"}}"#,
+        ),
+    ];
+    for host in ["ios", "android", "linux", "windows", "macos", "web"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        let supported = matches!(host, "macos" | "web");
+        assert_eq!(out.exit_code == 0, supported, "{host}: {:?}", out.findings);
+        let words = match host {
+            "windows" => "Windows does not run the command",
+            _ => "Only the web and macOS can show",
+        };
+        for name in ["requestFullscreen", "exitFullscreen"] {
+            let mut messages = out.findings.iter().map(|f| &f.message);
+            let refused = messages.any(|m| m.contains(name) && m.contains(words));
+            assert_eq!(refused, !supported, "{host}: {name} {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
 fn web_tests_preflight_the_whole_case_before_launch() {
     let suite = br#"test "point" on web
   tap "go"

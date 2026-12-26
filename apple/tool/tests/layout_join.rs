@@ -413,16 +413,11 @@ fn layout_join_verifies_real_paint_containers_and_ack_reentry() {
     let placed_block = "    #if VIEWPORT\n      let priorPlaced = placedViewport\n      if error.isEmpty { placedViewport = viewport }\n    #endif\n";
     let before_guard = format!("{placed_block}    guard let raw = taken else {{");
     assert_eq!(take_src.matches(&before_guard).count(), 1);
-    let after_guard =
-        "      return\n    }\n    #if CANVAS\n      let canvasFrame = CanvasFrame(raw)";
+    let after_guard = "    let autofocus: [UInt32]\n";
     assert_eq!(take_src.matches(after_guard).count(), 1);
     let empty_take_mutant = take_src
         .replacen(&before_guard, "    guard let raw = taken else {", 1)
-        .replacen(
-            after_guard,
-            &format!("      return\n    }}\n{placed_block}    #if CANVAS\n      let canvasFrame = CanvasFrame(raw)"),
-            1,
-        );
+        .replacen(after_guard, &format!("{placed_block}{after_guard}"), 1);
     let empty_take_src = tmp.path().join("empty_take_placed_viewport.swift");
     fs::write(&empty_take_src, empty_take_mutant).unwrap();
     let empty_take_out = tmp.path().join("empty_take_placed_viewport");

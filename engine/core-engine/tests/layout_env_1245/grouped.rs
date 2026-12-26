@@ -1060,5 +1060,7 @@ mod card_inset;
 mod labels;
 #[path = "grouped/route_scroll.rs"]
 mod route_scroll;
+#[path = "grouped/system.rs"]
+mod system;
 #[path = "grouped/windowed.rs"]
 mod windowed;

@@ -203,6 +203,37 @@ fn a_header_default_needs_no_button_face() {
     }
 }
 
+/// Contract accepts the role in a stack that the app walks itself, so a release links its button.
+#[test]
+fn a_header_button_with_a_role_is_linked_for_any_routes() {
+    let editor = r#"routes nav:
+  home "/"
+component App:
+  action finish:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            text "Editor" role="heading"
+            button press=finish aria-label="Done" -exact-button-role="confirm"
+"#;
+    for (source, linked) in [
+        (editor.to_owned(), true),
+        (
+            editor.replace(r#" -exact-button-role="confirm""#, " width=44 height=44"),
+            false,
+        ),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        assert!(crate::selection::navigation_chrome(&plan) == linked && plan.router.is_some());
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        hooks.select_chrome_extras(true, &plan, false, &mut Vec::new());
+        assert_eq!(hooks.header_default, linked);
+    }
+}
+
 #[test]
 fn a_paragraph_that_owns_its_selection_takes_touches() {
     for (source, owns) in [

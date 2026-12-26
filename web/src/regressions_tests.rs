@@ -417,14 +417,16 @@ component App:
 #[test]
 fn copy_text_says_why_nothing_was_copied() {
     crate::tests::run_js(&format!(
-        "{}const written=[],said=[];console.error=(...words)=>said.push(words.join(' '));
+        "const r={{}};{}const written=[],said=[];console.error=(...words)=>said.push(words.join(' '));
 const turn=()=>new Promise(done=>setTimeout(done));
 const clipboard=value=>Object.defineProperty(globalThis,'navigator',{{value:{{clipboard:value}},configurable:true}});
 clipboard({{writeText:async text=>{{written.push(text);}}}});copyText('tea');await turn();
 if(written.join()!=='tea'||said.length)throw Error('copied: '+written+said);
 clipboard({{writeText:async()=>{{throw Error('no focus');}}}});copyText('tea');await turn();
 clipboard(undefined);copyText('tea');await turn();
-if(said.length!==2||!said.every(words=>words.includes('copyText copied nothing')))throw Error(said.join());",
+if(said.length!==2||!said.every(words=>words.includes('copyText copied nothing')))throw Error(said.join());
+r._copying={{clipboardData:{{setData:(type,text)=>written.push(type,text)}},preventDefault:()=>written.push('kept')}};
+copyText('cell');if(written.join()!=='tea,text/plain,cell,kept'||said.length!==2)throw Error('copying: '+written+said);",
         include_str!("copy-text.js")
     ));
 }

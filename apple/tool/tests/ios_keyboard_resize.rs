@@ -450,8 +450,8 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         ),
         (
             "keyboard_covers_button",
-            "travel > 0 {",
-            "travel < 0 {",
+            "if target > offset ||",
+            "if false ||",
             "the keyboard left the end of a form covered",
         ),
         (
@@ -459,6 +459,42 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "self.showWhatFollows(in: window) }\n      }",
             "_ = window }\n      }",
             "the next field stayed at the keyboard",
+        ),
+        (
+            "keyboard_sheet_grows",
+            "if scroll.bounds.height > height {",
+            "if scroll.bounds.height < height {",
+            "a growing sheet stayed scrolled",
+        ),
+        (
+            "keyboard_sheet_start",
+            "(same ? lead : nil)",
+            "nil",
+            "a growing sheet stayed scrolled",
+        ),
+        (
+            "keyboard_sheet_reader",
+            "abs(scroll.contentOffset.y + scroll.adjustedContentInset.top - lead.to) < 0.5,",
+            "true,",
+            "a growing sheet took back a manual scroll",
+        ),
+        (
+            "keyboard_sheet_moving",
+            "!scroll.isDecelerating, let id = UInt32(exactly: scroll.tag), framing",
+            "let id = UInt32(exactly: scroll.tag), framing",
+            "a growing sheet stopped a moving form",
+        ),
+        (
+            "keyboard_sheet_inset",
+            ".map { $0.from - rest }",
+            ".map { $0.from }",
+            "a growing sheet stayed scrolled",
+        ),
+        (
+            "keyboard_shorter",
+            "{ lead = nil }",
+            "{}",
+            "a shorter keyboard moved the form",
         ),
         (
             "keyboard_duplicate_layout",

@@ -469,7 +469,7 @@ fn seeded_data_actor_admission() {
 }
 
 #[test]
-fn seeded_data_actor_hostless_rejects_stateless_execution() {
+fn seeded_data_actor_keeps_its_module_in_a_test() {
     let root = TempDir::new().unwrap();
     let dir = root.path();
     fs::write(
@@ -510,11 +510,21 @@ component App:
         "dataActor":{"scope":"session-reset","sources":["count"]}
     });
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
-    let reasons = findings(dir, &["test"]);
-    assert!(
-        reasons.iter().any(|s| s.contains("dataActor")),
-        "{reasons:?}"
-    );
+    let again = "clock settle\n  expect text \"answer\" == \"Count 1\"\n";
+    let test = fs::read_to_string(dir.join("app.test.contract")).unwrap();
+    let (first, _) = test.rsplit_once(again).unwrap();
+    let kept = format!("{first}{}", again.replace("Count 1", "Count 2"));
+    fs::write(dir.join("app.test.contract"), kept).unwrap();
+    assert!(findings(dir, &["test"]).is_empty());
+    let verify = Command::new(exact_bin())
+        .args(["verify", ".", "--json"])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&verify.stdout);
+    let refusal =
+        "app.json/dataActor cannot run in `exact open` or `exact verify`. Run `exact test`";
+    assert!(said.contains(refusal), "{said}");
 }
 
 #[test]

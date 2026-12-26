@@ -269,8 +269,8 @@ pub struct Shapes {
     pub(crate) expanded_comparison: Option<Arc<AtomicBool>>,
     /// Expression spans where a number-carried `Id<T, number>` widens to string.
     pub(crate) id_prints: Arc<std::sync::Mutex<std::collections::BTreeSet<Span>>>,
-    /// Set by a read of `PointerEvent.characterRange` (`selection::drop_unread_character`).
-    pub(crate) reads_character: Arc<AtomicBool>,
+    /// Set by a read of each of `selection::POINTER_FIELDS` (`selection::drop_unread_pointer`).
+    pub(crate) reads_pointer: Arc<[AtomicBool; selection::POINTER_FIELDS.len()]>,
     /// Set by reads of the built-in `ExactTime`'s optional fields; `None` when the app
     /// declares the record itself.
     pub(crate) reads_clock: Option<Arc<selection::ClockReads>>,
@@ -311,8 +311,8 @@ impl Shapes {
 
     /// A field's position and borrowed type in a shape.
     pub fn field(&self, shape: &str, name: &str) -> Option<(usize, &Ty)> {
-        if selection::is_character(shape, name) {
-            self.reads_character.store(true, Ordering::Relaxed);
+        if let Some(field) = selection::pointer_field(shape, name) {
+            self.reads_pointer[field].store(true, Ordering::Relaxed);
         }
         selection::read_clock(self, shape, name);
         records::field(self, shape, name)
@@ -1097,7 +1097,7 @@ fn check_with_sites(
     contract_syntax::hygiene(&mut expanded, file);
     let holes = sink.holes;
     if sink.errors.is_empty() {
-        selection::drop_unread_character(&mut types.shapes);
+        selection::drop_unread_pointer(&mut types.shapes);
         selection::drop_unread_clock(&mut types.shapes);
         (
             Ok(Checked {

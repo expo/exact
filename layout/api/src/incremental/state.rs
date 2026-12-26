@@ -152,7 +152,7 @@ impl LayoutJob {
         let asked = observed.iter().flat_map(|(_, o)| {
             let questions = o.questions.iter().filter_map(|entry| match entry {
                 ObservedEntry::Box(_, _, _, fragment) => Some(*fragment),
-                ObservedEntry::Intrinsic(..) => None,
+                ObservedEntry::Intrinsic(..) | ObservedEntry::Allows(..) => None,
             });
             questions.chain(o.accepted()).collect::<Vec<_>>()
         });

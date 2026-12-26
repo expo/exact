@@ -20,11 +20,14 @@ use exact_grants::policy::{
 };
 use exact_grants::{GrantSet, HttpMethod, Operation, Origin};
 use ibex_bc::CapManifest;
+use ibex_heap::ElementsKind;
 use ibex_value::Value as JsValue;
 use ibex_vm::cap_table::RevocationEpoch;
 use ibex_vm::descriptor::freeze_object;
 use ibex_vm::modules_rt::CapabilityResolver;
-use ibex_vm::object::{alloc_object_with_proto, get_prop_result, put_own_prop_unchecked};
+use ibex_vm::object::{
+    alloc_array, alloc_object_with_proto, array_push, get_prop_result, put_own_prop_unchecked,
+};
 use ibex_vm::Vm;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -1138,9 +1141,14 @@ pub(crate) fn http_response_js(
     resp: crate::capsec_carriers::HttpResponse,
 ) -> Result<JsValue, JsValue> {
     let mut joined = BTreeMap::<String, String>::new();
+    let mut set_cookies = Vec::<String>::new();
     for (name, value) in resp.headers {
+        let lower = name.to_ascii_lowercase();
+        if lower == "set-cookie" {
+            set_cookies.push(value.clone());
+        }
         joined
-            .entry(name.to_ascii_lowercase())
+            .entry(lower)
             .and_modify(|all| {
                 all.push_str(", ");
                 all.push_str(&value);
@@ -1160,16 +1168,74 @@ pub(crate) fn http_response_js(
         put_own_prop_unchecked(vm, live, atom, JsValue::from_string(text)).map_err(|_| oom(vm))?;
     }
     freeze_object(vm, vm.root_at(r_headers).as_ptr().unwrap());
+    let cookies_arr =
+        alloc_array(vm, set_cookies.len(), ElementsKind::PackedValues).map_err(|_| oom(vm))?;
+    let r_cookies = vm.push_root(JsValue::from_object(cookies_arr));
+    for value in &set_cookies {
+        let text = vm.alloc_str(value).map_err(|_| oom(vm))?;
+        let live = vm.root_at(r_cookies).as_ptr().unwrap();
+        array_push(vm, live, JsValue::from_string(text)).map_err(|_| oom(vm))?;
+    }
+    freeze_object(vm, vm.root_at(r_cookies).as_ptr().unwrap());
     let buffer =
         ibex_vm::typed_array::alloc_array_buffer_from_box(vm, resp.body.into_boxed_slice())
             .map_err(|_| oom(vm))?;
     let status = JsValue::from_f64(f64::from(resp.status));
     let headers = vm.root_at(r_headers);
+    let set_cookies_js = vm.root_at(r_cookies);
     let body = JsValue::from_object(buffer);
     wrap_frozen_binding(
         vm,
-        &[("status", status), ("headers", headers), ("body", body)],
+        &[
+            ("status", status),
+            ("headers", headers),
+            ("setCookies", set_cookies_js),
+            ("body", body),
+        ],
     )
+}
+
+#[test]
+fn http_response_preserves_individual_set_cookies() {
+    use ibex_seam::views::ArrayView;
+    let mut vm = Vm::new(ibex_vm::VmConfig::default()).unwrap();
+    let first = "session=abc; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly";
+    let second = "csrf=xyz; Path=/; SameSite=Lax";
+    let response = http_response_js(
+        &mut vm,
+        crate::capsec_carriers::HttpResponse {
+            status: 200,
+            headers: vec![
+                ("Set-Cookie".into(), first.into()),
+                ("set-cookie".into(), second.into()),
+                ("Content-Type".into(), "application/json".into()),
+            ],
+            body: Vec::new(),
+        },
+    )
+    .unwrap();
+    let cookies_atom = vm.roots.atoms.intern("setCookies");
+    let cookies = get_prop_result(&mut vm, response, cookies_atom, None).unwrap();
+    let view = ArrayView::new(&vm, cookies).unwrap();
+    assert_eq!(view.len(), 2);
+    assert_eq!(js_str(&vm, view.get(0).unwrap()).as_deref(), Some(first));
+    assert_eq!(js_str(&vm, view.get(1).unwrap()).as_deref(), Some(second));
+    let headers_atom = vm.roots.atoms.intern("headers");
+    let headers = get_prop_result(&mut vm, response, headers_atom, None).unwrap();
+    let set_cookie_atom = vm.roots.atoms.intern("set-cookie");
+    let joined = get_prop_result(&mut vm, headers, set_cookie_atom, None).unwrap();
+    assert_eq!(
+        js_str(&vm, joined).as_deref(),
+        Some(format!("{first}, {second}").as_str()),
+    );
+    let without = crate::capsec_carriers::HttpResponse {
+        status: 200,
+        headers: Vec::new(),
+        body: Vec::new(),
+    };
+    let response = http_response_js(&mut vm, without).unwrap();
+    let cookies = get_prop_result(&mut vm, response, cookies_atom, None).unwrap();
+    assert_eq!(ArrayView::new(&vm, cookies).unwrap().len(), 0);
 }
 
 pub(crate) fn wrap_frozen_binding(

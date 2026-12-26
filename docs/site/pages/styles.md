@@ -363,8 +363,39 @@ This app passes `exact check` on the web, iOS, macOS and Android, so one style s
 | `:active` with `background-color` | Yes | Yes | Not yet | Yes | Refused |
 | `:active` with `opacity` or `scale` | Yes | Yes | Not yet | Yes | Refused |
 | `:active` with `color` or `cursor` | Yes | Refused | Refused | Refused | Refused |
+| `:active` with `#name:`, a child's rows | Yes | Refused | Not yet | Refused | Refused |
 | `:disabled`, `:checked` on a literal, such as `disabled=true` | Yes | Yes | Yes | Yes | Yes |
 | `:disabled`, `:checked` on state, such as `aria-pressed=bold` | Refused | Yes | Yes | Yes | Yes |
+
+### A child in its parent's state
+
+A state block under an element can also restyle something inside it, such as the dot of a row while the row is pressed. Give the child an `id`, and write its rows under `#` and that name:
+
+```contract
+component App:
+  state chosen = "Small"
+  action choose(size: string):
+    chosen = size
+  view:
+    column role="radiogroup" aria-label="Size":
+      for size in ["Small", "Large"] key=size:
+        row press=choose(size) role="radio" aria-checked=(chosen == size) aria-label=size gap=8:
+          :hover:
+            #dot:
+              opacity=0.7
+          :active:
+            #dot:
+              background-color="GrayText"
+              scale=0.8
+          view#dot width=16 height=16 border-radius=8 background-color=(chosen == size ? "AccentColor" : "ButtonFace")
+          text size
+```
+
+Each row restyles its own dot, and so does each use of a component. The child can be any depth inside the element, in an `if` too, but it is written in the same component and not in a `for` of its own. A name that isn't there is refused, with the names that are (`syntax-state`).
+
+A child takes the rows of `:hover`, `:focus-visible` and `:active` from the table above, as literals. `:disabled` and `:checked` are states your app knows, so choose the child's value there, as the dot's colour does here. If the child has the same state block itself, its own rows win. A native control's states restyle no child, a list's row takes `:active` only, and a named child can't be a native control, a run inside a paragraph or a shape in an `svg` (`lower-state-target`). Put one of those in a `view` with the name.
+
+A component that you use more than once needs a name that nothing else refers to: an `id` that `aria-labelledby` or a link points at has to be the only one on the page.
 
 A press eases `opacity` and `scale` in and out over 120 ms, or changes them at once with reduced motion. On the web, a `transition` on the element replaces that timing.
 

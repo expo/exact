@@ -71,7 +71,8 @@ pub enum HostCommand<Id = u32, Target = u32> {
     HideWindow,
     SetWindowOpacity(u32),
     SetPageZoom(u64),
-    ExitFullscreen,
+    /// The window enters or leaves full screen.
+    Fullscreen(bool),
     /// Top, right, bottom and left in layout units for the following aligned reveal.
     RevealInsets(Target, [i32; 4]),
     Reveal(Target, RevealPosition),
@@ -477,6 +478,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "removeAllRanges" => appkit,
             // Keep its place among the commands that show the window.
             "hideWindow" if cfg!(feature = "kept-window") => true,
+            "requestFullscreen" => appkit && n == 0,
             _ => appkit && exact_core_plan::appkit_command(name),
         });
         let session_id = self.view.scene.session();
@@ -557,7 +559,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 ("blur", args) if args.is_empty() || !cfg!(exact_field_commands) => Blur,
                 ("hideWindow", []) => HideWindow,
-                ("exitFullscreen", []) => ExitFullscreen,
+                ("requestFullscreen", []) => Fullscreen(true),
+                ("exitFullscreen", []) => Fullscreen(false),
                 (exact_core_plan::PAGE_ZOOM_COMMAND, [Value::Number(value)]) => {
                     SetPageZoom(page_zoom(*value))
                 }
@@ -812,7 +815,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 HideWindow => Some(HideWindow),
                 SetPageZoom(bits) => Some(SetPageZoom(bits)),
                 SetWindowOpacity(bits) => Some(SetWindowOpacity(bits)),
-                ExitFullscreen => Some(ExitFullscreen),
+                Fullscreen(on) => Some(Fullscreen(on)),
             };
             self.window.resolved_host_commands.extend(command);
         }

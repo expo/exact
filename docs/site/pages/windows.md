@@ -153,6 +153,30 @@ A request that was slow or lost can still arrive late, for example when the keep
 
 A link with `aria-keyshortcuts="Meta+,"` becomes the **Settings** item in the app's menu. It opens a window that cannot be minimized or zoomed. [Recipe: a Settings window](../../@main/contract/reference/docs/recipes/settings-window.md) adds panes with icons to it.
 
+## Show the window full screen
+
+On the web and in a Mac app, `requestFullscreen()` shows the page or the window full screen, and `exitFullscreen()` takes it back. This button and the F key do both. A browser hears the key once `app.json` has [`"web_shortcuts": {}`](interactions.md#keyboard):
+
+```contract
+type Window = { fullscreen: bool }
+
+component App:
+  resource view = exactViewport() as shape Window
+  action toggle:
+    if view.fullscreen:
+      exitFullscreen()
+    else:
+      requestFullscreen()
+  view:
+    button (view.fullscreen ? "Leave full screen" : "Full screen") aria-keyshortcuts="F" press=toggle
+```
+
+`fullscreen` changes once the system has made the change, and also when the person presses Escape in a browser or uses the green button on a Mac. If the request is refused, it stays `false`.
+
+- **Web:** call `requestFullscreen()` directly from a press or a key. A browser refuses it a few seconds after the last press, so do not wait for a timer or a reply. While one [element](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web) has the screen, `fullscreen` is `true` as well. It stays `false` when the person puts the browser itself in full screen. Safari on iPhone refuses the request for a page.
+- **macOS:** the window moves to its own Space. A hidden or minimized window and Settings stay as they are.
+- **iOS, Android, Linux and Windows:** `exact check` refuses both commands. An iOS or Android app already fills the screen.
+
 ## Window size and relaunch
 
 Set the first Mac window's size with [`host.macos.window`](platforms/macos.md#window-and-system-version) in `app.json`. Its default content size is 900 by 640 points and its default minimum is 320 by 240. A new window normally starts at the size of the window that opened it.

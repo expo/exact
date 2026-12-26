@@ -214,13 +214,17 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     compile(&fold_path, &remount_bin);
     fs::write(&harness_path, harness).unwrap();
 
-    let viewport_seed = |name: &str, target: &str, replacement: &str| {
-        let changed = vp_src.replace(target, replacement);
-        assert_ne!(changed, vp_src, "missing {name} mutation");
-        fs::write(&vp_path, changed).unwrap();
+    let seed = |file: &Path, source: &str, name: &str, target: &str, replacement: &str| {
+        let changed = source.replace(target, replacement);
+        assert_ne!(changed, source, "missing {name} mutation");
+        fs::write(file, changed).unwrap();
         let path = tmp.path().join(name);
         compile(&fold_path, &path);
+        fs::write(file, source).unwrap();
         path
+    };
+    let viewport_seed = |name: &str, target: &str, replacement: &str| {
+        seed(&vp_path, &vp_src, name, target, replacement)
     };
     // Credited content can have zero insets underneath an obstructing keyboard.
     let mut inline_seeds: Vec<_> = [
@@ -368,9 +372,31 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     .into_iter()
     .map(|(n, o, r, e)| (viewport_seed(n, o, r), e, false, None))
     .collect();
+    inline_seeds.extend(
+        [
+            (
+                "endless_title",
+                "if barMoves <= 20 { setNeedsLayout() }",
+                "setNeedsLayout()",
+                "a page chased its title without end",
+            ),
+            (
+                "unreported_bar",
+                "if unreported { reportLayout() }",
+                "_ = unreported",
+                "the title's last position went unreported",
+            ),
+            (
+                "departed_page",
+                "barMoves > 20 && window != nil",
+                "barMoves > 20",
+                "a page that left its window reported",
+            ),
+        ]
+        .map(|(n, o, r, e)| (seed(&app_path, &app_src, n, o, r), e, false, None)),
+    );
     let viewport_seeds = fold_seeds::viewport_seeds(&viewport_seed);
     let animated = fold_seeds::animated_scroll_seeds(&viewport_seed);
-    fs::write(&vp_path, &vp_src).unwrap();
 
     let mut seeds = fold_seeds::compile_seeds(
         tmp.path(),

@@ -206,8 +206,6 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
             .collect::<Vec<_>>()
             .join("\n")
     })?;
-    reject_if!(crate::selection::needs_tier2_text(plan) =>
-        "the installed module host cannot present Tier-2 text");
     if let Some(code) = app_bytecode::resolve(app, plan, map, true, false)? {
         fs::write(bundle.join("app.ibc"), code)?;
     }

@@ -249,43 +249,6 @@ pub(crate) fn check_neutral_value(
     Ok(())
 }
 
-pub(crate) fn check_search_results(
-    tag: &str,
-    parent: Option<&str>,
-    attrs: &[contract_syntax::Attr],
-) -> Result<(), LowerError> {
-    let Some(request) = attrs.iter().find(|a| a.name == "searchResultsPlacement") else {
-        return Ok(());
-    };
-    let value = |key: &str| attrs.iter().find(|a| a.name == key).map(|a| &a.value);
-    if tag != "input"
-        || parent != Some("header")
-        || !matches!(value("type"), Some(Expr::Str(kind, _)) if kind == "search")
-    {
-        return err(
-            "lower-attr-tag",
-            "use searchResultsPlacement on a header’s input type=\"search\"",
-            request.span,
-        );
-    }
-    if !value("aria-controls").is_some_and(|v| !matches!(v, Expr::Str(s, _) if s.trim().is_empty()))
-    {
-        return err(
-            "lower-attr-tag",
-            "searchResultsPlacement needs aria-controls naming the results container",
-            request.span,
-        );
-    }
-    if !matches!(&request.value, Expr::Str(s, _) if s == "detail") {
-        return err(
-            "lower-attr-value",
-            "use searchResultsPlacement=\"detail\" or omit it for local results",
-            request.span,
-        );
-    }
-    Ok(())
-}
-
 /// @ref LLP 1141.002 D1 — a search tab keeps its tab role. Links and forms
 /// use `rel` for HTML link types.
 pub(crate) fn check_rel_and_tab_role(
@@ -1049,7 +1012,7 @@ impl Lowerer<'_> {
                 }
                 // Nothing fires `toggle` at a button: say that, not that a native one refuses it.
                 Some(crate::tags::AttrTarget::Handler("toggle")) => {
-                    if let Some(e) = crate::handlers::unheard_toggle("button", attrs, a) {
+                    if let Some(e) = crate::handlers::unheard_toggle("button", attrs, a, false) {
                         return Err(e);
                     }
                 }

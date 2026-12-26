@@ -284,7 +284,8 @@ pub fn plan_uses_field_commands(p: &Plan) -> bool {
 }
 
 fn window_command(name: &str, argc: u64) -> bool {
-    exact_core_plan::appkit_command(name) || (name == "focus" && argc == 0)
+    exact_core_plan::appkit_command(name)
+        || (argc == 0 && matches!(name, "focus" | "requestFullscreen"))
 }
 
 /// Only a bare focus() brings a window forward. Named focus targets a field.
@@ -631,6 +632,14 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
 /// `popovertarget`, or imperative `showModal`/`close` dialog commands (`P9`, `P11`).
 pub fn plan_uses_dialogs(p: &Plan) -> bool {
     exact_core_plan::dialog_commands_required(p) || exact_core_plan::needs_dialogs(p)
+}
+
+/// Whether a long press or a right click does something: an action, or a menu it opens.
+pub fn plan_uses_context_menus(p: &Plan) -> bool {
+    p.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Contextmenu)
+        || p.bindings.iter().any(|b| b.is_prop(PropId::ContextPopover))
 }
 
 /// Whether a modal route in `p` declares the heights at which its sheet rests.
