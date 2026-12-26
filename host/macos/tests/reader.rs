@@ -1,4 +1,6 @@
 use exact_macos::{admit_plan, build::emit_links, select::select_for_plan, MacosAppConfig};
+#[cfg(target_os = "macos")]
+use exact_pkg_webview::artifact_jail::{ARTIFACT_SANDBOX_CSP, IOS_WK_BLOCK_ALL_RULE_LIST_JSON};
 
 fn frame(attrs: &str) -> exact_plan::Plan {
     contract::compile(&format!(
@@ -347,7 +349,8 @@ fn run_reader(program: &str, others: &[&str], (from, to): (&str, &str)) -> bool 
         .status()
         .unwrap()
         .success());
-    Command::new(bin).status().unwrap().success()
+    let jail = [ARTIFACT_SANDBOX_CSP, IOS_WK_BLOCK_ALL_RULE_LIST_JSON];
+    Command::new(bin).args(jail).status().unwrap().success()
 }
 
 #[cfg(target_os = "macos")]
@@ -372,6 +375,31 @@ fn seeded_a_document_hears_the_app_in_order_from_its_start() {
         ("resized: resized, loaded: loaded,", "resized: resized,"),
         // A document in a hidden window hears nothing.
         ("Policy = .throttle", "Policy = .suspend"),
+        // `close()` in a document with a history does nothing, or it overtakes a text, or it
+        // meets a name of the document.
+        ("window.close = ", ""),
+        ("later(send, 0, event)", "send(event)"),
+        (
+            "later(send, 0, event)",
+            "later(() => send(new Event('exactclose')))",
+        ),
+    ] {
+        assert!(!run_reader(program, &[], fault), "{fault:?}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles and runs a document that looks for the network"]
+fn seeded_a_document_with_scripts_reaches_no_network() {
+    let program = "tests/ReaderNetwork.swift";
+    assert!(run_reader(program, &[], ("", "")));
+    for fault in [
+        ("delete window.RTCPeerConnection", ""),
+        // A child frame whose own load is refused keeps the constructor.
+        ("sandbox allow-scripts; ", ""),
+        ("config.userContentController.add(list)", ""),
+        ("\"exact:document\"", "\"about:blank\""),
     ] {
         assert!(!run_reader(program, &[], fault), "{fault:?}");
     }

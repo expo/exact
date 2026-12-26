@@ -606,6 +606,37 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.collect_range_commits();
     }
 
+    /// Answer a key of a focused list and show the row that it reached.
+    #[cfg(exact_list_selection)]
+    pub(super) fn move_list_selection(
+        &mut self,
+        list: exact_core::SlotId,
+        key: u8,
+        writes: &mut Vec<Write>,
+    ) -> Option<Verdict> {
+        let session = self.session.as_ref().expect("mounted target");
+        let (kind, _) = self.view.sites.site(session.core(), list)?;
+        if kind != Kind::Scroll {
+            return None;
+        }
+        let now = self.prepare_input();
+        let session = self.session.as_mut().expect("mounted target");
+        let (changed, reached) = session.move_selection(list, key, now)?;
+        if let Some(row) = reached.filter(|_| changed.is_ok()) {
+            self.view.forget_frames();
+            if let Ok(Some(row)) = session.reveal_position(list, row) {
+                let nearest = RevealPosition::Align {
+                    block: 3,
+                    inline: 3,
+                    smooth: false,
+                };
+                let reveal = Reveal(RevealTarget::Row(row), nearest);
+                self.window.pending_host_commands.push(reveal);
+            }
+        }
+        Some(self.finish_input(list, exact_plan::EventKind::Change, None, changed, writes))
+    }
+
     /// UIKit can apply the current snapshot at rest before taking another.
     /// AppKit instead needs the pending end to answer it at the clip's offset.
     pub(super) fn prepare_host_commands(&mut self) {

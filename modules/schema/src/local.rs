@@ -158,9 +158,11 @@ pub fn native_packages(plan: &exact_plan::Plan) -> Result<BTreeMap<&str, &str>, 
 
 /// Both app-owned packages and linked standard providers use this namespace.
 pub fn provider_ids(plan: &exact_plan::Plan) -> impl Iterator<Item = &str> {
+    // The view and the calls of one provider are two extensions.
+    let mut seen = BTreeSet::new();
     plan.package_extensions()
         .into_values()
-        .filter(|id| id.starts_with("local/"))
+        .filter(move |id| id.starts_with("local/") && seen.insert(*id))
 }
 
 pub const PUSH_REQUIREMENT: &str = "requires notifications.push";
@@ -939,6 +941,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | local_auth::PACKAGE_ID
             | location::PACKAGE_ID
             | passkeys::PACKAGE_ID
+            | scanner::PACKAGE_ID
             | translation::PACKAGE_ID => Some((name, id)),
             media::PACKAGE_ID if media::VIDEO_CALLS.contains(&name) => Some((name, id)),
             _ => None,
@@ -985,6 +988,7 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
                 matches!(target, "ios" | "android")
             }
             (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
+            (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "web"),
             (translation::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos"),
             (NOTIFICATIONS, "local", SCHEDULE) => {
                 matches!(target, "ios" | "macos" | "android" | "linux")

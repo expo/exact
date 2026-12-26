@@ -938,7 +938,7 @@ The [undo manager](https://developer.apple.com/library/archive/documentation/Coc
 
 ## Exchange messages with an HTML document
 
-An `iframe` with a local HTML file or a `data:text/html` URL runs the scripts of its document when it has `sandbox="allow-scripts"` and a `message` handler. The app and the document send each other texts as they do [on Windows](windows.md#exchange-messages-with-a-document), and the example there runs on a Mac unchanged.
+An `iframe` with a local HTML file or a `data:text/html` URL runs the scripts of its document when it has `sandbox="allow-scripts"` and a `message` handler. The app and the document send each other texts as they do [on Windows](windows.md#exchange-messages-with-a-document), and the example there runs on a Mac unchanged. On a Mac the scripts cannot reach into an `iframe` inside the document: its `contentDocument` is `null`.
 
 `reload("board")` starts the document in the `iframe` with the `id` `board` again. Its `load` action runs again, and a `postMessage` after it in the same action goes to the new start.
 

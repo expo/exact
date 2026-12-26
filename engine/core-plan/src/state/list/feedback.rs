@@ -382,7 +382,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         offset: Option<f64>,
         how: Seek,
     ) -> Result<Option<(SlotId, Option<f64>)>, ActionError> {
-        let force = how == Seek::Prepared;
         let Some((slot, _, pos, inside)) = self.locate_row(list_id, key, outer) else {
             return Ok(None);
         };
@@ -392,6 +391,29 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             at
         });
+        self.seek_position(slot, pos, inside, block, offset, how)
+    }
+
+    /// Mount the row at a position, and move only as far as its list needs to show it.
+    pub fn reveal_position(
+        &mut self,
+        list: SlotId,
+        row: usize,
+    ) -> Result<Option<SlotId>, ActionError> {
+        let found = self.seek_position(list, row, None, "nearest", None, Seek::Instant)?;
+        Ok(found.map(|(row, _)| row))
+    }
+
+    fn seek_position(
+        &mut self,
+        slot: SlotId,
+        pos: usize,
+        inside: Option<usize>,
+        block: &str,
+        offset: Option<f64>,
+        how: Seek,
+    ) -> Result<Option<(SlotId, Option<f64>)>, ActionError> {
+        let force = how == Seek::Prepared;
         let Some(list) = self.list(slot) else {
             return Ok(None);
         };

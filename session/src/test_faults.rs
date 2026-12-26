@@ -226,25 +226,19 @@ pub(super) fn import_fetch(message: &str) -> &'static str {
     }
 }
 
-pub(super) fn local_modules(
-    plan: &exact_plan::Plan,
-) -> impl Iterator<Item = &exact_plan::ModulesRow> {
-    plan.modules
-        .iter()
-        .filter(|m| !m.live && plan.str(m.package).starts_with("local/"))
+fn local(plan: &exact_plan::Plan, m: &exact_plan::ModulesRow) -> bool {
+    !m.live && plan.str(m.package).starts_with("local/")
 }
 
-/// The calls TypeScript can make while it answers a source.
+/// Whether TypeScript can make this call while it answers a source.
+fn imported(plan: &exact_plan::Plan, m: &exact_plan::ModulesRow) -> bool {
+    m.send && (local(plan, m) || !m.live && plan.str(m.package).starts_with("@exact/"))
+}
+
 pub(super) fn imported_modules(
     plan: &exact_plan::Plan,
 ) -> impl Iterator<Item = &exact_plan::ModulesRow> {
-    plan.modules.iter().filter(|m| {
-        m.send
-            && !m.live
-            && ["local/", "@exact/"]
-                .iter()
-                .any(|scope| plan.str(m.package).starts_with(scope))
-    })
+    plan.modules.iter().filter(|m| imported(plan, m))
 }
 
 pub(super) fn local_stream(plan: &exact_plan::Plan, source: &str) -> bool {
@@ -253,14 +247,17 @@ pub(super) fn local_stream(plan: &exact_plan::Plan, source: &str) -> bool {
 }
 
 pub(super) fn module_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = String> + '_ {
-    calls(plan, local_modules(plan))
+    let answers = |m: &&exact_plan::ModulesRow| local(plan, m) || imported(plan, m);
+    calls(plan, plan.modules.iter().filter(answers))
 }
 
 /// The same calls in a page's plan, which has the package names without `local/`.
 pub(super) fn browser_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = String> + '_ {
     let answers = |m: &&exact_plan::ModulesRow| {
-        let (package, request) = (plan.str(m.package), plan.str(m.request));
-        !m.live && (package.starts_with("local/") || contract::answers_in_tests(package, request))
+        let [package, operation, request] = [m.package, m.declared, m.request].map(|s| plan.str(s));
+        local(plan, m)
+            || imported(plan, m)
+            || !m.live && contract::answers_in_tests(package, operation, request)
     };
     calls(plan, plan.modules.iter().filter(answers))
 }
