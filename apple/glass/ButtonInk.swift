@@ -4,10 +4,13 @@ import UIKit
 /// button's tint: a dark ink turns white in the dark appearance, also on a light button. UIKit
 /// leaves a text that has a background colour unfiltered.
 ///
-/// A button under a presentation gets no keeper: UIKit dims it, but not a symbol that is drawn in
-/// the written ink.
-@MainActor func buttonInkKeeper(_ button: SceneButton, _ style: UInt32) -> ButtonInkKeep? {
+/// UIKit dims a button under a presentation, and a disabled one that the app does not style, but
+/// not a symbol that is drawn in the written ink. Such a button gets no keeper.
+@MainActor func buttonInkKeeper(
+  _ button: SceneButton, _ style: UInt32, _ node: ExactSceneNode?, _ disabledStyled: Bool
+) -> ButtonInkKeep? {
   guard style == ButtonFaceOverride.prominentGlass, button.tintAdjustmentMode != .dimmed,
+    disabledStyled || (node?.flags ?? 0) & SceneFlag.disabled == 0,
     #available(iOS 26.0, *)
   else { return nil }
   func unfiltered(

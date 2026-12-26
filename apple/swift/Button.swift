@@ -94,11 +94,8 @@ extension SessionView {
       let isSelected = button.isSelected
     #endif
     let isRtl = (node?.flags ?? 0) & SceneFlag.layoutRtl != 0
-    // UIKit dims the ink of a disabled button that the app does not style.
-    let ownInk =
-      (ink != nil || subtitle?.sharesInk == false)
-      && (disabledStyled || (node?.flags ?? 0) & SceneFlag.disabled == 0)
-    let keepInk = ownInk ? buttonInkKeeper(button, style) : nil
+    let hasInk = ink != nil || subtitle?.sharesInk == false
+    let keepInk = hasInk ? buttonInkKeeper(button, style, node, disabledStyled) : nil
     #if IMAGES
       let rawImage = button.symbolImage ?? button.image(for: .normal)
       let imageKey =
@@ -208,7 +205,7 @@ extension SessionView {
   _: T, _: Snapshot, _: UInt32, _: [UInt32], _: ButtonFaceOverride?
 ) -> (title: String, sharesInk: Bool, key: AnyHashable, show: ButtonSubtitleShow)? { nil }
 @MainActor @inline(__always) private func buttonInkKeeper<T: UIView>(
-  _: T, _: UInt32
+  _: T, _: UInt32, _: ExactSceneNode?, _: Bool
 ) -> ButtonInkKeep? { nil }
 @MainActor @inline(__always) private func refreshButtonInk<T: UIView>(_: T) {}
 @MainActor @inline(__always) private func invalidateHatchFace<T: UIView>(_: T, _: UInt32) {}

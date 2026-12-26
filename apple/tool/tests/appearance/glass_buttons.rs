@@ -69,8 +69,8 @@ const SEEDS: &[Seed] = &[
     },
     Seed {
         name: "undimmed_symbol",
-        file: BUTTON,
-        find: "      && (disabledStyled || (node?.flags ?? 0) & SceneFlag.disabled == 0)",
+        file: INK,
+        find: "disabledStyled || (node?.flags ?? 0) & SceneFlag.disabled == 0,",
         replace: "",
         expected: "a disabled prominent-glass button kept its full colours",
     },
