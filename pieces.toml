@@ -2320,6 +2320,7 @@ grow = [
   [6, "Give the socket and the loop of a session their own files. `session/src/lib.rs` held 1,471 of the 1,500 lines that a file may have."],
   [47, "A declared stream opens a dropped connection again after a growing delay, and a test of the app plays the same delays on its clock."],
   [626, "Browser tests send an app's pointer, key, clipboard, file and drag steps as real browser input, so a test can fail on a covered control, a broken hover or a drop that never arrives."],
+  [44, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
 ]
 
 [[piece]]
@@ -3422,6 +3423,7 @@ grow = [
   [3, "Give the facts of a terminal node their own file. `engine/core-engine/src/terminal_companion.rs` held 1,488 of the 1,500 lines that a file may have."],
   [804, "An app with a virtualized grouped list builds only the rows near the screen in a section of any length. The engine keeps the keys and heights of each section's rows, renders the nearby ones between two spacers in the section's own card, and holds the rows that the reader sees in place."],
   [50, "A declared sound repeats without a gap until it is stopped or its page is left, on the web, iOS, macOS and Android."],
+  [776, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
 ]
 
 [[piece]]
