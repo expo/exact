@@ -170,6 +170,21 @@ const SLICE3_SPECS: &[BetaSlice3Spec] = &[
         web_forbidden_symbol: None,
         web_declared_refusal: Some("Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app."),
     },
+    BetaSlice3Spec {
+        package_id: "@exact/media",
+        dir: "media",
+        slice: "playback",
+        swift_protocol: None,
+        kotlin_package: "exact.modules.exact_media",
+        kotlin_interface: None,
+        rust_native_rel: "src/native.rs",
+        swift_rel: None,
+        kotlin_rel: None,
+        web_rel: Some("web/playback.mjs"),
+        web_test_rel: "web/playback.test.mjs",
+        web_forbidden_symbol: Some("startAudioRecording"),
+        web_declared_refusal: None,
+    },
 ];
 
 // ============================================================================
@@ -1241,7 +1256,7 @@ fn betapkg_slice3_hostless_digests_parity_codegen_and_honest_declared_only_gate(
 
     assert_eq!(
         required_cells.len(),
-        20,
+        21,
         "supported Slice 3 cells derived from HostSupportTable"
     );
     assert_eq!(

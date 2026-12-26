@@ -30,9 +30,11 @@ async function peaksOf(source, seconds, signal) {
   const peaks = new Float32Array(Math.ceil(decoded.length / size));
   for (let channel = 0; channel < decoded.numberOfChannels; channel++) {
     const samples = decoded.getChannelData(channel);
-    for (let i = 0; i < samples.length; i++) {
-      const at = (i / size) | 0, value = Math.abs(samples[i]);
-      if (value > peaks[at]) peaks[at] = value;
+    for (let at = 0; at < peaks.length; at++) {
+      let peak = peaks[at];
+      for (let i = at * size, end = Math.min(i + size, samples.length); i < end; i++)
+        peak = Math.max(peak, Math.abs(samples[i]));
+      peaks[at] = peak;
     }
   }
   return peaks;
@@ -40,24 +42,27 @@ async function peaksOf(source, seconds, signal) {
 
 /** The peak of the last period before the player's time, at the element's own volume. */
 function levelAt(sound, peaks) {
-  const end = (sound.currentTime * PEAKS_PER_SECOND) | 0;
+  const end = Math.floor(sound.currentTime * PEAKS_PER_SECOND);
+  const count = Math.ceil((PERIOD_MS / 1000) * PEAKS_PER_SECOND * sound.playbackRate);
   let peak = 0;
-  for (let i = end - Math.ceil((PERIOD_MS / 1000) * PEAKS_PER_SECOND * sound.playbackRate) + 1; i <= end; i++)
-    peak = Math.max(peak, peaks[i] ?? 0);
+  for (let i = end - count + 1; i <= end; i++) peak = Math.max(peak, peaks[i] ?? 0);
   return Math.min(1, peak) * sound.volume;
 }
 
 export function createPlaybackSession(context = {}) {
   async function* playbackLevel({signal, options: {id}}) {
+    const root = context.root ?? document;
+    // In a row or a page of `routes`, the element's id is the name, "@" and a key.
+    const playing = () => [...root.querySelectorAll("audio")].find(sound =>
+      !sound.paused && !sound.ended && (sound.id === id || sound.id.startsWith(id + "@")));
     let source, peaks, failure, last;
     while (!signal.aborted) {
-      const sound = (context.root ?? document).querySelector(`audio#${CSS.escape(id)}`);
+      const sound = playing();
       let level = 0;
-      if (sound && !sound.paused && !sound.ended && sound.readyState) {
+      if (sound?.readyState) {
         if (source !== sound.currentSrc) {
-          source = sound.currentSrc;
+          const read = source = sound.currentSrc;
           peaks = failure = undefined;
-          const read = source;
           peaksOf(read, sound.duration, signal).then(
             value => { if (read === source) peaks = value; },
             error => { if (read === source) failure = error; });
@@ -66,10 +71,26 @@ export function createPlaybackSession(context = {}) {
         if (peaks && !sound.muted) level = levelAt(sound, peaks);
       }
       if (level !== last) yield last = level;
-      await new Promise(resolve => setTimeout(resolve, PERIOD_MS));
+      await nextLook(root, signal, playing() ? PERIOD_MS : 0);
     }
   }
   return {packageId: PACKAGE_ID, sliceName: SLICE_NAME, playbackLevel};
+}
+
+/** Resolves after `ms`, or without `ms` when a sound starts to play. `play` does not bubble. */
+function nextLook(root, signal, ms) {
+  return new Promise(resolve => {
+    const done = () => {
+      clearTimeout(timer);
+      root.removeEventListener("play", done, true);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = ms && setTimeout(done, ms);
+    if (!ms) root.addEventListener("play", done, true);
+    signal.addEventListener("abort", done);
+    if (signal.aborted) done();
+  });
 }
 
 /** Web host module-loader entrypoint. */

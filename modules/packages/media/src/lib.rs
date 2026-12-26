@@ -160,9 +160,9 @@ pub fn schema() -> ModuleSchema {
     let video_hint =
         format!("Use {START_VIDEO}, {MUTE_VIDEO} and {STOP_VIDEO} only in an iOS app.");
     let playback_hint = format!("Use {PLAYBACK_LEVEL} only in a web app.");
-    let no_capture =
-        "No camera or microphone capture on this host. Record on iOS or take photos on the web."
-            .to_owned();
+    let no_capture = format!(
+        "No camera or microphone capture on this host. Record on iOS or take photos on the web. {playback_hint}"
+    );
     let mut schema = ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,

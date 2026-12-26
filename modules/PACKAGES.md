@@ -1112,17 +1112,19 @@ component App:
 
 The level includes the element's `volume` and `muted`, but not the volume
 of the device. It is 0 at a pause and at the end. A slow view gets the
-latest value.
+latest value. In a list, give the `audio` of each row its own `id`, such as
+`id=note.id`.
 
-The page reads the sound's file a second time when it starts to play, and
-the player stays as it is. The resource fails, and the sound plays on, if
+When a sound starts to play, the page also reads its file for the level. Until
+it has the file, the level is 0. The resource fails, and the sound plays on, if
 
 - the file comes from another site that does not allow the page to read it
   with [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS),
 - the sound is longer than 10 minutes, or
 - it is a live stream.
 
-Other hosts refuse `playbackLevel`.
+After a failure, run `retry level` in an action, for example when it changes
+the `src`. Other hosts refuse `playbackLevel`.
 
 ### `@exact/notifications`
 

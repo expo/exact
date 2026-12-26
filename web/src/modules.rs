@@ -649,9 +649,9 @@ impl Modules {
         if plan.str(row.declared) == media::PLAYBACK_LEVEL
             && plan.str(row.package) == media::PACKAGE_ID
         {
-            let named = args.first().and_then(|a| serde_json::from_str::<Value>(a).ok());
-            let id = named.as_ref().and_then(|a| a["id"].as_str());
-            crate::media::level_target(plan, &id.map_or_else(String::new, quote))?;
+            // The options are one tuple, here of the `id` alone.
+            let id = args.first().and_then(|a| a.strip_prefix('[')?.strip_suffix(']'));
+            crate::media::level_target(plan, id.unwrap_or_default())?;
         }
         let values = crate::app_data::esm::source_arguments(plan, name, args)?;
         let command = serde_json::from_str::<Value>(plan.str(row.substitute))
