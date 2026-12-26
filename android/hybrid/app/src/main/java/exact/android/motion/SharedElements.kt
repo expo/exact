@@ -128,7 +128,7 @@ internal class SharedElements {
     fun picture(node: SceneNode, ready: Bitmap?): Bitmap? {
         val name = names[node.id] ?: return ready
         val last = pictures[name]?.get()
-        if (ready == null || last != null && last.width > ready.width && node.id in flights) return last
+        if (ready == null || last != null && last.width > ready.width && hides(node)) return last
         if (last !== ready) pictures[name] = WeakReference(ready)
         return ready
     }
