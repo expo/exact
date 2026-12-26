@@ -137,7 +137,7 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
 
 /// The remedy for a clipboard call on a host that does not answer it yet.
 pub(crate) fn clipboard_refusal(package: &str, operation: &str, target: &str) -> Option<String> {
-    use local::clipboard::{CHANGES, READ_TEXT, WRITE_HTML, WRITE_URL};
+    use local::clipboard::{CHANGES, HAS_WEB_URL, READ_TEXT, WRITE_HTML, WRITE_URL};
     if package != CLIPBOARD {
         return None;
     }
@@ -146,6 +146,7 @@ pub(crate) fn clipboard_refusal(package: &str, operation: &str, target: &str) ->
         "ios" | "macos" | "android" | "web" => {
             "always show the button that pastes, and call `readText` from it"
         }
+        "linux" => "follow `clipboardKinds`, which tells whether there is text to paste",
         _ => return None,
     };
     let copy = match target {
@@ -153,7 +154,9 @@ pub(crate) fn clipboard_refusal(package: &str, operation: &str, target: &str) ->
         _ => "copy the text with `writeText`",
     };
     let (hosts, instead) = match (operation, target) {
-        (WRITE_HTML | WRITE_URL, "web") => return None,
+        (WRITE_HTML | WRITE_URL, "web" | "linux") | (CHANGES, "linux") => return None,
+        (HAS_WEB_URL, "ios" | "macos") => return None,
+        (HAS_WEB_URL, _) => ("iOS and macOS", paste),
         (READ_TEXT, "windows") => ("iOS, macOS, Android, Linux and the web", paste),
         (WRITE_HTML | WRITE_URL, _) => ("Linux and the web", copy),
         (CHANGES, _) => ("Linux", paste),
@@ -161,6 +164,7 @@ pub(crate) fn clipboard_refusal(package: &str, operation: &str, target: &str) ->
     };
     let yet = match target {
         "web" => ", because a page can learn what the clipboard holds only by asking to read it",
+        _ if operation == HAS_WEB_URL => "",
         _ => " yet",
     };
     Some(format!(

@@ -422,6 +422,9 @@ object PlainStubParityTest {
         val s = SceneState()
         val empty = java.nio.ByteBuffer.allocate(45).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         check(s.applyDelta(empty.putLong(1L).putInt(1).put(1.toByte()).array()) == null)
+        val leaving = java.nio.ByteBuffer.allocate(45).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        leaving.putLong(2L).putInt(1).put(3.toByte())
+        check(runCatching { s.applyDelta(leaving.array()) }.isFailure) { "an exit in an app without exits" }
         val rail = SceneNode(4).apply {
             width = 240f
             contentWidth = 720f

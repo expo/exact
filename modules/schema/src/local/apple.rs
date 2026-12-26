@@ -695,11 +695,14 @@ pub fn apple_provider(
         }?;
         let name = &package["@exact/".len()..];
         let folder = root.join("modules/packages").join(name);
-        let paths = schema.slices[0]
-            .adapter_sources(target)
-            .ok_or_else(|| format!("No {name} provider for {}", target.as_str()))?;
-        let sources = paths.iter().map(|path| folder.join(path)).collect();
-        (schema, folder, sources)
+        let mut sources = BTreeSet::new();
+        for slice in &schema.slices {
+            let paths = slice
+                .adapter_sources(target)
+                .ok_or_else(|| format!("No {name} provider for {}", target.as_str()))?;
+            sources.extend(paths.iter().map(|path| folder.join(path)));
+        }
+        (schema, folder, sources.into_iter().collect())
     } else if target == Target::Ios && id == SCANNER_PROVIDER {
         let schema = scanner::linked(plan)?;
         let folder = root.join("modules/packages/barcode-scanner");
