@@ -100,7 +100,7 @@ the arguments' types and each parameter's `description`. Every call answers one 
 
 A page inside another site's frame offers its tools only if that site allows it with
 `allow="tools"`, and the other site's own page never sees them. An app with a tool for the web
-keeps the code of all its routes in each page. Without one, a page has the same bytes as before.
+keeps the code of all its routes in each page. Without one, a page carries none of this code.
 
 ## Use the action on iOS
 
