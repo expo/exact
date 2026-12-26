@@ -328,8 +328,8 @@ fn wrong_lines(suite: &str) -> Vec<(&'static str, usize)> {
         .collect()
 }
 
-/// Both commands report the lines marked `// wrong`, and no others.
-fn only_the_wrong_lines_fail(manifest: &str, app: &str, module: &str, suite: &str) {
+/// Both commands report the lines marked `// wrong`, and no others. Returns their messages.
+fn only_the_wrong_lines_fail(manifest: &str, app: &str, module: &str, suite: &str) -> Vec<String> {
     let files: super::Files = &[
         ("app.json", manifest.as_bytes()),
         ("app.contract", app.as_bytes()),
@@ -337,13 +337,16 @@ fn only_the_wrong_lines_fail(manifest: &str, app: &str, module: &str, suite: &st
         ("app.test.contract", suite.as_bytes()),
     ];
     let wrong = wrong_lines(suite);
+    let mut messages = Vec::new();
     for command in ["exact test", "exact test web"] {
         let (out, _) = run(command, files);
         let lines: Vec<_> = (out.findings.iter())
             .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
             .collect();
         assert_eq!(lines, wrong, "{command}: {:#?}", out.findings);
+        messages.extend(out.findings.into_iter().map(|f| f.message));
     }
+    messages
 }
 
 #[test]
@@ -678,10 +681,31 @@ test "a check of a covered box":
   tap "show"
   expect layout "guide" top == 47 // wrong
 "#;
-    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
     // The list of a split has its own mark for a covered page.
     let split = app.replacen("inset=0:", "inset=0 navigationSplit=280:", 1);
-    only_the_wrong_lines_fail(MANIFEST, &split, "", suite);
+    for app in [app, &split] {
+        let messages = only_the_wrong_lines_fail(MANIFEST, app, "", suite);
+        let covered = |m: &&String| m.contains(r#""guide" is covered by another route"#);
+        assert_eq!(messages.iter().filter(covered).count(), 4, "{messages:#?}");
+    }
+    // A wide browser window shows the list beside its detail.
+    let beside = br#"test "beside":
+  size 1000x844
+  tap "show"
+  remember layout "guide" as safe
+  expect layout safe right == 272
+  expect layout "guide" right == layout safe right
+  expect layout "toolbar" left >= layout safe right
+"#;
+    let (out, _) = run(
+        "exact test web",
+        &[
+            ("app.json", MANIFEST.as_bytes()),
+            ("app.contract", split.as_bytes()),
+            ("app.test.contract", beside),
+        ],
+    );
+    assert_eq!(out.exit_code, 0, "{:#?}", out.findings);
 }
 
 #[test]
