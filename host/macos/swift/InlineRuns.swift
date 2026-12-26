@@ -53,7 +53,9 @@ struct MacInlineRuns: Hashable {
       }
       let source = symbol ? symbolText(child) : standalone ? text : snapshot.text(child)
       guard !source.isEmpty else { continue }
-      let row: ExactSceneTextStyle? = snapshot.row(child, .textstyle)
+      // An image has no text style. Its sign takes that of the text around it, but no underline.
+      let styled = symbol ? UInt32(exactly: snapshot.parent(child)) ?? child : child
+      let row: ExactSceneTextStyle? = snapshot.row(styled, .textstyle)
       let style = row.map(snapshotTextStyleExtra)
       let own: ExactSceneTextColour? = snapshot.row(child, .textcolour)
       let ink = own.map { ($0.light, $0.dark) } ?? (link == nil ? nil : snapshot.textInk(child))
@@ -75,11 +77,12 @@ struct MacInlineRuns: Hashable {
           let span = spans.next()
           remaining = span?.length ?? Int.max
           current = runs.count
-          let font = span?.font ?? fonts.textFont(host, snapshot, child, row, style)
+          let font = span?.font ?? fonts.textFont(host, snapshot, styled, row, style)
           nextAtom(&atoms, remaining, current)
           runs.append(
             Run(
-              font: font, spacing: spacing, decoration: span?.decoration ?? style?.decoration ?? 0,
+              font: font, spacing: spacing,
+              decoration: symbol ? 0 : span?.decoration ?? style?.decoration ?? 0,
               light: ink?.0, dark: ink?.1, link: link, pill: pill, room: room,
               hover: hover, symbol: symbol ? child : nil))
         }

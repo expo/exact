@@ -112,10 +112,11 @@ private final class HoverSample: UIEvent {
     // A symbol stands on the baseline of its line, in the pill of its element.
     let (icon, star, chip) = (label("icon"), view("star"), width("chip", body))
     let place = star.convert(star.bounds, to: icon)
-    let baseline = (22 - body.lineHeight) / 2 + body.ascender
+    let baseline = letterBottom(icon, within: width("Uses", body))
     check(
       near(place.minX, width("Uses ", body) + 4) && near(place.width, 12)
-        && near(place.maxY, baseline) && near(place.height, 10), "a symbol stands at \(place)")
+        && abs(place.maxY - baseline) <= 0.5 && near(place.height, 10),
+      "a symbol stands at \(place), and the letters on \(baseline)")
     let pill = red("icon")
     check(pill.count == 1 && near(pill[0].width, 4 + 12 + chip + 4), "its pill is \(pill)")
     check(
@@ -153,13 +154,15 @@ private final class HoverSample: UIEvent {
       check(false, "a border in two lines paints \(edges) around \(fills)")
       return finish()
     }
-    for (line, sides) in [(left: 2.0, right: 0.0), (0, 2)].enumerated() {
+    let open: [(left: CGFloat, right: CGFloat)] = [(2, 0), (0, 2)]
+    for (line, sides) in open.enumerated() {
       let (fill, edge) = (fills[line], edges[line])
+      let insets: [CGFloat] = [
+        fill.minX - edge.minX - sides.left, edge.maxX - fill.maxX - sides.right,
+        fill.minY - edge.minY - 2, edge.maxY - fill.maxY - 2,
+      ]
       check(
-        [
-          fill.minX - edge.minX - sides.left, edge.maxX - fill.maxX - sides.right,
-          fill.minY - edge.minY - 2, edge.maxY - fill.maxY - 2,
-        ].allSatisfy { abs($0) <= 0.75 }, "line \(line) has the border \(edge) around \(fill)")
+        insets.allSatisfy { abs($0) <= 0.75 }, "line \(line) has the border \(edge) around \(fill)")
     }
     hover(edges)
   }
@@ -220,6 +223,16 @@ private final class HoverSample: UIEvent {
         self.finish()
       }
     }
+  }
+
+  /// The lowest ink of the letters in the first points of a line. It is the baseline when none of
+  /// them goes below it.
+  private func letterBottom(_ view: UIView, within limit: CGFloat) -> CGFloat {
+    let (bytes, width, height) = pixels(view)
+    let last = (0..<height).last { y in
+      (0..<Int(limit * 4)).contains { bytes[(y * width + $0) * 4 + 3] > 128 }
+    }
+    return CGFloat((last ?? 0) + 1) / 4
   }
 
   /// Where each line of ink begins, in points from the top.
