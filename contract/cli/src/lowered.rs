@@ -635,14 +635,17 @@ fn compile_loaded_once(
     if let (Some(streams), Some(root)) =
         (manifest.json.get("event_streams"), file.components.first())
     {
+        let mut streamed = Vec::new();
         for resource in root
             .resources
             .iter()
             .filter(|r| streams.get(&r.name).is_some())
         {
-            let Some(source) = file.sources.iter().find(|s| s.name == resource.source) else {
+            let Some(at) = (file.sources.iter()).position(|s| s.name == resource.source) else {
                 continue;
             };
+            let source = &file.sources[at];
+            streamed.push(at);
             let live = contract_syntax::SourceForm::Live.word();
             if let Some(line) = source.lines.iter().find(|l| l.key == live) {
                 let error = contract_lower::LowerError {
@@ -674,6 +677,16 @@ fn compile_loaded_once(
                 };
                 return Err(vec![sources.resolve(error.into())]);
             }
+        }
+        // Every other use reads the declared shape, so it cannot share the source of a stream
+        // that adds `none`.
+        for &at in &streamed {
+            let source = &file.sources[at].name;
+            let resources = file.components.iter().flat_map(|c| &c.resources);
+            let readers = resources.filter(|r| r.source == *source).count();
+            let streams = streamed.iter().filter(|&&s| s == at).count();
+            let previews = crate::manifest::previews(&file, source);
+            file.sources[at].streamed = readers == streams && !previews;
         }
     }
     let targets = (host, sources.allow_web_options);
