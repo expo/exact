@@ -153,6 +153,10 @@ extension ExactMacAppDelegate {
       let id = host.testIds.first { $0.value == "over" }!.key
       return (host.snapshot?.text(id) ?? "").components(separatedBy: ",")
     }
+    func same(_ a: CGRect, _ b: CGRect, _ by: CGFloat) -> Bool {
+      let gaps: [CGFloat] = [a.minX - b.minX, a.maxX - b.maxX, a.minY - b.minY, a.maxY - b.maxY]
+      return gaps.allSatisfy { abs($0) <= by }
+    }
     if !window.isKeyWindow { window.becomeKey() }
     for name in ["edged", "edged-reader"] {
       // The border of an element stands around its room, and a wrap leaves it open.
@@ -161,14 +165,13 @@ extension ExactMacAppDelegate {
         near(fills[0].box.width, width("exact check and", mono) + 6),
         near(fills[1].box.width, width("then build", mono) + 10)
       else { fatalError("\(name) paints \(fills) and \(edges)") }
-      for (line, sides) in [(left: 2.0, right: 0.0), (0, 2)].enumerated() {
+      for line in 0..<2 {
         let (fill, edge) = (fills[line].box, edges[line].box)
-        for gap in [
-          fill.minX - edge.minX - sides.left, edge.maxX - fill.maxX - sides.right,
-          fill.minY - edge.minY - 2, edge.maxY - fill.maxY - 2,
-        ] where abs(gap) > 0.5 {
-          fatalError("line \(line) of \(name) has the border \(edge) around \(fill)")
-        }
+        let around = CGRect(
+          x: line == 0 ? fill.minX - 2 : fill.minX, y: fill.minY - 2, width: fill.width + 2,
+          height: fill.height + 4)
+        guard same(edge, around, 0.5)
+        else { fatalError("line \(line) of \(name) has the border \(edge) around \(fill)") }
       }
       // A pointer over an element hands over its box in that line.
       func point(_ x: CGFloat, _ y: CGFloat) {
@@ -184,9 +187,9 @@ extension ExactMacAppDelegate {
       point(last.midX, 22 + last.midY)
       let shown = paragraph(name).convert(last.offsetBy(dx: 0, dy: 22), to: host.pointerRoot)
       let found = over()
-      let numbers = found.dropFirst().dropLast().compactMap { Double($0) }
+      let numbers = found.dropFirst().dropLast().compactMap { Double($0).map { CGFloat($0) } }
       guard found.first == "true", found.last == "mouse", numbers.count == 4,
-        zip(numbers, [shown.minX, shown.minY, shown.width, shown.height]).allSatisfy(near)
+        same(CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]), shown, 1)
       else { fatalError("a pointer over \(shown) of \(name) says \(found)") }
       point(2, 11)
       guard over() == ["false", "0", "0", "0", "0", "mouse"]
