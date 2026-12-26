@@ -70,8 +70,8 @@ pub(in crate::url_session) fn a_reply_replaces_the_file_once_it_is_whole(
     assert_eq!(large, Ok((200, Some(128 * MIB as u64))));
     let grown = peak - before;
     eprintln!("a 128 MiB download took {} KiB of memory", grown / 1024);
-    // Other tests share the process, so this only rules out holding the file.
-    assert!(grown < 16 * MIB as u64, "{grown} bytes for the download");
+    // The system reads ahead by some parts of 4 MiB, however large the body is.
+    assert!(grown < 64 * MIB as u64, "{grown} bytes for the download");
 }
 
 /// Ask for `path` while `server` answers. The answer is the status and the bytes written.
