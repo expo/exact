@@ -141,6 +141,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     {
         "refresh and refreshing require --cfg exact_pull_refresh"
     } else if cfg!(target_os = "android")
+        && !(native && cfg!(exact_own_spinbutton))
+        && exact_core_plan::own_spinbutton(plan)
+    {
+        "a spinbutton requires --cfg exact_native --cfg exact_own_spinbutton"
+    } else if cfg!(target_os = "android")
         && !cfg!(exact_android_selection)
         && exact_core_plan::uses_text_selection(plan)
     {
@@ -264,11 +269,10 @@ fn from_plan(
         engine.install_field_policy();
         engine.install_field_submit();
     }
+    #[cfg(all(exact_native, any(exact_native_views, exact_own_spinbutton)))]
+    engine.install_key_receiver();
     #[cfg(all(exact_native, exact_native_views))]
-    {
-        engine.install_key_receiver();
-        engine.install_hover_receiver();
-    }
+    engine.install_hover_receiver();
     Ok(engine)
 }
 

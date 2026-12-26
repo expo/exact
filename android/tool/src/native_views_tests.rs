@@ -1260,6 +1260,25 @@ fn rust_through_generated_calls() {
     a_swapped_id_does_not_compile();
 }
 
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn supabase_through_generated_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../hybrid/tests");
+    let staged = dir.path().join("supabase");
+    stage_package(&tests.join("fixtures/supabase"), &staged);
+    let provider = staged.join("provider_supabase/Provider.kt");
+    let source = std::fs::read_to_string(&provider).unwrap();
+    let named = source
+        .replace("replace-with-project-ref", "project")
+        .replace("replace-with-publishable-key", "sb_publishable_test");
+    assert_ne!(source, named);
+    std::fs::write(&provider, named).unwrap();
+    let jvm = tests.join("jvm");
+    let doubles = [jvm.join("SupabaseTest.kt"), jvm.join("supabase")];
+    run_staged(&staged, "exact.local.supabase.SupabaseTest", &doubles);
+}
+
 fn a_swapped_id_does_not_compile() {
     let dir = tempfile::tempdir().unwrap();
     let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1296,17 +1315,21 @@ fn run_with_doubles(package: &str, app: &str, main: &str, doubles: &[&str]) {
     let app = fixtures.join(app);
     stage_package(&app, &staged);
     build_for_java(&android_plan(&app), &app, dir.path());
+    let doubles: Vec<_> = doubles.iter().map(|name| fixtures.join(name)).collect();
+    run_staged(&staged, main, &doubles);
+}
+
+fn run_staged(staged: &std::path::Path, main: &str, doubles: &[std::path::PathBuf]) {
     let jdk = tools::Jdk::resolve(&["java"]);
     let sdk = tools::android_jar(36, true);
     let stdlib = tools::kotlin(&jdk).1;
-    let classes = dir.path().join("classes");
-    let doubles: Vec<_> = doubles.iter().map(|name| fixtures.join(name)).collect();
-    let compile = compile_generated_calls(&jdk, &staged, &doubles);
+    let dir = staged.parent().unwrap();
+    let compile = compile_generated_calls(&jdk, staged, doubles);
     let mut run = jdk.command("java");
-    run.current_dir(dir.path())
+    run.current_dir(dir)
         .arg("-Djava.library.path=libraries")
         .arg("-cp")
-        .arg(std::env::join_paths([&classes, &stdlib, &sdk]).unwrap())
+        .arg(std::env::join_paths([&dir.join("classes"), &stdlib, &sdk]).unwrap())
         .arg(main);
     for mut command in [compile, run] {
         let output = command.output().unwrap();

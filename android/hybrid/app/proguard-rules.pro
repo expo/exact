@@ -20,6 +20,7 @@
 -keep class exact.android.ProgressKt
 -keep class exact.android.TogglesKt
 -keep class exact.android.SliderKt
+-keep class exact.android.SpinbuttonKt
 -keep class exact.android.ExactPickerHost
 -keep class exact.android.SelectHost
 -keep class exact.android.ExactActivity {

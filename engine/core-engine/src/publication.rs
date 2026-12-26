@@ -966,20 +966,31 @@ impl<const SELECT: u32> Sites<SELECT> {
             let mut fields = fields;
             #[cfg(any(exact_slider_text, exact_dynamic_slider_text))]
             {
-                // UIKit and AppKit have no native control to read an own spinbutton's number from.
-                let own = !cfg!(target_os = "android")
-                    && (self.uikit || cfg!(exact_host_appkit))
+                // No native control holds the number of an own spinbutton for a screen reader.
+                let own = (cfg!(exact_own_spinbutton)
+                    || !cfg!(target_os = "android") && (self.uikit || cfg!(exact_host_appkit)))
                     && kind == Kind::Box
                     && fields.role == Some(exact_scene::Role::Spinbutton as u32);
                 #[cfg(exact_dynamic_slider_text)]
                 let carried_ref = carried_ref.filter(|_| self.slider_text);
+                let written = |set, prop| {
+                    carried::column_text(set, prop).filter(|text| !text.with_str(str::is_empty))
+                };
+                // TalkBack does not adjust a range past its ends, so one without both has none.
+                #[cfg(exact_own_spinbutton)]
+                if own
+                    && carried_ref.is_some_and(|set| {
+                        written(set, PropId::AccessibilityValueMin).is_none()
+                            || written(set, PropId::AccessibilityValueMax).is_none()
+                    })
+                {
+                    state.0 &= !exact_scene::state::VALUED;
+                    state.1 = 0;
+                }
                 if let Some(text) = carried_ref
                     .filter(|_| own || matches!(kind, Kind::Range | Kind::Stepper))
                     .and_then(|set| {
-                        let written = |prop| {
-                            carried::column_text(set, prop)
-                                .filter(|text| !text.with_str(str::is_empty))
-                        };
+                        let written = |prop| written(set, prop);
                         let text = written(PropId::AccessibilityValueText);
                         if own {
                             text.or_else(|| written(PropId::AccessibilityValueNow))

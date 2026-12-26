@@ -123,6 +123,9 @@ pub const APP_UPLOAD_STUB: &str =
     "@inline(__always) func installIbexUpload(_ worker: UnsafeMutableRawPointer) {}\n";
 pub const APP_UPLOAD_HEADER: &str = "void exact_http_upload_install(void *, int32_t (*)(const uint8_t *, size_t), void *(*)(const uint8_t *, size_t, int32_t, uint64_t, uint64_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)));\n";
 
+/// For the macOS builder, which has no carrier of its own.
+pub use exact_js_ibex::refuse_reply_files;
+
 /// The TypeScript build keeps an `fs.read` line only for a bundle that names `exactBodyFrom`.
 pub fn app_upload(ibc: Option<&[u8]>) -> bool {
     ibc.is_some_and(|bytes| {
