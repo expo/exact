@@ -1,6 +1,3 @@
-keyframes fade:
-  from opacity=0
-  to opacity=1
 component App:
   state shown = 0
   state good = 0
@@ -12,13 +9,9 @@ component App:
   action left:
     again = again + 1
   view:
-    column padding-top=80 width="100%" height="100%" background-color="#fff" timeline-scope="--grade":
+    column padding-top=80 width="100%" height="100%" background-color="#fff":
       text `Shown ${shown}, good ${good}, again ${again}` testId="totals" color="#000" height=40
-      row gap=40:
-        box width=60 height=60 background-color="#000" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px"
-        box width=60 height=60 background-color="#000" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px -64px"
-      box width="100%" height=160 gesture="swipe(both, knee=64, cancel-press=knee)" swipeleft=left swiperight=right -exact-drag-timeline="--grade x":
+      box width="100%" height=100 gesture="swipe(both, knee=64, cancel-press=knee)" swipeleft=left swiperight=right:
         button "Show answer" press=show width="100%" height=100 color="#000"
-        box width=60 height=60 background-color="#000" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px"
       box width="100%" height=100 gesture="swipe(both, knee=64)" swipeleft=left swiperight=right:
         button "Plain" press=show width="100%" height=100 color="#000"

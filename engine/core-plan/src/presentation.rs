@@ -957,11 +957,63 @@ pub fn cancels_presses(text: &str) -> bool {
         .any(|rest| rest.trim_start().starts_with('='))
 }
 
+/// The code of a computed dataset after its gesture key.
+#[cfg(not(exact_core_product))]
+fn gesture_code<'a>(
+    p: &'a Plan,
+    b: &BindingsRow,
+) -> impl Iterator<Item = exact_plan::bytecode::Instruction> + 'a {
+    exact_plan::bytecode::instructions_of(p.read_code_at(b.expr).0)
+        .flatten()
+        .skip_while(|i| i.op != Opcode::Str || p.str(StrId(i.args[0] as u32)) != GESTURE)
+        .skip(1)
+}
+
+/// The gesture in a computed dataset. One string, before the next key or the end of the record,
+/// is the whole gesture.
+#[cfg(not(exact_core_product))]
+fn whole_gesture<'a>(p: &'a Plan, b: &BindingsRow) -> Option<&'a str> {
+    let mut code = gesture_code(p, b);
+    let first = code.next().filter(|i| i.op == Opcode::Str)?;
+    code.next()
+        .is_some_and(|i| matches!(i.op, Opcode::Str | Opcode::NativeProps))
+        .then(|| p.str(StrId(first.args[0] as u32)))
+}
+
+/// Whether the gesture of an element can move it along the x axis, or else the y axis. A gesture
+/// that reads a value can.
+#[cfg(not(exact_core_product))]
+pub fn may_drag_along(p: &Plan, node: &NodesRow, x: bool) -> bool {
+    use exact_motion::gesture::{parse_gesture_dsl, GestureClause, GestureProgram, InputChannel};
+    let spec = node_bindings(p, node)
+        .filter(|b| b.is_prop(PropId::Dataset))
+        .find_map(|b| match crate::native_tables::literal_string(p, b.expr) {
+            Some(json) => gesture_spec(json),
+            None => whole_gesture(p, &b).map(str::to_owned),
+        });
+    may_have_gesture(p, node)
+        && spec
+            .and_then(|spec| parse_gesture_dsl(&spec).ok())
+            .is_none_or(|dsl| {
+                dsl.clauses.iter().any(|clause| match clause {
+                    GestureClause::Program(GestureProgram::Single(program)) => {
+                        program.property == Property::Translate
+                            && match program.channel {
+                                InputChannel::PanX => x,
+                                InputChannel::PanY => !x,
+                                _ => true,
+                            }
+                    }
+                    GestureClause::Program(GestureProgram::TransformPair(_)) => true,
+                    GestureClause::Recognizer { .. } => false,
+                })
+            })
+}
+
 /// Report the site of each gesture with `cancel-press`, or `None` when a gesture that reads a
 /// value can take the option from text elsewhere in the plan.
 #[cfg(not(exact_core_product))]
 pub(crate) fn cancel_press_sites(p: &Plan, mut report: impl FnMut(Option<crate::AdmissionSite>)) {
-    use exact_plan::bytecode::{instructions_of, Instruction};
     if !p.strings.iter().any(cancels_presses) {
         return;
     }
@@ -978,26 +1030,12 @@ pub(crate) fn cancel_press_sites(p: &Plan, mut report: impl FnMut(Option<crate::
             if let Some(json) = crate::native_tables::literal_string(p, b.expr) {
                 return gesture_spec(json).is_some_and(|spec| cancels_presses(&spec));
             }
-            let text = |i: &Instruction| p.str(StrId(i.args[0] as u32));
-            let mut value = instructions_of(p.read_code_at(b.expr).0)
-                .flatten()
-                .skip_while(|i| i.op != Opcode::Str || text(i) != GESTURE)
-                .skip(1)
-                .peekable();
-            // One string, before the next key or the end of the record, is the whole gesture.
-            if let Some(first) = value.next_if(|i| i.op == Opcode::Str) {
-                if cancels_presses(text(&first)) {
-                    return true;
-                }
-                if value
-                    .peek()
-                    .is_some_and(|i| matches!(i.op, Opcode::Str | Opcode::NativeProps))
-                {
-                    return false;
-                }
+            if let Some(spec) = whole_gesture(p, &b) {
+                return cancels_presses(spec);
             }
             reads = true;
-            value.any(|i| i.op == Opcode::Str && cancels_presses(text(&i)))
+            gesture_code(p, &b)
+                .any(|i| i.op == Opcode::Str && cancels_presses(p.str(StrId(i.args[0] as u32))))
         });
         if let Some(id) = held {
             named = true;
@@ -1009,110 +1047,6 @@ pub(crate) fn cancel_press_sites(p: &Plan, mut report: impl FnMut(Option<crate::
     }
     if reads && !named {
         report(None);
-    }
-}
-
-/// Report each drag timeline that nothing can drive, and each `animation-range` that a drag cannot
-/// resolve. The element needs a gesture that moves it, and one element carries one timeline. A
-/// drag has no extent and no named ranges, so both ends of the range are lengths.
-#[cfg(not(exact_core_product))]
-pub(crate) fn drag_timeline_sites(
-    plan: &Plan,
-    parse: crate::StyleLink,
-    mut report: impl FnMut(crate::AdmissionSite, &'static str),
-) {
-    use crate::paint::Timeline;
-    if !(plan.bindings.iter()).any(|b| b.is_style(StyleId::DragTimeline)) {
-        return;
-    }
-    let of = |node: NodesId, style| {
-        (plan.node(node).bindings.iter()).filter(move |&id| plan.binding(id).is_style(style))
-    };
-    // Each arm of a choice counts. A value from state or data has no literal to check.
-    let literals = |id| crate::literal_values(plan, &plan.binding(id)).unwrap_or_default();
-    let read = |id| {
-        let binding = plan.binding(id);
-        literals(id)
-            .into_iter()
-            .filter_map(move |value| match parse(plan, &binding, &value)? {
-                crate::Declaration::Timeline(timeline) => Some(timeline),
-                _ => None,
-            })
-    };
-    let scopes = |node, name| {
-        of(node, StyleId::TimelineScope).flat_map(read).any(
-            |t| matches!(t, Timeline::Scope(names) if names[..] == [0] || names.contains(&name)),
-        )
-    };
-    let mut index = Default::default();
-    let mounts = crate::Mounts::<{ u32::MAX }>::new(plan, &mut index);
-    let nodes = || (0..plan.nodes.len() as u32).map(NodesId);
-    // Each name that a drag gives, with the elements where a follower finds it: the dragged
-    // element, and the nearest scope around it.
-    let mut drags = Vec::new();
-    for node in nodes() {
-        let scroll = of(node, StyleId::ScrollTimelineName).next().is_some();
-        for id in of(node, StyleId::DragTimeline) {
-            let names: Vec<_> = read(id)
-                .map(|t| {
-                    if let Timeline::Drag(name, _) = t {
-                        name
-                    } else {
-                        0
-                    }
-                })
-                .collect();
-            if !names.is_empty() && names.iter().all(|&name| name == 0) {
-                continue;
-            }
-            let row = plan.node(node);
-            if scroll || !may_have_gesture(plan, &row) {
-                let at = crate::AdmissionSite::NodeBinding(node, id);
-                report(at, "value.style.drag_timeline");
-            }
-            for name in names.into_iter().filter(|&name| name != 0) {
-                drags.push((name, node));
-                mounts.ancestors_until(row.parent, row.arm, None, |at, _, _| {
-                    let scope = scopes(at, name);
-                    if scope {
-                        drags.push((name, at));
-                    }
-                    scope
-                });
-            }
-        }
-    }
-    let follows = |node, name| {
-        let mut found = false;
-        mounts.ancestors_until(Some(node), None, None, |at, _, _| {
-            let drag = drags.contains(&(name, at));
-            found |= drag;
-            drag || scopes(at, name)
-                || of(at, StyleId::ScrollTimelineName)
-                    .flat_map(read)
-                    .any(|t| t == Timeline::Source(name))
-        });
-        found
-    };
-    for node in nodes() {
-        let consumer = of(node, StyleId::AnimationTimeline).find(|&id| {
-            read(id).any(|t| matches!(t, Timeline::Consumer(name) if follows(node, name)))
-        });
-        let Some(consumer) = consumer else { continue };
-        let range = of(node, StyleId::AnimationRange).last();
-        let refused = range.is_none_or(|id| {
-            // `entry`, `cover` and `normal` are words. A length starts with a digit, sign or dot.
-            let named = |text: &str| {
-                text.split_ascii_whitespace()
-                    .any(|word| word.starts_with(|c: char| c.is_ascii_alphabetic()))
-            };
-            read(id).any(|t| matches!(t, Timeline::Range(_, percent) if percent != 0))
-                || literals(id).iter().any(|v| v.as_str().is_some_and(named))
-        });
-        if refused {
-            let at = crate::AdmissionSite::NodeBinding(node, range.unwrap_or(consumer));
-            report(at, "value.style.animation_range");
-        }
     }
 }
 

@@ -27,7 +27,7 @@ final class FadedHolesTest {
         list.setFlags(0);
         var fading = ancestor ? box : list;
         var timing = new CanvasTiming(0, 1, 0.2f, 0, 0, 0, 0);
-        fading.setMotion$main(new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0, 0, null, 0, 1));
+        fading.setMotion$main(new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0, 0, null, 0, 1, null));
         scene.getMotionIds$main().add(fading.getId());
         SceneMetadataKt.rebuildGestureAncestors(scene);
         if (kind == KIND_VIDEO) {

@@ -1515,6 +1515,7 @@ dependencies = [
  "exact-route",
  "exact-scene",
  "exact-schema",
+ "exact-stdlib",
  "exact-svg-parse",
  "exact-text-android",
  "exact-vector",

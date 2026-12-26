@@ -6712,6 +6712,13 @@ component Card:
 4:7 [lower-component-key] This call cannot keep a component frame for `key=`. Put the display in `for id in [selected] key=id:` and keep any task in the parent with `key=selected`.
 ```
 
+### `lower-count`
+
+```text
+Put `Count` directly in a `link` that is a row of a `list` with a grouped `listStyle`, after the title. Only `image "symbol:forward-chevron"` can follow it. Elsewhere write a `text`.
+`Count` works on web and Android. For this host write the number as a `text` in the `link`, inside `if unread > 0:`, and `image "symbol:forward-chevron" alt=""` after it.
+```
+
 ### `lower-count-plural`
 
 ```contract
@@ -10094,8 +10101,18 @@ Use map-marker, map-polyline or map-polygon under map. An if or a for can hold t
 
 ### `bake-activities-field`
 
+```contract
+type Activities = {
+  pushToStartToken: string,
+}
+component A:
+  resource activities = exactActivities() as shape Activities
+  view:
+    text activities.pushToStartToken
+```
+
 ```text
-`…`: exactActivities.… needs activities: Activity[] or a bool fact; Activity fields are id, kind, state, activityState (string), token (option<string>)
+[bake-activities-field] `activities`: exactActivities.pushToStartToken needs activities: Activity[], pushToStartActivities: PushStart[], pushToStartToken: option<string> or a bool fact; Activity fields are id, kind, state, activityState (string), token (option<string>); PushStart fields are kind, generation, shape (string)
 ```
 
 ### `bake-binding-trap`

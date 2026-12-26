@@ -44,11 +44,8 @@ pub(super) fn emit_effect_hooks(out: &mut String, hooks: &SwiftHooks) {
   func remove(_: UInt32) {}
   func detach() {}
   func sync(_: MotionHost, _: SessionView) {}
-  func follow(_: UInt32, _: CGPoint?, _: MotionHost, _: SessionView) {}
 }
 "#];
-        hooks.motion && hooks.drag_timelines => ["@_transparent var followsDrags: Bool { true }\n"];
-        hooks.motion && !hooks.drag_timelines => ["@_transparent var followsDrags: Bool { false }\n"];
         hooks.scroll_timelines && !hooks.row_recycle => [r#"extension SessionView {
   func scrollViewDidScroll(_ scroll: UIScrollView) {
     scrollTimelineMotionHook(self, UInt32(clamping: scroll.tag), scroll)
@@ -69,6 +66,9 @@ pub(super) fn emit_effect_hooks(out: &mut String, hooks: &SwiftHooks) {
         hooks.motion && !hooks.gestures => [
             "@inline(__always) func gestureMotionTarget(_: SessionView, _: UInt32) -> MotionRestTransform? { nil }\n",
             "@inline(__always) func gestureMotionPose(_: SessionView, _: UInt32) -> (transform: MotionRestTransform, alpha: CGFloat)? { nil }\n"
+        ];
+        hooks.gestures && !hooks.drag_timelines => [
+            "@inline(__always) func followDragTimeline(_: SessionView?, _: UInt64, _: CGPoint) {}\n"
         ];
         hooks.gestures && !hooks.motion => [
             "@inline(__always) func gestureMotionVisual(_: SessionView?, _: UInt64, _: ExactGestureBridge.Sample) -> (CATransform3D, CGFloat)? { nil }\n"

@@ -16,9 +16,7 @@ pub(crate) fn validate(plan: &exact_plan::Plan, routes: &BTreeMap<String, String
     contract::native::check_protocol_routes(plan, routes)?;
     // One launcher that takes links or taps while it runs cannot also open a second window.
     Ok((!routes.is_empty() || super::push::used(plan))
-        && (!plan.route_windows.is_empty()
-            || exact_core_link::plan_uses_open_window(plan)
-            || exact_core_plan::native_tables::plan_uses_android_window_links(plan)))
+        && exact_core_link::plan_opens_android_windows(plan))
 }
 
 pub(super) fn stage(

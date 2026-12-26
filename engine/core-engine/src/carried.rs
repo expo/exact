@@ -872,14 +872,13 @@ pub(super) fn keyframe_anim_row(
     };
     let [enter, exit] = &paint.animations;
     let t = &paint.timeline;
-    let (source, horizontal) = t.drag.unwrap_or((t.source, t.horizontal));
-    let timeline = (source != 0 || !t.scope.is_empty() || t.consumer != 0 && !enter.is_empty())
+    let timeline = (t.source != 0 || !t.scope.is_empty() || t.consumer != 0 && !enter.is_empty())
         .then(|| {
             let (range, percent_mask) = t.range.unwrap_or(([0., 100.], 3));
             WireTimeline {
-                source,
-                horizontal,
-                drag: t.drag.is_some(),
+                source: t.source,
+                horizontal: t.horizontal,
+                drag: t.drag,
                 scope: t.scope.to_vec(),
                 consumer: t.consumer,
                 range,
@@ -1352,6 +1351,11 @@ pub(super) fn display_fields(
             if let Some(accept) = column_text(set.as_ref(), PropId::Accept) {
                 fields.text = Some(accept.try_string()?);
             }
+        }
+        // AppKit keeps a folder under the input's `id`, which follows the accept list after a NUL.
+        #[cfg(exact_host_appkit)]
+        if let Some(id) = (row.properties.owned(StringProperty::Id)?).filter(|id| !id.is_empty()) {
+            fields.text = Some(fields.text.take().unwrap_or_default() + "\0" + &id);
         }
     }
     // The label row of an option carries its value. An accessible name follows it after a NUL.

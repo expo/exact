@@ -120,7 +120,7 @@ pub(super) fn link_and_finalize(
     world::link_if_selected(
         &root(),
         ctx.app_dir,
-        (ctx.app_worlds, ctx.surface_calls),
+        (ctx.app_worlds, ctx.given),
         simulator,
         ctx.out,
         &mut args,
@@ -357,6 +357,7 @@ pub(in crate::build) fn entitle_simulator(
     if simulator
         && (!entitlements.keychain_access_groups.is_empty()
             || !entitlements.associated_domains.is_empty()
+            || entitlements.aps_environment.is_some()
             || !entitlements.application_groups.is_empty())
     {
         account_origin::entitle(args, bundle, entitlements)?;

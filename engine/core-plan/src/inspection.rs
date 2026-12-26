@@ -1248,13 +1248,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             a.count_str(presentation::CANCEL_PRESS, 1, true);
         });
     }
-    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
-    if let Some(styles) = styles.filter(|_| host == AdmissionHost::UIKit) {
-        presentation::drag_timeline_sites(p, styles.parse, |at, key| {
-            site(at, key);
-            a.count_str(key, 1, true);
-        });
-    }
     if !theme::contextual(links) {
         a.count_str("nodes.surface", surface_nodes, true);
     }

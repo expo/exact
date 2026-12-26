@@ -1188,9 +1188,9 @@ final class MotionHost: NSObject {
     animStates[id] = state
   }
 
-  /// With Reduce Motion, an animation is finished unless a finger drives it (`direct`).
+  /// Reduce Motion ends an animation at once, but what a finger moves still follows the finger.
   func seek(
-    _ id: UInt32, specs: [MotionAnimSpec], progress: Double?, direct: Bool = false,
+    _ id: UInt32, specs: [MotionAnimSpec], progress: Double?, byFinger: Bool = false,
     on session: SessionView
   ) {
     guard let state = animStates[id] else { return }
@@ -1203,7 +1203,7 @@ final class MotionHost: NSObject {
     if let progress {
       for spec in specs {
         let directed: Double?
-        if state.reducedMotion && !direct {
+        if state.reducedMotion && !byFinger {
           directed = spec.fillsAfter ? Self.finalDirectedProgress(spec) : nil
         } else {
           let end = max(0, Double(spec.delayMs) / 1000 + spec.activeDuration)

@@ -1,7 +1,7 @@
 import UIKit
 
-// Resolve names when the mounted tree changes. A scroll callback or a moved drag visits only
-// the consumers of its source, including siblings reached through a scope.
+// Resolve names when the mounted tree changes. A scroll callback visits only
+// the consumers of that scroller, including siblings reached through a scope.
 @MainActor final class ScrollTimelines: NSObject {
   private struct Binding {
     let timeline: MotionTimeline
@@ -95,12 +95,11 @@ import UIKit
           host.seek(id, specs: row.specs, progress: nil, on: session)
           continue
         }
-        if followsDrags, rows[source]?.timeline.drag == true {
+        if rows[source]?.timeline.drag == true {
           targets[source, default: []].append(id)
           continue
         }
-        guard let scroll = session.views[source] as? UIScrollView
-        else {
+        guard let scroll = session.views[source] as? UIScrollView else {
           host.seek(id, specs: row.specs, progress: nil, on: session)
           continue
         }
@@ -112,13 +111,32 @@ import UIKit
       }
       releaseDelegates()
       for id in targets.keys {
-        if followsDrags, rows[id]?.timeline.drag == true {
-          let pose = gestureMotionPose(session, id)?.transform ?? gestureMotionTarget(session, id)
-          follow(id, pose?.offset, host, session)
+        if rows[id]?.timeline.drag == true {
+          let offset =
+            gestureMotionPose(session, id)?.transform.offset
+            ?? gestureMotionTarget(session, id)?.offset ?? .zero
+          follow(id, offset, host, session)
         } else if let scroll = session.views[id] as? UIScrollView {
           seek(id, scroll, host, session)
         }
       }
+    }
+  }
+
+  /// `offset` is the translation on screen, during the drag and as the release settles.
+  func follow(_ id: UInt32, _ offset: CGPoint, _ host: MotionHost, _ session: SessionView) {
+    guard let source = rows[id]?.timeline, source.drag, let consumers = targets[id] else { return }
+    let at = Double(source.horizontal ? offset.x : offset.y)
+    for node in consumers {
+      guard let row = rows[node] else { continue }
+      let t = row.timeline
+      let (a, b) = (Double(t.start), Double(t.end))
+      // A range that descends runs forwards as the drag moves left or up.
+      let progress = a == b ? (at < a ? -1 : 1) : (at - a) / (b - a)
+      // A drag has no length to take a percentage of.
+      host.seek(
+        node, specs: row.specs, progress: t.percentMask == 0 ? progress : nil, byFinger: true,
+        on: session)
     }
   }
 
@@ -143,30 +161,8 @@ import UIKit
       let t = row.timeline
       let a = Double(t.start) * (t.percentMask & 1 == 0 ? 1 : Double(extent) / 100)
       let b = Double(t.end) * (t.percentMask & 2 == 0 ? 1 : Double(extent) / 100)
-      host.seek(
-        node, specs: row.specs, progress: extent > 0 ? progress(at, a, b) : nil, on: session)
-    }
-  }
-
-  private func progress(_ at: Double, _ a: Double, _ b: Double) -> Double {
-    b > a ? (at - a) / (b - a) : (at < a ? -1 : 1)
-  }
-
-  /// The drag of `id` presents its element at `offset`, or no longer exists. A drag has no extent,
-  /// so a range in percent leaves its timeline inactive. A range that descends runs backwards.
-  func follow(_ id: UInt32, _ offset: CGPoint?, _ host: MotionHost, _ session: SessionView) {
-    guard let source = rows[id]?.timeline, source.drag, let consumers = targets[id] else { return }
-    let at = offset.map { Double(source.horizontal ? $0.x : $0.y) }
-    for node in consumers {
-      guard let row = rows[node] else { continue }
-      let t = row.timeline
-      let a = Double(t.start)
-      let b = Double(t.end)
-      let shown = t.percentMask == 0 ? at : nil
-      host.seek(
-        node, specs: row.specs,
-        progress: shown.map { b < a ? (a - $0) / (a - b) : progress($0, a, b) }, direct: true,
-        on: session)
+      let progress = b > a ? (at - a) / (b - a) : (at < a ? -1.0 : 1.0)
+      host.seek(node, specs: row.specs, progress: extent > 0 ? progress : nil, on: session)
     }
   }
 }

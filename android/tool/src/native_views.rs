@@ -308,6 +308,7 @@ fn granted(
         location::PACKAGE_ID => local::location_provider(plan, id, location::schema()),
         notifications::PACKAGE_ID => local::reminder_provider(plan, id, notifications::schema()),
         passkeys::PACKAGE_ID => local::passkeys_provider(plan, id, passkeys::schema()),
+        scanner::ID => local::scanner::linked(plan),
         _ => local::recording_schema(plan, id, exact_pkg_media::schema(), Target::Android),
     }?;
     let config = crate::hybrid_verify::app_config(root)?;
@@ -365,7 +366,8 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         | local_network::PACKAGE_ID
         | location::PACKAGE_ID
         | notifications::PACKAGE_ID
-        | passkeys::PACKAGE_ID = local::provider_interface(id)
+        | passkeys::PACKAGE_ID
+        | scanner::ID = local::provider_interface(id)
         {
             granted(plan, id, &root)?;
             continue;
@@ -438,6 +440,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
         String::new()
     };
     let mut custom_tabs = false;
+    let mut scanned = false;
     let pushes = push::used(plan);
     let mut prompts = String::new();
     let mut permissions = BTreeSet::new();
@@ -612,6 +615,19 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             sources += 1;
             let (schema, _) = granted(plan, id, &root)?;
             (schema, passkeys::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if id == local::SCANNER_PROVIDER {
+            // The view and the calls are two extensions of the package.
+            if std::mem::replace(&mut scanned, true) {
+                continue;
+            }
+            // The view asks for the camera itself.
+            let (schema, permission) = granted(plan, id, &root)?;
+            permissions.extend(permission);
+            for (name, source) in scanner::sources(&schema) {
+                write(dir, name, source)?;
+                sources += 1;
+            }
+            (schema, scanner::KOTLIN_PACKAGE.into(), Vec::new())
         } else {
             if ext != id {
                 bail!("invalid local Android binding for {id}");
@@ -693,6 +709,9 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     }
     if tabs {
         webkit::link(&mut libraries, dir, min_sdk)?;
+    }
+    if scanner::used(plan) {
+        scanner::link(&mut libraries, dir, min_sdk)?;
     }
     let playback =
         exact_core_link::android_background_playback(plan, config["audio_session"].as_str())?;
@@ -919,6 +938,7 @@ pub(crate) mod library;
 pub(crate) mod protocol;
 pub(crate) mod push;
 pub(crate) mod resources;
+mod scanner;
 mod webkit;
 
 #[cfg(test)]

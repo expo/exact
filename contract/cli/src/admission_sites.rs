@@ -26,7 +26,7 @@ pub fn by_message(uses: Vec<(AdmissionSite, String)>) -> Vec<(BTreeSet<Admission
 
 /// What `target` accepts and does nothing with, and rows its window cannot reach.
 pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
-    use exact_core_plan::BindingKey as _;
+    use exact_core_plan::{presentation, BindingKey as _, Declaration};
     let native = matches!(target, "android" | "ios" | "macos");
     let rows = native.then(|| crate::page_growth::unscrolled_rows(plan));
     let mut uses = Vec::from_iter(rows.flatten());
@@ -42,6 +42,10 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
     if target != "android" {
         return uses;
     }
+    let photos: BTreeSet<_> = (0..plan.nodes.len() as u32)
+        .filter_map(|id| presentation::drag(plan, NodesId(id), true))
+        .map(|(target, _)| target)
+        .collect();
     let heard = heard_keys(plan);
     for (index, node) in plan.nodes.iter().enumerate() {
         for id in node.handlers.iter() {
@@ -63,20 +67,30 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
                 .into_iter()
                 .find(|&style| binding.is_style(style));
             let Some(style) = style else { continue };
-            let mut plays = false;
+            let exit = style == StyleId::ExitAnimation;
+            let (mut plays, mut paints) = (false, false);
             let known = exact_core_plan::binding_closed_values(plan, &binding, |value| {
-                plays |= value.as_str() != Some("none");
+                let list = exact_core_plan::parse_keyframe_animation(plan, exit, &value)?;
+                if let Declaration::KeyframeAnims(list) = list {
+                    plays = true;
+                    let mut stops = list.entries().iter().flat_map(|a| a.stops.iter());
+                    paints |= stops.any(|stop| stop.background.is_some());
+                }
                 Some(())
             });
-            if plays || known.is_none() {
-                let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
-                let message = if style == StyleId::Animation {
-                    "Android does not play `animation`. The view shows its resting styles. To animate a change of `opacity`, `scale` or `translate`, use `transition`."
-                } else {
-                    "Android does not play `-exact-exit-animation`. The view disappears at once."
-                };
-                uses.push((site, message.into()));
-            }
+            let owner = NodesId(index as u32);
+            let message = if !plays && known.is_some() {
+                continue;
+            } else if exit {
+                "Android does not play `-exact-exit-animation`. The view disappears at once."
+            } else if presentation::may_have_gesture(plan, &node) || photos.contains(&owner) {
+                "Android does not play `animation` on a box that a `gesture` or `transformDragFor` moves. Put the animation on a box around it or inside it."
+            } else if paints {
+                "Android does not play `background-color` keyframes. The view keeps its resting background."
+            } else {
+                continue;
+            };
+            uses.push((AdmissionSite::NodeBinding(owner, id), message.into()));
         }
     }
     uses
@@ -835,12 +849,12 @@ impl SourceMap {
                 ));
             }
         }
-        let plays_axes = matches!(target, "ios" | "macos" | "linux");
+        let plays_axes = matches!(target, "android" | "ios" | "macos" | "linux");
         if let Some(span) = sites.scale_pair.filter(|_| !plays_axes) {
             errors.push(refusal(
                 "lower-keyframes",
                 span,
-                format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS, macOS or Linux."),
+                format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS, macOS, Android or Linux."),
             ));
         }
         if let Some((span, name)) = sites.transform.as_ref().filter(|_| target != "web") {

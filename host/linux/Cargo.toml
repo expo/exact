@@ -165,6 +165,7 @@ status-item = []
 # the lock files of the provider SDK stay as they are.
 tray = ["desktop", "status-item", "kept-window", "exact-linux-api/tray"]
 desktop-audio = ["exact-core-engine/desktop-audio"]
+desktop-video = ["desktop-audio"]
 slider = ["exact-core-engine/painted-range"]
 # Checkboxes and switches for a window that paints itself (LLP 1271.002).
 toggles = ["exact-core-engine/painted-range"]

@@ -753,6 +753,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         fenced
     }
 
+    /// Whether this window took a setting that another one saved since the last call
+    /// (`LLP 1172.009` E7). An input can take it before the wake arrives, so a host that
+    /// draws only what changed asks on each wake, after [`Self::sync_auth_fence`].
+    pub fn take_adopted_settings(&mut self) -> bool {
+        #[cfg(any(not(exact_core_product), exact_shared_settings))]
+        if let Some(shared) = &self.shared_settings {
+            return shared
+                .adopted
+                .swap(false, core::sync::atomic::Ordering::Relaxed);
+        }
+        false
+    }
+
     fn apply_sibling_fence(&mut self) -> bool {
         let Some(app) = self.window.app.as_ref() else {
             return false;

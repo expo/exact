@@ -314,7 +314,7 @@ fn android_links_a_range_and_refuses_the_inputs_it_cannot_draw() {
 }
 
 #[test]
-fn two_scale_factors_link_in_a_box_and_only_where_keyframes_play_them() {
+fn two_scale_factors_link_in_a_box_and_in_keyframes() {
     use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, UIKit};
 
     let keyframes = r#"keyframes shrink:
@@ -324,7 +324,7 @@ component App:
     box animation="shrink 200ms" -exact-exit-animation="shrink 200ms"
 "#;
     let scaled = "component App:\n  view:\n    box scale=\"0.4 0.55\"\n";
-    for (source, everywhere) in [(keyframes, false), (scaled, true)] {
+    for source in [keyframes, scaled] {
         let plan = contract::compile(source).unwrap();
         for (name, host, plays) in [
             ("iOS", UIKit, true),
@@ -337,12 +337,7 @@ component App:
                 scene_admission: plays.then_some(true),
             };
             let linked = emit_for(&plan, false, false, false, Some(target), plays, false);
-            assert_eq!(
-                linked.is_ok(),
-                plays || everywhere,
-                "{name}: {:?}",
-                linked.err()
-            );
+            assert!(linked.is_ok(), "{name}: {:?}", linked.err());
         }
     }
 }
@@ -544,11 +539,12 @@ fn open_and_baked_button_families_preserve_explicit_inheritance() {
 }
 
 #[test]
-fn android_links_press_feedback_and_omits_unplayed_keyframe_tracks() {
-    for (fixture, refusal) in [
+fn android_links_press_feedback_and_only_the_keyframes_it_plays() {
+    for (fixture, refusal, linked) in [
         (
             r#"button "Press" press=reload -exact-press-opacity=0.5"#,
             "Table::PressFeedback",
+            false,
         ),
         (
             r#"button appearance="none" press=reload:
@@ -556,21 +552,24 @@ fn android_links_press_feedback_and_omits_unplayed_keyframe_tracks() {
           scale=0.97
         text "Press""#,
             "Table::PressFeedback",
+            false,
         ),
         (
             r#"text "Pulse" animation="breathe 1s infinite""#,
             "Table::KeyframeAnim",
+            true,
         ),
         (
             r#"text "Exit" -exact-exit-animation="breathe 1s""#,
             "Table::KeyframeAnim",
+            false,
         ),
     ] {
         let plan = feedback_plan(fixture);
         for target in android_targets() {
             let (links, _) =
                 emit_for(&plan, false, false, false, Some(target), false, false).unwrap();
-            assert!(!links.contains("AnimEntry"), "{fixture}");
+            assert_eq!(links.contains("AnimEntry"), linked, "{fixture}");
         }
         let refused = require_presenters(&plan, None).unwrap_err();
         assert!(refused.contains(refusal), "{fixture}: {refused}");
@@ -903,151 +902,35 @@ component App
 }
 
 #[test]
-fn ios_drag_timeline_needs_a_drag_and_a_range_in_points() {
-    let card = r#"gesture="swipe(right)" -exact-drag-timeline="--grade x""#;
-    let range = r#"animation-range="0px 64px""#;
-    let compile = |card: &str, range: &str| {
-        contract::compile(&format!(
-            r#"keyframes fade
+fn ios_drag_timeline_shares_its_name_with_the_animation_it_drives() {
+    use exact_core_plan::{paint::Timeline, Declaration};
+    let source = r#"keyframes fade
   from opacity=0
   to opacity=1
 component App
   view
-    column timeline-scope="--grade"
-      scroll height=100 {card}
-        text "Good" animation="fade 1s linear both" animation-timeline="--grade" {range}
-"#
-        ))
-        .unwrap()
-    };
-    let plan = compile(card, range);
-    admit_ios(&plan, false).unwrap();
-    emit_uikit(&plan, false, false, true, false).unwrap();
-    use exact_core_plan::{paint::Timeline, Declaration};
-    let timeline = |id| {
+    box gesture="swipe(right)" -exact-drag-timeline="--grade x"
+      text "Good" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px"
+"#;
+    let parsed = |source: &str, id| {
+        let plan = contract::compile(source).unwrap();
+        admit_ios(&plan, false).unwrap();
         let b = plan.bindings.iter().find(|b| b.is_style(id)).unwrap();
         let value = exact_core_plan::literal_value(&plan, &b).unwrap();
         crate::parse_style(&plan, &b, &value).unwrap()
     };
-    let Declaration::Timeline(Timeline::Drag(name, true)) = timeline(StyleId::DragTimeline) else {
-        panic!("missing horizontal drag")
-    };
-    assert_eq!(
-        timeline(StyleId::AnimationTimeline),
-        Declaration::Timeline(Timeline::Consumer(name))
-    );
-    let mac = emit_appkit(&plan, false, false, true, false).unwrap_err();
-    assert!(mac.contains("timeline"), "{mac}");
-
-    // Nothing has to follow the drag.
-    let alone = format!("component App\n  view\n    scroll height=100 {card}\n");
-    admit_ios(&contract::compile(&alone).unwrap(), false).unwrap();
-
-    let source = "value.style.drag_timeline";
-    let ends = "value.style.animation_range";
-    let scroller = format!(r#"{card} scroll-timeline="--feed x""#);
-    for (card, range, key) in [
-        (r#"-exact-drag-timeline="--grade x""#, range, Some(source)),
-        (&scroller, range, Some(source)),
-        (card, "", Some(ends)),
-        (card, r#"animation-range="0px 50%""#, Some(ends)),
-        (card, r#"animation-range="0px -64px""#, None),
-        (card, r#"animation-range="entry 0px exit 64px""#, Some(ends)),
-        (card, r#"animation-range="cover 0px 64px""#, Some(ends)),
-        (r#"-exact-drag-timeline="none""#, range, None),
-        (r#"scroll-timeline="--grade x""#, "", None),
-    ] {
-        let error = admit_ios(&compile(card, range), false).err();
-        let text = error.as_deref().unwrap_or_default();
-        let named = [source, ends].into_iter().find(|key| text.contains(key));
+    for (axis, horizontal) in [(" x", true), (" y", false), ("", false)] {
+        let source = source.replace(" x\"", &format!("{axis}\""));
+        let Declaration::Timeline(Timeline::Consumer(name)) =
+            parsed(&source, StyleId::AnimationTimeline)
+        else {
+            panic!("missing name")
+        };
         assert_eq!(
-            (named, error.is_some()),
-            (key, key.is_some()),
-            "{card} {range}: {text}"
+            parsed(&source, StyleId::DragTimeline),
+            Declaration::Timeline(Timeline::Drag(name, horizontal)),
+            "{axis}"
         );
-    }
-}
-
-/// A name belongs to the nearest element that declares or scopes it.
-#[test]
-fn ios_checks_the_range_of_what_follows_the_drag_in_scope() {
-    let drag = r#"box gesture="swipe(right)" -exact-drag-timeline="--grade x""#;
-    let feed = r#"scroll height=100 scroll-timeline="--grade""#;
-    let follower = r#"text "Good" animation="fade 1s linear both" animation-timeline="--grade" "#;
-    let points = r#"animation-range="0px 64px""#;
-    for (view, refused) in [
-        // Each follower has the source it is in.
-        (
-            format!("{drag}\n        {follower}\n      {feed}\n        {follower}{points}"),
-            true,
-        ),
-        (
-            format!("{drag}\n        {follower}{points}\n      {feed}\n        {follower}"),
-            false,
-        ),
-        (
-            format!("{drag}\n        {feed}\n          {follower}"),
-            false,
-        ),
-        (
-            format!("{feed}\n        {drag}\n          {follower}"),
-            true,
-        ),
-        // A follower beside the drag needs a scope around both.
-        (format!("{drag}\n      {follower}"), false),
-        (
-            format!("box timeline-scope=\"--grade\"\n        {drag}\n        {follower}"),
-            true,
-        ),
-        // The caller of a component and the content of a slot are around it.
-        (format!("{drag}\n        Mark()"), true),
-        (format!("Card()\n        {follower}"), true),
-        (format!("Card()\n        {follower}{points}"), false),
-        // Each arm of a choice is checked.
-        (
-            format!("{drag}\n        {follower}animation-range=(on ? \"0px 64px\" : \"0% 50%\")"),
-            true,
-        ),
-        (
-            format!("{drag}\n        {follower}animation-range=(on ? \"0px 64px\" : \"0px 9px\")"),
-            false,
-        ),
-        (
-            format!(
-                "{}\n        {follower}",
-                drag.replace("\"--grade x\"", "(on ? \"--grade x\" : \"none\")")
-            ),
-            true,
-        ),
-    ] {
-        let source = format!(
-            r#"keyframes fade
-  from opacity=0
-  to opacity=1
-component App
-  state on = true
-  view
-    column
-      {view}
-component Mark
-  view
-    {follower}
-component Card
-  slot
-  view
-    {drag}
-      children
-"#
-        );
-        let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{source}{e:?}"));
-        let error = admit_ios(&plan, false).err();
-        let text = error.as_deref().unwrap_or_default();
-        assert_eq!(
-            text.contains("value.style.animation_range"),
-            refused,
-            "{view}: {text}"
-        );
-        assert_eq!(error.is_some(), refused, "{view}: {text}");
     }
 }
 

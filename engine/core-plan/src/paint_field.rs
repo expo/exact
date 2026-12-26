@@ -90,9 +90,9 @@ paint_fields! {
     "animation_timeline" => AnimationTimeline(closed),
     "animation_range" => AnimationRange(closed),
     "timeline_scope" => TimelineScope(closed),
-    "drag_timeline" => DragTimeline(closed),
     "scroll_timeline_name" => ScrollTimelineName(closed),
     "scroll_timeline_axis" => ScrollTimelineAxis(closed),
+    "drag_timeline" => DragTimeline(closed),
     "scroll_edge_effect_hidden" => ScrollEdgeHidden(open),
     "cursor" => Cursor(open),
 }
@@ -103,9 +103,9 @@ impl PaintField {
             self,
             Self::AnimationTimeline
                 | Self::AnimationRange
-                | Self::DragTimeline
                 | Self::ScrollTimelineName
                 | Self::ScrollTimelineAxis
+                | Self::DragTimeline
                 | Self::TimelineScope
         )
     }

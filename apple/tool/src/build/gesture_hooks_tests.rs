@@ -156,6 +156,8 @@ fn gesture_samples_and_motion_channels_link_only_together() {
             gestures && motion
         );
         assert_eq!(links.contains(".gestureVisual("), gestures && motion);
+        let stub = "func followDragTimeline(_: SessionView?";
+        assert_eq!(links.contains(stub), gestures);
     }
 }
 
@@ -452,52 +454,6 @@ component App:
             sources.iter().any(|s| s.ends_with("ShadowKeyframes.swift")),
             expected,
             "{shadow} {animation} reloadable={reloadable}"
-        );
-    }
-}
-
-#[test]
-fn only_a_drag_timeline_links_the_work_that_follows_a_drag() {
-    use crate::build::{core_product::Selected, swift_link::select_opt_in_hosts, BuildAction};
-    let follower = r#"animation-timeline="--grade" animation-range="0px 64px""#;
-    for (source, follower, followed) in [
-        (r#"gesture="swipe(right)""#, "", false),
-        (r#"scroll-timeline="--grade x""#, follower, false),
-        (
-            r#"gesture="swipe(right)" -exact-drag-timeline="--grade x""#,
-            follower,
-            true,
-        ),
-    ] {
-        let plan = contract::compile(&format!(
-            r#"keyframes fade:
-  to opacity=1
-component App:
-  view:
-    scroll height=100 {source}:
-      text "Good" animation="fade 1s linear both" {follower}
-"#
-        ))
-        .unwrap();
-        let mut sources = Vec::new();
-        let hooks = select_opt_in_hosts(
-            &plan,
-            &crate::root().join("apps/hello"),
-            false,
-            false,
-            false,
-            &mut sources,
-            &Selected::of(&BuildAction::Link),
-        )
-        .unwrap();
-        let mut links = String::new();
-        hooks.emit(&mut links);
-        let follows = format!("var followsDrags: Bool {{ {followed} }}");
-        assert!(links.contains(&follows), "{source}");
-        assert_eq!(
-            sources.iter().any(|s| s.ends_with("ScrollTimelines.swift")),
-            !follower.is_empty(),
-            "{source}"
         );
     }
 }
