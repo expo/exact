@@ -33,7 +33,7 @@ pub(crate) struct Script {
     pub(crate) inert: Inert,
     /// A tab can replace another in its list. The one that names the same panel keeps the stop.
     pub(crate) replace: bool,
-    /// The page has a menu with roving focus, so Home and End move in it.
+    /// The page has a menu with roving focus, so Home, End, Page Up and Page Down move in it.
     pub(crate) ends: bool,
 }
 

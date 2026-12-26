@@ -363,8 +363,10 @@ const recovery = {
     await key(p,'ArrowDown','open');
     await p.evaluate(`${node('open')}.disabled=true`);
     assert.equal(await active(p),'save');
-    assert.equal(await canceled(p,'Home','save'),true);
+    for(const key of ['Home','PageUp'])assert.equal(await canceled(p,key,'save'),true);
     assert.equal(await p.evaluate('!!self.saved'),false);
+    await p.evaluate(`${node('save')}.ariaDisabled='true'`);
+    for(const key of ['Home','PageDown'])assert.equal(await canceled(p,key,'save'),false,'no item can take focus');
   }
 };
 
