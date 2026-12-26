@@ -145,7 +145,7 @@ than the beta still needs that reason answered.
 ## Packages
 
 - **Push registration events for app-owned modules** are deferred to 1.0. Until then, iOS, macOS and Android refuse `requires notifications.push` on selected app-owned modules (LLP 1209.003 D2).
-- **More than the beta's packages.** The beta ships the locked 15 consumer-derived packages
+- **More than the beta's packages.** The beta ships the locked 16 consumer-derived packages
   ([LLP 1209.003](../llp/1209.003-beta-packages-lifecycle-and-external-distribution.rfc.md) D1,
   amending LLP 1207 D5), each qualified on the web, iOS and Android on a device (or an explicit
   schema-declared refusal on the web). Any additional beta package requires a recorded trade or
@@ -154,7 +154,9 @@ than the beta still needs that reason answered.
   the food log's source links. The owner waiver of 2026-12-24 admits
   `@exact/location` for a transit app that lists the stations near you. It
   reads the position once while the app is open; following movement, regions
-  and background location stay deferred. Last commit holding the 49 retired schema-only stub package directories: `700ac3ab9`.
+  and background location stay deferred. The owner waiver of 2026-12-23 for requested improvements
+  admits `@exact/contacts` for invites and transfers in a wallet app; reading or writing the address
+  book stays deferred. Last commit holding the 49 retired schema-only stub package directories: `700ac3ab9`.
 
 ## Recorded beta waivers (2026-12-04, amended 2026-12-23)
 

@@ -235,7 +235,7 @@ fn process(
     let read = || SourceSites::read(&plan, &map);
     let sites =
         (build.sites.as_ref()).map_or_else(read, |shared| shared.get_or_init(read).clone())?;
-    let compiled = Compiled::with_sites(plan, &map, sites, app.clone());
+    let compiled = Compiled::with_sites(plan, sites, app.clone());
     let session = identity(&app);
     let mut engine = match build.host {
         Some(build) => build(&compiled.plan().encode(), session),

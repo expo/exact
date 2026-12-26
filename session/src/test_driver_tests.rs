@@ -42,6 +42,8 @@ mod expect_no_failures_tests;
 mod focus_tests;
 #[path = "test_driver_tests/host_styles_tests.rs"]
 mod host_styles_tests;
+#[path = "test_driver_tests/hostless_tests.rs"]
+mod hostless_tests;
 #[path = "test_driver_tests/inert_dialog_tests.rs"]
 mod inert_dialog_tests;
 #[path = "test_driver_tests/live_read_tests.rs"]
