@@ -112,6 +112,7 @@ mod surface;
 pub use surface::SURFACE_ARGUMENTS_FILE;
 mod symbols;
 mod termination;
+mod text_ranges;
 pub use contract_analyze::{split_chord, SuggestionCheck};
 pub use properties::{
     app_tests, check_properties_path, check_suggestions_path, load_program,

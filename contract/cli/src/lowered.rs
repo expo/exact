@@ -363,7 +363,7 @@ pub(crate) fn compile_loaded_lowered(
 }
 
 /// The attribute's value if it is a literal string.
-fn word<'a>(attrs: &'a [contract_syntax::Attr], name: &str) -> Option<&'a str> {
+pub(crate) fn word<'a>(attrs: &'a [contract_syntax::Attr], name: &str) -> Option<&'a str> {
     match &attrs.iter().rev().find(|a| a.name == name)?.value {
         contract_syntax::Expr::Str(s, _) => Some(s),
         _ => None,
@@ -546,6 +546,7 @@ fn compile_loaded_once(
     search_controls(&file, host)
         .and_then(|()| selection_actions(&file, host))
         .and_then(|()| sidebar_tabs(&file, host))
+        .and_then(|()| crate::text_ranges::refuse(&file, host))
         .map_err(|e| vec![sources.resolve(e.into())])?;
     if let Some(host) = host.filter(|h| *h != "web") {
         let mut steps = file
