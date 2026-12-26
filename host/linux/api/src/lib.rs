@@ -1158,6 +1158,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Spellcheck
                         | Autocapitalize
                         | Autocomplete
+                        | Maxlength
                         | InputMode
                         | EnterKeyHint
                         | GroupedAction
