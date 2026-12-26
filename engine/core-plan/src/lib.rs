@@ -488,6 +488,11 @@ pub fn button_role(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ButtonRole)
 }
 
+/// Whether an alert asks for the platform's caution symbol.
+pub fn critical_alert(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::Severity)
+}
+
 /// Whether an element asks to be a window's first accessibility target.
 pub fn default_focus(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)
