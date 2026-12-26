@@ -331,7 +331,7 @@ private final class PresentationPolicy {
         let old = values.updateValue(value, forKey: key)
         let name = "exact." + key
         // Only the face owns the fade, including its starting point on reversal.
-        let mirrors = key == "opacity" && layer === fadeOwner(layers) ? fadingShadows : []
+        let mirrors = key == "opacity" && layer === faceLayer(layers) ? fadingShadows : []
         func cancel() {
           layer.removeAnimation(forKey: name)
           for shadow in mirrors { shadow.removeAnimation(forKey: name) }
@@ -414,6 +414,6 @@ private func cancelFoldAnimations<T: UIView>(_: T, _: CALayer, verticalOnly: Boo
 @inline(__always) private func inheritsPose(_: some UIView, _: CALayer, _: [CALayer]) -> Bool {
   false
 }
-@_transparent private func fadeOwner(_ layers: some BidirectionalCollection<CALayer>)
+@_transparent private func faceLayer(_ layers: some BidirectionalCollection<CALayer>)
   -> CALayer?
 { layers.last }
