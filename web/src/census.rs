@@ -715,7 +715,9 @@ impl Census {
         }
         let items = format!("Unaccounted plan items: {}", failures.join(", "));
         let unseen = plan.nodes.iter().enumerate().find(|(_, node)| {
-            node.arm.is_some() && sites(node).any(|key| !self.emitted.contains_key(&key))
+            !plan.routes.is_empty()
+                && node.arm.is_some()
+                && sites(node).any(|key| !self.emitted.contains_key(&key))
         });
         let Some((site, _)) = unseen else {
             let fix = "Emit or settle every named item, or refuse its unsupported feature before publication";

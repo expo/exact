@@ -29,8 +29,9 @@ pub(crate) fn reached<'a>(plan: &'a Plan) -> &'a Reached {
         });
         let unread: Vec<_> = unread.map(|(_, d)| d.body).collect();
         // The rest reads the plan alone, so the routes share it. A page can leave its drawings or
-        // timers out.
+        // timers out, and the slots that a test reads are known only to a projected page.
         let shared = plan.router.is_some()
+            && !plan.facts.test_hooks
             && unread.is_empty()
             && !plan.facts.drawings.enabled()
             && plan.timers.is_whole();
