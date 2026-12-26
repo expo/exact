@@ -114,6 +114,7 @@ func inlineParagraph(
     if let pill { attributes[inlinePillKey] = pill }
     // Keep ownership through whitespace collapse, styled descendants and repeated words.
     if let control { attributes[inlineTarget] = NSNumber(value: control) }
+    markRoom(&attributes, snapshot, child)
     content.append(
       markdownText(
         host, child, text, label, height, direction, hyphenate, spacing, attributes)
@@ -128,10 +129,14 @@ func inlineParagraph(
     let speech = spoken.map { NSAttributedString(string: $0) }
     owner.accessibilityLabel = speech.map { paragraphText($0, white).string } ?? final.string
   }
-  return final
+  return placeRooms(final)
 }
 
 let inlineTarget = NSAttributedString.Key("ExactInlineTarget")
 
 // A text with inline atoms links the concrete overload.
 @inline(__always) private func directAtoms<T>(_: T, _: UIView?) {}
+
+// A paragraph with padding inside it links the concrete overloads.
+@inline(__always) private func markRoom<T>(_: inout T, _: Snapshot, _: UInt32) {}
+@inline(__always) private func placeRooms<T>(_ text: T) -> T { text }

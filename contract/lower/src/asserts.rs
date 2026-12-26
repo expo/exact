@@ -84,6 +84,7 @@ pub fn compile_assert_plan(
         atoms: BTreeMap::new(),
         atom_scopes: BTreeMap::new(),
         keyframes: BTreeMap::new(),
+        transform_keyframes: Default::default(),
         fns: file
             .fns
             .iter()
@@ -96,6 +97,7 @@ pub fn compile_assert_plan(
         element_children: false,
         row_depth: 0,
         list_actions: Default::default(),
+        list_anchors: Vec::new(),
         parent_positioned: true,
         site_parent: None,
         site_slot_hosts: Vec::new(),
@@ -268,6 +270,7 @@ pub fn compile_route_pages_plan(
         atoms: BTreeMap::new(),
         atom_scopes: BTreeMap::new(),
         keyframes: BTreeMap::new(),
+        transform_keyframes: Default::default(),
         fns: file
             .fns
             .iter()
@@ -280,6 +283,7 @@ pub fn compile_route_pages_plan(
         element_children: false,
         row_depth: 0,
         list_actions: Default::default(),
+        list_anchors: Vec::new(),
         parent_positioned: true,
         site_parent: None,
         site_slot_hosts: Vec::new(),

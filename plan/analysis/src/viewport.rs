@@ -3,7 +3,7 @@
 //! screen it is on.
 //! @ref LLP 1039 D1–D4; LLP 1061 D4; LLP 1069.000 D1; LLP 1078 D2
 
-use exact_plan::Value;
+use exact_plan::{FieldsRow, Plan, TypeKind, Value};
 
 /// Refusal returned when a viewport or fold fact is non-finite or out of range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +37,9 @@ pub const FIELDS: &[&str] = &[
     "verticalViewportSegments",
     "pointer",
     "hover",
+    "anyPointer",
+    "anyHover",
+    "visualViewport",
     "gpuTier",
     "accessibilityTextSize",
     "update",
@@ -534,7 +537,35 @@ impl Viewport {
         }
     }
 
-    /// Fill a declared field; unknown names are refused.
+    /// Fill a declared field of any type, the pointers' list and the visual viewport's record too.
+    pub fn declared(self, plan: &Plan, field: &FieldsRow) -> Option<Value> {
+        match plan.str(field.name) {
+            // No host reports an input beyond the main one.
+            "anyPointer" => Some(Value::list(match self.preferences.pointer {
+                Pointer::None => vec![],
+                kind => vec![Value::str(kind.keyword())],
+            })),
+            "visualViewport" => {
+                let ty = plan.type_(field.ty);
+                if ty.kind != TypeKind::Record {
+                    return None;
+                }
+                let numbers = ty.fields.iter().map(|id| {
+                    Some(Value::Number(match plan.str(plan.field(id).name) {
+                        "width" => self.width,
+                        "height" => self.height,
+                        "offsetLeft" | "offsetTop" => 0.0,
+                        "scale" => 1.0,
+                        _ => return None,
+                    }))
+                });
+                numbers.collect::<Option<_>>().map(Value::record)
+            }
+            name => self.field(name),
+        }
+    }
+
+    /// Fill a declared scalar field; unknown names are refused.
     pub fn field(self, name: &str) -> Option<Value> {
         match name {
             "width" => Some(Value::Number(self.width)),
@@ -567,7 +598,7 @@ impl Viewport {
             "horizontalViewportSegments" => Some(Value::Number(f64::from(self.fold.cols))),
             "verticalViewportSegments" => Some(Value::Number(f64::from(self.fold.rows))),
             "pointer" => Some(Value::str(self.preferences.pointer.keyword())),
-            "hover" => Some(Value::str(self.preferences.hover.keyword())),
+            "hover" | "anyHover" => Some(Value::str(self.preferences.hover.keyword())),
             "update" => Some(Value::str(self.preferences.update.keyword())),
             _ => None,
         }

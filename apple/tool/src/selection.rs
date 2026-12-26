@@ -928,7 +928,7 @@ pub fn landmarks(plan: &Plan) -> bool {
 }
 
 mod keys;
-pub(crate) use keys::{separator_keys, window_keys};
+pub(crate) use keys::{canvas_keyboard, key_box, key_canvas, separator_keys, window_keys};
 
 pub(crate) fn status_announcements(plan: &Plan) -> bool {
     accessibility_rows(plan, Some("STATUS_ANNOUNCEMENTS"))

@@ -293,6 +293,26 @@ fn canvas_resident_simulator_without_app_calls_links_its_clock() -> Result<()> {
 
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "links a device release that unwinds, with a Cargo workspace, a lock and a build script"]
+fn canvas_device_release_links_the_apps_own_crates() -> Result<()> {
+    let app = exact_apple_tool::root().join("apple/tool/tests/canvas/workspace");
+    let options = build::Options {
+        simulator: false,
+        development: false,
+        reference: false,
+    };
+    let source = app.join("app.contract");
+    let product = build::build_app_from(options, "canvas-workspace", &source)?;
+    let bytes = std::fs::read(product.executable).map_err(|error| error.to_string())?;
+    // The build script reads the colour from a file.
+    let colour = std::fs::read(app.join("colour.txt")).map_err(|error| error.to_string())?;
+    let colour = colour.trim_ascii();
+    assert!(bytes.windows(colour.len()).any(|window| window == colour));
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 #[ignore = "links a standalone Canvas plan with a clock and a key receiver"]
 fn canvas_standalone_simulator_links_its_clock_and_key_reader() -> Result<()> {
     use std::fs;

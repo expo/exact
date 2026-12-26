@@ -1,7 +1,7 @@
 //! Compiler input exported from a module schema.
 
-use contract_syntax::{FieldDefault, FieldLiteral, File, Span};
-use exact_module_schema::local::{webview, BROWSER_PROVIDER};
+use contract_syntax::{FieldDefault, FieldLiteral, File, ModuleKind, Span};
+use exact_module_schema::local::{shader, webview, BROWSER_PROVIDER};
 use serde_json::{json, Value};
 
 pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> Result<(), String> {
@@ -53,6 +53,14 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
             "substitute": { "schemaWire": options, "schemaShapes": json["shapes"] },
         });
         add(&entry, slice)?;
+    }
+    if package == shader::PACKAGE_ID {
+        let slice = json["views"][shader::SURFACE]["slice"].as_str();
+        let slice = slice.ok_or("view missing `slice`")?;
+        let entry = json!({ "send": shader::SURFACE, "options": {}, "answers": null });
+        add(&entry, slice)?;
+        file.modules.last_mut().expect("just added").kind = ModuleKind::Surface;
+        return Ok(());
     }
     let browser = package == webview::PACKAGE_ID;
     if local || browser {

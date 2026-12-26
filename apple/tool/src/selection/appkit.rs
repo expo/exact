@@ -1,10 +1,10 @@
 //! Plan predicates for AppKit products, independent of host and archive configuration.
-use super::{has_prop, node_props, node_styles};
+use super::{has_prop, node_props};
 pub use exact_core_plan::native_tables::{
     node_has, plan_uses_menu_placement, plan_uses_window_links,
 };
 use exact_core_plan::BindingKey;
-use exact_core_plan::{literal_value, presentation, ComponentCache, Mounts};
+use exact_core_plan::{literal_value, presentation};
 use exact_plan::{EventKind, NodesRow, Plan, Value};
 use exact_schema::{NodeType, PropId, StyleId};
 
@@ -18,9 +18,11 @@ pub fn single_list_reorder(plan: &Plan) -> bool {
         })
 }
 
-/// Whether text can be a link, by its address or by its role and press.
+/// Whether text can be a link, by its address or by its role and press, or a paragraph has to find
+/// the press on one of its elements.
 pub fn links(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| is_link(plan, &node))
+        || exact_core_link::plan_uses_inline_controls(plan)
 }
 
 pub fn titled_links(plan: &Plan) -> bool {
@@ -48,14 +50,7 @@ pub fn plan_uses_form_controls(plan: &Plan) -> bool {
 
 /// Whether a run inside a paragraph has a background.
 pub fn inline_pills(plan: &Plan) -> bool {
-    let text = |node: &NodesRow| node.node_type == NodeType::Text as u8;
-    let mut cache = ComponentCache::default();
-    let mounts = Mounts::new(plan, &mut cache);
-    plan.nodes.iter().any(|node| {
-        text(&node)
-            && node_styles(plan, &node).any(|b| b.is_style(StyleId::BackgroundColor))
-            && (mounts.ancestors(&node).iter()).any(|&id| text(&plan.node(id)))
-    })
+    exact_core_plan::run_binds(plan, |b| b.is_style(StyleId::BackgroundColor))
 }
 
 pub fn motion(plan: &Plan) -> (bool, bool, bool) {

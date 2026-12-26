@@ -77,13 +77,22 @@ pub(super) fn select(
         "command.scrollIntoView.then",
         "scrollIntoView with then= requires the captured UIKit session",
     ));
+    let text_ranges = field && (captured || plan.uses_text_ranges());
+    reject_if!(limited && text_ranges => (
+        "send.commitTextRange",
+        "A TextRange requires the captured UIKit session",
+    ));
     let mut editor_sources = Vec::new();
-    if replace_text || format {
+    if replace_text || format || text_ranges {
         editor_sources.push("apple/selection/TextReplacement.swift");
-        editor_sources.push("apple/swift/ReplaceText.swift");
     }
+    editor_sources.extend((replace_text || format).then_some("apple/swift/ReplaceText.swift"));
     editor_sources.extend(select_text.then_some("apple/swift/SelectEditorText.swift"));
     editor_sources.extend(range.then_some("apple/swift/FieldRangeUIKit.swift"));
+    if text_ranges {
+        editor_sources.push("apple/selection/EditorText.swift");
+        editor_sources.push("apple/selection/RangeCommits.swift");
+    }
     Ok(Commands {
         field,
         field_drain,
@@ -92,10 +101,13 @@ pub(super) fn select(
         share,
         share_html: captured || exact_core_plan::share_html_required(plan),
         reveal_results: captured || reveal_results,
+        text_ranges,
         open_url,
         player: exact_core_plan::any_command(plan, |name, _| {
             name == "fastSeek" || name.ends_with("PictureInPicture")
         }),
+        key_surface: exact_core_link::plan_uses_field_commands(plan)
+            && (crate::selection::key_box(plan) || crate::selection::key_canvas(plan)),
         ..Default::default()
     })
 }
@@ -167,9 +179,12 @@ pub(super) struct Commands {
     pub share_html: bool,
     pub reveal: bool,
     pub reveal_results: bool,
+    pub text_ranges: bool,
     pub scheme: bool,
     pub open_url: bool,
     pub player: bool,
+    /// A focus command can name a canvas or box that hears keys.
+    pub key_surface: bool,
 }
 
 impl Commands {
@@ -200,7 +215,8 @@ pub(super) fn emit(
             || commands.reveal
             || commands.scheme
             || commands.open_url
-            || commands.player)
+            || commands.player
+            || commands.key_surface)
     {
         emit_drain(inputs, commands.companion, sources, header, swift);
     }

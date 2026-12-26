@@ -809,6 +809,12 @@ fn is_ios(name: &str) -> bool {
     name.split('#').next() == Some("ios")
 }
 
+/// The target whose files a page on `host` is built from. The portable preview has none.
+fn target_of(host: Option<&str>) -> Option<&str> {
+    let name = host?.split('#').next()?;
+    contract::MODULE_TARGETS.contains(&name).then_some(name)
+}
+
 fn carry(starts: Result<Starts, String>, tell: mpsc::Sender<Msg>) -> carried::Hostless {
     let carrier = carried::Hostless::new(starts, CarrierStarts::default());
     carried::arm_session(&carrier, tell);

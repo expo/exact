@@ -374,7 +374,9 @@ fn check_target_with(
     input: &Path,
     declaration: impl Fn(&str, &str) -> Option<Value>,
 ) -> Result<(), Vec<CompileError>> {
-    if let Some(error) = reminder_refusal(plan, target) {
+    if let Some(error) =
+        reminder_refusal(plan, target).or_else(|| crate::shader::target_refusal(plan, target))
+    {
         return Err(vec![error]);
     }
     if !can_select_rows(target) && exact_core_plan::lists::uses_selection(plan) {
@@ -522,6 +524,8 @@ struct SavedAdmission<T> {
     source_root: String,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     linked_locals: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    used_elsewhere: BTreeSet<String>,
     packages: T,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     declarations: Option<String>,
@@ -618,6 +622,7 @@ fn encode_admission(
         importer: portable_path(&sources.admission_importer),
         source_root: portable_path(&sources.admission_root),
         linked_locals: sources.linked_locals.clone(),
+        used_elsewhere: sources.used_elsewhere.clone(),
         packages,
         declarations,
         text_template,
@@ -901,6 +906,18 @@ pub fn admit_saved_web_plan(
                         .collect(),
                 })
         })
+        // A saved plan has no sources to say that another target uses a package.
+        .chain(
+            std::iter::once(&primary)
+                .chain(&entries)
+                .flat_map(|entry| &entry.record.used_elsewhere)
+                .filter(|name| crate::preflight::lists_package(&document.0, name))
+                .map(|name| crate::preflight::PackageUse {
+                    name,
+                    metadata: None,
+                    operations: BTreeMap::new(),
+                }),
+        )
         .collect();
     let carried_watch = carried
         .iter()

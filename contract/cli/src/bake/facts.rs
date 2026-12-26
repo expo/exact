@@ -94,6 +94,7 @@ pub(super) fn host_fact_answer(
                     "locale" | "formatLocale" => Value::str("en-US"),
                     "firstDayOfWeek" => Value::Number(7.0),
                     "resolvedLocale" => Value::str(resolved_locale),
+                    "direction" => Value::str(plan.direction_in(resolved_locale)),
                     "timeZone" => Value::str("UTC"),
                     "seed" => Value::Number(0.0),
                     _ => return Err(missing(name)),
@@ -142,7 +143,7 @@ pub(super) fn host_fact_answer(
                             Some(Value::Bool(a11y))
                         }
                     }
-                    other => vp.field(other),
+                    _ => vp.declared(plan, &field),
                 };
                 fields.push(v.ok_or_else(|| missing(name))?);
             }

@@ -1008,3 +1008,47 @@ component App
         assert_eq!(ran(bytes, true), 0, "{bytes:?} in the field");
     }
 }
+
+#[test]
+fn a_field_draws_its_hint_in_the_colour_of_its_placeholder() {
+    use exact_terminal::{image::Protocol, ColorDepth, Rgb};
+    let plan = compile_terminal(
+        r##"
+component App
+  state name = ""
+  state code = ""
+  action write(next: string)
+    name = next
+  action enter(next: string)
+    code = next
+  view
+    column width="100%"
+      input value=name input=write placeholder="Name" aria-label="Name"
+      input value=code input=enter placeholder="Code" aria-label="Code"
+        ::placeholder
+          color = (name == "" ? "light-dark(#203040, #a0b0c0)" : "#c01000")
+"##,
+    );
+    let mut host = Host::boot(plan, "/", (), (), Mode::Fullscreen, 20, 4).expect("boot");
+    // The second cell, because the first can hold the caret.
+    let hint = |host: &mut Host, row, colors, dark| {
+        host.set_capabilities(colors, Protocol::Blocks, (8, 16), dark);
+        let style = host.frame().grid.cell(1, row).style;
+        (style.fg, style.faint)
+    };
+    let full = ColorDepth::TrueColor;
+    assert!(hint(&mut host, 0, full, false).1);
+    let light = hint(&mut host, 1, full, false);
+    assert_eq!(light, (Some(Rgb(0x20, 0x30, 0x40)), false));
+    let dark = hint(&mut host, 1, full, true);
+    assert_eq!(dark, (Some(Rgb(0xa0, 0xb0, 0xc0)), false));
+
+    host.handle_key(Key::Char('A')).unwrap();
+    let changed = hint(&mut host, 1, full, true);
+    assert_eq!(changed, (Some(Rgb(0xc0, 0x10, 0)), false));
+    let reduced = hint(&mut host, 1, ColorDepth::Ansi16, true);
+    assert_eq!(reduced, (Some(Rgb(255, 0, 0)), false));
+    // Without colours only faint text tells the hint from a value.
+    let mono = hint(&mut host, 1, ColorDepth::Monochrome, true);
+    assert_eq!(mono, (None, true));
+}

@@ -57,6 +57,7 @@ const val FIT_CONTAIN = 1
 const val FIT_COVER = 2
 const val FIT_NONE = 3
 const val FIT_SCALE_DOWN = 4
+internal const val FIT_MASK = 7
 
 class SceneNode(var id: Int) : ControlNode() {
     var generation: Int = 0

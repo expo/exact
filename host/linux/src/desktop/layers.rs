@@ -42,6 +42,11 @@ pub(super) struct Stack {
 }
 
 impl Stack {
+    #[cfg(test)]
+    pub fn shown(&self) -> (u64, u64) {
+        (self.active, self.serial)
+    }
+
     /// Whether this control is the root of the open hint.
     pub fn is_hint(&self, target: Target) -> bool {
         let root = self.hint.as_ref().map(|h| h.root);
@@ -451,4 +456,4 @@ impl Display {
 
 #[cfg(all(test, feature = "context-menus"))]
 #[path = "layers_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -160,7 +160,9 @@ component App:
     manifest["grants"] = serde_json::json!([
         "device.health-read",
         "device.health-write",
-        "device.photos-add"
+        "device.photos-add",
+        // No module requires it, so its container is not read.
+        "device.cloudkit purpose.sync"
     ]);
     manifest["apple"] = serde_json::json!({"permissions":{
         "NSHealthShareUsageDescription":"Read workouts.",
@@ -192,6 +194,26 @@ component App:
             product["signing_inputs"]["entitlements"].get(key),
             health.then_some(&serde_json::Value::Bool(true))
         );
+    }
+    manifest["grants"] = serde_json::json!(["device.cloudkit iCloud.org.example.shared"]);
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  requires device.cloudkit\n  async read() -> string\n",
+    )
+    .unwrap();
+    let product: serde_json::Value =
+        serde_json::from_slice(&fs::read(run().unwrap().product_path).unwrap()).unwrap();
+    let signed = &product["signing_inputs"]["entitlements"];
+    for (key, value) in [
+        ("services", serde_json::json!(["CloudKit"])),
+        (
+            "container-identifiers",
+            serde_json::json!(["iCloud.org.example.shared"]),
+        ),
+        ("container-environment", "Development".into()),
+    ] {
+        assert_eq!(signed[format!("com.apple.developer.icloud-{key}")], value);
     }
     fs::create_dir(app.path().join("worlds")).unwrap();
     let ipa = fs::read(&path).unwrap();

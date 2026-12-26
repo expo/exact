@@ -118,7 +118,7 @@ fn regional(facts: &HostFacts) -> &str {
     }
 }
 
-/// Refresh only the exactTime readers of the resolved table. The caller restores
+/// Refresh only the exactTime readers of the resolved table or its direction. The caller restores
 /// the previous projection if any later part of this turn refuses.
 pub(super) fn project(
     plan: &Plan,
@@ -140,7 +140,9 @@ pub(super) fn project(
     for &i in data.host_fact_rows() {
         let row = &plan.resources[i];
         if plan.str(row.source) == "exactTime"
-            && plan.field_index(row.ty, "resolvedLocale").is_some()
+            && ["resolvedLocale", "direction"]
+                .iter()
+                .any(|name| plan.field_index(row.ty, name).is_some())
         {
             demands.insert(i, Demand::Refresh);
         }
