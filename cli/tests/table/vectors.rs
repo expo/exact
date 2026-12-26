@@ -21,9 +21,10 @@ fn a_loop_in_a_drawing_is_drawn_or_answered_with_one_svg_per_series() {
         let refused = check(source, host);
         assert_eq!(refused.exit_code, 1);
         let mut messages = refused.findings.iter().map(|f| &f.message);
-        let found = messages.find_map(|m| m.split_once("a `for` loop inside an SVG. "));
+        let found = messages.find_map(|m| m.split_once("a `for` loop inside an SVG"));
         let fix = found.unwrap_or_else(|| panic!("{host}: {:?}", refused.findings));
-        fix.1.to_owned()
+        // Android puts the reason in parentheses.
+        fix.1.trim_start_matches([')', '.', ' ']).to_owned()
     };
     for host in ["ios", "macos"] {
         for source in [chart, &grouped] {
