@@ -47,8 +47,10 @@ private func row<Row>(_ snapshot: UnsafeRawPointer, _ node: UInt32, _ table: Sce
     .assumingMemoryBound(to: Row.self).pointee
 }
 
-/// Lay out `plan` once at `date`.
-func widgetFrame(plan: Data, size: CGSize, body: CGFloat, date: Date) throws -> [WidgetItem] {
+/// Lay out `plan` once at `date`, with the `props` that the app saved or else those of `preview`.
+func widgetFrame(
+  plan: Data, props: String? = nil, size: CGSize, body: CGFloat, date: Date
+) throws -> [WidgetItem] {
   let handle = plan.withUnsafeBytes {
     exact_session_create_styled(
       $0.bindMemory(to: UInt8.self).baseAddress, $0.count, 1, Float(size.width),
@@ -58,8 +60,11 @@ func widgetFrame(plan: Data, size: CGSize, body: CGFloat, date: Date) throws -> 
   defer { exact_session_free(session) }
   let refusal = { WidgetRefusal(string { exact_session_error(session, $0) }) }
   let offset = Double(TimeZone.current.secondsFromGMT(for: date)) / 60
+  let props = props.map { Array($0.utf8) }
   guard exact_watch_time(session, date.timeIntervalSince1970 * 1000, offset),
-    exact_session_open(session, "/", 1), let revision = exact_session_take(session)
+    exact_session_open(session, "/", 1),
+    props.map({ exact_widget_settle(session, $0, $0.count) }) ?? true,
+    let revision = exact_session_take(session)
   else { throw refusal() }
   defer { exact_revision_release(revision) }
   guard let snapshot = exact_snapshot_create() else { throw refusal() }
