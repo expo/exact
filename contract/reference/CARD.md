@@ -203,7 +203,7 @@ reading and writing data: Draw rows while `current(x)`; `match` (`Ok`, `Pending`
       text(items.join(", "))
     if failed(items):
       text("Failed")
-a dated record: Log an `"iso"` day key. `formatDay` says Today/Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Pin `epoch` and `time-zone` in tests.
+a dated record: Log an `"iso"` day key. `formatDay` says Today/Yesterday, `time.utcOffset` is now's: a stored time takes `utcOffsetAt(ms, time.timeZone)`. Pin `epoch` and `time-zone` in tests.
   state days = []
   resource time = exactTime()
   action log:

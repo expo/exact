@@ -85,8 +85,13 @@ private func checkLiveRecycleAndRetiredSubtreeLeaves() {
   host.shadows.sync(box, 12, snap, host)
   let layers = box.layer!.sublayers!
   precondition(layers.count == 4 && layers.first === face && layers.last === child)
-  precondition(layers[1].shadowOffset.width == -3 && layers[2].shadowOffset.width == 1)
-  precondition(box.isFlipped && layers[2].shadowOffset.height == 2, "inset shadow direction")
+  // Only the inset that is offset to the right covers the left edge of the box.
+  func covers(_ index: Int) -> Bool {
+    let shape = layers[index] as! CAShapeLayer
+    return shape.path!.contains(
+      CGPoint(x: 2 - shape.shadowOffset.width, y: 20), using: .evenOdd)
+  }
+  precondition(!covers(1) && covers(2), "inset shadow order")
   let carrier = host.shadows.outerCarriers(for: 12)[0]
   carrier.removeFromSuperview()
   host.shadows.sync(box, 12, snap, host)
@@ -342,8 +347,35 @@ final class ReferenceDrawShadowView: NSView {
   }
 }
 
+/// A soft inset falls from the top edge in a cached picture, whichever way the parent counts.
+@MainActor private func checkSoftInsets() {
+  for flip in [true, false] {
+    let host = SessionView(frame: NSRect(x: 0, y: 0, width: 80, height: 60))
+    host.wantsLayer = true
+    host.flip = flip
+    let snap = Snapshot()
+    (snap.wire, snap.shadows) = (softWire, [1])
+    snap.paints[1] = ExactScenePaint()
+    let box = SceneBoxView(nodeId: 1, frame: host.bounds)
+    host.addSubview(box)
+    let shadows = MacBoxShadowHost()
+    shadows.sync(box, 1, snap, host)
+    let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+    host.cacheDisplay(in: host.bounds, to: rep)
+    let scale = rep.pixelsWide / 80
+    let ink = (0..<60).map { rep.colorAt(x: 40 * scale, y: $0 * scale)!.alphaComponent }
+    precondition(ink[2] > 0.4 && ink[57] < 0.2, "soft inset upside down, flipped \(flip): \(ink)")
+    precondition(ink.max()! < 0.52, "the spread of a soft inset is opaque: \(ink)")
+    // Core Animation and cacheDisplay disagree on the sign of this height.
+    let shape = box.layer!.sublayers!.last as! CAShapeLayer
+    precondition(shape.shadowOffset.height == 0, "a soft inset has two directions")
+    shadows.retire(1)
+  }
+}
+
 @MainActor private func checkOuterShadows() {
   checkSharpInsets()
+  checkSoftInsets()
   func pixels(_ x: CGFloat, _ y: CGFloat) -> Data {
     let image = MacOuterShadowView.Raster(
       color: 20, offset: CGSize(width: x, height: y), blur: 2, corner: 6, inset: 12, spread: 0,

@@ -278,7 +278,7 @@ pub fn node_has(plan: &Plan, kind: NodeType, prop: PropId) -> bool {
 
 /// The ordered list keys of a mounted node. The frame address also contains
 /// position, branch and component indices, which are local to each declaration.
-#[cfg(all(exact_native, exact_invokers))]
+#[cfg(all(exact_native, any(exact_invokers, exact_popover_anchor)))]
 pub fn invocation_scope(
     core: &exact_core::CoreSession,
     slot: exact_core::SlotId,
@@ -320,17 +320,34 @@ pub fn is_popover_hide_action(action: &str) -> bool {
     action.eq_ignore_ascii_case("hide")
 }
 
-/// UIKit owns menu placement. Only a panel can use a preferred side.
-pub fn uikit_popover_side(plan: &Plan) -> bool {
+/// Whether a popover stands beside a box that `position-anchor` names.
+pub fn popover_anchor(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::PositionAnchor))
+}
+
+/// UIKit owns menu placement. Only a panel can use a preferred side or a named anchor.
+fn uikit_panel_has(plan: &Plan, placed: impl Fn(&BindingsRow) -> bool) -> bool {
     plan.nodes.iter().any(|node| {
         let bindings = || node_bindings(plan, &node);
-        bindings().any(|b| b.is_style(exact_schema::StyleId::PositionArea))
+        bindings().any(|b| placed(&b))
             && bindings().any(|b| b.is_prop(PropId::Popover))
             && bindings().all(|b| {
                 !b.is_prop(PropId::AccessibilityRole)
                     || crate::code::word_domain::<true>(plan, &b, uikit_panel_role)
             })
     })
+}
+
+pub fn uikit_popover_anchor(plan: &Plan) -> bool {
+    uikit_panel_has(plan, |b| b.is_prop(PropId::PositionAnchor))
+}
+
+/// The presenter of a named anchor is built on the one of a side.
+pub fn uikit_popover_side(plan: &Plan) -> bool {
+    uikit_popover_anchor(plan)
+        || uikit_panel_has(plan, |b| b.is_style(exact_schema::StyleId::PositionArea))
 }
 
 pub fn uikit_panel_role(role: &str) -> bool {
