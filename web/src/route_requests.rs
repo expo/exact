@@ -94,6 +94,7 @@ pub(crate) fn document(
     runner: &DevStyleSnapshot,
     set: &LaunchSet,
     keep_headers: bool,
+    answers: bool,
 ) -> Result<Launch, String> {
     // The paired lab check publishes the same fixture through the ordinary request path.
     #[cfg(debug_assertions)]
@@ -238,8 +239,14 @@ pub(crate) fn document(
         plan.facts.development,
         compares,
         eager,
+        answers && plan.routes[route].render == RenderPolicy::Request,
     )?
     .replace("/*decode*/", shared_decoder(plan));
+    let boot = if boot.contains("/*plan*/") {
+        boot.replace("/*plan*/", &quote(&crate::web_keep::plan_digest12(plan)))
+    } else {
+        boot
+    };
     let (dev_cold, caught) = pick(
         plan.facts.development,
         ("||globalThis.exactSessionCold", "work.caught++"),
@@ -436,6 +443,7 @@ fn launch_template(
     development: bool,
     compares: bool,
     startup: bool,
+    answers: bool,
 ) -> Result<String, String> {
     for (marker, count) in [
         ("/*work{*/", 8),
@@ -444,13 +452,19 @@ fn launch_template(
         ("/*}args*/", 2),
         ("/*settle{*/", 1),
         ("/*}settle*/", 1),
-        ("/*}else{*/", 11),
+        ("/*sent{*/", 2),
+        ("/*}sent*/", 2),
+        ("/*rest{*/", 1),
+        ("/*}rest*/", 1),
+        ("/*}else{*/", 14),
     ] {
         if template.matches(marker).count() != count {
             return Err(format!("Restore the launch alternatives: {marker}"));
         }
     }
     let template = super::select_template(template, "work", development);
+    let template = super::select_template(&template, "sent", answers);
+    let template = super::select_template(&template, "rest", answers);
     let template = super::select_template(&template, "settle", startup);
     Ok(super::select_template(&template, "args", compares)
         .lines()
@@ -512,6 +526,7 @@ pub(crate) struct Transport {
     pub bare: bool,
     pub direct: bool,
     pub app_mutations: bool,
+    pub misfit: &'static str,
     pub account: bool,
     pub modules: bool,
     pub timeouts: bool,
@@ -641,11 +656,25 @@ pub(crate) fn opening_views(plan: &crate::plan::Plan, startup: bool) -> String {
     format!("{OPENING}{{{open}{ask}{waits}return {visits}{allowed}.map(e=>e[1]);}}routeAfBc=routeAfOpenBc();turn.listen();")
 }
 
+macro_rules! hides {
+    () => {
+        "{const s=document.documentElement.style;s.opacity=0;addEventListener('load',async()=>{await document.body.exactStart;setTimeout(()=>s.opacity='')})}</script>"
+    };
+}
+
 /// Keeps a guarded page out of sight until its guard is asked. It keeps its layout, for the scroll
 /// position and `autofocus`. After a failed start the page shows when nothing of it is left to run:
 /// after the window's `load` event, the modules of a split document (`exactStart`) and the timer of
 /// `startupBoundary`.
-pub(crate) const GUARDED_HEAD: &str = "<script>{const s=document.documentElement.style;s.opacity=0;addEventListener('load',async()=>{await document.body.exactStart;setTimeout(()=>s.opacity='')})}</script>";
+pub(crate) const GUARDED_HEAD: &str = concat!("<script>", hides!());
+
+/// `GUARDED_HEAD` of a page that a server renders for a request. The server has asked the guard for
+/// the address that it writes into `data-exact-at`, so the page shows there at once. Only the
+/// attribute differs from the published page, whose policy then allows the script.
+pub(crate) const GUARDED_REQUEST_HEAD: &str = concat!(
+    "<script>if(document.currentScript.dataset.exactAt!==location.pathname+location.search)",
+    hides!()
+);
 
 /// The adoption of a published view, which a refused page has lost (`guard_opening`).
 pub(crate) fn unless_refused(adoption: &str, development: bool) -> String {
@@ -926,6 +955,7 @@ pub(crate) fn wire_transport(
     if transport.app_mutations {
         let mut app = include_str!("app-mutation.js").to_owned();
         // Rollback can restore an active entry after its login has ended.
+        app.patch("/*misfit*/", transport.misfit)?;
         app.patch(
             "/*login.current*/",
             pick(transport.account, "entry.request.gen === accountGen && "),

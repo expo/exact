@@ -35,13 +35,7 @@ extension SessionView {
     }
     failure = nil
   }
-  private func drainImmediateCommands() {
-    drainHapticCommands(self)
-    drainDeliveryChecks(self)
-    drainClipboardWrites(self)
-    drainSounds(self)
-    drainEventStreams(self)
-  }
+  private func drainImmediateCommands() { drainLinkedCommands(self) }
   @discardableResult
   private func applyFieldCommands<T>(_ session: T, _ ack: ExactSceneAcknowledgement?) -> Bool {
     false
@@ -567,8 +561,7 @@ extension SessionView {
 // Without `delivery.json` there is no first-pixel hook; `Links.swift`'s outranks this one.
 private func markDeliveryFirstPixel(_: some UIView) {}
 private func pumpIbexCarrier(_: some UIView) -> Bool { false }
-private func drainDeliveryChecks(_: some UIView) {}
-private func drainHapticCommands(_: some UIView) {}
+private func drainLinkedCommands(_: some UIView) {}
 @MainActor private func resumeImageLoadHost(_: some UIView) {}
 @MainActor private func takeLaterRowsHook(_: some UIView, _: Revision) {}
 @MainActor private func beginRefreshPostedTurnHook(_: some UIView) -> UInt64 { 0 }
@@ -584,10 +577,6 @@ private func sampleScrollGeometry(_: some UIView) {}
 private func renewNearbyImagesHook(_: some UIView) {}
 func applyListPlacementsHook(_: some UIView) {}
 @MainActor private func finishListRestHook(_: some UIView) {}
-
-private func drainClipboardWrites(_: some UIView) {}
-private func drainSounds(_: some UIView) {}
-private func drainEventStreams(_: some UIView) {}
 
 private func completeModuleCommands(_: some UIView, _: Bool) {}
 

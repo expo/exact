@@ -498,8 +498,8 @@ fn bar_identifiers() -> (Probe, Probe) {
             },
             Mutation {
                 file: "Chrome.swift",
-                anchor: "for node in touched where !gates.contains(node)",
-                replacement: "for node in touched where !$active && !gates.contains(node)",
+                anchor: "for node in gates.union(touched)",
+                replacement: "for node in $active ? gates : gates.union(touched)",
                 failure: "Back missed the authored label",
             },
             Mutation {

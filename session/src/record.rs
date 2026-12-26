@@ -313,6 +313,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
                             Event(..) | Sample(_) => "stream event",
                             Lost => "stream lost",
                             End(None, _) => "stream close",
+                            Join => "stream latest value",
                             End(Some(_), _) => "stream error",
                         }
                         .into()

@@ -669,14 +669,10 @@ fn seeded_hybrid_verify_admits_uncompressed_fonts_and_refuses_compressed_or_empt
     .unwrap_err();
     assert!(err.contains("is not valid JSON"), "{err}");
 
-    // Seed 7: build.sh stores .json uncompressed so font-stacks.json is verified on real APKs.
-    let build_sh = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../hybrid/build.sh"),
-    )
-    .expect("read android/hybrid/build.sh");
+    // Seed 7: package-apk.sh stores .json uncompressed so font-stacks.json is verified on real APKs.
     assert!(
-        build_sh.contains("-0 .json"),
-        "android/hybrid/build.sh must pass `-0 .json` to aapt2 link"
+        include_str!("../../../hybrid/package-apk.sh").contains("-0 .json"),
+        "android/hybrid/package-apk.sh must pass `-0 .json` to aapt2 link"
     );
 }
 

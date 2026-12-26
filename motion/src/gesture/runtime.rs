@@ -212,7 +212,7 @@ impl GestureRuntime {
     }
 
     /// Whether a drag by `pid` takes the press under it as soon as it moves. A swipe takes the
-    /// press only when it commits.
+    /// press later: at its knee with `cancel-press=knee`, or else when it commits.
     pub fn drag_takes_press(&self, pid: ProgramId) -> bool {
         self.programs.get(&pid).is_some_and(|reg| match reg {
             RegisteredProgram::Single { program, .. } => {
@@ -220,6 +220,18 @@ impl GestureRuntime {
             }
             _ => true,
         })
+    }
+
+    /// Whether `pid` is a swipe with `cancel-press=knee` that commits if it is released at `x`.
+    pub(super) fn knee_takes_press(&self, pid: ProgramId, x: f64) -> bool {
+        matches!(self.programs.get(&pid), Some(RegisteredProgram::Single {
+            program: SingleProgram {
+                press_ends_at_knee: true,
+                release: ReleaseRule::CommitThreshold { threshold, direction, .. },
+                ..
+            },
+            ..
+        }) if direction.commits(x, *threshold))
     }
 
     /// Returns `(min_detent, max_detent)` when `node` declares a vertical detent sheet with
@@ -909,11 +921,7 @@ fn apply_single_event(
                     rest_target,
                 } => {
                     let projected = a.last_presented_scalar + scalar_v * *projection_tau_s;
-                    let did_commit = match direction {
-                        CommitDirection::Positive => projected >= *threshold,
-                        CommitDirection::Negative => projected <= -*threshold,
-                        CommitDirection::Either => projected.abs() >= *threshold,
-                    };
+                    let did_commit = direction.commits(projected, *threshold);
                     if did_commit {
                         let signed_target = match direction {
                             CommitDirection::Either => {

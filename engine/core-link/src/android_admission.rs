@@ -181,7 +181,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         HitSlop,
         InitialColour,
         Input(String),
-        HoldMenu,
         PullToRefresh,
         Frame(String),
         FrameCommand(String),
@@ -218,15 +217,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                     AdmissionSite::Node(NodesId(i as u32)),
                 );
             }
-        }
-        let holds = exact_core_plan::handles(p, &node, exact_plan::EventKind::Press)
-            && !exact_core_plan::handles(p, &node, exact_plan::EventKind::Contextmenu)
-            && exact_core_plan::node_bindings(p, &node).any(|b| {
-                b.is_prop(exact_core_plan::vocab::PropId::ContextPopover)
-                    && b.direct_text(p) != Some("")
-            });
-        if holds {
-            record(Gap::HoldMenu, AdmissionSite::Node(NodesId(i as u32)));
         }
     }
     for site in crate::refresh_sites(p) {
@@ -343,12 +333,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 }
                 .into(),
             ),
-            Gap::HoldMenu => (
-                "host.android.context-popover".into(),
-                "Android opens no menu when a button is held.".into(),
-                "Remove `contextPopover`. Put a second button with `popovertarget` beside this one."
-                    .into(),
-            ),
             Gap::PullToRefresh => (
                 "host.android.pull-to-refresh".into(),
                 "Android has no pull-to-refresh control for a `scroll` or `list`.".into(),
@@ -362,7 +346,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             Gap::Frame(message) => (
                 "host.android.iframe".into(),
                 message,
-                r#"Use an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts". It takes the load, navigate, currententrychange, navigatesuccess and navigateerror handlers."#.into(),
+                r#"Use an HTTPS source with a `partition`, or an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts". It takes the load, navigate, currententrychange, navigatesuccess and navigateerror handlers, and message with `messageOrigins`."#.into(),
             ),
         };
         PresenterRefusal { key, message, repair, sites }

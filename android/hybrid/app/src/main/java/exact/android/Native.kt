@@ -4,6 +4,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.icu.text.BreakIterator
 import android.text.Layout
+import android.text.Spannable
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
@@ -383,14 +384,20 @@ open class TextMeasurer(
         return ceil(widest).toInt()
     }
 
-    /** The paint whose normal line every line of the text takes, or null for each run's own metrics. */
-    internal open fun linePaint(text: CharSequence, paint: LabelPaint): LabelPaint? = paint
-
     internal fun layout(
         text: CharSequence, paint: TextPaint, widthPx: Int, lineHeight: Float, maxLines: Int,
         align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL, ellipsize: Boolean = maxLines > 1,
-        linePaint: TextPaint = paint, cut: TextUtils.TruncateAt = TextUtils.TruncateAt.END,
+        cut: TextUtils.TruncateAt = TextUtils.TruncateAt.END,
     ): StaticLayout {
+        if (INLINE_PARAGRAPHS && FONT_LINES && lineHeight == 0f && text is Spannable) {
+            placeLines(text, paint, density) {
+                // An ellipsis puts all of the text that is left in the last line. Only the words that wrap into it
+                // make its height.
+                if (maxLines < 2 || !ellipsize) return@placeLines text.length
+                val lines = layout(text, paint, widthPx, -1f, maxLines, align, ellipsize = false)
+                lines.getLineEnd(minOf(maxLines, lines.lineCount) - 1)
+            }
+        }
         val builder = StaticLayout.Builder.obtain(text, 0, text.length, paint, widthPx.coerceAtLeast(1))
             .setAlignment(align)
             .setIncludePad(false)
@@ -400,7 +407,7 @@ open class TextMeasurer(
         }
         if (lineHeight.isFinite() && lineHeight > 0f) {
             val pitch = (lineHeight * density).roundToInt()
-            val natural = linePaint.layoutAdvancePx(pitch)
+            val natural = paint.layoutAdvancePx(pitch)
             if (natural > 0) builder.setLineSpacing((pitch - natural).toFloat(), 1f)
         }
         return builder.build()
@@ -408,12 +415,12 @@ open class TextMeasurer(
 
     protected fun measureLines(
         content: CharSequence, paint: TextPaint, widthPx: Int, lineHeight: Float, maxLines: Int, out: FloatArray,
-        linePaint: TextPaint = paint, hang: Boolean = false,
+        hang: Boolean = false,
     ) {
         val fm = paint.fontMetrics
         // JNI uses the sign bit of the line limit to request an alphabetic end edge.
         val limit = if (TEXT_BOX) maxLines and Int.MAX_VALUE else maxLines
-        val layout = layout(content, paint, widthPx, lineHeight, limit, linePaint = linePaint)
+        val layout = layout(content, paint, widthPx, lineHeight, limit)
         var widest = 0f
         for (i in 0 until layout.lineCount) {
             widest = maxOf(widest, if (hang) layout.getLineMax(i) else layout.getLineWidth(i))

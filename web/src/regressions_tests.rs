@@ -417,14 +417,16 @@ component App:
 #[test]
 fn copy_text_says_why_nothing_was_copied() {
     crate::tests::run_js(&format!(
-        "{}const written=[],said=[];console.error=(...words)=>said.push(words.join(' '));
+        "const r={{}};{}const written=[],said=[];console.error=(...words)=>said.push(words.join(' '));
 const turn=()=>new Promise(done=>setTimeout(done));
 const clipboard=value=>Object.defineProperty(globalThis,'navigator',{{value:{{clipboard:value}},configurable:true}});
 clipboard({{writeText:async text=>{{written.push(text);}}}});copyText('tea');await turn();
 if(written.join()!=='tea'||said.length)throw Error('copied: '+written+said);
 clipboard({{writeText:async()=>{{throw Error('no focus');}}}});copyText('tea');await turn();
 clipboard(undefined);copyText('tea');await turn();
-if(said.length!==2||!said.every(words=>words.includes('copyText copied nothing')))throw Error(said.join());",
+if(said.length!==2||!said.every(words=>words.includes('copyText copied nothing')))throw Error(said.join());
+r._copying={{clipboardData:{{setData:(type,text)=>written.push(type,text)}},preventDefault:()=>written.push('kept')}};
+copyText('cell');if(written.join()!=='tea,text/plain,cell,kept'||said.length!==2)throw Error('copying: '+written+said);",
         include_str!("copy-text.js")
     ));
 }
@@ -1312,4 +1314,23 @@ fn css_keeps_missing_colour_components() {
         "{html}"
     );
     assert!(html.contains("hsl(none 30% 10%)"), "{html}");
+}
+
+#[test]
+fn a_web_preview_refuses_the_settings_of_a_browser_tab_by_name() {
+    for (settings, name) in [
+        (r#"partition="persist:work""#, "partitioned"),
+        (
+            r#"sandbox="allow-scripts allow-same-origin" messageOrigins="https://pay.example.com" message=heard"#,
+            "`messageOrigins`",
+        ),
+    ] {
+        let (_dir, request) = fixture(&format!(
+            "component App\n  state from = \"\"\n  action heard(e: FrameMessage)\n    from = e.origin\n  view\n    iframe src=\"https://example.com/\" title=\"Tab\" {settings}\n"
+        ));
+        let built = crate::build_unmeasured(&request);
+        assert_eq!(built.exit_code, 1, "{settings}");
+        let said = built.findings.iter().any(|f| f.message.contains(name));
+        assert!(said, "{:?}", built.findings);
+    }
 }

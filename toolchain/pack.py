@@ -393,6 +393,7 @@ def stage_mac_sources(core):
         "modules/packages/maps/swift/*.swift",
         "modules/packages/contacts/swift/Contacts.swift",
         "modules/packages/device/swift/*.swift",
+        "modules/packages/dictionary/swift/*.swift",
         "modules/packages/in-app-browser/swift/Browser.swift",
         "modules/packages/local-auth/swift/*.swift",
         "modules/packages/location/swift/Location.swift",
@@ -498,7 +499,8 @@ def stage_android(core, directory, commit):
         shutil.copyfile(kit / "libexact_android.so", dest / "libexact_android.so")
     for name in ("android/hybrid/build.sh", "android/hybrid/delivery.sh", "android/hybrid/kotlin.sh",
                  "android/hybrid/host-products.sh", "android/hybrid/plan-features.sh",
-                 "android/hybrid/play-input.sh", "android/hybrid/consumer_rules.py",
+                 "android/hybrid/play-input.sh", "android/hybrid/package-apk.sh",
+                 "android/hybrid/consumer_rules.py",
                  "android/hybrid/rust-modules.sh", "android/hybrid/sounds.sh",
                  "android/hybrid/compile/ExactProtocol.kt",
                  "android/hybrid/compile/ImageResultsStub.kt",

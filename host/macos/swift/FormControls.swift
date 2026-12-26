@@ -1,24 +1,27 @@
 import AppKit
 
 @MainActor @discardableResult func postMacControlValue(
-  host: SessionView?, nodeId: UInt32, value: String, emitChange: Bool = true
+  host: SessionView?, nodeId: UInt32, value: String, emitInput: Bool = true,
+  emitChange: Bool = true
 ) -> Bool {
   guard let host, let session = host.session, let snapshot = host.snapshot,
     let node = snapshot.node(nodeId)
   else { return false }
   let target = ExactSceneTarget(
     revision: snapshot.header.revision, node: nodeId, generation: node.generation)
-  let input = postAppNativeEvent(
-    session, target, SceneNativeEvent.controlinput.rawValue, value, snapshot)
+  let input =
+    emitInput
+    && postAppNativeEvent(
+      session, target, SceneNativeEvent.controlinput.rawValue, value, snapshot)
   let change =
-    !emitChange
-    || postAppNativeEventWithRequest(
+    emitChange
+    && postAppNativeEventWithRequest(
       session, target, SceneNativeEvent.controlchange.rawValue,
       macTracksSelectPicks ? UInt64(node.kind) : 0, value, snapshot)
   // A slider that is still dragged has not been let go.
   if emitChange, input || change { activateNativeModules(host) }
   host.take()
-  return input && change
+  return input == emitInput && change == emitChange
 }
 
 extension Snapshot {
@@ -233,6 +236,15 @@ private final class MacSwitch: NSSwitch {
   override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
 }
 
+/// A session reads this before it starts, because Core can run where no view can be made.
+let macSwitchSize = MainActor.assumeIsolated { NSSwitch().intrinsicContentSize }
+
+@_cdecl("exact_uikit_switch_metrics")
+func exactSwitchMetrics(_ out: UnsafeMutablePointer<ExactSceneMetrics>) {
+  out.pointee.width = Float(macSwitchSize.width)
+  out.pointee.height = Float(macSwitchSize.height)
+}
+
 private final class MacSlider: NSSlider {
   override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
 }
@@ -269,8 +281,7 @@ final class SceneSwitchView: MacFormView {
   override var controlFrame: NSRect {
     let size = toggle.intrinsicContentSize
     return NSRect(
-      x: max(0, (bounds.width - size.width) * 0.5),
-      y: max(0, (bounds.height - size.height) * 0.5),
+      x: (bounds.width - size.width) * 0.5, y: (bounds.height - size.height) * 0.5,
       width: size.width, height: size.height)
   }
 

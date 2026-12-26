@@ -531,14 +531,13 @@ fn build_admitted(request: &Request) -> Outcome {
         }
     }
     let manifest = manifest.as_ref().ok().filter(|_| !standalone);
-    let Some(warning) = super::check::build_grant_warning(request) else {
-        return build_target(request, host_str, manifest);
-    };
-    if request.flag("strict") {
-        return Outcome::refused(vec![warning]);
+    let mut warnings = super::check::build_name_warnings(request);
+    warnings.extend(super::check::build_grant_warning(request));
+    if request.flag("strict") && !warnings.is_empty() {
+        return Outcome::refused(warnings);
     }
     let mut outcome = build_target(request, host_str, manifest);
-    outcome.findings.push(warning);
+    outcome.findings.append(&mut warnings);
     outcome
 }
 

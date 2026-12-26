@@ -5,10 +5,16 @@ component App:
   state hint = "Uses the default time"
   state playing = false
   state moved = ""
+  state quantity = 2
   action play:
     playing = !playing
   action drop(item: string, before: string?, e: ReorderEvent):
     moved = item
+  action adjust(key: string):
+    if key == "ArrowUp":
+      quantity = quantity + 1
+    elif key == "ArrowDown":
+      quantity = quantity - 1
   action activate(e: MouseEvent):
     count = e.offsetX == 0 && e.offsetY == 0 && e.detail == 0 ? count + 1 : -1
     hint = ""
@@ -83,6 +89,8 @@ component App:
       text "Add" role="button" press=activate testId="text-button"
       text "Example sentence" aria-actions="listen"
       column role="link" aria-label="Speed" aria-actions="listen" height=12
+      column role="spinbutton" tabindex=0 keydown=adjust aria-label="Boxes" aria-valuenow=quantity aria-valuetext=(quantity == 2 ? "2 boxes" : "") aria-actions="listen" height=12:
+        text "Quantity"
       scroll swipeContent="message" swipeTrailing=SwipeActions(ids=["pin"], allowsFullSwipe=true) direction="ltr" overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" width=180 height=24:
         row id="message" width="100%" flex-shrink=0 scroll-snap-align="start":
           text "Message" aria-actions="listen"

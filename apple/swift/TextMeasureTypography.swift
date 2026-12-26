@@ -53,9 +53,11 @@ final class TextMeasurementResources {
         height = nil
       }
     #endif
-    // An editor keeps the lines of its native control.
-    if height == nil, p.field == 0, runs.count == 1 {
-      height = normalLineHeight(resolveFont(runs[0].style))
+    // The lines of an editor and of a trimmed box all have the height that the font gives.
+    if height == nil, runs.count == 1 {
+      let own = p.field != 0 || p.trim != 0
+      height = normalLineHeight(
+        resolveFont(runs[0].style), own ? nil : measurementText(runs[0], bytes))
     }
     // Keep authored line boxes fractional through layout. Rounding each paragraph
     // before stacking it would move every following baseline.
@@ -70,6 +72,7 @@ final class TextMeasurementResources {
     let simple =
       !holdsAtom(runs, bytes) && !holdsRoom(runs, bytes) && runs.count == 1
       && runs[0].style.spacing == 0 && !rtl
+      && (height != nil || normalLineHeight(resolveFont(runs[0].style)) == nil)
     if simple, let run = runs.first, run.text_count > 0,
       Int(run.text_offset) + Int(run.text_count) <= bytes.count
     {
@@ -136,9 +139,14 @@ final class TextMeasurementResources {
       return placeRooms(paragraphText(content, p.whitespace))
     }
     var paragraph = buildParagraph()
-    if height == nil, runs.count > 1, let line = normalLineHeight(paragraph) {
-      (height, baseline) = (line, 0)
-      paragraph = buildParagraph()
+    if height == nil {
+      func strut() -> UIFont? { p.trim == 0 ? resolveFont(p.strut) : nil }
+      if runs.count > 1, let line = normalLineHeight(paragraph, strut()) {
+        (height, baseline) = (line, 0)
+        paragraph = buildParagraph()
+      } else {
+        paragraph = strutted(paragraph, strut())
+      }
     }
     let prewrap = p.whitespace == SceneKernelWhiteSpace.prewrap.rawValue
     let final = spaceLines(prewrap ? prewrappedLayout(paragraph) : paragraph, gap)
@@ -165,6 +173,13 @@ final class TextMeasurementResources {
     (configured, projection, label.numberOfLines, label.lineBreakMode, label.attributedText) = (
       label, measuring, settings.0, settings.1, final
     )
+    if let lines = normalLines(label, label, CGFloat(width)) {
+      label.attributedText = nil
+      let height = Float(lines.size.height)
+      return ExactSceneMetrics(
+        width: ceil(minimum ? width : Float(lines.size.width)), height: height,
+        baseline: clampBaseline(lines.baseline, height: height))
+    }
     let measured = label.sizeThatFits(
       CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude), projection: measuring)
     measuring.attributedText = nil

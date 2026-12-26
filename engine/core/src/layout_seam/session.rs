@@ -224,7 +224,13 @@ impl LayoutRow {
                     }
                     #[cfg(exact_run_room)]
                     if self.room != [0; 2] {
-                        bounds.padding = [0, self.room[1], 0, self.room[0]];
+                        // An image in a paragraph has no box, so its size goes with the room.
+                        let size = |side| match (self.kind, side) {
+                            (LayoutKind::Image, StyleValue::Length(units)) => units,
+                            _ => 0,
+                        };
+                        let (height, width) = (size(style.height), size(style.width));
+                        bounds.padding = [height, self.room[1], width, self.room[0]];
                     }
                     #[cfg(all(exact_native, exact_android_canvas))]
                     if matches!(self.kind, LayoutKind::Field | LayoutKind::TextArea) {

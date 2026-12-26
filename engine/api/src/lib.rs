@@ -1156,6 +1156,8 @@ pub struct WindowInsets {
     pub system_dark: Option<bool>,
     /// Whether a screen reader runs. `None` retains the last report.
     pub screen_reader: Option<bool>,
+    /// Whether the window has the full screen. `None` retains the last report.
+    pub fullscreen: Option<bool>,
 }
 
 /// A native host reports all four insets with the viewport before opening the

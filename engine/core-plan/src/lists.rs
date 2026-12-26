@@ -182,6 +182,16 @@ pub fn selection(p: &Plan, node: &exact_plan::NodesRow) -> Option<exact_plan::Ac
     (p.str(action.name).starts_with("@__bind_list_") && action.writes.len == 2).then_some(h.action)
 }
 
+/// Whether the state of this list's `selection` holds one optional key and not a list of keys.
+pub fn selects_one(p: &Plan, selection: exact_plan::ActionsId) -> bool {
+    use exact_plan::TypeKind::{List, Option};
+    let slot = p.action(selection).writes.iter().next();
+    let ty = slot.map(|write| p.type_(p.slot(p.write(write).slot).ty));
+    ty.filter(|ty| ty.kind == Option)
+        .and_then(|ty| ty.elem)
+        .is_some_and(|elem| p.type_(elem).kind != List)
+}
+
 /// Whether the row element of this loop can be disabled.
 #[cfg(exact_list_selection)]
 pub(crate) fn refuses_rows(p: &Plan, region: u32) -> bool {
@@ -387,11 +397,16 @@ pub(crate) fn section_rows(p: &Plan, region: u32) -> Option<(u32, u32)> {
     Some((p.arm(arm).region.0, card.0))
 }
 
+/// Whether `region` repeats the rows of a section and its list windows them.
+pub(crate) fn windows_section(p: &Plan, region: u32) -> bool {
+    section_rows(p, region)
+        .and_then(|(list, _)| p.regions[list as usize].parent)
+        .is_some_and(|list| enabled(p, list) && has_style(p, list))
+}
+
 /// Whether a list of the plan windows the rows inside its sections.
 pub fn windows_sections(p: &Plan) -> bool {
-    (0..p.regions.len() as u32)
-        .filter_map(|region| p.regions[section_rows(p, region)?.0 as usize].parent)
-        .any(|list| enabled(p, list) && has_style(p, list))
+    (0..p.regions.len() as u32).any(|region| windows_section(p, region))
 }
 
 /// Whether a page of the plan has a scroller that builds every row of a loop.

@@ -63,6 +63,15 @@ impl Failure {
     }
 }
 
+/// Whether a request got this reply instead of what the app asked for.
+pub fn refused(reply: &Reply) -> bool {
+    match reply {
+        Reply::Failed { .. } | Reply::Called(Err(_)) => true,
+        Reply::Response { status, .. } => !(200..300).contains(status),
+        _ => false,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Hit {
     pub work: Work<CapabilityInfo>,
@@ -217,25 +226,19 @@ pub(super) fn import_fetch(message: &str) -> &'static str {
     }
 }
 
-pub(super) fn local_modules(
-    plan: &exact_plan::Plan,
-) -> impl Iterator<Item = &exact_plan::ModulesRow> {
-    plan.modules
-        .iter()
-        .filter(|m| !m.live && plan.str(m.package).starts_with("local/"))
+fn local(plan: &exact_plan::Plan, m: &exact_plan::ModulesRow) -> bool {
+    !m.live && plan.str(m.package).starts_with("local/")
 }
 
-/// The calls TypeScript can make while it answers a source.
+/// Whether TypeScript can make this call while it answers a source.
+fn imported(plan: &exact_plan::Plan, m: &exact_plan::ModulesRow) -> bool {
+    m.send && (local(plan, m) || !m.live && plan.str(m.package).starts_with("@exact/"))
+}
+
 pub(super) fn imported_modules(
     plan: &exact_plan::Plan,
 ) -> impl Iterator<Item = &exact_plan::ModulesRow> {
-    plan.modules.iter().filter(|m| {
-        m.send
-            && !m.live
-            && ["local/", "@exact/"]
-                .iter()
-                .any(|scope| plan.str(m.package).starts_with(scope))
-    })
+    plan.modules.iter().filter(|m| imported(plan, m))
 }
 
 pub(super) fn local_stream(plan: &exact_plan::Plan, source: &str) -> bool {
@@ -244,14 +247,17 @@ pub(super) fn local_stream(plan: &exact_plan::Plan, source: &str) -> bool {
 }
 
 pub(super) fn module_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = String> + '_ {
-    calls(plan, local_modules(plan))
+    let answers = |m: &&exact_plan::ModulesRow| local(plan, m) || imported(plan, m);
+    calls(plan, plan.modules.iter().filter(answers))
 }
 
 /// The same calls in a page's plan, which has the package names without `local/`.
 pub(super) fn browser_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = String> + '_ {
     let answers = |m: &&exact_plan::ModulesRow| {
-        let (package, request) = (plan.str(m.package), plan.str(m.request));
-        !m.live && (package.starts_with("local/") || contract::answers_in_tests(package, request))
+        let [package, operation, request] = [m.package, m.declared, m.request].map(|s| plan.str(s));
+        local(plan, m)
+            || imported(plan, m)
+            || !m.live && contract::answers_in_tests(package, operation, request)
     };
     calls(plan, plan.modules.iter().filter(answers))
 }
@@ -507,6 +513,9 @@ pub(crate) struct Table {
     pub secret_headers: BTreeMap<Ticket, String>,
     /// Requests this launch refused because the case's store lacks their secret.
     pub unsigned: BTreeSet<Ticket>,
+    /// The calls that the session actor answered, and whether the last request before the answer
+    /// failed. Another call can have made that request.
+    pub settled: BTreeMap<Ticket, bool>,
     modules: Vec<String>,
     calls: HashMap<String, Armed>,
     /// The target and error of the last failed app call, until that target succeeds.
@@ -676,6 +685,7 @@ impl Table {
         self.accounts = offline_account(plan)?;
         self.secret_headers.clear();
         self.unsigned.clear();
+        self.settled.clear();
         let mut sources = plan.sources.iter();
         if let Some(row) = sources.find(|row| plan.str(row.name) == "exactAccount") {
             if self.secrets.signed_in()? {

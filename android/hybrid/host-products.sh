@@ -105,7 +105,7 @@ PYEOF
 
 # A whole DEX can only stand in for an app with no native providers.
 host_dex() {
-    [ "$profile" = host-dev ] && [ "$has_native_views$has_local_calls" = "00" ] && [ -z "$world_game$kotlin_compiler_jar" ] && [ -f "$r8_jar" ] || return 1
+    [ "$profile" = host-dev ] && [ "$has_native_views$has_local_calls$has_frame_tabs" = "000" ] && [ -z "$world_game$kotlin_compiler_jar" ] && [ -f "$r8_jar" ] || return 1
     host_product dex "$1"
 }
 

@@ -92,16 +92,31 @@ fn reported(
     grants: &str,
     tests: &str,
 ) -> Vec<(String, usize, Vec<String>)> {
-    let dir = Dir::fresh().unwrap();
-    for (name, text) in [
+    reported_of(&[
         ("app.contract", app),
         ("app.ts", script),
         ("grants.txt", grants),
         ("app.test.contract", tests),
-    ] {
-        std::fs::write(dir.0.join(name), text).unwrap();
+    ])
+}
+
+/// As [`reported`], for an app with these files.
+pub(super) fn reported_of(files: &[(&str, &str)]) -> Vec<(String, usize, Vec<String>)> {
+    reported_with(HTTP, files)
+}
+
+/// As [`reported_of`], with this build of `app.ts`.
+pub(super) fn reported_with(
+    build: AppBuilder,
+    files: &[(&str, &str)],
+) -> Vec<(String, usize, Vec<String>)> {
+    let dir = Dir::fresh().unwrap();
+    for (name, text) in files {
+        let path = dir.0.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
     }
-    let outcome = crate::cli::test_with_builder(&request(&dir.0, "app.test.contract"), HTTP);
+    let outcome = crate::cli::test_with_builder(&request(&dir.0, "app.test.contract"), build);
     let rows = failures(&outcome);
     let reports = outcome.result["tests"].as_array().unwrap();
     // A test that did not run has no failures either.

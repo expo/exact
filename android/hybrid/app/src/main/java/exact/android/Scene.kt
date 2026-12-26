@@ -119,7 +119,7 @@ const val MASK_CHILDREN = 1 shl 5
 const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
 
-class SceneState : SelectionOwner() {
+class SceneState : ElementActionOwner() {
     internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
     internal val gradients = ExactGradients()
@@ -298,6 +298,8 @@ class SceneState : SelectionOwner() {
         if (IMAGE_BLUR) removeImageBlur(node)
         if (HIT_SLOP) removeHitSlop(node)
         if (PRESS_FEEDBACK) removePress(node)
+        if (INLINE_ATOMS) removeAtoms(node)
+        if (ELEMENT_ACTIONS) forgetElementActions(node)
         if (nodePool.size < 512) {
             node.reset(0)
             node.renderNode = null
@@ -574,6 +576,7 @@ class SceneState : SelectionOwner() {
             val oldKind = node.kind
             val oldRole = node.role
             val oldFlags = node.flags
+            val oldHearsArrows = SPINBUTTONS && node.hearsArrows
             val oldParent = node.parentId
             val oldAxValue = node.axValue
             val oldX = node.x
@@ -753,6 +756,9 @@ class SceneState : SelectionOwner() {
 
             if ((mask and MASK_TEXT_STR) != 0) {
                 node.text = readUtf8(buf)
+                if (SPINBUTTONS && node.hearsArrows && !isNew && oldGen == node.generation && oldText != node.text) {
+                    stateChanged?.let { it[id] = (it[id] ?: 0) or AX_CHANGE_VALUE }
+                }
             }
             if ((mask and MASK_META_STR) != 0) {
                 node.label = readUtf8(buf)
@@ -764,7 +770,9 @@ class SceneState : SelectionOwner() {
                 if (BORDER_PATTERNS) readBorderPattern(node, buf)
                 if (IMAGE_BLUR) readImageBlur(node, buf)
                 if (HIT_SLOP) readHitSlop(node, buf)
+                if (CONTEXT_MENUS) node.readContext(buf)
                 if (PRESS_FEEDBACK) readPress(node, buf)
+                if (ELEMENT_ACTIONS) readElementActions(node, buf)
                 if (DATE_PICKERS) removePicker(id)
                 if (SELECT_MENUS) removeSelect(id)
                 node.fieldHints = if (FIELD_LENGTH && buf.hasLimit()) buf.readLimitedField() else when (val tag = buf.get().toInt() and 0xFF) {
@@ -798,6 +806,7 @@ class SceneState : SelectionOwner() {
                     isNew ||
                         oldGen != node.generation ||
                         oldExposable != CanvasAccessibility.isExposableNode(node) ||
+                        SPINBUTTONS && oldHearsArrows != node.hearsArrows ||
                         oldParent != node.parentId ||
                         oldInert != node.inert ||
                         ((oldFlags xor node.flags) and (FLAG_COVERED or FLAG_DIALOG_ROOT or FLAG_AX_HIDDEN or FLAG_SCROLLS or INLINE_AX_FLAGS)) != 0 ||
@@ -1021,6 +1030,7 @@ class SceneState : SelectionOwner() {
         if (EXACT_GRADIENTS_ENABLED && gradients.applyTail(buf, this, whole)) {
             if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
         }
+        if (INLINE_ATOMS) readAtoms(buf)
         applyEffectTails(buf, whole)
         dialogTailHook?.invoke(buf)
         val commands = if (LIST_REVEALS || FIELD_COMMANDS) readSceneCommands(buf) else null

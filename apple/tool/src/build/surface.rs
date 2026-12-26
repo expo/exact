@@ -40,30 +40,68 @@ pub(super) fn declared(manifest: &serde_json::Value, rows: &mut Rows) -> Result<
     Ok(())
 }
 
-/// Refuses each canvas that no row draws, or that passes arguments to a surface.
+/// Whether an app's own type draws one of the rows.
+pub fn has_drawer(rows: &Rows) -> bool {
+    rows.values().any(|row| drawer(row).is_some())
+}
+
+const CANVAS: u8 = exact_schema::NodeType::Canvas as u8;
+
+/// Whether a canvas has an action for what a surface sends.
+pub fn hears_surfaces(plan: &exact_plan::Plan) -> bool {
+    use exact_plan::EventKind::{Error, Message};
+    [Error, Message].into_iter().any(|event| {
+        exact_core_plan::native_tables::listeners(plan, event)
+            .any(|(_, node)| node.node_type == CANVAS)
+    })
+}
+
+/// Refuses each canvas that no row draws, and `error=` on one that no surface draws.
 pub fn canvas_refusals(plan: &exact_plan::Plan, rows: &Rows) -> Vec<String> {
-    let_or_return!(true = rows.values().any(|row| drawer(row).is_some()) => vec![]);
     let mut refusals = BTreeSet::new();
-    let canvas = exact_schema::NodeType::Canvas as u8;
-    for id in plan
-        .nodes
-        .iter()
-        .filter(|n| n.node_type == canvas)
-        .filter_map(|n| n.surface)
+    let fails: BTreeSet<_> =
+        exact_core_plan::native_tables::listeners(plan, exact_plan::EventKind::Error)
+            .map(|(id, _)| id)
+            .collect();
+    let any = has_drawer(rows);
+    let nodes = (0u32..).map(exact_plan::NodesId).zip(plan.nodes.iter());
+    for (node, id) in nodes
+        .filter(|(_, n)| n.node_type == CANVAS)
+        .filter_map(|(node, n)| Some((node, n.surface?)))
     {
-        let surface = plan.surface(id);
-        let name = plan.str(surface.name);
+        let name = plan.str(plan.surface(id).name);
         match rows.get(name).map(|row| drawer(row)) {
-            None => refusals.insert(format!(
+            None if any => refusals.insert(format!(
                 "surface {name:?} has no drawer. Name its Rust type under \"surfaces\" in app.json."
             )),
-            Some(Some(_)) if !surface.args.is_empty() => refusals.insert(format!(
-                "surface {name:?} cannot take arguments yet. Send the setting with postMessage."
+            None | Some(None) if fails.contains(&node) => refusals.insert(format!(
+                "surface {name:?} raises no error. Remove error= from its canvas."
             )),
             _ => false,
         };
     }
     refusals.into_iter().collect()
+}
+
+/// The name and the type of each argument, for every canvas that names a surface. A type that
+/// the compiler does not know is empty.
+pub type Calls = BTreeMap<String, BTreeSet<Vec<(String, String)>>>;
+
+pub fn calls(plan: &exact_plan::Plan, map: &contract::SourceMap) -> Calls {
+    let mut calls = Calls::new();
+    let canvases = plan.nodes.iter().filter(|n| n.node_type == CANVAS);
+    for id in canvases.filter_map(|n| n.surface) {
+        let surface = plan.surface(id);
+        let types = map.surface_signature(id).unwrap_or_default();
+        let args = surface.args.iter().enumerate().map(|(index, arg)| {
+            let kind = types.get(index).map_or("", |ty| ty.word());
+            (plan.str(plan.surface_arg(arg).name).into(), kind.into())
+        });
+        let call = args.collect();
+        let name = plan.str(surface.name).to_owned();
+        calls.entry(name).or_default().insert(call);
+    }
+    calls
 }
 
 /// The package of the app's `Cargo.toml` that a type's path calls `krate`.
@@ -91,6 +129,22 @@ pub(super) fn engine(root: &Path, dir: &Path) -> Option<PathBuf> {
     same.then(|| path.ancestors().nth(2).unwrap().into())
 }
 
+pub(super) fn header() -> &'static str {
+    include_str!("../../../world/include/exact_world_surface.h")
+}
+
+/// Members of `SessionView` that `SurfaceView.swift` needs. `ready` says when the session takes
+/// an event, and `post` sends one.
+pub fn swift_hooks(base: &str, events: bool, ready: &str, post: &str) -> String {
+    let post = if events { post } else { "" };
+    format!(
+        "  typealias SurfaceBase = {base}
+  var takesSurfaceEvents: Bool {{ {ready} }}
+  func postSurfaceEvent(_ id: UInt32, _ kind: SceneNativeEvent, _ value: String) {{{post}}}
+"
+    )
+}
+
 pub(super) fn shader_file(index: usize) -> String {
     format!("surface-{index}.shaders")
 }
@@ -100,7 +154,7 @@ pub(super) fn shader_file(index: usize) -> String {
 /// name that a world's `bake_shaders` takes, and `crate_dir` holds the world table.
 pub(super) fn bake(
     root: &Path,
-    rows: &Rows,
+    (rows, calls): (&Rows, &Calls),
     dirs: &BTreeMap<String, PathBuf>,
     lock: Option<&Path>,
     target: &str,
@@ -161,7 +215,13 @@ pub(super) fn bake(
             .map(|(index, ..)| crate_dir.join(shader_file(*index)))
             .collect();
         for ((_, name, path), file) in surfaces.iter().zip(&files) {
-            writeln!(source, "        ({file:?}, exact_gpu_bake::bake_surface::<{path}>({name:?}, {krate:?}, exact_gpu_manifest::MetalTarget::{platform})),").unwrap();
+            let calls: String = calls
+                .get(*name)
+                .into_iter()
+                .flatten()
+                .map(|call| format!("&{call:?}, "))
+                .collect();
+            writeln!(source, "        ({file:?}, exact_gpu_bake::bake_surface::<{path}>({name:?}, {krate:?}, exact_gpu_manifest::MetalTarget::{platform}, &[{calls}])),").unwrap();
         }
         source.push_str("    ])\n}\n");
         let program = crate_dir.join(format!("bake-{krate}"));

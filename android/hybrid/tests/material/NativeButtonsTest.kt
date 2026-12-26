@@ -5,11 +5,13 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.RenderNode
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import exact.android.images.ImageStore
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
@@ -233,6 +235,37 @@ class NativeButtonsTest {
         update()
         key(KeyEvent.ACTION_DOWN)
         assertEquals(listOf(share.id), key(KeyEvent.ACTION_UP))
+    }
+
+    /** A window records its frames, and the canvas records the row. A bitmap's canvas does neither. */
+    @Test fun aPressWithoutAFingerDrawsInARecordedRow() {
+        val window = RenderNode("window").apply { setPosition(0, 0, 320, 240) }
+        fun frames() = repeat(3) {
+            canvas.draw(window.beginRecording())
+            window.endRecording()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        }
+        val view = view(share.id)
+        assertTrue(view.requestFocusFromTouch())
+        frames()
+        assertTrue("The row has no recording", bar.renderNode?.hasDisplayList() == true)
+        // A switch sends one of these keys, or the click of a screen reader.
+        for (code in listOf(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_DPAD_CENTER)) {
+            key(KeyEvent.ACTION_DOWN, code)
+            assertTrue(view.isPressed)
+            frames()
+            assertEquals(listOf(share.id), key(KeyEvent.ACTION_UP, code))
+            frames()
+        }
+        assertTrue(canvas.accessibilityNodeProvider.performAction(share.id, AccessibilityNodeInfo.ACTION_CLICK, null))
+        frames()
+        assertEquals(listOf(share.id), sent)
+
+        // The focus leaves while the key is down.
+        key(KeyEvent.ACTION_DOWN)
+        frames()
+        assertTrue(view(back.id).requestFocusFromTouch())
+        frames()
     }
 
     @Test fun theFocusStaysWithItsButton() {

@@ -18,6 +18,21 @@ export function scriptIn(site, pattern) {
   return file && join(site, file);
 }
 
+/** Publishes `app` to `site` and opens it in a new page, which answers every address from those files. */
+export async function publishedPage(app, site, browser, {env = process.env, flags = [], init} = {}) {
+  const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, ...flags], {env});
+  if (build.exitCode !== 0) throw new Error(build.stdout.toString() + build.stderr.toString());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.route('https://app.test/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    return route.fulfill({ path: join(site, path === '/' ? 'index.html' : path) });
+  });
+  if (init) await page.addInitScript(init);
+  await page.goto('https://app.test/');
+  return page;
+}
+
 /** Waits up to four seconds until `predicate` holds. */
 export async function until(predicate,description){
   for(let i=0;i<400;i++){

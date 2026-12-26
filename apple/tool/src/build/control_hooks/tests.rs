@@ -33,6 +33,32 @@ fn only_a_textarea_with_a_dismissal_mode_selects_the_adapter() {
 }
 
 #[test]
+fn only_a_scroller_that_can_drag_the_keyboard_selects_its_follower() {
+    for (attr, selected) in [
+        ("", false),
+        (r#"keyboardDismissMode="none""#, false),
+        (r#"keyboardDismissMode="on-drag""#, false),
+        (r#"keyboardDismissMode="on-drag-with-accessory""#, false),
+        (r#"keyboardDismissMode="interactive""#, true),
+        (r#"keyboardDismissMode="interactive-with-accessory""#, true),
+        ("keyboardDismissMode=mode", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state mode = "on-drag"
+  view:
+    column:
+      list {attr}:
+        text "Row"
+      input aria-label="Message"
+"#
+        ))
+        .unwrap();
+        assert_eq!(crate::selection::keyboard_drag(&plan), selected, "{attr}");
+    }
+}
+
+#[test]
 fn only_content_sizing_selects_the_growing_editor() {
     for enabled in [false, true] {
         let hooks = emit(enabled, false);

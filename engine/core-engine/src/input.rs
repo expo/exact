@@ -303,6 +303,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         (current && item.node.generation == t.generation).then_some(item)
     }
 
+    /// The owner of a held key hears its release also when a sheet covers it or it is disabled.
+    #[cfg(exact_native)]
+    pub(super) fn key_slot(&self, target: Target, up: bool) -> Option<SlotId> {
+        if !up {
+            return self.live_native_slot(target, true);
+        }
+        let session = self.session.as_ref()?;
+        session.shown_target(&self.view.numbers, target.node, target.generation)
+    }
+
+    #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
+    pub(super) fn admits_release(&self, target: Target, value: &str) -> bool {
+        let mounted = |scene: &Snapshot, t: &Target| Self::mounted_item(scene, t).is_some();
+        crate::carried::released_key(value).is_some() && self.displayed(target, mounted).is_some()
+    }
+
     /// A navigation's target: as a shown input's, but a link need not take input.
     #[cfg(exact_native)]
     pub(super) fn navigable(
@@ -346,7 +362,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let field_event = matches!(
                 kind,
-                E::Focus | E::Blur | E::Key | E::RequestClose | E::MarkedInput | E::CompositionEnd
+                E::Focus
+                    | E::Blur
+                    | E::Key
+                    | E::Toggle
+                    | E::RequestClose
+                    | E::MarkedInput
+                    | E::CompositionEnd
             ) || cfg!(exact_selection_events)
                 && matches!(kind, E::SelectionChange | E::RangeReplacement);
             let chrome = kind == E::Activate
@@ -354,13 +376,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 || field_event && node.kind == Kind::Field as u32;
             let refused = &self.receiver.refused;
             // A view reports on its own, so another page over it does not stop the report.
-            node.flags & exact_scene::flag::DISABLED == 0
+            // A search can also close after its field was disabled.
+            (node.flags & exact_scene::flag::DISABLED == 0 || kind == E::Toggle)
                 && (node.kind != Kind::NativeView as u32
                     || refused.binary_search(&target.revision).is_err())
                 && (!scene.inert(t.node)
                     || chrome && scene.accepts_target(t)
                     || matches!(kind, E::Load | E::Message)
                         && matches!(Kind::of(node.kind), Some(Kind::NativeView | Kind::WebView))
+                        && !scene.authored_inert(t.node)
+                    || cfg!(any(not(exact_core_product), exact_apple_world))
+                        && matches!(kind, E::ImageError | E::Message)
+                        && node.kind == Kind::Canvas as u32
                         && !scene.authored_inert(t.node))
         })?;
         if let Some(handler) = finish {
@@ -912,7 +939,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Verdict::Dropped;
                 };
                 // Field Return goes through submit_field. A native view
-                // supplies its own Submit. Only images can signal an image error.
+                // supplies its own Submit. Only an image and an app's surface can fail.
                 let (node, image) = match self.view.sites.site(session.core(), id) {
                     Some((k, n)) => (Some(k), n.node_type == NodeType::Image as u8),
                     None => (None, false),
@@ -929,7 +956,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 {
                     return Verdict::Dropped;
                 }
-                if (kind == NativeEvent::ImageError && !image)
+                let surface = cfg!(any(not(exact_core_product), exact_apple_world))
+                    && node == Some(Kind::Canvas);
+                if (kind == NativeEvent::ImageError && !image && !surface)
                     || node == Some(Kind::Field)
                     || (kind == NativeEvent::Submit && node != Some(Kind::NativeView))
                 {
@@ -940,6 +969,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 let payload = match event_kind {
                     EventKind::Message => Some(Value::str(value)),
+                    EventKind::Error if surface => Some(Value::str(value)),
                     EventKind::Error => Some(Value::str("error")),
                     _ => None,
                 };
@@ -1036,6 +1066,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if kind != NativeEvent::Contextmenu && self.locked_control(id) {
                     return Verdict::Dropped;
                 }
+                #[cfg(all(exact_list_selection, not(exact_core_no_std)))]
+                if let (true, NativeEvent::ControlChange, Ok(key)) =
+                    (cfg!(exact_host_appkit), kind, value.parse())
+                {
+                    if let Some(verdict) = self.move_list_selection(id, key, writes) {
+                        return verdict;
+                    }
+                }
+                let session = self.session.as_ref().expect("mounted target");
                 if session.handler(id, event_kind).is_none() {
                     #[cfg(exact_list_selection)]
                     if let (NativeEvent::ControlChange, Ok(selected)) = (kind, value.parse()) {
@@ -1053,7 +1092,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         kind,
                         value,
                         [0.; 2],
-                        self.names_character(),
+                        self.pointer_names(),
                     ) {
                         Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
                         None => Verdict::AppRefused,
@@ -1087,10 +1126,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             }
             NativeEvent::Key => {
-                let Some(id) = self.live_native_slot(target, true) else {
+                #[cfg(any(exact_host_appkit, exact_key_routes))]
+                let released = crate::carried::released_key(value);
+                #[cfg(not(any(exact_host_appkit, exact_key_routes)))]
+                let released: Option<&str> = None;
+                let up = released.is_some();
+                let Some(id) = self.key_slot(target, up) else {
                     return Verdict::Dropped;
                 };
-                let Some(event) = crate::carried::parse_keyboard_event(value) else {
+                let record = released.unwrap_or(value);
+                let Some(event) = crate::carried::parse_keyboard_event(record) else {
                     return Verdict::AppRefused;
                 };
                 value.clear();
@@ -1099,9 +1144,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let prior = self.session.as_mut().unwrap().drain_commands();
                 let deliver = |engine: &mut Self| {
                     #[cfg(any(exact_host_appkit, exact_key_routes))]
-                    if engine.view.sites.key_capture || !engine.view.sites.bubbling_keys.is_empty()
+                    if engine.view.sites.key_capture
+                        || engine.view.sites.key_release
+                        || !engine.view.sites.bubbling_keys.is_empty()
                     {
-                        return engine.dispatch_routed_key(target, id, event, writes);
+                        return engine.dispatch_routed_key(target, id, up, event, writes);
                     }
                     engine.deliver_key(id, EventKind::Key, event, writes)
                 };
@@ -1130,7 +1177,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Verdict::Dropped;
                 };
                 let entered = kind == NativeEvent::HoverEnter;
-                self.deliver_action(id, event_kind, Some(Value::Bool(entered)), writes)
+                match gesture_commit::hover_args(entered, value) {
+                    Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
+                    None => Verdict::AppRefused,
+                }
             }
             NativeEvent::ReorderDrop => self.dispatch_native_reorder_drop(target, value, writes),
             // Only the gesture parser admits the remaining native records.
@@ -1316,7 +1366,7 @@ pub(super) fn pointer_record(
     buttons: f64,
     pressure: f64,
     flags: u8,
-    character: Option<Value>,
+    [primary, character]: [Option<Value>; 2],
 ) -> Value {
     // PointerEvent fields follow the Contract declaration order.
     let mut fields = Vec::with_capacity(13);
@@ -1324,6 +1374,6 @@ pub(super) fn pointer_record(
     fields.push(Value::str(pointer));
     fields.extend([1., client_x, client_y].map(Value::Number));
     fields.extend([1, 2, 4, 8].map(|mask| Value::Bool(flags & mask != 0)));
-    fields.extend(character);
+    fields.extend(primary.into_iter().chain(character));
     Value::record(fields)
 }

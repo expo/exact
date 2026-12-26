@@ -90,13 +90,13 @@ pub(crate) struct Census {
     pub route_launch: bool,
     pub boots: BTreeMap<String, crate::tx_lazy::Boot>,
     pub defer_cover: bool,
+    /// A request takes its scripts from the published page (`request_document.rs`).
+    pub(crate) markup_only: bool,
     pub pattern_cover: bool,
     pub development: bool,
     pub(crate) session_selection: bool,
     pub emitted_live: bool,
     pub local_turn: bool,
-    pub(crate) image_sites: Vec<usize>,
-    pub(crate) decorative_images: BTreeMap<usize, bool>,
     pub(crate) image_requests: BTreeSet<(String, usize)>,
     pub refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
     pub native: bool,
@@ -182,7 +182,6 @@ pub(crate) struct WorkerCensusDelta {
     editable_button_layout: bool,
     emitted_handlers: usize,
     route_selectors: BTreeMap<(String, String), usize>,
-    decorative_images: BTreeMap<usize, bool>,
     image_requests: BTreeSet<(String, usize)>,
     refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
     emitted: BTreeMap<String, BTreeSet<&'static str>>,
@@ -259,8 +258,8 @@ impl Census {
         self.keep_omitted_style_reader || self.has_omitted_styles()
     }
 
-    pub(crate) fn worker(&self) -> impl Fn() -> Self + Copy + Send + '_ {
-        let inputs = crate::route_documents::worker_inputs!(
+    pub(crate) fn inputs(&self) -> impl Fn() -> Self + Send + Sync + use<> {
+        crate::route_documents::worker_inputs!(
             self,
             agent_manifest,
             test_hooks,
@@ -283,6 +282,7 @@ impl Census {
             route_launch,
             development,
             session_selection,
+            prepare_requests,
             title,
             lang,
             app_id,
@@ -295,7 +295,11 @@ impl Census {
             pointer,
             edit_scheme,
             mixed,
-        );
+        )
+    }
+
+    pub(crate) fn worker(&self) -> impl Fn() -> Self + Send + Sync + '_ {
+        let inputs = self.inputs();
         let sheet = &self.css_sheet;
         let shared_cache = self.activation_cache.as_ref();
         move || {
@@ -320,7 +324,6 @@ impl Census {
             editable_button_layout: self.editable_button_layout,
             emitted_handlers: self.emitted_handlers,
             route_selectors: self.route_selectors,
-            decorative_images: self.decorative_images,
             image_requests: self.image_requests,
             refusals: self.refusals,
             emitted: self.emitted,
@@ -349,9 +352,6 @@ impl Census {
         self.emitted_handlers += other.emitted_handlers;
         self.route_selectors.extend(other.route_selectors);
         self.image_requests.extend(other.image_requests);
-        for (site, hidden) in other.decorative_images {
-            self.record_image(site, hidden);
-        }
         for (k, d) in other.refusals {
             self.refusals.entry(k).or_insert(d);
         }
@@ -377,11 +377,6 @@ impl Census {
             edit_scripts: Some(Default::default()),
             ..Self::default()
         }
-    }
-
-    // Every instance across rows and documents must be a hidden symbol.
-    pub(crate) fn record_image(&mut self, site: usize, decorative: bool) {
-        *self.decorative_images.entry(site).or_insert(true) &= decorative;
     }
 
     pub fn record_refusal(&mut self, site: impl Into<String>, diagnostic: exact_diag::Diagnostic) {
@@ -615,7 +610,11 @@ impl Census {
             false => recorded,
         };
         let planned = crate::regions::handler_count(plan);
-        if count == recorded && count == planned {
+        // A refused handler has its own message, and no record.
+        let refused = (self.refusals.keys())
+            .filter_map(|(site, ..)| site.strip_prefix("handler:"))
+            .collect::<BTreeSet<_>>();
+        if count == recorded && count <= planned && planned - count <= refused.len() {
             Ok(())
         } else {
             Err(format!(

@@ -6,11 +6,15 @@ final class SceneStepper: UIStepper {
   private var identity: (node: UInt32, generation: UInt32) = (0, 0)
   /// Held down, a button can step again before the scene shows the last step.
   private var unanswered = 0
+  /// The value when the finger went down, while it is down.
+  private var held: Double?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
     isAccessibilityElement = true
+    addTarget(self, action: #selector(began), for: .touchDown)
     addTarget(self, action: #selector(stepped), for: .valueChanged)
+    addTarget(self, action: #selector(ended), for: [.touchUpInside, .touchUpOutside, .touchCancel])
   }
 
   required init?(coder: NSCoder) { preconditionFailure("create steppers programmatically") }
@@ -42,7 +46,7 @@ final class SceneStepper: UIStepper {
     _ form: ExactSceneFormControl, _ id: (UInt32, UInt32), enabled: Bool, in host: SessionView
   ) {
     self.host = host
-    if identity != id { unanswered = 0 }
+    if identity != id { (unanswered, held) = (0, nil) }
     identity = id
     // Steps of 0.1 go from 0.3 to 0.2 in decimals. In Float they miss it.
     let decimal = { (number: Float) in Double(String(number)) ?? 0 }
@@ -51,7 +55,8 @@ final class SceneStepper: UIStepper {
     // The last whole step, with room for rounding.
     let steps = ((decimal(form.max) - low) / step + 1e-4).rounded(.down)
     isEnabled = enabled && steps > 0
-    guard unanswered == 0 else { return }
+    if !isEnabled { held = nil }
+    guard unanswered == 0, held == nil else { return }
     stepValue = step
     // UIKit throws unless the minimum stays below the maximum.
     maximumValue = .greatestFiniteMagnitude
@@ -60,19 +65,37 @@ final class SceneStepper: UIStepper {
     value = decimal(form.value)
   }
 
-  /// A step is the range's `input` and then its `change`, as a browser's arrow key is.
+  @objc private func began() { held = value }
+
+  /// A held button sends `input` for each step and `change` when it is let go, as a slider does.
+  /// VoiceOver sends both at once.
   @objc private func stepped() {
+    send(held == nil ? [.controlinput, .controlchange] : [.controlinput])
+  }
+
+  @objc private func ended() {
+    guard let start = held else { return }
+    held = nil
+    if start != value {
+      send([.controlchange])
+    } else if unanswered == 0 {
+      host?.syncStepperFace(identity.node)
+    }
+  }
+
+  private func send(_ kinds: [SceneNativeEvent]) {
     guard isEnabled, let host, host.views[identity.node] === self else { return }
     let sent = identity
     let target = host.snapshot.flatMap { $0.inert(sent.node) ? nil : $0.nativeTarget(sent.node) }
     let text = String(Float(value))
-    let runs = [SceneNativeEvent.controlinput, .controlchange].filter { kind in
+    let runs = kinds.filter { kind in
       target.map { host.postNativeInput($0, kind, value: text) } ?? false
     }.count
     guard runs > 0 else { return host.syncStepperFace(sent.node) }
     unanswered += runs
     for _ in 0..<runs {
-      host.runPosted(shown: true, activation: true) { [weak self] _ in
+      // A step of a held button is no choice yet, so it cannot start a module's screen.
+      host.runPosted(shown: true, activation: kinds.contains(.controlchange)) { [weak self] _ in
         guard let self, self.identity == sent else { return }
         self.unanswered -= 1
         // An action can keep the old value.

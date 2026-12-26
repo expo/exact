@@ -101,11 +101,26 @@ pub(crate) fn transactional(plan: &Plan) -> bool {
         .transactional
         .get_or_init(|| transactional_fact(plan))
 }
-pub(crate) fn has_live_style(plan: &Plan) -> bool {
-    plan.view_bindings().any(|b| {
-        crate::bindings::styles::live_choice(plan, &b) || crate::bindings::live_length(plan, &b)
-    })
+/// Publication choices stay fixed when a route drops data or drawings.
+/// Ask about live bindings on the plan that will actually be emitted.
+pub(crate) struct Runtime {
+    pub(crate) drag: bool,
+    pub(crate) literal_mode: bool,
+    pub(crate) standalone: bool,
 }
+
+impl Runtime {
+    pub(crate) fn page_live(&self, plan: &Plan, snapshot: bool) -> bool {
+        (self.drag || live(plan, snapshot)) && !self.literal_mode
+    }
+
+    pub(crate) fn turn_candidate(&self, plan: &Plan) -> bool {
+        plan.view_bindings().any(|b| {
+            crate::bindings::styles::live_choice(plan, &b) || crate::bindings::live_length(plan, &b)
+        }) || self.standalone && crate::head::changing(plan)
+    }
+}
+
 fn transactional_fact(plan: &Plan) -> bool {
     // Components, mutations and page requests need turns without scanning command roots.
     independent_turns(plan)
@@ -884,7 +899,7 @@ impl<'a> NodeContext<'a> {
             if node.handlers.len > 1 {
                 handlers.push(format!(
                     "{{press:{press}{}{}}}",
-                    events::event_field(h.event),
+                    events::node_field(plan, node_id, h.event),
                     std::mem::take(&mut within)
                 ));
             }
@@ -1046,7 +1061,7 @@ impl<'a> NodeContext<'a> {
                             && (!(census.development || transactional(plan))
                                 || crate::modules::is_file_input(plan, id, &node)))
                 })
-                .map(crate::active::events::event_field)
+                .map(|kind| events::node_field(plan, node_id, kind))
                 .unwrap_or_default();
             let mut fields = range_rows::fields(census, scope, id, level, &attrs);
             fields.push_str(&plan.facts.motion.exit_row(

@@ -73,27 +73,34 @@ fn seeded_only_stateless_bytecode_admits_computed_keys() {
         let refusal = result.unwrap_err();
         assert!(refusal.contains("[<dynamic>]"), "{refusal}");
     }
-    for kept in [None, Some(&Default::default())] {
-        let hostless = exact_js_ts_build::calls::compile_hostless(
+    let device = |release, actor| {
+        exact_js_ts_build::calls::compile_app(
+            req.app_dir,
+            req.contract_dts,
+            req.expected_sources,
+            release,
+            &env,
+            actor,
+        )
+    };
+    let hostless = |kept, actor| {
+        exact_js_ts_build::calls::compile_hostless(
             req.app_dir,
             req.contract_dts,
             req.expected_sources,
             &env,
             kept,
+            actor,
         )
-        .unwrap();
-        assert!(hostless.starts_with(b"XSC1"));
+    };
+    assert!(device(true, &[]).unwrap().starts_with(b"XSC1"));
+    let stateless = device(false, &[]).unwrap();
+    for kept in [None, Some(&Default::default())] {
+        assert!(hostless(kept, &[]).unwrap() == stateless);
+        let refusal = hostless(kept, req.expected_sources).unwrap_err();
+        assert_eq!(refusal, device(false, req.expected_sources).unwrap_err());
+        assert!(refusal.contains("[<dynamic>]"), "{refusal}");
     }
-    let ibc = exact_js_ts_build::calls::compile_app(
-        req.app_dir,
-        req.contract_dts,
-        req.expected_sources,
-        true,
-        &env,
-        &[],
-    )
-    .unwrap();
-    assert!(ibc.starts_with(b"XSC1"));
     let [esm, manifest, hex] = driver_output(serde_json::json!({
         "app_dir": req.app_dir, "contract_dts": req.contract_dts,
         "sources": req.expected_sources, "dev": false,
@@ -270,10 +277,10 @@ fn browser_exports_replace_only_an_unbundled_default() {
     }
 }
 
-/// The file grant selects the host's file sender, so it travels only with a bundle that can
-/// send a file.
+/// A file grant selects what the host links or refuses, so it travels only with a bundle that
+/// names its option.
 #[test]
-fn a_file_grant_travels_with_a_bundle_that_sends_a_file() {
+fn a_file_grant_travels_with_a_bundle_that_names_its_option() {
     use exact_js_ts_build::build_with_default_tools;
     if resolve_tools_or_skip("file grant").is_none() {
         return;
@@ -291,6 +298,7 @@ fn a_file_grant_travels_with_a_bundle_that_sends_a_file() {
     let compiled = |statement: &str| {
         let source = format!(
             r#"export const grants = `fs.read app:/tmp
+fs.write app:/data
 net.fetch https://api.example.test`;
 import {{ fetch }} from "exact:http";
 export function send(path: string): number {{
@@ -310,4 +318,10 @@ export function send(path: string): number {{
     return fetch(url, { method: "PUT", exactBodyFrom: { path, start: 5 } }).status;"#,
     );
     assert!(file.ends_with(b"net.fetch https://api.example.test\nfs.read app:/tmp"));
+    let reply = compiled(
+        r#"// @ts-expect-error The option is a path.
+    fetch(url, { exactBodyTo: { path } });
+    return fetch(url, { exactBodyTo: path }).exactBodyTo?.bytes ?? 0;"#,
+    );
+    assert!(reply.ends_with(b"net.fetch https://api.example.test\nfs.write app:/data"));
 }

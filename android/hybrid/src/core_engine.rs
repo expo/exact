@@ -136,10 +136,25 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     } else if !(native && cfg!(exact_android_slider)) && exact_core_plan::needs_slider(plan) {
         "a range input requires --cfg exact_native --cfg exact_android_slider"
     } else if cfg!(target_os = "android")
+        && !(native && cfg!(exact_own_spinbutton))
+        && exact_core_plan::own_spinbutton(plan)
+    {
+        "a spinbutton requires --cfg exact_native --cfg exact_own_spinbutton"
+    } else if cfg!(target_os = "android")
         && !cfg!(exact_android_selection)
         && exact_core_plan::uses_text_selection(plan)
     {
         "user-select=\"text\" requires --cfg exact_android_selection"
+    } else if cfg!(target_os = "android")
+        && !cfg!(exact_context_events)
+        && link::plan_uses_context_menus(plan)
+    {
+        "contextmenu and contextPopover require --cfg exact_context_events"
+    } else if cfg!(target_os = "android")
+        && !(native && cfg!(exact_access_actions))
+        && exact_core_plan::access_actions(plan)
+    {
+        "aria-actions requires --cfg exact_native --cfg exact_access_actions"
     } else if !(native && cfg!(exact_date_input)) && needs_date_picker(plan) {
         "date inputs require --cfg exact_native --cfg exact_date_input"
     } else if let Err(error) =
@@ -158,6 +173,12 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android transforms require --cfg exact_native --cfg exact_transforms"
     } else if !(native && cfg!(exact_gradients)) && link::plan_uses_gradient(plan) {
         "Android linear backgrounds require --cfg exact_native --cfg exact_gradients"
+    } else if !(native && cfg!(exact_inline_atoms)) && exact_core_plan::atom_faces(plan) {
+        "Android atomFaces require --cfg exact_native --cfg exact_inline_atoms"
+    } else if !(native && cfg!(exact_atom_press)) && exact_core_plan::atom_press(plan) {
+        "Android atompress requires --cfg exact_native --cfg exact_atom_press"
+    } else if let Err(error) = link::check_canvas_atoms(plan, cfg!(exact_tier2_text)) {
+        error
     } else if !(native && cfg!(exact_backdrop_blur)) && link::plan_uses_progressive_blur(plan) {
         "Android progressive-blur requires --cfg exact_native --cfg exact_backdrop_blur"
     } else if !(native && cfg!(exact_hrefs)) && link::plan_uses_hrefs(plan) {
@@ -243,11 +264,10 @@ fn from_plan(
         engine.install_field_policy();
         engine.install_field_submit();
     }
+    #[cfg(all(exact_native, any(exact_native_views, exact_own_spinbutton)))]
+    engine.install_key_receiver();
     #[cfg(all(exact_native, exact_native_views))]
-    {
-        engine.install_key_receiver();
-        engine.install_hover_receiver();
-    }
+    engine.install_hover_receiver();
     Ok(engine)
 }
 

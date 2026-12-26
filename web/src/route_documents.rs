@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::control_emission::pick;
+use exact_plan::RenderPolicy;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -26,8 +27,7 @@ pub(crate) struct Shared<'a> {
     pub(crate) client_shell: bool,
     pub(crate) cache_session: bool,
     pub(crate) routed: bool,
-    pub(crate) drag: bool,
-    pub(crate) literal_mode: bool,
+    pub(crate) runtime: resource::Runtime,
     pub(crate) base_live: bool,
     pub(crate) turn_candidate: bool,
     pub(crate) development_view: bool,
@@ -71,11 +71,11 @@ pub(crate) struct Alone<'a, 'p> {
     pub(crate) readers: &'a mut markup::row::Readers,
 }
 
-// Borrow only the inputs a worker can read across threads. Each invocation
-// starts with fresh caches and accumulators.
+// Copy only the inputs that a projection elsewhere can read: on another thread, or for a request.
+// Each invocation starts with fresh caches and accumulators.
 macro_rules! worker_inputs {
     ($source:ident, $($field:ident),+ $(,)?) => {{
-        $(let $field = &$source.$field;)+
+        $(let $field = $source.$field.clone();)+
         move || Self {
             $($field: $field.clone(),)+
             ..Self::default()
@@ -331,8 +331,7 @@ pub(crate) fn project(
                 let document_plan = drawless_plan.unwrap_or(plan);
                 census.drawings.clone_from(&document_plan.facts.drawings);
                 let base_live = drawless_plan.map_or(live, |plan| {
-                    (shared.drag || resource::live(plan, snapshot.is_some()))
-                        && !shared.literal_mode
+                    shared.runtime.page_live(plan, snapshot.is_some())
                 });
                 let publishes_runtime = !shared.routed
                     || routes::varies(document_plan, url)
@@ -492,7 +491,13 @@ pub(crate) fn project(
                     && options.fragment.is_none()
                     && regions::guarded_page(plan, &runner)
                 {
-                    page.host_head.push_str(routes::requests::GUARDED_HEAD);
+                    let requested = crate::request_answers::enabled(plan, census)
+                        && (plan.route_pattern(url))
+                            .is_some_and(|i| plan.routes[i].render == RenderPolicy::Request);
+                    page.host_head.push_str(match requested {
+                        true => routes::requests::GUARDED_REQUEST_HEAD,
+                        false => routes::requests::GUARDED_HEAD,
+                    });
                 }
                 if census.shared_region_url && pattern_shell && page.activation_view.is_some() {
                     page.region_draft = Some(
@@ -989,6 +994,7 @@ pub(crate) fn project_parallel(
             .chunks(chunk)
             .map(|docs| {
                 let (routing, checked_locations) = (&routing, &checked_locations);
+                let (facts, worker_census) = (&facts, &worker_census);
                 let worker = std::thread::Builder::new().stack_size(stack);
                 let run = move || {
                     let mut plan = plan::Plan::with_facts(raw, facts());
@@ -1027,6 +1033,7 @@ pub(crate) fn project_parallel(
             .map(|handle| handle.join().expect("a route projection thread panicked"))
             .collect::<Vec<Result<_, Box<Diagnostic>>>>()
     });
+    drop(worker_census);
     for (index, result) in results.into_iter().enumerate() {
         let (part, delta) = result?;
         census.merge_worker(delta, index * chunk);

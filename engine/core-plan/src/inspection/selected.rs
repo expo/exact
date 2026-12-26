@@ -25,6 +25,9 @@ pub(super) struct CheckedBinding {
     pub(super) block_choice: Option<bool>,
     pub(super) reverse_scroll: bool,
     pub(super) check_press_target: bool,
+    pub(super) refused_transition: bool,
+    /// The list names a value that only a drawing has.
+    pub(super) svg_transition: bool,
     pub(super) percent_block_offset: bool,
     pub(super) border: u8,
     pub(super) written: bool,
@@ -134,6 +137,8 @@ pub(super) fn needs_node_check<const SELECT: u32>(
             | TransformOrigin | SymbolRendering | SymbolPalette | Rotate | RotateAxis
             | LayoutTransition,
         ) => true,
+        #[cfg(not(exact_core_product))]
+        Some(BorderStyleTop | BorderStyleRight | BorderStyleBottom | BorderStyleLeft) => true,
         #[cfg(exact_text_fit)]
         Some(Fit) => true,
         Some(OverflowX) => SELECT & BOUND_STYLE != 0 && computed,

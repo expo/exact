@@ -172,6 +172,7 @@ final class TransitioningOwner: UIViewController {
   override var isBeingPresented: Bool { fakeMoving }
 }
 
+@MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
 @MainActor func paintFitSheet(_ host: SessionView, _ id: UInt32) {
   guard let content = host.dialogues.sheetContent(id), let root = host.views[id] else { return }
   applyFitSheetGround(content, root.frame, root.layer, traits: root.traitCollection)

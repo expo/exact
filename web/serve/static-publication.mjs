@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {lstatSync, readFileSync, realpathSync} from 'node:fs';
 import {readFile, realpath} from 'node:fs/promises';
-import {isAbsolute, normalize, resolve, sep} from 'node:path';
+import {resolve} from 'node:path';
 import {validSiteMap} from '../../tools/browser/web-head.mjs';
 import {sha256, webRequestURL} from '../../tools/browser/origin.mjs';
 import {canonical, decodedPath, enc, escapePath, matchesShape, patternShape} from './route-pattern.js';
@@ -67,13 +67,6 @@ function* pageScripts(html) {
   }
 }
 
-function recordedOutput(dist, out) {
-  if (typeof out !== 'string' || !out.length) return false;
-  if (isAbsolute(out)) return resolve(out) === dist;
-  const suffix = normalize(out).split(sep).filter(part => part && part !== '.' && part !== '..');
-  return suffix.length > 0 && dist.endsWith(sep + suffix.join(sep));
-}
-
 function selectRow(shapes, parts) {
   return shapes.find(([pattern]) => matchesShape(pattern, parts))?.[1];
 }
@@ -135,7 +128,8 @@ function openedContinuation(source, module) {
   return path;
 }
 
-/** The adjacent build envelope records the served files and the policy of each split document. */
+/** The adjacent build envelope records the served files and the policy of each split document.
+ *  The two can move together: the digests tie them, not the folder that the build wrote. */
 export function staticPublication(dist) {
   const record = dist + '.json';
   let envelope;
@@ -147,8 +141,8 @@ export function staticPublication(dist) {
   }
   const {exit_code: status, artifacts, result, receipt, verb} = envelope ?? {};
   const out = receipt?.input?.out;
-  if (receipt?.tool !== 'exact-static-web' || verb !== 'build' || !recordedOutput(dist, out)) {
-    throw Error('The build envelope must describe this static web publication');
+  if (receipt?.tool !== 'exact-static-web' || verb !== 'build' || typeof out !== 'string' || !out) {
+    throw Error('The build envelope must describe a static web build');
   }
   if (status !== 0 || !Array.isArray(artifacts) || !Array.isArray(result?.files)) {
     throw Error('A successful static web build envelope is required');
@@ -172,12 +166,23 @@ export function staticPublication(dist) {
   }));
   if (files.size !== names.size || files.size !== artifacts.length) throw Error('The build envelope must record every artifact once');
 
-  const routed = files.has('routes.json');
-  if (routed !== !!lstatSync(resolve(root, 'routes.json'), {throwIfNoEntry: false})) {
+  const listed = files.has('routes.json');
+  if (listed !== !!lstatSync(resolve(root, 'routes.json'), {throwIfNoEntry: false})) {
     throw Error('The publication directory and envelope disagree about routes.json');
   }
+  const checked = file => {
+    const path = resolve(root, file);
+    if (realpathSync(path) !== path) throw Error('Invalid publication file ' + file);
+    const bytes = readFileSync(path);
+    if (sha256(bytes) !== files.get(file)) throw Error('Publication file has changed: ' + file);
+    return bytes;
+  };
+  const table = listed ? JSON.parse(checked('routes.json')) : [];
+  const rows = Array.isArray(table) ? table : Object.entries(table).map(([url, document]) => ({url, document}));
+  // A site with a table of redirects alone has its documents found by file.
+  const routed = listed && !(rows.length && rows.every(row => row.redirect));
 
-  // A publication without a route table records each document's authored status.
+  // A publication whose table lists no documents records each authored status here.
   const statuses = new Map(Object.entries(result.statuses ?? {}));
   for (const [file, status] of statuses) {
     if (routed || !files.has(file) || !HTML.test(file) || !Number.isInteger(status) || status < 100 || status > 999) {
@@ -220,13 +225,6 @@ export function staticPublication(dist) {
       throw Error('Invalid recorded policy for ' + file);
     }
   }
-  const checked = file => {
-    const path = resolve(root, file);
-    if (realpathSync(path) !== path) throw Error('Invalid publication file ' + file);
-    const bytes = readFileSync(path);
-    if (sha256(bytes) !== files.get(file)) throw Error('Publication file has changed: ' + file);
-    return bytes;
-  };
   const inventoried = (file, source) => {
     if (!files.has(file)) throw Error(source + ' is missing from the publication inventory: ' + file);
     return files.get(file);
@@ -268,8 +266,6 @@ export function staticPublication(dist) {
     } else if (!single) checkPaths(checked(continuation.slice(1)).toString('utf8'));
   }
 
-  const table = routed ? JSON.parse(checked('routes.json')) : [];
-  const rows = Array.isArray(table) ? table : Object.entries(table).map(([url, document]) => ({url, document}));
   const exact = new Map(), decoded = new Map(), redirects = new Map(), paths = new Map(), shapes = [];
   const servedBy = new Map();
   let missing = {document: '404.html', status: 404};

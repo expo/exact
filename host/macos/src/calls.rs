@@ -83,6 +83,7 @@ pub(crate) fn compile_mapped(
     };
     let manifest = contract::Manifest::read(dir)?;
     let bytes = calls::compile_app(dir, &types, &sources, release, &env, &manifest.data_actor())?;
+    exact_apple_tool::build::refuse_reply_files(&bytes)?;
     Ok((!sources.is_empty()).then_some(bytes))
 }
 

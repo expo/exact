@@ -592,7 +592,16 @@ fn a_header_can_require_the_navigation_bar() {
         let error = contract::compile(&source).unwrap_err();
         assert!(error.message.contains(why), "{to}: {error}");
     }
-    let routeless = "component App:\n  view:\n    header requires=\"navigation-bar\":\n      text \"A\" role=\"heading\"\n";
-    let error = contract::compile(routeless).unwrap_err();
+    let unrouted =
+        bars(screen, header).replace("      outlet", "      Bar(title=\"Home\")\n      outlet");
+    let error = contract::compile(&unrouted).unwrap_err();
     assert!(error.message.contains("no route holds it"), "{error}");
+    // Without `routes` a release build links no bar, whatever the keys say.
+    for view in [
+        "header requires=\"navigation-bar\":\n      text \"A\" role=\"heading\"\n",
+        "main navigationKey=\"home\":\n      column navigationKey=\"home\":\n        header requires=\"navigation-bar\":\n          text \"A\" role=\"heading\"\n",
+    ] {
+        let error = contract::compile(&format!("component App:\n  view:\n    {view}")).unwrap_err();
+        assert!(error.message.contains("declares no `routes`"), "{error}");
+    }
 }

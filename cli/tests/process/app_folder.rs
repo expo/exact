@@ -180,18 +180,20 @@ component ExtLink(url: string):
 "#,
         );
     }
-    for args in [
-        &["check"][..],
+    let exact = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
+        command.current_dir(app.path()).args(args).output().unwrap()
+    };
+    let runs: [&[&str]; 5] = [
+        &["check"],
         &["check", "web"],
         &["check", "ios"],
         &["check", "macos"],
         &["verify"],
-    ] {
-        let out = Command::new(env!("CARGO_BIN_EXE_exact"))
-            .current_dir(app.path())
-            .args(args)
-            .output()
-            .unwrap();
+    ];
+    let ended = runs.map(|args| (args, exact(args)));
+    exact(&["close"]);
+    for (args, out) in ended {
         let text = String::from_utf8_lossy(&out.stdout);
         assert_eq!(out.status.code(), Some(0), "{args:?}\n{text}");
     }

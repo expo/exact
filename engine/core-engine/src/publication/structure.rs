@@ -149,6 +149,11 @@ impl Splice {
     }
 }
 
+/// The free entries of an item table of `len` items, so that the next insertion copies none.
+pub(super) fn spare(len: usize) -> usize {
+    (len / 4).max(16)
+}
+
 /// A region ends when the changes in length cancel. Only the final region
 /// can resize the projection, and then it visits through the shifted tail.
 fn install_splices(
@@ -220,6 +225,10 @@ fn install_splices(
     // writing any destination, then reuse each range to index its new rows.
     for (range, run) in &mut regions {
         if range.len() != run.len() {
+            let len = items.len() - range.len() + run.len();
+            if len > items.capacity() {
+                items.reserve_exact(len - items.len() + spare(len));
+            }
             items.splice(range.clone(), core::mem::take(run));
             range.end = items.len();
         } else {
@@ -227,7 +236,7 @@ fn install_splices(
         }
     }
     if items.capacity() > 64 && items.len() * 2 + 32 < items.capacity() {
-        items.shrink_to(items.len() + (items.len() / 4).max(16));
+        items.shrink_to(items.len() + spare(items.len()));
     }
     (placed, visits(None, regions))
 }

@@ -357,6 +357,7 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
                 "Share.swift",
                 "Plain.swift",
                 "Reveal.swift",
+                "RevealOffset.swift",
                 "OpenURL.swift",
             ],
         );
@@ -391,7 +392,10 @@ fn a_reveal_without_fields_or_sharing_selects_the_session_drain() {
         &mut registry,
     );
     assert!(!registry.contains("applyWindowScheme"));
-    assert_sources(&sources, &["Reveal.swift", "FieldCommands.swift"]);
+    assert_sources(
+        &sources,
+        &["Reveal.swift", "RevealOffset.swift", "FieldCommands.swift"],
+    );
     assert!(header.contains("exact_session_take_host_commands"));
     assert!(registry.contains("exact_session_acknowledge_host_commands"));
 }
@@ -515,7 +519,7 @@ fn only_a_reveal_that_names_an_action_links_the_observer_of_scroll_views() {
             &mut String::new(),
             &mut String::new(),
         );
-        let mut expected = vec!["Reveal.swift", "FieldCommands.swift"];
+        let mut expected = vec!["Reveal.swift", "RevealOffset.swift", "FieldCommands.swift"];
         if observer {
             expected.extend(["RevealResults.swift", "RevealFollowing.swift"]);
         }

@@ -249,10 +249,6 @@ pub(crate) fn runtime(
         template.before("for(const [i,v]of edits)", "if(!accountLeaving(true))")?;
     }
     template.patch("credentials:'omit'", "credentials:'same-origin'")?;
-    template.patch(
-        "const session=crypto.randomUUID()",
-        "const session=accountId()",
-    )?;
     if !plan.resources.is_empty() {
         template.patch(
             "options.cache=forced?'reload':'default';",

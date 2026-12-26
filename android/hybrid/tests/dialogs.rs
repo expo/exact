@@ -25,6 +25,15 @@ mod menus;
 #[path = "dialogs/popover_stack.rs"]
 mod popover_stack;
 
+#[cfg(all(
+    exact_native,
+    exact_android_canvas,
+    exact_context_events,
+    exact_popover_anchor
+))]
+#[path = "dialogs/context_menus.rs"]
+mod context_menus;
+
 #[cfg(not(exact_dialogs))]
 #[path = "dialogs/unlinked.rs"]
 mod unlinked;

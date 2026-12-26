@@ -322,7 +322,12 @@ fn event_payloads_of_a_paste_need_a_picker_only_for_files() {
         )
     };
     let findings = |field, event| exact_static_web::check_source(&entry, &source(field, event));
-    for field in ["textarea", "input", "input type=\"email\""] {
+    for field in [
+        "textarea",
+        "input",
+        "input type=\"email\"",
+        "column role=\"grid\" tabindex=0",
+    ] {
         let findings = findings(field, "e.text");
         assert!(findings.is_empty(), "{field}: {findings:?}");
     }
@@ -334,9 +339,28 @@ fn event_payloads_of_a_paste_need_a_picker_only_for_files() {
                 .any(|d| d.message.contains("paste needs a `textarea`") && d.range.is_some()),
             "{field}: {findings:?}"
         );
+        // The refused handler is the whole report: no count of handlers follows.
+        assert!(
+            findings.iter().all(|d| !d.message.contains("census")),
+            "{field}: {findings:?}"
+        );
     }
     let html = published_html(&source("textarea", "e.text"));
     assert!(html.contains("attachPaste("));
+    // The document listens for a paste only when an element that is no field takes one.
+    let copies = source("textarea", "e.text").replace(
+        "      text seen",
+        "      input value=\"own\" copy=copied aria-label=\"Own\"\n      text seen",
+    );
+    let copies = copies.replace(
+        "  view:",
+        "  action copied:\n    seen = \"copied\"\n  view:",
+    );
+    let html = published_html(&copies);
+    assert!(html.contains("addEventListener('beforecopy'"));
+    assert!(!html.contains("beforepaste") && !html.contains("readPaste"));
+    let html = published_html(&source("column tabindex=0", "e.text"));
+    assert!(html.contains("addEventListener('beforepaste'") && !html.contains("beforecopy"));
     assert!(!html.contains("html.length"));
     assert!(!html.contains("filePaste("));
     let (_temp, result) = build_source(&source("textarea", "e.files.join(\",\")"));
@@ -349,6 +373,32 @@ fn event_payloads_of_a_paste_need_a_picker_only_for_files() {
         "{:?}",
         result.findings
     );
+}
+
+#[test]
+fn a_copy_needs_an_element_that_takes_the_focus() {
+    let entry = root().join("apps/web-fixture/events/app.contract");
+    let findings = exact_static_web::check_source(&entry, &copy_source(" tabindex=0"));
+    assert!(findings.is_empty(), "{findings:?}");
+    let findings = exact_static_web::check_source(&entry, &copy_source(""));
+    assert!(
+        matches!(&findings[..], [d] if d.message.contains("Add `tabindex=0`") && d.range.is_some()),
+        "{findings:?}"
+    );
+}
+
+fn copy_source(attributes: &str) -> String {
+    format!(
+        r#"component App:
+  state copies = 0
+  action copied(e: ClipboardEvent):
+    preventDefault()
+    copies = copies + 1
+  view:
+    column{attributes} copy=copied:
+      text copies.toString()
+"#
+    )
 }
 
 #[test]
@@ -762,6 +812,7 @@ fn cases() -> serde_json::Value {
         include_str!("fixtures/pointer-rows.contract"),
         include_str!("fixtures/selection-popover.contract"),
         include_str!("fixtures/atom-press.contract"),
+        &copy_source(" tabindex=0"),
     ] {
         let (_, result) = build_source(source);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);

@@ -53,10 +53,12 @@ const COMMON_STUBS_SWIFT: &str = r#"
 import Foundation
 import UIKit
 
-enum SceneTable: UInt32 { case imagesource = 1, imagestyle = 2, textstyle = 3, covered = 4 }
-struct ExactSceneCovered { var whole = 1 }
+enum SceneTable: UInt32 { case imagesource = 1, imagestyle = 2, textstyle = 3 }
 struct ExactSceneTextStyle { var weight: UInt32 }
-enum SceneFlag { static let imageLazy: UInt32 = 1 << 0 }
+enum SceneFlag {
+  static let imageLazy: UInt32 = 1 << 0
+  static let layoutRtl: UInt32 = 1 << 1
+}
 
 struct ExactSceneHeader {
   var session: UInt64 = 1
@@ -188,7 +190,6 @@ final class Snapshot {
   func name(_ id: UInt32) -> String { names[id] ?? "" }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
-    case .covered: return id == 90 ? ExactSceneCovered() as? T : nil
     case .imagesource: return imageSources[id] as? T
     case .imagestyle: return styles[id] as? T
     case .textstyle: return onlyWeight ? ExactSceneTextStyle(weight: 900) as? T : nil
@@ -265,6 +266,11 @@ private final class EventLog {
 private final class LogKey { static let token = LogKey() }
 
 extension SessionView {
+  func buttonSymbol(_ snapshot: Snapshot, _ ids: inout [UInt32]) -> (UInt32, UIImage)? {
+    guard let (id, source, style) = buttonSymbolEntry(snapshot, &ids) else { return nil }
+    return styledButtonSymbol(source, style).map { (id, $0) }
+  }
+
   private var logBox: EventLog {
     let key = Unmanaged.passUnretained(LogKey.token).toOpaque()
     if let existing = objc_getAssociatedObject(self, key) as? EventLog { return existing }
@@ -294,7 +300,7 @@ extension SessionView {
   }
 }
 
-@MainActor func tabImagesLinked(_: SessionView) -> Bool { true }
+@MainActor func tabShowsImage(_: SessionView, _ id: UInt32) -> Bool { id == 90 }
 
 // Mirror exact generated Links.swift hooks for `image_load = true`.
 @MainActor @inline(__always) func syncImageLoadSourceHook(
@@ -555,6 +561,17 @@ struct ImageLoadMain {
     view.displayedImage = UIGraphicsImageRenderer(size: CGSize(width: 9, height: 9)).image { _ in }
     rebind("heart", font: .systemFont(ofSize: 40))
     check(view.image?.isSymbolImage == true, "a vector for the leaving item's size stayed")
+    for font in [nil, UIFont.systemFont(ofSize: 24)] {
+      let heights = ["minus", "list.bullet"].map { name in
+        rebind(name, font: font)
+        return host.pendingImageSizes[last]!.0.height
+      }
+      let line = Float((font ?? .systemFont(ofSize: 17)).lineHeight)
+      check(
+        heights[0] == heights[1] && heights[0] >= line,
+        "symbols of one font took different heights: \(heights)")
+    }
+    check(view.contentMode == .scaleAspectFit, "a symbol was stretched")
     rebind("picture.png", kind: 1)
     check(view.image == nil, "a symbol showed in place of an unloaded picture")
   }
@@ -1326,7 +1343,7 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
         "image_load_seeded_redrawn",
     );
 
-    let duplicate = image_host_src.replace("!tabImagesLinked(self)", "true");
+    let duplicate = image_host_src.replace(", !tabShowsImage(self, id)", "");
     assert_ne!(duplicate, image_host_src);
     let extra = compile(tmp.path(), &duplicate, &image_load_src, "duplicate");
 

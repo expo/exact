@@ -383,6 +383,8 @@ const COMMANDS: &[(&str, u64)] = &[
     ("close", 0),
     ("close", 1),
     ("hideWindow", 0),
+    ("requestFullscreen", 0),
+    ("exitFullscreen", 0),
     ("blur", 0),
     ("copyText", 1),
     ("openURL", 1),
@@ -593,7 +595,7 @@ impl Report<'_> {
                 None => self.refuse("Windows does not know this style.".into(), Some(site)),
             },
             BindingKind::Prop => match PropId::from_wire(b.id) {
-                Some(_) if exact_core_plan::presentation::swipe_group(self.plan, b).is_some() => {
+                Some(_) if exact_core_plan::presentation::authored_swipe_group(self.plan, b) => {
                     self.refuse(
                         "Windows does not support SwipeActions. Use explicit action buttons."
                             .into(),
@@ -681,7 +683,8 @@ impl Report<'_> {
         };
         let values = exact_core_plan::literal_values(self.plan, b);
         // The compiler names a grouped list's look, and the theme draws it.
-        let drawn = |v: &str| allowed.contains(&v) || v.starts_with("-exact-grouped-card-");
+        let grouped = ["-exact-grouped-card-", "-exact-grouped-edge-"];
+        let drawn = |v: &str| allowed.contains(&v) || grouped.iter().any(|g| v.starts_with(g));
         if !values.is_some_and(|all| all.iter().all(|v| v.as_str().is_some_and(drawn))) {
             let allowed = allowed.join("`, `");
             self.refuse(

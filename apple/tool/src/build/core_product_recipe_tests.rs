@@ -324,12 +324,24 @@ fn uikit_release_links_stacking_only_when_the_plan_needs_paint_order() {
 #[test]
 fn slider_text_and_neutral_values_link_only_where_used_or_on_reload() {
     let dir = tempfile::tempdir().unwrap();
-    for description in ["", r#"aria-valuetext="Half""#, "-exact-neutral-value=50"] {
+    let slider =
+        |description| format!(r#"input type="range" value=50 aria-label="Volume" {description}"#);
+    let group = r#"box role="group" tabindex=0 keydown=adjust aria-label="N" aria-valuenow=n"#;
+    for (body, text, neutral) in [
+        (slider(""), false, false),
+        (slider(r#"aria-valuetext="Half""#), true, false),
+        (slider("-exact-neutral-value=50"), false, true),
+        (group.to_owned(), false, false),
+        (group.replace("group", "spinbutton"), true, false),
+    ] {
         let app = contract::compile(&format!(
             r#"component App:
+  state n = 1
+  action adjust(key: string):
+    n = key == "ArrowUp" ? n + 1 : n - 1
   view:
     column:
-      input type="range" value=50 aria-label="Volume" {description}
+      {body}
       box aria-valuetext="Other"
 "#
         ))
@@ -352,17 +364,16 @@ fn slider_text_and_neutral_values_link_only_where_used_or_on_reload() {
             own.config.slider_neutral = hooks.slider_neutral;
             let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+            // Only a slider has Swift code that asks. An own spinbutton needs the engine's part.
+            let asks = reload || body.starts_with("input");
             for (name, cfg, written) in [
-                ("Text", "exact_slider_text", "aria-valuetext"),
-                ("Neutral", "exact_slider_neutral", "-exact-neutral-value"),
+                ("Text", "exact_slider_text", text),
+                ("Neutral", "exact_slider_neutral", neutral),
             ] {
-                let expected = reload || description.starts_with(written);
-                assert!(swift.contains(&format!("linksSlider{name}() -> Bool {{ {expected} }}")));
-                assert_eq!(
-                    args.iter().any(|a| a.contains(cfg)),
-                    expected,
-                    "{description}"
-                );
+                let expected = reload || written;
+                let hook = format!("linksSlider{name}() -> Bool {{ {expected} }}");
+                assert_eq!(swift.contains(&hook), asks, "{body}");
+                assert_eq!(args.iter().any(|a| a.contains(cfg)), expected, "{body}");
             }
         }
     }
@@ -482,6 +493,10 @@ fn file_picker_links_cancellation_only_for_file_listeners_or_reload() {
 #[test]
 fn a_line_gap_links_only_for_an_app_with_its_own_fonts_or_reload() {
     let dir = tempfile::tempdir().unwrap();
+    // No text can use a bundled font that the plan does not name.
+    let fonts = dir.path().join("assets/fonts");
+    std::fs::create_dir_all(&fonts).unwrap();
+    std::fs::write(fonts.join("Unnamed.ttf"), "").unwrap();
     for (style, named) in [
         (r#"font-style="italic""#, false),
         (r#"font-family="ui-serif""#, false),
@@ -503,7 +518,9 @@ fn a_line_gap_links_only_for_an_app_with_its_own_fonts_or_reload() {
             .unwrap();
             let links = |name: &str| sources.iter().any(|s| s.ends_with(name));
             assert!(links("fonts/FontsHost.swift"));
-            assert_eq!(links("fonts/NormalLine.swift"), reload || named, "{style}");
+            for rule in ["fonts/NormalBox.swift", "fonts/NormalLine.swift"] {
+                assert_eq!(links(rule), reload || named, "{style}");
+            }
             (hooks.worker_engine, hooks.typography) = (true, true);
             let mut swift = String::new();
             hooks.emit(&mut swift);
@@ -576,7 +593,7 @@ fn only_a_fixed_literal_uses_the_text_session() {
         (&boxes, false, false, "transport"),
     ] {
         let mut selected = Selected::for_build(&BuildAction::Link, development);
-        selected.config.delivery_check = updates;
+        selected.config.uikit.delivery_check = updates;
         let piece = selected.base_session(plan);
         let (_, registry) = register(
             &mut selected,
@@ -616,9 +633,9 @@ fn a_store_build_of_a_fixed_text_compiles_the_text_session() {
     let selections: [(&str, &str, fn(&mut Selected)); 7] = [
         ("text", literal, |_| {}),
         ("box", boxes, |_| {}),
-        ("updates", literal, |s| s.config.delivery_check = true),
+        ("updates", literal, |s| s.config.uikit.delivery_check = true),
         ("world", literal, |s| s.set_worlds(true)),
-        ("watch", literal, |s| s.config.watch_state = true),
+        ("watch", literal, |s| s.config.uikit.watch_state = true),
         ("background", literal, |s| s.background_tasks = true),
         ("observed", literal, |s| s.observed = true),
     ];
@@ -779,7 +796,7 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
         ),
     ] {
         let mut host = Selected::of(&action);
-        host.config.sheet_return = host.module_host;
+        host.config.uikit.sheet_return = host.module_host;
         host.config.app_http = host.module_host;
         host.config.app_upload = host.module_host;
         for piece in ["session", "inputs"] {
@@ -791,7 +808,7 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
             );
             assert_eq!(
                 args.iter().any(|arg| arg.contains("exact_sheet_return")),
-                host.config.sheet_return,
+                host.config.uikit.sheet_return,
                 "{piece}"
             );
             assert_eq!(
@@ -907,8 +924,11 @@ fn a_fixed_release_omits_the_markdown_and_the_section_rows_it_lacks() {
     };
     assert_eq!(omits(&|_| {}), [true, true]);
     assert_eq!(omits(&|plan| plan.markdown_runs = true), [false, true]);
-    assert_eq!(omits(&|plan| plan.section_rows = true), [true, false]);
-    assert_eq!(omits(&|plan| plan.delivery_check = true), [false, false]);
+    assert_eq!(omits(&|plan| plan.uikit.section_rows = true), [true, false]);
+    assert_eq!(
+        omits(&|plan| plan.uikit.delivery_check = true),
+        [false, false]
+    );
     assert_eq!(omits(&|plan| plan.development = true), [false, false]);
     assert_eq!(omits(&|plan| plan.appkit_host = true), [false, false]);
 }
@@ -1150,8 +1170,8 @@ fn only_a_drawing_with_clips_or_gradients_selects_their_readers() {
             .select_app_providers(&plan, &serde_json::Value::Null, true)
             .unwrap();
         assert_eq!(exact_apple_stamp::vectors::needed(&plan), draws);
-        assert_eq!(selected.config.vector_clips, clips);
-        assert_eq!(selected.config.vector_gradients, gradients);
+        assert_eq!(selected.config.uikit.vector_clips, clips);
+        assert_eq!(selected.config.uikit.vector_gradients, gradients);
         let catalogue = if draws { "rust-vectors" } else { "rust" };
         let product = selected.ios_plan(false, (catalogue, "aarch64-apple-ios", "inputs"), false);
         let args = core_archive_recipe("out", &product, Some("links.rs")).unwrap();
@@ -1234,7 +1254,7 @@ fn only_a_button_that_stacks_two_texts_selects_the_layout_of_a_subtitle() {
         ))
         .unwrap();
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
-        own.config.button_subtitles = exact_core_plan::button_subtitles(&app);
+        own.config.uikit.button_subtitles = exact_core_plan::button_subtitles(&app);
         let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
         let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
         assert_eq!(

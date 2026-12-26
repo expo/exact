@@ -57,6 +57,39 @@ fn fullscreen_commands_and_changes_name_their_supported_hosts() {
 }
 
 #[test]
+fn the_page_and_the_desktop_window_take_the_full_screen() {
+    let app = br#"type Window = { fullscreen: bool }
+component App:
+  resource view = exactViewport() as shape Window
+  action toggle:
+    if view.fullscreen:
+      exitFullscreen()
+    else:
+      requestFullscreen()
+  view:
+    button "Toggle" press=toggle
+"#;
+    let files: super::Files = &[
+        ("app.contract", app),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.viewer","name":"Viewer"}}"#,
+        ),
+    ];
+    for host in ["ios", "android", "linux", "windows", "macos", "web"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        let supported = matches!(host, "macos" | "web" | "windows");
+        assert_eq!(out.exit_code == 0, supported, "{host}: {:?}", out.findings);
+        for name in ["requestFullscreen", "exitFullscreen"] {
+            let mut messages = out.findings.iter().map(|f| &f.message);
+            let refused =
+                messages.any(|m| m.contains(name) && m.contains("Only the web, macOS and Windows"));
+            assert_eq!(refused, !supported, "{host}: {name} {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
 fn web_tests_preflight_the_whole_case_before_launch() {
     let suite = br#"test "point" on web
   tap "go"
@@ -197,22 +230,31 @@ component Card:
       button "Go" press=go testId="go"
 {}
 test "no previous entry"
+  at "/detail"
   expect text "badge" == "Hello"
   back
+  expect text "title" == "home"
 "#,
         tests.opening
     );
-    let (out, _) = run(
-        "exact test web components/Card.contract",
-        &[
-            ("app.contract", b"broken"),
-            ("components/Card.contract", file.as_bytes()),
-            (
-                "shared/Badge.contract",
-                b"component Badge:\n  view:\n    text \"Hello\" testId=\"badge\"\n",
-            ),
-        ],
+    let files = [
+        ("app.contract", b"broken".as_slice()),
+        ("components/Card.contract", file.as_bytes()),
+        (
+            "shared/Badge.contract",
+            b"component Badge:\n  view:\n    text \"Hello\" testId=\"badge\"\n",
+        ),
+    ];
+    // A parent route on the hostless stack need not be a browser history entry.
+    let (hostless, _) = run("exact test components/Card.contract", &files);
+    let direct = &hostless.result["tests"][2];
+    assert_eq!(
+        direct["inputs"],
+        serde_json::json!(["open /detail", "back"])
     );
+    assert_eq!(direct["failures"], serde_json::json!([]));
+    assert!(direct.get("unknown").is_none(), "{direct}");
+    let (out, _) = run("exact test web components/Card.contract", &files);
     let rows = &out.result["tests"];
     assert_eq!(out.exit_code, 1, "{out:?}");
     assert_eq!(out.findings.len(), 1, "{out:?}");
@@ -221,7 +263,7 @@ test "no previous entry"
         serde_json::json!(["open /", "type search", "press go", "back"])
     );
     assert_eq!(rows[1]["inputs"], serde_json::json!(["open /other"]));
-    assert_eq!(rows[2]["inputs"], serde_json::json!(["open /"]));
+    assert_eq!(rows[2]["inputs"], serde_json::json!(["open /detail"]));
     assert!(rows[2]["failures"][0]
         .as_str()
         .unwrap()

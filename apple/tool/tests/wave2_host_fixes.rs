@@ -116,7 +116,7 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
     let acc_path = tmp.path().join("Accessibility.swift");
     let harness_path = tmp.path().join("Harness.swift");
     let bin = tmp.path().join("access_obs_fix");
-    let separator = repo_root().join("apple/swift/Separator.swift");
+    let separator = repo_root().join("apple/accessibility/Separator.swift");
     let identifiers = repo_root().join("apple/swift/NoTestIdentifiers.swift");
 
     fs::write(&obs_path, &obs_src).unwrap();
@@ -250,9 +250,18 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
     let reveal = tmp.path().join("Reveal.swift");
     fs::write(&snap, include_str!("../../swift/Snap.swift")).unwrap();
     fs::write(&reveal, include_str!("../../swift/Reveal.swift")).unwrap();
+    let offset = repo_root().join("apple/reveal/RevealOffset.swift");
     let compile = |style: &Path, out: &Path| {
         compile_swift(
-            &[style, &visibility, &label, &harness_path, &snap, &reveal],
+            &[
+                style,
+                &visibility,
+                &label,
+                &harness_path,
+                &snap,
+                &reveal,
+                &offset,
+            ],
             modes,
             out,
         );
@@ -726,6 +735,11 @@ extension SessionView {{
             "search replaced autocorrection",
         ),
         (
+            "controller.scopeBarActivation = .manual\n      bar.showsScopeBar = false",
+            "",
+            "a closed search showed its scopes",
+        ),
+        (
             "preserveDisabledSearch(view, disabled)",
             "",
             "sidebar enabled a disabled search field",
@@ -739,6 +753,37 @@ extension SessionView {{
             "exact_snapshot_native_chrome_control_exposed(scene.raw, node.node)",
             "true",
             "search exposure ignored coverage",
+        ),
+        (
+            "item.searchBarPlacementAllowsToolbarIntegration = true",
+            "",
+            "the search kept its old place",
+        ),
+        (
+            "if let search { _ = search.events.current(search.searchBar) }",
+            "",
+            "the search lost its editor on the way",
+        ),
+        ("search?.isActive != true", "true", "an open search moved"),
+        (
+            "    cancelled = true\n    controller.isActive = false\n",
+            "",
+            "the command left the search open",
+        ),
+        (
+            "defer { self.report(false, host) }",
+            "self.report(false, host)",
+            "the search closed before its query was kept or cleared",
+        ),
+        (
+            "if let host { events.report(false, host) }",
+            "",
+            "a header closed its search without a report",
+        ),
+        (
+            "      self.report(false, host)\n    }\n",
+            "    }\n",
+            "a replaced search never reported its close",
         ),
     ] {
         assert_eq!(defaults.matches(from).count(), 1);

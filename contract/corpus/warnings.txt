@@ -69,15 +69,21 @@ component App:
   action remove(id: string):
     notes = notes.filter(n => n.id != id)
   view:
-    section:
+    row:
       for n in notes key=n.id:
-        row delete=remove(n.id):
+        column delete=remove(n.id):
           text n.title
 ---
 == lower-dialog-role
 component App:
   view:
     box role="dialog" aria-label="dialog"
+---
+== lower-dialog-unnamed
+component App:
+  view:
+    dialog:
+      h2 "Settings"
 ---
 == lower-empty-path-parameter
 routes nav:
@@ -160,6 +166,11 @@ component App:
               text "● Clock"
           column:
             text e.name
+---
+== lower-image-unnamed
+component App:
+  view:
+    image "/harbour.png"
 ---
 == lower-key-position
 component App:
@@ -302,6 +313,60 @@ component App:
       for t in terms.rows key=t:
         text t
 ---
+== lower-byte-bound
+type Post = {
+  title: string, // 1 to 120 bytes.
+}
+type Posted = { ok: bool }
+source post(args: Post) -> Posted:
+  url "https://desk.example/post"
+  method "POST"
+  body json
+component App:
+  state title = ""
+  mutation posted as shape Posted
+  action write(v: string):
+    title = v
+  action publish:
+    send posted = post(Post(title=title))
+  view:
+    column:
+      input value=title input=write maxlength=120 aria-label="Title"
+      button "Post" press=publish
+      if failed(posted):
+        text "Not posted. Try again."
+---
+== lower-shared-then
+type Reply = { ok: bool }
+source reserve(id: string) -> Reply:
+  url "https://tools.example/reserve"
+  method "POST"
+  body json
+source cancel(id: string) -> Reply:
+  url "https://tools.example/cancel"
+  method "POST"
+  body json
+component App:
+  state note = ""
+  mutation reserved as shape Reply then answered
+  mutation cancelled as shape Reply then answered
+  action hold:
+    send reserved = reserve("t1")
+  action drop:
+    send cancelled = cancel("t1")
+  action answered:
+    if match reserved { case some(r) => r.ok, case none => false }:
+      note = "Reserved"
+    elif match cancelled { case some(r) => r.ok, case none => false }:
+      note = "Cancelled"
+  view:
+    column:
+      button "Reserve" press=hold
+      button "Cancel" press=drop
+      if failed(reserved) || failed(cancelled):
+        text "No connection. Try again."
+      text note
+---
 == lower-stale-answer
 source oneNote(id: string) -> string:
   url "https://notes.example/notes/{id}"
@@ -399,6 +464,29 @@ component App:
         scroll flex=1:
           text "body"
 ---
+== lower-row-above-tabs
+routes nav:
+  tab home "/"
+  tab more "/more"
+component App:
+  state offline = true
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main height="100%" navigationKey=`${top(nav).id}`:
+      column flex=1 navigationKey=`${top(nav).id}`:
+        text "Page"
+      if offline:
+        row padding=8:
+          text "No connection"
+      row role="tablist":
+        button role="tab" press=pick("home"):
+          image "symbol:home"
+          text "Home"
+        button role="tab" press=pick("more"):
+          image "symbol:list"
+          text "More"
+---
 == lower-search-tab-last
 routes nav:
   tab home "/"
@@ -459,12 +547,12 @@ component App:
 == lower-symbol-alias
 component A:
   view:
-    image "symbol:x" width="2em"
+    image "symbol:x" width="2em" alt="Close"
 ---
 == lower-symbol-tint
 component App:
   view:
-    image "symbol:add" -exact-tint-color="light-dark(#123456,#abcdef)"
+    image "symbol:add" -exact-tint-color="light-dark(#123456,#abcdef)" alt="Add"
 ---
 == lower-symbol-unknown
 type Action = { label: string, icon: string }

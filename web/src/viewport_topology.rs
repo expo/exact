@@ -19,6 +19,7 @@ pub(super) enum Field {
     ReducedMotion,
     ReducedTransparency,
     DisplayMode,
+    Fullscreen,
     KeyboardHeight,
     SafeArea(&'static str, &'static str),
     Posture,
@@ -37,13 +38,14 @@ pub(super) const FRAME: [&str; 4] = ["x", "y", "width", "height"];
 pub(super) const VISUAL: [&str; 5] = ["width", "height", "offsetLeft", "offsetTop", "scale"];
 
 impl Field {
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 20] = [
         Self::PixelRatio,
         Self::ColorScheme,
         Self::Contrast,
         Self::ReducedMotion,
         Self::ReducedTransparency,
         Self::DisplayMode,
+        Self::Fullscreen,
         Self::KeyboardHeight,
         Self::SafeArea("safeAreaTop", "top"),
         Self::SafeArea("safeAreaRight", "right"),
@@ -73,6 +75,7 @@ impl Field {
                 ("prefersReducedTransparency", "platformReducedTransparency")
             }
             Self::DisplayMode => ("displayMode", "platformDisplayMode"),
+            Self::Fullscreen => ("fullscreen", "platformFullscreen"),
             Self::KeyboardHeight => ("keyboardHeight", "platformKeyboardHeight"),
             Self::Posture => ("devicePosture", "platformDevicePosture"),
             Self::Horizontal => (
@@ -159,7 +162,7 @@ impl Field {
                     Contrast::default().keyword()
                 )
             }
-            Self::ReducedTransparency | Self::ReducedMotion => {
+            Self::ReducedTransparency | Self::ReducedMotion | Self::Fullscreen => {
                 format!("typeof {input}==='boolean'")
             }
             Self::Hover | Self::AnyHover => format!("({input}==='hover'||{input}==='none')"),
@@ -234,6 +237,10 @@ impl<'a> Watches<'a> {
             include_str!("viewport-window.js"),
         );
         script.push_if(
+            self.reads.reads("fullscreen"),
+            include_str!("viewport-fullscreen.js"),
+        );
+        script.push_if(
             self.reads.reads("devicePixelRatio"),
             include_str!("viewport-resolution.js"),
         );
@@ -300,6 +307,8 @@ impl<'a> Watches<'a> {
                     field.names().0
                 )
                 .unwrap();
+            } else if matches!(field, Field::Fullscreen) {
+                write!(script, "const {watcher}=watchFullscreen({changed});").unwrap();
             } else if matches!(field, Field::PixelRatio) {
                 write!(
                     script,

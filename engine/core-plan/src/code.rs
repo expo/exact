@@ -36,9 +36,9 @@ pub(crate) use wheel::conditional_wheel_veto;
 pub use wheel::wheel_consumption;
 
 pub(crate) fn non_key_stop(plan: &exact_plan::Plan) -> bool {
-    use exact_plan::EventKind::{Key, Keycapture};
+    use exact_plan::EventKind::{Key, Keycapture, Keyup};
     plan.handlers.iter().any(|h| {
-        !matches!(h.event, Key | Keycapture)
+        !matches!(h.event, Key | Keycapture | Keyup)
             && action_command(plan, h.action, |name, _| name == "stopPropagation")
     })
 }
@@ -51,7 +51,10 @@ pub fn bubbling_keys(
 ) -> alloc::collections::BTreeSet<exact_plan::ActionsId> {
     plan.handlers
         .iter()
-        .filter(|h| h.event == exact_plan::EventKind::Key)
+        .filter(|h| {
+            use exact_plan::EventKind::{Key, Keyup};
+            matches!(h.event, Key | Keyup)
+        })
         .filter(|h| {
             let params = plan.action(h.action).params;
             params.len > h.args.len + 1
@@ -134,10 +137,17 @@ pub fn clipboard_command(plan: &exact_plan::Plan, name: &str) -> bool {
     clipboard_command_for::<true>(plan, name)
 }
 
+const COPY_TEXT: &str = "copyText";
+
+/// A module alias can shadow the built-in command, even when it writes to the clipboard.
+pub fn builtin_clipboard_command(plan: &exact_plan::Plan) -> Option<&'static str> {
+    clipboard_command_for::<false>(plan, COPY_TEXT).then_some(COPY_TEXT)
+}
+
 fn clipboard_command_for<const PACKAGES: bool>(plan: &exact_plan::Plan, name: &str) -> bool {
     match plan.module_named(name) {
         Some(row) => PACKAGES && clipboard_module(plan, row),
-        None => name == "copyText",
+        None => name == COPY_TEXT,
     }
 }
 
@@ -147,7 +157,7 @@ pub fn clipboard_writer_required(plan: &exact_plan::Plan) -> bool {
 }
 
 fn clipboard_required_for<const PACKAGES: bool>(plan: &exact_plan::Plan) -> bool {
-    if plan.modules.is_empty() && !plan.strings.iter().any(|s| s == "copyText") {
+    if plan.modules.is_empty() && !plan.strings.iter().any(|s| s == COPY_TEXT) {
         return false;
     }
     native_action_entries(plan).any(|action| {

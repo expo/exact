@@ -20,7 +20,8 @@
 # One step covers smooth reveals that follow a growing end of a plain UIKit list (LLP 1172.002 E7).
 # One step covers sectioned menus, alerts whose actions follow the state, round inline backgrounds and photo pinches in their own coordinates.
 # One step covers the button, menu and dialog work that is under way side by side (LLP 1172.002).
-applier_lines = 21000
+# One step covers the line heights of mixed paragraphs and editors in a font with a line gap (LLP 1172.001).
+applier_lines = 21500
 # The full Swift host also covers keyboard layout, gesture delivery and scroll reporting.
 # One step covers the share presenter and bar menus. Device product byte ceilings live in apple/ledger.toml.
 # One step covers native link context menus and their shared action reader.

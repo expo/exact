@@ -1070,6 +1070,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     .iter()
                     .all(|(name, args)| match (name.as_str(), args.as_slice()) {
                         ("close", []) => true,
+                        ("close", [id, ..])
+                            if state
+                                .names_search
+                                .zip(id.as_str())
+                                .is_some_and(|(names, id)| names(&self.plan, id)) =>
+                        {
+                            true
+                        }
                         ("showModal" | "close", [id, ..]) => ok(id, Modal),
                         ("showPopover", [id, Value::Option(None)]) | ("hidePopover", [id]) => {
                             ok(id, Popover)

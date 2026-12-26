@@ -900,8 +900,11 @@ pub(crate) fn split(
             event: mouse.event || plan.facts.tab_keys.menus(),
             ..mouse
         };
-        let guarded = !plan.route_guards.is_empty()
-            && String::from_utf8_lossy(markup).contains(crate::routes::requests::GUARDED_HEAD);
+        let guarded = !plan.route_guards.is_empty() && {
+            use crate::routes::requests::{GUARDED_HEAD, GUARDED_REQUEST_HEAD};
+            let markup = String::from_utf8_lossy(markup);
+            markup.contains(GUARDED_HEAD) || markup.contains(GUARDED_REQUEST_HEAD)
+        };
         let boot = if let Some(codec) = &census.shell_codec {
             let codec = if cold.launch { LAUNCH_CODEC } else { codec };
             let start = starts.get(file.as_str()).copied().filter(|_| apart);

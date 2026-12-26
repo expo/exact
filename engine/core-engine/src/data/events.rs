@@ -14,7 +14,12 @@ pub enum StreamTurn {
     Subscribe,
     Open(ActionsId),
     Event(String, ActionsId),
+    /// A test's value for every resource that reads the call.
+    #[cfg(exact_engine_development)]
     Sample(Value),
+    /// The latest value of a test's call, for the resources that joined it.
+    #[cfg(exact_engine_development)]
+    Join,
     /// The connection dropped and another one will open.
     Lost,
     End(Option<Why>, Option<ActionsId>),
@@ -326,10 +331,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let turn = session.stream_event(cap.record, None, *action);
                 (Some(*action), turn.map(|changed| (changed, None)))
             }
-            StreamTurn::Sample(value) => {
-                let turn = session.publish_module_value(cap.record, value.clone(), None);
-                (None, turn.map(|changed| (changed, None)))
-            }
+            #[cfg(exact_engine_development)]
+            StreamTurn::Sample(value) => (None, self.sample_readers(cap, value)),
+            #[cfg(exact_engine_development)]
+            StreamTurn::Join => match self.sample_joined(cap) {
+                Some(sampled) => (None, sampled),
+                None => return Verdict::Dropped,
+            },
             StreamTurn::Event(json, action) => {
                 let Some(value) = session.decode_http(cap.record, json.as_bytes()) else {
                     return Verdict::ReplyRefused;
@@ -345,7 +353,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let failure = why
                     .as_ref()
                     .map(|(code, why)| WorkFailure::new(code, why, ""));
-                (*action, session.end_stream(cap.record, failure, *action))
+                #[cfg(exact_engine_development)]
+                let ended = self.end_readers(cap, failure, *action);
+                #[cfg(not(exact_engine_development))]
+                let ended = session.end_stream(cap.record, failure, *action);
+                (*action, ended)
             }
         };
         let (changed, refused) = result.unwrap_or_else(|error| (Vec::new(), Some(error)));

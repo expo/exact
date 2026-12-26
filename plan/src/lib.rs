@@ -39,6 +39,7 @@ mod family_name;
 mod fetch_body;
 mod functions;
 mod lives;
+mod looks;
 mod mutation_failures;
 mod refusal;
 mod sheets;
@@ -735,9 +736,7 @@ impl Plan {
                 field: "node",
             });
         }
-        // A look is `:hover` (1) or `:focus-visible` (2): `:active` (0) lowers
-        // to the press paint (LLP 1121 D8).
-        if let Some(i) = self.looks.iter().position(|l| !(1..=2).contains(&l.state)) {
+        if let Some(i) = self.looks.iter().position(|l| !l.has_state()) {
             return Err(PlanError::BadReference {
                 table: "looks",
                 row: i as u32,

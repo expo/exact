@@ -456,6 +456,7 @@ fn build_window_fixture(
             "App.swift" => entry.clone(),
             "Input.swift" if live => mail::window_input(&root, "MailWheelWindow"),
             "Input.swift" if name == "ListWindows" => mail::window_input(&root, "PageWindow"),
+            "Input.swift" if name == "ListScreen" => mail::window_input(&root, "ScreenWindow"),
             "Input.swift" if name == "ListWeights" => mail::window_input(&root, "LabelScaleWindow"),
             "Input.swift" if name == "Words" => mail::window_input(&root, "WordsWindow"),
             "Input.swift" if name == "ListEditorEvents" => {
@@ -554,6 +555,8 @@ fn build_window_fixture(
         ),
         (selected.archive_plan.images, "Images"),
         (selected.tier2, "GlyphText"),
+        (selected.definitions, "Definitions"),
+        (selected.definitions && selected.tier2, "GlyphDefinitions"),
         (selected.character_ranges, "CharacterRange"),
         (selected.vectors, "Vectors"),
         (selected.custom_fonts, "Fonts"),
@@ -617,6 +620,7 @@ fn build_window_fixture(
         "ListFileDrop" | "Paste" | "PasteDirect" => Some("-lLocalReader"),
         "Activation" => Some("-lLocalAsker"),
         "Streams" => Some("-lLocalDeck"),
+        "Definitions" => Some("-lExactDictionary"),
         _ => None,
     } {
         compile
@@ -685,6 +689,10 @@ fn run_window<'a>(home: &tempfile::TempDir, name: &str, args: impl IntoIterator<
     let stderr = String::from_utf8_lossy(&result.stderr);
     if name == "ListProtocol" && result.status.success() {
         assert!(stderr.contains("CommitRefused"), "{stderr}");
+    }
+    if name == "ListScreen" && result.status.success() {
+        let refused = stderr.matches("this window cannot enter full screen now");
+        assert_eq!(refused.count(), 4, "{stderr}");
     }
     if !result.status.success() || (name == "Fieldbook" && stderr.contains("exact-macos refusal:"))
     {

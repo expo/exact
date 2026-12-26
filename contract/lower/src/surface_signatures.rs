@@ -1,4 +1,4 @@
-//! Checked surface argument types for source-based publication.
+//! Checked surface argument types for a host's build.
 
 use crate::{LowerError, Lowerer};
 use contract_syntax::{Expr, Span};
@@ -43,6 +43,20 @@ enum Position {
 }
 
 impl SurfaceType {
+    /// What a refusal calls the type. It is empty for an unknown one.
+    pub fn word(&self) -> &'static str {
+        match self {
+            Self::Number => "number",
+            Self::String | Self::Enum(_) => "string",
+            Self::Bool => "boolean",
+            Self::Option => "value that may be absent",
+            Self::List(_) | Self::NestedList => "list",
+            Self::Record(_) | Self::NestedRecord => "record",
+            Self::Unit | Self::Action => "unit",
+            Self::Unknown => "",
+        }
+    }
+
     fn checked(ty: &Ty, shapes: &Shapes, position: Position) -> Self {
         match ty {
             Ty::Number | Ty::Id(_, contract_syntax::IdCarrier::Number) => Self::Number,
@@ -91,28 +105,27 @@ impl Lowerer<'_> {
             Expr::Call(n, args, _) => (n, args),
             _ => return crate::err("lower-surface", "a surface is a name or `name(args)`", span),
         };
-        let capture = self
-            .sites
-            .as_ref()
-            .is_some_and(|sites| sites.surface_signatures.is_some());
-        let signature = if capture {
-            let checked = instance
-                .and_then(|instance| self.types.components[0].surface_arguments(instance, span))
-                .filter(|checked| checked.len() == args.len())
-                .ok_or_else(|| LowerError {
-                    id: "lower-surface-signature",
-                    message: format!("Drawer {name}: place the call on a canvas with a checked argument signature"),
-                    span,
-                })?;
-            Some(
-                checked
-                    .iter()
-                    .map(|ty| SurfaceType::checked(ty, &self.types.shapes, Position::Argument))
-                    .collect(),
-            )
-        } else {
-            None
-        };
+        let sites = self.sites.as_ref();
+        let sites = sites.filter(|sites| sites.surface_signatures.is_some());
+        let checked = sites
+            .and(instance)
+            .and_then(|instance| self.types.components[0].surface_arguments(instance, span))
+            .filter(|checked| checked.len() == args.len());
+        if checked.is_none() && sites.is_some_and(|sites| sites.needs_signatures) {
+            return Err(LowerError {
+                id: "lower-surface-signature",
+                message: format!(
+                    "Drawer {name}: place the call on a canvas with a checked argument signature"
+                ),
+                span,
+            });
+        }
+        let signature = checked.map(|checked| {
+            checked
+                .iter()
+                .map(|ty| SurfaceType::checked(ty, &self.types.shapes, Position::Argument))
+                .collect()
+        });
         let mut codes = Vec::with_capacity(args.len());
         for arg in args {
             let (name, value) = match arg {

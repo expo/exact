@@ -22,6 +22,8 @@ pub struct ArgSpec {
     pub name: &'static str,
     pub kind: ArgKind,
     pub positional: bool,
+    /// Whether it may stand more than once.
+    pub many: bool,
     pub omit_if_absent: bool,
     pub required: bool,
     pub help: &'static str,
@@ -160,6 +162,9 @@ impl OpSpec {
             out.push('>');
             if !a.required {
                 out.push(']');
+            }
+            if a.many {
+                out.push_str("...");
             }
         }
         for flag in self.flags {

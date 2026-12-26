@@ -11,7 +11,7 @@ fn main() -> Result<(), String> {
     if !plan.sources.is_empty() || !exact_core_link::reader::selected(&plan) {
         return Err("the trial requires a local document".into());
     }
-    let docs = match args.next() {
+    let docs: exact_linux::desktop::reader::Documents = match args.next() {
         None => {
             let app = exact_linux_api::describe(root, &plan, false)?;
             return present(app, plan, false, |_| Ok(()));

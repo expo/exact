@@ -221,6 +221,19 @@ fn row_cardinality_is_a_separate_verification_finding() {
     std::fs::write(&path, &text).unwrap();
     let (plan, ordinary) = contract::compile_warned(&text);
     let checked = contract::check_termination(&plan.unwrap(), &path).unwrap();
+    // The verifier walks the plan of a session without a host, which names its platform.
+    let page = "type Page = { platform: string }\n";
+    let reads = text.replacen(
+        "  state items",
+        "  resource page = exactPage() as shape Page\n  state items",
+        1,
+    );
+    std::fs::write(&path, format!("{page}{reads}")).unwrap();
+    let mut session = contract::CompileSession::for_target(None);
+    let (walked, _) = session.compile_path_for_verification(&path).unwrap();
+    assert_eq!(walked.page_platform(), Some("web"));
+    let read = contract::check_termination(&walked, &path).unwrap();
+    assert_eq!(read.warnings.len(), 1);
     std::fs::remove_dir_all(dir).unwrap();
     assert!(
         !ordinary.iter().any(|w| w.id == "lower-termination-bound"),
