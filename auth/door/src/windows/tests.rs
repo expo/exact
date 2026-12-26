@@ -23,6 +23,8 @@ pub(crate) enum Seed {
     ByOutcome,
     /// The requests and the sign-in of a window outlive it.
     KeepsWork,
+    /// The engines of a login that ended are still asked for their work.
+    AsksOn,
     /// The last window that closes takes its waiting edits with it.
     FencesLast,
 }
@@ -383,8 +385,10 @@ fn a_failed_sign_out_is_judged_by_the_login_record() {
     let world = World::new();
     let mut app = App::signed_in(&world, Seed::None);
     let left = app.left;
-    world.store.backend().fail_write(SECRET, Fail::Refused);
+    let store = world.store.backend();
+    store.fail_write("auth.slot.", Fail::Refused);
     app.press(A, "sign-out");
+    assert!(!store.fails(), "a sign-out deletes the login's token");
     assert_eq!(app.left, left + 1);
     assert_eq!([A, B].map(|id| app.notes(id)), [[""; 0]; 2]);
 }
@@ -474,6 +478,110 @@ fn a_closed_windows_work_is_not_handed_out() {
         },
         &[(Seed::KeepsWork, "a closed window asks")],
     );
+}
+
+/// A window that asks for its profile, answered that the token expired: a refresh step waits.
+fn expire(app: &mut App<'_>, id: u64) {
+    app.holds = true;
+    app.open(id);
+    app.settle();
+    let work = app.held.pop().expect("the window asks for its profile");
+    let expired = Reply::Response {
+        status: 401,
+        headers: vec![],
+        body: vec![],
+    };
+    assert_eq!(
+        app.door.deliver(work.capability(), expired),
+        Verdict::Queued
+    );
+}
+
+#[test]
+fn nothing_more_is_asked_for_a_login_that_ended() {
+    seeded(
+        |seed| {
+            let world = World::new();
+            let mut app = App::signed_in(&world, seed);
+            expire(&mut app, 5);
+            // The new window hears its account, and the first signs out, in one pump.
+            app.open(1);
+            app.post(A, "sign-out", None);
+            app.door.pump();
+            assert!(app.door.leaving());
+            let work = app.door.take_work();
+            assert!(work.is_empty(), "an ended login asks: {work:?}");
+            let steps = app.door.take_refresh();
+            assert!(steps.is_empty(), "an ended login refreshes: {steps:?}");
+            app.settle();
+            assert_eq!(app.states(), ["signed-out"; 4]);
+        },
+        &[(Seed::AsksOn, "an ended login asks")],
+    );
+}
+
+#[test]
+fn a_closed_window_waits_for_no_refresh() {
+    seeded(
+        |seed| {
+            let world = World::new();
+            let mut app = App::signed_in(&world, seed);
+            expire(&mut app, 5);
+            app.close(5);
+            let steps = app.door.take_refresh();
+            assert!(steps.is_empty(), "a closed window refreshes: {steps:?}");
+            app.settle();
+        },
+        &[(Seed::KeepsWork, "a closed window refreshes")],
+    );
+}
+
+#[test]
+fn a_window_that_closes_while_the_account_opens_stays_closed() {
+    let world = World::new();
+    let mut app = App::signed_in(&world, Seed::None);
+    app.close(A);
+    app.close(B);
+    app.settle();
+    app.open(A);
+    app.open(B);
+    assert_eq!(app.door.phase(), Phase::Starting);
+    app.close(A);
+    app.settle();
+    assert!(app.door.window(A).is_none());
+    app.add(B, "b2");
+    assert_eq!(app.notes(B), ["a1", "b1", "b2"]);
+}
+
+/// A sign-out needs the lease, so none comes between an answer and the file that keeps it.
+#[test]
+fn an_answer_is_kept_before_the_lease_is_let_go() {
+    let profile = "else empty(subject=\"\")";
+    let world = World::with(|source| source.replace(profile, &format!("{profile} keep")));
+    let mut app = App::launch(&world, Seed::None);
+    app.open(A);
+    app.holds = true;
+    app.press(A, "sign-in");
+    let work = app.held.pop().expect("the window asks for its profile");
+    let accounts = world.base().join("Accounts");
+    let kept = move || {
+        let mut accounts = std::fs::read_dir(&accounts).unwrap();
+        accounts.any(|account| account.unwrap().path().join("kept.exkp").exists())
+    };
+    assert!(!kept());
+    let released = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = released.clone();
+    let store = world.store.backend();
+    store.at_release(move || seen.lock().unwrap().push(kept()));
+    let body = br#"{"subject":"alice"}"#.to_vec();
+    let reply = Reply::Response {
+        status: 200,
+        headers: vec![],
+        body,
+    };
+    let verdict = app.door.hand_reply(work.capability(), reply);
+    assert_eq!(verdict, Verdict::Accepted);
+    assert_eq!(*released.lock().unwrap(), [true]);
 }
 
 #[test]

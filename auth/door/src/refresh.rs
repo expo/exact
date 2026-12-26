@@ -143,6 +143,16 @@ impl Refreshes {
         self.landed = None;
     }
 
+    /// Let go of the parked requests of window `id`. A step that no request waits for any more,
+    /// and that the host did not take yet, is not run.
+    pub(crate) fn forget(&mut self, id: u64) {
+        self.parked
+            .retain(|parked| parked.work.capability.window() != id);
+        if self.parked.is_empty() {
+            self.steps.clear();
+        }
+    }
+
     fn visit(&mut self) {
         #[cfg(debug_assertions)]
         {

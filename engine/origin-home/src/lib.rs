@@ -199,6 +199,12 @@ impl<E: Reader> Home<E> {
         }
     }
 
+    /// The open windows.
+    pub fn windows(&self) -> impl Iterator<Item = u64> + '_ {
+        let open = self.windows.iter().filter(|(_, window)| !window.closed);
+        open.map(|(id, _)| *id)
+    }
+
     /// Window `id` closed. Its admitted edits are still saved.
     pub fn close(&mut self, id: u64) {
         self.returned();

@@ -115,6 +115,8 @@ pub struct Hooked {
     pub leases: AtomicUsize,
     busy: AtomicUsize,
     fail: Mutex<Option<(&'static str, Fail)>>,
+    /// Run at the end of each lease, while it is still held.
+    released: Mutex<Option<Box<dyn Fn() + Send>>>,
     unconfirmed: AtomicBool,
     /// Every flight is granted, as a store that keeps none would.
     pub flightless: AtomicBool,
@@ -142,6 +144,7 @@ impl Hooked {
             leases: AtomicUsize::new(0),
             busy: AtomicUsize::new(0),
             fail: Mutex::default(),
+            released: Mutex::default(),
             unconfirmed: AtomicBool::new(false),
             flightless: AtomicBool::new(false),
         }
@@ -170,6 +173,16 @@ impl Hooked {
     /// kept past the wait does.
     pub fn refuse_leases(&self, count: usize) {
         self.busy.store(count, Ordering::SeqCst);
+    }
+
+    /// Whether the write that [`Self::fail_write`] waits for has not come yet.
+    pub fn fails(&self) -> bool {
+        self.fail.lock().unwrap().is_some()
+    }
+
+    /// Run `hook` at the end of each lease from now on, while it is still held.
+    pub fn at_release(&self, hook: impl Fn() + Send + 'static) {
+        *self.released.lock().unwrap() = Some(Box::new(hook));
     }
 
     /// Run `hook` before the lease asked for after the next `skip`, waiting or not.
@@ -255,6 +268,14 @@ impl LeasedBackend for Hooked {
 struct HookedLease<'a, L> {
     inner: L,
     store: &'a Hooked,
+}
+
+impl<L> Drop for HookedLease<'_, L> {
+    fn drop(&mut self) {
+        if let Some(hook) = &*self.store.released.lock().unwrap() {
+            hook();
+        }
+    }
 }
 
 impl<L: CredentialLease> CredentialLease for HookedLease<'_, L> {

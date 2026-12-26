@@ -389,6 +389,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
         }
         self.work.retain(|work| work.capability.window() != id);
         self.calls.retain(|call| call.capability.window() != id);
+        self.refresh.forget(id);
         if (self.attempt.as_ref()).is_some_and(|attempt| asking(&attempt.call) == id) {
             self.drop_sign_in();
         }
@@ -680,7 +681,15 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         // Answering a call can deliver to the engine and release more work and calls.
         loop {
             self.collect_work();
-            if !self.answer_calls() {
+            let answered = self.answer_calls();
+            // The engines of a login that ended are asked nothing more.
+            let ended = self.leaving();
+            #[cfg(test)]
+            let ended = ended && self.seed != Seed::AsksOn;
+            if ended {
+                return;
+            }
+            if !answered {
                 break;
             }
         }
@@ -973,6 +982,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
     /// handed out meanwhile.
     fn depart(&mut self) {
         self.drop_sign_in();
+        self.refresh.detach();
         self.leaving.get_or_insert_default();
     }
 
@@ -1013,11 +1023,11 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
     /// engine posts, is answered or sends from now on is refused, on the writer's thread too.
     fn retire(&mut self) {
         self.live.fetch_add(1, SeqCst);
-        self.refresh.detach();
-        match W::LEAVES_FIRST {
-            true => self.depart(),
-            false => self.leave(),
+        if W::LEAVES_FIRST {
+            return self.depart();
         }
+        self.refresh.detach();
+        self.leave();
     }
 
     /// Whether the committed login is not the one the engine shows: another account, the

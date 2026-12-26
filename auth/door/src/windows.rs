@@ -206,6 +206,11 @@ impl Windows for Many {
         select: Select<'_>,
         account: &Account<'_>,
     ) -> Result<(), String> {
+        // The window that the partition started with may have closed since.
+        let open = |id: &u64| self.open.contains_key(id);
+        for closed in home.windows().filter(|id| !open(id)).collect::<Vec<_>>() {
+            home.close(closed);
+        }
         let mut opened = Ok(());
         for (&id, url) in &self.open {
             if home.window(id).is_none() {
