@@ -379,12 +379,16 @@ impl ClassRows<'_> {
         }
     }
 
+    /// What an element's class writes.
+    pub(crate) fn classed(&self, attrs: &[Attr]) -> Vec<Attr> {
+        let class = self.expand(&self.own(attrs)).ok().flatten();
+        class.map(|(_, rows)| rows).unwrap_or_default()
+    }
+
     /// What an element's class and then its own attributes write; the last of a name counts.
     pub(crate) fn written(&self, attrs: &[Attr]) -> Vec<Attr> {
-        let own = self.own(attrs);
-        let class = self.expand(&own).ok().flatten();
-        let mut rows = class.map(|(_, rows)| rows).unwrap_or_default();
-        rows.extend(own.iter().cloned());
+        let mut rows = self.classed(attrs);
+        rows.extend(self.own(attrs).iter().cloned());
         rows
     }
 }
@@ -1250,7 +1254,7 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
         counts.push((before, texts.clone()));
     }
     let written = class.written(attrs);
-    let parts = if cell::own_display(&written).is_some() {
+    let parts = if cell::own_layout(&written).is_some() {
         parts
     } else {
         let align = written.into_iter().rfind(|a| a.name == "align-items");

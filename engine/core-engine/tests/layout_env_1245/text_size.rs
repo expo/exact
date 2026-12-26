@@ -269,38 +269,118 @@ fn a_grouped_value_moves_below_its_title_as_in_a_value_cell() {
     }
 }
 
-/// Two texts in the author's own columns stay in them, a class's alignment holds for the pair, and
-/// the Mac keeps a value beside its title.
+/// The frames of the title and the value in a grouped row. `parts` are the row's lines.
+fn grouped_pair(
+    attrs: &str,
+    parts: &[&str],
+    column: StyleColumn,
+    font: f32,
+) -> ((f32, f32, f32, f32), (f32, f32, f32, f32)) {
+    let parts = parts.join("\n          ");
+    let plan = compile(&format!(
+        "style Lined:\n  align-items=\"flex-start\"\nstyle Boxy:\n  display=\"grid\"\nstyle Grow:\n  flex=1\nstyle Cut:\n  white-space=\"nowrap\"\ncomponent App:\n  state on = true\n  action flip:\n    on = !on\n  view:\n    list listStyle=\"inset-grouped\":\n      section:\n        row{attrs}:\n          {parts}\n"
+    ));
+    let mut sample = sample_at(390., 844.);
+    sample.font = font;
+    let mut engine = text_engine(&plan, sample.viewport(), column);
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    (
+        node_frame(&mut engine, &scene, "title"),
+        node_frame(&mut engine, &scene, "value"),
+    )
+}
+
+const TITLE: &str = "text \"Title\" testId=\"title\"";
+const VALUE: &str = "text \"Value\" testId=\"value\"";
+
+/// Two texts in the author's own columns stay in them, the row's direction, gap and alignment hold,
+/// and the Mac keeps a value beside its title.
 #[test]
 fn a_grouped_row_keeps_the_layout_its_author_gave_it() {
-    let row = |attrs: &str, title: &str, value: &str, column: StyleColumn, font: f32| {
-        let plan = compile(&format!(
-            "style lined:\n  align-items=\"flex-start\"\nstyle boxy:\n  display=\"grid\"\ncomponent App:\n  view:\n    list listStyle=\"inset-grouped\":\n      section:\n        row{attrs}:\n          text \"Title\" testId=\"title\"{title}\n          text \"Value\" testId=\"value\"{value}\n"
-        ));
-        let mut sample = sample_at(390., 844.);
-        sample.font = font;
-        let mut engine = text_engine(&plan, sample.viewport(), column);
-        engine.open("/").unwrap();
-        let mut scene = Snapshot::default();
-        sync_snapshot(&mut engine, &mut scene);
-        (
-            node_frame(&mut engine, &scene, "title"),
-            node_frame(&mut engine, &scene, "value"),
-        )
-    };
     let ios = StyleColumn::Ios;
-    for font in [17., 28.] {
-        let (title, value) = row("", " flex=1", " flex=1", ios, font);
-        assert_eq!((title.2, title.1), (value.2, value.1), "halves at {font}");
-        let (title, value) = row(" class=boxy", "", "", ios, font);
-        assert_eq!((title.2, title.0), (value.2, value.0), "a grid at {font}");
-    }
-    let (title, value) = row(" class=lined", " font-size=34", "", ios, 17.);
-    assert!(
-        value.0 > title.0 && value.1 == title.1,
-        "{title:?} {value:?}"
+    let (title, value) = (
+        |more: &str| format!("{TITLE}{more}"),
+        |more: &str| format!("{VALUE}{more}"),
     );
-    let long = " width=300";
-    let (title, value) = row("", "", long, StyleColumn::Mac, 17.);
-    assert!(value.0 >= title.0 + title.2, "{title:?} {value:?}");
+    for font in [17., 28.] {
+        let sometimes = format!("if on:\n            {}", value(" flex=1"));
+        for value in [value(" flex=1"), value(" class=Grow"), sometimes] {
+            let (title, value) = grouped_pair("", &[&title(" flex=1"), &value], ios, font);
+            assert_eq!((title.2, title.1), (value.2, value.1), "halves at {font}");
+        }
+        let (title, value) = grouped_pair(" class=Boxy", &[TITLE, VALUE], ios, font);
+        assert_eq!((title.2, title.0), (value.2, value.0), "a grid at {font}");
+        let (title, value) = grouped_pair(
+            " flex-direction=\"row-reverse\"",
+            &[TITLE, VALUE],
+            ios,
+            font,
+        );
+        assert!(
+            value.0 < title.0 && value.1 == title.1,
+            "reversed at {font}"
+        );
+    }
+    let snug = title(" flex-grow=0");
+    let (title_, value_) = grouped_pair(" gap=20", &[&snug, VALUE], ios, 17.);
+    assert_eq!(value_.0, title_.0 + title_.2 + 20.);
+    let (title_, value_) =
+        grouped_pair(" class=Lined", &[&title(" font-size=34"), VALUE], ios, 17.);
+    assert!(
+        value_.0 > title_.0 && value_.1 == title_.1,
+        "{title_:?} {value_:?}"
+    );
+    let (title_, value_) = grouped_pair("", &[TITLE, &value(" width=300")], StyleColumn::Mac, 17.);
+    assert!(value_.0 >= title_.0 + title_.2, "{title_:?} {value_:?}");
+}
+
+/// Where an author sizes a title or hides something beside it, the pair still stacks.
+#[test]
+fn a_grouped_value_moves_below_a_title_with_a_size_of_its_own() {
+    let long = "text \"A title that needs more than the line\" testId=\"title\"";
+    let title = |more: &str| format!("{long}{more}");
+    let chosen = format!(
+        "if on:\n            {}\n          else:\n            text \"Other\"",
+        title(" flex=1")
+    );
+    for (parts, name) in [
+        (vec![title(" flex=1"), VALUE.into()], "flex"),
+        (
+            vec![title(" class=Grow"), VALUE.into()],
+            "a class with flex",
+        ),
+        (
+            vec![title(" class=Cut white-space=\"normal\""), VALUE.into()],
+            "a cut taken back",
+        ),
+        (
+            vec![title(" flex=1"), format!("{VALUE} flex=\"none\"")],
+            "a fixed value",
+        ),
+        (
+            vec![title(" flex=1"), format!("{VALUE} width=60")],
+            "a wide value",
+        ),
+        (
+            vec![
+                title(""),
+                "text \"No\" display=\"none\"".into(),
+                VALUE.into(),
+            ],
+            "a hidden text",
+        ),
+        (vec![chosen, VALUE.into()], "a chosen title"),
+    ] {
+        let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+        for font in [17., 28.] {
+            let attrs = " requires=\"value-row\"";
+            let (title, value) = grouped_pair(attrs, &parts, StyleColumn::Ios, font);
+            assert!(
+                value.1 >= title.1 + title.3,
+                "{name} at {font}: {title:?} {value:?}"
+            );
+        }
+    }
 }

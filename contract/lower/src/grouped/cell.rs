@@ -61,13 +61,34 @@ pub(super) fn standard(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> bo
     lines(&texts(cx, children)) || text_stack(cx, children)
 }
 
-/// Where a row's `display` lays it out in the author's way.
-pub(super) fn own_display(written: &[contract_syntax::Attr]) -> Option<contract_syntax::Span> {
-    let display = written.iter().rfind(|a| a.name == "display");
-    match display.map(|a| &a.value) {
-        Some(Expr::Str(own, at)) if !["flex", "none"].contains(&own.as_str()) => Some(*at),
-        _ => None,
+/// Where and how a row's author lays it out in another way than the sheet does.
+pub(super) fn own_layout(
+    written: &[contract_syntax::Attr],
+) -> Option<(contract_syntax::Span, &'static str)> {
+    fn only(value: &Expr, plain: &[&str]) -> bool {
+        match value {
+            Expr::Str(value, _) => plain.contains(&value.as_str()),
+            Expr::Ternary(_, yes, no, _) => only(yes, plain) && only(no, plain),
+            Expr::None(_) => true,
+            _ => false,
+        }
     }
+    let other = |name: &str, plain: &[&str], why| {
+        let a = written.iter().rfind(|a| a.name == name)?;
+        (!only(&a.value, plain)).then(|| (a.value.span(), why))
+    };
+    other(
+        "display",
+        &["flex", "none"],
+        "the row has a `display` of its own",
+    )
+    .or_else(|| {
+        other(
+            "flex-direction",
+            &["row"],
+            "the row has a `flex-direction` of its own",
+        )
+    })
 }
 
 /// Whether `node` shows a text, at any depth.
@@ -96,20 +117,25 @@ pub(crate) fn value_row(
     if column_row(tag, expanded) {
         return Err((*span, "the row stacks its contents vertically"));
     }
-    if let Some(at) = own_display(expanded) {
-        return Err((at, "the row has a `display` of its own"));
+    if let Some(own) = own_layout(expanded) {
+        return Err(own);
     }
     let parts = texts(Some(cx), children);
-    let pair = |part: &'_ Node| match part {
-        Node::Element {
-            tag,
-            span: at,
-            children,
-            ..
-        } if tag == "row" && at == span => Some(children.clone()),
-        _ => None,
+    let pair = |part: &Node| -> Option<Vec<Node>> {
+        match part {
+            Node::Element {
+                tag,
+                span: at,
+                children,
+                ..
+            } if tag == "row" && at == span => {
+                Some(children.iter().filter(|c| !hidden(c)).cloned().collect())
+            }
+            _ => None,
+        }
     };
-    if let Some(pair) = parts.last().and_then(pair) {
+    let artwork = !parts.iter().rev().skip(1).any(worded);
+    if let Some(pair) = parts.last().and_then(pair).filter(|_| artwork) {
         match text_lines(&pair) {
             Some((2, 2)) => return Ok("the title and value are direct text children"),
             Some((1, 2)) => {
@@ -144,7 +170,7 @@ pub(crate) fn value_row(
     Err((
         *span,
         if count == 2 {
-            "its title and value both have a width of their own"
+            "its texts have a `flex` or `width` of their own"
         } else {
             "a value-row needs both a title and a value"
         },

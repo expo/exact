@@ -273,6 +273,26 @@ fn a_row_can_require_the_title_and_value_layout() {
             "both a title and a value",
         ),
         (
+            "row requires=\"value-row\"\n      row\n        text \"NEW\"\n      text \"A\"\n      text \"B\"",
+            "row\n",
+            "direct text children",
+        ),
+        (
+            "row requires=\"value-row\"\n      text \"A\" flex=1\n      text \"B\" flex=1",
+            "row requires",
+            "of their own",
+        ),
+        (
+            "row requires=\"value-row\" display=(on ? \"grid\" : \"flex\")\n      text \"A\"\n      text \"B\"",
+            "display",
+            "a `display` of its own",
+        ),
+        (
+            "row requires=\"value-row\" flex-direction=\"row-reverse\"\n      text \"A\"\n      text \"B\"",
+            "flex-direction",
+            "a `flex-direction` of its own",
+        ),
+        (
             "row requires=\"value-row\"\n      text \"A\"\n      text \"B\"\n      text \"C\"",
             "text \"C\"",
             "only one value",
