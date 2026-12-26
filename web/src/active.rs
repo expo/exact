@@ -563,8 +563,9 @@ impl Active {
                     "e=>{"
                 };
                 js.push_str(&format!(
-                    "attachEvent(n{node},{{{},press:{callback}e.stopPropagation();",
-                    events::event_field(handler.event).trim_start_matches(',')
+                    "attachEvent(n{node},{{{},press:{callback}{}",
+                    events::event_field(handler.event).trim_start_matches(','),
+                    events::stop(handler.event)
                 ));
             } else {
                 js.push_str(&format!("n{node}.onclick=e=>{{e.stopPropagation();"));

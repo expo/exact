@@ -132,6 +132,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         send_keys: plan.has_send_keys(),
         shared_derives: exact_core_eval::shares(plan),
         run_room: exact_core_plan::pads_runs(plan),
+        text_language: exact_core_plan::text_language(plan),
     }
 }
 
@@ -329,6 +330,9 @@ fn link_product<const EMIT: bool>(
     }
     if any || has("style.fit") {
         out.push_str(exact_plan::code_links::TEXT_FIT);
+    }
+    if reach == Reach::Development || exact_core_plan::text_language(p) {
+        out.push_str(exact_plan::code_links::TEXT_LANGUAGE);
     }
     let labels = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
     if labels && (reach == Reach::Development || exact_core_plan::pads_runs(p)) {
@@ -644,7 +648,7 @@ fn link_product<const EMIT: bool>(
     );
     let edges: Vec<_> = edges.into_iter().collect();
     let clipboard = native::clipboard_admission_link(p);
-    use exact_plan::EventKind::{Scroll, Scrolldragstart, Scrollend};
+    use exact_plan::EventKind::{Scroll, Scrolldragend, Scrolldragstart, Scrollend};
     let mut property_mask =
         layout_mask | (choices & KEYWORDS) | providers | rows | plan::native_bar(p) | plan::tabs(p);
     let mut select = |bit, needed| {
@@ -659,10 +663,12 @@ fn link_product<const EMIT: bool>(
     select(plan::WINDOWS, windows);
     select(
         plan::SCROLL_ACTIONS,
-        p.handlers
-            .iter()
-            .any(|h| matches!(h.event, Scroll | Scrollend | Scrolldragstart))
-            || plan::presentation::has_swipe_toggles(p),
+        p.handlers.iter().any(|h| {
+            matches!(
+                h.event,
+                Scroll | Scrollend | Scrolldragstart | Scrolldragend
+            )
+        }) || plan::presentation::has_swipe_toggles(p),
     );
     select(plan::DELIVERED, delivers);
     select(plan::PAINT_ORDER, plan::needs_paint_order(used));
@@ -678,10 +684,10 @@ fn link_product<const EMIT: bool>(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
-            || (android || apple) && (plan_uses_element_scroll(p) || leaves_app)
+            || (android || apple)
+                && (plan_uses_element_scroll(p) || leaves_app || has("command.fastSeek"))
             || apple
                 && [
-                    "command.fastSeek",
                     "command.requestPictureInPicture",
                     "command.exitPictureInPicture",
                     "send.commitTextRange",

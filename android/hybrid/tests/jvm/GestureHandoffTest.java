@@ -162,6 +162,7 @@ public final class GestureHandoffTest {
         CanvasHandoffTest.run();
         PressFeedbackTest.run();
         KeyboardDismissalTest.run();
+        ScrollDragsTest.run();
         PullRefreshTest.run();
         KeySurfaceTest.run();
         System.out.println("GestureHandoffTest passed");

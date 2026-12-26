@@ -429,6 +429,7 @@ fn callable(f: Stdlib) -> bool {
                 | Slice
                 | FirstGraphemes
                 | CanonicalLocale
+                | IsIdeographic
                 | Includes
         );
     (scalar || f.localized()) && matches!(expr::function(f), Disposition::Lowered(_))
@@ -440,7 +441,14 @@ fn live_call(f: Stdlib) -> bool {
     use Stdlib::*;
     matches!(
         f,
-        ToLowerCase | ToUpperCase | ReplaceAll | EncodeURIComponent | ToFixed | FormatDecimal
+        ToLowerCase
+            | ToUpperCase
+            | Normalize
+            | FoldAccents
+            | ReplaceAll
+            | EncodeURIComponent
+            | ToFixed
+            | FormatDecimal
     )
 }
 

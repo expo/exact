@@ -2,7 +2,7 @@
 use crate::font::{ParagraphFacts, SIZE};
 use crate::frame::{Frame, Grid, Rect};
 use crate::paint::{Label, Native, Quad, View};
-use crate::shaped::{fit, from_meta, Caption, Measurer};
+use crate::shaped::{fit, from_meta, language, Caption, Measurer};
 use exact_core_engine::TerminalNodeMeta;
 use exact_scene::{Text, TextStyle};
 use pangocairo::{cairo, pango};
@@ -39,7 +39,7 @@ impl Labels {
         let plain = TerminalNodeMeta::plain();
         let meta = |id| view.companion.node(id).unwrap_or(&plain);
         let run = |id, end, ink| {
-            let mut run = from_meta(meta(id), end, ink);
+            let mut run = from_meta(meta(id), end, ink, language(view.snapshot, id));
             if run.face.size <= 0. {
                 run.face.size = SIZE;
             }

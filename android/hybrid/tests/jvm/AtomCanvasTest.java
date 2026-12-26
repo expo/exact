@@ -116,10 +116,11 @@ public final class AtomCanvasTest {
     /** The width that the engine gets for the runs. */
     private static float measured() {
         var content = new StringBuilder();
-        var runs = bytes(18 * RUNS.length);
+        var runs = bytes(29 * RUNS.length);
         for (var run : RUNS) {
             content.append(run[1] == null ? run[0] : "\uFFFC" + run[1] + run[0]);
-            runs.putInt(content.length()).putFloat(16).putShort((short) 400).putShort((short) 0).putShort((short) 0).putFloat(0);
+            runs.putInt(content.length()).putFloat(16).putShort((short) 400).putShort((short) 0).putShort((short) 0).putFloat(0)
+                    .put(new byte[11]);
         }
         var out = new float[3];
         new PlanTextMeasurer(1, null, null).measureRuns(content.toString(), 16, 400, 0, false, 0, 0, false,

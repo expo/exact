@@ -318,7 +318,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     TextExport(..) => continue,
                     #[cfg(all(exact_native, any(exact_android_frames, exact_mac_frames)))]
                     Frame(..) => continue,
-                    #[cfg(any(not(exact_core_product), exact_audio_reports))]
+                    #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
                     SeekMedia(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_video_picture))]
                     FloatVideo(_) => continue,

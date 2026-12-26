@@ -527,7 +527,7 @@ impl Selected {
             || self.is_dynamic_core()
             || hooks.resident
             || hooks.delivery != swift_hooks::DeliveryHooks::None;
-        self.config.uikit.worker_haptics = hooks.worker_engine && needed;
+        self.config.worker_haptics = hooks.worker_engine && needed;
         needed
     }
 

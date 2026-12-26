@@ -71,6 +71,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if kind != Kind::Scroll || session.handler(id, EventKind::Scroll).is_some() {
             return None;
         }
+        // An action can ask for the position in the middle of a gesture.
+        if self.reads_scroll_metrics() {
+            return None;
+        }
         if const { SELECT & WINDOWS != 0 } && session.window_position(id).is_some() {
             return session.window_quiet_interval(id);
         }
@@ -495,12 +499,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let mut at = apply(offset, maximum)?;
                 #[cfg(exact_native)]
                 let reported = at;
-                // A window with no scroll listeners may be reporting a prefetch hint.
+                // A window that nobody reads may be reporting a prefetch hint.
                 let native = native_maximum
                     .filter(|_| {
                         (const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 })
                             && (session.handler(id, Scroll).is_some()
                                 || session.handler(id, Scrollend).is_some())
+                            || self.reads_scroll_metrics()
                     })
                     .map(|maximum| ScrollPosition {
                         offset: at.clamp(0., maximum),
@@ -608,26 +613,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 port.maximum
             }
         } else {
-            let (origin, client, side) = if horizontal {
-                (port.left, port.width, 1)
+            let (client, side) = if horizontal {
+                (port.width, 1)
             } else {
-                (port.top, port.height, 2)
+                (port.height, 2)
             };
             let padding = match style.padding[side] {
                 exact_core::style_ir::StyleValue::Length(units) => f64::from(units) / 64.,
                 _ => 0.,
             };
-            let order = session.reader().child_order(id);
-            let mut extent = 0.0_f64;
-            for child in (0..order.len()).filter_map(|i| core.layout_output(order.get(i)?)) {
-                let r = child.rect;
-                let edge = if horizontal {
-                    r.x + r.width
-                } else {
-                    r.y + r.height
-                };
-                extent = extent.max(f64::from(edge) / 64. - f64::from(origin));
-            }
+            let extent = Self::children_end(session, id, &port, horizontal);
             (extent + padding - f64::from(client)).max(0.)
         };
         // Hosts count from the left edge of the content. The engine keeps the distance from the
@@ -674,6 +669,29 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             previous.max(0.) != offset,
             prior_action,
         )))
+    }
+
+    /// Where the children of a scroller end, from the start of its port.
+    pub(crate) fn children_end(
+        session: &exact_core_plan::Session<DATA, SELECT>,
+        id: SlotId,
+        port: &exact_core::layout_seam::ScrollPort,
+        horizontal: bool,
+    ) -> f64 {
+        let core = session.core();
+        let origin = if horizontal { port.left } else { port.top };
+        let order = session.reader().child_order(id);
+        let mut extent = 0.0_f64;
+        for child in (0..order.len()).filter_map(|i| core.layout_output(order.get(i)?)) {
+            let r = child.rect;
+            let edge = if horizontal {
+                r.x + r.width
+            } else {
+                r.y + r.height
+            };
+            extent = extent.max(f64::from(edge) / 64. - f64::from(origin));
+        }
+        extent
     }
 
     fn scroll_action(

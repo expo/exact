@@ -34,7 +34,7 @@ mod mount;
 #[cfg(any(not(exact_core_product), exact_reveal_results))]
 mod reveals;
 #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
-pub use held::HeldCall;
+pub use held::OpenSwipe;
 mod root_font;
 mod selection;
 pub use selection::{direct, needs_session, plain_text_root};
@@ -141,11 +141,13 @@ struct State {
     #[cfg(exact_shared_derives)]
     shareable: exact_core_eval::Shareable,
     route_guards: Vec<guards::RouteGuardSpec>,
-    settled_guard_resources: BTreeSet<usize>,
+    settled: guards::Settled,
     open_modals: Vec<String>,
     commands: Vec<(String, Vec<Value>)>,
     #[cfg(any(not(exact_core_product), exact_reveal_results))]
     reveals: reveals::Waiting,
+    #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+    open_swipes: Vec<OpenSwipe>,
     dialog_host: Option<crate::AdmissionHost>,
     /// Whether an id can name a search field, which `close` ends like a dialog.
     names_search: Option<fn(&Plan, &str) -> bool>,
@@ -171,7 +173,15 @@ struct State {
     #[cfg(not(exact_core_no_std))]
     pending_direct_slots: Vec<(SlotsId, Value)>,
     #[cfg(not(exact_core_no_std))]
-    geometry_frames: hooks::Geometry,
+    action_geometry: hooks::Geometry,
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(exact_selection_events, not(exact_core_product))
+    ))]
+    selection_revision: u64,
+    /// What the plan's actions read from the last layout.
+    #[cfg(not(exact_core_no_std))]
+    layout_reads: LayoutReads,
     #[cfg(not(exact_core_no_std))]
     running_action: core::cell::Cell<Option<u32>>,
     #[cfg(not(exact_core_no_std))]
@@ -930,7 +940,7 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         if let Some(parts) = &mut self.siblings {
             parts.invalidate();
         }
-        self.state.geometry_frames.read(op, args, pc)
+        self.state.action_geometry.read(op, args, pc)
     }
     fn reads(&mut self) -> Option<&mut BTreeSet<usize>> {
         Some(&mut self.reads)

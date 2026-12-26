@@ -332,6 +332,11 @@ pub(super) fn project_vector_paint(
     };
     #[cfg(all(exact_core_product, not(exact_bound_path)))]
     let path = String::new();
+    // A `;` ends the outline, which cannot hold one, so a host reads again only the part that changed.
+    let path = match paint.and_then(|p| p.dashes.as_deref()) {
+        Some(dashes) => path + ";" + dashes,
+        None => path,
+    };
     let data = resolve_vector_paint(kind, site, row, paint, core, parent_site)?;
     super::publication::insert(
         sides,

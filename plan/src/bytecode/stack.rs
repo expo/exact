@@ -1243,3 +1243,18 @@ pub(crate) fn entry(p: &Plan) -> Option<Detail> {
     let tab = element(p.slot(p.router?).ty, "tabs")?;
     Some(Typed(element(tab, "stack")?))
 }
+
+/// The compiler's `Grapheme { segment: string, index: number }`, which the plan declares
+/// when it calls `graphemes`.
+pub(crate) fn grapheme(p: &Plan) -> Option<Detail> {
+    let at = p.types.iter().position(|row| {
+        row.kind == Kind::Record
+            && p.str(row.name) == "Grapheme"
+            && row
+                .fields
+                .iter()
+                .map(|field| (p.str(p.field(field).name), p.type_(p.field(field).ty).kind))
+                .eq([("segment", Kind::String), ("index", Kind::Number)])
+    })?;
+    Some(Typed(TypesId(at as u32)))
+}

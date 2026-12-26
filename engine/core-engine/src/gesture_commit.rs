@@ -200,6 +200,47 @@ mod tests;
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// Ends the drag that this scroller's start began, even when the page has since covered or
+    /// disabled the scroller. `value` holds the velocity on each axis, the offsets where it will
+    /// stop and whether it still moves.
+    #[cfg(all(exact_native, exact_scroll_drags))]
+    pub(super) fn dispatch_scroll_drag_end(
+        &mut self,
+        target: Target,
+        request: u64,
+        value: &str,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        let Some(&[vx, vy, left, top, settling]) = parse_n(value, 5).as_deref() else {
+            return Verdict::AppRefused;
+        };
+        if request != 0 || ![0., 1.].contains(&settling) {
+            return Verdict::AppRefused;
+        }
+        let dragged = Some((target.node, target.generation));
+        if self
+            .receiver
+            .scroll_drag
+            .take_if(|d| Some(*d) == dragged)
+            .is_none()
+        {
+            return Verdict::Dropped;
+        }
+        let event = EventKind::Scrolldragend;
+        let Some(id) = self.navigable(target, NativeEvent::ScrollDragEnd) else {
+            return Verdict::Dropped;
+        };
+        let offset = |n| Value::some(Value::Number(n));
+        let release = Value::record(vec![
+            Value::Number(vx),
+            Value::Number(vy),
+            offset(left),
+            offset(top),
+            Value::Bool(settling == 1.),
+        ]);
+        self.deliver_action(id, event, Some(release), writes)
+    }
+
     /// A release can follow a movement which covered or disabled its own target
     /// before the canvas received the resulting scene.
     #[cfg(all(exact_native, exact_canvas_pans))]

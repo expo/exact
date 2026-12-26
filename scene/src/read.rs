@@ -69,6 +69,11 @@ impl Snapshot {
         self.items.len()
     }
 
+    /// The node at a place in the store, whose order has no meaning.
+    pub fn item_at(&self, place: usize) -> Option<&Item> {
+        self.items.at(place)
+    }
+
     pub fn item(&self, node: u32) -> Option<&Item> {
         self.items.get(&node)
     }

@@ -816,7 +816,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if snap.auth_epoch != self.snapshot_epoch() {
             return Err("nav snapshot auth_epoch mismatch".into());
         }
-        let session = self.session.as_ref().ok_or("session is not open")?;
+        let session = self.session.as_mut().ok_or("session is not open")?;
         let (routes, _) = session.route().ok_or("missing session route table")?;
         exact_route::validate_restored(&routes.table, &snap.router).map_err(|e| e.to_string())?;
         let hold = match session.check_guards_all_tabs(&snap.router) {

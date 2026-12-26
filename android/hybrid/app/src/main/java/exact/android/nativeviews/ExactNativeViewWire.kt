@@ -347,7 +347,7 @@ internal class SharedNativeModuleState(
     val moduleContext: ExactModuleContext,
 ) {
     var onRetry: ((CommandTargets) -> Unit)? = null
-    var onIntrinsicSize: ((Long, Int, Int, Float, Float) -> Unit)? = null
+    var onIntrinsicSize: ((Long, Int, Int, Float, Float, Float?) -> Unit)? = null
     val specs = LinkedHashMap<Int, NativeViewSpec>(4)
     val validatedSpecs = HashMap<Int, Pair<String, String>>(4)
     val mountedViews = IdentityHashMap<View, Any>(4)

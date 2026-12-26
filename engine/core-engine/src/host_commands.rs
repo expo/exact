@@ -86,7 +86,7 @@ pub enum HostCommand<Id = u32, Target = u32> {
     /// Named scroll view and signed x/y distances as finite float bits.
     ScrollBy(Id, [u32; 2]),
     /// The `id` of an audio or a video and the bits of a finite second.
-    #[cfg(any(not(exact_core_product), exact_audio_reports))]
+    #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
     SeekMedia(Id, u64),
     /// The `id` of a video to float above other apps, or none to close the floating window.
     #[cfg(any(not(exact_core_product), exact_video_picture))]
@@ -234,7 +234,7 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
             let words = [command.as_str()?, optional_word(argument, "")?];
             Some(Format(id, Box::new(words.map(str::to_owned))))
         }
-        #[cfg(any(not(exact_core_product), exact_audio_reports))]
+        #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
         ("fastSeek", [Value::Number(second)]) if second.is_finite() => {
             Some(SeekMedia(id, second.to_bits()))
         }
@@ -437,13 +437,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 {
     /// Deliver reveals, focus and frame commands in action order. URLs still
     /// wait for acknowledgement and the account check.
-    #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
+    #[cfg(any(
+        exact_list_reveals,
+        exact_field_commands,
+        exact_android_frames,
+        exact_media_seek
+    ))]
     pub fn take_scene_commands(&mut self, shown: Acknowledgement, out: &mut Vec<HostCommand>) {
         if let Some((ack, commands)) = &mut self.window.in_flight_host_commands {
             if *ack == shown {
                 out.extend(commands.extract_if(.., |c| match c {
                     #[cfg(all(exact_native, exact_android_frames))]
                     Frame(..) => true,
+                    #[cfg(exact_media_seek)]
+                    SeekMedia(..) => true,
                     Reveal(..) | RevealInsets(..) => cfg!(exact_list_reveals),
                     #[cfg(any(not(exact_core_product), exact_reveal_results))]
                     RevealTicket(..) => cfg!(exact_list_reveals),
@@ -493,8 +500,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "selectText" | "setRangeText" | "format" => apple && !authored,
             "setSelectionRange" => !authored && (appkit || (apple && n == 3)),
             "scrollBy" => apple && Self::HOST_REVEALS && n == 3,
-            #[cfg(any(not(exact_core_product), exact_audio_reports))]
-            "fastSeek" => apple && !authored && n == 2,
+            #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
+            "fastSeek" => (apple || cfg!(exact_media_seek)) && !authored && n == 2,
             #[cfg(any(not(exact_core_product), exact_video_picture))]
             "requestPictureInPicture" | "exitPictureInPicture" => {
                 apple && !authored && n == usize::from(name.starts_with('r'))
@@ -849,7 +856,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 ReplaceText(id, edit) => node(&id).map(|n| ReplaceText(n, edit)),
                 Format(id, words) => node(&id).map(|n| Format(n, words)),
                 ScrollBy(id, delta) => node(&id).map(|n| ScrollBy(n, delta)),
-                #[cfg(any(not(exact_core_product), exact_audio_reports))]
+                #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
                 SeekMedia(id, second) => node(&id).map(|n| SeekMedia(n, second)),
                 #[cfg(any(not(exact_core_product), exact_video_picture))]
                 FloatVideo(None) => Some(FloatVideo(None)),

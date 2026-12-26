@@ -64,6 +64,13 @@ link href="/lines" testId="lines"
     text "Garden"
   Count(value=7)
   image "symbol:forward-chevron" alt=""
+link href="/pair" testId="pair"
+  dl
+    dt
+      text "Notes"
+    dd
+      text "Shared"
+  Count(value=9)
 link href="/badge" testId="badge"
   text "Drafts" flex=1 min-width=0
   Badge(label="0", tint=none)"#;
@@ -127,6 +134,13 @@ link href="/badge" testId="badge"
         assert_eq!(parts("none").len(), 2);
         assert_eq!(parts("lines").len(), 3);
         assert_eq!(parts("lines")[1].props.str(PropId::Text), Some("7"));
+        let pair = parts("pair");
+        assert_eq!(
+            pair.len(),
+            3,
+            "a title with its value, a count and a chevron"
+        );
+        assert_eq!(pair[1].props.str(PropId::Text), Some("9"));
         let mut badge = parts("badge").remove(1);
         while let Some(inner) = badge.children().first() {
             badge = kernel.node(*inner).unwrap();

@@ -315,7 +315,10 @@ pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
             && matches!(
                 (package, name),
                 (local::device::PACKAGE_ID, local::device::CHANGES)
-                    | (local::media::PACKAGE_ID, local::media::LEVEL)
+                    | (
+                        local::media::PACKAGE_ID,
+                        local::media::LEVEL | local::media::PLAYBACK_LEVEL
+                    )
                     | (local::NOTIFICATIONS, local::PUSH_EVENTS)
             )
 }

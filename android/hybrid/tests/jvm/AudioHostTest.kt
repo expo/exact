@@ -114,6 +114,14 @@ object AudioHostTest {
         send()
         expect(again, "web $SONG", "volume 1.0", "loop false", "start", "release")
 
+        // A move waits for a player that is getting ready.
+        send(Row(PAUSED))
+        val moved = MediaPlayer.made.last()
+        for (node in listOf(7, 8)) host.seek(node, 4_000)
+        moved.prepared()
+        send()
+        expect(moved, "web $SONG", "seek 4000", "volume 1.0", "loop false", "release")
+
         // Each node keeps a player of its own.
         val gust = Row(0, src = "https://example.com/gust.ogg", node = 8)
         send(Row(0), gust)

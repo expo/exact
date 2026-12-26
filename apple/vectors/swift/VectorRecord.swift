@@ -40,6 +40,8 @@ public struct VectorShape {
   #if VECTOR_DASHES
     /// The outline's length in dash units (SVG 2 §9.6.1). Without it a dash unit is a user unit.
     var pathLength: CGFloat?
+    /// The list, its offset or the outline is bound, so the layer cuts the dashes.
+    var live = false
   #endif
   #if VECTOR_MOTION
     /// A rect, circle or ellipse, which draws nothing without area. A path draws its line.
@@ -307,7 +309,9 @@ extension VectorRecord {
           path: builtPath, fill: fill, fillOpacity: fillOpacity, evenOdd: bits & 4 != 0,
           stroke: stroke, strokeOpacity: strokeOpacity, width: width, cap: cap, join: join,
           miter: miter, dashes: dashes, dashOffset: dashOffset)
-        #if !VECTOR_DASHES
+        #if VECTOR_DASHES
+          s.live = live
+        #else
           guard !live else { throw VectorRecordError.kind(kind) }
         #endif
         // The layer measures an outline whose dashes move, and cuts them itself.
@@ -342,7 +346,7 @@ extension VectorRecord {
       let site = try r.u32()
       let what = try r.u8()
       #if VECTOR_DASHES
-        guard what <= 7 else { throw VectorRecordError.invalidRow }
+        guard what <= 8 else { throw VectorRecordError.invalidRow }
       #else
         guard what <= 6 else { throw VectorRecordError.invalidRow }
       #endif
