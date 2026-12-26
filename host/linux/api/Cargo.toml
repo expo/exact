@@ -9,7 +9,9 @@ publish = false
 # Reduce a large JPEG while it decodes. Only a program that reads photos links it.
 local-photos = ["dep:jpeg-decoder"]
 commands = []
-tray = ["commands", "exact-core-plan/kept-window"]
+# With `commands` or `providers`, admit menus in a window that shows a collection.
+collections = []
+tray = ["exact-core-plan/kept-window"]
 transfers = ["commands"]
 activities = ["query-clock", "dep:exact-plan-analysis"]
 activity-queries = ["activities"]

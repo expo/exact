@@ -731,22 +731,17 @@ fn seeded_collection_reminder_can_handle_external_navigation() {
 
 #[test]
 fn seeded_collection_reminder_checks_menus_and_shortcuts() {
-    for (control, diagnostic) in [
-        (
-            r#"button "Options" popovertarget="menu"
+    let with = |control: &str| {
+        let list = format!("{control}\n      list virtualized");
+        collection_reminder(&COLLECTION_REMINDER.replace("list virtualized", &list))
+    };
+    let menu = r#"button "Options" popovertarget="menu"
+      text "Notes" contextmenu=remind contextPopover="menu"
       column id="menu" popover="auto" role="menu" position="absolute":
-        button "Remind" role="menuitem" press=remind"#,
-            "popover",
-        ),
-        (r#"text "Notes" aria-keyshortcuts="Escape""#, "shortcut"),
-    ] {
-        let source = COLLECTION_REMINDER.replace(
-            "list virtualized",
-            &format!("{control}\n      list virtualized"),
-        );
-        let reason = collection_reminder(&source).unwrap_err();
-        assert!(reason.contains(diagnostic), "{reason}");
-    }
+        button "Remind" role="menuitem" press=remind"#;
+    assert_eq!(with(menu).unwrap(), super::api::Provider::Providers);
+    let reason = with(r#"text "Notes" aria-keyshortcuts="Escape""#).unwrap_err();
+    assert!(reason.contains("shortcut"), "{reason}");
 }
 
 #[test]
@@ -767,6 +762,36 @@ component Notes:
     .unwrap();
     let (app, plan, _) = super::compile(root, false, None).unwrap();
     assert_eq!(app.provider(&plan), super::api::Provider::Providers);
+}
+
+#[test]
+fn seeded_apps_with_packages_and_collections_may_have_a_status_item() {
+    let item = r#"button "Notes" -exact-menu="status" title="2 due" popovertarget="tools"
+      column id="tools" popover="auto" role="menu" position="absolute":
+        button "Remind" role="menuitem" press=remind
+      list virtualized"#;
+    let collection = COLLECTION_REMINDER.replace("list virtualized", item);
+    let ordinary = |source: &str| {
+        let types = source.find("type Note").unwrap()..source.find("component Notes").unwrap();
+        let list = source.find("      list virtualized").unwrap();
+        format!("{}{}", &source[..types.start], &source[types.end..list])
+    };
+    for source in [collection.clone(), ordinary(&collection)] {
+        let provider = collection_reminder(&source);
+        assert_eq!(provider.unwrap(), super::api::Provider::Providers);
+        // Spaces around a word change nothing.
+        let spaced = source.replace("\"status\"", "\" status \"").replace(
+            "column navigationKey",
+            "column -exact-menu-remove=\" status-quit \" navigationKey",
+        );
+        let provider = collection_reminder(&spaced);
+        assert_eq!(provider.unwrap(), super::api::Provider::Providers);
+        // Without a menu bar, a tooltip in the page is still refused.
+        let tooltip = source.replace("\"Remind\" press", "\"Remind\" title=\"Later\" press");
+        assert_ne!(tooltip, source);
+        let reason = collection_reminder(&tooltip).unwrap_err();
+        assert!(reason.contains("title"), "{reason}");
+    }
 }
 
 #[test]

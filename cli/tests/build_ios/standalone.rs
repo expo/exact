@@ -143,6 +143,29 @@ fn an_account_collection_needs_a_standalone_ios_link() {
 }
 
 #[test]
+fn a_module_that_runs_at_launch_needs_a_standalone_ios_link() {
+    let probe =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../apple/tool/tests/fixtures/track-probe");
+    for sdk in ["simulator", "device --unsigned"] {
+        let build = mobile(&probe, &format!("build ios --plan --sdk {sdk}"), false);
+        assert_eq!(build["result"]["state"], "prepared", "{build}");
+    }
+    let checked = mobile(&probe, "check ios --sdk device", false);
+    assert_eq!(checked["exit_code"], 0, "{checked}");
+    let pack = TempDir::new().unwrap();
+    make_host_pack(pack.path(), SdkTarget::Simulator);
+    let args = format!(
+        "build ios --host-pack {} --sdk simulator",
+        pack.path().display()
+    );
+    let packed = mobile(&probe, &args, false);
+    assert_eq!(packed["exit_code"], 1, "{packed}");
+    let message = packed["findings"][0]["message"].as_str().unwrap();
+    let expected = "app.launch needs a standalone iOS";
+    assert!(message.contains(expected), "{message}");
+}
+
+#[test]
 fn a_text_share_needs_a_standalone_ios_link_and_a_readable_parameter() {
     let app = TempDir::new().unwrap();
     let dir = app.path();

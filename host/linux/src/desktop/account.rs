@@ -284,6 +284,16 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         std::mem::take(&mut self.view.aim)
     }
 
+    #[cfg(feature = "tray")]
+    fn statuses(&self) -> &[crate::host::status::Status] {
+        self.view.statuses()
+    }
+
+    #[cfg(feature = "tray")]
+    fn take_ask(&mut self) -> Option<tray::Ask> {
+        self.view.asks.pop_front()
+    }
+
     fn stale(&self) -> bool {
         self.view.dirty
     }

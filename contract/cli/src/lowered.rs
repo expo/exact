@@ -6,6 +6,7 @@
 use super::*;
 use crate::cx::CompileCx;
 use contract_lower::{ComponentTier, DeclaredView, LowerOptions, LoweredPlan};
+use contract_syntax::ModuleKind;
 use exact_plan::collection::{Admission, CollectionPlan, SERVED_PAGED_DIGEST};
 use std::collections::BTreeMap;
 
@@ -156,7 +157,7 @@ fn compile_path_lowered(
             // Unit commands need a private mutation to receive a test reply.
             for m in &mut file.modules {
                 if answers_in_tests(&m.package, &m.request)
-                    && m.kind != contract_syntax::ModuleKind::Event
+                    && !matches!(m.kind, ModuleKind::Event | ModuleKind::Surface)
                 {
                     m.package.insert_str(0, "local/");
                 }
@@ -382,6 +383,7 @@ fn compile_loaded_once(
     crate::search_controls::check(&file, host)
         .and_then(|()| selection_actions(&file, host))
         .and_then(|()| sidebar_tabs(&file, host))
+        .and_then(|()| crate::text_ranges::refuse(&file, host))
         .map_err(|e| vec![sources.resolve(e.into())])?;
     if let Some(host) = host.filter(|h| *h != "web") {
         let mut steps = file
@@ -606,8 +608,6 @@ fn compile_loaded_once(
         }
         if let Some(routes) = &file.routes {
             let options = &manifest.json["web_routes"];
-            let reserved = options["reserved_literals"] == true;
-            let enabled = reserved && sources.allow_web_options;
             if sources.allow_web_options {
                 let invalid =
                     |path: &str| exact_route::loc::url::web_path_key(path, true).is_none();
@@ -653,58 +653,49 @@ fn compile_loaded_once(
                     vec![sources.resolve(err.into())]
                 })?;
             }
-            let conflict = |later, enabled| {
-                contract_types::routes::conflict(
-                    &file,
-                    &exact_core_route::route_table(plan),
-                    later,
-                    enabled,
-                )
-            };
-            if enabled {
-                if let Some(why) = crate::reserved_literals_refusal(plan) {
+            let shared = exact_core_route::check_open_patterns(plan);
+            if shared == Ok(true) {
+                if let Some(why) = crate::shared_urls_refusal(plan) {
+                    let (span, message) = [true, false]
+                        .into_iter()
+                        .find_map(|captures| contract_types::routes::shared_urls(&file, captures))
+                        .map_or_else(
+                            || (routes.span, why.into()),
+                            |(span, pair)| (span, format!("{pair}. {why}.")),
+                        );
                     let err = contract_lower::LowerError {
                         id: "route-pattern",
-                        message: conflict(None, false)
-                            .map_or_else(|| why.to_string(), |pair| format!("{why}. {pair}")),
-                        span: routes.span,
+                        message,
+                        span,
                     };
                     return Err(vec![sources.resolve(err.into())]);
                 }
             }
-            let client_shell = sources.allow_web_options && options["client_shell"] == true;
-            let check_table = checking || client_shell;
-            // Separate documents can use Unicode literals. Check captures for
-            // overlap and leave output path conflicts to the publisher.
-            let documents = sources.allow_web_options && !client_shell && !reserved;
-            let checked = if enabled {
-                // Static pages have already been checked against the literal paths.
-                let patterns: Vec<_> = plan
-                    .routes
-                    .iter()
-                    .filter(|r| !r.notfound && plan.str(r.pages) != exact_plan::STATIC_PAGES)
-                    .map(|r| exact_route::loc::PathPattern {
-                        name: plan.str(r.name),
-                        pattern: plan.str(r.pattern),
-                        params: &[],
-                    })
-                    .collect();
-                exact_route::loc::check_reserved_path_patterns(&patterns)
-            } else if plan.routes.iter().any(|r| {
+            let web = sources.allow_web_options;
+            let plain = plan.route_params.is_empty() && plan.redirects.is_empty();
+            let reserved = options["reserved_literals"] == true && plain;
+            let client_shell = web && options["client_shell"] == true;
+            // Separate documents, and the option in a plain table, can use Unicode literals.
+            // The publisher refuses a conflict of output paths.
+            let patterns_only = plan.routes.iter().any(|r| {
                 plan.str(r.pages) == exact_plan::STATIC_PAGES
-                    || (documents && plan.str(r.pattern).contains(':'))
-            }) {
-                exact_core_route::check_open_patterns(plan)
-            } else if check_table || (reserved && !sources.allow_web_options) {
-                exact_core_route::canonical_url(plan, None).map(drop)
-            } else {
-                Ok(())
+                    || web && !client_shell && plan.str(r.pattern).contains(':')
+            }) || web && reserved;
+            let whole = checking || client_shell || reserved;
+            let checked = match whole && !patterns_only {
+                true => shared.and_then(|_| exact_core_route::canonical_url(plan, None).map(drop)),
+                false => shared.map(drop),
             };
             if let Err(e) = checked {
                 let row = routes.rows.iter().find(|row| row.name == e.detail);
                 let err = contract_lower::LowerError {
                     id: "route-pattern",
-                    message: conflict(Some(&e.detail), enabled).unwrap_or_else(|| e.to_string()),
+                    message: contract_types::routes::conflict(
+                        &file,
+                        &exact_core_route::route_table(plan),
+                        &e.detail,
+                    )
+                    .unwrap_or_else(|| e.to_string()),
                     span: row.map_or(routes.span, |row| row.span),
                 };
                 return Err(vec![sources.resolve(err.into())]);
@@ -1069,14 +1060,6 @@ fn compile_file_as_shared<'a>(
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
     // Every arm of the whole program is checked, those for the web too.
     let web_target = web_target || cx.selected.is_some();
-    let web_reservations =
-        web_target && manifest.is_some_and(|m| m["web_routes"]["reserved_literals"] == true);
-    let reserve_literals = web_reservations
-        && (holes_out.is_some() || matches!(capture, CaptureSites::Publication { .. }))
-        && file
-            .routes
-            .as_ref()
-            .is_some_and(contract_types::routes::overlapping_captures);
     let mapped = capture.is_mapped();
     // Each pass runs on what the one before it accepted, and reports all of
     // its own refusals.
@@ -1189,14 +1172,15 @@ fn compile_file_as_shared<'a>(
     }
     let analysis = contract_analyze::check_all(&checked);
     let mut lower_warnings = Vec::new();
-    let lower_options = LowerOptions {
-        shortcut_platform: exact_plan::page::PLATFORMS
-            .into_iter()
-            .find(|&p| Some(p) == host),
+    let platform = exact_plan::page::PLATFORMS
+        .into_iter()
+        .find(|&p| Some(p) == host);
+    let mut lower_options = LowerOptions {
+        shortcut_platform: platform,
         android_target: host == Some("android"),
         ios_target: host == Some("ios"),
         web_target,
-        reserve_literals,
+        reserve_literals: false,
         declared_views: declared_views.clone(),
         stop: cx.retention.as_ref().map(|r| r.stop),
         keep_design_scan: cx.retention.is_some(),
@@ -1227,11 +1211,13 @@ fn compile_file_as_shared<'a>(
             } else {
                 &checked
             };
-            if web_reservations {
+            // With the option, a listed page also reserves its URL.
+            let option = |m: &serde_json::Value| m["web_routes"]["reserved_literals"] == true;
+            lower_options.reserve_literals = web_target && manifest.is_some_and(option)
+                || contract_types::routes::shared_urls(lower_ref.file, false).is_some();
+            if lower_options.reserve_literals {
                 contract_types::routes::check_reserved_paths(file, &checked.expanded.root)
                     .map_err(CompileError::from)?;
-            } else {
-                contract_types::routes::check_mounts(lower_ref.file).map_err(CompileError::from)?;
             }
             contract_lower::lower_admitted_with_options(
                 lower_ref,
@@ -1279,7 +1265,7 @@ fn compile_file_as_shared<'a>(
         }
         Err(all) => {
             if warned.is_some() {
-                lower_warnings = contract_lower::warnings(&checked);
+                lower_warnings = contract_lower::warnings(&checked, platform);
             }
             Err(with_lint(symbols::authored_action_hints(file, all)))
         }

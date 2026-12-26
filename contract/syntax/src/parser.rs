@@ -1083,7 +1083,10 @@ impl Parser<'_> {
             self.expect_punct("=")?;
             let source = self.parse_source_target(span)?;
             self.expect_punct("(")?;
-            let args = self.call_args()?;
+            let mut args = self.call_args()?;
+            if source == "commitTextRange" {
+                args = self.range_args(args, span)?;
+            }
             let key = self.view_key()?;
             self.item_end()?;
             return Ok(Stmt::Send {

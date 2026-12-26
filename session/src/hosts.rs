@@ -686,7 +686,9 @@ impl Held {
         }
         let mut answer = None;
         let mut reached = None;
-        let edit = contract::forma_params::edit_design_token(&app, name, value, |_, _| {
+        let platform = self.host.about().platform.clone();
+        let mut session = contract::CompileSession::for_target(platform.as_deref());
+        let edit = session.edit_design_token(&app, name, value, |_, _| {
             let mut taken = self.host.send(record.clone());
             if let Ok(other) = &taken.result {
                 if !matches!(other, Answered::TokenSet(_)) {
@@ -703,8 +705,8 @@ impl Held {
             }
             reached = Some(self.reached()?);
             Ok(())
-        })
-        .and_then(|edit| {
+        });
+        let edit = edit.and_then(|edit| {
             let rev = exact_session_host::revision(app.parent().expect("app directory"))?;
             Ok((edit.changed_lines(), rev))
         });

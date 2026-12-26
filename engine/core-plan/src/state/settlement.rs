@@ -148,7 +148,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             false,
             [],
             #[cfg(feature = "app-modules")]
-            None,
+            &mut core::iter::empty(),
         )
     }
 
@@ -160,7 +160,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         reply: Option<(exact_core_data::Capability, exact_core_data::Answer)>,
         landed: bool,
         overlays: impl IntoIterator<Item = (usize, Value)>,
-        #[cfg(feature = "app-modules")] sample: Option<(usize, data::Sample)>,
+        #[cfg(feature = "app-modules")] samples: &mut dyn Iterator<Item = (usize, data::Sample)>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         if SELECT & crate::STATEFUL == 0 {
             return Err(ActionError::MissingRouter);
@@ -181,7 +181,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             landed,
             overlays.into_iter().collect(),
             #[cfg(feature = "app-modules")]
-            sample,
+            samples,
         )
     }
 
@@ -194,7 +194,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         reply: Option<(exact_core_data::Capability, exact_core_data::Answer)>,
         landed: bool,
         overlays: Vec<(usize, Value)>,
-        #[cfg(feature = "app-modules")] sample: Option<(usize, data::Sample)>,
+        #[cfg(feature = "app-modules")] samples: &mut dyn Iterator<Item = (usize, data::Sample)>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         let (state, font) = self.state.parts_mut().ok_or(ActionError::MissingRouter)?;
         #[cfg(exact_locale_choice)]
@@ -285,6 +285,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let ActionIntents {
                 #[cfg(exact_list_selection)]
                 boot_questions,
+                #[cfg(exact_list_selection)]
+                mut locals,
+                #[cfg(exact_list_selection)]
+                opened,
                 mut writes,
                 mut journal,
                 mut demands,
@@ -359,6 +363,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 check_value(&self.plan, row.ty, value, false)
                     .map_err(|e| refuse(ActionError::write(e, name), CoreFault::TypeMismatch))?;
             }
+            #[cfg(not(exact_list_selection))]
             let mut locals = LocalWrites::new();
             // Only the last assignment to the router reaches admission.
             let mut did_reset = false;
@@ -416,11 +421,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 affected: state.graph.clock_readers(clock_changed),
                 #[cfg(exact_list_selection)]
                 questions: boot_questions,
+                #[cfg(exact_list_selection)]
+                opened,
                 #[cfg(not(exact_list_selection))]
                 questions: BTreeMap::new(),
             };
             #[cfg(feature = "app-modules")]
-            if let Some((resource, sample)) = sample {
+            for (resource, sample) in samples {
                 match sample {
                     data::Sample::Value(value) => staging.reply(turn, resource, Ok(value))?,
                     #[cfg(not(exact_core_product))]
@@ -535,18 +542,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             let edited_visit = DATA && state.visit_inputs.is_some() && !locals.is_empty();
             if edited_visit {
-                let data = state.data.as_ref().ok_or(CoreFault::InvalidPlan)?;
-                for input in &self.plan.visit_inputs {
-                    if !input.initial_only
-                        && locals
-                            .values()
-                            .any(|writes| writes.contains_key(&input.slot.0))
-                    {
-                        staging
-                            .affected
-                            .insert(data.binding(input.resource.0 as usize));
-                    }
-                }
+                staging.ask_visits(|id| locals.values().any(|writes| writes.contains_key(&id)))?;
             }
             // A demand can wake other requests through a root resource's flags.
             let local_only = edited_visit
@@ -609,6 +605,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                 .reads
                                 .iter()
                                 .any(|id| staging.candidate.changes.contains_key(id));
+                        #[cfg(exact_list_selection)]
+                        let local_only = local_only && staging.opened.is_empty();
                         let question = data::ask(
                             &self.plan,
                             state,
@@ -619,6 +617,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             Some(visits::Edits {
                                 state,
                                 writes: &locals,
+                                #[cfg(exact_list_selection)]
+                                opened: &staging.opened,
                                 only: local_only.then_some(context),
                             }),
                         )
@@ -738,7 +738,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         let reordered = staging
                             .reconcile_selection::<DATA, SELECT>(
                                 turn,
-                                &locals,
+                                &mut locals,
                                 self.styles.as_deref(),
                                 &refused_style,
                             )
