@@ -2202,6 +2202,7 @@ grow = [
   [15, "Give the Apple host hooks and the last link step their own files. The files that most changes to the Apple build touch, `swift_hooks.rs` (1,413 lines) and `swift_link.rs` (1,431), were close to the 1,500 lines that a file may have."],
   [36, "A symbol in a Mac app, such as the chevron of a disclosure, points along the text in a section that runs right to left."],
   [15, "A Mac app hears the playback events and the failures of its videos, linked only when it handles one."],
+  [149, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
 ]
 
 [[piece]]
@@ -3435,6 +3436,7 @@ grow = [
   [776, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
   [1, "Keep the box of a refused layout behind one pointer in the session. Every session held 72 bytes for the box that a solver refused last, and every host outside a product 24 more for the id that a reveal did not find."],
   [2, "A symbol in a Mac app, such as the chevron of a disclosure, points along the text in a section that runs right to left."],
+  [19, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
 ]
 
 [[piece]]
@@ -6642,6 +6644,7 @@ grow = [
   [131, "Lets VoiceOver offer the presses of other buttons as actions on an element, and read a merged group as one named item."],
   [2, "A select shows a new option title also when Swift calls it equal to the old one."],
   [6, "A Mac app hears the playback events and the failures of its videos, linked only when it handles one."],
+  [19, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
 ]
 
 [[piece]]
