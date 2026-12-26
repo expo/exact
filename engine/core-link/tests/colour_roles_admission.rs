@@ -1,5 +1,5 @@
 //! Lockstep tests asserting `plan_uses_colour_roles == false` implies literal-colour admission
-//! (`--cfg exact_no_scene_colours` / `LITERAL_COLOURS = true`) succeeds (`P11`, `P13`).
+//! (`--cfg exact_no_scene_colours`) succeeds (`P11`, `P13`).
 
 #[test]
 fn plan_uses_colour_roles_false_implies_literal_colour_admission_passes() {
@@ -94,16 +94,13 @@ fn plan_uses_colour_roles_matches_literal_admission_for_computed_borders() {
 "##,
             false,
         ),
-        // Computed zero border-width is not lowered statically by `BoxStyle::inspect`, leaving
-        // default width 3.0 in `eligibility::tree_gaps` (`paint.border-current-colour`).
+        // `BoxStyle::inspect` does not lower a computed width, so the border keeps the default 3.
         (
             "computed-zero-border-width",
             "component App\n  state w = 0\n  view\n    column border-top-style=\"solid\" border-top-width=w\n      text \"Hi\" color=\"#111111\"\n",
             true,
         ),
-        // Static `0rem` is not lowered to `StyleValue::Factor(0.0)` by `BoxStyle::inspect`, so
-        // `plan_uses_colour_roles` refuses to misclassify it as literal-only (and core-plan
-        // rejects non-factor border widths regardless).
+        // `BoxStyle::inspect` does not lower `0rem` to zero, so the border still counts as drawn.
         (
             "static-rem-zero-border-width",
             "component App\n  view\n    column border-top-style=\"solid\" border-top-width=\"0rem\"\n      text \"Hi\" color=\"#111111\"\n",

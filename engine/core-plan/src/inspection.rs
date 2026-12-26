@@ -499,28 +499,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 }
             }
         }
-        if let Some(translate::Binding::Paint(paint::PaintField::Border(side), is_current)) =
-            c.literal
-        {
-            c.border = 1 << (side + if is_current { 4 } else { 0 });
-        } else if SELECT & BOUND_STYLE != 0 && c.computed && b.kind == BindingKind::Style {
-            if let Some((unit, paint::PaintField::Border(side))) = styles.zip(
-                vocab::StyleId::from_bit(u32::from(b.id)).and_then(|sid| paint::field(sid.name())),
-            ) {
-                // An open binding has already passed the selected paint reader.
-                let explicit = !closed
-                    || code::guarded_values::<SELECT>(p, &b, |v| {
-                        matches!(
-                            (unit.parse)(p, &b, &v),
-                            Some(Declaration::Paint(op))
-                                if !matches!(op.value, paint::PaintValue::Current)
-                        )
-                        .then_some(())
-                    })
-                    .is_some();
-                c.border = u8::from(explicit) << side;
-            }
-        }
         c.percent_block_offset = SELECT & BOUND_STYLE != 0
             && c.computed
             && style_selection::percent_block_offset::<SELECT>(p, &b, styles);
@@ -896,14 +874,13 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         let layout_parent = parent(&n);
         let direct_child =
             !kind.image || layout_parent.is_none_or(|id| parent(&p.node(id)).is_none());
-        let (mut fixed_border, mut any_node_check, mut has_percent) = (0u8, false, false);
+        let (mut any_node_check, mut has_percent) = (false, false);
         let mut writers = [0u8; 3];
         sig.clear();
         for id in n.bindings.iter() {
             let s = slot(id);
             let (page, row) = (s / PAGE, pages[s / PAGE].indices[s % PAGE]);
             let checked = &pages[page].rows[row as usize];
-            fixed_border = (fixed_border & !(checked.border >> 4)) | (checked.border & 0x0f);
             any_node_check |= checked.node_check;
             has_percent |= checked.percent_block_offset;
             if cache_boxes {
@@ -992,9 +969,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         written: checked.written,
                     }
                 });
-                let mut box_style = BoxStyle::inspect(kind, direct_child, declarations, on_gap);
-                box_style.fixed_border_colours = fixed_border;
-                box_style.summary(SELECT & VIEWPORT_MINIMA != 0)
+                BoxStyle::inspect(kind, direct_child, declarations, on_gap)
+                    .summary(SELECT & VIEWPORT_MINIMA != 0)
             },
         );
         if children[i] == selected::VARIABLE_CHILDREN && summary.is_leaf() {
@@ -1299,7 +1275,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     tree_gaps(
         &boxes,
         |i| node(i).parent.filter(|_| !placed(i)).map(|n| n.0 as usize),
-        supports_colour_roles(links.style_column) && links.property_mask & LITERAL_COLOURS == 0,
         |key| a.count_str(key, 1, true),
     );
     support(&mut a, duplicate_layout);
