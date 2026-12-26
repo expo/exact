@@ -1221,6 +1221,14 @@ fn build_at(
             auth: auth.as_deref().map(auth::hooks),
             ..hooks
         };
+        let target = exact_module_schema::Target::Ios;
+        hooks.icon_items = exact_module_schema::local::info_keys(&manifest.json, target)?
+            .keys()
+            .any(|key| key.starts_with("UIApplicationShortcutItems"));
+        if origin.is_some() {
+            // An app with collections opens at its first page and takes no address.
+            (hooks.icon_rows, hooks.icon_items) = (false, false);
+        }
         hooks.prepare_background(&identifier, &manifest, &plan, app_bytecode.as_deref())?;
         hooks.select_image_readers(&plan, reloadable);
         keyboard_host = hooks.keyboard_host();

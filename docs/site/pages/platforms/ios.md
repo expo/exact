@@ -97,6 +97,65 @@ A value can be a string, boolean, number, array or object. The build refuses a k
 
 The keys are part of the app, so a changed key needs a new build. An update can't bring it to an installed app. On macOS, use `host.macos.infoPlist`.
 
+## Menu of the app's icon
+
+A long press on the app's icon opens a menu. Write `-exact-menu="icon"` on a button or a link to list it there:
+
+```contract
+routes nav:
+  home "/"
+  review "/review"
+
+component App:
+  state decks = 0
+  derive due = 12 - decks
+  action follow(url: string):
+    nav = go(nav, url)
+  action addDeck:
+    decks = decks + 1
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow padding=16:
+      if top(nav).name == "home":
+        link href="/review" -exact-menu="icon":
+          image "symbol:sf/clock"
+          text "Review"
+          text `${due} due`
+        button -exact-menu="icon" press=addDeck:
+          text "New Deck"
+        text `Decks: ${decks}`
+      else:
+        text "Reviewing"
+```
+
+- The first text is the title of the row, or the `aria-label` when there is one. The second text is its subtitle, and the SF Symbol its icon.
+- iOS shows four rows, in the order of the page. They change with the page and stay when the app ends.
+- A link opens its address. A button runs its action. If the button's page is covered, or the app has to start, the app opens that page first.
+- After a new start, the title finds the button again. Put a count that changes in the second text.
+- A `disabled` button is not listed.
+- An app with collections lists no rows, and `exact check ios` refuses `icon` there.
+
+On macOS the same rows are in the menu of the Dock.
+
+For rows that are there before the first launch, list them in `app.json`. Each opens the path in `url`:
+
+```json
+{
+  "host": {
+    "ios": {
+      "infoPlist": {
+        "UIApplicationShortcutItems": [
+          {
+            "UIApplicationShortcutItemType": "review",
+            "UIApplicationShortcutItemTitle": "Review",
+            "UIApplicationShortcutItemUserInfo": { "url": "/review" }
+          }
+        ]
+      }
+    }
+  }
+}
+```
+
 ## Privacy manifest and permission text
 
 The privacy manifest, `PrivacyInfo.xcprivacy`, lists the data an app collects and why it calls certain system APIs. The build determines where the file comes from.
