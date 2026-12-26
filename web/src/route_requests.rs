@@ -667,6 +667,7 @@ pub(crate) fn startup_activation(
     replay_locals: bool,
     controls: &crate::control::Hooks,
     (before, after): (&str, &str),
+    tools: &str,
 ) -> usize {
     let cold_patch = first.is_some();
     let (entry, show, wake, wait) = if restore_controls && !controls.ordinary {
@@ -773,7 +774,9 @@ pub(crate) fn startup_activation(
     js.push_if(scroll, "startupScroll=undefined;");
     js.push_if(restore_controls, "controlRestored=undefined;");
     js.push_if(launch, RETIRE_LAUNCH);
-    js.push_str("}}if(");
+    js.push('}');
+    js.push_str(tools);
+    js.push_str("}if(");
     js.push_if(development, "globalThis.exactSessionCold||");
     let call = js.len();
     js.push_str("!startupBoundary(activate))activate();");

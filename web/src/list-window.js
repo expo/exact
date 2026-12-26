@@ -233,7 +233,7 @@ if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*/
   /*images{*//*either-images{*/if(state.fetches)/*}else{*//*}either-images*/windowImages(state);/*}else{*//*}images*//*pinned{*/state.pins=pins;/*}else{*//*}pinned*/
   if(/*fragments{*/landing===undefined&&/*}else{*//*}fragments*/offset!==actual)/*either-extent{*/{if(state.move)/*}else{*//*}either-extent*//*measured{*/state.move(offset);/*}else{*//*}measured*//*either-extent{*/else /*}else{*//*}either-extent*//*proven{*//*list.scroll-to*//*}else{*//*}proven*//*either-extent{*/}/*}else{*//*}either-extent*//*holds-end{*/if(state.hold)state.seenAt=port.scrollTop;/*}else{*//*}holds-end*/
 }
-function windowDropTree(node){/*intersection{*//*cold{*/if(!hidden)/*}else{*//*}cold*/node._windowIntersection?.disconnect();/*}else{*//*}intersection*//*lazy-scopes{*/if(node._windowScope){scopeRetire(node._windowScope,null);node._windowScope=null;}/*}else{*//*}lazy-scopes*/
+function windowDropTree(node){/*intersection{*//*cold{*/if(!hidden)/*}else{*//*}cold*/retireIntersection(node);/*}else{*//*}intersection*//*lazy-scopes{*/if(node._windowScope){scopeRetire(node._windowScope,null);node._windowScope=null;}/*}else{*//*}lazy-scopes*/
   const state=windowLists.get(node);
   if(state){state.close();windowLists.delete(node);}
   for(const child of node.children??node._slots?.values()??[])windowDropTree(child);

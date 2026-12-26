@@ -202,6 +202,8 @@ The row must be the last child of the route's outer element, and the screen need
 
 From iOS 26 an `opaque` bar has no background behind a large title, because UIKit would draw it over the title. It appears when the title shrinks. For a background from the start, give the heading a small title, such as `aria-level=2`.
 
+In an iOS [sheet](#sheets), an `opaque` bar takes the solid `background-color` of the route's outer element.
+
 `clear` and `opaque` change the iOS bar. Android, the web and macOS show your `header` as with `auto`, and Linux draws it without its background for `clear`.
 
 A `chrome` block in the route's component sets the same things in one place:
@@ -381,6 +383,8 @@ Write `modal` on the route to open a sheet on the web, iOS, macOS and Android. G
 ```text
 settings "/settings" modal detents="medium,large" Settings
 ```
+
+On iOS, a solid `background-color` on the route's outer element fills the whole sheet, also behind the bar and the home indicator. The bar's title turns light or dark where the system's colour would be hard to read on it. Before iOS 26 it does so only while the page is at its top. An element that is translucent, rounded, faded or inset colours only its own box, and the sheet keeps its own background around it. Without a `background-color`, the sheet has the background of the system: white in light mode and black in dark mode.
 
 In a browser narrower than 840 pixels, `medium` opens halfway up the window. `large` leaves a gap at the top. `fit-content` fits the contents up to that same limit. With two stops, press Resize or drag the handle to switch heights. From 840 pixels on, the sheet is a centered card.
 

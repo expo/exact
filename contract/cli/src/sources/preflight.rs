@@ -1034,6 +1034,23 @@ impl Loader<'_, '_> {
                 .map(move |site| source(unit, site))
             };
             calls.extend(names(unit, component));
+            // A canvas draws with a package's surface.
+            for node in Node::walk(&component.view) {
+                let Node::Element { tag, attrs, .. } = node else {
+                    continue;
+                };
+                for attr in attrs
+                    .iter()
+                    .filter(|a| tag == "canvas" && a.name == "surface")
+                {
+                    if let Expr::Call(name, _, span) = &attr.value {
+                        let name = scoped(imports, unit, super::Kind::Call, name);
+                        if name == exact_plan_analysis::surface_record::SHADER {
+                            calls.insert(name.to_owned(), *span);
+                        }
+                    }
+                }
+            }
             if roots.contains(&(unit, index)) && !events.is_empty() {
                 calls.extend(
                     crate::module_events::outer_event_names(component)

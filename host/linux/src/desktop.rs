@@ -1,6 +1,7 @@
 //! GTK owns native editing and the display clock. The worker owns the session.
 #[cfg(feature = "account")]
 pub mod account;
+mod disclosure;
 #[cfg(feature = "documents")]
 mod documents;
 #[cfg(any(feature = "script", all(feature = "notifications", feature = "origin")))]
@@ -174,6 +175,8 @@ struct WindowState {
     serial: Rc<Cell<u64>>,
     widgets: Widgets,
     spare: Option<Widgets>,
+    /// The editors in closed disclosures, with their selection and undo.
+    parked: Widgets,
     sources: raster::Sources,
     #[cfg(feature = "providers")]
     views: views::Registry,
@@ -291,6 +294,7 @@ impl WindowState {
                 old.extend(from_layer);
             }
         }
+        old.extend(self.parked.drain());
         let focused = old
             .iter()
             .find_map(|(t, n)| n.widget.has_focus().then_some(*t));
@@ -380,6 +384,11 @@ impl WindowState {
                 }
                 new
             };
+            if reuse && native.widget.parent().is_none() {
+                self.editors.keep(&native);
+                self.container(c.parent, c.modal)
+                    .put(&native.widget, 0., 0.);
+            }
             native.apply(&c, frame.edit, &mut self.sources);
             // GTK exposes buttons, including pickers, when they acquire a parent.
             if attach_button {
@@ -456,6 +465,9 @@ impl WindowState {
                 place(container, &native.widget, c.rect);
             }
             native::record(&mut siblings, container, &native.widget);
+            if !reuse && c.parent.is_some() {
+                disclosure::yield_clicks(&native.widget, c.kind);
+            }
             if let Some(sticky) = c.sticky {
                 if let Some(port) = self
                     .widgets
@@ -522,8 +534,29 @@ impl WindowState {
                 }
             }
         }
-        let retiring = old.values().map(|n| &n.widget);
+        let folded = frame.folded;
+        // The focus in content that closes goes to the button that opens it again.
+        let opener = gtk4::prelude::GtkWindowExt::focus(&self.window)
+            .filter(|_| !folded.is_empty())
+            .and_then(|w| {
+                let holds = |n: &Native| w == n.widget || w.is_ancestor(&n.widget);
+                // A box around the section can leave with it, and holds the focus too.
+                let node = old
+                    .iter()
+                    .find_map(|(t, n)| folded.get(&t.node).filter(|_| holds(n)))?;
+                let opener = self.widgets.iter().find(|(t, _)| t.node == *node)?;
+                Some(opener.1.widget.clone()).filter(|w| w.is_sensitive())
+            });
+        self.parked = old
+            .extract_if(|t, n| n.holds_text() && folded.contains_key(&t.node))
+            .collect();
+        let kept = self.parked.values().map(|n| &n.widget);
+        let selections: Vec<_> = kept.clone().map(disclosure::selection).collect();
+        let retiring = old.values().map(|n| &n.widget).chain(kept);
         native::restack(siblings, retiring, &self.layers.root, &self.editors);
+        for restore in selections {
+            restore();
+        }
         self.mounts.retire(&old, &self.widgets);
         self.spare = recycle(old, self.widgets.len());
         self.sources.retire();
@@ -538,7 +571,7 @@ impl WindowState {
         let menu_focus = self.layers.update(frame.layers, &self.widgets);
         if let Some(widget) = menu_focus {
             layers::refocus(&widget);
-        } else if let Some(widget) = autofocus.or(focus) {
+        } else if let Some(widget) = autofocus.or(focus).or(opener) {
             widget.grab_focus();
         } else if modal_changed && frame.dialog.is_none() {
             if let Some(widget) = self
@@ -992,6 +1025,7 @@ async fn session(
         serial: Rc::default(),
         widgets: HashMap::new(),
         spare: None,
+        parked: Widgets::new(),
         sources: raster::Sources::default(),
         #[cfg(feature = "providers")]
         views: options.views,

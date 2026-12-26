@@ -143,6 +143,8 @@ Give each tool a title under `intents.tools` in `app.json`. Here is the complete
 
 The `doors` list on each entry selects which exports include that tool. It defaults to `["apple", "android", "web"]` for `reads` and `writes`. A `destroys` tool can use only `["apple"]`. A tool with no entry has no doors.
 
+A site built with `exact --static-web build` offers its `web` tools to the browser's assistant through [WebMCP](https://webmachinelearning.github.io/webmcp/). Chrome has it behind `chrome://flags/#enable-webmcp-testing`. A call runs the action as a press does and answers an object with its `outcome`, the `value` of `returns` and a `message`. An argument of the wrong type is refused and changes nothing. A page over plain `http` has no tools, except on `localhost`.
+
 ### Export the tool list
 
 `exact-agent-mcp manifest <app-dir>` prints the routes, query parameters (`query_params`), shapes and `tools` the app declares, as JSON. Add `--projection <name>` for the form one kind of caller takes:
@@ -155,7 +157,7 @@ exact-agent-mcp manifest /path/to/my-app --projection webmcp
 | --- | --- |
 | `manifest` | Everything the app declares. This is the default. |
 | `public` | The routes, query parameters, tools with the `web` door and shapes those tools use. It leaves out `destroys` tools. |
-| `webmcp` | The same tools as a list. The `tool` field of each entry has its [WebMCP](https://webmachinelearning.github.io/webmcp/) name, description and input schema. |
+| `webmcp` | The same tools as a list. The `tool` field of each entry has its [WebMCP](https://webmachinelearning.github.io/webmcp/) name, description, schemas and hints, as the site registers it. |
 | `apple` | The tools with the `apple` door. |
 | `android` | The tools with the `android` door. It leaves out `destroys` tools. |
 | `mcp` | The five tools and three resources of an [operations server](#serve-operations-from-a-rust-program), and counts of what the app declares. |

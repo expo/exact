@@ -96,6 +96,8 @@ pub(super) fn select(
         player: exact_core_plan::any_command(plan, |name, _| {
             name == "fastSeek" || name.ends_with("PictureInPicture")
         }),
+        key_surface: exact_core_link::plan_uses_field_commands(plan)
+            && (crate::selection::key_box(plan) || crate::selection::key_canvas(plan)),
         ..Default::default()
     })
 }
@@ -170,6 +172,8 @@ pub(super) struct Commands {
     pub scheme: bool,
     pub open_url: bool,
     pub player: bool,
+    /// A focus command can name a canvas or box that hears keys.
+    pub key_surface: bool,
 }
 
 impl Commands {
@@ -200,7 +204,8 @@ pub(super) fn emit(
             || commands.reveal
             || commands.scheme
             || commands.open_url
-            || commands.player)
+            || commands.player
+            || commands.key_surface)
     {
         emit_drain(inputs, commands.companion, sources, header, swift);
     }

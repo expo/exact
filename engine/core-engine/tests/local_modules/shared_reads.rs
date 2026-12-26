@@ -278,3 +278,143 @@ component App:
     assert_eq!(opening, Verdict::Accepted);
     expect_text(&mut engine, "tally", "5 0");
 }
+
+#[test]
+fn a_question_that_compares_two_readers_never_sees_one_value_without_the_other() {
+    for detail in [
+        r#"search="jay") when current(page) && current(total) && page.code == total.code as shape Sample else empty()"#,
+        r#"search=page.code == total.code ? "jay" : "crow") as shape Sample"#,
+    ] {
+        let source = TWO_READERS.replace(
+            "  action search(",
+            &format!(
+                r#"  state spared = true
+  resource spare = observeDeck(deckID="birds", search="red") when spared as shape Sample else empty()
+  resource detail = observeDeck(deckID="birds", {detail}
+  action drop:
+    spared = false
+  action search("#
+            ),
+        );
+        let source = source.replace(
+            "      button \"Close\"",
+            "      button \"Drop\" press=drop testId=\"drop\"\n      button \"Close\"",
+        );
+        let (_, mut engine, _) = boot_with_source(&source);
+        let mut provider = Provider::default();
+        provider.pump(&mut engine);
+        let red = provider.call("red").clone();
+        publish(&mut engine, &red, 1, "robin");
+        provider.pump(&mut engine);
+        let jay = provider.call("jay").clone();
+        provider.seen();
+        for (sequence, code) in [(2, "kite"), (3, "wren")] {
+            if sequence == 3 {
+                // One reader has left, and the host has not taken its calls since.
+                press(&mut engine, "drop");
+            }
+            publish(&mut engine, &red, sequence, code);
+            expect_text(&mut engine, "page", &format!("{code} false false true"));
+            expect_text(&mut engine, "total", &format!("{code} false false true"));
+            provider.pump(&mut engine);
+            assert_eq!(provider.seen(), "", "{detail}");
+        }
+        publish(&mut engine, &jay, 1, "blue");
+    }
+}
+
+#[test]
+fn streams_joined_together_land_in_the_order_in_which_their_readers_asked() {
+    let (_, mut engine, _) = boot_with_source(
+        r#"use observeDeck, Sample from "local/meter"
+component App:
+  state listed = false
+  resource red = observeDeck(deckID="birds", search="red") as shape Sample
+  resource blue = observeDeck(deckID="birds", search="blue") as shape Sample
+  resource second = observeDeck(deckID="birds", search="blue") when listed as shape Sample else empty()
+  resource first = observeDeck(deckID="birds", search="red") when listed as shape Sample else empty()
+  resource detail = observeDeck(deckID="birds", search="jay") when !current(first) || current(second) as shape Sample else empty()
+  action open:
+    listed = true
+  view:
+    column:
+      text `${red.code} ${blue.code}`
+      text `${first.code} ${second.code}` testId="opened"
+      text detail.code
+      button "Open" press=open testId="open"
+"#,
+    );
+    let mut provider = Provider::default();
+    provider.pump(&mut engine);
+    publish(&mut engine, provider.call("red"), 1, "robin");
+    publish(&mut engine, provider.call("blue"), 1, "jay");
+    provider.seen();
+    press(&mut engine, "open");
+    provider.pump(&mut engine);
+    expect_text(&mut engine, "opened", "robin jay");
+    assert_eq!(provider.seen(), "");
+}
+
+#[test]
+fn readers_that_join_a_running_call_together_take_its_value_in_one_turn() {
+    let source = TWO_READERS.replace(
+        "  action search(",
+        r#"  resource kept = observeDeck(deckID="birds", search="red") as shape Sample
+  resource detail = observeDeck(deckID="birds", search="jay") when page.code == total.code as shape Sample else empty()
+  action open:
+    listed = true
+    counted = true
+  action search("#,
+    );
+    let source = source.replace(
+        "      button \"Close\"",
+        "      button \"Open\" press=open testId=\"open\"\n      button \"Close\"",
+    );
+    let (_, mut engine, _) = boot_with_source(&source);
+    let mut provider = Provider::default();
+    provider.pump(&mut engine);
+    publish(&mut engine, provider.call("red"), 1, "robin");
+    press(&mut engine, "close");
+    provider.pump(&mut engine);
+    provider.seen();
+    press(&mut engine, "open");
+    provider.pump(&mut engine);
+    expect_text(&mut engine, "page", "robin false false true");
+    expect_text(&mut engine, "total", "robin false false true");
+    assert_eq!(provider.seen(), "");
+}
+
+#[test]
+fn a_value_can_close_the_gate_of_another_reader() {
+    let page = r#"  resource page = observeDeck(deckID="birds", search="red") as shape Sample
+"#;
+    let total = r#"  resource total = observeDeck(deckID="birds", search="red") when page.code != "stop" as shape Sample else empty()
+"#;
+    for resources in [[page, total], [total, page]] {
+        let source = format!(
+            r#"use observeDeck, Sample from "local/meter"
+component App:
+{}  view:
+    column:
+      text page.code testId="page"
+      text `${{total.code}} ${{failed(total)}} ${{current(total)}}` testId="total"
+"#,
+            resources.concat()
+        );
+        let (_, mut engine, _) = boot_with_source(&source);
+        let mut provider = Provider::default();
+        provider.pump(&mut engine);
+        let red = provider.call("red").clone();
+        for (sequence, code, total) in [
+            (1, "robin", "robin false true"),
+            (2, "stop", " false false"),
+            (3, "kite", "kite false true"),
+        ] {
+            publish(&mut engine, &red, sequence, code);
+            provider.pump(&mut engine);
+            expect_text(&mut engine, "page", code);
+            expect_text(&mut engine, "total", total);
+        }
+        assert_eq!(provider.seen(), "+red");
+    }
+}
