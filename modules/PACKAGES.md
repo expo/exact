@@ -1229,21 +1229,17 @@ On iOS and macOS, pass `at` to show a reminder once, as epoch milliseconds, or
 
 ```contract
 use scheduleLocal, cancelLocal from "@exact/notifications"
-shape Clock:
-  epochAtZero: number
 component App:
-  resource time = exactTime() as shape Clock
-  action start(epochAtZero: number):
-    scheduleLocal(id="end", title="Fast complete", at=epochAtZero + performanceNow() + 16 * 3600000, requestPermission=true)
+  resource time = exactTime()
+  action start:
+    scheduleLocal(id="end", title="Fast complete", at=time.epochAtZero + performanceNow() + 16 * 3600000, requestPermission=true)
   action everyMorning:
     scheduleLocal(id="morning", title="Time to start your fast", daily="08:30", requestPermission=true)
   action stop:
     cancelLocal(id="end")
   view:
     column:
-      match time:
-        ready clock:
-          button "Start a fast" press=start(clock.epochAtZero)
+      button "Start a fast" press=start
       button "Remind me every morning" press=everyMorning
       button "End early" press=stop
 ```
@@ -1261,8 +1257,10 @@ also shows while the app is in front.
   of an app that are due first. One with `daily` counts once.
 
 `exact check` refuses `at` and `daily` for Android, Linux, Windows and the web.
-There a reminder shows when the call runs. In an app that also ships for one of
-them, make the call under `if page.platform == "ios":`.
+There a reminder shows when the call runs. An app that also ships for one of
+them makes the call in a component's own file for iOS or macOS, such as
+`fast.ios.contract`, and chooses the file with
+[`by platform`](../docs/site/pages/contract.md#use-another-file-on-one-platform).
 
 For `scheduleLocal` on Android, explain `android.permission.POST_NOTIFICATIONS`
 under `permissions` in `app.json`. Android 13 and later show the
