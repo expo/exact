@@ -3,6 +3,7 @@ mod bar;
 mod blank;
 pub(super) mod clipboard;
 mod dialog;
+mod disclosure;
 mod file_drop;
 mod interrupted;
 mod leaves;
@@ -938,7 +939,7 @@ pub(super) fn exercise_list_fixture(
         "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
         "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement"), "compactToolbar":compact_toolbar}}}
     });
-    if case == "Tab" {
+    if matches!(case, "Tab" | "PressAtoms") {
         manifest["host"]["macos"]["keyboardNavigation"] = true.into();
     }
     if case == "Protocol" {

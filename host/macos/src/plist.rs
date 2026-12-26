@@ -171,13 +171,8 @@ fn render(config: &MacosAppConfig, has_bundled_fonts: bool, menus: &str) -> Resu
 pub(crate) fn module_entitlements(packages: &Packages) -> String {
     let mut xml =
         String::from(r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>"#);
-    for (usage, name) in [
-        ("NSCameraUsageDescription", "camera"),
-        ("NSMicrophoneUsageDescription", "audio-input"),
-    ] {
-        if packages.purposes.contains_key(usage) {
-            write!(xml, "<key>com.apple.security.device.{name}</key><true/>").unwrap();
-        }
+    for name in &packages.entitlements {
+        write!(xml, "<key>{name}</key><true/>").unwrap();
     }
     if packages.apple_sign_in {
         xml.push_str(

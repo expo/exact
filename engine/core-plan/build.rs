@@ -257,6 +257,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
+    println!("cargo:rustc-check-cfg=cfg(exact_atom_press)");
     println!("cargo:rustc-check-cfg=cfg(exact_live_options)");
     product::marked("exact_format_hours", product::code_links::FORMAT_HOURS);
     product::marked("exact_first_day", product::code_links::FIRST_DAY);

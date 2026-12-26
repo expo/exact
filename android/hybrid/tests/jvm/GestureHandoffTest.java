@@ -211,7 +211,7 @@ final class Native {
             System.arraycopy(style, 0, sample, 0, style.length);
             return style[4] != 0;
         }
-        sample[2] = sample[4] = 1;
+        sample[2] = sample[4] = sample[8] = 1;
         sample[5] = Double.NaN;
         if (still) active = false;
         return active;

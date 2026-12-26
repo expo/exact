@@ -12,7 +12,9 @@ use exact_apple_tool::{
 use exact_core_plan::{presentation, AdmissionHost, BindingKey};
 use exact_plan::{EventKind, Plan};
 use exact_scene::Role;
-use exact_schema::PropId::{AccessibilityChecked, AccessibilityPressed, AccessibilitySelected};
+use exact_schema::PropId::{
+    AccessibilityChecked, AccessibilityExpanded, AccessibilityPressed, AccessibilitySelected,
+};
 use exact_schema::{NodeType, PropId, StyleId};
 
 #[derive(Default)]
@@ -238,6 +240,7 @@ selection_flags! {
         orientationlock: false,
         field_decorations: false,
         inline_atoms: false from exact_core_plan::atom_faces(plan),
+        atom_press: false [shown] from exact_core_plan::atom_press(plan),
         clipboard_writer: false from exact_core_plan::clipboard_writer_required(plan),
         bar_menus: false,
         leading_titles: false,
@@ -365,6 +368,7 @@ selection_flags! {
         choice_states: true from selection::native_property(plan, &[
             AccessibilityChecked, AccessibilityPressed, AccessibilitySelected,
         ]),
+        disclosures: true from selection::native_property(plan, &[AccessibilityExpanded]),
         vectors: true from selection::native(plan, "Svg"),
         template_icons: true from exact_apple_stamp::vectors::has_templates(plan),
         vector_metrics: true derived(base.vectors && exact_core_plan::native_tables::bound_vector_metrics(plan)),

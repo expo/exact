@@ -140,12 +140,12 @@ session_jni!(Java_exact_android_Native_gestureSampleTransform(
     env, session: &mut HybridGestureSession,
     node_id: JLong,
     now_s: JDouble,
-    out8: JDoubleArray,
-) -> JBoolean, fallback(0), reject(out8.is_null()) {
+    out9: JDoubleArray,
+) -> JBoolean, fallback(0), reject(out9.is_null()) {
     let (vals, active) = session.sample_transform(node_id as u64, now_s);
     let set: extern "C" fn(JNIEnv, JDoubleArray, JSize, JSize, *const JDouble) =
         std::mem::transmute(env_fn(env, FN_SET_DOUBLE_ARRAY_REGION));
-    set(env, out8, 0, 8, vals.as_ptr());
+    set(env, out9, 0, 9, vals.as_ptr());
     u8::from(active)
 });
 

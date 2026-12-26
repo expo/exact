@@ -281,9 +281,11 @@ pub(super) struct SwiftHooks {
     pub smart_typing: bool,
     pub field_decorations: bool,
     pub field_atoms: bool,
+    pub field_presses: bool,
     pub decoration_checks: bool,
     pub atom_checks: bool,
     pub field_atom_checks: bool,
+    pub atom_press_checks: bool,
     pub growing_textarea: bool,
     pub markdown: bool,
     pub native_hints: bool,
@@ -525,6 +527,7 @@ impl SwiftHooks {
             decoration_checks, "decorations", "DecorationChecks";
             atom_checks, "atoms", "AtomChecks";
             field_atom_checks, "field-atoms", "FieldAtomChecks";
+            atom_press_checks, "press-atoms", "AtomPressChecks";
             fields_acceptance, "fields", "FieldChecks";
             image_acceptance, "image", "ImageProductChecks";
             list_acceptance, "list", "ListChecks";

@@ -172,7 +172,11 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         ]);
         swift_sources!(swift; selected.field_atoms => [
             include_str!("../../../apple/fonts/FieldAtoms.swift"),
-            include_str!("../swift/AtomTextArea.swift")
+            include_str!("../swift/AtomTextArea.swift"),
+            optional(selected.archive_plan.atom_press, concat!(
+                include_str!("../../../apple/fonts/FieldPress.swift"),
+                include_str!("../swift/AtomFieldPress.swift")
+            ))
         ]);
         swift_sources!(swift; selected.block_handles => [include_str!("../swift/BlockHandle.swift")]);
     } else {
