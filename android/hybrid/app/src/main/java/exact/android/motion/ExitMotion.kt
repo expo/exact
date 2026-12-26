@@ -48,7 +48,9 @@ internal class ExitMotion {
 
     /** Take the pictures while the elements are still in the scene. */
     fun read(scene: SceneState, buf: ByteBuffer) {
-        repeat(buf.int) {
+        val count = buf.int
+        check(count in 0..buf.remaining() / 8) { "invalid exit count $count (remaining=${buf.remaining()})" }
+        repeat(count) {
             val id = buf.int
             val length = buf.int
             check(length in 0..buf.remaining()) { "invalid exit length $length (remaining=${buf.remaining()})" }
@@ -58,6 +60,7 @@ internal class ExitMotion {
     }
 
     private fun leave(scene: SceneState, node: SceneNode, wire: ByteArray) {
+        if (!ValueAnimator.areAnimatorsEnabled()) return
         val view = sheet?.invoke(node) ?: view ?: return
         if (node.isDialogRoot || scene.anyAbove(node) { it.isCovered }) return
         // A row also leaves a list because it has scrolled away.

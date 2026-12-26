@@ -417,6 +417,7 @@ class SceneState : MotionOwner() {
             applyPositionsDelta(buf, incomingRevision, incomingGeneration)
             return null
         }
+        check(frameKind < 2 || EXIT_MOTION && frameKind == 3) { "unknown frame kind" }
         revision = incomingRevision
         if (generation != incomingGeneration) {
             layoutMotion.clear()
