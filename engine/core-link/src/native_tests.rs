@@ -1248,6 +1248,7 @@ fn only_a_declared_language_or_a_replaceable_plan_selects_text_language() {
             "component App:\n  view:\n    text \"骨\" {attribute}\n"
         ))
         .unwrap();
+        assert_eq!(crate::archive_code(&plan).links(TEXT_LANGUAGE), selected);
         for emit in [emit_uikit, emit_appkit] {
             let mut links = emit(&plan, false, false, true, false).unwrap();
             assert_eq!(links.contains(TEXT_LANGUAGE), selected);
