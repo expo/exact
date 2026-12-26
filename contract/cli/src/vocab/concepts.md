@@ -2182,8 +2182,10 @@ names: Svg, vector, SvgXml, Path, Circle, Rect, drawing
 An `svg` is SVG's, children and attributes by SVG's names: `viewBox`, `path d=…`, `rect`,
 `circle`, `line`, `polyline`, `polygon`, `g transform=…`, `fill`, `stroke`, `stroke-width`,
 `stroke-linecap`. Any attribute may be computed (a path's `d` from a `fn`, a `fill` from
-state or a theme token), `if` and `for` work among its children, and keyframes animate its
-geometry.
+state or a theme token), and keyframes animate its geometry. On the web, `if` and `for` work
+anywhere in it. iOS and macOS also draw a `for`, but not in a `clipPath`, `mask` or gradient.
+Android, Linux and Windows refuse a `for`. Each host but the web takes one `if` on state,
+directly in the `svg` and beside plain shapes only, as below.
 
 ```contract
 component App
@@ -2200,6 +2202,9 @@ component App
           path d="M8 5v14l11-7z" fill="currentColor"
 ```
 
+- In place of another `if`, keep the shape and hide it with a value: `fill=(on ? "red" : "none")`,
+  or `r=(on ? 10 : 0)` on a host other than Android. In place of a `for`, draw the list on Linux
+  and Windows as one `path` whose `d` a `fn` computes. On Android put the `for` around the `svg`.
 - An icon the platform has is `image "symbol:<role>"`, drawn from each host's own set; a one-colour
   SVG file is an `app.forma` icon (docs/recipes/symbols.md), and an `.svg` asset is an
   `image` source too.

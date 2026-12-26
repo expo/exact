@@ -3912,6 +3912,7 @@ grow = [
   [366, "Exported icons and glows keep their linear and radial gradients when drawn on UIKit."],
   [18, "Draw system colours in an SVG on iOS. An SVG paint with a system colour, such as `-exact-secondary-grouped-background`, was refused on iOS, written out or through a Forma token."],
   [361, "Animate the parts of an SVG drawing, and draw strokes and dashes that come from data."],
+  [7, "Name the `if` or `for` that a native host cannot draw inside an svg by its value and place, and say what to write instead."],
 ]
 
 [[piece]]

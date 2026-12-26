@@ -387,7 +387,7 @@ fn conditional_root_drawing_names_a_parent_that_admits_the_same_shapes() {
     let alone = check(&format!("{view}    column:\n{group}"));
     assert_eq!(
         finding_sites(&alone, "host.ios.vector"),
-        [("app.contract", 6)]
+        [("app.contract", 8)]
     );
     let nested = check(&format!("{fixed}{group}"));
     assert_ne!(nested.exit_code, 0);
