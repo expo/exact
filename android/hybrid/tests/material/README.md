@@ -11,9 +11,11 @@ gradle -p android/hybrid/tests/material \
     --project-cache-dir "$PWD/target/android/gradle" testDebugUnitTest
 ```
 
-The hourly unit `android-hybrid-jvm` runs the same command. It then runs the composition tests again with
-`-PunlimitedFields`, which links `FieldLengthStub.kt` as an app without `maxlength` does. The limit code
-also ends compositions, so only this build shows whether a field does so without it.
+The hourly unit `android-hybrid-jvm` runs the same command.
+
+After a change to how a field ends a composition, also run the command with `-PunlimitedFields`. It links
+`FieldLengthStub.kt`, as an app without `maxlength` does. The limit code also ends compositions, so only
+this build shows whether a field does so without it. No scheduled unit runs it.
 
 `MinContentTest` and `LanguageTest` measure text here too, because they need Android's own line
 breaker and fonts.
