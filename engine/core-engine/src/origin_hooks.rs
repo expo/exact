@@ -145,15 +145,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             None => return,
         };
         let reader = session.reader();
-        let mut langs = BTreeMap::new();
+        let mut langs = Vec::new();
         let (layout, transformed) = tables.action_frames(|node| {
             let row = reader.get(reader.resolve(node.node)?)?;
             let name = row.properties.owned(StringProperty::Id).ok().flatten();
             if let Some(name) = name.as_ref().filter(|_| reads.langs) {
-                match lang(&reader, row.id) {
-                    Some(lang) => langs.insert(name.clone(), lang),
-                    None => langs.remove(name),
-                };
+                langs.push((name.clone(), lang(&reader, row.id)));
             }
             let travel = if node.flags & exact_scene::flag::SCROLLS != 0 {
                 Self::travel(session, &view.numbers, row.id)

@@ -115,7 +115,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         layout: BTreeMap<String, [f64; 4]>,
         transformed: BTreeMap<String, [f64; 4]>,
-        langs: BTreeMap<String, String>,
+        langs: Vec<(String, Option<String>)>,
     ) {
         if let Some(state) = self.state.as_mut() {
             state.geometry_frames.frames = layout;
