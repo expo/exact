@@ -6016,11 +6016,17 @@ an arrow function is only the argument of `xs.map(…)` or `xs.filter(…)`
 
 ### `lower-atom-field`
 
+```contract
+component App:
+  state open = ""
+  action pressed(e: AtomEvent):
+    open = e.href
+  view:
+    text "By [Sam](who:1)" markup="markdown" atompress=pressed
+```
+
 ```text
-`atomFaces` needs `atoms` on the same field. Name the declared kinds in `atoms`.
-`…` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web.
-`…` draws inline atoms only with `atomFaces`. Add it, with `[]` for no faces, or remove `atoms` to show the source.
-`…` needs a plain `textarea` or a `text` or `textarea` with `markup="markdown"`
+6:46 [lower-atom-field] `atompress` needs `atoms` on the same text. Name the declared kinds in `atoms`.
 ```
 
 ### `lower-atom-style`
@@ -7638,7 +7644,7 @@ component App:
 ### `lower-menu-placement`
 
 ```text
-`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone, or `status` or `selection` alone
+`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone, `status` or `selection` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field
 ```
 
 ### `lower-menu-remove`
@@ -10435,8 +10441,8 @@ Rebuild the plan for … to read exactPage().platform
 ### `share-file-target`
 
 ```text
-`android` cannot share pictures or files yet. Share text with `text=` or a link with `url=`, or share pictures only where the `canSharePictures` field of `exactPage()` is true.
-`…` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
+`android` cannot share pictures or files yet. Share text with `text=` or a link with `url=`, or share pictures only where the `canSharePictures` field of `exactPage()` is true and files only where `canShareFiles` is.
+`…` cannot share files yet. Share them only where the `canShareFiles` field of `exactPage()` is true. It is false here, even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
 ```
 
 ### `style-undrawn`

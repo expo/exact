@@ -25,7 +25,7 @@ pub(crate) use pages::page_helpers;
 pub(crate) use pages::row as paginated_row;
 pub(crate) use platform_sources::{
     guard_sources, guards_read, guards_wait, omit_unread_viewport, platform, platforms,
-    renumber_guards, subscription_only, viewport_placeholder,
+    renumber_guards, steps_in_use, subscription_only, viewport_placeholder,
 };
 use platform_sources::{viewport_size, VIEWPORT_PLACEHOLDER_REFUSAL};
 pub(crate) use topology::paint_guard;
@@ -754,10 +754,14 @@ pub(crate) fn wire(
         let args = args.collect::<Checked<Vec<_>>>()?.join(",");
         asked += &format!("{id}:()=>[{args}],");
     }
+    runtime = crate::live_replies::reopen(plan, runtime)?;
     if !asked.is_empty() {
         let current = crate::live_replies::current(plan).replace("/*asked*/", &asked);
         runtime = runtime.replace("prepared=view()", "$settled();prepared=view()");
         runtime += &crate::events::compact_script(&current);
+    }
+    if plan.shares_answers() {
+        runtime = share_answers(plan, runtime, !asked.is_empty())?;
     }
     if !extended {
         if !has_record(plan) {
@@ -772,6 +776,63 @@ pub(crate) fn wire(
             "row.decode(entry.mutation===undefined||!sourcePointers[entry.source]?parsed:$pointer(parsed,sourcePointers[entry.source]))",
         )?;
     }
+    Ok(runtime)
+}
+
+/// Whether a sign-out must keep the answers before it from other resources. A login change, a
+/// reset of the router and a sign-out in another window can each be one.
+pub(crate) fn drops_answers(plan: &Plan) -> bool {
+    plan.shares_answers()
+        && (crate::admission::auth::declared(plan)
+            || !plan.route_guards.is_empty()
+            || plan.router.is_some() && crate::routes::operations(plan).reset)
+}
+
+/// Let a changed resource start from the answer of another that calls the same function.
+fn share_answers(plan: &Plan, mut runtime: String, current: bool) -> Checked<String> {
+    let gates = choose(
+        runtime.contains("routeGates();"),
+        "routeGates();",
+        "gates();",
+    );
+    let mut peers = String::new();
+    let mut fixed = String::new();
+    // Every other page asks again when arguments change, so its rows keep them.
+    let unkept = !keyed(plan) && plan.resource_pages.is_empty() && !crate::routes::enabled(plan);
+    for (index, row) in plan.resources.iter().enumerate() {
+        let of = plan.answer_peers(index).map(|peer| peer.to_string());
+        let of = of.collect::<Vec<_>>().join(",");
+        if of.is_empty() {
+            continue;
+        }
+        peers += &format!("{index}:[{of}],");
+        if unkept && !crate::app_data::esm::resource(plan, row) {
+            fixed += &format!("{index}:()=>[{}],", arguments(plan, row)?);
+        }
+    }
+    runtime.patch("resources:resources.map(", "resources:$held=$hold().map(")?;
+    let first = choose(current, "$settled();prepared=view()", "prepared=view()");
+    // The repaint after a refused turn restores its rows and has no answer to share.
+    let turn = "function turn(body){";
+    let (before, body) =
+        (runtime.split_once(turn)).ok_or("The page has no turn to share answers")?;
+    let body = body.replacen(first, &format!("$shareAnswers();{first}"), 1);
+    runtime = format!("{before}{turn}{body}").replace(
+        &format!("{gates}{first}"),
+        &format!("{gates}$shareAnswers();{first}"),
+    );
+    let source = include_str!("shared-answers.js");
+    let source = select_template(source, "current", current);
+    let source = select_template(&source, "esm", crate::app_data::esm::enabled(plan));
+    let source = select_template(&source, "fixed", !fixed.is_empty());
+    let source = select_template(&source, "keyed", keyed(plan));
+    let source = select_template(&source, "stream", crate::live_replies::reads_current(plan));
+    let source = select_template(&source, "drops", drops_answers(plan));
+    let source = source
+        .replace("/*peers*/", &peers)
+        .replace("/*fixed-args*/", &fixed)
+        .replace("/*gates*/", gates);
+    runtime += &crate::events::compact_script(&source);
     Ok(runtime)
 }
 
@@ -1064,6 +1125,13 @@ pub(crate) fn keyed(plan: &Plan) -> bool {
                     .iter()
                     .any(|arg| !crate::bindings::settled(plan, plan.arg(arg).expr, None));
             }
+            // A stream also follows what other resources and mutations answer.
+            if plan.facts.replies.streams(row.name)
+                && !(row.args.iter())
+                    .all(|arg| crate::bindings::settled(plan, plan.arg(arg).expr, None))
+            {
+                return true;
+            }
             let Some(fetch) = plan.fetch_named(plan.str(row.source)) else {
                 return false;
             };
@@ -1104,6 +1172,15 @@ fn request_context(row: &exact_plan::ResourcesRow) -> String {
     crate::control_emission::optional(row.context != 0, || format!("context:{},", row.context))
 }
 
+/// What a reply holds. A stream can start as `none`, which its events never are.
+fn event_type(plan: &Plan, row: &exact_plan::ResourcesRow, source: usize) -> exact_plan::TypesId {
+    if plan.facts.replies.streams(row.name) {
+        plan.source(plan.fetches[source].source).ty
+    } else {
+        row.ty
+    }
+}
+
 pub(crate) fn scalar_row(
     plan: &Plan,
     row: &exact_plan::ResourcesRow,
@@ -1135,11 +1212,7 @@ pub(crate) fn scalar_row(
         crate::mutation::resource_gate(&gates, &initial),
         decode(
             plan,
-            if plan.facts.replies.socket(row.name) {
-                plan.source(plan.fetches[source].source).ty
-            } else {
-                row.ty
-            },
+            event_type(plan, row, source),
             &selected(plan, plan.fetches[source].pointer, "v"),
             Some(plan.str(row.name)),
         )?,
@@ -1160,6 +1233,7 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
         "[[\"\",undefined]]".into()
     };
     let initial = resource(plan, &member)?;
+    let mut ty = member.ty;
     let (args, carrier, input, origin) = if crate::modules::resource(plan, row) {
         (
             arguments(plan, row)?,
@@ -1186,6 +1260,9 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
         let args = arguments(plan, row)?;
         let request = choose(plan.resource_pages.is_empty(), "requestFor", "pageRequest");
         let context = request_context(row);
+        if row.each.is_empty() {
+            ty = event_type(plan, row, source);
+        }
         (
             args,
             format!("{context}request:args=>{request}({source},args)"),
@@ -1200,7 +1277,7 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
         choose(row.each.is_empty(), initial.as_str(), "[]"),
         decode(
             plan,
-            member.ty,
+            ty,
             &input,
             Some(plan.str(row.name))
         )?,

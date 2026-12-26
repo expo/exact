@@ -58,7 +58,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 - The `text` can be in another component, but keep it in the same branch or `for` row as the control. If a component call has a `key`, put both inside that component or both outside it.
 - These hosts ignore an `id` that they cannot match, without a message. A field then has no name unless it also has an `aria-label` or a `label` around it with a title.
 - `aria-description` adds a hint on the web and on iOS. macOS and Android accept it without using it, and Linux and Windows refuse it.
-- `aria-describedby` describes a control with the text of another element on the web and Linux. For example, `button "Save" press=save aria-describedby="help"` takes its description from `text "Saves a copy" id="help"`. iOS, macOS and Android accept the attribute without using it, and Windows refuses it.
+- `aria-describedby` describes a control with the text of another element on the web, Linux and Windows. For example, `button "Save" press=save aria-describedby="help"` takes its description from `text "Saves a copy" id="help"`. iOS, macOS and Android accept the attribute without using it.
 - On Linux, `aria-describedby` works on buttons, links, checkboxes, switches, sliders and single-line text fields. A `select` and a date, time or file input keep a description of their own, such as the current value. A `textarea` accepts the attribute, but a screen reader gets no description from it.
 - Put help that everyone needs in visible text.
 
@@ -103,7 +103,7 @@ A state that a host does not pass on is silent there, even though `exact check` 
 | --- | --- | --- | --- | --- | --- | --- |
 | `disabled` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `aria-selected`, `aria-checked`, `aria-pressed` | Yes | As "selected" | Yes | Yes | On the matching role | Selected and checked on matching roles |
-| `aria-expanded` | Yes | No | No | Android 16 and later | Yes | On pressable controls |
+| `aria-expanded` | Yes | No | On a button | Android 16 and later | Yes | On pressable controls |
 | `aria-invalid` | Yes | No | No | Yes | On fields | No (refused outside fields) |
 | `aria-busy` | Yes | No | No | No | Yes | No |
 | `aria-current`, `aria-required`, `aria-disabled` | Yes | No | No | No | Refused | Refused |
@@ -113,7 +113,7 @@ A state that a host does not pass on is silent there, even though `exact check` 
 | `aria-roledescription` | Yes | No | No | No | Refused | Refused |
 
 - Use `disabled`, not `aria-disabled`.
-- For a section that opens, change the button's text too, such as "Show options" and "Hide options". On iOS and macOS, `aria-expanded` alone says nothing.
+- For a section that opens, change the button's text too, such as "Show options" and "Hide options". On iOS, `aria-expanded` alone says nothing.
 - On Linux, use `input type="checkbox" switch` for a switch. A `button role="switch"` says whether it is on only in an app that [draws its own window](platforms/linux.md#run-and-build-the-app), and is silent about it in a GTK window.
 
 See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web) for examples of buttons and fields that change with state.

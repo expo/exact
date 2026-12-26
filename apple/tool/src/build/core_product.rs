@@ -188,7 +188,7 @@ impl Selected {
             BuildAction::LinkOwn(own) => (Some(*own), false),
             BuildAction::LinkObserved(own) => (Some(*own), true),
             #[cfg(test)]
-            BuildAction::ListSwift(own, _) => (Some(*own), false),
+            BuildAction::ListSwift(build, _) => return Self::of(build),
             _ => (None, false),
         };
         Self {
@@ -270,6 +270,7 @@ impl Selected {
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_atom_faces(plan) {
             reject_if!(!per_app => message.into());
             self.config.inline_atoms = true;
+            self.config.atom_press = exact_core_plan::atom_press(plan);
         }
         if let Some((_, message)) = exact_apple_stamp::classify::tier2_atom_faces(plan) {
             reject_if!(self.is_tier2() => message.into());

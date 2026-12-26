@@ -455,6 +455,9 @@ pub(crate) fn project_plan<'p>(
             .script(plan, page.cold, context.census)
             .map_err(unsupported)?;
     }
+    if page.activation.is_empty() {
+        plan.facts.motion.drop_layout_marks(&mut page.html);
+    }
     page.paired_paint |= context.census.paired_paint;
     if context.census.fragment.is_some() {
         crate::embed_build::fragment_focus(&mut page.activation).map_err(unsupported)?;
@@ -511,6 +514,7 @@ pub(crate) fn project_plan<'p>(
     }
     let motion = &plan.facts.motion;
     let exits = motion.publish_closing(&mut page, plan, context.census);
+    motion.publish_layouts(&mut page, plan, context.census);
     crate::page_scroll::publish(plan, &mut page);
     crate::scroll_start::publish(plan, &mut page, context.census);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
@@ -942,6 +946,10 @@ fn open(
     let exit = &node.style.rare.exit_animation;
     if let Some(exit) = plan.facts.motion.closing_exit(site.0 as usize, exit) {
         attrs.push_str(&format!(" data-exact-exit=\"{exit}\""));
+    }
+    let transitions = &node.style.rare.layout_transition;
+    if let Some(mark) = plan.facts.motion.layout_mark(site.0 as usize, transitions) {
+        attrs.push_str(&format!(" {}{mark}\"", crate::motion::LAYOUT_MARK));
     }
     if let Some((name, paint)) = census.pointer.marker(site.0) {
         page.paired_paint |= paint.paired;
