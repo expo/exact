@@ -456,6 +456,8 @@ fn build_at(
         own.config.date_picker = hooks.date_picker.any();
         own.config.sizing_titles = exact_core_plan::sizing_titles(&plan);
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
+        own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
+        sources.swift(own.config.button_subtitles, "glass/ButtonSubtitle");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.appearance_acceptance, "tool/tests/appearance/Checks");
@@ -548,6 +550,10 @@ fn build_at(
         hooks.smart_typing = hooks.field && enabled(selection::smart_typing);
         own.config.composition = hooks.field
             && captured_inputs::add_composition_sources(&mut sources, &plan, reloadable);
+        let paste = reloadable && !canvas && origin.is_none();
+        hooks.textarea = textarea;
+        hooks.select_paste(&plan, paste, &mut sources);
+        (own.config.paste, own.config.paste_html) = (hooks.paste, hooks.paste_html);
         flags.field_policy = own.config.field_length || enabled(selection::field_policy);
         let shared_submit = reloadable && !canvas;
         let field_submit;
@@ -589,8 +595,12 @@ fn build_at(
             || hooks.context_events
             || hooks.refresh
             || own.config.list_selection;
-        let native_interactions =
-            direct_input || keys || hooks.gesture_commits || search || own.config.composition;
+        let native_interactions = direct_input
+            || keys
+            || hooks.gesture_commits
+            || search
+            || own.config.composition
+            || hooks.paste;
         captured_inputs::add_event_sources(
             &mut sources,
             &plan,

@@ -742,6 +742,7 @@ impl Session {
         #[cfg(exact_android_diagnostics)]
         for index in std::mem::replace(&mut self.next_report, end)..end {
             log_warning(turn_warning(&self.engine, index));
+            log_warning(self.engine.next_limit());
         }
         self.engine.forget_turns(end);
         #[cfg(exact_rust_sources)]

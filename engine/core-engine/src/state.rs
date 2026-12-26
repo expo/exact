@@ -354,6 +354,9 @@ pub(super) struct TurnLog {
     pub(super) forgotten: u64,
     /// Diagnostics by recorded turn index, in commit order.
     pub(super) refused: Vec<(u64, refusal::Reason)>,
+    /// The refusals by the step limit that a device host has logged.
+    #[cfg(any(test, exact_ios_development, exact_android_diagnostics))]
+    pub(super) limits: alloc::collections::BTreeSet<String>,
     /// The solver's refusal of the last resize, if one refused it.
     pub(super) resize_refused: Option<LayoutRefusalKey>,
     /// Why the last measurement was refused, in a development build.

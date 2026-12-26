@@ -386,8 +386,9 @@ pub fn stream_callbacks(plan: &Plan, census: &mut Census) -> String {
                 })
             });
             js.push_str(&format!(
-                "{index}:{{{}idle:{},event:{event},open:{open},end:{end}}},",
+                "{index}:{{{}{}idle:{},event:{event},open:{open},end:{end}}},",
                 crate::control_emission::pick(stream.socket_url.is_some(), "socket:true,"),
+                crate::control_emission::pick(stream.reconnect, "reconnect:true,"),
                 stream.idle
             ));
         }
@@ -482,7 +483,8 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             js.push_str("};\n");
         }
         // These sections lie inside the others, so they are chosen first.
-        let select = |script| sections(plan, script);
+        let reconnects = replies.streams.values().any(|s| s.reconnect);
+        let select = |script| select_template(&sections(plan, script), "reconnect", reconnects);
         if sockets {
             let socket = select(include_str!("socket.js"));
             js.push_str(&select_template(&socket, "send", replies.sends));
