@@ -69,6 +69,20 @@ fn a_text_range_ends_with_the_text_it_was_taken_from() {
 }
 
 #[test]
+#[ignore = "measures the text of AppKit fields on both session owners"]
+fn fields_and_scrollers_answer_where_they_are() {
+    let app = include_str!("../../../../apple/tool/tests/fields/measured.contract");
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "Measured",
+            &with_list(app),
+            include_str!("MeasuredWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "asks AppKit editors for a selection on both session owners"]
 fn a_selection_answers_the_action_that_asked_for_it() {
     let app = include_str!("../../../../apple/tool/tests/fields/selection-answers.contract");
@@ -229,6 +243,20 @@ fn inline_pills_on_appkit() {
             "Pills",
             include_str!("pills.contract"),
             include_str!("PillsWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "draws shrunk paragraphs in an AppKit window on both session owners"]
+fn a_text_that_wraps_is_drawn_at_the_largest_size_that_fits() {
+    let app = include_str!("../../../../apple/tool/tests/fields/fitting.contract");
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "Fitting",
+            &with_list(app),
+            include_str!("FittingWindow.swift"),
         );
     }
 }

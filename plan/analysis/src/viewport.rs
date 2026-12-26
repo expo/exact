@@ -27,6 +27,8 @@ pub const FIELDS: &[&str] = &[
     "prefersReducedMotion",
     "prefersReducedTransparency",
     "prefersContrast",
+    "differentiateWithoutColor",
+    "showBorders",
     "prefersColorScheme",
     "colorGamut",
     "dynamicRange",
@@ -44,6 +46,14 @@ pub const FIELDS: &[&str] = &[
     "gpuTier",
     "accessibilityTextSize",
     "update",
+];
+
+/// The boolean fields that no browser reports. A document reads each as `false`.
+pub const NOT_IN_A_BROWSER: [&str; 4] = [
+    "accessibilityTextSize",
+    "arrangementAvailable",
+    "differentiateWithoutColor",
+    "showBorders",
 ];
 
 /// The host's layout viewport, before the first settlement.
@@ -204,6 +214,10 @@ pub struct Preferences {
     /// `prefers-contrast`: `more` and `less` as read; both at once is
     /// `custom`.
     pub contrast: Contrast,
+    /// The user needs more than a colour to tell things apart.
+    pub differentiate_without_color: bool,
+    /// The user wants controls and groups to have a visible edge.
+    pub show_borders: bool,
     /// `prefers-color-scheme: dark` — the system's scheme, beneath any
     /// `setScheme` the app chose (LLP 1034 D3).
     pub dark: bool,
@@ -401,6 +415,8 @@ impl Preferences {
         reduced_motion: false,
         reduced_transparency: false,
         contrast: Contrast::NoPreference,
+        differentiate_without_color: false,
+        show_borders: false,
         dark: false,
         pointer: Pointer::Fine,
         hover: Hover::Hover,
@@ -418,7 +434,8 @@ impl Preferences {
     /// (0 sRGB, 1 P3, 2 rec2020), bit 10 a high dynamic range, bits 11–13
     /// the [`DisplayMode`] discriminant, bit 14 Bold Text, bits 15–16
     /// `update` (0 `fast`, 1 `slow`, 2 `none`). Bit 17 marks a screen
-    /// reader report and bit 18 indicates that the reader is running.
+    /// reader report and bit 18 indicates that the reader is running. Bit 19
+    /// is Differentiate Without Color and bit 20 Show Borders.
     /// Zero is a mouse's `fine` and `hover` on a screen.
     pub fn from_bits(bits: u32) -> Self {
         Self {
@@ -431,6 +448,8 @@ impl Preferences {
                 (false, true) => Contrast::Less,
                 (true, true) => Contrast::Custom,
             },
+            differentiate_without_color: bits & (1 << 19) != 0,
+            show_borders: bits & (1 << 20) != 0,
             dark: bits & 16 != 0,
             pointer: match (bits & 32 != 0, bits & 64 != 0) {
                 (false, false) => Pointer::Fine,
@@ -492,6 +511,8 @@ impl Preferences {
             | self
                 .screen_reader
                 .map_or(0, |on| (1 << 17) | (u32::from(on) << 18))
+            | (u32::from(self.differentiate_without_color) << 19)
+            | (u32::from(self.show_borders) << 20)
     }
 
     /// `"light"` or `"dark"`, CSS's words for the system's scheme.
@@ -586,6 +607,10 @@ impl Viewport {
                 Some(Value::Bool(self.preferences.reduced_transparency))
             }
             "prefersContrast" => Some(Value::str(self.preferences.contrast.keyword())),
+            "differentiateWithoutColor" => {
+                Some(Value::Bool(self.preferences.differentiate_without_color))
+            }
+            "showBorders" => Some(Value::Bool(self.preferences.show_borders)),
             "prefersColorScheme" => Some(Value::str(self.preferences.color_scheme())),
             "colorGamut" => Some(Value::str(self.preferences.gamut.keyword())),
             "dynamicRange" => Some(Value::str(if self.preferences.high_dynamic_range {
@@ -739,6 +764,21 @@ mod tests {
         }
         for bits in 0..32 {
             assert_eq!(Preferences::from_bits(bits).bits(), bits);
+        }
+        // Differentiate Without Color, Show Borders and more contrast are three settings.
+        for bits in [0, 4, 1 << 19, 1 << 20, 4 | 3 << 19] {
+            let preferences = Preferences::from_bits(bits);
+            assert_eq!(preferences.bits(), bits);
+            let viewport = Viewport {
+                preferences,
+                ..Viewport::default()
+            };
+            for (name, on) in [
+                ("differentiateWithoutColor", bits & (1 << 19) != 0),
+                ("showBorders", bits & (1 << 20) != 0),
+            ] {
+                assert_eq!(viewport.field(name), Some(Value::Bool(on)), "{name}");
+            }
         }
         assert_eq!(Preferences::from_bits(4).contrast, Contrast::More);
         assert_eq!(Preferences::from_bits(8).contrast.keyword(), "less");

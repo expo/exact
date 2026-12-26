@@ -154,6 +154,60 @@ test('the menu hint retains a working published button',async()=>{await page('me
 async function optionChoices(e,send,selector='select'){const dom=await e(`[...document.querySelectorAll('${selector} option:not([data-control-blank])')].map(n=>({value:n.value,selected:n.selected}))`),rows=[];for(let i=0;i<dom.length;i++){const tree=(await ax(send,`${selector} option:nth-child(${i+2})`))[0];rows.push({role:tree.role,name:tree.name,value:dom[i].value,disabled:tree.states.disabled??false,selected:dom[i].selected,axSelected:tree.states.selected})}return rows}
 test('published option accessibility matches the copied choices',async()=>{await page('select-options',async(e,send)=>{const rows=await optionChoices(e,send);expect(rows.length).toBe(3);expect(rows.map(({axSelected,...semantic})=>semantic)).toEqual(JSON.parse(readFileSync(resolve(temp,'select-options-runner.json'),'utf8')));expect(await e(`document.querySelector('select').autocomplete`)).toBe('off')})});
 test('dropping an option disabled state fails that semantic comparison',async()=>{const rows=await page('select-options',optionChoices,s=>{const matches=s.match(/<option[^>]* disabled[^>]*>Beta<\/option>/g)||[];expect(matches.length).toBe(1);return once(s,matches[0],once(matches[0],' disabled','')).replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'')});expect(rows.map(({axSelected,...semantic})=>semantic)).not.toEqual(JSON.parse(readFileSync(resolve(temp,'select-options-runner.json'),'utf8')))});
+async function choiceGroups(e, send) {
+  const read = () => e(`(() => {
+    const menu = document.querySelector('select');
+    return {
+      groups: [...menu.querySelectorAll('optgroup')].map(group => [group.label, group.disabled, [...group.children].map(option => option.value)]),
+      value: menu.value, blank: menu.selectedIndex === 0, accepted: document.querySelector('[data-testid=accepted]').textContent,
+    };
+  })()`);
+  const rows = [await read()];
+  for (const press of ['listen', 'rename', 'install', 'disconnect', 'propose', 'hide']) {
+    await pointer(e, send, `[data-testid=${press}]`);
+    rows.push(await read());
+  }
+  await e("document.querySelector('select').blur()");
+  await selectByTyping(e, send, 'c', 'cloze');
+  rows.push(await read());
+  return rows;
+}
+const installed = ['basic', 'cloze'];
+const groupRows = [
+  {groups: [['Installed', false, installed], ['Suggested', false, ['listening']]], value: 'basic', blank: false, accepted: 'basic'},
+  {groups: [['Installed', false, installed], ['Suggested', false, ['listening']]], value: 'listening', blank: false, accepted: 'listening'},
+  {groups: [['Installed', false, installed], ['For you', false, ['listening', 'writing']]], value: 'listening', blank: false, accepted: 'listening'},
+  {groups: [['Installed', false, [...installed, 'listening']], ['For you', false, ['writing']]], value: 'listening', blank: false, accepted: 'listening'},
+  {groups: [['Installed', false, [...installed, 'listening']], ['For you', true, ['writing']]], value: 'listening', blank: false, accepted: 'listening'},
+  {groups: [['Installed', false, [...installed, 'listening']], ['For you', true, ['writing']]], value: 'writing', blank: false, accepted: 'writing'},
+  {groups: [['Installed', false, [...installed, 'listening']]], value: '', blank: true, accepted: 'writing'},
+  {groups: [['Installed', false, [...installed, 'listening']]], value: 'cloze', blank: false, accepted: 'cloze'},
+];
+test('a choice moves between groups whose headings and options change', async () => {
+  expect(await page('select-groups', choiceGroups)).toEqual(groupRows);
+});
+test('a group that leaves after the choice is written fails that check', async () => {
+  const late = s => once(s, "||node.localName==='optgroup'", '');
+  expect(await page('select-groups', choiceGroups, late)).not.toEqual(groupRows);
+});
+test('an option in a disabled group is no default choice', async () => {
+  await page('select-group-default', async (e, send) => {
+    const value = () => e("document.querySelector('select').value");
+    const toggle = async () => { await pointer(e, send, '[data-testid=toggle]'); return value(); };
+    expect(await value()).toBe('basic');
+    expect(await toggle()).toBe('listening');
+    expect(await toggle()).toBe('basic');
+  });
+});
+test('a button renames and enables a group on a page with no other control', async () => {
+  await page('select-group-heading', async (e, send) => {
+    const group = () => e("(({label, disabled, ariaLabel}) => [label, disabled, ariaLabel])(document.querySelector('optgroup'))");
+    expect(await group()).toEqual(['Suggested', true, null]);
+    expect(await e("document.querySelector('select').value")).toBe('basic');
+    await pointer(e, send, '[data-testid=rename]');
+    expect(await group()).toEqual(['For you', false, null]);
+  });
+});
 async function key(send,key,code,number){await send('Input.dispatchKeyEvent',{type:'keyDown',key,code,windowsVirtualKeyCode:number,...(key==='Enter'?{text:'\r'}:{})});await send('Input.dispatchKeyEvent',{type:'keyUp',key,code,windowsVirtualKeyCode:number})}
 async function pointer(e,send,selector,fraction=0.5){const [x,y]=await e(`(()=>{const b=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return [b.x+8+(b.width-16)*${fraction},b.y+b.height/2]})()`);await send('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',clickCount:1});await send('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',clickCount:1})}
 test('activation shares a rejected boolean with the change listener',async()=>{await page('checkbox-activation',async(e,send)=>{await e(`document.querySelector('input').focus()`);await key(send,' ','Space',32);expect(await e(`document.querySelector('[data-testid=seen]').textContent`)).toBe('true');expect(await e(`document.querySelector('input').checked`)).toBe(false)})});

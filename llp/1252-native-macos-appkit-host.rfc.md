@@ -1832,6 +1832,20 @@ so an account collection refuses it like any other viewport read.
 Sample `NSWorkspace.isVoiceOverEnabled` before opening and observe changes at
 a fixed size. Geometry reports preserve the last known value.
 
+The same report carries the display settings: Reduce Motion, Reduce
+Transparency, Increase Contrast and Differentiate Without Color from
+`NSWorkspace`, and Show Borders from `AccessibilitySettings` on macOS 26.1 and
+later. Report only the settings that the app reads. The first four share one
+notification, so one observer serves them. An app that reads none links no
+observer. Their values are independent: a change of one keeps the others, the
+colour scheme and the screen reader. Check them with
+`appkit_reports_each_display_setting_that_the_app_reads`.
+
+While Show Borders is on, give each card of grouped rows an outline in a layer
+of its own. A card of one row has no separator to extend, and an outline must
+not move a row or repeat a separator. Check cards of one and several rows with
+`grouped_card_lines_follow_visible_rows_and_author_edges`.
+
 When VoiceOver runs, compare visible text in live regions after each accepted
 revision. A new region establishes a baseline, except that an alert inserted
 after the first sample speaks immediately. Use high priority for alerts and

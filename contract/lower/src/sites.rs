@@ -145,6 +145,8 @@ pub struct Sites {
     pub dialog_bind: Option<Span>,
     /// First query of a split decision.
     pub split_read: Option<Span>,
+    /// First use of the choice to hide a split's pane, and its spelling.
+    pub pane_choice: Option<(String, Span)>,
     /// First preferred width requested by a form sheet.
     pub form_width: Option<Span>,
     /// The `files=` of each share request and its literal file paths, keyed as `commands`, for
@@ -166,6 +168,10 @@ pub struct Sites {
     pub textarea_dismissal: Option<Span>,
     /// First element suggested to a window's screen reader.
     pub default_focus: Option<Span>,
+    /// First text that says how a screen reader reads its words.
+    pub speak_as: Option<Span>,
+    /// First element whose details a screen reader offers on demand.
+    pub access_details: Option<Span>,
     /// First slider whose fill starts at a neutral value.
     pub neutral_value: Option<Span>,
     /// First range drawn as a stepper.
@@ -195,6 +201,8 @@ pub struct Sites {
     pub interest: Option<Span>,
     /// First `aria-actions`, for host admission.
     pub access_actions: Option<Span>,
+    /// First `lang`, for host admission.
+    pub text_language: Option<Span>,
     /// Authored translation calls that contribute keys to the locale tables.
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.
@@ -593,7 +601,9 @@ impl Sites {
             translations: (capture == CaptureSites::Admission).then(Default::default),
             commands: matches!(
                 capture,
-                CaptureSites::Admission | CaptureSites::Publication { .. }
+                CaptureSites::WithOmissions
+                    | CaptureSites::Admission
+                    | CaptureSites::Publication { .. }
             )
             .then(Default::default),
             extents: file.names.extents.clone(),

@@ -864,10 +864,8 @@ impl<'a> NodeContext<'a> {
                 let stop = if focus && plan.focus_paths().contains(&id) {
                     pick(plan.shared_focus_path(), "stopFocus(e);")
                 } else {
-                    pick(
-                        !(transactional && crate::commands::handles_key(plan, &h)),
-                        "e.stopPropagation();",
-                    )
+                    let passes = transactional && crate::commands::handles_key(plan, &h);
+                    pick(!passes, events::stop(h.event))
                 };
                 if !transactional {
                     if scope.guarded_resource

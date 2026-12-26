@@ -203,6 +203,7 @@ impl CoreLayoutDriver {
             let meta = self.nodes.find_mut(&slot_key(id)).unwrap();
             meta.root = NodeMeta::root(Some(space), Some(viewport));
             if !self.roots.contains(&id) {
+                self.top_layer.push(id);
                 self.roots.push(id);
                 if self.txn_active {
                     self.undo.push(DriverUndo::RootAdded(id));

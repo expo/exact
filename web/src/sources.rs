@@ -1164,16 +1164,14 @@ pub(crate) fn keyed(plan: &Plan) -> bool {
             if !plan.resource_pages.is_empty() || row.args.is_empty() {
                 return false;
             }
-            let local = plan
-                .module_named(plan.str(row.source))
-                .is_some_and(|m| plan.str(m.package).starts_with("local/"));
+            let package = plan.module_named(plan.str(row.source)).is_some();
             // A routed session already compares each request. A page that emits no
             // session leaves a read to its own argument signature.
-            let session = crate::routes::enabled(plan) || !local && plan.facts.development;
+            let session = crate::routes::enabled(plan) || !package && plan.facts.development;
             if plan.router.is_some() && session {
                 return false;
             }
-            if local {
+            if package {
                 return row
                     .args
                     .iter()

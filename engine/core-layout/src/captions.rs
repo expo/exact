@@ -121,6 +121,7 @@ impl CoreLayoutDriver {
         if viewport.is_some() {
             meta.root_mut().viewport = viewport;
             if !self.roots.contains(&slot) {
+                self.top_layer.extend(parent.map(|_| slot));
                 self.roots.push(slot);
                 if self.txn_active {
                     self.undo.push(DriverUndo::RootAdded(slot));

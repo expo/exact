@@ -61,6 +61,7 @@ component App:
     column padding=80 gap=8 width="100%":
       textarea id="note" bind=note readonly=locked aria-label="Note" testId="note" width=240 height=60
       button "Edit Reading" aria-controls="note" -exact-menu="selection" press=keep testId="edit"
+      button "Keep" aria-controls="note" -exact-menu="selection only" press=keep testId="keep"
       for card in [current] key=card.id:
         Word(card=card, keep=keep, spell=spell)
       button "Put" press=put("せ\nい") testId="put"

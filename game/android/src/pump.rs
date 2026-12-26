@@ -211,6 +211,29 @@ pub struct Pump<W: Send + Clone + 'static> {
     woken: Arc<AtomicBool>,
 }
 
+/// Gives the mount one input. An accepted contact's down reserves room for its release.
+fn offer<W>(
+    handle: &mut Handle<DeviceEvent, W>,
+    value: Posted<DeviceEvent>,
+) -> Result<(), Unsent<Posted<DeviceEvent>>> {
+    #[cfg(exact_game_multi_touch)]
+    if let Posted::Device {
+        at,
+        event: event @ DeviceEvent::Contact(slot, exact_game_session::At { phase, .. }),
+    } = value
+    {
+        use exact_game_core::PointerPhase;
+        use exact_game_mount::ContactEdge;
+        let edge = match phase {
+            PointerPhase::Down => ContactEdge::Begin,
+            PointerPhase::Move => ContactEdge::Sample,
+            PointerPhase::Up | PointerPhase::Cancel => ContactEdge::End,
+        };
+        return handle.contact_input(at, event, slot as u8, edge);
+    }
+    handle.input(value)
+}
+
 impl<W: Send + Clone + 'static> Pump<W> {
     /// `api_level` chooses the memory trim mapping (N8).
     pub fn new(api_level: u32) -> Self {
@@ -512,8 +535,10 @@ impl<W: Send + Clone + 'static> Pump<W> {
                         } => Some(id),
                         _ => None,
                     };
-                    if let Err(Unsent { value, .. }) = handle.input(value) {
-                        if !self.idle() && self.saves == loss {
+                    if let Err(Unsent { value, kind, .. }) = offer(handle, value) {
+                        // A contact whose down was dropped is invalid until its next down.
+                        let waits = kind != UnsentKind::Invalid;
+                        if waits && !self.idle() && self.saves == loss {
                             self.outbox.push_front(Out::Input(value));
                             return Ok(());
                         }

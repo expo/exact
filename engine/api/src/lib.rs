@@ -1158,6 +1158,15 @@ pub struct WindowInsets {
     pub screen_reader: Option<bool>,
     /// Whether the window has the full screen. `None` retains the last report.
     pub fullscreen: Option<bool>,
+    /// The person's display settings, as the preference bits in `DISPLAY`.
+    /// `None` retains the last report.
+    pub display: Option<u32>,
+}
+
+impl WindowInsets {
+    /// Reduce Motion, Reduce Transparency, Increase Contrast, Differentiate
+    /// Without Color and Show Borders.
+    pub const DISPLAY: u32 = 0b111 | (0b11 << 19);
 }
 
 /// A native host reports all four insets with the viewport before opening the

@@ -526,6 +526,7 @@ component App:
   state busy = false
   action reload:
     busy = true
+    haptic("success")
   view:
     scroll refresh=reload refreshing=busy height=200:
       text "Feed"
@@ -669,9 +670,7 @@ component App:
             expected.insert("prop.audiovisualBackgroundPlaybackPolicy".into());
         }
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
-        if (apple || host == AdmissionHost::AndroidCanvas)
-            && cfg!(any(not(exact_core_product), exact_vectors))
-        {
+        if cfg!(any(not(exact_core_product), exact_vectors)) {
             assert!(matches!(lookup("style.transform"), Some(Lower::Metadata)));
         } else {
             expected.remove("style.transform");
@@ -725,8 +724,15 @@ component App:
                 assert_eq!(lookup(key), Some(Lower::Metadata), "{key}");
             }
         }
-        if host != AdmissionHost::UIKit {
+        if host == AdmissionHost::AppKit {
+            assert!(matches!(
+                lookup("style.press_haptic"),
+                Some(Lower::Paint(_))
+            ));
+        } else if host != AdmissionHost::UIKit {
             assert_eq!(lookup("style.press_haptic"), Some(Lower::Metadata));
+        }
+        if host != AdmissionHost::UIKit {
             for key in ["style.filter", "style.text_shadow", "style.scroll_behavior"] {
                 // The Android canvas blurs images.
                 if host == AdmissionHost::AndroidCanvas && key == "style.filter" {
@@ -772,9 +778,14 @@ component App:
             assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
         }
+        for key in ["stdlib.rangeFrame", "stdlib.scrollMetrics"] {
+            expected.remove(key);
+            assert_eq!(lookup(key).is_some(), apple, "{key}");
+            if apple {
+                expected.insert(key.into());
+            }
+        }
         if host != AdmissionHost::AppKit {
-            assert!(expected.remove("stdlib.rangeFrame"));
-            assert!(lookup("stdlib.rangeFrame").is_none());
             let reads = |key: &str| match host {
                 AdmissionHost::UIKit => true,
                 AdmissionHost::AndroidCanvas => {

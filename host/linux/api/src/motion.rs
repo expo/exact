@@ -7,7 +7,7 @@ use exact_core_plan::{
 };
 use exact_motion::{Property, Transition, TransitionProperty, Transitions};
 
-pub(super) const REFUSAL: &str = "This Linux window plays no transition, animation or transform. An app has none with a collection, an account, Rust packages or queries, live activities, build facts, signed updates, server regions or a game. Remove transition, animation, scale, translate and rotate from its Linux entry.";
+pub(super) const REFUSAL: &str = "This Linux window plays no transition, animation, exit animation or transform. An app has none with a collection, an account, Rust packages or queries, live activities, build facts, signed updates, server regions or a game. Remove transition, animation, -exact-exit-animation, scale, translate and rotate from its Linux entry.";
 
 const PLAYED: [Property; 5] = [
     Property::Opacity,
@@ -39,8 +39,9 @@ pub(super) const STYLES: exact_core_plan::StyleUnit = {
             let read = const { BASE.styles.unwrap().parse };
             read(p, b, value).or_else(|| {
                 let text = transition_text(value)?;
-                if b.is_style(StyleId::Animation) {
-                    return Some(Declaration::KeyframeAnims(named_by(text)));
+                let exit = b.is_style(StyleId::ExitAnimation);
+                if exit || b.is_style(StyleId::Animation) {
+                    return Some(Declaration::KeyframeAnims(named_by(text, exit)));
                 }
                 b.is_style(StyleId::Transition)
                     .then_some(Declaration::Clear)
@@ -51,7 +52,7 @@ pub(super) const STYLES: exact_core_plan::StyleUnit = {
 };
 
 /// Two texts need two declarations, or a change from one to the other changes nothing.
-fn named_by(text: &str) -> AnimList {
+fn named_by(text: &str, exit: bool) -> AnimList {
     let entry = AnimEntry {
         name: text.to_owned().into(),
         duration_ms: 0,
@@ -64,7 +65,7 @@ fn named_by(text: &str) -> AnimList {
         easing: AnimEasing::Linear,
         stops: Box::default(),
     };
-    AnimList::new(Box::new([entry]), false)
+    AnimList::new(Box::new([entry]), exit)
 }
 
 pub(super) fn moves(style: StyleId) -> bool {
@@ -80,6 +81,7 @@ pub(super) fn moves(style: StyleId) -> bool {
             | RotateAxis
             | Transition
             | Animation
+            | ExitAnimation
     )
 }
 
@@ -165,7 +167,10 @@ fn lists(
 pub(super) fn check(p: &Plan) -> Result<(), String> {
     for n in p.nodes.iter().filter(|n| gestured(p, n)) {
         let played = |b: exact_plan::BindingsRow| {
-            b.is_style(StyleId::Transition) || b.is_style(StyleId::Animation)
+            use StyleId::{Animation, ExitAnimation, Transition};
+            [Transition, Animation, ExitAnimation]
+                .into_iter()
+                .any(|style| b.is_style(style))
         };
         if n.bindings.iter().any(|id| played(p.binding(id))) {
             return Err("A Linux box with a gesture plays no transition or animation. Put them on a box around it or inside it".into());
@@ -186,7 +191,7 @@ pub(super) fn check(p: &Plan) -> Result<(), String> {
                     changes,
                 )
             })?;
-        } else if b.is_style(StyleId::Animation) {
+        } else if b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation) {
             lists(p, &b, "animation", |text| animations(p, text))?;
         } else if b.is_style(StyleId::Rotate) && !exact_core_plan::presentation::turns_flat(p, &b) {
             return Err(

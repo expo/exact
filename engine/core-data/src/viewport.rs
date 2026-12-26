@@ -213,6 +213,8 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
             "prefersContrast" => {
                 Value::str(["no-preference", "more", "less", "custom"][(prefs >> 2) & 3])
             }
+            "differentiateWithoutColor" => Value::Bool(prefs & (1 << 19) != 0),
+            "showBorders" => Value::Bool(prefs & (1 << 20) != 0),
             "prefersColorScheme" => Value::str(if prefs & 16 != 0 { "dark" } else { "light" }),
             "colorGamut" => Value::str("srgb"),
             "dynamicRange" => Value::str("standard"),

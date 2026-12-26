@@ -5,6 +5,7 @@
 
 use crate::color_fn;
 use crate::css::Item;
+use exact_color::dial::Formula;
 use exact_color::{Parsed, Rgba8, Space, Wide};
 
 /// One colour, as CSS would serialise it.
@@ -16,6 +17,39 @@ pub enum Half {
     Legacy(Rgba8, Wide),
     /// A colour in its own space: `Wide`.
     Wide(Wide),
+    /// A colour that follows a dial while the app runs. As a colour it is
+    /// the one at the dial's default.
+    Dial(Follow),
+}
+
+/// A colour's formula over a run-time dial (LLP 1172.020 E3).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Follow {
+    /// The formula.
+    pub formula: Formula,
+    /// The dial, by its place in the design.
+    pub dial: usize,
+    /// The colour at the dial's default.
+    pub(crate) now: Wide,
+}
+
+impl Follow {
+    pub(crate) fn new(formula: Formula, dial: RuntimeDial) -> Follow {
+        Follow {
+            formula,
+            dial: dial.index,
+            now: formula.at(dial.now),
+        }
+    }
+}
+
+/// A dial that changes while the app runs, as a value names it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RuntimeDial {
+    /// Its place in the design.
+    pub index: usize,
+    /// Its default.
+    pub now: f64,
 }
 
 /// A host value: what the build cannot fold, since a host resolves it.
@@ -88,6 +122,18 @@ pub(crate) trait Names {
     fn base(&mut self, _name: &str) -> bool {
         false
     }
+
+    /// `name` as a dial a colour may follow. [`Names::named`] refuses one,
+    /// so only a form that keeps the dial open reads it.
+    fn runtime(&mut self, _name: &str) -> Option<RuntimeDial> {
+        None
+    }
+
+    /// The refusal of run-time dial `dial` where no form reads it; `mixed`
+    /// where that is a `color-mix()`.
+    fn runtime_use(&self, _dial: usize, _mixed: bool) -> FoldError {
+        unreachable!("only the checker's names have run-time dials")
+    }
 }
 
 impl Half {
@@ -108,6 +154,7 @@ impl Half {
     pub fn wide(self) -> Wide {
         match self {
             Half::Wide(w) | Half::Legacy(_, w) => w,
+            Half::Dial(f) => f.now,
         }
     }
 
@@ -118,6 +165,16 @@ impl Half {
         match self {
             Half::Legacy(c, _) => hex(c),
             Half::Wide(w) => w.css(),
+            Half::Dial(f) => f.now.css(),
+        }
+    }
+
+    /// [`Half::css`], with a colour that follows a dial as the canonical
+    /// text of its formula; `dial` gives a dial's name.
+    fn formula(self, dial: &dyn Fn(usize) -> String) -> String {
+        match self {
+            Half::Dial(f) => f.formula.css(&dial(f.dial)),
+            half => half.css(),
         }
     }
 
@@ -134,6 +191,7 @@ impl Half {
                 Some(Parsed::Wide(read)) => read.srgb8(),
                 _ => w.srgb8(),
             },
+            Half::Dial(f) => f.now.srgb8(),
         }
     }
 }
@@ -167,12 +225,43 @@ impl Folded {
 
     /// The text the plan carries, which the kernel parses to the form.
     pub fn css(&self) -> String {
+        self.text(&Half::css)
+    }
+
+    /// [`Folded::css`], with each side that follows a run-time dial as the
+    /// canonical text of its formula; `dial` gives a dial's name.
+    pub fn formula(&self, dial: &dyn Fn(usize) -> String) -> String {
+        self.text(&|h| h.formula(dial))
+    }
+
+    fn text(&self, half: &dyn Fn(Half) -> String) -> String {
         match self {
-            Folded::One(h) => h.css(),
-            Folded::Pair(l, d) => format!("light-dark({}, {})", l.css(), d.css()),
+            Folded::One(h) => half(*h),
+            Folded::Pair(l, d) => format!("light-dark({}, {})", half(*l), half(*d)),
             Folded::Host(Host::Role(r)) => r.clone(),
             Folded::Host(Host::Platform(p, _)) => p.clone(),
         }
+    }
+
+    /// The run-time dials its sides follow, by their places in the design.
+    pub fn follows(&self) -> impl Iterator<Item = usize> {
+        let sides = match self {
+            Folded::One(h) => [Some(*h), None],
+            Folded::Pair(l, d) => [Some(*l), Some(*d)],
+            Folded::Host(_) => [None, None],
+        };
+        sides.into_iter().flatten().filter_map(|h| match h {
+            Half::Dial(f) => Some(f.dial),
+            _ => None,
+        })
+    }
+
+    /// Refused where it follows a run-time dial: what reads it takes a colour
+    /// that is known at build.
+    pub(crate) fn fixed(&self, names: &dyn Names) -> Result<(), FoldError> {
+        self.follows()
+            .next()
+            .map_or(Ok(()), |dial| Err(names.runtime_use(dial, false)))
     }
 }
 
@@ -366,6 +455,7 @@ fn func(
                 return fail("forma-syntax", "`contrast-color()` takes one colour");
             };
             let a = one_color(a, text, names)?;
+            a.fixed(names)?;
             per_side(&[&a], text, |s| Ok(Half::legacy(contrast(s[0]))))
         }
         "-exact-platform-color" => platform(args, text, names),
@@ -433,6 +523,7 @@ fn platform(args: &[Vec<Item>], text: &str, names: &mut dyn Names) -> Result<Fol
         out.push_str(&format!("{p} {name}, "));
     }
     let fallback = one_color(fallback, text, names)?;
+    fallback.fixed(names)?;
     let pair = match &fallback {
         Folded::One(h @ Half::Legacy(..)) => [h.clip(), h.clip()],
         Folded::Pair(l @ Half::Legacy(..), d @ Half::Legacy(..)) => [l.clip(), d.clip()],

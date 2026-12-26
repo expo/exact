@@ -60,12 +60,13 @@ fn layout_pan_selects_captured_input_without_pointer_handlers() {
 }
 
 #[test]
-fn a_neutral_value_and_a_stepper_link_only_where_used() {
+fn a_neutral_value_a_stepper_and_a_spoken_text_link_only_where_used() {
     let config = MacosAppConfig::defaults_for("Cards");
-    for (attrs, neutral, stepper) in [
-        ("", false, false),
-        ("-exact-neutral-value=50", true, false),
-        ("appearance=\"-exact-stepper\"", false, true),
+    for (attrs, neutral, stepper, spoken) in [
+        ("", false, false, false),
+        ("-exact-neutral-value=50", true, false, false),
+        ("appearance=\"-exact-stepper\"", false, true, false),
+        ("aria-valuetext=\"Half\"", false, false, true),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  view:\n    input type=\"range\" {attrs} aria-label=\"Cards\"\n"
@@ -75,6 +76,9 @@ fn a_neutral_value_and_a_stepper_link_only_where_used() {
         let (_, swift) = emit_links(&selected);
         assert_eq!(swift.contains("slider.neutralValue = "), neutral, "{attrs}");
         assert_eq!(swift.contains("class SceneStepperView"), stepper, "{attrs}");
+        let speaks = swift.contains("cell.setAccessibilityValueDescription(");
+        assert_eq!(speaks, spoken, "{attrs}");
+        assert_eq!(selected.archive_plan.slider_text, spoken, "{attrs}");
     }
 }
 

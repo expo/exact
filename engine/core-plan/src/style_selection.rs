@@ -571,21 +571,22 @@ pub fn measures_typography(plan: &Plan) -> bool {
 
 pub fn typography_style(b: &BindingsRow) -> bool {
     use StyleId::*;
-    matches!(
-        b.style_id(),
-        Some(
-            LetterSpacing
-                | LineClamp
-                | WhiteSpace
-                | TextOverflow
-                | OverflowWrap
-                | Hyphens
-                | TextWrapStyle
-                | WritingMode
-                | TextBoxTrim
-                | TextBoxEdge
+    b.is_prop(PropId::Lang)
+        || matches!(
+            b.style_id(),
+            Some(
+                LetterSpacing
+                    | LineClamp
+                    | WhiteSpace
+                    | TextOverflow
+                    | OverflowWrap
+                    | Hyphens
+                    | TextWrapStyle
+                    | WritingMode
+                    | TextBoxTrim
+                    | TextBoxEdge
+            )
         )
-    )
 }
 
 pub(super) fn stacking_style(b: &BindingsRow) -> bool {

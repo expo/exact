@@ -381,6 +381,7 @@ fn tier2_multi_run_inline_spans_and_env_revision_invalidation() {
             Some(Box::from([
                 OwnedTextRun {
                     whitespace: 0,
+                    language: Default::default(),
                     text: String::from("Bold "),
                     size: 22.0,
                     weight: 700,
@@ -398,6 +399,7 @@ fn tier2_multi_run_inline_spans_and_env_revision_invalidation() {
                 },
                 OwnedTextRun {
                     whitespace: 0,
+                    language: Default::default(),
                     text: String::from("regular"),
                     size: 14.0,
                     weight: 400,
@@ -1439,3 +1441,5 @@ fn core_layout_covered_hygiene_nan_border_modal_rollback_and_percent_lengths() {
 
 #[path = "inline_ellipsis_tests.rs"]
 mod ellipsis;
+#[path = "inline_language_tests.rs"]
+mod language;

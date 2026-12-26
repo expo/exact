@@ -203,6 +203,8 @@ fn hostless_select_accepts_only_an_enabled_option() {
         option "Inert" value="inert" inert=true
         option "  New \n Delhi "
         option "A\u{a0}B"
+        optgroup label="Away" disabled=true:
+          option "Paris" value="paris"
       select value=city disabled=true change=choose aria-label="Locked" testId="locked":
         option "sf"
         option "ny"
@@ -233,6 +235,7 @@ test "refuses a value no enabled option has":
   type "city" "A B" expect refusal
   type "city" "closed" expect refusal
   type "city" "inert" expect refusal
+  type "city" "paris" expect refusal
   type "locked" "ny" expect refusal
   expect state city == "sf"
   expect state log == ""
