@@ -1,5 +1,6 @@
 //! Build-time shader translation and recording rewrite (LLP 1187 D3).
 #![forbid(unsafe_code)]
+pub mod canvas;
 mod reflect;
 mod rewrite;
 pub use reflect::{reflect_wgsl, shader_key, validate_effect_snippet, validate_wgsl};

@@ -277,6 +277,7 @@ fn cases() -> Value {
                 props::Target::Html(tags) => match tags[0] {
                     "video" => (N::Video, "video"),
                     "button" => (N::Control, "button"),
+                    "input" => (N::TextInput, "input"),
                     tag => (N::View, tag),
                 },
                 props::Target::Link => (N::SvgUse, "use"),

@@ -193,16 +193,8 @@ pub(crate) fn admit(kind: EventKind) -> Result<Lowered, String> {
     admit_for(kind, false)
 }
 pub(crate) fn admit_for(kind: EventKind, window: bool) -> Result<Lowered, String> {
-    if !window {
-        match kind {
-            EventKind::Reachstart => {
-                return Err("reachstart needs an admitted windowed list with keyed rows".into())
-            }
-            EventKind::Intersect => {
-                return Err("intersect needs a row inside an admitted windowed list".into())
-            }
-            _ => {}
-        }
+    if kind == EventKind::Reachstart && !window {
+        return Err("reachstart needs an admitted windowed list with keyed rows".into());
     }
     match disposition(kind) {
         Disposition::Lowered(row) => Ok(row),
@@ -459,6 +451,7 @@ pub(crate) fn extended_events(
         EventKind::Fullscreenchange,
         EventKind::Wheel,
         EventKind::Resize,
+        EventKind::Intersect,
         EventKind::Pointerdown,
         EventKind::Pointermove,
         EventKind::Pointerup,
@@ -687,6 +680,10 @@ fn runtime_for(
     removal.push_if(kinds.contains(&EventKind::Wheel), include_str!("wheel.js"));
     let resize = kinds.contains(&EventKind::Resize);
     removal.push_if(resize, include_str!("resize.js"));
+    let intersect = kinds.contains(&EventKind::Intersect);
+    if intersect {
+        removal.push_str(&compact_script(include_str!("intersect.js")));
+    }
     if pointers || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu)) {
         let owner = pick(pointers, "e.currentTarget===window?activePointer.node:");
         let payload = include_str!("pointer-payload.js").replace("/*pointer.owner*/", owner);
@@ -742,7 +739,8 @@ fn runtime_for(
             (true, false) => "retireHover(node);",
             _ => "",
         };
-        let unobserve = if resize { "retireResize(node);" } else { "" };
+        let unobserve = pick(resize, "retireResize(node);");
+        let unseen = pick(intersect, "retireIntersection(node);");
         let unlisten = if window { "node._offWindow?.();" } else { "" };
         let clear_end = pick(
             kinds.contains(&EventKind::Compositionend),
@@ -752,7 +750,7 @@ fn runtime_for(
             ownership && picture_lifecycle(kinds),
             "if(node.localName==='video')node._pictureOwner=retireOwner();",
         );
-        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{clear_end}{picture}{focus}{release}{pointer}{unobserve}{unlisten}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
+        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{clear_end}{picture}{focus}{release}{pointer}{unobserve}{unseen}{unlisten}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
     }
     if attachments.is_empty() {
         return removal;
@@ -1035,8 +1033,8 @@ fn runtime_for(
         out.push_str("n.addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('Files'))e.preventDefault()});n.addEventListener('drop',e=>{if(e.dataTransfer?.files.length){e.preventDefault();run(e)}});return;}");
     }
     out.push_if(
-        kinds.contains(&EventKind::Intersect),
-        "if(row.event[1]==='Intersection'){windowObserveIntersection(n,run);return;}",
+        intersect,
+        "if(row.event[1]==='Intersection'){observeIntersection(n,run);return;}",
     );
     if hover {
         removal.push_str(include_str!("hover.js"));

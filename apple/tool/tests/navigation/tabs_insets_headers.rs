@@ -565,8 +565,8 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
 }
 
 #[test]
-#[ignore = "builds four simulator apps"]
-fn a_page_header_links_the_bar_when_the_engine_takes_it_out_of_the_page() -> Result<()> {
+#[ignore = "builds five simulator apps"]
+fn a_page_header_or_a_bottom_toolbar_links_the_bar() -> Result<()> {
     let links = |name: &str, notfound: &str, header: &str, body: &str| -> Result<bool> {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("app.contract");
@@ -601,13 +601,17 @@ fn a_page_header_links_the_bar_when_the_engine_takes_it_out_of_the_page() -> Res
         Ok(code.windows(14).any(|part| part == b"ChromeBarCache"))
     };
     let header = "          header:\n            h2 \"Settings\"\n            button \"Close\" press=close\n";
-    // The link of the added not-found page selects the native engine, and so does an observer.
+    // An app of its own not-found page can use the small engine. The added page has a link.
     let own = "  notfound\n";
+    let toolbar = r#"
+          row role="toolbar" toolbarPlacement="bottom" aria-label="Actions":
+            button "Close" press=close"#;
     let apps = [
         ("header-native", "", header, "", true),
         ("header-observed", own, header, " intersect=seen", true),
         ("header-none", "", "", "", false),
-        ("header-small", own, header, "", false),
+        ("header-small", own, header, "", true),
+        ("toolbar-small", own, "", toolbar, true),
     ];
     std::thread::scope(|scope| {
         let builds = apps.map(|(name, notfound, header, body, linked)| {

@@ -321,7 +321,7 @@ impl Interim {
                     ));
                 }
                 let initial = if self.original_design.is_none() {
-                    let sources = exact_session::authored::Sources::read(&self.copy)
+                    let sources = exact_session::authored::Sources::read(&self.copy, None)
                         .map_err(|e| explained(ids::SESSION_REFUSED, e))?;
                     sources
                         .app_design()

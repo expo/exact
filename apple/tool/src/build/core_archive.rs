@@ -140,6 +140,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.root_settings, "exact_root_settings"),
         (plan.watch_state, "exact_watch_state"),
         (plan.wall_clock, "exact_wall_clock"),
+        (plan.page, "exact_page"),
     ]));
     if product {
         // An update can bring what the app does not have yet.
@@ -245,6 +246,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_popover_anchor"),
         (true, "exact_background_layers"),
         (true, "exact_wall_clock"),
+        (true, "exact_page"),
         (true, "exact_localized"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
         (catalogue.starts_with("rust-vectors"), "exact_vector_clips"),
@@ -438,6 +440,8 @@ pub struct CoreArchivePlan {
     pub section_rows: bool,
     pub localized: bool,
     pub wall_clock: bool,
+    /// The plan reads the scene's visibility or focus, or polls while it is visible.
+    pub page: bool,
     pub bundle_version: bool,
     pub button_metrics: bool,
     pub sheet_return: bool,
