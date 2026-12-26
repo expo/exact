@@ -158,11 +158,14 @@ func lasting(_ checks: Checks) async {
       "after a session that ended \(cancels ? "and cancelled" : "early"): \(center.pendingIds)")
   }
 
-  // `cancelLocal` also ends a call whose question is still open.
+  // `cancelLocal` also ends a call whose question is still open, before it shows anything.
   let asking = open(6, center)
   center.whileAsking = { try? asking.cancelLocal(id: "fast", context: context(session: 6)) }
+  let entered = center.lock.withLock { center.addsEntered }
   try? await schedule(asking, 6, at: soon * 1000, asks: true)
-  checks.that(center.pendingIds.isEmpty, "a reminder came back after the question")
+  checks.that(
+    center.pendingIds.isEmpty && center.lock.withLock { center.addsEntered } == entered,
+    "a reminder came back after the question")
   center.whileAsking = nil
   try? await schedule(asking, 6, at: soon * 1000, asks: true)
   checks.that(

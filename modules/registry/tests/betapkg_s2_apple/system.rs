@@ -44,7 +44,7 @@ pub const PROBES: &[Probe] = &[
         swift: "notifications.swift",
         support: &[],
         rust_core: None,
-        checks: 31,
+        checks: 33,
     },
     Probe {
         name: "background",
