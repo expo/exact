@@ -14,6 +14,7 @@
 use crate::CompileError;
 use contract_syntax::scope::{Kind, Scope};
 use contract_syntax::{Expr, Field, File, ModuleDecl, ModuleKind, ShapeDecl, Span, Stmt, TypeExpr};
+use exact_module_schema::local;
 use std::collections::{BTreeMap, HashMap};
 
 /// What a call's literals are checked against: the canvases' surface names
@@ -752,9 +753,12 @@ fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut 
             let Expr::NamedArg(option, value, at) = arg else {
                 continue;
             };
-            // Target admission needs the presence of a destination even when
-            // the application computes the path at run time.
-            if m.package == exact_module_schema::local::NOTIFICATIONS && option == "tapUrl" {
+            // Target admission needs the presence of a destination or a time even when
+            // the application computes it at run time.
+            if m.package == local::NOTIFICATIONS
+                && (option == local::REMINDER_PATH
+                    || local::REMINDER_TIMES.contains(&option.as_str()))
+            {
                 found
                     .entry(m.name.clone())
                     .or_default()

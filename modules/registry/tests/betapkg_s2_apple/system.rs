@@ -44,7 +44,7 @@ pub const PROBES: &[Probe] = &[
         swift: "notifications.swift",
         support: &[],
         rust_core: None,
-        checks: 18,
+        checks: 31,
     },
     Probe {
         name: "background",
@@ -410,10 +410,31 @@ pub const SEEDS: &[Seed] = &[
         dir: "notifications",
         file: "ExactNotifications.swift",
         edits: &[(
-            "    if destroyedMeanwhile {\n      targetCenter.removePendingNotificationRequests(withIdentifiers: [scopedId])\n",
-            "    if destroyedMeanwhile {\n",
+            "let owned = !destroyed || reminder.time != nil",
+            "let owned = true",
         )],
         message: "a post that passed its check outlived destroy",
+    },
+    // A session takes the reminder that it scheduled for a later day.
+    Seed {
+        tag: "notifications-lasting",
+        probe: "notifications",
+        dir: "notifications",
+        file: "ExactNotifications.swift",
+        edits: &[("if owned, reminder.time == nil {", "if owned {")],
+        message: "a reminder with a time left with its session",
+    },
+    // A window cancels only what it scheduled itself.
+    Seed {
+        tag: "notifications-cancel-window",
+        probe: "notifications",
+        dir: "notifications",
+        file: "ExactNotifications.swift",
+        edits: &[(
+            "targetCenter?.withdraw([own, exactAppReminder(id)])",
+            "targetCenter?.withdraw([own])",
+        )],
+        message: "another window could not cancel the reminder",
     },
     Seed {
         tag: "notifications-host-allowlist",

@@ -12,6 +12,9 @@ extension ExactSDKHost: ModuleServiceLifetime {}
 extension SessionView {
   @MainActor func pumpAppModules(activated: Bool = false) {
     guard let session else { return }
+    if AppModuleHost.attached(to: self) == nil {
+      startAppModules { _ = AppModuleHost.owned(by: self).module($0) }
+    }
     exact_app_modules_take(
       session, Unmanaged.passUnretained(self).toOpaque(), activated,
       {

@@ -696,7 +696,8 @@ pub fn apple_provider(
     } else if matches!(target, Target::Ios | Target::Macos)
         && provider_interface(id) == NOTIFICATIONS
     {
-        let mut allowed: Vec<(&str, &[&str])> = vec![("local", &[SCHEDULE])];
+        let mut allowed: Vec<(&str, &[&str])> =
+            vec![("local", &[SCHEDULE]), ("dismiss", &[CANCEL])];
         if target == Target::Ios {
             allowed.push(("push", &[SUBSCRIBE, UNSUBSCRIBE]));
         }
@@ -708,7 +709,8 @@ pub fn apple_provider(
             include_bytes!("../../../registry/declarations/notifications.json"),
         )?;
         let folder = root.join("modules/packages/notifications/swift");
-        let mut sources = if schema.operations.iter().any(|op| op.name == SCHEDULE) {
+        let calls = |name| schema.operations.iter().any(|op| op.name == name);
+        let mut sources = if calls(SCHEDULE) {
             vec![
                 folder.join("ExactNotifications.swift"),
                 folder.join("NotificationProvider.swift"),
@@ -716,7 +718,10 @@ pub fn apple_provider(
         } else {
             vec![folder.join("PushOnly.swift")]
         };
-        if schema.operations.iter().any(|op| op.name == SUBSCRIBE) {
+        if calls(CANCEL) {
+            sources.push(folder.join("CancelProvider.swift"));
+        }
+        if calls(SUBSCRIBE) {
             sources.push(folder.join("PushProvider.swift"));
         }
         (schema, folder, sources)

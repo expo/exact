@@ -149,7 +149,7 @@ fun main() {
 
     val own = Session()
     val provider = ReminderProvider(listOf(ReminderChannel("default", "Notes", 2)))
-    suspend { provider.scheduleLocal(ExactModuleContext(androidContext = own.android), "a", "Read", null, null, null, null, null, null) }
+    suspend { provider.scheduleLocal(ExactModuleContext(androidContext = own.android), "a", "Read", null, null, null, null, null, null, null, null) }
         .startCoroutine(Continuation(EmptyCoroutineContext) { it.getOrThrow() })
     val notes = own.manager.channels.getValue("default")
     check(notes.name == "Notes" && notes.importance == 2 && notes.sound == null) { "the app's own default channel lost" }

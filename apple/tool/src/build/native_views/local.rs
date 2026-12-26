@@ -49,6 +49,8 @@ pub struct Packages {
     pub background_calls: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
+    /// Swift that makes the providers that work from the start of a window.
+    start: String,
     pub hatches: Vec<String>,
 }
 
@@ -382,6 +384,15 @@ fn resolve_packages(
             super::views::emit(&schema, &module, &provider_type, &mut bindings);
             bindings
         };
+        if local::provider_interface(id) == local::NOTIFICATIONS
+            && schema
+                .operations
+                .iter()
+                .any(|op| op.name == local::SCHEDULE)
+        {
+            // It shows the reminders of an earlier run while the app is in front.
+            writeln!(result.start, "  start({module}Provider())").unwrap();
+        }
         if launches {
             // A provider without `launch()` fails to compile here.
             writeln!(
@@ -1058,7 +1069,13 @@ impl Packages {
         let installed = matches!(mode, Composition::Installed(_));
         let separate = !matches!(mode, Composition::Embedded);
         if self.calls || installed {
-            super::calls::registry(&self.operations, &self.commands, separate, registry);
+            super::calls::registry(
+                &self.operations,
+                &self.commands,
+                &self.start,
+                separate,
+                registry,
+            );
         }
         if self.views || installed {
             registry.push_str("@MainActor ");
