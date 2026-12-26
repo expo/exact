@@ -19,9 +19,9 @@ pub(crate) use implementation::{
 #[cfg(any(unix, windows))]
 use crate::FsError;
 
-/// Open the regular file that `app:/data/<path>` names below `folder`, by its exact path.
+/// The folder of an app, for a file that `name` names as `app:/data/<path>`, by its exact path.
 #[cfg(any(unix, windows))]
-pub fn open_data_file(folder: &std::path::Path, name: &str) -> Result<std::fs::File, FsError> {
+fn data_folder(folder: &std::path::Path, name: &str) -> Result<AppDirectories, FsError> {
     let mut parts = name.strip_prefix("app:/data/").unwrap_or("").split('/');
     if parts.any(|part| matches!(part, "" | "." | "..") || part.contains(['\\', '%'])) {
         return Err(FsError::InvalidArgument(
@@ -32,8 +32,27 @@ pub fn open_data_file(folder: &std::path::Path, name: &str) -> Result<std::fs::F
     // from the one before it, and no link, device or stream.
     let canonical = folder.canonicalize();
     let folder = canonical.map_err(|e| FsError::from_io("the app's folder", e))?;
+    AppDirectories::snapshot(&folder, &folder, &folder)
+}
+
+/// Open the regular file that `app:/data/<path>` names below `folder`.
+#[cfg(any(unix, windows))]
+pub fn open_data_file(folder: &std::path::Path, name: &str) -> Result<std::fs::File, FsError> {
     let grant = exact_grants::GrantSet::parse("fs.read app:/data").map_err(FsError::failed)?;
-    AppDirectories::snapshot(&folder, &folder, &folder)?.open_file(&grant, name)
+    data_folder(folder, name)?.open_file(&grant, name)
+}
+
+/// Start the file that will replace the one `app:/data/<path>` names below `folder`. This makes
+/// the folders above it, because app.ts cannot.
+#[cfg(any(unix, windows))]
+pub fn stage_data_file(folder: &std::path::Path, name: &str) -> Result<Staged, FsError> {
+    let grant = exact_grants::GrantSet::parse("fs.write app:/data").map_err(FsError::failed)?;
+    std::fs::create_dir_all(folder).map_err(|e| FsError::from_io("the app's folder", e))?;
+    let app = data_folder(folder, name)?;
+    if let Some((parent, _)) = name.rsplit_once('/') {
+        app.run(&grant, None, crate::FsOp::Mkdir, parent, None, None)?;
+    }
+    app.stage(&grant, name)
 }
 
 #[cfg(not(any(unix, windows)))]

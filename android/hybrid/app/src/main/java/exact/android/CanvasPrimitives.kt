@@ -174,14 +174,9 @@ internal class CanvasPrimitives(
         val padLeft = if ((faceFlags and 8) != 0) hints!!.left * density else 0f
         val availW = (wPx - padLeft - padRight).coerceAtLeast(0f)
         val availH = (hPx - padTop - padBottom).coerceAtLeast(0f)
-        val size = if (symbol == null) 0f else {
-            val points = if (symbol.fontSize > 0f) symbol.fontSize else 18f
-            minOf(availW, availH, points * density)
-        }
-        val gap = if (symbol == null || caption.title.isEmpty()) 0f else {
-            val dp = if ((faceFlags and 16) != 0) hints!!.scrollMarginTop else 4f
-            dp * density
-        }
+        val size = if (symbol == null) 0f else minOf(availW, availH, symbol.fontSize * density)
+        val written = symbol != null && caption.title.isNotEmpty() && (faceFlags and 16) != 0
+        val gap = if (written) hints!!.scrollMarginTop * density else 0f
         val isRtl = (node.flags and FLAG_LAYOUT_RTL) != 0
         fun alignedX(itemW: Float): Float = when (textAlign) {
             1 -> if (isRtl) padLeft + availW - itemW else padLeft

@@ -86,7 +86,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(exact_dynamic_slider_text)]
             slider_text: (cfg!(exact_slider_text) || uikit)
                 && exact_core_plan::needs_slider_text(plan)
-                || uikit && exact_core_plan::own_spinbutton(plan),
+                || (cfg!(exact_own_spinbutton) || uikit) && exact_core_plan::own_spinbutton(plan),
             #[cfg(exact_canvas_images)]
             portable_symbols: false,
             #[cfg(exact_native)]
@@ -110,6 +110,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             selectable_paragraphs: links.publishes_selectable_text::<SELECT>(plan, _uses),
             #[cfg(not(exact_core_no_std))]
             focus_bubbles,
+            #[cfg(not(exact_core_no_std))]
+            moves: crate::terminal_motion::declared(_uses),
             #[cfg(exact_native)]
             field_policy: focus_bubbles
                 || has("handlers.event.submit")

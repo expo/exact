@@ -377,7 +377,8 @@ fn prepare_inner(
     );
     let comparing = timed();
     let standalone = options.fragment.is_none() && census.embed.is_none();
-    census.offline &= standalone && manifest.pointer("/host/web/offline") == Some(&true.into());
+    let offline = offline::declared(&manifest).filter(|_| standalone);
+    census.offline &= offline.is_some();
     // The page around a fragment or an embedded module owns the fit.
     let document_fit =
         (manifest["web_viewport_fit"].as_str()).filter(|_| standalone && !census.outer_fit);
@@ -1125,7 +1126,6 @@ fn prepare_inner(
         admission::admit_static(&plan, map, app, census)?;
         head::settle_hidden(&plan, census);
     }
-    admission::images(&plan, map, app, census);
     if standalone && !census.image_requests.is_empty() {
         assets::image_paths::check(&plan, routed, &files, census);
     }
@@ -1149,7 +1149,9 @@ fn prepare_inner(
     if let Some(canonical) = delivery_canonical {
         delivery::attach_prepared(canonical, &mut files);
     }
-    offline::finish(&mut files, &collected.fingerprints);
+    let (except, modules) = (offline.unwrap_or_default(), &plan.facts.modules);
+    offline::finish(&mut files, &collected.fingerprints, &except, app, modules)
+        .map_err(input_error("Correct the list in app.json"))?;
     let files = files;
     // Include generated sidecars and assets in the final overlap check.
     let names = files

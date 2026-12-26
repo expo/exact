@@ -150,6 +150,9 @@ fn frame_origin(
     if props::binding(plan, site, PropId::Partition).is_some() {
         return Err("A partitioned browser tab requires a native browser host. Use a sandboxed preview on web.");
     }
+    if props::binding(plan, site, PropId::MessageOrigins).is_some() {
+        return Err("`messageOrigins` works on Android only. Remove it on the web.");
+    }
     if props::binding(plan, site, PropId::Src).is_none() {
         return Err("A preview needs a src URL.");
     }

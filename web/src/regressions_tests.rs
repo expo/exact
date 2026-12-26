@@ -1315,3 +1315,22 @@ fn css_keeps_missing_colour_components() {
     );
     assert!(html.contains("hsl(none 30% 10%)"), "{html}");
 }
+
+#[test]
+fn a_web_preview_refuses_the_settings_of_a_browser_tab_by_name() {
+    for (settings, name) in [
+        (r#"partition="persist:work""#, "partitioned"),
+        (
+            r#"sandbox="allow-scripts allow-same-origin" messageOrigins="https://pay.example.com" message=heard"#,
+            "`messageOrigins`",
+        ),
+    ] {
+        let (_dir, request) = fixture(&format!(
+            "component App\n  state from = \"\"\n  action heard(e: FrameMessage)\n    from = e.origin\n  view\n    iframe src=\"https://example.com/\" title=\"Tab\" {settings}\n"
+        ));
+        let built = crate::build_unmeasured(&request);
+        assert_eq!(built.exit_code, 1, "{settings}");
+        let said = built.findings.iter().any(|f| f.message.contains(name));
+        assert!(said, "{:?}", built.findings);
+    }
+}

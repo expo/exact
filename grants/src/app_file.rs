@@ -3,6 +3,20 @@
 /// The longest `app:/` path a request names, in bytes.
 pub const MAX_APP_FILE_PATH: usize = 4096;
 
+/// Why the fetch option `option` cannot name the app file `path`.
+pub fn app_path_refusal(option: &str, path: &str) -> Option<String> {
+    let segment = |s: &str| s == "." || s == "..";
+    if !path.starts_with("app:/") {
+        Some(format!("{option} must be an app:/ path"))
+    } else if path.len() > MAX_APP_FILE_PATH {
+        Some(format!("{option}: a path is at most 4096 bytes"))
+    } else if path.contains('\0') || path[5..].split('/').any(segment) {
+        Some(format!("{option}: an app:/ path has no . or .. segment"))
+    } else {
+        None
+    }
+}
+
 /// The bytes of the app file `path` from `start` up to `end`, or up to the end of the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppFilePart {
@@ -25,17 +39,10 @@ impl AppFilePart {
     /// Why the call that names this part is refused, before any file is opened.
     pub fn refusal(&self) -> Option<String> {
         let Self { path, start, end } = self;
-        let segment = |s: &str| s == "." || s == "..";
-        if !path.starts_with("app:/") {
-            Some("exactBodyFrom must be an app:/ path".into())
-        } else if path.len() > MAX_APP_FILE_PATH {
-            Some("exactBodyFrom: a path is at most 4096 bytes".into())
-        } else if path.contains('\0') || path[5..].split('/').any(segment) {
-            Some("exactBodyFrom: an app:/ path has no . or .. segment".into())
-        } else {
+        app_path_refusal("exactBodyFrom", path).or_else(|| {
             end.filter(|end| end < start)
                 .map(|end| format!("exactBodyFrom: start {start} is after end {end}"))
-        }
+        })
     }
 
     /// The bytes to send from a file that has `size` bytes.

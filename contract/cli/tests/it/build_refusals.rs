@@ -969,12 +969,45 @@ component App:
         !refused.status.success() && String::from_utf8_lossy(&refused.stdout).contains("code_128"),
         "{refused:?}"
     );
+    app.write(
+        "app.contract",
+        &source.replace("torch=true", r#"facing="left""#),
+    );
+    let refused = build();
+    assert!(
+        !refused.status.success()
+            && String::from_utf8_lossy(&refused.stdout).contains("environment"),
+        "{refused:?}"
+    );
     app.write("app.contract", source);
     manifest(package);
     let errors = contract::preflight(&app.0, Some("ios")).unwrap_err();
     assert!(
         errors.iter().any(|e| e.remedy.contains("media.camera")),
         "{errors:?}"
+    );
+
+    // The list of formats alone asks for no camera.
+    let names = r#"use getSupportedFormats, BarcodeFormat from "@exact/barcode-scanner"
+fn reads(formats: BarcodeFormat[], wanted: BarcodeFormat) -> bool = formats.some(f => f == wanted)
+component App:
+  resource formats = getSupportedFormats() as shape BarcodeFormat[]
+  view:
+    text (reads(formats, "qr_code") ? "QR codes" : "No QR codes")
+"#;
+    app.write("app.contract", names);
+    diagnostics(&build(), 0);
+    let plan = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(
+        contract::reached_module_slices(&plan),
+        [("@exact/barcode-scanner".into(), "formats".into())]
+    );
+    for target in ["ios", "web"] {
+        contract::preflight(&app.0, Some(target)).unwrap();
+    }
+    assert_eq!(
+        contract::preflight(&app.0, Some("android")).unwrap_err()[0].code,
+        "contract-module-target-unsupported"
     );
 
     manifest("");

@@ -34,9 +34,9 @@ than the beta still needs that reason answered.
 
 ## Platforms
 
-- **Image alternatives** (LLP 1172.024 V11). During the beta only the web
-  refuses an image without a text alternative or a declaration of decoration.
-  Apply the same refusal on every host after the beta.
+- **Refusing an undescribed image or dialog on every host** (LLP 1172.024 V11).
+  Every target checks both. The web refuses the app, and the other hosts warn
+  so that existing apps keep building.
 - **tvOS app host.** It follows the beta. Keep shared code compiling
   where it compiles today. The owner waiver of 2026-12-13 permits only the
   tvOS scorekeeper to use the shared runtime without a shipping app,
@@ -123,10 +123,6 @@ than the beta still needs that reason answered.
   names. Only a one-shot `send` may write or
   remove them. Sign-in and header credentials stay with the account door.
   watchOS allows only reads, and the web is excluded.
-- **Refusing unnamed dialogs on non-web hosts** (LLP 1172.024 V11).
-  Web admission checks `dialog` elements and literal `dialog` and `alertdialog`
-  roles (LLP 1172.011 E6). Extend the check to each other host once its
-  accessibility tree confirms which attributes and alert titles supply a name.
 - **Compile-time selection of `page.platform` outside views and derives** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
   The owner waiver of 2026-12-23 covers the arms of an `if` and the alternatives of a
   value in a view or a derive: a named target leaves out what it never shows. Target
@@ -161,7 +157,7 @@ than the beta still needs that reason answered.
 
 ## Recorded beta waivers (2026-12-04, amended 2026-12-23)
 
-- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back camera in its page and receive the codes in the picture on iOS and the web, with Android and macOS to follow. Decoding a still image, and the text and face detectors of `@exact/vision`, stay out.
+- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS and the web, with Android and macOS to follow. Decoding a still image, and the text and face detectors of `@exact/vision`, stay out.
 
 - **`@exact/shader`** (LLP 1181, owner waiver of 2026-12-23 for requested improvements). An app can draw one WGSL fragment shader in a canvas on the web, with iOS, macOS, Android and the desktops to follow. Textures as inputs, several passes and compute stay out.
 
@@ -212,7 +208,7 @@ than the beta still needs that reason answered.
 - **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).
   The owner waiver of 2026-12-23 covers text, headers, binary bodies and
   bodies read from an app file (LLP 1185.002 D4) on iOS, macOS, Android,
-  Linux and Windows.
+  Linux and Windows, and replies written to an app file on Linux and Windows.
   A Contract action may `send` a
   non-durable mutation whose TypeScript source uses `exact:http` only
   for origins in the app's `net.fetch` grants. The engine never retries

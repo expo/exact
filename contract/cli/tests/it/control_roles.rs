@@ -689,7 +689,7 @@ fn only_the_search_of_an_ios_header_opens_and_closes_apart_from_its_field() {
     close("q")
   view:
     column:
-      dialog id="q":
+      dialog id="q" aria-label="Find":
         button "Done" press=done
 component App:
   state pad = false

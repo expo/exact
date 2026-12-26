@@ -210,6 +210,7 @@ dependencies = [
 name = "exact-gpu-bake"
 version = "0.1.0"
 dependencies = [
+ "exact-gpu-cells",
  "exact-gpu-device",
  "exact-gpu-manifest",
  "exact-gpu-surface",
@@ -219,6 +220,13 @@ dependencies = [
  "naga-types 31.0.1",
  "pollster",
  "spirv",
+]
+
+[[package]]
+name = "exact-gpu-cells"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-surface",
 ]
 
 [[package]]
@@ -338,7 +346,9 @@ dependencies = [
 name = "exact-gpu-wgpu"
 version = "0.1.0"
 dependencies = [
+ "exact-gpu-cells",
  "exact-gpu-device",
+ "exact-gpu-surface",
  "exact-gpu-web-fixture",
  "pollster",
  "wgpu 30.0.2",

@@ -257,7 +257,7 @@ fn multicol_exemptions_follow_the_winning_count_and_width() {
 /// than its role, each) do not crowd it out of lowering's cap.
 #[test]
 fn twenty_lower_warnings_before_it_do_not_crowd_it_out() {
-    let images = "      image \"symbol:sf/plus\"\n".repeat(21);
+    let images = "      image \"symbol:sf/plus\" alt=\"Add\"\n".repeat(21);
     let src = format!("component App\n  view\n    column\n{images}      view align-items=\"center\"\n        text \"a\"\n");
     let mut ids: Vec<String> = warned(&src).into_iter().map(|(id, _)| id).collect();
     assert_eq!(ids.pop().as_deref(), Some("lower-more-warnings"));
