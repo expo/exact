@@ -1130,6 +1130,7 @@ without asking. The person can change a prior denial in system or site
 settings. On the web, use a [secure context](https://developer.mozilla.org/en-US/docs/Web/API/Notification/requestPermission_static)
 with support for page notifications. Apple uses the app's
 [notification authorization](https://developer.apple.com/documentation/usernotifications/unusernotificationcenter/requestauthorization%28options%3Acompletionhandler%3A%29).
+On iOS, a reminder also shows its banner while the app is in front.
 The notification belongs to the current session. On Android and in apps
 installed on Linux, reminders with a destination stay on screen after the
 session ends.
