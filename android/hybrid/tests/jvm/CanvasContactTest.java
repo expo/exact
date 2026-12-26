@@ -3,6 +3,7 @@ package exact.android;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.List;
 import static android.view.MotionEvent.*;
 import static exact.android.SceneKt.*;
@@ -481,6 +482,24 @@ final class CanvasContactTest {
         check(commits.size() == 2, "a scroller without a listener woke the engine " + commits);
     }
 
+    // A virtual list ends a swipe once, and its row window does not open again for the tap.
+    private static void catchPlacementFling() {
+        var t = new CanvasHandoffTest(false);
+        var sent = new ArrayList<ListReport>();
+        t.mountList(sent);
+        t.list.setQuietHi(10);
+        VelocityTracker.yForTest.put(7, -400f);
+        t.drag();
+        t.owner(ACTION_UP, 260);
+        t.expect(t.canvas.frameForTest != null, "expected a fling of the placed list");
+        t.owner(ACTION_DOWN, 220);
+        t.expect(t.canvas.frameForTest == null, "a tap did not catch the fling");
+        var epochs = sent.stream().filter(r -> r.getSequence() != null).map(ListReport::getEpoch).toList();
+        t.expect(epochs.equals(List.of(1, 1)), "stopping a fling reopened placement " + sent);
+        t.expect(sent.stream().filter(ListReport::getCompleted).count() == 1, "settled twice " + sent);
+        t.owner(ACTION_CANCEL, 220);
+    }
+
     static void plain() {
         CanvasHandoffTest.contact().endsOnce();
         for (int end : new int[]{ACTION_UP, ACTION_CANCEL}) {
@@ -517,6 +536,7 @@ final class CanvasContactTest {
         CanvasHandoffTest.contact().retiredGlide(false, ACTION_UP);
         CanvasHandoffTest.contact().retiredGlide(true, ACTION_CANCEL);
         CanvasHandoffTest.contact().nativeCancel();
+        catchPlacementFling();
         plain();
     }
 }
