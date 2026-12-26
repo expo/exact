@@ -113,6 +113,7 @@ pub(super) struct Sites<const SELECT: u32> {
     pub reorder: bool,
     #[cfg(exact_native)]
     pub refresh: bool,
+    pub(crate) theme_mode: crate::theme_mode::ThemeModeRemap,
     /// Seed: an update in place fails after its first rebuilt row.
     #[cfg(test)]
     pub refuse_after_row: bool,
@@ -1176,6 +1177,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 side(sides, style);
             }
         }
+        self.theme_mode.remap_node(node, sides);
         finish(item, host.children)
     }
 }

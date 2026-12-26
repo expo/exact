@@ -133,6 +133,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             reorder,
             #[cfg(exact_native)]
             refresh: has("handlers.event.refresh") || has("prop.refreshing"),
+            theme_mode: crate::theme_mode::ThemeModeRemap::new(plan),
             #[cfg(test)]
             refuse_after_row: false,
             #[cfg(test)]

@@ -125,6 +125,7 @@ mod publish;
 #[cfg(not(exact_native))]
 mod publisher;
 mod refusal;
+pub(crate) mod theme_mode;
 #[cfg(any(exact_native, not(exact_core_no_std)))]
 mod reorder;
 #[cfg(any(not(exact_core_product), exact_reveal_results))]

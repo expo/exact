@@ -172,6 +172,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     #[cfg(exact_native)]
     fn walk_navigation(&mut self, allowed: bool, retry: bool) -> Result<Option<Revision>, String> {
+        let theme_dirty = core::mem::take(&mut self.view.sites.theme_mode.dirty);
+        let allowed = allowed && !theme_dirty;
         let allowed = self.view.delta_allowed(
             allowed,
             #[cfg(test)]
