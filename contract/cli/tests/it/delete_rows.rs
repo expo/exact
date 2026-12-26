@@ -324,9 +324,9 @@ fn a_cards_delete_leaves_the_card_in_its_place() {
                 };
                 let (plain, swiped) = (at(""), at(" delete=remove(n.id) disabled=n.locked"));
                 let what = format!("{inside} / {style} / class {class}");
+                let place = |f: Frame| (f.x, f.y, f.width, f.height);
                 let frame = |r: &Runner<NoData>, name: &str| {
-                    let f = r.kernel().node(id(r, name).unwrap()).unwrap().frame;
-                    (f.x, f.y, f.width, f.height)
+                    place(r.kernel().node(id(r, name).unwrap()).unwrap().frame)
                 };
                 for name in ["note-1", "title-1", "note-2", "title-2", "end"] {
                     assert_eq!(frame(&swiped, name), frame(&plain, name), "{what}: {name}");
@@ -337,12 +337,12 @@ fn a_cards_delete_leaves_the_card_in_its_place() {
                 let k = swiped.kernel();
                 let card = k.node(id(&swiped, "note-1").unwrap()).unwrap();
                 let scroll = k.node(card.parent.unwrap()).unwrap();
-                assert_eq!(scroll.frame, card.frame, "{what}: the scroll");
+                assert_eq!(place(scroll.frame), place(card.frame), "{what}: the scroll");
                 assert_eq!(
                     scroll.props.str(PropId::SwipeTrailing),
                     Some("delete exact-swipe-delete")
                 );
-                let corners = [&scroll, &card].map(|n| n.style.border_radius_top_left);
+                let corners = [&scroll, &card].map(|n| n.style.border_radius_top_left.clone());
                 assert_eq!(corners[0], corners[1], "{what}");
                 // The scroll clips the card, so a shadow has to be its own.
                 let shadow = [&scroll, &card].map(|n| n.style.mask.has(StyleId::BoxShadow));
