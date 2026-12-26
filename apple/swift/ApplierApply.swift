@@ -220,6 +220,7 @@ extension SessionView {
     if rootsChanged { containers.insert(-1) }
     #if SCROLL || NOTES
       var leftward = LeftwardScrolls(self, snapshot, revision, replaced)
+      var rests = SnapRests(self, snapshot, revision)
       func scrollPort(_ view: UIView?) -> UIScrollView? {
         guard let scroll = view as? UIScrollView, !(scroll is UITextView) else { return nil }
         return scroll
@@ -402,6 +403,7 @@ extension SessionView {
       let renewed = resetRenewedViews(touched)
       #if SCROLL || NOTES
         leftward.restart(renewed)
+        rests.restart(renewed)
       #endif
     #endif
     #if COLOUR_SCOPES
@@ -656,10 +658,12 @@ extension SessionView {
       syncScrollExtents(&scrolls, removals: removals, snapshot: snapshot) {
         resizeScroll($0, $1, listSizeHook(self, $0, $1, $2))
       }
-      leftward.restore(self, snapshot) { id, scroll in
-        #if VIEWPORT && SCROLL
-          positions[id] = positions[id].map { .init(horizontal: .init(scroll), vertical: $0) }
-        #endif
+      joining(joins) {
+        leftward.restore(self, snapshot) { id, scroll in
+          #if VIEWPORT && SCROLL
+            positions[id] = positions[id].map { .init(horizontal: .init(scroll), vertical: $0) }
+          #endif
+        }
       }
       syncListSelection(self, touched, ancestors)
     #endif
@@ -865,6 +869,9 @@ extension SessionView {
     syncTabBarHostHook(self)
     joining(joins) { syncArrangements(self, revision) }
     settleLinkedHosts(self, revision, snapshot, touched.union(gates))
+    #if SCROLL || NOTES
+      joining(joins) { rests.restore(self, snapshot) }
+    #endif
     writes.apply(to: self)
     #if REPORTS && SCROLL
       recordMountedScrollOrigins(scrolls)

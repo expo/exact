@@ -152,6 +152,7 @@ paths = [
     "apple/excerpt/Excerpt.swift",
     "apple/excerpt/Plain.swift",
     "apple/swift/SnapAreas.swift",
+    "apple/swift/SnapRests.swift",
     "apple/swift/Clock.c",
     "apple/tool/src/build/core_archive.rs",
     "apple/tool/src/build/core_product.rs",

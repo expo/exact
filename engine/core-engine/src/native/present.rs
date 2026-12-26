@@ -40,7 +40,7 @@ pub(in super::super) fn field(
             | (u32::from(site.composition_end) << 1)
             | (u32::from(site.paste) << 2)
             | (u32::from(site.composition_start) << 3),
-        content_sizing: u32::from(is_textarea && site.content_sizing),
+        content_sizing: site.content_sizing.into(),
         coloured: site.placeholder_colour.is_some().into(),
         light,
         dark,

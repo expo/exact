@@ -93,6 +93,7 @@ pub(crate) const FIND_ROWS: bool = cfg!(any(not(exact_core_product), exact_mac_f
 pub(crate) const SEEK_ROWS: bool = HOST_TOOL || cfg!(exact_media_seek);
 pub(crate) const WHEEL_ROWS: bool = cfg!(any(not(exact_core_product), exact_native));
 pub(crate) const FIELD_PAINT: bool = HOST_TOOL || cfg!(exact_field_decorations);
+pub(crate) const VERTICAL_INPUT: bool = HOST_TOOL || cfg!(exact_vertical_input);
 pub(crate) const INLINE_ATOMS: bool = HOST_TOOL || cfg!(exact_inline_atoms);
 pub(crate) const ATOM_PRESS: bool = HOST_TOOL || cfg!(exact_atom_press);
 pub(crate) const VIDEO_POLICY: bool = HOST_TOOL || cfg!(exact_video_policy);
@@ -142,6 +143,12 @@ pub(crate) fn held_kind(prop: u16) -> Option<K> {
     })
 }
 
+/// A property of a binding that a host reads from the plan itself. The core keeps nothing of it.
+pub(crate) fn noted(b: &exact_plan::BindingsRow) -> bool {
+    use crate::sites::BindingKey;
+    VERTICAL_INPUT && b.is_prop(crate::vocab::PropId::TextAxis)
+}
+
 /// The name of the property a field of a node's own is lowered from.
 pub(crate) fn named(field: Field) -> Option<&'static str> {
     let own = |row: &&(&str, Lower)| matches!(row.1, Lower::Property(f) if f == field);
@@ -181,6 +188,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "prop.atomFaces" if INLINE_ATOMS && apple_canvas => {
             Some(Column(crate::vocab::PropId::AtomFaces as u16, K::Str))
         }
+        "prop.textAxis" if VERTICAL_INPUT && canvas => Some(Metadata),
         "style.cursor" if appkit => Some(Paint(crate::vocab::StyleId::Cursor as u16)),
         "style.font_smoothing" if appkit => {
             Some(Paint(crate::vocab::StyleId::FontSmoothing as u16))

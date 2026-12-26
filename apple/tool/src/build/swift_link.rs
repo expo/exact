@@ -103,6 +103,12 @@ impl swift_hooks::SwiftHooks {
 "#];
             self.scroll && self.scrolls_left => [include_str!("../../../swift/LeftwardScrolls.swift")]
                 else include_str!("../../../swift/NoLeftwardScrolls.swift");
+            !self.snap => ["struct SnapRests {
+  @inline(__always) init(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {}
+  @inline(__always) func restart(_ renewed: [UInt32]) {}
+  @inline(__always) func restore(_ host: SessionView, _ snapshot: Snapshot) {}
+}
+"];
             self.scroll && self.native_hints => [
                 include_str!("../../../swift/ScrollPositionAxes.swift"),
                 include_str!("../../../swift/ScrollPosition.swift")

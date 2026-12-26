@@ -181,7 +181,7 @@ pub use sites::{
     names_shortcut, needs_clips, needs_date_picker, needs_slider_text, needs_switch,
     needs_time_picker, needs_toggle, node_bindings, own_spinbutton, permanent_title, plain_line,
     pressed_look, pressed_row, pressed_rows, range_input, range_inputs, scroll_drags,
-    shrinks_one_line, sizing_titles, BindingKey, Site,
+    shrinks_one_line, sizing_titles, vertical_input, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -1002,9 +1002,19 @@ impl Links {
         p: &Plan,
         site: impl FnMut(AdmissionSite, &str),
     ) -> Result<Admission, String> {
-        inspect_selected::<true, { u32::MAX }, false>(
+        self.admit_linked_on::<true, { u32::MAX }>(host, p, site)
+    }
+
+    /// Inspect a plan as `host` does in a product with this selection.
+    pub fn admit_linked_on<const DATA: bool, const SELECT: u32>(
+        self,
+        host: AdmissionHost,
+        p: &Plan,
+        site: impl FnMut(AdmissionSite, &str),
+    ) -> Result<Admission, String> {
+        inspect_selected::<DATA, SELECT, false>(
             p.into(),
-            self.target_lookup::<{ u32::MAX }>(host),
+            self.target_lookup::<SELECT>(host),
             host,
             &mut code::Scan::default(),
             self,
