@@ -25,7 +25,7 @@ component App:
 const GUARDED: &str = r#"if page.platform == "web":
   button "Web" appearance="none" class=Hot press=load
 if page.platform == "ios":
-  input type="time" value="" aria-label="Start" change=load
+  input type="time" value="" aria-label="Start"
 text `${loads}`"#;
 
 const GUARDED_NAMES: &str = "  state loads = 0
@@ -219,9 +219,8 @@ component Rows(press: action):
     picks: bool
   view:
     if picks:
-      input type=\"time\" value=\"\" aria-label=\"Start\" change=press
-    else:
-      button \"Load\" press=press
+      input type=\"time\" value=\"\" aria-label=\"Start\"
+    button \"Load\" press=press
 ";
     let provided = |value: &str| {
         let body = "Rows(press=load)\ntext `${loads}`";
@@ -451,7 +450,7 @@ Frame():
         )
         .replace("      if page.platform == \"ios\":\n", "")
         .replace(
-            "        scroll height=120 refresh=load refreshing=busy:\n          text \"Pull\"\n",
+            "        input type=\"time\" value=\"\" aria-label=\"Start\"\n",
             "",
         )
         .replace(
