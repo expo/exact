@@ -133,9 +133,9 @@ text. For arm64 devices we measured these executables:
 
 | App | Without the setting | With the setting |
 | --- | --- | --- |
-| Hello, one line of text | 1.60 MB | 3.13 MB |
-| One `state` and one condition | 3.06 MB | 3.45 MB |
-| [Shop](../../apps/shop/README.md) | 8.68 MB | 8.71 MB |
+| Hello, one line of text | 1.62 MB | 3.19 MB |
+| One `state` and one condition | 3.15 MB | 3.57 MB |
+| [Shop](../../apps/shop/README.md) | 8.78 MB | 8.83 MB |
 
 Android, Linux and web apps evaluate any expression that an update brings
 and need no setting. The same holds for an iOS app with a `canvas`.
