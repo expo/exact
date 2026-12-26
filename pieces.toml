@@ -2313,6 +2313,8 @@ grow = [
   [481, "Let a browser test move the page's clock, reload, and check state, sends, layout, names, focus and failures with the rules of the hostless driver"],
   [27, "Let an app that calls an Exact package pass exact verify. `exact verify` stopped with `verify.incomplete` in an app that sends to an `@exact/` package, because no hostless model presents one."],
   [23, "A browser test changes the page's viewport and waits for the frame that has the new size"],
+  [2, "Give the named hosts of a session their own file. `session/src/hosts.rs` held 1,498 of the 1,500 lines that a file may have."],
+  [6, "Give the socket and the loop of a session their own files. `session/src/lib.rs` held 1,471 of the 1,500 lines that a file may have."],
 ]
 
 [[piece]]
@@ -3407,6 +3409,7 @@ grow = [
   [55, "The engine gives out the waiting rows between the frames of an opening page, and all of them before a command that can name one."],
   [54, "Lets VoiceOver offer the presses of other buttons as actions on an element, and read a merged group as one named item."],
   [7, "The macOS reader resolves both colours of a grouped button whose disabled state is computed, as the iOS reader does."],
+  [6, "Give buttons and scrolling in a plan their own files. `engine/core-plan/src/sites.rs` held 1,476 of the 1,500 lines that a file may have."],
 ]
 
 [[piece]]
@@ -4934,6 +4937,7 @@ grow = [
   [4, "Tell an Android app that its native call failed. Since 5d41657e66e, an Android app heard nothing when a call to a native module failed: `failure(...)` stayed empty and the screen showed no error, for example after a refused permission or without a network."],
   [2, "Every native host draws a seed for `exactTime()` at launch, as the web does."],
   [5, "A build packages the files that `assets` in app.json lists for the app's own modules, and refuses a missing one."],
+  [421, "An Android app sends requests from app.ts through `exact:http`: a worker thread with its own VM keeps the page answering, and each hop is one connection to the address that the grants allowed. The Android build learns from the app's bytecode whether app.ts sends requests, so that only such an app gets the HTTP client."],
 ]
 
 [[piece]]
@@ -5014,6 +5018,7 @@ grow = [
   [2, "Pass the arguments of a module stream on the web and Android. A page could ask a stream of its own module for a filtered list, as in `observeDeck(deck=\"birds\", search=query)`, only on iOS, macOS and Windows."],
   [280, "An Android app can receive push messages through Firebase Cloud Messaging. The package pins the libraries with a checksum for each archive and reviews what they may add, so that no app author has to. The provider, the service that shows a message without the app's activity, the build's checks of the Firebase settings and the tests that hold them together belong to the same behaviour."],
   [12, "A build packages the files that `assets` in app.json lists for the app's own modules, and refuses a missing one."],
+  [6, "An Android app sends requests from app.ts through `exact:http`: a worker thread with its own VM keeps the page answering, and each hop is one connection to the address that the grants allowed. The Android build learns from the app's bytecode whether app.ts sends requests, so that only such an app gets the HTTP client."],
 ]
 
 [[piece]]
@@ -5533,6 +5538,7 @@ grow = [
   [448, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
   [339, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
   [13, "A textarea reports its caret after a new frame and after a key that moves it, and the page stays where it is when the app writes on its own."],
+  [211, "Decoding a JPEG in strips at the size of its box, so a 48 megapixel phone photo opens within the memory limit on Windows and Linux; asked for in an issue."],
 ]
 
 [[piece]]
@@ -5893,6 +5899,7 @@ grow = [
   [37, "A Linux menu opens beside the box that position-anchor names, in the painted window and in the GTK window, and moves to its button when the box is gone."],
   [171, "An app sends requests from app.ts on Linux and Windows: host/linux holds the sender and the worker that can end a request, host/linux/api chooses the Linux program for an app that sends and checks its module, host/windows/app connects both to the window, and cli adds the certificates that such a Linux package needs."],
   [2, "Compile the examples of every guide. The guide test now reads every page under `docs/site/pages`, so an example that stops compiling fails the gate."],
+  [187, "Decoding a JPEG in strips at the size of its box, so a 48 megapixel phone photo opens within the memory limit on Windows and Linux; asked for in an issue."],
 ]
 
 [[piece]]
@@ -6003,6 +6010,7 @@ grow = [
   [5, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
   [6, "A Linux menu opens beside the box that position-anchor names, in the painted window and in the GTK window, and moves to its button when the box is gone."],
   [55, "An app sends requests from app.ts on Linux and Windows: host/linux holds the sender and the worker that can end a request, host/linux/api chooses the Linux program for an app that sends and checks its module, host/windows/app connects both to the window, and cli adds the certificates that such a Linux package needs."],
+  [112, "Decoding a JPEG in strips at the size of its box, so a 48 megapixel phone photo opens within the memory limit on Windows and Linux; asked for in an issue."],
 ]
 
 [[piece]]
