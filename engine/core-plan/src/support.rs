@@ -172,7 +172,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
             crate::vocab::PropId::NavigationHistory as u16,
             K::Str,
         )),
-        "prop.decorations" if FIELD_PAINT && host == crate::AdmissionHost::UIKit => {
+        "prop.decorations" if FIELD_PAINT && (canvas || host == crate::AdmissionHost::UIKit) => {
             Some(Column(crate::vocab::PropId::Decorations as u16, K::Str))
         }
         #[cfg(any(not(exact_core_product), exact_inline_atoms))]
@@ -219,8 +219,6 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         {
             None
         }
-        #[cfg(any(not(exact_core_product), exact_vectors))]
-        "style.transform" if !apple_canvas => None,
         "style.field_sizing" if !apple_canvas => None,
         "style.scroll_behavior" if !uikit => None,
         #[cfg(any(not(exact_core_product), exact_native))]
@@ -234,7 +232,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
             None
         }
         "style.scroll_snap_stop" if !uikit && !canvas => None,
-        "style.press_haptic" if host != crate::AdmissionHost::UIKit => Some(Metadata),
+        "style.press_haptic" if !apple => Some(Metadata),
         _ => lookup(key),
     }
 }
@@ -290,9 +288,10 @@ pub(crate) fn node(id: u8) -> Option<Lower> {
 pub(crate) fn lookup(key: &str) -> Option<Lower> {
     if let Some(name) = key.strip_prefix("stdlib.") {
         return exact_plan::Stdlib::from_name(name)
-            // Only the AppKit selection presenter supplies measured ranges.
+            // Only a host that reports scrollers and reads fields answers these two.
             .filter(|f| {
-                *f != exact_plan::Stdlib::RangeFrame && exact_core_eval::calls::supports(*f)
+                use exact_plan::Stdlib::{RangeFrame, ScrollMetrics};
+                !matches!(f, RangeFrame | ScrollMetrics) && exact_core_eval::calls::supports(*f)
             })
             .map(|_| Literal);
     }

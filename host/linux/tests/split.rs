@@ -67,7 +67,7 @@ fn unsplit_hello_keeps_its_storage() {
     // The engine for Linux also caches the sites of repeated rows inline.
     let cache = if cfg!(target_os = "linux") { 32 } else { 0 };
     let size = std::mem::size_of_val(&d.host) - cache;
-    assert!(size <= 6800, "the host takes {size} bytes inline");
+    assert!(size <= 6600, "the host takes {size} bytes inline");
 }
 
 #[test]

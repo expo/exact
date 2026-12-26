@@ -148,6 +148,8 @@ pub struct Sites {
     pub dialog_bind: Option<Span>,
     /// First query of a split decision.
     pub split_read: Option<Span>,
+    /// First use of the choice to hide a split's pane, and its spelling.
+    pub pane_choice: Option<(String, Span)>,
     /// First preferred width requested by a form sheet.
     pub form_width: Option<Span>,
     /// The `files=` of each share request and its literal file paths, keyed as `commands`, for
@@ -161,6 +163,8 @@ pub struct Sites {
     pub undrawn_atoms: Option<Span>,
     /// First node whose atoms no Android canvas draws: a `textarea`, or a `text` inside another.
     pub apple_atoms: Option<Span>,
+    /// First `input` with decorations, which iOS paints on a `textarea` alone.
+    pub input_decorations: Option<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
     /// First drop that needs a host with section-local row positions.
@@ -169,6 +173,10 @@ pub struct Sites {
     pub textarea_dismissal: Option<Span>,
     /// First element suggested to a window's screen reader.
     pub default_focus: Option<Span>,
+    /// First text that says how a screen reader reads its words.
+    pub speak_as: Option<Span>,
+    /// First element whose details a screen reader offers on demand.
+    pub access_details: Option<Span>,
     /// First slider whose fill starts at a neutral value.
     pub neutral_value: Option<Span>,
     /// First range drawn as a stepper.
@@ -179,6 +187,8 @@ pub struct Sites {
     pub return_default: Option<Span>,
     /// First header button with a system role.
     pub button_role: Option<Span>,
+    /// First native button that shows a spinner.
+    pub button_spinner: Option<Span>,
     /// Native buttons outside a menu that can stack two texts, for host admission.
     pub button_subtitles: std::collections::BTreeSet<Span>,
     /// First keyframe with independent horizontal and vertical scale.
@@ -600,7 +610,9 @@ impl Sites {
             translations: (capture == CaptureSites::Admission).then(Default::default),
             commands: matches!(
                 capture,
-                CaptureSites::Admission | CaptureSites::Publication { .. }
+                CaptureSites::WithOmissions
+                    | CaptureSites::Admission
+                    | CaptureSites::Publication { .. }
             )
             .then(Default::default),
             extents: file.names.extents.clone(),

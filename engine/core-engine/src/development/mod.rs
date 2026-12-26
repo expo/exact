@@ -610,6 +610,9 @@ impl CoreEngine {
                     app.refusal([("web", on_web, web), ("ios", on_ios, ios)])
                 })?
             }
+            Err(why) if matches!(mode, Mode::Preview) => {
+                return Err(app.session_refusal(links(StyleColumn::Web, tables), why))
+            }
             result => result?,
         };
         if !matches!(mode, Mode::Preview)

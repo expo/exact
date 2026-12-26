@@ -72,8 +72,12 @@ fn measurable_style(p: &Plan, b: &BindingsRow) -> bool {
             .is_some()
 }
 
-/// The symbol role and platform name must both fit the generated measurement table.
+/// The symbol role and platform name must both fit the generated measurement table. The host
+/// measures the system's spinner itself.
 pub fn button_symbol(source: &str) -> Option<(&str, &str)> {
+    if source.starts_with(exact_schema::BUTTON_SPINNER) {
+        return None;
+    }
     let role = source.strip_prefix("symbol:")?;
     let key = exact_schema::apple_symbol_name(role);
     (!key.is_empty() && !role.chars().chain(key.chars()).any(char::is_control))

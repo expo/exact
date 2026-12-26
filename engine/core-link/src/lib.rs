@@ -22,7 +22,7 @@ pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes, appkit_scale
 mod atoms;
 pub use atoms::{check_atoms, check_canvas_atoms};
 mod decorations;
-pub use decorations::check_uikit_decorations;
+pub use decorations::check_decorations;
 mod development;
 #[cfg(feature = "desktop")]
 mod dynamic_desktop;
@@ -620,10 +620,10 @@ fn link_product<const EMIT: bool>(
     };
     // The text and field paint that only this plan's own link can hold.
     let mut own = String::new();
-    if host == AdmissionHost::UIKit && plan::field_decorations(p) {
-        own += &decorations::field(p)?;
-    }
     let canvas = host == AdmissionHost::AndroidCanvas;
+    if (canvas || host == AdmissionHost::UIKit) && plan::field_decorations(p) {
+        own += &decorations::field(p, host)?;
+    }
     if (canvas || matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit))
         && plan::atom_faces(p)
     {
@@ -648,7 +648,7 @@ fn link_product<const EMIT: bool>(
     );
     let edges: Vec<_> = edges.into_iter().collect();
     let clipboard = native::clipboard_admission_link(p);
-    use exact_plan::EventKind::{Scroll, Scrolldragstart, Scrollend};
+    use exact_plan::EventKind::{Scroll, Scrolldragend, Scrolldragstart, Scrollend};
     let mut property_mask =
         layout_mask | (choices & KEYWORDS) | providers | rows | plan::native_bar(p) | plan::tabs(p);
     let mut select = |bit, needed| {
@@ -663,10 +663,12 @@ fn link_product<const EMIT: bool>(
     select(plan::WINDOWS, windows);
     select(
         plan::SCROLL_ACTIONS,
-        p.handlers
-            .iter()
-            .any(|h| matches!(h.event, Scroll | Scrollend | Scrolldragstart))
-            || plan::presentation::has_swipe_toggles(p),
+        p.handlers.iter().any(|h| {
+            matches!(
+                h.event,
+                Scroll | Scrollend | Scrolldragstart | Scrolldragend
+            )
+        }) || plan::presentation::has_swipe_toggles(p),
     );
     select(plan::DELIVERED, delivers);
     select(plan::PAINT_ORDER, plan::needs_paint_order(used));
@@ -698,7 +700,11 @@ fn link_product<const EMIT: bool>(
                     || plan::lists::uses_selection(p)),
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));
-    let decoder = native::decoder_link(p, property_mask, reach);
+    let mut decoder = native::decoder_link(p, property_mask, reach);
+    if reach == Reach::Expressions {
+        let own = exact_core_plan::kinds(p, used).join(" ");
+        write!(decoder, "{}{own:?})", exact_plan::code_links::KINDS).unwrap();
+    }
     writeln!(
         out,
         "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    clipboard: {clipboard},\n    property_mask: {property_mask},\n    decoder: exact_core_plan::Decoder::{decoder},\n    style_column: {style_column},\n    uikit_row_inset: None,\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n}}\n}}"

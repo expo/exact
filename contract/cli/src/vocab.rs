@@ -206,7 +206,7 @@ const CONTROL_RECORDS: &[(&str, &str, &str)] = &[
     ("InputEvent", "select", "`select=act` on a text field calls `action act(event: InputEvent)`"),
     ("InputEvent", "selectionchange", "`selectionchange=act` on a text field or textarea hands its action the `InputEvent` as an optional last parameter"),
     ("TextRange", "selectionchange", "on iOS and macOS, `selectionchange=act` on a text field or textarea can hand its action a `TextRange` in place of the `InputEvent`"),
-    ("TextRange", "press", "`press=act` on a button with `-exact-menu=\"selection\"` can hand its action the selected `TextRange`, which `commitTextRange(range=, replacement=)` takes back (LLP 1258.001 D3.2)"),
+    ("TextRange", "press", "`press=act` on a button with `-exact-menu=\"selection\"` or `\"selection only\"` can hand its action the selected `TextRange`, which `commitTextRange(range=, replacement=)` takes back (LLP 1258.001 D3.2)"),
     ("MarkdownSelection", "select", "`select=act` on the Markdown editor calls `action act(selection: MarkdownSelection)`; its `atom` is the selected atom's source"),
     ("FrameNavigation", "navigate", "`navigate=act` on an `iframe` calls `action act`, or `action act(event: FrameNavigation)` for its `FrameNavigation` (LLP 1020.002 D2)"),
     ("ImageLoadEvent", "load", "`load=act` on an `image` calls `action act`, or `action act(event: ImageLoadEvent)` for its `ImageLoadEvent`"),
@@ -433,7 +433,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
             println!("  the node follows a sideways drag in that direction (a node may have both), 64 points freely and then a fifth of the finger's travel; its action runs once, when the finger lifts at or past 64 points. The direction is the screen's, in a right-to-left layout too. A finger reaches it only with `touch-action=\"pan-y\"`. A list row's Delete is `delete=` (the concept `swipe`). docs/contract-for-agents.md#swipe-to-reply");
         }
         if matches!(name, "scrolldragstart" | "scrolldragend") {
-            println!("  on a scroller: a finger (or a trackpad's two fingers) began dragging it, and let go; UIKit's `scrollViewWillBeginDragging` and `scrollViewWillEndDragging`. `scrolldragend`'s action may take `ScrollDragEvent(velocityX: number, velocityY: number, targetLeft: option<number>, targetTop: option<number>)`: UIKit's velocity, CSS pixels per millisecond, positive as `scrollLeft`/`scrollTop` grow, and where the momentum will stop where the host knows (iOS), else `none`. A wheel, a keyboard or a programmatic scroll sends neither");
+            println!("  on a scroller: a finger began to drag it, and let go or lost the touch. Each `scrolldragstart` is followed by one `scrolldragend` while the scroller stays on the page. `scrolldragend`'s action may take `ScrollDragEvent(velocityX: number, velocityY: number, targetLeft: option<number>, targetTop: option<number>, settling: bool)`: CSS pixels per millisecond, positive as `scrollLeft`/`scrollTop` grow; where the scroller will stop, or `none` where the host cannot tell; and whether it still moves, by momentum or to a snap position, so that a `scrollend` follows. A cancelled drag ends with no velocity and `settling` false. A wheel, a keyboard or a programmatic scroll sends neither. iOS sends the start, Android both");
         }
         if name == "type" {
             println!("  {SEARCH_TYPE}");
@@ -732,6 +732,7 @@ fn kind(a: &AttrTarget) -> &'static str {
         AttrTarget::Surface => "surface",
         AttrTarget::MediaMetadata | AttrTarget::DataTransfer => "record",
         AttrTarget::RequiredLayout => "check",
+        AttrTarget::FallbackTitle => "prop",
     }
 }
 
@@ -805,7 +806,7 @@ fn only_on(name: &str) -> Option<&'static str> {
         return Some("a `textarea` with `markup=\"markdown\"`: one HTML `dir` word per source line (a Markdown paragraph broken over three source lines takes three), in order, which the web, macOS and iOS draw as that line's base direction; a line past the last word takes the last, so one word sets every line. A list is bound to what the app derives from the value: a literal says one word (`lower-paragraph-dirs-literal`). Words stay with their lines through edits until the app's next words, and a line an edit adds takes the word above it. A line without a word takes the field's `direction`; `auto` is the line's first strong letter outside its syntax and atoms. Linux, Windows and Android show the source as a plain field and ignore it (LLP 1045 D11)");
     }
     if name == "decorations" {
-        return Some("plain `textarea`: paint only, each span's name a `decoration` declaration (color, background-color, text-decoration, text-shadow); the web paints it where `createValueRange` exists, Linux and Windows paint it, Apple paints all but text-shadow, Android and the terminal not yet (LLP 1114.007)");
+        return Some("a plain `textarea` on the web, Android and iOS, or a text `input` on the web and Android, with `value` and an `input` handler: paint only, each span's name a `decoration` declaration (color, background-color, text-decoration-line); the web paints it where the browser has `createValueRange`; iOS and Android need a standalone app; other targets refuse it (LLP 1114.007)");
     }
     // `title` is every element's, HTML's tooltip; `head`'s is the document's.
     if tags::HEAD_FIELDS.contains(&name) && name != "title" {
@@ -1019,6 +1020,7 @@ fn attr_detail(name: &str, a: &AttrTarget) -> Vec<String> {
         AttrTarget::Surface => vec!["a canvas's surface binding: surface=name(args)".into()],
         AttrTarget::DataTransfer => vec![format!("record {TRANSFER}")],
         AttrTarget::RequiredLayout => vec![format!("check {REQUIRES}")],
+        AttrTarget::FallbackTitle => vec!["string".into()],
         AttrTarget::MediaMetadata => vec![
             format!("record {METADATA}"),
             "props mediaTitle, mediaArtist, mediaAlbum, mediaArtwork, its fields".into(),
@@ -1096,6 +1098,7 @@ fn listing() -> String {
             AttrTarget::InvertedBoolProp(p) => format!("bool (inverse of {})", p.name()),
             AttrTarget::DataTransfer => TRANSFER.into(),
             AttrTarget::RequiredLayout => REQUIRES.into(),
+            AttrTarget::FallbackTitle => "string".into(),
             AttrTarget::MediaMetadata => METADATA.into(),
             _ => "surface=name(args), on `canvas`".into(),
         };

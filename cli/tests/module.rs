@@ -60,6 +60,142 @@ export async function load(): Promise<string> {
     );
 }
 
+/// One run lists each reason that an `app.ts` for the web alone cannot run in a test, with
+/// its place, and ends with the run that takes it.
+#[cfg(unix)]
+#[test]
+fn a_web_only_typescript_app_lists_every_reason_and_the_browser_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| fs::write(tmp.path().join(path), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.near","name":"Near"},"modules":["app-sources"]}"#,
+    );
+    write(
+        "app.contract",
+        r#"type Said = { words: string }
+
+component App:
+  resource said = readSaid() as shape Said
+  view:
+    text said.words testId="said"
+"#,
+    );
+    let words = |empty: &str| {
+        write(
+            "words.ts",
+            &format!(
+                r#"function read(table: Record<string, string>, key: string): string {{
+  return key in table ? table[key] : {empty}
+}}
+export function words(key: string): string {{
+  return read(JSON.parse("{{}}"), key)
+}}
+"#
+            ),
+        );
+    };
+    words(r#""""#);
+    write(
+        "app.ts",
+        r#"import { words } from "./words.ts"
+
+export const grants = `net.fetch https://${location.host}`
+export function readSaid(): { words: string } {
+  return { words: words("hi") + new Function("return 1")() }
+}
+export async function shareFiles(files: File[]): Promise<void> {
+  await navigator.share({ files })
+}
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "one":
+  expect text "said" == "Hello1"
+
+test "two":
+  expect text "said" == "Hello1"
+"#,
+    );
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let run = || {
+        let result = exact_cli::run(&["test".into()], tmp.path());
+        let messages = result.findings.iter().map(|f| f.message.clone());
+        messages.collect::<Vec<_>>()
+    };
+    let said = run();
+    for reason in [
+        "app.ts:3:1: declare grants",
+        "shareFiles (app.ts:7)",
+        "`[<dynamic>]` in app at words.ts:2:",
+        "`new Function` in app at app.ts:5:",
+        "`navigator` in app at app.ts:8:",
+    ] {
+        assert!(said[0].contains(reason), "{reason}: {}", said[0]);
+        assert!(!said[1].contains("new Function"), "{}", said[1]);
+    }
+    let last = "The tests of this app need the browser run, `exact test web`";
+    assert!(
+        said[0].lines().last().unwrap().starts_with(last),
+        "{}",
+        said[0]
+    );
+
+    // A type error stops the web build too, so the browser run is no answer.
+    words("3");
+    let said = run();
+    assert!(said[0].contains("TS2322"), "{}", said[0]);
+    assert!(!said[0].contains("browser run"), "{}", said[0]);
+}
+
+/// The web and every other host take an import that ends in `.ts`.
+#[cfg(unix)]
+#[test]
+fn an_import_can_end_in_ts_on_every_host() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| fs::write(tmp.path().join(path), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.suffix","name":"Suffix"}}"#,
+    );
+    write(
+        "app.contract",
+        r#"component App:
+  resource said = words() as shape string
+  view:
+    text said testId="said"
+"#,
+    );
+    write("read.ts", "export const hello = (): string => \"Hello\"\n");
+    write(
+        "app.ts",
+        r#"import { hello } from "./read.ts"
+export function words(): string { return hello() }
+"#,
+    );
+    write(
+        "app.test.contract",
+        "test \"reads\":\n  expect text \"said\" == \"Hello\"\n",
+    );
+    let test = exact_cli::run(&["test".into()], tmp.path());
+    assert_eq!(test.result["tests"][0]["failures"], serde_json::json!([]));
+    for host in ["web", "ios", "android", "macos", "linux", "windows"] {
+        let check = exact_cli::run(&["check".into(), host.into()], tmp.path());
+        let refused = check
+            .findings
+            .iter()
+            .find(|f| f.message.contains("read.ts"));
+        assert!(refused.is_none(), "{host}: {refused:?}");
+        assert_eq!(check.verdict, Verdict::Pass, "{host}: {:?}", check.findings);
+    }
+}
+
 /// The TypeScript build keeps the `secret.keep` lines for a hostless test, and the store
 /// starts empty for each test (LLP 1172.009.000 D6).
 #[cfg(unix)]

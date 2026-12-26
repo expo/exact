@@ -125,3 +125,103 @@ fn seeded_an_app_of_one_text_takes_a_text_that_changes() {
     );
     assert!(own.is_err());
 }
+
+macro_rules! kinds {
+    ($($name:literal)*) => {
+        [$(($name, &include_bytes!(concat!(env!("OUT_DIR"), "/any-", $name, ".kind.plan"))[..])),*]
+    };
+}
+
+/// The core could lay out each of these updates, but the app has no native view for it.
+#[test]
+fn seeded_a_release_refuses_a_kind_that_its_own_plan_lacks() {
+    let refusals = [
+        ("none", ""),
+        ("field", "node.TextInput"),
+        ("date", "prop.type.date"),
+        ("switch", "control.switch"),
+        ("run", "layout.run"),
+        ("padding", "layout.run-padding"),
+        ("border", "layout.run-padding"),
+        ("every", "layout.run-padding"),
+    ];
+    let plans = kinds!("none" "field" "date" "switch" "run" "padding" "border" "every");
+    for ((name, bytes), (expected, kind)) in plans.into_iter().zip(refusals) {
+        assert_eq!(name, expected);
+        let plan = Plan::decode(bytes).unwrap();
+        let own = product!(
+            include!(concat!(env!("OUT_DIR"), "/any-expression.any.rs")),
+            &plan
+        );
+        match own {
+            Ok(_) => assert_eq!(kind, "", "{name}"),
+            Err(why) => {
+                let named = format!("{kind:?}: 1");
+                assert!(!kind.is_empty() && why.contains(&named), "{name}: {why:?}");
+            }
+        }
+        // A release takes its own plan, and each update with fewer kinds.
+        let every = product!(
+            include!(concat!(env!("OUT_DIR"), "/any-every.any.rs")),
+            &plan
+        );
+        assert!(every.is_ok(), "{name}: {:?}", every.err());
+    }
+}
+
+/// Each update shares its element and attributes with the release, and lacks one native view.
+#[test]
+fn seeded_a_release_refuses_a_look_that_shares_its_census_keys() {
+    let run = |style: &str| format!("text:\n        text \"a\"\n        text \"b\" {style}");
+    for (view, kind) in [
+        ("input type=\"text\" aria-label=\"Name\"".to_owned(), None),
+        (
+            "input type=(count > 1 ? \"password\" : \"text\") aria-label=\"Name\"".into(),
+            Some("prop.type.password"),
+        ),
+        (
+            "input type=(name.includes(\"@\") ? \"password\" : \"text\") aria-label=\"Name\"".into(),
+            Some("prop.type.*"),
+        ),
+        (
+            "input type=\"checkbox\" role=\"switch\" aria-label=\"On\"".into(),
+            Some("control.switch"),
+        ),
+        (
+            "input type=\"range\" appearance=\"-exact-stepper\" min=0 max=10 step=1 aria-label=\"Level\"".into(),
+            Some("control.stepper"),
+        ),
+        (
+            "textarea aria-label=\"Note\"".into(),
+            Some("prop.semanticTag.textarea"),
+        ),
+        (
+            "label:\n        text \"On\"\n        input type=\"checkbox\"".into(),
+            Some("prop.semanticTag.label"),
+        ),
+        (
+            "dialog aria-label=\"Ask\":\n        text \"Sure?\"".into(),
+            Some("prop.semanticTag.dialog"),
+        ),
+        (run("padding-right=4"), None),
+        (run("background-color=\"green\""), Some("layout.run-pill")),
+        (run("border-top-width=1"), Some("layout.run-pill")),
+        (run("border-bottom-width=1"), Some("layout.run-pill")),
+    ] {
+        let source = format!(
+            "component App:\n  state count = 1\n  state name = \"\"\n  view:\n    column:\n      {view}\n"
+        );
+        let update = contract::compile(&source).unwrap_or_else(|why| panic!("{view}: {why}"));
+        let opened = product!(
+            include!(concat!(env!("OUT_DIR"), "/any-plain.any.rs")),
+            &update
+        );
+        match (opened, kind) {
+            (Ok(_), None) => {}
+            (Err(why), Some(kind)) => {
+                assert!(why.contains(&format!("{{{kind:?}: 1}}")), "{view}: {why}");
+            }
+            (opened, _) => panic!("{view}: expected {kind:?}, got {:?}", opened.err()),
+        }
+    }
+}

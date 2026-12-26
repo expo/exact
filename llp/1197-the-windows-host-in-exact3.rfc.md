@@ -1139,9 +1139,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     Check for video dimensions before enabling sound. Accept positive
     dimensions up to 8,192 pixels per axis and 8,388,608 pixels in all.
     [Copy](../host/windows/src/win32/video.rs) a frame into a hardware
-    Direct3D 11 texture and a staging texture at up to 960 by 540
-    pixels. Respect row pitch and convert BGRA to the painter's RGBA.
+    Direct3D 11 texture and a staging texture. While the video plays,
+    copy at up to 960 by 540 pixels.
+    Respect row pitch and convert BGRA to the painter's RGBA.
     Avoid readback during minimization or while a frame awaits pickup.
+  - Copy a paused frame on the player's worker at the size of the video's
+    box, once for each new frame, seek and size, so that its details stay
+    legible. A paused seek delivers its only frame before `SeekCompleted`.
+    Copy the current frame when the seek is complete. Keep the last picture
+    if this copy fails. [Check](../host/windows/tests/player/still.rs) the
+    frames sought and their sharpness with the system's decoder.
   - Check load identity before copying and again at publication.
     Use the existing wake and picture cache. Fit and clip the picture
     in the committed video box. Keep the last picture through pause.

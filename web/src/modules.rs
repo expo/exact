@@ -1,6 +1,7 @@
 //! Pay-for-use native-module web package bundling and runtime wiring (`LLP 1241` D3, P9, P12).
 //! Emits zero bytes and zero files when a plan reaches no native modules, views, or events.
 pub(crate) mod local;
+mod split;
 use crate::control_emission::{optional, pick};
 use crate::diagnostic::{input_error, Refused};
 use crate::regions::data_library::word;
@@ -35,7 +36,16 @@ pub(crate) const PUSH_WORKER: &str = "exact-pkg/notifications/push-worker.js";
 const PICTURES: [&str; 8] = ["avif", "gif", "ico", "jpeg", "jpg", "png", "svg", "webp"];
 const BROWSER: &str = "in-app-browser";
 /// The standard packages whose calls wait for a person.
-const WAITS: [&str; 4] = ["auth-session", "contacts", "location", "passkeys"];
+const WAITS: [&str; 8] = [
+    "auth-session",
+    "contacts",
+    "location",
+    "media",
+    "notifications",
+    "passkeys",
+    "photos",
+    "sign-in",
+];
 const BETA: &[(&str, &[Adapter])] = &[
     package!("auth-session"),
     package!("background"),
@@ -61,6 +71,8 @@ pub(crate) struct Modules {
     host: String,
     /// Extension short name -> asset path.
     pub(crate) loaders: BTreeMap<String, String>,
+    /// Extension short name -> the files that open a provider with lazy imports.
+    split: BTreeMap<String, split::Batches>,
     /// Extension short name -> admitted settings for the web adapter.
     pub(crate) configs: BTreeMap<String, Value>,
     /// Normalized newline-joined grant lines from `app.json` `"grants"`.
@@ -429,6 +441,9 @@ impl Modules {
                 .press_free
                 .extend(free.map(|op| (ext.to_owned(), op)));
             modules.local_workers |= bundle.workers;
+            if !bundle.split.is_empty() {
+                modules.split.insert(ext.to_owned(), bundle.split);
+            }
             loaders.insert(ext.to_owned(), bundle.path);
         }
 
@@ -455,7 +470,8 @@ impl Modules {
             .values()
             .all(|api| api["streams"][media::PLAYBACK_LEVEL].is_null());
         let mut runtime = select_template(include_str!("modules.js"), "streams", has_streams);
-        runtime = select_template(&runtime, "local", local);
+        runtime = select_template(&runtime, "local", local)
+            .replace("/*pinned*/\n", &split::pinned(!modules.split.is_empty()));
         runtime = select_template(&runtime, "keyed", reads_a_player);
         runtime = select_template(&runtime, "typed", local || has_streams);
         if has_streams {
@@ -465,6 +481,10 @@ impl Modules {
             );
         }
         runtime = select_template(&runtime, "files", files);
+        let reads = waits(&loaders, "clipboard")
+            && plan.modules.iter().any(|row| {
+                row_name(plan, row) == "clipboard" && plan.str(row.declared) == "readText"
+            });
         let waits: Vec<_> = WAITS
             .into_iter()
             .filter(|name| waits(&loaders, name))
@@ -472,6 +492,7 @@ impl Modules {
             .collect();
         runtime = select_template(&runtime, "waits", !waits.is_empty())
             .replace("extension === \"location\"", &waits.join(" || "));
+        runtime = select_template(&runtime, "reads", reads);
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account_sources);
         let runtime = runtime.into_bytes();
@@ -506,7 +527,7 @@ impl Modules {
         // files are the workers of a provider, which the page's policy does not govern.
         let workers = modules.local_workers;
         let beyond_policy = assets.iter().any(|(path, js)| {
-            let page = path.starts_with("exact-pkg/local/")
+            let page = path.starts_with("exact-pkg/local/") && !split::generated(path)
                 || providers.contains(path)
                 || path.starts_with(APP_FILES) && loaders.contains_key("app");
             page && beyond_policy(path, js, workers)
@@ -922,7 +943,16 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     let base = if routed { "/" } else { "./" };
     let import = |file: &str| quote(&format!("{base}{file}"));
     let bound = crate::resource::comma(m.loaders.iter().map(|(ext, path)| {
-        if let Some(asset) = path.strip_prefix("exact-pkg/local/") {
+        if let Some(batches) = m.split.get(ext) {
+            let batches = batches.iter().map(|files| {
+                let files = files
+                    .iter()
+                    .map(|(path, integrity)| format!("[{},'{integrity}']", import(path)));
+                format!("[{}]", crate::resource::comma(files))
+            });
+            let batches = crate::resource::comma(batches);
+            format!("{}:()=>m.pinnedAll([{batches}])", quote(ext))
+        } else if let Some(asset) = path.strip_prefix("exact-pkg/local/") {
             use base64::Engine;
             let hex = asset.rsplit('/').next().unwrap().trim_end_matches(".mjs");
             let bytes = (0..hex.len())

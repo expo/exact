@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod analysis;
+mod grants;
 mod lex;
 mod locals;
 pub mod secrets;
@@ -16,6 +17,7 @@ use analysis::{
     is_provably_numeric_bracket, is_safe_math_member, may_have_ts_type_annotation,
     static_member_after, ConstStrEval,
 };
+pub use grants::{app_grant_export, check_app_grants, entry_source, GrantError, GrantExport};
 use lex::{follows_name_op, import_meta_at, tokenize, Tok, TokKind};
 pub use locals::check_actor_globals;
 use std::{borrow::Cow, cell::OnceCell, ops::Range};
@@ -1263,144 +1265,6 @@ fn record_ungranted(
             });
         }
     }
-}
-
-const STATELESS_TIMER_ERROR: &str = "The `timers` grant is unavailable in stateless app calls. \
-    Remove `timers` and replace `setTimeout` with `after(ms, action)` in a Contract task.";
-
-/// Check grants for a stateless app entry. Keep the grant record available
-/// to app code while removing it from the named source exports.
-pub fn entry_source(
-    path: &std::path::Path,
-    text: &str,
-    mut grants: GrantedCapabilities,
-) -> Result<(String, GrantedCapabilities), &'static str> {
-    if grants.timers {
-        return Err(STATELESS_TIMER_ERROR);
-    }
-    let export = grant_export(path, text, &mut grants).map_err(|e| e.message)?;
-    let mut source = text.to_owned();
-    if let Some(start) = export.map(|e| e.range.start) {
-        source.replace_range(start..start + "export".len(), "      ");
-    }
-    Ok((source, grants))
-}
-
-#[derive(Debug)]
-pub struct GrantError {
-    pub range: Range<usize>,
-    pub message: &'static str,
-}
-
-/// Check the same declaration without rewriting the entry or invoking the TypeScript tools.
-pub fn check_app_grants(text: &str) -> Result<Option<GrantExport>, GrantError> {
-    grant_export("app.ts".as_ref(), text, &mut GrantedCapabilities::default())
-}
-
-fn grant_export(
-    path: &std::path::Path,
-    text: &str,
-    grants: &mut GrantedCapabilities,
-) -> Result<Option<GrantExport>, GrantError> {
-    if !text.contains("grants") && !text.as_bytes().contains(&b'\\') {
-        return Ok(None);
-    }
-    use oxc_allocator::Allocator;
-    use oxc_parser::Parser;
-    use oxc_span::SourceType;
-
-    let arena = Allocator::default();
-    let ty = SourceType::from_path(path).unwrap_or_else(|_| SourceType::ts());
-    let parsed = Parser::new(&arena, text, ty).parse();
-    app_grant_export(&parsed.program, grants)
-}
-
-#[derive(Debug)]
-pub struct GrantExport {
-    pub range: Range<usize>,
-    /// Only the app plan can say whether another consumer needs these lines.
-    pub fetch: Vec<String>,
-    /// The `fs.read` lines, for `exactBodyFrom`.
-    pub files: Vec<String>,
-    /// The `fs.write` lines, for `exactBodyTo`.
-    pub write_files: Vec<String>,
-    pub secrets: Vec<String>,
-    /// Every line, for a host that reads more than the fetch grants.
-    pub lines: String,
-}
-
-/// Read the same grant declaration when the compiler already parsed the entry for imports.
-pub fn app_grant_export(
-    program: &oxc_ast::ast::Program<'_>,
-    grants: &mut GrantedCapabilities,
-) -> Result<Option<GrantExport>, GrantError> {
-    use oxc_ast::ast::{Declaration, Expression, Statement};
-
-    for stmt in &program.body {
-        let Statement::ExportDeclaration(export) = stmt else {
-            continue;
-        };
-        let Declaration::VariableDeclaration(var) = &export.declaration else {
-            continue;
-        };
-        if !var
-            .declarations
-            .iter()
-            .any(|d| d.id.get_identifier_name().is_some_and(|id| id == "grants"))
-        {
-            continue;
-        }
-        let error = |message| GrantError {
-            range: export.span.start as usize..export.span.end as usize,
-            message,
-        };
-        let literal = match var.declarations.as_slice() {
-            [d] if var.kind.is_const() => match &d.init {
-                Some(Expression::StringLiteral(s)) => s.value.as_str(),
-                Some(Expression::TemplateLiteral(t)) if t.expressions.is_empty() => t
-                    .quasis
-                    .first()
-                    .and_then(|q| q.value.cooked.as_ref())
-                    .and_then(|s| s.as_str()),
-                _ => None,
-            },
-            _ => None,
-        }
-        .ok_or_else(|| error("declare grants as a standalone export const grants = '…'"))?;
-        let mut fetch = Vec::new();
-        let mut files = Vec::new();
-        let mut write_files = Vec::new();
-        let mut secrets = Vec::new();
-        for line in literal.lines().map(str::trim) {
-            let kind = line.split_whitespace().next();
-            match line {
-                "clock" => grants.clock = true,
-                "timers" => return Err(error(STATELESS_TIMER_ERROR)),
-                "crypto.random" => grants.crypto_random = true,
-                _ if kind == Some("net.fetch") => fetch.push(line.to_owned()),
-                _ if kind == Some("fs.read") => files.push(line.to_owned()),
-                _ if kind == Some("fs.write") => write_files.push(line.to_owned()),
-                _ if matches!(kind, Some("secret.keep" | "secret.hold")) => {
-                    secrets.push(line.to_owned())
-                }
-                _ if kind == Some("sqlite.open") => {
-                    return Err(error(
-                        "Named TypeScript sources receive only their Contract arguments and have no SQLite provider. Remove `sqlite.open` from `grants`.",
-                    ));
-                }
-                _ => {}
-            }
-        }
-        return Ok(Some(GrantExport {
-            range: export.span.start as usize..export.span.end as usize,
-            fetch,
-            files,
-            write_files,
-            secrets,
-            lines: literal.to_owned(),
-        }));
-    }
-    Ok(None)
 }
 
 #[cfg(test)]
