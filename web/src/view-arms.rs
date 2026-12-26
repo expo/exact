@@ -127,18 +127,23 @@ pub(super) fn emit(
             }
         }
     };
+    let chosen = |yes: String, no: String| match plan.baked_arms().get(&RegionsId(id as u32)) {
+        Some(0) => yes,
+        Some(_) => no,
+        None => format!("({subject}?{yes}:{no})"),
+    };
     let got = match (kind, arms) {
         (RegionKind::When, [(yes, yes_scope)]) => {
             let yes = render(yes, yes_scope, &frame("undefined", "undefined"));
             selects(census, &yes);
-            format!("({subject}?{yes}:[])")
+            chosen(yes, "[]".into())
         }
         (RegionKind::When, [(yes, yes_scope), (no, no_scope)]) => {
             let args = frame("undefined", "undefined");
             let yes = render(yes, yes_scope, &args);
             let no = render(no, no_scope, &args);
             selects(census, &yes);
-            format!("({subject}?{yes}:{no})")
+            chosen(yes, no)
         }
         (RegionKind::Match, [(some, some_scope), (none, none_scope)]) => {
             let some_args = if joined {

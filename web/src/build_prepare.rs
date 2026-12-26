@@ -111,8 +111,10 @@ pub(crate) fn prepare_for(
         }
         resolve(path)
     };
-    // Check references in arms excluded by the caller's arguments before emitting the pruned plan.
-    if let Some(unpruned) = source.1.unpruned() {
+    // Check references in arms excluded by the caller's arguments before emitting the pruned plan,
+    // and likewise in what the publisher leaves out.
+    let settles = || !options.development && !census.check_only && known_values::decides(&source.0);
+    if let Some(unpruned) = source.1.unpruned().or_else(|| settles().then_some(source)) {
         let outer_fit = census.embed.is_some();
         let assets = census.asset_cache.clone();
         let mut check = |unpruned| {
