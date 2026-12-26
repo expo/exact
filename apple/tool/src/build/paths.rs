@@ -123,12 +123,20 @@ pub(super) trait SwiftFiles {
     fn focus(&mut self, enabled: bool);
     /// Add the one writer of an element's actions when a listed file puts actions on one.
     fn element_actions(&mut self);
+    fn sidebar_delegate(&mut self, enabled: bool);
 }
 
 impl SwiftFiles for Vec<PathBuf> {
     fn focus(&mut self, enabled: bool) {
         let linked = self.iter().any(|file| file.ends_with("TakeFocus.swift"));
         self.swift(enabled && !linked, "swift/TakeFocus");
+    }
+
+    fn sidebar_delegate(&mut self, enabled: bool) {
+        let linked = self
+            .iter()
+            .any(|file| file.ends_with("SidebarDelegate.swift"));
+        self.swift(enabled && !linked, "tabs/SidebarDelegate");
     }
 
     fn swift(&mut self, enabled: bool, source: &str) {

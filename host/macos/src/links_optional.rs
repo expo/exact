@@ -377,6 +377,16 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
         @MainActor "macTabFocusNode(_ view: NSView) -> UInt32?" => "(view as? MacTabStrip)?.selectedNode", "nil";
     }
     swift_sources!(swift; selected.tab_sidebar => [include_str!("../swift/TabSidebar.swift")]);
+    let menus = selected.context_menus && selected.native_hints;
+    swift_sources!(swift; selected.tab_sidebar && menus => [
+        include_str!("../swift/SidebarMenus.swift")
+    ] else "@inline(__always) func macSidebarOffset(_ host: SessionView, _ id: UInt32, _ point: NSPoint) -> NSPoint? { nil }\n");
+    swift_sources!(swift; selected.tab_sidebar && selected.local_drops => [
+        include_str!("../swift/SidebarDrops.swift")
+    ]);
+    swift_sources!(swift; !selected.tab_sidebar && selected.local_drops => [
+        "@inline(__always) func macSidebarDropPath(_ host: SessionView, _ point: NSPoint, _ root: NSView, _ scene: Snapshot, _ item: LocalLinkTransfer) -> DropPath? { nil }\n"
+    ]);
     emit_scroll_and_recycle_links(selected, header, swift);
     if selected.archive_plan.interest {
         for (name, delay) in ["Hover", "Focus"].into_iter().zip(selected.tooltip_delays) {

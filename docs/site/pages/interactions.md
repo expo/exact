@@ -335,9 +335,54 @@ component App:
 ```
 
 - iOS also draws a native menu in a routed navigation bar (`header` `row role="group"` inside a `navigationKey`).
-- A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS, Linux and Android draw it on elements, and iOS draws it on routed `link` elements. On macOS a Control-click opens it as a right click does. On Linux the Menu key and Shift+F10 open it for the element that has the keyboard focus or the closest one around it.
+- A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS, Linux and Android draw it on elements, and iOS draws it on routed `link` elements and on [tabs](#open-a-menu-from-a-tab). On macOS a Control-click opens it as a right click does. On Linux the Menu key and Shift+F10 open it for the element that has the keyboard focus or the closest one around it.
 - A button can act on a tap and open a menu on a hold. Keep its `press` action and name the menu in `contextPopover`, without `contextmenu`: `button "Back" press=previous contextPopover="history"`. On iOS this works in a routed `header` and in the page, and on Android wherever the button is. On the web, macOS and Linux a right click opens the menu.
 - Write `modal` on a route to open a [sheet](navigation.md#sheets) on the web, iOS, macOS and Android. `contract vocab modal` shows one.
+
+### Open a menu from a tab
+
+A tab of a [native tab bar or sidebar](navigation.md#tabs) keeps its `press` action and names a menu in `contextPopover`:
+
+```contract
+routes nav:
+  tab library "/" Library
+  tab review "/review" Review
+
+component App:
+  state result = ""
+  action pick(name: string):
+    nav = select(nav, name)
+  action settings:
+    result = "Review settings"
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%" display="flex" flex-direction="column":
+      text result
+      column flex=1 min-height=0 position="relative":
+        outlet
+      column id="options" popover="auto" role="menu":
+        button "Settings" press=settings popovertarget="options" popovertargetaction="hide"
+      row role="tablist" toolbarPlacement="sidebar-adaptable":
+        button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library"):
+          image "symbol:book"
+          text "Library"
+        button role="tab" aria-controls="panel-review" aria-selected=(nav.tab == "review") press=pick("review") contextPopover="options":
+          image "symbol:star"
+          text "Review"
+
+component Library:
+  view:
+    text "Library"
+
+component Review:
+  view:
+    text "Review"
+```
+
+A long press on **Review**, or a secondary click on an iPad with a pointer, opens the menu. In the sidebar of a Mac window a right click or a Control-click does. The selected tab stays. A tap or a click opens the tab as before.
+
+A `contextmenu` action on the tab runs before its menu opens. It also runs on a tab without a menu. `offsetX` and `offsetY` count from the corner of the tab in the bar or in the sidebar.
+
+On iOS 16 a tab opens no menu and runs no `contextmenu` action, because UIKit does not say where the bar draws it. `exact check ios` warns about such a tab until you set `host.ios.minimumOS` to `"17.0"` or later. A tab that iOS lists under **More** has no menu either.
 
 ### Open a dialog from a menu
 
@@ -1012,6 +1057,15 @@ list id="choices" height=360 listStyle="inset-grouped" reorderdrop=drop:
 Set the list and row heights to at least 44. Put the 44 by 44 grip first and the text second. You can omit the icon. If the label is missing or blank, the grip’s name is “Reorder” followed by the key. Set `aria-disabled=true` to prevent dragging that row.
 
 The action receives `none` after the last row with a grip, even when “Add…” or another section follows. Both `from` and `to` are `"choices"`. Leave `virtualized` and `reorderGroup` unset.
+
+### Drop on a tab
+
+A tab with `dropAccept` and `drop` takes a drag from the same app in a [native tab bar or sidebar](navigation.md#tabs) of iOS and macOS. Add `dropAccept="x-exact/card" drop=receive` to the **Review** tab of the [example above](#open-a-menu-from-a-tab) and a card can be dropped on it.
+
+The action gets the same `DragEvent` as from any other target, and runs once. A drag that leaves the tab or is cancelled runs no `drop`. If the tab goes away under a drag, the tab that takes its place gets nothing until the drag leaves that place.
+
+- On an iPad with iOS 18 or later, a drag that rests on a tab opens it. That is the system's own behavior: the `press` action of the tab runs, and the drop still arrives.
+- On iOS 16 a tab in the bar takes no drop, and `exact check ios` warns as it does for a menu.
 
 ### Reorder a grid of tiles on the web
 

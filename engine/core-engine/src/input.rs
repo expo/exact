@@ -372,6 +372,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             ) || cfg!(exact_selection_events)
                 && matches!(kind, E::SelectionChange | E::RangeReplacement);
             let chrome = kind == E::Activate
+                // A native tab opens the menu and takes the drop of the button that it covers.
+                || matches!(
+                    kind,
+                    E::Contextmenu
+                        | E::LocalEnter
+                        | E::LocalOver
+                        | E::LocalDrop
+                        | E::LocalDropPreviewed
+                )
                 || kind == E::Navigate && scene.row::<exact_scene::Href>(t.node).is_some()
                 || field_event && node.kind == Kind::Field as u32;
             let refused = &self.receiver.refused;

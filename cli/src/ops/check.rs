@@ -1058,6 +1058,8 @@ fn check_report(
             let (mut warned, mut sources) = (contract::unheeded_uses(&plan, host), None);
             if host == "ios" && !is_origin {
                 warned.extend(ios::development_styles(&plan, false));
+                let manifest = map.admitted_manifest().map(|(m, _)| m);
+                warned.extend(ios::unplaced_tabs(&plan, manifest));
                 sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
             }
             let warned = contract::by_message(warned).into_iter();

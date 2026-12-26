@@ -629,13 +629,13 @@ pub(crate) fn property_values(plan: &Plan, prop: PropId) -> impl Iterator<Item =
 }
 
 /// UIKit's own interaction sends `contextmenu` for a link that opens a menu, without the event's
-/// record.
+/// record. A tab's menu asks whether the tab has such an action.
 pub(crate) fn context_events(plan: &Plan) -> bool {
     plan.takes_event_record(EventKind::Contextmenu, 0)
         || plan.nodes.iter().any(|node| {
             exact_core_plan::handles(plan, &node, EventKind::Contextmenu)
-                && !exact_core_plan::node_bindings(plan, &node)
-                    .any(|binding| binding.is_prop(PropId::ContextPopover))
+                && !(has_prop(plan, &node, PropId::ContextPopover)
+                    && has_prop(plan, &node, PropId::Href))
         })
 }
 
@@ -1199,6 +1199,52 @@ pub fn local_drops(plan: &Plan) -> bool {
                 .handlers
                 .iter()
                 .any(|h| matches!(h.event, Dragenter | Dragover | Dragleave)))
+}
+
+/// Whether the element can be a tab.
+fn is_tab(plan: &Plan, node: &NodesRow) -> bool {
+    node_bindings(plan, node).any(|b| {
+        b.is_prop(PropId::AccessibilityRole) && b.direct_text(plan).is_none_or(|role| role == "tab")
+    })
+}
+
+fn any_tab(plan: &Plan, test: impl Fn(&NodesRow) -> bool) -> bool {
+    plan.nodes
+        .iter()
+        .any(|node| is_tab(plan, &node) && test(&node))
+}
+
+pub fn tab_menus(plan: &Plan) -> bool {
+    any_tab(plan, |node| has_prop(plan, node, PropId::ContextPopover))
+}
+
+pub fn tab_contexts(plan: &Plan) -> bool {
+    any_tab(plan, |node| {
+        exact_core_plan::handles(plan, node, EventKind::Contextmenu)
+    })
+}
+
+pub fn tab_drops(plan: &Plan) -> bool {
+    use EventKind::{Dragenter, Dragleave, Dragover};
+    any_tab(plan, |node| {
+        has_prop(plan, node, PropId::DropAccept)
+            || [Dragenter, Dragover, Dragleave]
+                .iter()
+                .any(|&event| exact_core_plan::handles(plan, node, event))
+    })
+}
+
+/// The tabs that open a menu, hear a long press or take a drop.
+pub(crate) fn tab_targets(plan: &Plan) -> impl Iterator<Item = NodesId> + '_ {
+    (0..plan.nodes.iter().count() as u32)
+        .map(NodesId)
+        .filter(|&id| {
+            let node = plan.node(id);
+            is_tab(plan, &node)
+                && (has_prop(plan, &node, PropId::ContextPopover)
+                    || has_prop(plan, &node, PropId::DropAccept)
+                    || exact_core_plan::handles(plan, &node, EventKind::Contextmenu))
+        })
 }
 
 pub fn drag_links(plan: &Plan) -> bool {

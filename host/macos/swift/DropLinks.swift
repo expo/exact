@@ -50,6 +50,7 @@ extension SessionView {
   func dropPath(_ point: NSPoint, _ root: NSView, _ scene: Snapshot, _ item: LocalLinkTransfer)
     -> DropPath?
   {
+    if let path = macSidebarDropPath(self, point, root, scene, item) { return path }
     let client = root.convert(point, from: nil)
     var hit = LocalLinkTransfer.hitOwner.withValue(ObjectIdentifier(self)) {
       contentHit(at: point)
@@ -77,7 +78,9 @@ extension SessionView {
     fileDrops.exit(sender)
     // Entering a registered spring link also exits the window destination.
     // Let that handoff update the existing path before treating it as an exit.
-    guard let root = sender?.draggingDestinationWindow?.contentView,
+    guard let window = sender?.draggingDestinationWindow,
+      // A sidebar puts the page inside the content view of its window.
+      let root = window === self.window ? self : window.contentView,
       let item = macLocalTransfer(sender)
     else { return }
     (item.preview as? LinkPreview)?.exitAfterHandoff(from: root)
