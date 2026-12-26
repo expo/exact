@@ -204,8 +204,9 @@ than the beta still needs that reason answered.
   on iOS and the web. Other sections stay fixed.
 
 - **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).
-  The owner waiver of 2026-12-23 covers text, headers, binary bodies and
-  bodies read from an app file (LLP 1185.002 D4) on iOS and macOS.
+  The owner waiver of 2026-12-23 covers text, headers and binary bodies on
+  iOS, macOS and Android, and bodies read from an app file (LLP 1185.002 D4)
+  on iOS and macOS.
   A Contract action may `send` a
   non-durable mutation whose TypeScript source uses `exact:http` only
   for origins in the app's `net.fetch` grants. The engine never retries
@@ -416,7 +417,7 @@ than the beta still needs that reason answered.
 - **Declared web SSE and selected Markdown replies** (2026-12-13, LLP 1016.000 and
   LLP 1264.002 D4). The project owner pulled declared streaming HTTP into beta.
   The owner waiver of 2026-12-23 also covers declared web WebSocket streams, and
-  arguments, `with` values and `pointer` on both kinds.
+  arguments, `with` values, `pointer` and `reconnect` on both kinds.
   Keep ordinary app output unchanged. General actor streaming, CRDTs and
   rich-text editing keep their prior milestones.
 
