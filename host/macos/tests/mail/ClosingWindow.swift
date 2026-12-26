@@ -74,12 +74,17 @@ extension ExactMacAppDelegate {
     guard applicationShouldTerminateAfterLastWindowClosed(NSApp) else {
       fatalError("the app would go on without a window")
     }
-    press("next", in: host)
-    until("next window") {
-      host.retired && windows.liveCount == 1
-        && windows.findWindow(sessionId: 6, targetId: nil) != nil
+    // The first action draws nothing, the second one a new number.
+    var last = host
+    for (way, id) in [("next", UInt64(6)), ("last", 7)] {
+      let ending = last
+      press(way, in: ending)
+      until("window after \(way)") {
+        ending.retired && windows.liveCount == 1
+          && windows.findWindow(sessionId: id, targetId: nil) != nil
+      }
+      last = windows.findWindow(sessionId: id, targetId: nil)!.sessionView!
     }
-    let last = windows.findWindow(sessionId: 6, targetId: nil)!.sessionView!
     press("done-0", in: last)
     until("last window") { last.retired && windows.liveCount == 0 }
     NotificationCenter.default.removeObserver(watch)

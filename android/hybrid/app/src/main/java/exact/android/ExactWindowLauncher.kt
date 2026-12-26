@@ -8,7 +8,7 @@ import android.os.Bundle
 /**
  * Multi-window intent routing for [ExactActivity] (`LLP 1212.003` D3): reuses existing
  * target windows when present, launches adjacent secondary tasks with minted internal
- * tokens, and closes non-primary windows on demand.
+ * tokens, and closes the windows that ask for it.
  */
 internal fun dispatchWindowIntents(
     activity: ExactActivity,

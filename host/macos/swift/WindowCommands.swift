@@ -32,6 +32,8 @@
     }
     window.toggleFullScreen(nil)
   case 99:
+    // The app ends with its last window, so the windows of the same action open first.
+    drainAppWindowIntents(host)
     // A document reviews its own close. performClose does nothing under a sheet, which a dialog
     // and a modal page can be, so the others ask their delegate as the close button does.
     if window.windowController != nil {

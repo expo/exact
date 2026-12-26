@@ -122,7 +122,7 @@ fn an_answer_closes_the_window_that_asked() {
     assert_eq!(engine.take_window_intents(), [CLOSE]);
 }
 
-/// Linux and Windows ask for the command itself, and drop it without windows of their own.
+/// Linux and Windows read the command itself.
 #[test]
 fn a_host_that_takes_the_command_gets_no_intent() {
     let mut engine = boot(false);
