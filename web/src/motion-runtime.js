@@ -40,14 +40,6 @@ function tapPosition(el, e) {
 }
 /*}else{*//*}tap*/
 
-/*surface{*/
-// A view update can write the whole style, and with it remove the runtime's value.
-function holdTouchAction(el) {
-  const own = el.$touchAction;
-  if (own !== undefined && el.style.touchAction !== own) el.style.touchAction = own;
-}
-/*}else{*//*}surface*/
-
 function touchActionCss(mask) {
   const m = mask & 0x3f;
   if (m === 0) return 'none';
@@ -302,8 +294,10 @@ export async function engine({
 
   const applyLiveProp = (el, prop, val) => {
     if (!el?.style) return;
-    if (prop === 'translate') el.style.translate = `${translationAxis(val[0], val[2])} ${translationAxis(val[1], val[3])}`;
-    else if (prop === 'scale') el.style.scale = `${val[0]}`;
+    if (prop === 'translate') {
+      el.style.translate = `${translationAxis(val[0], val[2])} ${translationAxis(val[1], val[3])}`;
+      /*surface{*/el.$translate = el.style.translate;/*}else{*//*}surface*/
+    } else if (prop === 'scale') el.style.scale = `${val[0]}`;
     else if (prop === 'rotate') el.style.rotate = `${val[0]}deg`;
     else if (prop === 'opacity') el.style.opacity = `${val[0]}`;
     else if (prop === 'height') el.style.height = `${val[0]}px`;
@@ -435,6 +429,7 @@ export async function engine({
               /*}else{*//*}surface*/
               api.animate?.({ op: 'animate', id: ev.node, property: ev.property, delay: 0, duration: 0, values: [] });
             } else if (targetEl && (ev.kind === 'ended' || ev.kind === 'cancelled')) {
+              /*surface{*/targetEl.$live = undefined;/*}else{*//*}surface*/
               if (ev.property === 'translate' && w.m_gp_translate_target(ev.node)) {
                 applyLiveProp(targetEl, ev.property, [0, 1, 2, 3].map(i => w.m_scratch(i)));
               } else if (ev.committedTarget) {
@@ -444,6 +439,7 @@ export async function engine({
             onEvent?.(ev, { ancestorScrollAxes });
           } else if (ev.type === 'present') {
             if (targetEl) applyLiveProp(targetEl, ev.property, ev.value);
+            /*surface{*/if (targetEl) (targetEl.$live ??= {})[ev.property] = ev.value;/*}else{*//*}surface*/
             /*knee{*/// The release can be the first sample past the knee. Its click can land outside the element.
             if (sample?.isTrusted && targetEl && knees.get(ev.node)?.get(ev.programId)?.(ev.value[0])) {
               if (move && ev.node === id) el.setPointerCapture(move.pointerId);
@@ -567,7 +563,7 @@ export async function engine({
         if (deadlineTimer != null) { clearTimeout(deadlineTimer); deadlineTimer = null; }
         el.removeEventListener('pointerdown', onPointer);
         if (contacts) stopTracking();
-        /*surface{*/if (!handleBinding) el.$touchAction = undefined;
+        /*surface{*/if (!handleBinding) el.$touchAction = el.$live = undefined;
         /*}else{*//*}surface*/if (!handleBinding && el.style) el.style.touchAction = prevTouchAction;
         if (cancelNodeOnDetach) gestureProgram.cancelNode(id);
         else if (programId) gestureProgram.remove(programId);
@@ -592,6 +588,24 @@ export async function engine({
     setVisible(id, visible) { w.m_set_visible?.(id, visible ? 1 : 0); },
     setStill,
     flush() { applyBatch(lower()); },
+    /*surface{*/
+    // The page writes the whole style of a gesture's element, and with it removes the runtime's
+    // values. The engine takes the new place, and a finger keeps the element until it lets go.
+    restyle(el) {
+      const {style, $touchAction: own, $live: live} = el;
+      if (own === undefined) return;
+      const written = style.touchAction !== own;
+      if (written) style.touchAction = own;
+      // The browser can round a number, so compare the place as the browser spells it. During a
+      // drag the page can write the very place where the finger is.
+      if (style.translate === el.$translate && !(written && live)) return;
+      el.$translate = style.translate;
+      // The page plays its own transitions. The engine only ends a return to the old place.
+      observe(viewId(el), transformValues(el), 'environment');
+      for (const prop in live) applyLiveProp(el, prop, live[prop]);
+      applyBatch(lower());
+    },
+    /*}else{*//*}surface*/
     height(id, v) { heights.set(id, v); observeHeight(id, v); },
     gone(id) {
       unwatchVis(id);
@@ -839,10 +853,12 @@ export async function mountMotion(root, options = {}) {
       record = undefined;
     }
     if (!dsl) return;
+    const known = record;
     if (!record) record = register(el, el, dsl, key);
     const h = parseFloat(el.style?.height);
     if (Number.isFinite(h)) mo.height(record.id, [h, el.style?.transition || null]);
-    mo.observe(record.id, transformValues(el));
+    /*surface{*/if (known) mo.restyle(el);
+    else /*}else{*//*}surface*/mo.observe(record.id, transformValues(el));
     mo.gesture(el, dsl /*release{*/, el.$trelease ? photoActions(el, record) : undefined/*}else{*//*}release*/);
   }
   function sync() {
@@ -862,7 +878,7 @@ export async function mountMotion(root, options = {}) {
     const removed = new Set(), touched = new Set();
     for (const mutation of mutations) {
       /*surface{*/if (mutation.attributeName === 'style') {
-        holdTouchAction(mutation.target);
+        mo.restyle(mutation.target);
         continue;
       }
       /*}else{*//*}surface*/if (mutation.type === 'attributes') {

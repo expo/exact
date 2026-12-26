@@ -579,7 +579,7 @@ component App:
   }
 }, 60000);
 
-async function withPhoto(source, check) {
+async function withPhoto(source, check, engine) {
   const app = mkdtempSync(resolve(tmpdir(), 'exact-photo-'));
   const out = resolve(app, 'out');
   let browser;
@@ -588,7 +588,7 @@ async function withPhoto(source, check) {
     writeFileSync(resolve(app,'app.contract'), source);
     const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN),'--static-web','build',app,'--out',out,'--json'], {cwd:root});
     expect(build.exitCode, build.stdout.toString()).toBe(0);
-    browser = await suiteBrowser();
+    browser = await suiteBrowser(engine, engine === 'firefox' && process.env.FIREFOX_BIN ? {executablePath:process.env.FIREFOX_BIN} : {});
     const page = await browser.newPage({hasTouch:true});
     await page.route('http://localhost/**', route => {
       const path = new URL(route.request().url()).pathname;
@@ -776,6 +776,54 @@ test('a sheet takes each finger drag after its release writes the style again', 
       await sheet.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
     }
   });
+}, 60000);
+
+for (const engine of ['chromium', 'firefox']) test(engine + ' returns a released pan to the place in its style', async () => {
+  await withPhoto(`component App:
+  state place = 160
+  state count = 0
+  action move(to: number):
+    place = to
+  action other:
+    count = count + 1
+  view:
+    column:
+      box width=56 height=56 gesture="pan(x)" translate=\`\${place}px 0px\`
+      button "Near" press=move(40)
+      button "Far" press=move(160)
+      button "Other" press=other
+      text \`\${count} others\`
+`, async (page, box) => {
+    const left = () => box.evaluate(el => el.getBoundingClientRect().x);
+    // The mouse holds the box, so a script presses the buttons.
+    const press = name => page.getByRole('button', {name}).evaluate(el => el.click());
+    const drag = async (from, edit, to) => {
+      await page.mouse.move(from + 20, 20);
+      await page.mouse.down();
+      // The pan counts from the first move.
+      await page.mouse.move(from + 40, 20);
+      await page.mouse.move(from + 90, 20);
+      expect(await left()).toBe(from + 50);
+      if (edit) await press(edit);
+      expect(await left()).toBe(from + 50);
+      await page.mouse.up();
+      expect(await box.evaluate(el => el.getAnimations().length)).toBe(1);
+      await box.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+      expect(await left()).toBe(to);
+      await press('Other');
+      expect(await left()).toBe(to);
+    };
+    expect(await left()).toBe(160);
+    await drag(160, null, 160);
+    await press('Near');
+    await drag(40, null, 40);
+    await drag(40, 'Far', 160);
+    // The style names the very place where the finger holds the box.
+    await press('Near');
+    await press('Far');
+    await drag(160, 'Near', 40);
+    expect(await page.getByText('4 others').count()).toBe(1);
+  }, engine);
 }, 60000);
 
 const pan = ' gesture="pan" panrelease=pan', tap = ' gesture="tap(taps=2)" dblclick=tap';
