@@ -1,16 +1,40 @@
 //! The Rust interface of a provider that a session's worker runs, for every host that links one.
 use super::*;
 
-/// Whether a provider can answer with `ty`, or have it in a record.
-fn carries(ty: &TypeRef) -> bool {
-    matches!(
-        innermost(ty),
-        TypeRef::Bool
+/// The host in a refusal, and whether its calls carry bytes.
+#[derive(Clone, Copy)]
+pub(super) struct Host {
+    pub name: &'static str,
+    pub bytes: bool,
+}
+
+impl fmt::Display for Host {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name)
+    }
+}
+
+impl Host {
+    /// Whether a provider can answer with `ty`, or have it in a record.
+    fn carries(self, ty: &TypeRef) -> bool {
+        match innermost(ty) {
+            TypeRef::Bytes { .. } => self.bytes,
+            TypeRef::Bool
             | TypeRef::Id { .. }
             | TypeRef::String { .. }
             | TypeRef::Float { .. }
-            | TypeRef::Named { .. }
-    )
+            | TypeRef::Named { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// The types to use instead of one that a refusal names.
+    fn scalars(self) -> &'static str {
+        match self.bytes {
+            true => "bool, number, string, bytes",
+            false => "bool, number, string",
+        }
+    }
 }
 
 fn innermost(ty: &TypeRef) -> &TypeRef {
@@ -19,7 +43,7 @@ fn innermost(ty: &TypeRef) -> &TypeRef {
 
 /// Emit `Operations` for the provider to implement, and the adapter that calls it.
 pub(super) fn operations(
-    host: &str,
+    host: Host,
     operations: &[&OperationDecl],
     streams: &[StreamDecl],
     out: &mut String,
@@ -58,8 +82,8 @@ pub(super) fn operations(
 }
 
 /// The Rust type that an operation answers with.
-pub(super) fn result(host: &str, op: &OperationDecl) -> Result<String, String> {
-    if op.result != TypeRef::Unit && !carries(&op.result) {
+pub(super) fn result(host: Host, op: &OperationDecl) -> Result<String, String> {
+    if op.result != TypeRef::Unit && !host.carries(&op.result) {
         return Err(format!(
             "unsupported {host} operation {}. Return a scalar or a record, also optional or in a list",
             op.name
@@ -75,7 +99,7 @@ pub(super) fn result(host: &str, op: &OperationDecl) -> Result<String, String> {
 }
 
 /// Turn each named result into the record that the session checks.
-pub(super) fn results(host: &str, schema: &ModuleSchema, out: &mut String) -> Result<(), String> {
+pub(super) fn results(host: Host, schema: &ModuleSchema, out: &mut String) -> Result<(), String> {
     let mut emitted = BTreeSet::new();
     let mut types: Vec<_> = schema
         .operations
@@ -105,10 +129,10 @@ pub(super) fn results(host: &str, schema: &ModuleSchema, out: &mut String) -> Re
         .unwrap();
         out.push_str("Json::Object(::std::iter::FromIterator::from_iter([\n");
         for f in &shape.fields {
-            if !carries(&f.ty) {
+            if !host.carries(&f.ty) {
                 return Err(format!(
-                    "unsupported {host} result field {name}.{} for {}. Use bool, number, string, Id<T> or record fields, also optional or in lists",
-                    f.name, op.name
+                    "unsupported {host} result field {name}.{} for {}. Use {}, Id<T> or record fields, also optional or in lists",
+                    f.name, op.name, host.scalars()
                 ));
             }
             types.push((&f.ty, op));
@@ -126,7 +150,7 @@ pub(super) fn results(host: &str, schema: &ModuleSchema, out: &mut String) -> Re
 }
 
 /// Begin the arm that reads one operation's arguments.
-pub(super) fn arguments(host: &str, out: &mut String, op: &OperationDecl) -> Result<(), String> {
+pub(super) fn arguments(host: Host, out: &mut String, op: &OperationDecl) -> Result<(), String> {
     writeln!(
         out,
         "{:?} => {{ let args = {} {{",
@@ -138,7 +162,7 @@ pub(super) fn arguments(host: &str, out: &mut String, op: &OperationDecl) -> Res
 }
 
 pub(super) fn fields(
-    host: &str,
+    host: Host,
     out: &mut String,
     operation: &str,
     args: &[FieldDecl],
@@ -151,10 +175,13 @@ pub(super) fn fields(
                 &format!("as_str().map(|id| {}(id.to_owned()))", id_type(entity))
             }
             TypeRef::String { .. } => "as_str().map(str::to_owned)",
+            TypeRef::Bytes { .. } if host.bytes => "to_bytes()",
             _ => {
                 return Err(format!(
-                    "unsupported {host} argument {}.{}. Use bool, number, string or Id<T>",
-                    operation, field.name
+                    "unsupported {host} argument {}.{}. Use {} or Id<T>",
+                    operation,
+                    field.name,
+                    host.scalars()
                 ))
             }
         };

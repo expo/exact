@@ -1292,9 +1292,19 @@ module’s later calls in that session fail too. Save files under
 directory first.
 
 Arguments and results are those of a Linux operation, as in
-`type Page = { rows: Row[], best: Row? }`. A result has no bytes or enums. Views,
-streams, published values and `present` operations need a provider in the
-host’s own folder, if that host has them.
+`type Page = { rows: Row[], best: Row? }`. A result has no enums.
+
+On Android, `bytes` can also be an argument, a result, or part of a result,
+as in `type Thumbnail = { pixels: bytes, width: number }`. In Rust they are a
+`Vec<u8>`. Call such an operation from `app.ts`, where they are a
+`Uint8Array`, because Contract has no bytes. A call copies its bytes several
+times, so keep a large file under `context.data_dir()` and pass its name. On
+iOS and macOS, a module whose operations use `bytes` needs a provider in
+Swift. Linux and Windows refuse such a module, because `app.ts` cannot call a
+module there.
+
+Views, streams, published values and `present` operations need a provider in
+the host’s own folder, if that host has them.
 
 The build needs [Rust](https://rustup.rs) and the target
 `aarch64-apple-ios`, `aarch64-apple-ios-sim` for the simulator,

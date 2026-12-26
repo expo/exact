@@ -95,7 +95,7 @@ impl Library {
         let inputs = rust::inputs(&module)?;
         Ok(Some(Self {
             provider: Provider::new(module.join("rust"), inputs)?,
-            api: codegen::generate_rust_provider(schema).map_err(|error| {
+            api: codegen::generate_rust_provider(schema, Target::Android).map_err(|error| {
                 format!("{error}. To keep the declaration, add a Kotlin provider in android/")
             })?,
         }))

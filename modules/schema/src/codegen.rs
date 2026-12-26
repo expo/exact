@@ -6,7 +6,7 @@
 
 use crate::{
     EnumDecl, ExecutionAffinity, FieldDecl, GrantSpec, ModuleSchema, OperationDecl, ShapeDecl,
-    StreamDecl, TypeRef,
+    StreamDecl, Target, TypeRef,
 };
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -1005,7 +1005,7 @@ pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str("pub use exact_linux::providers::Context;\n");
     out.push_str("use exact_linux::providers::{Fields, Json, Service};\n");
-    service::results("Linux", schema, &mut out)?;
+    service::results(linux::HOST, schema, &mut out)?;
     linux::emit(schema, &mut out)?;
     linux::operations(schema, &mut out)?;
     Ok(out)
@@ -1013,7 +1013,10 @@ pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
 
 /// Emit the bindings of a Windows package (LLP 1271.008).
 pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
-    const HOST: &str = "Windows";
+    const HOST: service::Host = service::Host {
+        name: "Windows",
+        bytes: false,
+    };
     let id = &schema.package_id;
     if let Some(value) = schema.published_values.first() {
         return Err(format!(
@@ -1047,18 +1050,22 @@ pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
     Ok(out)
 }
 
-/// Emit the Rust interface of a provider that a phone's app links (LLP 1172.008.003 D3).
+/// Emit the Rust interface of a provider that a library of its own holds (LLP 1172.008.003 D3).
 /// The build puts it beside the provider and the `module` that runs it.
-pub fn generate_rust_provider(schema: &ModuleSchema) -> Result<String, String> {
-    let operations = worker_operations("Rust", schema)?;
+pub fn generate_rust_provider(schema: &ModuleSchema, target: Target) -> Result<String, String> {
+    let host = service::Host {
+        name: "Rust",
+        bytes: target == Target::Android,
+    };
+    let operations = worker_operations(host, schema)?;
     if operations.is_empty() {
         return Err(format!("{} needs an operation in Rust", schema.package_id));
     }
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str("pub use super::module::Context;\n");
     out.push_str("use super::module::{Fields, Json, Service};\n");
-    service::results("Rust", schema, &mut out)?;
-    service::operations("Rust", &operations, &[], &mut out)?;
+    service::results(host, schema, &mut out)?;
+    service::operations(host, &operations, &[], &mut out)?;
     // The encoding of the plan has the values of a record in the order of their names.
     out.push_str("pub(super) fn arguments(operation: &str) -> &'static [&'static str] {\nmatch operation {\n");
     for op in operations {
@@ -1071,7 +1078,7 @@ pub fn generate_rust_provider(schema: &ModuleSchema) -> Result<String, String> {
 
 /// A worker thread answers `async` and `read` operations. It has no view and no way to publish.
 fn worker_operations<'a>(
-    host: &str,
+    host: service::Host,
     schema: &'a ModuleSchema,
 ) -> Result<Vec<&'a OperationDecl>, String> {
     let id = &schema.package_id;
