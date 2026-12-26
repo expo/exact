@@ -509,8 +509,9 @@ pub fn project_stacks_for_viewport(
     project_stacks_with_presentation_requests(table, router, presentations, splits, geom, |_| None)
 }
 
-/// Resolve mounted pane overrides before grouping so a full-screen overlay retains
-/// its presenter across compact-to-regular width changes.
+/// As [`project_stacks_for_viewport`], where a mounted page's own request replaces the
+/// presentation that its route declares. Requests are read before visits are grouped, so a
+/// full-screen page keeps its presenter when the width changes.
 pub fn project_stacks_with_presentation_requests(
     table: &Table,
     router: &Router,
@@ -568,16 +569,16 @@ pub fn project_stacks_with_presentation_requests(
             let raw_presentation = route_idx
                 .and_then(|i| presentations.get(i).copied())
                 .unwrap_or(StackPresentation::Push);
-            let presentation = match raw_presentation {
-                StackPresentation::ModalOnCompact => {
-                    requested(visit.id).unwrap_or(match width_class {
-                        WidthClass::Compact => StackPresentation::Sheet,
-                        WidthClass::Regular => StackPresentation::Push,
-                    })
-                }
-                StackPresentation::Sheet => requested(visit.id).unwrap_or(raw_presentation),
-                other => requested(visit.id).unwrap_or(other),
-            };
+            let presentation =
+                requested(visit.id).unwrap_or(match (raw_presentation, width_class) {
+                    (StackPresentation::ModalOnCompact, WidthClass::Compact) => {
+                        StackPresentation::Sheet
+                    }
+                    (StackPresentation::ModalOnCompact, WidthClass::Regular) => {
+                        StackPresentation::Push
+                    }
+                    (declared, _) => declared,
+                });
             let starts_modal = matches!(
                 presentation,
                 StackPresentation::Sheet | StackPresentation::FullScreen
@@ -867,31 +868,30 @@ mod tests {
     }
 
     #[test]
-    fn push_route_honors_requested_modal_presentation() {
+    fn a_request_replaces_any_declared_presentation() {
+        use StackPresentation::{FullScreen, ModalOnCompact, Push, Sheet};
         let t = sample_table();
         let (r, _) = Router::launch(&t, "/");
         let (r, _) = push(&t, r, "/notes/1");
         let detail = crate::top(&r).unwrap().id;
-        let presentations = [
-            StackPresentation::Push,
-            StackPresentation::Push,
-            StackPresentation::Push,
-            StackPresentation::Push,
-        ];
         for width in [WidthClass::Compact, WidthClass::Regular] {
-            for requested in [StackPresentation::FullScreen, StackPresentation::Sheet] {
-                let rows = project_stacks_with_presentation_requests(
-                    &t,
-                    &r,
-                    &presentations,
-                    &[],
-                    ViewportGeometry::from_width_class(width),
-                    |id| (id == detail).then_some(requested),
-                );
-                assert_eq!(rows[0].modal_group, None);
-                assert_eq!(rows[1].presentation, requested);
-                assert_eq!(rows[1].modal_group, Some(detail));
-                assert_eq!(rows[1].order, 0);
+            for declared in [Push, Sheet, FullScreen, ModalOnCompact] {
+                for requested in [Push, Sheet, FullScreen] {
+                    let rows = project_stacks_with_presentation_requests(
+                        &t,
+                        &r,
+                        &[Push, declared],
+                        &[],
+                        ViewportGeometry::from_width_class(width),
+                        |id| (id == detail).then_some(requested),
+                    );
+                    let case = (declared, requested);
+                    let modal = requested != Push;
+                    assert_eq!(rows[0].modal_group, None, "{case:?}");
+                    assert_eq!(rows[1].presentation, requested, "{case:?}");
+                    assert_eq!(rows[1].modal_group, modal.then_some(detail), "{case:?}");
+                    assert_eq!(rows[1].order, u32::from(!modal), "{case:?}");
+                }
             }
         }
     }

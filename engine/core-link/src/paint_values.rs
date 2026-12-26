@@ -610,10 +610,7 @@ fn parse_row(
 }
 
 fn presents(p: &Plan) -> bool {
-    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
     exact_core_plan::dialog_commands_required(p)
         || exact_core_plan::needs_dialogs(p)
-        || p.routes
-            .iter()
-            .any(|r| matches!(r.presentation, Sheet | ModalOnCompact))
+        || exact_core_plan::route_sheets(p)
 }

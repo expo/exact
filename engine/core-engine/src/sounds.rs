@@ -77,7 +77,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let now = session.now();
             if ROUTES && voices.voices.iter().any(|v| v.page.is_some()) {
                 if let Some((routes, value)) = session.route() {
-                    voices.leave(now, &routes.shown_visits(value), &mut ops);
+                    let shown = routes.shown_visits(value, |v| session.presentation_request(v));
+                    voices.leave(now, &shown, &mut ops);
                 }
             }
             for (name, args) in

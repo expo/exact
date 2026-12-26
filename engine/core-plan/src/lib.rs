@@ -129,9 +129,9 @@ pub use queries::{
     dialog_commands_required, direct_dialog_commands_required, document_command,
     document_commands_required, frame_command, haptic_commands_required, has_app_sources,
     hears_paste, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
-    open_url_required, paste_html_required, root_font_command_required, share_html_required,
-    share_required, shares_stream, shares_streams, sounds_required, surface_resource_reads,
-    uses_range_frame, FRAME_EVENTS,
+    open_url_required, paste_html_required, root_font_command_required, route_sheets,
+    share_html_required, share_required, shares_stream, shares_streams, sounds_required,
+    surface_resource_reads, uses_range_frame, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
