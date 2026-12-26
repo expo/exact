@@ -41,6 +41,8 @@ impl LayoutJob {
             txn,
             bookmarks: _, // Non-owning solver cache hints, stamped by the accepted fragment.
             pass_serial: _,
+            #[cfg(debug_assertions)]
+                handed_over_until: _,
             last_root_run_serial: _,
             current,
             spare_work: _,      // Non-owning reusable scratch frame pool.
@@ -55,8 +57,12 @@ impl LayoutJob {
             inline_cache: _, // Non-owning epoch/version-keyed plain-text PreparedCore LRU cache.
             caches_peak: _, // Non-owning high-water mark for post-burst cache eviction.
             deferred,
-            any_standing: _, // As conservative: only ever set.
-            declined: _,     // Says which solver tries first, not what it answers.
+            any_standing: _,    // As conservative: only ever set.
+            any_general: _,     // Likewise.
+            any_handed_over: _, // Likewise.
+            declined_under: _,  // As `declined`.
+            unchanging: _,      // A hint, for one generation of the tree.
+            declined: _,        // Says which solver tries first, not what it answers.
             refused: _,
             any_patched_descendant: _, // Conservative hint: false implies no box has `Held::Below`.
         } = state;

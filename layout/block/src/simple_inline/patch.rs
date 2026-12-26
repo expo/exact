@@ -105,7 +105,7 @@ pub(super) fn try_patch_prev_block(
         let (child_id, child_run, child) = if let Ok((id, _)) = reused {
             (id, 0, ctx.arena.read_child(id, cs)?)
         } else {
-            let source = simple_child(tree, ch, &cinfo, depth, cold)?;
+            let source = simple_child(tree, ch, &cinfo, cold)?;
             let child_prev = list.get(i).map(|old| old.fragment);
             solve_simple_child(
                 (ch, &cinfo, source),

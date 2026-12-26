@@ -2114,6 +2114,11 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 
 ### Links, sharing and files
 
+To learn how a share ended, send it to a mutation:
+`send outcome = share(url=link)`, with `mutation outcome as shape string`. It runs on the
+web only. [Read how a share ended](../../@main/web/DATA.md#read-how-a-share-ended) explains
+the answers.
+
 To resume an action when a reader closes a web page, use
 [`openBrowser(url=link)`](../../@main/modules/PACKAGES.md#exactin-app-browser)
 from `@exact/in-app-browser`. It opens Safari on iOS, a Custom Tab on Android

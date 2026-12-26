@@ -540,12 +540,16 @@ fn add_sources(
                         }
                         _ => format!(" or modules/{slug}/{}", rust::ENTRY),
                     };
-                    format!(
+                    let mut reason = format!(
                         "{} needs a {} implementation under modules/{slug}/{}/{file}",
                         schema.package_id,
                         target.as_str(),
                         target.as_str()
-                    )
+                    );
+                    if schema.views.iter().any(|view| view.name == "reading-text") {
+                        reason += ". `exact module install` has one for the web. On this host, show the sentence in a `text` without its readings.";
+                    }
+                    reason
                 })
             }),
             predicates: vec![],

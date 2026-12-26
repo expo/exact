@@ -67,7 +67,8 @@ pub fn motion(plan: &Plan) -> (bool, bool, bool) {
                     .is_some_and(|v| v.as_str().is_some_and(|s| s.trim() == "none"))
         })
     };
-    let layout = uses_timing(StyleId::LayoutTransition);
+    let layout =
+        uses_timing(StyleId::LayoutTransition) || presentation::uses_height_transition(plan);
     let transitions = layout || uses_timing(StyleId::Transition);
     let transform = transitions
         || exact_core_link::plan_uses_translate(plan)

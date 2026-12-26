@@ -527,6 +527,19 @@ fn build_window_fixture(
         links = root.join("Links.swift");
         fs::write(&links, held).unwrap();
     }
+    if name == "Panes" {
+        // The checks fill the worker's queue for the split.
+        let source = fs::read_to_string(&links).unwrap();
+        let binding = "private let macSetSplitWidth = ";
+        assert!(source.contains(binding) && selected.worker_engine);
+        let held = "@MainActor var macSplitQueueFull = false
+@MainActor private func macSetSplitWidth(
+  _ session: UnsafeMutableRawPointer, _ route: UInt32, _ width: UInt32
+) -> Int32 { macSplitQueueFull ? -2 : macSendSplitWidth(session, route, width) }
+private let macSendSplitWidth = ";
+        links = root.join("Links.swift");
+        fs::write(&links, source.replace(binding, held)).unwrap();
+    }
     if name == "ListHeaders" {
         let source = fs::read_to_string(&links).unwrap();
         let counted = source

@@ -689,7 +689,7 @@ pub(crate) fn prepare_with_expanded_tier(
     // the caller's values, so its inputs pass the same check.
     let mut copied = BTreeSet::new();
     let router_of = |c: &Component| {
-        let routed = types.shapes.route_components.contains(&c.name);
+        let routed = types.shapes.reads_router(&c.name);
         types.shapes.route_slot.as_deref().filter(|_| routed)
     };
     let reads_router = |c: &Component| router_of(c).is_some_and(|name| reads_outer(c, name));
