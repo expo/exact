@@ -30,6 +30,7 @@ component App:
   resource near = stock(size) when open as shape Stock else empty()
   resource rest = stock("rest") when open && wide as shape Stock else empty()
   state units = "EUR" persist
+  resource offer = stock(units) when open as shape Stock else empty()
   state ticks = 0
   task tick mount:
     every(200, count)
@@ -49,6 +50,7 @@ component App:
         text (wide ? "wide" : "narrow") testId="window"
         text (pending(local) ? "no clock" : local.timeZone) testId="clock"
         text (ticks > 0 ? "ticking" : "0 ticks") testId="ticks"
+        text (current(offer) ? `offer ${units}` : "asking") testId="offer"
         text (pending(near) ? "near" : `near ${near.left}`) testId="near"
         text (pending(rest) ? "rest" : `rest ${rest.left}`) testId="rest"
         button press=dollars testId="dollars":

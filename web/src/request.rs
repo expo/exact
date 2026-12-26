@@ -384,7 +384,7 @@ fn browser_source(plan: &exact_plan::Plan, resource: &exact_plan::ResourcesRow) 
 }
 
 /// Whether the request of a resource, or whether it asks at all, depends on the window or the
-/// clock of the reader.
+/// clock of the reader. A guard cannot read such a resource: its resources take no argument.
 fn needs_browser(plan: &Plan, resource: &exact_plan::ResourcesRow) -> bool {
     let codes = resource.args.iter().chain(resource.gate.iter());
     let mut codes: Vec<_> = codes.map(|arg| plan.arg(arg).expr).collect();
@@ -460,9 +460,6 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, interactive: bool) ->
         if crate::active::reads_resource(read.op) {
             let resource = &plan.resources[id];
             if browser_source(plan, resource) {
-                return Policy::Shell;
-            }
-            if interactive && needs_browser(plan, resource) {
                 return Policy::Shell;
             }
             inputs.insert(plan.str(resource.name).to_owned());

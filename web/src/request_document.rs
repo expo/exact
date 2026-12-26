@@ -133,6 +133,7 @@ impl Shell {
         while body[start..].starts_with("<script") {
             start += body[start..].find("</script>").ok_or_else(whole)? + "</script>".len();
         }
+        let end = start + body[start..].find("<script").ok_or_else(whole)?;
         let mut shell = Self {
             parts: Default::default(),
             classes: census.css_sheet.classes_in(head),
@@ -147,15 +148,14 @@ impl Shell {
             .ok_or_else(whole)?;
         let tags = crate::head::tags(&page.head);
         let head = head.strip_suffix(&tags).ok_or_else(whole)?;
-        let scripts = body[start..].strip_prefix(&*page.html);
-        let scripts =
-            scripts.filter(|rest| rest.starts_with("<script") && recipe.title(&page) == title);
-        let scripts = scripts.ok_or("A request cannot render the published view of this page")?;
+        if page.html != body[start..end] || recipe.title(&page) != title {
+            return Err("A request cannot render the published view of this page".into());
+        }
         shell.parts = [
             format!("{before}<title>"),
             format!("</title>{head}"),
             format!("{rest}</head><body{}", &body[..start]),
-            scripts.to_owned(),
+            body[end..].to_owned(),
         ];
         Ok(shell)
     }
