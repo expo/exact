@@ -548,4 +548,5 @@ Built-in sign-in needs no [standard package](../../@main/modules/PACKAGES.md).
 
 - On the web, `@exact/auth-session` opens a sign-in page in a popup. Native hosts refuse the package.
 - On the web, [`@exact/sign-in`](../../@main/modules/PACKAGES.md#exactsign-in) passes each configured client ID to the corresponding provider. Load the provider's browser SDK before calling `signInWithApple` or `signInWithGoogle`. Native hosts refuse the package.
-- Every host refuses `@exact/oauth` (`manifest-grant-scope-owed`) and `@exact/local-auth` (a biometric or passcode check).
+- Every host refuses `@exact/oauth` (`manifest-grant-scope-owed`).
+- On iOS, Android and macOS, [`@exact/local-auth`](../../@main/modules/PACKAGES.md#exactlocal-auth) asks for biometry or the device passcode. It shows that someone can unlock the device. It does not sign them in.
