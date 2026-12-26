@@ -13,7 +13,7 @@
 //!   (`$p[idx]`) and def-local derives.
 
 use crate::control::submit;
-use crate::control_emission::{choose, pick};
+use crate::control_emission::pick;
 use crate::events::Template;
 use crate::{
     census::Census,
@@ -172,8 +172,12 @@ fn def_timers(
             _ if t.frame => ("Infinity".into(), "null".into()),
             Some(code) if t.interval_ms == 0 => {
                 let delay = census.expression(plan, code, scope, &format!("{site}:delay"));
-                let read = choose(t.once, "", "clockInterval");
-                ("0".into(), format!("()=>{read}({delay})"))
+                let delay = if t.once {
+                    delay
+                } else {
+                    format!("clockInterval({delay})")
+                };
+                ("0".into(), format!("()=>{delay}"))
             }
             _ => (t.interval_ms.to_string(), "null".into()),
         };
