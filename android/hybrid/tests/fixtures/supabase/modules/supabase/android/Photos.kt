@@ -5,6 +5,7 @@ import java.io.InputStream
 import java.security.MessageDigest
 
 private const val PHOTO_LIMIT = 10 shl 20
+private val HEIC_BRANDS = listOf("heic", "heix", "hevc", "hevx", "mif1", "msf1").map { "ftyp$it" }
 internal val PHOTO_TYPES =
     mapOf("jpg" to "image/jpeg", "png" to "image/png", "webp" to "image/webp", "heic" to "image/heic")
 internal val PHOTO_NAME = Regex("[0-9a-f]{64}\\.(${PHOTO_TYPES.keys.joinToString("|")})")
@@ -17,7 +18,7 @@ private fun extension(start: ByteArray): String {
         head.startsWith("\u00ff\u00d8\u00ff") -> "jpg"
         head.startsWith("\u0089PNG\r\n\u001a\n") -> "png"
         head.startsWith("RIFF") && head.endsWith("WEBP") -> "webp"
-        head.drop(4) in listOf("ftypheic", "ftypheix", "ftypmif1") -> "heic"
+        head.drop(4) in HEIC_BRANDS -> "heic"
         else -> throw IllegalArgumentException("Not a JPEG, PNG, WebP or HEIC photo")
     }
 }

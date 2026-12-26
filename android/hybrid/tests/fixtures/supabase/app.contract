@@ -7,6 +7,7 @@ component App:
   state status = "Opening"
   state editing = ""
   state draft = ""
+  state deleting: Note? = none
   state removed: Note? = none
   state photo = ""
   derive user = login ?? ""
@@ -68,9 +69,10 @@ component App:
     editing = ""
     status = (updated ?? false) ? "Saved" : "That note is gone"
   action drop(note: Note):
-    removed = some(note)
+    deleting = some(note)
     send deleted = removeNote(login=user, id=note.id)
   action dropped:
+    removed = (deleted ?? false) ? deleting : removed
     status = (deleted ?? false) ? "Deleted" : "That note is gone"
   action undo:
     match removed:
@@ -85,7 +87,7 @@ component App:
     send chosen = choosePhoto()
   action picked:
     let name = chosen ?? ""
-    photo = name
+    photo = name == "" ? photo : name
     status = name == "" ? "No photo chosen" : "Photo ready to upload"
   action upload:
     status = "Uploading"
@@ -125,9 +127,8 @@ component App:
             button "Summarize" press=summarize disabled=busy testId="summarize"
             if removed != none:
               button "Undo delete" press=undo disabled=busy testId="undo"
-            if photo == "":
-              button "Choose a photo" press=choose disabled=busy testId="choose"
-            else:
+            button "Choose a photo" press=choose disabled=busy testId="choose"
+            if photo != "":
               button "Upload the photo" press=upload disabled=busy testId="upload"
             button "Sign out" press=leave disabled=busy testId="leave"
           scroll flex=1 min-height=0:

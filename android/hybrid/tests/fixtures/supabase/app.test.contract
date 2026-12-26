@@ -106,6 +106,31 @@ test "Say when another device deleted the note":
   expect text "status" == "That note is gone"
   expect tree missing "draft"
 
+test "Offer to undo only a confirmed deletion":
+  answer call "openSession" with "first"
+  answer call "listNotes" with [{"id":"a","body":"Milk"},{"id":"b","body":"Eggs"}]
+  answer call "listPhotos" with []
+  fail call "removeNote" as unavailable times 1
+  clock +1
+  clock settle
+  tap "delete-a"
+  clock settle
+  expect text "status" == "Could not delete the note. Try again."
+  expect tree missing "undo"
+  answer call "removeNote" with false
+  tap "delete-a"
+  clock settle
+  expect text "status" == "That note is gone"
+  expect tree missing "undo"
+  answer call "removeNote" with true
+  tap "delete-a"
+  clock settle
+  expect tree has "undo"
+  answer call "removeNote" with false
+  tap "delete-b"
+  clock settle
+  expect tree has "undo"
+
 test "Keep a picked photo until its upload succeeds":
   answer call "openSession" with "first"
   answer call "listNotes" with []
@@ -123,22 +148,31 @@ test "Keep a picked photo until its upload succeeds":
   tap "upload"
   clock settle
   expect text "status" == "Could not upload the photo. Try again."
+  answer call "choosePhoto" with ""
+  tap "choose"
+  clock settle
+  expect text "status" == "No photo chosen"
+  expect tree has "upload"
+  answer call "choosePhoto" with "0b.jpg"
+  tap "choose"
+  clock settle
+  expect text "status" == "Photo ready to upload"
   answer call "uploadPhoto" with true
-  answer call "listPhotos" with ["0a.jpg"]
+  answer call "listPhotos" with ["0b.jpg"]
   tap "upload"
   clock settle
   expect text "status" == "Uploaded"
   expect tree has "choose"
   answer call "describePhoto" with "image/jpeg, 12 bytes"
-  tap "describe-0a.jpg"
+  tap "describe-0b.jpg"
   clock settle
   expect text "status" == "image/jpeg, 12 bytes"
   answer call "removePhoto" with true
   answer call "listPhotos" with []
-  tap "remove-0a.jpg"
+  tap "remove-0b.jpg"
   clock settle
   expect text "status" == "Removed the photo"
-  expect tree missing "photo-0a.jpg"
+  expect tree missing "photo-0b.jpg"
   answer call "summarizeNotes" with "0 notes"
   tap "summarize"
   clock settle

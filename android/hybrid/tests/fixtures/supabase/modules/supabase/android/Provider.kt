@@ -1,5 +1,6 @@
 package exact.local.supabase
 
+import android.app.Activity
 import android.content.Intent
 import android.os.Build
 import android.provider.MediaStore
@@ -100,7 +101,9 @@ suspend fun removeNote(context: ExactModuleContext, login: String, id: String): 
 suspend fun choosePhoto(context: ExactModuleContext): String {
     val picker = if (Build.VERSION.SDK_INT >= 33) Intent(MediaStore.ACTION_PICK_IMAGES)
         else Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-    val photo = context.present(picker.setType("image/*")).data?.data ?: return ""
+    val result = context.present(picker.setType("image/*"))
+    val photo = result.data?.data
+    if (result.resultCode != Activity.RESULT_OK || photo == null) return ""
     return context.inBackground {
         val resolver = checkNotNull(context.androidContext).contentResolver
         checkNotNull(resolver.openInputStream(photo)).use { keepPhoto(context.pickedPhotos, it) }

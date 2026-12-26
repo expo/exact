@@ -137,13 +137,14 @@ private class Module(root: File, private val server: StandIn) {
     private val device = Context(root)
     private var session = ExactModuleContext(androidContext = device)
     private var answered: (Intent) -> Uri? = { error("No picker") }
+    private var outcome = Activity.RESULT_OK
 
     private fun <T> call(operation: String, read: Arguments.() -> T, vararg arguments: Answer.() -> Unit): T {
         val lease = ExactModuleContext(androidContext = device, session = session)
         lease.launch = { intent ->
             val photo = answered(intent)
             if (photo == null) ExactActivityResult(Activity.RESULT_CANCELED, null)
-            else ExactActivityResult(Activity.RESULT_OK, Intent("done").apply { data = photo })
+            else ExactActivityResult(outcome, Intent("done").apply { data = photo })
         }
         val bytes = Answer().apply {
             list(listOf(Unit).take(arguments.size), 1) { record(arguments.size) { arguments.forEach { it() } } }
@@ -238,6 +239,10 @@ private class Module(root: File, private val server: StandIn) {
         val jpeg = "\u00ff\u00d8\u00ff\u00e0"
         answered = { check(it.action == "android.provider.action.PICK_IMAGES" && it.asked == listOf("image/*")); null }
         check(choose().isEmpty())
+        outcome = Activity.RESULT_CANCELED
+        answered = { picked(jpeg) }
+        check(choose().isEmpty()) { "a closed picker chose a photo" }
+        outcome = Activity.RESULT_OK
         Build.VERSION.SDK_INT = 32
         answered = {
             check(it.action == Intent.ACTION_OPEN_DOCUMENT && it.asked == listOf(Intent.CATEGORY_OPENABLE, "image/*"))
@@ -256,9 +261,9 @@ private class Module(root: File, private val server: StandIn) {
         refused(0) { photo("uploadPhoto", login, photo) }
         check(photos(login) == listOf(photo) && describe(login, photo) == "image/jpeg, 200000 bytes")
 
-        val types = mapOf(
-            "\u0089PNG\r\n\u001a\n" to "png", "RIFF\u0001\u0002\u0003\u0004WEBP" to "webp", "\u0000\u0000\u0000\u0018ftypheic" to "heic",
-        )
+        val brands = listOf("heic", "heix", "hevc", "hevx", "mif1", "msf1")
+        val types = mapOf("\u0089PNG\r\n\u001a\n" to "png", "RIFF\u0001\u0002\u0003\u0004WEBP" to "webp") +
+            brands.associate { "\u0000\u0000\u0000\u0018ftyp$it" to "heic" }
         for ((start, type) in types) {
             answered = { picked(start) }
             val name = choose()
