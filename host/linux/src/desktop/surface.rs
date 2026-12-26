@@ -315,6 +315,8 @@ pub(super) struct ViewData {
     live: OnceCell<Rc<Live>>,
     size: Cell<(i32, i32)>,
     snapped: Cell<bool>,
+    /// Where the last picture went.
+    drawn: Cell<[f32; 4]>,
     signals: RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>,
 }
 
@@ -336,10 +338,24 @@ impl WidgetImpl for ViewData {
         live.inbox.push(Input::Show(true));
         self.resize();
         let mut signals = self.signals.borrow_mut();
+        if let Some(surface) = view.native().and_then(|native| native.surface()) {
+            // GTK shows what it drew before when only the scale changes.
+            let weak = view.downgrade();
+            let scaled = surface.connect_scale_notify(move |_| {
+                if let Some(view) = weak.upgrade() {
+                    view.queue_draw();
+                }
+            });
+            signals.push((surface.upcast(), scaled));
+        }
         if let Some(clock) = view.frame_clock() {
             let weak = view.downgrade();
             let painted = clock.connect_after_paint(move |clock| {
                 let Some(view) = weak.upgrade() else { return };
+                // It also does when a scroller moves the canvas.
+                if view.imp().drawn.get() != view.imp().bounds() {
+                    view.queue_draw();
+                }
                 if view.imp().snapped.replace(false) {
                     let (interval, _) = clock.refresh_info(clock.frame_time());
                     let period = u64::try_from(interval).unwrap_or(0) * 1000;
@@ -387,10 +403,11 @@ impl WidgetImpl for ViewData {
     fn snapshot(&self, frame: &gtk4::Snapshot) {
         // The scale can change without a new layout.
         self.resize();
-        let (w, h) = self.size.get();
+        let bounds = self.bounds();
+        self.drawn.set(bounds);
         if let Some(picture) = self.live().and_then(|live| live.picture.borrow().clone()) {
-            let bounds = graphene::Rect::new(0., 0., w as f32, h as f32);
-            frame.append_texture(&picture, &bounds);
+            let [x, y, w, h] = bounds;
+            frame.append_texture(&picture, &graphene::Rect::new(x, y, w, h));
             self.snapped.set(true);
         }
         self.parent_snapshot(frame);
@@ -401,6 +418,31 @@ impl ViewData {
     fn live(&self) -> Option<&Rc<Live>> {
         let live = self.live.get()?;
         (live.view.upgrade().as_ref() == Some(&*self.obj())).then_some(live)
+    }
+
+    /// The place and size of the picture in points. At a scale such as 1.25 the edges of a canvas
+    /// can lie between two pixels of the display, where its picture would blur. The picture starts
+    /// at the nearest pixel and keeps its own size.
+    fn bounds(&self) -> [f32; 4] {
+        let (view, (w, h)) = (self.obj(), self.size.get());
+        let size = [w as f32, h as f32];
+        let on_pixels = || {
+            let native = view.native()?;
+            let scale = native.surface()?.scale();
+            let at = |[x, y]: [f32; 2]| view.compute_point(&native, &graphene::Point::new(x, y));
+            let (start, end) = (at([0.; 2])?, at(size)?);
+            let shown = [end.x() - start.x(), end.y() - start.y()];
+            // A canvas that a transform turns or scales has no pixels to keep.
+            if (0..2).any(|i| (shown[i] - size[i]).abs() > 0.01) {
+                return None;
+            }
+            let whole = |points: f64| (points * scale).round() / scale;
+            let (left, top) = native.surface_transform();
+            let (x, y) = (f64::from(start.x()) + left, f64::from(start.y()) + top);
+            let [w, h] = size.map(|side| whole(side.into()) as f32);
+            Some([(whole(x) - x) as f32, (whole(y) - y) as f32, w, h])
+        };
+        on_pixels().unwrap_or([0., 0., size[0], size[1]])
     }
 
     fn resize(&self) {
