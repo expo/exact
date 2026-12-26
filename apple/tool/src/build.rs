@@ -103,6 +103,7 @@ pub mod module_pack;
 pub use images::{image_loader_swift, plan_uses_image_load, uses_image_data, ImageEvents};
 mod origin;
 pub use origin::{admit_ios_collection, collection_declaration_range, fixed_answers};
+mod linked;
 mod list_placement;
 mod moments;
 pub use moments::link as link_moments;
@@ -166,6 +167,7 @@ pub use swift_link::compile_macos_release;
 pub mod resident;
 pub mod seed_patches;
 pub mod sounds;
+pub mod streams;
 mod system_colours;
 mod vectors;
 pub mod wakelock;
@@ -836,6 +838,7 @@ fn build_at(
             && !companion
             && !own.packages.selected()
             && !own.config.wakelock
+            && own.config.event_streams.is_empty()
             && !own.config.uikit.orientationlock
             && !commands.share
             && !commands.open_url
@@ -1220,7 +1223,13 @@ fn build_at(
             // An app with collections opens at its first page and takes no address.
             (hooks.icon_rows, hooks.icon_items) = (false, false);
         }
-        hooks.prepare_background(&identifier, &manifest, &plan, app_bytecode.as_deref())?;
+        hooks.prepare_background(
+            &identifier,
+            &manifest,
+            &plan,
+            app_bytecode.as_deref(),
+            own.packages.launches(),
+        )?;
         hooks.select_image_readers(&plan, reloadable);
         keyboard_host = hooks.keyboard_host();
         sources.swift(
@@ -1255,6 +1264,7 @@ fn build_at(
         }
         own.link_intersections(&mut registry, worker_engine);
         own.link_screen_requests(prefix, &mut header, &mut registry, &mut sources)?;
+        own.link_streams(prefix, &mut header, &mut registry, &mut sources);
         own.link_sounds(
             prefix,
             &plan,
@@ -1322,6 +1332,7 @@ fn build_at(
             origin.as_ref(),
             &bytes,
             app_bytecode.as_deref(),
+            own.config.event_streams.is_empty(),
         )?;
         if app == "notes" {
             fs::write(bundle.join("fixtures.json"), "[]").map_err(|e| e.to_string())?;
@@ -1396,7 +1407,8 @@ fn build_at(
         }
     };
     publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
-    let result = swift_link::compile_and_link(
+    let keeps = simulator_dev && matches!(action, BuildAction::LinkPath { core: true, .. });
+    let result = linked::compile_and_link(
         &swift_link::SwiftLinkInputs {
             share_code: share_code.as_ref(),
             flags,
@@ -1446,6 +1458,7 @@ fn build_at(
         },
         sources,
         action,
+        keeps,
     )?;
     if let (Some(stage), Some(_)) = (stage, &result) {
         let record = stage.path().join("product.json");

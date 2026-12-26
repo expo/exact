@@ -7,6 +7,7 @@ mod disclosure;
 mod double_click;
 mod file_drop;
 mod interrupted;
+mod kept;
 mod leaves;
 mod live;
 mod load;
@@ -380,6 +381,19 @@ fn list_windows_on_main() {
         include_str!("windows.contract"),
         include_str!("WindowsWindow.swift"),
     );
+}
+
+#[test]
+#[ignore = "closes windows from a row, a dialog, an alert and a modal page, with direct and worker sessions"]
+fn an_action_closes_its_window() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Closing",
+            include_str!("closing.contract"),
+            include_str!("ClosingWindow.swift"),
+        );
+    }
 }
 
 #[test]
@@ -1035,7 +1049,7 @@ pub(super) fn exercise_list_fixture(
         // A background window draws its dialogs inside itself.
         matches!(
             case,
-            "Protocol" | "VideoPicture" | "DoubleClick" | "TitleSegments"
+            "Protocol" | "VideoPicture" | "DoubleClick" | "TitleSegments" | "Closing"
         ),
     )
 }
