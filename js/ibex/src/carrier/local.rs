@@ -614,6 +614,11 @@ mod immediate {
             Ok(Self { carrier, answers })
         }
 
+        /// The app a session actor starts its calls with.
+        pub fn app(&self) -> &IbexAppCarrier {
+            &self.carrier
+        }
+
         /// As [`IbexAppCarrier::reply`].
         pub fn reply(&mut self, target: (&str, Kind), source: &str, args: &[u8]) -> Reply {
             let Some(answer) = &self.answers else {

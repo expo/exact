@@ -92,13 +92,18 @@ fn reported(
     grants: &str,
     tests: &str,
 ) -> Vec<(String, usize, Vec<String>)> {
-    let dir = Dir::fresh().unwrap();
-    for (name, text) in [
+    reported_of(&[
         ("app.contract", app),
         ("app.ts", script),
         ("grants.txt", grants),
         ("app.test.contract", tests),
-    ] {
+    ])
+}
+
+/// As [`reported`], for an app with these files.
+pub(super) fn reported_of(files: &[(&str, &str)]) -> Vec<(String, usize, Vec<String>)> {
+    let dir = Dir::fresh().unwrap();
+    for (name, text) in files {
         std::fs::write(dir.0.join(name), text).unwrap();
     }
     let outcome = crate::cli::test_with_builder(&request(&dir.0, "app.test.contract"), HTTP);

@@ -2,26 +2,33 @@
 //! reply, and an opened session keeps it for `exact answer`. One thread runs every function, as
 //! on a device: a function that waits in `fetch` keeps the calls after it waiting. The threads
 //! take turns, so a run never depends on timing.
+mod actor;
+
 use crate::carried::{Hostless, Issued, ModuleNotice, ModuleWorker};
 use crate::state::{Seen, State};
 use crate::test_faults::{Faults, KeptSecrets};
-use exact_engine_api::{Kind, Reply, Ticket, Work};
+use actor::{Actor, Exchange, Input, Turn};
+use exact_engine_api::{CallFailure, CallFailureKind, Kind, Reply, Ticket, Work};
 use exact_engine_carrier::{Answered, Asked, Heard};
+use exact_js_ibex::actor::http::FetchReply;
 use exact_js_ibex::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
 use exact_js_ibex::carrier::{HostlessCarrier, LocalRequest};
 use exact_js_ibex::upload;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::rc::Rc;
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::Arc;
 
-pub(crate) type Local =
-    Box<dyn Fn(LocalRequest) -> Result<Vec<u8>, exact_engine_api::CallFailure> + Send>;
+pub(crate) type Local = Box<dyn Fn(LocalRequest) -> Result<Vec<u8>, CallFailure> + Send>;
 
-struct Command {
-    target: (String, Kind),
-    source: String,
-    args: Vec<u8>,
+enum Command {
+    Function {
+        target: (String, Kind),
+        source: String,
+        args: Vec<u8>,
+    },
+    Actor(Input),
 }
 
 /// What the script did last.
@@ -31,6 +38,10 @@ enum Step {
     /// It tried to send an app file, and its `fetch` fails.
     Uploaded,
     Replied(Reply),
+    /// The actor ended its turn.
+    Turned(Turn),
+    /// A request of the actor ended.
+    Fetched(FetchReply),
 }
 
 struct Transport(Sender<Step>);
@@ -100,22 +111,27 @@ impl Script {
         let (opened, open) = sync_channel(1);
         let run = move || {
             let http = Arc::new(Transport(step.clone()));
-            let local = local.map(|answer| answer as _);
+            let local = local.map(Rc::new);
+            let answers = local.clone().map(|local| Box::new(move |r| local(r)) as _);
             let secrets = Some(Arc::new(secrets) as _);
-            let carrier = HostlessCarrier::open(&plan, bytecode, http, local, secrets);
-            let mut carrier = match carrier {
-                Ok(carrier) => carrier,
+            let carrier = HostlessCarrier::open(&plan, bytecode, http, answers, secrets);
+            let opening = carrier.and_then(|carrier| Ok((carrier, Actor::new()?)));
+            let (mut carrier, mut actor) = match opening {
+                Ok(opening) => opening,
                 Err(why) => return drop(opened.send(Err(why))),
             };
             let _ = opened.send(Ok(()));
-            for Command {
-                target: (target, kind),
-                source,
-                args,
-            } in received
-            {
-                let reply = carrier.reply((&target, kind), &source, &args);
-                let _ = step.send(Step::Replied(reply));
+            for command in received {
+                let _ = step.send(match command {
+                    Command::Function {
+                        target: (target, kind),
+                        source,
+                        args,
+                    } => Step::Replied(carrier.reply((&target, kind), &source, &args)),
+                    Command::Actor(input) => {
+                        Step::Turned(actor.run(carrier.app(), input, local.as_deref()))
+                    }
+                });
             }
         };
         let thread = std::thread::Builder::new()
@@ -133,7 +149,7 @@ impl Script {
 
     fn call(&self, issued: &Issued, source: String, args: Vec<u8>) {
         let target = (issued.target.clone(), issued.capability.kind());
-        let _ = self.commands.send(Command {
+        let _ = self.commands.send(Command::Function {
             target,
             source,
             args,
@@ -143,6 +159,18 @@ impl Script {
     fn next(&self) -> Step {
         let stopped = |_| Step::Replied(crate::carried::failed("app.ts", "its thread stopped"));
         self.steps.recv().unwrap_or_else(stopped)
+    }
+
+    fn turn(&self, input: Input) -> Turn {
+        let _ = self.commands.send(Command::Actor(input));
+        match self.next() {
+            Step::Turned(turn) => turn,
+            // The thread stopped.
+            _ => Turn {
+                ended: true,
+                ..Turn::default()
+            },
+        }
     }
 
     /// Fail every request until the function ends. Its result has no caller.
@@ -165,6 +193,7 @@ impl Script {
                     self.abandon();
                     None
                 }
+                Step::Turned(_) | Step::Fetched(_) => unreachable!("the walk has no actor"),
             }
         })
     }
@@ -180,6 +209,7 @@ impl Drop for Script {
     }
 }
 
+#[derive(Clone)]
 struct Call {
     key: u64,
     issued: Issued,
@@ -207,6 +237,8 @@ impl Call {
 /// What the session decides for a script.
 pub(crate) trait Door {
     fn live(&self, ticket: Ticket) -> bool;
+    /// It grows with each reset of navigation, which ends the actor.
+    fn epoch(&self) -> u64;
     /// The reply to a request, or `None` while the session holds it.
     fn request(&mut self, work: Seen, id: u64, faults: Option<&Faults>) -> Option<Reply>;
 }
@@ -224,6 +256,7 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
         if let Some(scripts) = &mut scripts {
             let restarted = std::mem::take(&mut state.restarted);
             scripts.end(|ticket| !restarted && state.live(ticket));
+            scripts.follow_navigation(state.epoch(), faults);
             scripts.advance(state, faults);
         }
         let Some(ready) = state.next_released() else {
@@ -237,7 +270,8 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
     }
     if let Some(scripts) = scripts {
         let parked = scripts.parked.as_ref().map(|(_, id, _)| *id);
-        state.wait_for_scripts(scripts.unanswered().collect(), |id| parked == Some(id));
+        let requests = scripts.actor.fetches.keys().copied().chain(parked);
+        state.wait_for_scripts(scripts.unanswered().collect(), requests.collect());
         let cancelled = std::mem::take(&mut scripts.cancelled);
         if let Some(carried) = carried {
             for key in cancelled {
@@ -248,12 +282,31 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
     moved
 }
 
+/// What the script's thread does next.
+enum Job {
+    Function(Call, String, Vec<u8>),
+    /// An input of the actor, and the call that a request it leads to is reported under.
+    Actor(Option<Call>, Input),
+}
+
+/// The session actor as the engine's thread sees it.
+#[derive(Default)]
+struct Session {
+    sources: Vec<String>,
+    epoch: u64,
+    /// The calls it has not answered, by key.
+    calls: BTreeMap<u64, Call>,
+    /// Its requests whose replies the session holds, by number.
+    fetches: BTreeMap<u64, (Call, SyncSender<Reply>, Exchange)>,
+}
+
 /// The calls of one session. Its commands or test steps answer the requests.
 pub(crate) struct Scripts {
     /// The function that waits in `fetch`, and the number of its request. Dropped before
     /// `script`, whose thread would wait for it.
     parked: Option<(Call, u64, SyncSender<Reply>)>,
-    queue: VecDeque<(Call, String, Vec<u8>)>,
+    queue: VecDeque<Job>,
+    actor: Session,
     /// The keys of calls that ended without an answer.
     cancelled: Vec<u64>,
     requests: u64,
@@ -262,10 +315,15 @@ pub(crate) struct Scripts {
 }
 
 impl Scripts {
-    pub fn new(script: Script, hear: ModuleNotice) -> Self {
+    /// The functions that `actor` names share one module, which a reset of navigation ends.
+    pub fn new(script: Script, actor: Vec<String>, hear: ModuleNotice) -> Self {
         Self {
             parked: None,
             queue: VecDeque::new(),
+            actor: Session {
+                sources: actor,
+                ..Session::default()
+            },
             cancelled: Vec::new(),
             requests: 0,
             script,
@@ -274,17 +332,27 @@ impl Scripts {
     }
 
     pub fn ask(&mut self, issued: Issued, Asked { key, source, args }: Asked) {
-        self.queue.push_back((Call { key, issued }, source, args));
+        let call = Call { key, issued };
+        self.queue
+            .push_back(if self.actor.sources.contains(&source) {
+                self.actor.calls.insert(key, call.clone());
+                Job::Actor(Some(call), Input::Call(key, source, args))
+            } else {
+                Job::Function(call, source, args)
+            });
     }
 
-    /// End the calls that are not `live`.
+    /// End the functions whose calls are not `live`. The actor goes on without a caller.
     fn end(&mut self, live: impl Fn(Ticket) -> bool) {
         if let Some((call, _, reply)) = self.parked.take_if(|(call, ..)| !live(call.ticket())) {
             drop(reply);
             self.script.abandon();
             self.cancelled.push(call.key);
         }
-        self.queue.retain(|(call, ..)| {
+        self.queue.retain(|job| {
+            let Job::Function(call, ..) = job else {
+                return true;
+            };
             let live = live(call.ticket());
             if !live {
                 self.cancelled.push(call.key);
@@ -296,18 +364,119 @@ impl Scripts {
     /// Run calls in order until one waits for a reply that the session holds.
     fn advance(&mut self, door: &mut dyn Door, faults: Option<&Faults>) {
         while self.parked.is_none() {
-            let Some((call, source, args)) = self.queue.pop_front() else {
-                break;
-            };
-            self.script.call(&call.issued, source, args);
-            self.follow(call, door, faults);
+            match self.queue.pop_front() {
+                Some(Job::Function(call, source, args)) => {
+                    self.script.call(&call.issued, source, args);
+                    self.follow(call, door, faults);
+                }
+                Some(Job::Actor(caller, input)) => self.turn(caller, input, door, faults),
+                None => break,
+            }
         }
+    }
+
+    /// Reset the actor when navigation was reset.
+    fn follow_navigation(&mut self, epoch: u64, faults: Option<&Faults>) {
+        if std::mem::replace(&mut self.actor.epoch, epoch) != epoch {
+            self.end_actor(faults);
+            self.queue.push_front(Job::Actor(None, Input::Reset));
+        }
+    }
+
+    /// Drop the requests of the actor, and fail the calls it has not started.
+    fn end_actor(&mut self, faults: Option<&Faults>) {
+        self.actor.fetches.clear();
+        let jobs = std::mem::take(&mut self.queue);
+        for job in jobs {
+            match job {
+                Job::Function(..) => self.queue.push_back(job),
+                Job::Actor(_, Input::Call(key, source, _)) => {
+                    self.settle(key, crate::carried::failed(&source, "[js:retired]"), faults);
+                }
+                Job::Actor(..) => {}
+            }
+        }
+    }
+
+    fn turn(
+        &mut self,
+        caller: Option<Call>,
+        input: Input,
+        door: &mut dyn Door,
+        faults: Option<&Faults>,
+    ) {
+        let turn = self.script.turn(input);
+        for (key, reply) in turn.replies {
+            self.settle(key, reply, faults);
+        }
+        if let Some(faults) = faults {
+            for why in turn.faults {
+                let failure = CallFailure::new(CallFailureKind::Unavailable, why);
+                faults.lock().called("dataActor".into(), &Err(failure));
+            }
+        }
+        if turn.ended {
+            self.end_actor(faults);
+        }
+        if let (Some(fetch), Some(caller)) = (turn.fetch, caller) {
+            match Exchange::start(fetch) {
+                Ok(exchange) => self.exchange(caller, exchange, door, faults),
+                Err(_) => self.queue.push_front(Job::Actor(None, Input::Reset)),
+            }
+        }
+    }
+
+    /// Follow a request of the actor until the session holds its reply or it ends.
+    fn exchange(
+        &mut self,
+        caller: Call,
+        exchange: Exchange,
+        door: &mut dyn Door,
+        faults: Option<&Faults>,
+    ) {
+        loop {
+            match exchange.next() {
+                Ok((request, waiting)) => {
+                    self.requests += 1;
+                    match door.request(caller.work(request), self.requests, faults) {
+                        Some(reply) => drop(waiting.send(reply)),
+                        None => {
+                            let held = (caller, waiting, exchange);
+                            self.actor.fetches.insert(self.requests, held);
+                            return;
+                        }
+                    }
+                }
+                Err(ended) => {
+                    let input = ended.map_or(Input::Reset, Input::Fetched);
+                    return self.queue.push_back(Job::Actor(Some(caller), input));
+                }
+            }
+        }
+    }
+
+    /// Answer a call of the actor.
+    fn settle(&mut self, key: u64, reply: Reply, faults: Option<&Faults>) {
+        if let Some(call) = self.actor.calls.remove(&key) {
+            self.finish(call, reply, faults);
+        }
+    }
+
+    fn finish(&mut self, call: Call, reply: Reply, faults: Option<&Faults>) {
+        if let (Reply::Called(result), Some(faults)) = (&reply, faults) {
+            faults.lock().called(call.issued.target, result);
+        }
+        let key = call.key;
+        (self.hear)(Heard::Answered(Answered { key, reply }));
     }
 
     fn answer(&mut self, request: u64, reply: Reply, door: &mut dyn Door, faults: Option<&Faults>) {
         if let Some((call, _, waiting)) = self.parked.take_if(|(_, id, _)| *id == request) {
             let _ = waiting.send(reply);
             self.follow(call, door, faults);
+        } else if let Some((caller, waiting, exchange)) = self.actor.fetches.remove(&request) {
+            let _ = waiting.send(reply);
+            self.exchange(caller, exchange, door, faults);
         }
     }
 
@@ -325,20 +494,19 @@ impl Scripts {
                     }
                 }
                 Step::Uploaded => {}
-                Step::Replied(reply) => {
-                    if let (Reply::Called(result), Some(faults)) = (&reply, faults) {
-                        faults.lock().called(call.issued.target, result);
-                    }
-                    let key = call.key;
-                    return (self.hear)(Heard::Answered(Answered { key, reply }));
-                }
+                Step::Replied(reply) => return self.finish(call, reply, faults),
+                Step::Turned(_) | Step::Fetched(_) => unreachable!("a function runs"),
             }
         }
     }
 
     fn unanswered(&self) -> impl Iterator<Item = Ticket> + '_ {
         let parked = self.parked.iter().map(|(call, ..)| call);
-        let queued = self.queue.iter().map(|(call, ..)| call);
-        parked.chain(queued).map(Call::ticket)
+        let queued = self.queue.iter().filter_map(|job| match job {
+            Job::Function(call, ..) => Some(call),
+            Job::Actor(..) => None,
+        });
+        let actor = self.actor.calls.values();
+        parked.chain(queued).chain(actor).map(Call::ticket)
     }
 }

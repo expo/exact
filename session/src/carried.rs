@@ -689,9 +689,16 @@ fn compile_module(
         settings,
         api_bases: map.api_bases(),
         secrets,
+        actor: &actor(map),
     })
     .map_err(|e| format!("compile app.ts {reason}: {e}"))?;
     Ok(Module::TypeScript(bytes))
+}
+
+/// The sources that `dataActor` names.
+fn actor(map: &contract::SourceMap) -> Vec<String> {
+    map.admitted_manifest()
+        .map_or_else(Vec::new, |(manifest, _)| manifest.data_actor())
 }
 
 /// Every name a `{secret:name}` header of the plan's requests uses.
@@ -755,7 +762,8 @@ impl crate::startup::SuiteBuild {
         if matches!(mode, CompileMode::Authored | CompileMode::Development) {
             if let Module::TypeScript(bytes) = module {
                 let script = script(plan, bytes, faults)?;
-                let run = |hear| Running::Script(crate::scripts::Scripts::new(script, hear));
+                let actor = actor(map);
+                let run = |hear| Running::Script(crate::scripts::Scripts::new(script, actor, hear));
                 return Ok(Some(inline_carrier(run, tell)));
             }
         }

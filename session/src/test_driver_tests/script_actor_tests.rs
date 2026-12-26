@@ -1,0 +1,198 @@
+//! The session actor of `app.ts`: the functions that `dataActor` names share one module.
+use super::script_http_tests::reported_of;
+
+const MANIFEST: &str = r#"{"app":{"id":"dev.exact.notes","name":"Notes"},
+  "dataActor":{"scope":"session-reset","sources":["addNote","notes","session"]}}"#;
+
+const APP: &str = r#"routes nav:
+  home "/" Home
+  notfound Home
+
+component App:
+  resource list = notes() as shape string else empty()
+  mutation saved as shape number refreshes list
+  mutation token as shape string
+  mutation other as shape string
+  mutation plain as shape string
+  action add:
+    send saved = addNote("Milk")
+  action login:
+    send token = session("a")
+  action join:
+    send other = session("b")
+  action load:
+    send plain = plainly()
+  action signOut:
+    nav = reset(nav, path("home"))
+  action change:
+    nav = reset(nav, path("home"))
+    send token = session("c")
+  view:
+    column:
+      button("Add", press=add, testId="add")
+      button("Login", press=login, testId="login")
+      button("Join", press=join, testId="join")
+      button("Load", press=load, testId="load")
+      button("Sign out", press=signOut, testId="signOut")
+      button("Change", press=change, testId="change")
+      if failed(token):
+        text "Signed out" testId="failed"
+      outlet
+
+component Home:
+  view:
+    text "Home"
+"#;
+
+const SCRIPT: &str = r#"import { fetch } from "exact:http";
+const url = "https://api.example.test";
+const store = [];
+let refresh, count = 0;
+function addNote(text) { return store.push(text); }
+function notes() { return store.join(", "); }
+async function rotate() {
+  const reply = await fetch(url + "/session", { method: "POST" });
+  return reply.status + "/" + ++count;
+}
+async function session(who) {
+  refresh ??= rotate().finally(() => { refresh = undefined; });
+  return who + (await refresh);
+}
+async function plainly() {
+  return (await fetch(url + "/plain", {})).status + "/" + store.length;
+}
+export { addNote, notes, session, plainly };
+"#;
+
+fn passes(tests: &str, count: usize) {
+    let rows = reported_of(&[
+        ("app.json", MANIFEST),
+        ("app.contract", APP),
+        ("app.ts", SCRIPT),
+        ("grants.txt", "net.fetch https://api.example.test"),
+        ("app.test.contract", tests),
+    ]);
+    assert_eq!(rows.len(), count, "{rows:?}");
+    for row in &rows {
+        assert!(row.2.is_empty(), "{row:?}");
+    }
+}
+
+#[test]
+fn the_sources_of_an_actor_share_their_module() {
+    passes(
+        r#"test "between calls":
+  answer fetch "https://api.example.test/plain" with 200 "ok"
+  expect state list == ""
+  tap "add"
+  expect state list == "Milk"
+  tap "add"
+  expect state list == "Milk, Milk"
+  tap "load"
+  expect state plain == "200/0"
+  expect no failures
+test "not between tests":
+  expect state list == ""
+"#,
+        2,
+    );
+}
+
+#[test]
+fn a_request_belongs_to_the_actor_and_not_to_its_caller() {
+    passes(
+        r#"test "two callers":
+  answer fetch "https://api.example.test/session" with 200 "ok"
+  defer fetch "https://api.example.test/session"
+  tap "login"
+  tap "join"
+  tap "add"
+  expect state list == "Milk"
+  expect state token == none
+  expect fetch "https://api.example.test/session" times == 1
+  release fetch "https://api.example.test/session"
+  expect state token == "a200/1"
+  expect state other == "b200/1"
+  expect no failures
+test "a cancelled caller":
+  answer fetch "https://api.example.test/session" with 200 "ok"
+  defer fetch "https://api.example.test/session"
+  tap "login"
+  tap "login"
+  tap "join"
+  answer fetch "https://api.example.test/session" with 500 "later"
+  release fetch "https://api.example.test/session"
+  expect state token == "a200/1"
+  expect state other == "b200/1"
+  expect fetch "https://api.example.test/session" times == 1
+test "a lost connection":
+  fail fetch "https://api.example.test/session" times 1
+  tap "login"
+  expect tree has "failed"
+  expect fetch "https://api.example.test/session" times == 1
+"#,
+        3,
+    );
+}
+
+#[test]
+fn a_reset_of_navigation_ends_the_actor() {
+    passes(
+        r#"test "with a request out":
+  answer fetch "https://api.example.test/session" with 200 "ok"
+  defer fetch "https://api.example.test/session"
+  tap "add"
+  tap "login"
+  tap "signOut"
+  expect tree has "failed"
+  release fetch "https://api.example.test/session"
+  expect state token == none
+  tap "login"
+  expect state token == "a200/1"
+  expect fetch "https://api.example.test/session" times == 2
+  tap "add"
+  expect state list == "Milk"
+test "sent with the reset":
+  answer fetch "https://api.example.test/session" with 200 "ok"
+  tap "login"
+  tap "login"
+  expect state token == "a200/2"
+  tap "change"
+  expect state token == "c200/1"
+"#,
+        2,
+    );
+}
+
+#[test]
+fn another_function_keeps_the_actor_waiting() {
+    passes(
+        r#"test "its reply first":
+  answer fetch "https://api.example.test/" with 200 "ok"
+  defer fetch "https://api.example.test/"
+  tap "login"
+  tap "load"
+  expect fetch "https://api.example.test/" times == 2
+  release fetch "https://api.example.test/" times 1
+  expect state token == none
+  tap "add"
+  expect state list == ""
+  release fetch "https://api.example.test/" times 1
+  expect state plain == "200/0"
+  expect state token == "a200/1"
+  expect state list == "Milk"
+test "the other reply first":
+  answer fetch "https://api.example.test/" with 200 "ok"
+  defer fetch "https://api.example.test/session"
+  defer fetch "https://api.example.test/plain"
+  tap "login"
+  tap "load"
+  release fetch "https://api.example.test/plain"
+  expect state plain == "200/0"
+  expect state token == none
+  release fetch "https://api.example.test/session"
+  expect state token == "a200/1"
+"#,
+        2,
+    );
+}

@@ -30,6 +30,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> crate::scripts::Door for 
         self.test_live(ticket)
     }
 
+    fn epoch(&self) -> u64 {
+        self.engine.read_engine().navigation_epoch()
+    }
+
     fn request(&mut self, work: Seen, id: u64, faults: Option<&Faults>) -> Option<Reply> {
         let Some(faults) = faults else {
             self.asking = Some(Asking {
@@ -242,13 +246,15 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.withheld.insert(ticket);
     }
 
-    /// Leave the calls that `app.ts` has not answered pending, and forget the requests that no
-    /// function waits for, with their held replies.
-    pub fn wait_for_scripts(&mut self, calls: BTreeSet<Ticket>, waits: impl Fn(u64) -> bool) {
+    /// Leave the `calls` that `app.ts` has not answered pending, and forget all but the
+    /// `requests` it waits for, with their held replies.
+    pub fn wait_for_scripts(&mut self, calls: BTreeSet<Ticket>, requests: BTreeSet<u64>) {
+        let waits = |id| requests.contains(&id);
         self.waited.extend(&calls);
         self.scripted = calls;
         self.asking.take_if(|asking| !waits(asking.id));
         self.held_replies.retain_requests(waits);
+        self.requests = requests;
     }
 
     /// The request that `app.ts` waits for, if no command has reported it yet.
@@ -439,7 +445,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         Err(why) => table.error(why),
                     }
                 }
-                Pending::Request(work, reply, id) if self.test_live(work.capability.ticket) => {
+                Pending::Request(work, reply, id) if self.requests.contains(&id) => {
                     if let Err(reply) = self.held_replies.hold(&work, reply, Some(id)) {
                         self.released.push_back(Ready {
                             capability: work.capability,

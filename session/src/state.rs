@@ -287,6 +287,8 @@ pub(crate) struct State<E: Engine> {
     scripted: BTreeSet<Ticket>,
     /// Calls that were ever in `scripted`.
     waited: BTreeSet<Ticket>,
+    /// The numbers of the requests that `app.ts` waits for.
+    requests: BTreeSet<u64>,
     asking: Option<replies::Asking>,
     /// The session was rebuilt, so the functions of `app.ts` that run belong to its past.
     pub(crate) restarted: bool,
@@ -378,6 +380,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             withheld: BTreeSet::new(),
             scripted: BTreeSet::new(),
             waited: BTreeSet::new(),
+            requests: BTreeSet::new(),
             asking: None,
             restarted: false,
             sends: Default::default(),

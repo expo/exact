@@ -80,6 +80,7 @@ fn seeded_only_stateless_bytecode_admits_computed_keys() {
             req.expected_sources,
             &env,
             kept,
+            &[],
         )
         .unwrap();
         assert!(hostless.starts_with(b"XSC1"));
