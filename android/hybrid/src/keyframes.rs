@@ -90,27 +90,28 @@ impl HybridGestureSession {
     /// list follows a drag, or `None` for a wire or a list that is not valid.
     pub fn play_keyframes(&mut self, node: u64, wire: &str, now: f64, still: bool) -> Option<bool> {
         let mut list = Animations::NONE;
-        let mut follows = false;
+        #[cfg(any(test, exact_android_drag_timelines))]
+        let mut follow = None;
         if !wire.is_empty() {
             let motion = decode_base64_wire(wire).ok()?;
             list.0.extend(motion.enter.iter().map(animation));
             #[cfg(any(test, exact_android_drag_timelines))]
-            {
-                let timeline = motion.timeline.filter(|t| t.consumer != 0);
-                follows = timeline.is_some();
-                let follow = timeline.map(|t| Follow {
+            if let Some(t) = motion.timeline.filter(|t| t.consumer != 0) {
+                follow = Some(Follow {
                     // A drag has no length to take a percentage of.
                     source: (t.source != 0 && t.percent_mask == 0).then_some(t.source.into()),
                     horizontal: t.horizontal,
                     range: t.range.map(f64::from),
                 });
-                self.follow(node, follow);
             }
         }
         #[cfg(any(test, exact_android_drag_timelines))]
-        if wire.is_empty() {
-            self.follow(node, None);
-        }
+        let follows = {
+            self.follow(node, follow);
+            follow.is_some()
+        };
+        #[cfg(not(any(test, exact_android_drag_timelines)))]
+        let follows = false;
         if still && !follows {
             list.0.retain(|a| a.end_time().is_finite());
             for animation in &mut list.0 {

@@ -105,15 +105,23 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['rel
       await page.mouse.move(sheet.x + 100, sheet.y + 50);
       await page.mouse.down();
       await page.mouse.move(sheet.x + 100, sheet.y + 70);
-      await page.mouse.move(sheet.x + 100, sheet.y + 115);
+      // Past halfway, so that the sheet opens however slowly the pointer moves.
+      await page.mouse.move(sheet.x + 100, sheet.y + 140);
       await page.evaluate(() => { window.seenFrames = new Promise(done => {
         const [sheet, behind] = ['sheet', 'behind'].map(id => document.querySelector(`[data-testid=${id}]`));
         const seen = [];
+        // Each frame is one step of the clock, so a slow machine sees the whole spring.
+        let clock = document.timeline.currentTime;
+        Object.defineProperty(document.timeline, 'currentTime', {configurable: true, get: () => clock});
         const sample = () => {
+          clock += 16;
           const y = parseFloat(getComputedStyle(sheet).translate.split(' ')[1] ?? '0');
           seen.push([y, Number(getComputedStyle(behind).opacity)]);
           if (sheet.getAnimations().length || seen.length < 3) requestAnimationFrame(sample);
-          else done(seen);
+          else {
+            delete document.timeline.currentTime;
+            done(seen);
+          }
         };
         addEventListener('pointerup', () => queueMicrotask(() => requestAnimationFrame(sample)), {once: true});
       }); });
