@@ -210,6 +210,18 @@ source subscribe(method: string) -> bool:
     assert!(about(&socket).contains("socketTargets"));
 }
 
+/// The page without live data shows no arm for a route that does not exist, so this handler
+/// belongs to no page.
+#[test]
+fn a_page_without_live_data_leaves_out_the_arm_of_no_route() {
+    let data = format!("{LATEST}  state n = 0\n  action more:\n    n = n + 1\n");
+    let source = site(POSTS, &data, ROWS)
+        .replace("      else:\n", "      elif top(nav).name == \"about\":\n")
+        + "      else:\n        button `Missing ${n}` press=more\n";
+    let (_temp, _, envelope) = published(&source);
+    assert_eq!(envelope.exit_code, 0, "{:?}", envelope.findings);
+}
+
 #[test]
 fn a_refusal_names_the_line_of_the_resource() {
     let saved = "source saved() -> Post[]:\n  url \"https://api.example/saved\"\n";

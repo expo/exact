@@ -417,7 +417,9 @@ pub(crate) fn project(
                 if local_actions || own.is_some() {
                     out.local_sites.resize(plan.nodes.len(), false);
                     for (seen, node) in out.local_sites.iter_mut().zip(plan.nodes.iter()) {
-                        *seen = *seen || regions::emitted_node(&projection_plan, &node);
+                        // The plan of one page holds no row of a node that it leaves out.
+                        let holds = node.bindings.len + node.handlers.len > 0;
+                        *seen |= holds && regions::emitted_node(&projection_plan, &node);
                     }
                 }
                 projection_plan.facts.release_single_session = single_session || split;
