@@ -3400,6 +3400,7 @@ grow = [
   [3, "Give navigation its own file in the engine's native rows. `native.rs` held 1,477 of the 1,500 lines that a file may have, and most changes to dialogs, menus or bars add to it."],
   [4, "Give media and the workspace table their own files in the native tables. `native_tables.rs` held 1,480 of the 1,500 lines that a file may have."],
   [7, "Send dblclick to every element of a macOS window. macOS accepted `dblclick` outside a workspace list and never sent it, so one click could select a card but a double-click could not edit it."],
+  [11, "Give each reply to a parallel mutation to its `then` action."],
 ]
 
 [[piece]]
