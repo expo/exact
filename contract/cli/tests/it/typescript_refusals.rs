@@ -95,10 +95,14 @@ fn graphemes_lists_records_and_leaves_an_apps_own_type() {
     let parts = "graphemes(s).map(g => g.segment + g.index.toString()).join(\"\")";
     contract::compile(&app(parts)).unwrap();
     contract::compile(&app("isIdeographic(s)")).unwrap();
-    let own = "type Grapheme = { text: string }\n";
-    contract::compile(&format!("{own}{}", app("s"))).unwrap();
-    let refused = contract::compile(&format!("{own}{}", app(parts))).unwrap_err();
-    assert_eq!(refused.id, "type-duplicate-shape", "{}", refused.message);
+    for own in [
+        "type Grapheme = { text: string }\n",
+        "enum Grapheme = \"one\" | \"many\"\n",
+    ] {
+        contract::compile(&format!("{own}{}", app("s"))).unwrap();
+        let refused = contract::compile(&format!("{own}{}", app(parts))).unwrap_err();
+        assert_eq!(refused.id, "type-duplicate-shape", "{}", refused.message);
+    }
     // The same fields under another name are another type.
     let same = "type Piece = { segment: string, index: number }\n";
     contract::compile(&format!("{same}{}", app(parts))).unwrap();

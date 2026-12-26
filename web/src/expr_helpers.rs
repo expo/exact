@@ -78,7 +78,7 @@ helpers! {
         "for(const c of $clusters.segment(s))if(!(i++<n))return s.slice(0,c.index);return s};",
     ),
     Locale => include_str!("canonical-locale.js"),
-    Graphemes => "const $segments=(s,step)=>Array.from($clusters.segment(s),c=>{step?.(1);return[c.segment,c.index]});",
+    Graphemes => "const $segments=s=>Array.from($clusters.segment(s),c=>[c.segment,c.index]);",
     // A page holds well-formed text, so removing a mark never joins two surrogate halves.
     FoldAccents => "const $foldAccents=s=>s.replace(/[^\\uac00-\\ud7a3]+/g,p=>p.normalize('NFD').replace(/\\p{Mn}/gu,''));",
     Slice => "const $slice=(v,a,b)=>typeof v=='string'?v.slice(a,b).toWellFormed():v.slice(a,b);",

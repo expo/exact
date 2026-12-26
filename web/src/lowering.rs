@@ -429,8 +429,6 @@ fn callable(f: Stdlib) -> bool {
                 | Slice
                 | FirstGraphemes
                 | CanonicalLocale
-                | Normalize
-                | FoldAccents
                 | IsIdeographic
                 | Includes
         );
@@ -443,7 +441,14 @@ fn live_call(f: Stdlib) -> bool {
     use Stdlib::*;
     matches!(
         f,
-        ToLowerCase | ToUpperCase | ReplaceAll | EncodeURIComponent | ToFixed | FormatDecimal
+        ToLowerCase
+            | ToUpperCase
+            | Normalize
+            | FoldAccents
+            | ReplaceAll
+            | EncodeURIComponent
+            | ToFixed
+            | FormatDecimal
     )
 }
 

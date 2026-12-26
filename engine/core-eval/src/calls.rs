@@ -644,15 +644,17 @@ impl Args<'_> {
         ))
     }
     fn graphemes(&mut self) -> Result<Value, Trap> {
-        use exact_stdlib::text::graphemes;
-        self.step(graphemes(self.text(0)?).count())?;
-        let mut index = 0;
-        let segments = graphemes(self.text(0)?).map(|segment| {
-            let at = index;
+        // Read from `values` and not `self`, which the steps change.
+        let values = self.values;
+        let text = values[0].as_str().ok_or_else(|| self.mismatch())?;
+        let (mut index, mut segments) = (0, Vec::new());
+        for segment in exact_stdlib::text::graphemes(text) {
+            self.step(1)?;
+            let at = Value::Number(index as f64);
+            segments.push(Value::record(alloc::vec![Value::str(segment), at]));
             index += segment.encode_utf16().count();
-            Value::record(alloc::vec![Value::str(segment), Value::Number(at as f64)])
-        });
-        keep_list(segments.collect(), self.pc)
+        }
+        keep_list(segments, self.pc)
     }
     fn is_ideographic(&mut self) -> Result<Value, Trap> {
         Ok(Value::Bool(exact_stdlib::unicode::is_ideographic(

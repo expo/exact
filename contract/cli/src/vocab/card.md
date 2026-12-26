@@ -31,7 +31,6 @@ formatDate: formatDate(msOrDay, offset|zone, "medium"|"month-year"|"month-day"|"
 formatDateRange: formatDateRange(from, to, "medium"|"month-year"|"month-day") -> string
 formatDay: formatDay(then, now, offset|zone, "day"|"day-time"|"list"|"section") -> string
 formatDecimal: (cents to "12.34")
-formatDuration: formatDuration(ms, "short"|"long", units) -> string
 formatDuration: formatDuration(ms, "short"|"long", units?) -> string
 formatNumber: formatNumber(n, "compact"|"file"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
 formatTime: formatTime(ms, offset|zone, "short"|"2-digit") -> string  (min east | IANA)

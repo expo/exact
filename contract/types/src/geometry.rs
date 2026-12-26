@@ -26,6 +26,7 @@ fn declares(file: &File, name: &str) -> bool {
     (file.shapes.iter().map(|s| &s.name))
         .chain(file.enums.iter().map(|e| &e.name))
         .chain(file.data_decls().iter().map(|d| &d.name))
+        .chain(file.names.vnext().iter().flat_map(|v| v.enum_vocabs.keys()))
         .any(|own| own == name)
 }
 

@@ -245,7 +245,9 @@ impl<'a> Checker<'a, '_> {
     }
 
     fn eval_call_fact(&self, name: &str, args: &[Expr], env: &FactEnv, scope: &Scope) -> VarFact {
-        match (name, args) {
+        // An app's own `fn` of a standard name is the one that this calls.
+        let own = self.types.shapes.fns.contains_key(name);
+        match (if own { "" } else { name }, args) {
             ("floor", [a]) => VarFact {
                 num: self.eval_fact(a, env, scope).num.floor(),
                 seq: SeqFact::Unknown,

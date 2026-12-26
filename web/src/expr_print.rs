@@ -545,7 +545,7 @@ fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Chec
         Split => "const parts=a.split(b,$left+1);$step(parts.length);return parts.map(p=>p.toWellFormed())",
         Graphemes => {
             Helper::Graphemes.require(plan);
-            "return $segments(a,$step)"
+            "const parts=$segments(a);$step(parts.length);return parts"
         }
         Slice => concat!(
             "if(typeof a==='string')return a.slice(b,c).toWellFormed();",
