@@ -2154,6 +2154,7 @@ grow = [
   [5, "The device table feeds the module grants of both Apple hosts, with a Bluetooth row, its background rule and a test for each host."],
   [333, "The iOS and macOS presenters, the engine and the compiler gain the press on an inline atom, which only an app with atompress links."],
   [1, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
+  [1, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
 ]
 
 [[piece]]
@@ -3344,6 +3345,7 @@ grow = [
   [38, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
   [47, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
   [112, "The iOS and macOS presenters, the engine and the compiler gain the press on an inline atom, which only an app with atompress links."],
+  [7, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
 ]
 
 [[piece]]
@@ -4523,6 +4525,7 @@ grow = [
   [2, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [2, "An iOS page can keep its navigation bar clear or opaque while it scrolls, and keep it minimized until the scroll reaches the top."],
   [4, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
+  [15, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
 ]
 
 [[piece]]
@@ -4850,6 +4853,7 @@ grow = [
   [16, "A page grows out of the element that opened it as a part of the preview of Back; apps without navigationSource link none of it."],
   [5, "Scale a box by a factor for each axis on Android."],
   [38, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
+  [6, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
 ]
 
 [[piece]]
