@@ -343,7 +343,7 @@ camera in Settings. Offer a text field for the code in these cases.
 On the web, serve the page over HTTPS. A computer without a back camera uses
 another one. The page reads codes with the browser's
 [`BarcodeDetector`](https://developer.mozilla.org/en-US/docs/Web/API/BarcodeDetector)
-if that knows the `formats`. Otherwise it loads the decoder, about 335 KB
+if that knows the `formats`. Otherwise it loads the decoder, about 340 KB
 compressed, when the camera starts, and decodes in a worker. To use the
 browser's detector in more places, list only the `formats` you need. If you set
 a Content Security Policy, allow `worker-src 'self'`. If the server sends one
