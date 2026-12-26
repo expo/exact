@@ -195,6 +195,7 @@ mod tables;
 mod tests_decl;
 mod text_item;
 mod text_px_width;
+mod text_ranges;
 mod theme;
 mod three_forms;
 mod timelines;

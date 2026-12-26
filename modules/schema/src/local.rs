@@ -23,8 +23,9 @@ pub mod test_permission;
 
 mod apple;
 pub use apple::{
-    apple_access, apple_provider, check_ios_background, ios_background_audio, ios_calls_requested,
-    requests_background_audio, AppleAccess, AppleAccessError, AppleProvider, LAUNCH,
+    apple_access, apple_provider, check_ios_background, icloud_container, ios_background_audio,
+    ios_calls_requested, ios_entitlements, requests_background_audio, signs_entitlements,
+    AppleAccess, AppleAccessError, AppleProvider, CLOUDKIT, LAUNCH,
 };
 mod info_keys;
 pub use info_keys::info_keys;
@@ -193,13 +194,20 @@ pub fn permits_temporary_files(manifest: &Value, name: &str) -> bool {
         "fs.write" => Operation::FsWrite { path },
         _ => return false,
     };
-    let mut lines = manifest["grants"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str);
-    lines
+    grant_lines(manifest)
         .any(|line| !line.contains('\n') && GrantSet::parse(line).is_ok_and(|g| g.permits(&access)))
+}
+
+/// Whether the app grants this capability. The CloudKit line can name a container.
+pub fn approves(manifest: &Value, name: &str) -> bool {
+    grant_lines(manifest).any(|line| {
+        line == name || (name == apple::CLOUDKIT && line.split_whitespace().next() == Some(name))
+    })
+}
+
+fn grant_lines(manifest: &Value) -> impl Iterator<Item = &str> {
+    let lines = manifest["grants"].as_array().into_iter().flatten();
+    lines.filter_map(Value::as_str)
 }
 
 fn approved_capability<'a>(
@@ -210,10 +218,7 @@ fn approved_capability<'a>(
     let GrantSpec::Capability { name } = grant else {
         return Err(format!("{id} requires an unsupported scoped grant"));
     };
-    if !manifest["grants"]
-        .as_array()
-        .is_some_and(|items| items.iter().any(|v| v == name))
-    {
+    if !approves(manifest, name) {
         return Err(format!(
             "Add {name} to app.json grants before selecting {id}"
         ));

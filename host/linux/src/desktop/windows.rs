@@ -350,6 +350,8 @@ where
     };
     let files = Arc::new(forms::files::Budget::default());
     let settings = settings::open(&plan, || data_dir(&app));
+    #[cfg(feature = "reader")]
+    let pages = reader::App::shared(&app);
     let group = routes.as_ref().and_then(|_| Group::of(&plan));
     let current = |epoch| group.as_ref().is_none_or(|g| g.app.auth_epoch() == epoch);
     // The declared policy and an explicit reuse request can name different keys.
@@ -401,6 +403,8 @@ where
                     #[cfg(feature = "transfers")]
                     photos: app.images.photos.clone(),
                     settings: settings.clone(),
+                    #[cfg(feature = "reader")]
+                    pages: pages.clone(),
                     member: Some(member),
                     commands: Some(commands::Policy::read(&plan)),
                     dev: dev && id == 1,

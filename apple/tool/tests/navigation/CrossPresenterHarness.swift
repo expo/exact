@@ -103,7 +103,6 @@ final class Snapshot {
 
 func sheetKeyboardDepth(_: SessionView, _: CGRect, in _: UIView?) -> CGFloat { 0 }
 final class SessionView: UIView {
-  var contentRect: CGRect { bounds }
   var viewport: CGSize { bounds.size }
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot? = Snapshot()
@@ -114,7 +113,6 @@ final class SessionView: UIView {
   lazy var dialogues = DialogHost(self)
   var routeDetents: [UInt32: [UISheetPresentationController.Detent]] = [:]
   var entryByNode: [UInt32: ExactSceneEntry] = [:]
-  var viewport: CGSize { bounds.size }
   var installing = false
   var departingLayers: Set<CALayer> = []
   var pendingPops: [UInt32: UIViewController] = [:]

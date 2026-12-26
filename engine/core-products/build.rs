@@ -56,6 +56,7 @@ fn main() {
     }
 
     indexed_plans::write(&output);
+    any_expression(&output);
 
     let engine = "../core-engine/tests/fixtures";
     let link = "../core-link/tests/fixtures";
@@ -131,6 +132,39 @@ fn main() {
                 }
                 write(name, variant, plan, native);
             }
+        }
+    }
+}
+
+/// Releases that link any expression, beside those of the same apps that do not, and updates
+/// with expressions that the apps lack.
+fn any_expression(output: &Path) {
+    use exact_core_link::{emit_apple_with_sites, Reach};
+    let path = "fixtures/any-expression.contract";
+    println!("cargo:rerun-if-changed={path}");
+    let update = contract::compile(&fs::read_to_string(path).unwrap()).unwrap();
+    fs::write(output.join("any-expression.plan"), update.encode()).unwrap();
+    let text = "component App:\n  state count = 1\n  view:\n    text (count > 0 && count < 3 ? \"Today\" : \"Away\")\n";
+    let text = contract::compile(text).unwrap();
+    fs::write(output.join("any-text.plan"), text.encode()).unwrap();
+    let lone = "component App:\n  view:\n    text \"Hello\"\n";
+    let app = r#"component App:
+  state count = 1
+  action more:
+    count = 2
+  view:
+    column:
+      button "More" aria-label="More" press=more
+      text (count == 1 ? "Today" : "Away")
+"#;
+    for (kind, source) in [("expression", app), ("text", lone)] {
+        let app = contract::compile(source).unwrap();
+        for (name, reach) in [("own", Reach::Plan), ("any", Reach::Expressions)] {
+            let mut gaps = Default::default();
+            let host = exact_core_plan::AdmissionHost::UIKit;
+            let (links, _) =
+                emit_apple_with_sites(&app, false, false, host, None, reach, &mut gaps).unwrap();
+            fs::write(output.join(format!("any-{kind}.{name}.rs")), links).unwrap();
         }
     }
 }

@@ -1144,11 +1144,14 @@ impl Lowerer<'_> {
                 continue; // the row's own check names the error
             };
             for t in &ts.0 {
-                let ok = matches!(t.property, exact_motion::TransitionProperty::Property(p) if native_motion(p));
+                let ok = match t.property {
+                    exact_motion::TransitionProperty::Property(p) => native_motion(p),
+                    p => p == exact_motion::TransitionProperty::Transform,
+                };
                 if !ok {
                     return err(
                         "lower-button-style-attr",
-                        "a native button transitions only its `opacity` and transforms (`translate`, `scale`, `rotate`): write a custom `button` for other motion",
+                        "a native button transitions only its `opacity` and transforms (`translate`, `scale`, `rotate`, `transform`): write a custom `button` for other motion",
                         a.span,
                     );
                 }

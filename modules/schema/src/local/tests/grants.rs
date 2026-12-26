@@ -383,6 +383,26 @@ fn background_bluetooth_needs_the_foreground_grant_in_the_module_and_the_app() {
 }
 
 #[test]
+fn seeded_cloudkit_is_for_ios_and_pins_its_container() {
+    let app = App::new();
+    let release = |grant: &str| {
+        let doc = serde_json::json!({"packages": ["local/scanner"], "grants": [grant]});
+        provider_release(&app, "device.cloudkit", &doc).unwrap()
+    };
+    let own = release("device.cloudkit");
+    let shared = release("device.cloudkit iCloud.org.example.shared");
+    assert!(own.check(&own).is_ok());
+    assert!(own.check(&shared).unwrap_err().contains("new binary"));
+    for target in Target::ALL.into_iter().filter(|t| *t != Target::Ios) {
+        let error = load(&app.0, "local/scanner", target).unwrap_err();
+        assert!(
+            error.contains("device.cloudkit is iOS only") && error.contains(target.as_str()),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn apple_photo_reader_needs_a_declared_purpose_and_tracks_changes() {
     let app = App::new();
     app.file(
