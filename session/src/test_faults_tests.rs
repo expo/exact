@@ -152,26 +152,30 @@ fn passing_a_fetch_clears_each_method_at_that_prefix() {
 }
 
 #[test]
-fn a_test_can_name_each_clipboard_call_of_typescript() {
+fn a_test_can_name_each_clipboard_call() {
     let dir = tempfile::tempdir().unwrap();
-    let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
-    write(
-        "app.json",
-        r#"{"app":{"id":"example.copy","name":"Copy"},"packages":["@exact/clipboard"],"grants":["clipboard.write"]}"#,
-    );
-    write(
-        "app.ts",
-        "import { writeHtml, writeText } from '@exact/clipboard';\nexport { writeHtml, writeText };\n",
-    );
-    write(
-        "app.contract",
-        "component App:\n  view:\n    text \"Copy\"\n",
-    );
+    for (name, text) in [
+        (
+            "app.json",
+            include_str!("../../contract/cli/tests/fixtures/standard_modules/clipboard.json"),
+        ),
+        (
+            "app.ts",
+            include_str!("../../contract/cli/tests/fixtures/standard_modules/clipboard.ts"),
+        ),
+        (
+            "app.contract",
+            include_str!("../../contract/cli/tests/fixtures/standard_modules/clipboard.contract"),
+        ),
+    ] {
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
     let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
     for calls in [
-        module_calls(&plan).collect::<Vec<_>>(),
+        module_calls(&plan).collect::<BTreeSet<_>>(),
         browser_calls(&plan).collect(),
     ] {
-        assert_eq!(calls, ["writeHtml", "writeText"]);
+        let calls: Vec<_> = calls.iter().collect();
+        assert_eq!(calls, ["readText", "writeHtml", "writePng", "writeText"]);
     }
 }

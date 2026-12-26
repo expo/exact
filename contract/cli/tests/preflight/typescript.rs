@@ -126,6 +126,7 @@ fn a_host_refuses_a_namespace_that_can_reach_a_call_it_cannot_make() {
         "const m = media;\nexport const go = () => m.startAudioRecording();\n",
         "export const go = (name: 'startAudioRecording') => media[name]();\n",
         "const { stopAudioRecording, ...rest } = media;\nexport { rest };\n",
+        "const key = 'startAudioRecording';\nconst { [key]: start } = media;\nexport { start };\n",
         "export { media };\n",
     ] {
         app.write("app.ts", &format!("{import}{rest}"));
@@ -143,8 +144,14 @@ fn a_host_refuses_a_namespace_that_can_reach_a_call_it_cannot_make() {
         "app.ts",
         "import * as data from './data';\nexport const all = data;\n",
     );
-    for forward in ["export * from", "export * as media from"] {
-        app.write("data.ts", &format!("{forward} '@exact/media';\n"));
+    for forward in [
+        "export * from '@exact/media';\n",
+        "export * as media from '@exact/media';\n",
+        "export * from 'other';\nexport * from '@exact/media';\n",
+        "export * from 'other';\nexport * from './media';\n",
+    ] {
+        app.write("media.ts", "export * from '@exact/media';\n");
+        app.write("data.ts", forward);
         let error = refusal(&app, "ios").expect(forward);
         assert!(error.contains("contract-ts-press"), "{forward}: {error}");
     }

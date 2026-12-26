@@ -748,7 +748,7 @@ struct Exports {
 }
 
 /// Whether TypeScript or an installed package can export `name` from `file`.
-/// Otherwise `packages` receives each local module that `export *` reaches.
+/// If not, and always for [`WHOLE`], `packages` receives each package that `export *` reaches.
 #[cfg(feature = "ts-imports")]
 fn exported(
     exports: &BTreeMap<PathBuf, Exports>,
@@ -762,8 +762,9 @@ fn exported(
     };
     packages.extend(own.packages.iter().cloned());
     own.names.contains(name)
-        || (own.packages.iter())
-            .any(|(_, id)| !id.starts_with("local/") && !id.starts_with("@exact/"))
+        || name != WHOLE
+            && (own.packages.iter())
+                .any(|(_, id)| !id.starts_with("local/") && !id.starts_with("@exact/"))
         || (own.files.iter()).any(|file| exported(exports, file, name, seen, packages))
 }
 
@@ -881,15 +882,19 @@ fn members(semantic: &Semantic<'_>, binding: &str) -> BTreeSet<String> {
             AstKind::ComputedMemberExpression(member) if member.object.node_id() == id => member
                 .static_property_name()
                 .and_then(|name| Some(vec![name.as_str()?.to_owned()])),
-            AstKind::VariableDeclarator(row) => match &row.id {
-                BindingPattern::ObjectPattern(pattern) if pattern.rest.is_none() => {
-                    let names = pattern.properties.iter();
-                    names
-                        .map(|p| Some(p.key.name()?.as_str()?.to_owned()))
-                        .collect()
+            AstKind::VariableDeclarator(row)
+                if row.init.as_ref().is_some_and(|init| init.node_id() == id) =>
+            {
+                match &row.id {
+                    BindingPattern::ObjectPattern(pattern) if pattern.rest.is_none() => {
+                        let names = pattern.properties.iter();
+                        names
+                            .map(|p| Some(p.key.static_name()?.as_str()?.to_owned()))
+                            .collect()
+                    }
+                    _ => None,
                 }
-                _ => None,
-            },
+            }
             _ => None,
         };
         read.extend(names.unwrap_or_else(|| vec![WHOLE.into()]));
