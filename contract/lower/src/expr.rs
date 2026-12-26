@@ -116,6 +116,9 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
     let order: &[&str] = match name {
         "share" if named("html").is_some() => &["title", "text", "url", "files", "html"],
         "share" => &["title", "text", "url", "files"],
+        "motion" => &["transition"],
+        // One source has one signature, so a send always has the place of `html`.
+        exact_plan::SHARE_SEND => &["title", "text", "url", "files", "html"],
         "stopSounds" => &["group"],
         "setSounds" => &["group", "gain", "playbackRate", "pan", "ramp"],
         _ => return args.iter().map(Some).collect(),
@@ -682,6 +685,10 @@ fn compile_call(
         };
         asm.load_resource(id);
         asm.field(0);
+        return Ok(Ty::Bool);
+    }
+    if let ("paneHidden", false, [_, split]) = (name, l.fns.contains_key(name), args) {
+        asm.load_slot(l.pane_slot(name, split, span)?);
         return Ok(Ty::Bool);
     }
     if name == "path" && !l.fns.contains_key(name) {

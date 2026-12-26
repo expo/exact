@@ -29,6 +29,13 @@ pub fn unlinked_split_reader(plan: &Plan) -> Option<(&'static str, &'static str)
     ))
 }
 
+pub fn unlinked_pane_choice(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    plan.pane_slots().next().is_some().then_some((
+        "paneHidden",
+        "To use showPane, hidePane or paneHidden, build a standalone UIKit app with the split presenter.",
+    ))
+}
+
 /// Element size and visibility need the geometry observer (LLP 1258.003 D4).
 pub fn unlinked_geometry(plan: &Plan) -> Option<(&'static str, &'static str)> {
     plan.handlers.iter().find_map(|h| match h.event {
@@ -98,7 +105,7 @@ pub fn unlinked_wakelock(plan: &Plan) -> Option<(&'static str, &'static str)> {
     ))
 }
 
-/// A shared host has no sound player (LLP 1096 D8).
+/// Of the shared hosts, only that of `exact dev ios` has a sound player (LLP 1096 D8).
 pub fn unlinked_sounds(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::sounds_required(plan).then_some((
         "table.sounds",

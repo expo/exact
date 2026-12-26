@@ -251,7 +251,7 @@ An `option` with `disabled` stays visible and cannot be chosen, on macOS and in 
 
 From iOS 26 an `opaque` bar has no background behind a large title, because UIKit would draw it over the title. It appears when the title shrinks. For a background from the start, give the heading a small title, such as `aria-level=2`.
 
-In an iOS [sheet](#sheets), an `opaque` bar takes the solid `background-color` of the route's outer element.
+On iOS, a solid `background-color` on the route's outer element continues behind the bar and the home indicator when that element covers the screen. The bar's title, the clock and the battery turn light or dark where the system's colour would be hard to read on it. Your own `status-bar-style` comes first. In a [sheet](#sheets), an `opaque` bar takes that colour too.
 
 `clear` and `opaque` change the iOS bar. Android, the web and macOS show your `header` as with `auto`, and Linux draws it without its background for `clear`.
 
@@ -383,7 +383,7 @@ So the example has a native tab bar on iOS and a drawn row on the Mac. Without t
 - Text inside a box in a tab, such as `row: text "3"`, is its badge on iOS.
 - `aria-label` on a tab is what VoiceOver says in place of the visible text. The bar and the sidebar keep showing the text.
 - `inert` on a tab, or on the `tablist`, keeps it in the bar and in the sidebar, but VoiceOver and the keyboard pass it. The screens in the tab stay.
-- `rel="search"` marks one tab as the search tab on iOS 18 and later.
+- `rel="search"` marks one tab as the search tab on iOS 18 and later. Linux and Windows refuse `rel` on any tab. The web refuses it on a `button` tab and accepts it on a `link` tab. Leave it out in an app for a host that refuses it. On iOS, to let Cancel in the search field go back to the tab that the search was opened from, see [Return from a search tab](../../@main/contract/reference/docs/recipes/tabs.md#return-from-a-search-tab).
 - `appearance="none"` on the `tablist` keeps your own drawing on iOS.
 - iOS does not show a row between the pages and its tab bar, such as "No connection" or a player. The bar covers the row, and its space stays empty. Write `navigationTabAccessory=true` on the row, and iOS 26 and later show it in a capsule above the tabs. For an earlier iOS, put the row inside each page.
 - `toolbarPlacement="sidebar-adaptable"` on the `tablist` asks for a sidebar. On iOS 18 and later a person can turn the tab bar of a wide iPad window into one and back. iPadOS picks the one that shows first. The selected tab and the screens in it stay, also if other tabs come, go or change their names. A narrow window and an iPhone keep the ordinary bar.
@@ -421,7 +421,7 @@ For example, `library "/" split Library width=440 minPane=390 maxPane=610 empty=
 | macOS | Drag the divider or use Tab to focus it and press Left or Right. Double-click to return to `width`. |
 | Earlier iPadOS, Android, Linux and Windows | The declared width stays fixed where the host shows a split. |
 
-**On iOS, use [the standalone `core` build](platforms/ios.md#build-the-app) to see both columns.** `exact dev ios` and apps stamped by `exact build ios` use a prebuilt host that shows one screen at a time, even on a wide iPad. When you declare a split, `exact dev ios` warns you and prints the build command. If you also read `splitCollapsed`, the host cannot report the split state, so the preview refuses to launch.
+**On iOS, use [the standalone `core` build](platforms/ios.md#build-the-app) to see both columns.** `exact dev ios` and apps stamped by `exact build ios` use a prebuilt host that shows one screen at a time, even on a wide iPad. When you declare a split, `exact dev ios` warns you and prints the build command. If you also use `splitCollapsed`, `paneHidden`, `showPane` or `hidePane`, that host cannot report or change the split state. Then `exact dev ios` with a CLI built from an Exact checkout [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout) and shows both columns, and an installed toolchain refuses to launch the app.
 
 Below `minWidth`, the app shows one screen at a time, and the message opens on top of the list. An open message stays open when the window changes size. Without `minWidth`, an iPad also shows one screen while its window is compact, as in Slide Over.
 
@@ -447,6 +447,34 @@ column navigationKey=`${e.id}` navigationSplit=pane:
 The columns move at once, and the URL stays the same. Each visit to the list has its own value. `splitCollapsed` does not change when a page hides its column.
 
 `navigationSplit="split"` on the first pane of a hand-written stack means the same as the route line. Without a split route, `navigationSplit=320`, with a number, splits only the published web page, from 900 pixels. iOS, macOS and Android ignore it, and Linux and Windows refuse it.
+
+### Hide the list
+
+On an iPad and a Mac, a person can hide the list to read at the full width of the window. Give them a button, or let the system's own controls do it:
+
+```text
+component Article:
+  derive hidden = paneHidden(nav, "library")
+  action toggle:
+    if hidden:
+      showPane("library")
+    else:
+      hidePane("library")
+  view:
+    button (hidden ? "Show Library" : "Hide Library") press=toggle
+```
+
+`paneHidden(nav, "library")` is true while the person has the list hidden, whether they used your button, the system's button, a swipe or a menu. All three calls take the literal name of a route with `split`.
+
+- Hiding the list is no navigation. The address, Back, and the article's scroll position and state stay as they are. The hidden list keeps its own scroll position and state.
+- The choice does not depend on the width of the window. While the app shows one screen at a time, `splitCollapsed` is true, `paneHidden` keeps its value, and `showPane` and `hidePane` set what happens when there is room for both again.
+- On iPadOS 26 or later the bar has the system's sidebar button. An app that uses one of the three calls keeps the two side by side in portrait too. Where the system has no room for both, it shows the list over the article, and `paneHidden` is false while the list is on screen.
+- On macOS an app that uses one of the three calls also has **View > Hide Sidebar** and Control-Command-S. They act on the key window. Your own command with the same shortcut wins, and the menu item then has no shortcut.
+- `navigationSplit="collapsed"`, with which a page hides its own column, does not change `paneHidden`. The list is on screen only while neither hides it.
+- Only the first column can hide. Each window has its own choice, and a new launch starts with the list shown.
+- The component in `empty` can ask `paneHidden(nav, "library")` and call `showPane`. It reads `nav` but cannot assign it.
+- On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build [a standalone `core` app](platforms/ios.md#build-the-app). The `exact dev ios` of an installed toolchain and stamped `exact build ios` builds refuse the three calls. Every iOS build refuses them in an app that draws a canvas or declares `surfaces` or `worlds`.
+- Android, Linux, Windows and the web refuse the three calls (`route-split-target`).
 
 ## Sheets
 
@@ -599,7 +627,7 @@ component App:
 - The `header` must be the navigation bar of a route in `routes`. If the compiler cannot confirm that, it refuses the role as `lower-route-bar` and says why, for example a second heading or a condition before the `header`.
 - The role changes no behaviour. Your `press` or command still closes the sheet, asks or saves.
 - Write the role as one of the three words. When it depends on state, put one button in each arm of an `if`, as above.
-- The web, Android, Linux and Windows refuse the attribute. `exact check` names the line to change.
+- The web, Android, Linux and Windows have no words of their own for these buttons and refuse a role without a title. To keep one source, add `-exact-fallback-title="Done"`: those hosts show it as the button's title, and iOS and macOS ignore it. `button press=save -exact-button-role="confirm" -exact-fallback-title="Done"` is a checkmark on an iPhone and a button that says "Done" in a browser test. An `aria-label` does not become a visible title.
 
 ## Test it
 

@@ -842,7 +842,9 @@ fn lower_ops(
                     let key: Option<String> = send_key.take();
                     let keyed = key.as_ref().map_or(String::new(), |key| format!(",{key}"));
                     let name = plan.str(exact_plan::StrId(i.args[1] as u32));
-                    if plan.facts.modules.uses_module_request(plan, name) {
+                    if exact_plan_analysis::page::skips_command(plan, ops, at, "web") {
+                        // The branch that sends this `share` never runs on the web.
+                    } else if plan.facts.modules.uses_module_request(plan, name) {
                         let call = plan
                             .facts
                             .modules
@@ -853,6 +855,17 @@ fn lower_ops(
                             None => pick(plan.has_send_keys(), "undefined,").into(),
                         };
                         statements.push_str(&format!("moduleSend({key}{id},{call});"));
+                    } else if crate::outbound::sent(plan, i) {
+                        let data = crate::outbound::data(plan, &args)?;
+                        // A test can read each argument that the app sent, also one that the
+                        // page leaves out.
+                        let data = if plan.facts.test_hooks {
+                            args.join(",")
+                        } else {
+                            data
+                        };
+                        statements
+                            .push_str(&format!("send({id},{},[{data}]{keyed});", quote(name)));
                     } else if plan.facts.app_module.has_source(name) {
                         let args = crate::app_data::esm::source_arguments(plan, name, &args)?;
                         statements

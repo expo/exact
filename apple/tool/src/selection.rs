@@ -361,7 +361,7 @@ pub fn menu_commands(plan: &Plan) -> bool {
                 value.split_whitespace().any(|word| {
                     !matches!(
                         word,
-                        "none" | "dock" | "status" | "selection" | "search" | "separator"
+                        "none" | "dock" | "status" | "selection" | "only" | "search" | "separator"
                     )
                 })
             })
@@ -382,22 +382,50 @@ pub(crate) fn shortcuts(plan: &Plan) -> bool {
     native_property(plan, &[PropId::AccessibilityKeyShortcuts])
 }
 
+/// Whether a button can name a button of a game controller.
+pub fn pad_buttons(plan: &Plan) -> bool {
+    exact_core_plan::names_shortcut(plan, exact_stdlib::shortcut::names_gamepad)
+}
+
+/// Whether a button can name Command-Z, with or without Shift. A computed value can name it later.
+pub(crate) fn undo_button(plan: &Plan) -> bool {
+    let undoes = |chord: &str| {
+        let parts: Vec<_> = chord.split('+').map(str::to_ascii_lowercase).collect();
+        let command = |part: &String| matches!(part.as_str(), "meta" | "command" | "cmd");
+        parts.split_last().is_some_and(|(key, held)| {
+            key == "z"
+                && held.iter().any(command)
+                && held.iter().all(|p| command(p) || p == "shift")
+        })
+    };
+    plan.nodes.iter().any(|node| {
+        node_bindings(plan, &node).any(|b| {
+            b.is_prop(PropId::AccessibilityKeyShortcuts)
+                && literal_string(plan, b.expr)
+                    .is_none_or(|keys| keys.split_whitespace().any(undoes))
+        })
+    })
+}
+
+/// Whether an app reads the texts beside an element's name. Its other spoken names travel
+/// with the description.
 pub(crate) fn control_hints(plan: &Plan) -> bool {
     use exact_scene_images::Kind::{Button, Field, Image, NativeView, Pressable, Switch};
-    plan.nodes.iter().any(|n| {
-        if !has_prop(plan, &n, PropId::AccessibilityHint) {
-            return false;
-        }
-        match native_kind(plan, &n) {
-            Some(Button | Pressable | Field | Switch | Image) => true,
-            Some(NativeView) => false,
-            _ => {
-                has_prop(plan, &n, PropId::Href)
-                    || crate::admit::last_prop(plan, &n, PropId::AccessibilityRole)
-                        .is_some_and(|b| names_role(plan, b.expr, &["link", "img", "image"]))
+    exact_core_plan::access_options(plan)
+        || plan.nodes.iter().any(|n| {
+            if !has_prop(plan, &n, PropId::AccessibilityHint) {
+                return false;
             }
-        }
-    })
+            match native_kind(plan, &n) {
+                Some(Button | Pressable | Field | Switch | Image) => true,
+                Some(NativeView) => false,
+                _ => {
+                    has_prop(plan, &n, PropId::Href)
+                        || crate::admit::last_prop(plan, &n, PropId::AccessibilityRole)
+                            .is_some_and(|b| names_role(plan, b.expr, &["link", "img", "image"]))
+                }
+            }
+        })
 }
 
 pub fn shared_native_hints(plan: &Plan) -> bool {
@@ -670,6 +698,13 @@ fn gesture_carried_style(id: u32) -> bool {
         Some(Translate | TranslatePercent | TranslateZ | Scale | Opacity | TouchAction)
     )
 }
+/// A page of a stack paints its outer element.
+pub fn page_fills(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|n| {
+        has_prop(plan, &n, PropId::NavigationKey)
+            && node_styles(plan, &n).any(|b| b.is_style(StyleId::BackgroundColor))
+    })
+}
 /// A wrapped sheet heading needs the styled presenter to centre each line.
 pub fn text_styles(plan: &Plan) -> bool {
     plan.nodes.iter().any(|n| {
@@ -933,7 +968,41 @@ pub fn accessibility(plan: &Plan) -> bool {
         || accessibility_rows(plan, None)
         || exact_core_plan::presentation::has_swipe_groups(plan)
         || exact_core_plan::access_actions(plan)
+        || exact_core_plan::access_details(plan)
+        || exact_core_plan::speak_as(plan)
+        || exact_core_plan::text_language(plan)
         || separator_keys(plan)
+        // Its reader leaves out a button that only a menu shows.
+        || exact_core_plan::native_tables::plan_uses_menu_placement(plan, "only")
+}
+
+/// Whether VoiceOver reads parts of a name in a way of their own.
+pub fn spoken_ranges(plan: &Plan) -> bool {
+    exact_core_plan::speak_as(plan) || exact_core_plan::text_language(plan)
+}
+
+/// The Swift files for the actions and the details that elements offer and for the ranges that
+/// VoiceOver reads in their own way.
+pub(crate) fn element_access(plan: &Plan, reloadable: bool) -> Vec<&'static str> {
+    let parts: [(fn(&Plan) -> bool, &[&str]); 3] = [
+        (
+            exact_core_plan::access_actions,
+            &["accessibility/AccessActions"],
+        ),
+        (
+            exact_core_plan::access_details,
+            &["accessibility/AccessDetails", "scene/SceneDetails"],
+        ),
+        (
+            spoken_ranges,
+            &["accessibility/SpokenText", "scene/SceneSpeech"],
+        ),
+    ];
+    parts
+        .into_iter()
+        .filter(move |(used, _)| reloadable || used(plan))
+        .flat_map(|(_, files)| files.iter().copied())
+        .collect()
 }
 
 /// Whether an element says that the content it opens is shown.
@@ -1066,7 +1135,11 @@ pub fn markdown_labels(plan: &Plan) -> bool {
 /// Optional typography fields select a separate catalogue; unused styles change no core records.
 pub fn typography(plan: &Plan) -> bool {
     // `-exact-system` counts on the line height that a text style gives a label.
-    if markdown_labels(plan) || exact_core_plan::needs_system_spacing(plan) {
+    // Each paragraph passes its language with the attributes of its text.
+    if markdown_labels(plan)
+        || exact_core_plan::needs_system_spacing(plan)
+        || exact_core_plan::text_language(plan)
+    {
         return true;
     }
     plan.nodes.iter().any(|n| {

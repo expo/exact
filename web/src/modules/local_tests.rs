@@ -125,6 +125,14 @@ fn local_views_and_calls_pin_only_the_reached_packages_and_their_dependencies() 
         // handler also reads its child's prefix at the binding site.
         assert_eq!(html.matches(r#"moduleArgs:["string"]"#).count(), 2);
         assert!(html.contains("sha256-"));
+        // No command of this app answers, so its module host keeps nothing of the answers' code.
+        let host = crate::tests::addressed(out, "exact-modules.*.mjs").unwrap();
+        let host = fs::read_to_string(host).unwrap();
+        assert!(host
+            .contains("throw Error(\"unknown view command\");\n      return s.instance.command("));
+        assert!(host.contains("Error(\"missing or ambiguous view command target\");"));
+        assert!(host.contains("Error(\"view command target retired or hidden\");"));
+        assert!(!html.contains("targetGone"));
         assert!(!html.contains("media.camera"));
         assert!(html.contains("media.microphone"));
         for slug in ["one", "two"] {
@@ -365,6 +373,7 @@ module:
     prop card: {ty}
     event picked(key: {ty})
     command select(key: {ty}) once
+    command current() -> option<{ty}> once
 "
         );
         fs::write(dir.join("module.contract"), source).unwrap();
@@ -921,6 +930,65 @@ fn a_lazy_import_stays_in_a_file_of_its_own() {
     let source = fs::read_to_string(&path).unwrap();
     fs::write(&path, source.replace("late text", "new text")).unwrap();
     assert_ne!(directory, build("second").0);
+}
+
+#[test]
+fn a_release_minifies_each_file_of_a_provider() {
+    let tmp = tempfile::tempdir().unwrap();
+    let kept = "const spelledOut = value => {\n  return value + document.title;\n};\n";
+    let late = format!(
+        "{kept}if (process.env.NODE_ENV !== \"production\") console.log(\"library warning\");\n\
+         export const late = () => spelledOut(spelledOut(\"late text\"));\n"
+    );
+    let source = format!("{kept}export const twice = () => spelledOut(spelledOut(1));\n");
+    let files = [
+        ("modules/web/worker.mjs", ""),
+        (
+            "modules/viewer/web/count.mjs",
+            "export const count = {n: 0};\n",
+        ),
+        ("modules/viewer/web/late.mjs", &late),
+        ("modules/viewer/web/format.cjs", "exports.upper = 1;\n"),
+    ];
+    for lazy in [false, true] {
+        let mut source = source.clone();
+        if lazy {
+            source.push_str(LAZY_VIEWER);
+        } else {
+            source.push_str("export { late } from \"./late.mjs\";\nexport const roster = {\"viewer-view\": {view: class {}}};\n");
+        }
+        let app = viewer(&tmp.path().join(lazy.to_string()), &source, &files);
+        let texts = |development| {
+            let out = tmp.path().join(format!("{lazy}-{development}"));
+            let options = crate::Build {
+                development,
+                ..crate::tests::options(&app, &out)
+            };
+            let result = crate::build(&options);
+            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+            let mut left = vec![out.join("exact-pkg/local/viewer")];
+            let mut texts = Vec::new();
+            while let Some(path) = left.pop() {
+                if path.is_dir() {
+                    left.extend(fs::read_dir(path).unwrap().map(|file| file.unwrap().path()));
+                } else {
+                    texts.push(fs::read_to_string(path).unwrap());
+                }
+            }
+            texts
+        };
+        let readable = texts(true);
+        assert!(readable.iter().any(|text| text.contains("spelledOut")));
+        assert!(readable.iter().any(|text| text.contains("library warning")));
+        let release = texts(false);
+        assert_eq!(release.len(), readable.len());
+        assert!(release.iter().any(|text| text.contains("late text")));
+        for text in release {
+            for left_out in ["spelledOut", "library warning", "\n  ", "// "] {
+                assert!(!text.contains(left_out), "{left_out:?} in {text}");
+            }
+        }
+    }
 }
 
 // The bundler writes a file for a lazy import in code that it drops.

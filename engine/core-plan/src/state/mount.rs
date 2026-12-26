@@ -101,6 +101,13 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
             enable(core, insets);
         }
     }
+    #[cfg(exact_theme_modes)]
+    {
+        let parse = links.styles.map(|unit| unit.parse);
+        core.link_modes(crate::theme::in_batch(&links, p, || {
+            crate::modes::open(p, parse, 0)
+        }));
+    }
     if let Some(resolve) = links.styles.and_then(|s| s.font_math) {
         core.link_font_calculations(resolve, viewport_sample.points);
     }
@@ -689,7 +696,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         links.regions = Some(link);
         let mut image = Image::<DATA>::new(&state, &changes);
         image.questions = Some(&questions);
-        let keyed = link
+        let mut keyed = link
             .kept
             .and_then(|k| (k.rows)(program.as_ref()))
             .filter(|_| !windowed || direct);
@@ -700,13 +707,28 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         } else {
             BTreeSet::new()
         };
+        // The root's lists turn apart from the content among them. A window's or a panel's
+        // program keeps its own.
+        let beside = link.beside.map(|lists| lists.0).filter(|_| {
+            keyed.is_none()
+                && !windowed
+                && regions.is_empty()
+                && crate::links::forest(program.as_ref()).is_ok()
+                && rows::beside::has_lists(p)
+        });
+        if let Some((kept, fns)) = link.kept.as_mut().zip(beside) {
+            kept.fns = fns;
+            kept.rows = |_| Some(0);
+            keyed = Some(0);
+            links.regions = Some(link);
+        }
         let positions =
             (keyed.is_some() || !regions.is_empty()) && used.contains_key("opcode.LoadIndex");
         let base = link.kept.map(|links| {
             rows::Program::new::<SELECT>(&state, links, program.as_ref(), positions, &publish_row)
         });
         let unwritten = LocalWrites::new();
-        image.siblings = keyed.is_none().then(Box::default);
+        image.siblings = (keyed.is_none() || beside.is_some()).then(Box::default);
         let mut render = |sites: Option<&core::cell::RefCell<_>>| {
             let hook = list::forest::row_hook::<SELECT>(sites);
             let rows = base.map(|row| rows::Program { hook, ..row });
@@ -983,7 +1005,9 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         }
         if p.router.is_some()
             && (used.contains_key("prop.navigationPresentation")
-                || !p.route_splits.is_empty() && used.contains_key("prop.navigationSplit"))
+                || !p.route_splits.is_empty()
+                    && used.contains_key("prop.navigationSplit")
+                    && splits::asks_width(p))
         {
             state.split_saved_styles.requests = Some(Default::default());
         }

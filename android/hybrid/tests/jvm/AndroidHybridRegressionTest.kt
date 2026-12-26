@@ -94,6 +94,7 @@ object AndroidHybridRegressionTest {
         testOwnerResultsBeforeDraw()
         testSplashExit()
         testOwnerSettleWaiters()
+        testClosesWindow()
         testWindowScheme()
         testNativePress()
         testVectorIconReuse()
@@ -112,6 +113,7 @@ object AndroidHybridRegressionTest {
         testNativeButtonCaption()
         testButtonCaptionPlaces()
         testPickerButtons { emptyScene().bytes() }
+        testTimeValues()
         testSelectMenus { emptyScene().bytes() }
         testToggles()
         testSliders()
@@ -152,6 +154,7 @@ object AndroidHybridRegressionTest {
         testScrollReportAxis()
         testLeftwardScroll()
         testScrollSnap()
+        testSnapStays()
         testWheelScroll()
         testQuietScrollWakeSuppression()
         testBidiUtf16SelectionPreservation()
@@ -178,6 +181,16 @@ object AndroidHybridRegressionTest {
     }
 
     @Suppress("DEPRECATION")
+    private fun testClosesWindow() {
+        // An action closes the first window too, while another one stays.
+        check(closesWindow(signedOut = false, isPrimaryWindow = true, windows = 2))
+        check(closesWindow(signedOut = false, isPrimaryWindow = false, windows = 2))
+        check(!closesWindow(signedOut = false, isPrimaryWindow = false, windows = 1))
+        // A sign-out leaves the first window alone.
+        check(!closesWindow(signedOut = true, isPrimaryWindow = true, windows = 2))
+        check(closesWindow(signedOut = true, isPrimaryWindow = false, windows = 1))
+    }
+
     private fun testWindowRefresh() {
         // The SDK hides the constructors. The JVM doubles expose them for this fixture.
         val window = Window::class.java.getConstructor().newInstance()
@@ -424,9 +437,11 @@ object AndroidHybridRegressionTest {
             val unsynced = store.writeAtomically(1, next, syncFile = { throw IOException("sync failed") })
             requireHybridEquals(false, unsynced, "failed sync")
             checkFirst("failed sync")
-            requireHybridEquals(false, store.writeAtomically(1, byteArrayOf()), "empty snapshot")
             requireHybridEquals(false, store.writeAtomically(1, ByteArray(512 * 1024 + 1)), "oversized snapshot")
             checkFirst("invalid input")
+            requireHybridTrue(store.writeAtomically(1, byteArrayOf())) { "a reset could not clear the snapshot" }
+            requireHybridEquals(null, store.read(), "a cleared snapshot")
+            requireHybridTrue(store.writeAtomically(1, first)) { "no snapshot after a cleared one" }
 
             // Hold the writer until shutdown returns, then observe the queue through its last accepted task.
             var released = false
@@ -1029,8 +1044,9 @@ object AndroidHybridRegressionTest {
         check(plain.traits == 7 && plain.top == 0f && plain.bottom == 0f && plain.left == 0f && plain.right == 0f)
         scene.applyTextMetadata(1, growing)
         check(area.growsWithContent)
+        check(!area.isVerticalInput)
         area.flags = 0
-        check(!area.growsWithContent)
+        check(area.isVerticalInput)
 
         // At 450 dpi the 47 px row leaves no room for TextView's 11 px scroll margin.
         for (top in listOf(94, 0, 47)) {

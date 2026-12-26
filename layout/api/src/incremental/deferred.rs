@@ -4,7 +4,7 @@
 //! (LLP 1186.006).
 use super::*;
 use crate::job::{Asking, ColdObs, JobState, Shared};
-use crate::no_std_collections::{HashMap, HashSet};
+use crate::no_std_collections::HashSet;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -125,28 +125,53 @@ impl JobState {
     /// reused keeps the run that made it and the records below it. Returns the room of
     /// `older`'s records.
     fn replace_records(&self, older: Resize, newer: &mut Resize) -> Vec<ColdObs> {
-        let mut reused = HashMap::new();
-        let made = older.records().any(|rec| rec.child_run.is_some());
-        for (i, rec) in newer.records().enumerate().filter(|_| made) {
-            let recorded = || self.caches.observation(&rec.child)?.accepted();
-            if rec.child_run.is_none() && recorded() != Some(rec.fragment) {
-                reused.insert(rec.fragment, i);
+        let made = older.records().filter(|rec| rec.child_run.is_some());
+        let first = made.map(|rec| rec.fragment).min();
+        // The records in `newer` of layouts that `older` can have made, by the layout.
+        let mut reused = Vec::new();
+        for (i, rec) in newer.records().enumerate() {
+            if rec.child_run.is_none() && first.is_some_and(|first| rec.fragment >= first) {
+                reused.push((rec.fragment, i));
             }
         }
         if reused.is_empty() {
             older.release(&self.arena);
             return older.records;
         }
+        reused.sort_unstable();
+        // Both lists are nearly in the order the layouts were made in, so the next one asked
+        // for mostly stands just before the last.
+        let mut end = reused.len();
+        let mut reuse_of = |fragment: FragmentId| {
+            if reused.get(end).is_some_and(|next| next.0 <= fragment) {
+                end = reused.partition_point(|entry| entry.0 <= fragment);
+            }
+            while end > 0 && reused[end - 1].0 > fragment {
+                end -= 1;
+            }
+            let entry = reused[..end].last().filter(|entry| entry.0 == fragment)?;
+            Some(entry.1)
+        };
         self.arena.release(older.layout);
         let mut runs = HashSet::new();
         // The run of the last record, and whether it is kept.
         let mut last = (0, false);
         // A box's answer is recorded after what it asked.
         let mut keeps = |rec: &ColdObs| {
-            if let Some((run, &i)) = rec.child_run.zip(reused.get(&rec.fragment)) {
+            if let Some((run, i)) = rec
+                .child_run
+                .and_then(|run| Some((run, reuse_of(rec.fragment)?)))
+            {
                 let at = i.checked_sub(newer.below.len());
-                at.map_or_else(|| &mut newer.below[i], |i| &mut newer.records[i])
-                    .child_run = Some(run);
+                let reuse = at.map_or_else(|| &mut newer.below[i], |i| &mut newer.records[i]);
+                debug_assert!(
+                    self.caches
+                        .observation(&rec.child)
+                        .and_then(|obs| obs.accepted())
+                        != Some(rec.fragment),
+                    "a layout of a waiting pass is recorded"
+                );
+                reuse.child_run = Some(run);
                 runs.insert(run.get());
             }
             if rec.parent_run != last.0 {

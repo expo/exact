@@ -353,6 +353,13 @@ pub struct KeptLinks {
     pub occurrences: RegionOccurrences,
     pub occurrence: RegionOccurrence,
 }
+
+/// The entries that keep the rows of the root's lists among its other content.
+#[derive(Clone, Copy)]
+pub struct RootLists(pub(crate) &'static state::rows::Fns);
+
+pub(crate) const ROOT_LISTS: RootLists = RootLists(&state::rows::beside::FNS);
+
 pub type RegionOccurrences = fn(
     &dyn Any,
     &Plan,
@@ -429,6 +436,7 @@ pub const REGIONS: regions::RegionLinks = regions::RegionLinks {
     },
     descriptions: None,
     kept: None,
+    beside: None,
 };
 /// The region link with kept rows, for a plan with a keyed region.
 pub const KEYED_REGIONS: regions::RegionLinks = regions::RegionLinks {
@@ -442,6 +450,7 @@ pub const KEYED_REGIONS: regions::RegionLinks = regions::RegionLinks {
             forest(program)?.occurrence(row, scope, live, hook)
         },
     }),
+    beside: Some(ROOT_LISTS),
     ..REGIONS
 };
 /// [`REGIONS`] with the plan's [`crate::unread_rows`] and the bits for
@@ -513,8 +522,6 @@ pub const HOST_COMMANDS: u32 = 1 << 22;
 pub const ROOT_FONT: u32 = 1 << 30;
 /// Publish listeners for scroll position, completion and drag start.
 pub const SCROLL_ACTIONS: u32 = 1 << 31;
-/// A native button inherits a direction and its only caption declares centre alignment.
-pub const CENTERED_CAPTION: u32 = 1 << 28;
 /// Measure hidden labels and project their frames as inert boxes.
 pub const HIDDEN_TEXT: u32 = 1 << 23;
 /// The bits of the admission table's rows with no unit, one a row. A product's links hold
@@ -563,7 +570,6 @@ pub(crate) const PROPERTY_SELECTION: u32 = {
         HIDDEN_TEXT,
         DISPLAY_TOGGLE,
         OPTIONAL_DISPLAY,
-        CENTERED_CAPTION,
         VIEWPORT_MINIMA,
         ROOT_FONT,
         SCROLL_ACTIONS,

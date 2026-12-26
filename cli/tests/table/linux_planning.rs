@@ -174,8 +174,16 @@ export const countLetters: TypeScriptSources["countLetters"] = count;"#;
 fn seeded_linux_account_requires_matching_authority_before_output() {
     let source = include_str!("../../../apps/notes/release/app.contract");
     let manifest = include_str!("../../../apps/notes/release/app.json");
+    let mut password: serde_json::Value = serde_json::from_str(manifest).unwrap();
+    password["auth"] = serde_json::from_str(include_str!(
+        "../../../contract/tests/fixtures/account/password-auth.json"
+    ))
+    .unwrap();
+    let password = password.to_string();
     let cases = [
         (manifest.to_string(), true),
+        (password.clone(), true),
+        (password.replace("/oauth/token", "/token"), false),
         (manifest.replace(":/oauth", ":/other"), false),
         (manifest.replace("auth.access_token", "wrong.key"), false),
         (manifest.replace("127.0.0.1:8787", "127.0.0.1:8788"), false),

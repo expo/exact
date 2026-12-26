@@ -111,7 +111,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Let actions ask the host where a field draws a range of its text.
     #[cfg(any(exact_range_frames, not(exact_core_product)))]
     pub fn read_ranges(&mut self, reader: exact_core_plan::RangeReader) {
-        self.view.ranges = Some(reader);
+        self.view.measured.get_or_insert_default().ranges = Some(reader);
         self.view.forget_frames();
     }
 
@@ -166,7 +166,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if let Some(id) = name.as_ref().filter(|_| reads.scrollers) {
                 // A later element with the same id replaces an earlier one, as in `frames`.
                 geometry.scrollers.remove(id);
-                let insets = view.scroll_insets.get(&row.id);
+                let measured = view.measured.as_ref();
+                let insets = measured.and_then(|m| m.insets.get(&row.id));
                 let insets = insets.filter(|(generation, _)| *generation == node.generation);
                 let insets = insets.map_or([0.; 4], |(_, edges)| *edges);
                 if let Some(numbers) = Self::scroll_metrics(session, row.id, travel, insets) {
@@ -186,7 +187,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         });
         #[cfg(any(exact_range_frames, not(exact_core_product)))]
         {
-            geometry.ranges.clone_from(&view.ranges);
+            geometry.ranges = view.measured.as_ref().and_then(|m| m.ranges.clone());
         }
         session.set_action_geometry(geometry);
         view.frame_epoch = view.last.as_ref().map(|_| epoch);
@@ -199,22 +200,33 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         node: u32,
         release: exact_engine_api::MouseRelease,
     ) -> Value {
-        let scene = view.scene.snapshot();
         let [x, y] = release.client.map(f64::from);
-        let offset = if let Some([u, v]) = release.border {
+        let offset = Self::release_offset(view, session, node, release);
+        exact_core_plan::mouse_record(release.modifiers, x, y, release.detail.into(), offset)
+    }
+
+    /// The place of a pointer in the padding box of an element.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub(super) fn release_offset(
+        view: &PublicationState<SELECT>,
+        session: &Session<DATA, SELECT>,
+        node: u32,
+        release: exact_engine_api::MouseRelease,
+    ) -> [f64; 2] {
+        let scene = view.scene.snapshot();
+        if let Some([u, v]) = release.border {
             let [left, top] = scene.padding_edge(node);
             [f64::from(u) - left, f64::from(v) - top]
         } else {
             let reader = session.reader();
             scene
-                .press_offset(node, [x, y], |port| {
+                .press_offset(node, release.client.map(f64::from), |port| {
                     view.numbers
                         .resolve(&reader, port)
                         .map_or([0.; 2], |slot| Self::travel(session, &view.numbers, slot))
                 })
                 .unwrap_or_default()
-        };
-        exact_core_plan::mouse_record(release.modifiers, x, y, release.detail.into(), offset)
+        }
     }
 
     /// The answer of `scrollMetrics`, in the order of its record. A browser counts the
@@ -244,7 +256,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         ];
         let mut offset = travel;
         // Such a scroller starts at its right end, and a browser counts down from there.
-        let left = style.scrolls_left() && Self::scrolls_across(&style, &port);
+        let left =
+            core.is_scroller(id) && style.scrolls_left() && Self::scrolls_across(&style, &port);
         if left {
             offset[0] = port.horizontal_maximum - offset[0];
         }

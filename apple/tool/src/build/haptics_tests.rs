@@ -70,7 +70,7 @@ fn seeded_haptic_admission_requires_a_cue_source_and_valid_resource() {
         let guidance = "build simulator core";
         let error = preflight().unwrap_err().to_string();
         assert!(error.contains(guidance), "{error}");
-        let error = super::super::resident::admit(&plan, &map, app, app, None)
+        let error = super::super::resident::admit(&plan, &map, app, app, None, false)
             .err()
             .unwrap()
             .to_string();

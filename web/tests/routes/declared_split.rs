@@ -208,7 +208,14 @@ fn declared_split_regression_publication() {
         "split-widths" => include_str!("split-widths.contract").to_owned(),
         "split-live" => include_str!("split-live.contract").to_owned(),
         "split-live-bounded" => include_str!("split-live.contract")
-            .replace("width=320 minWidth", "width=320 minPane=200 maxPane=400 minWidth"),
+            .replace("width=320 minWidth", "width=320 minPane=200 maxPane=400 minWidth")
+            .replace("wide > 0 ?", "wide == 1 ? \"0x100\" : wide > 0 ?")
+            .replace("            button \"Sidebar\"", "            text (splitCollapsed(nav, \"home\") ? \"narrow\" : \"wide\") testId=\"room\"\n            button \"Sidebar\""),
+        "split-crowded" => include_str!("split-widths.contract")
+            .replace("${splitCollapsed(nav, \"home\")} ${splitCollapsed(nav, \"shelf\")} ", "")
+            .replace("notfound Missing", "notfound Missing render=build")
+            .replace("width=200 minWidth=350", "width=400 minWidth=600")
+            .replace("width=200 minWidth=700", "width=400 minWidth=600"),
         // Two lists, each a column, that ask for the slider's width.
         nested @ ("split-live-nested" | "split-live-nested-bounded") => {
             let source = include_str!("split-live.contract")

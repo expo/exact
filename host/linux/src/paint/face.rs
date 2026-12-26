@@ -88,7 +88,8 @@ pub(super) fn face<const HARDWARE: bool>(
                 let bar = Rect {
                     w: done as i32,
                     ..inside
-                };
+                }
+                .mirror(inside, flags & flag::LAYOUTRTL != 0);
                 frame.fill(bar, SQUARE, clip, ink);
             }
             SQUARE

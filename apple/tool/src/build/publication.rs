@@ -251,7 +251,7 @@ pub(super) fn app_url_scheme(identifier: &str) -> String {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(super) struct ProductNames {
     pub product: String,
     pub module: String,

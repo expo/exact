@@ -228,13 +228,7 @@ pub(super) fn native_flags<const SELECT: u32>(
                 EventKind::Keycapture => flags |= flag::FIELDKEY | flag::KEYCAPTURE,
                 #[cfg(any(exact_host_appkit, exact_key_routes))]
                 EventKind::Keyup => release = true,
-                EventKind::Key => {
-                    flags |= flag::FIELDKEY;
-                    #[cfg(any(not(exact_core_product), exact_key_routes))]
-                    if site.node_type == NodeType::Canvas as u8 && opens_keyboard(&row.properties) {
-                        flags |= flag::FIELDEDITABLE;
-                    }
-                }
+                EventKind::Key => flags |= flag::FIELDKEY,
                 EventKind::Focus => flags |= flag::FIELDFOCUS,
                 EventKind::Blur => flags |= flag::FIELDBLUR,
                 _ => {}
@@ -244,6 +238,15 @@ pub(super) fn native_flags<const SELECT: u32>(
         #[cfg(any(exact_host_appkit, exact_key_routes))]
         if release && flags & flag::FIELDKEY == 0 {
             flags |= flag::KEYCAPTURE;
+        }
+        #[cfg(any(not(exact_core_product), exact_key_routes))]
+        if site.node_type == NodeType::Canvas as u8
+            && [EventKind::Key, EventKind::Keyup]
+                .into_iter()
+                .any(|event| exact_core_plan::handles(&sites.plan, &node, event))
+            && opens_keyboard(&row.properties)
+        {
+            flags |= flag::FIELDEDITABLE;
         }
     }
     (flags, preview)

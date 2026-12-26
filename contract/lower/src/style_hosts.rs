@@ -8,6 +8,7 @@ use crate::control_roles::Rows;
 use crate::{vocab, LowerError};
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
 use exact_kernel_style::StyleId;
+use std::collections::BTreeSet;
 
 /// One row a declaration sets where a host does not draw it.
 struct Found<'t> {
@@ -152,4 +153,76 @@ pub(crate) fn undrawn(
             span: f.span,
         });
     }
+}
+
+/// The value of the last row with this name, if the compiler can read it.
+fn word<'a>(rows: &[&'a Attr], name: &str) -> Option<Option<&'a Expr>> {
+    let last = rows.iter().rev().find(|a| a.name == name)?;
+    let literal = matches!(last.value, Expr::Str(..) | Expr::Number(..));
+    Some(literal.then_some(&last.value))
+}
+
+/// The first text that wraps in a bounded box and has a `text-fit` that shrinks. Browsers shrink
+/// only a line that does not wrap (CSS Text 5 §8.2), so the web cuts such a text off.
+pub(crate) fn wrapped_text_fit(
+    cx: &crate::cx::LowerCx,
+    view: &[Node],
+    styles: &[StyleDecl],
+    out: &mut Vec<LowerError>,
+) {
+    let web = match cx.named_host {
+        Some(host) => host == "web",
+        None => cx.targets.iter().any(|t| t.name == "web"),
+    };
+    if !web {
+        return;
+    }
+    let mut found: Option<(Span, BTreeSet<(u32, u32, u32)>)> = None;
+    let mut stack: Vec<(&Node, bool)> = view.iter().rev().map(|n| (n, true)).collect();
+    while let Some((node, mut wraps)) = stack.pop() {
+        if let Node::Element { tag, attrs, .. } = node {
+            // The styles of a `class` that is a choice stay unknown.
+            let rows = crate::warnings::rows(attrs, styles).unwrap_or_default();
+            if let Some(value) = word(&rows, "white-space") {
+                wraps =
+                    matches!(value, Some(Expr::Str(v, _)) if !matches!(v.trim(), "nowrap" | "pre"));
+            }
+            let lines =
+                matches!(word(&rows, "line-clamp"), Some(Some(Expr::Number(n, _))) if *n > 1.);
+            let sized = |name| match word(&rows, name) {
+                Some(Some(Expr::Str(v, _))) => !matches!(v.trim(), "auto" | "none"),
+                height => height.is_some(),
+            };
+            let fit = rows.iter().rev().find(|a| a.name == "text-fit");
+            if let Some(fit) =
+                fit.filter(|a| tag == "text" && wraps && sets(StyleId::Fit, &a.value))
+            {
+                if lines || sized("height") || sized("max-height") {
+                    let at = (fit.span.source_id, fit.span.line, fit.span.col);
+                    let all = &mut found.get_or_insert((fit.span, BTreeSet::new())).1;
+                    all.insert(at);
+                }
+            }
+        }
+        for list in node.child_lists().rev() {
+            stack.extend(list.iter().rev().map(|n| (n, wraps)));
+        }
+    }
+    let Some((span, all)) = found else {
+        return;
+    };
+    let set = match all.len() {
+        1 => format!("set at line {}", span.line),
+        n => format!("set {n} times, the first at line {}", span.line),
+    };
+    out.push(LowerError {
+        id: "style-undrawn",
+        message: format!(
+            "`text-fit` is not drawn on web for a text that wraps: browsers shrink only a line \
+             that does not wrap, so they cut this text off at its own font size ({set}). iOS and \
+             macOS shrink it. For the web, choose a `font-size` that fits, or write \
+             `white-space=\"nowrap\"` for one line"
+        ),
+        span,
+    });
 }

@@ -348,6 +348,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some(RowSelection { list, row })
     }
 
+    /// The rows that move with the row `at`: all the selected ones, if it is one of them.
+    pub(super) fn selected_with(&self, list: &List, at: usize) -> Option<Vec<usize>> {
+        let ListSelection { binding, value, .. } = self.list_selection(list)?;
+        let rows = list.selected_positions(binding.held(&value)?);
+        rows.contains(&at).then(|| rows.into_iter().collect())
+    }
+
     fn list_selection<'s>(&'s self, list: &'s List) -> Option<ListSelection<'s>> {
         let binding = Binding::at(&self.plan, list.site.region)?;
         let read = |slot| {
@@ -634,7 +641,7 @@ impl data::Staging<'_> {
                 .map(|(l, i)| Standing(l, i, Cell::default()));
             let kept: &dyn exact_core_regions::template::Kept = match &standing {
                 Some(s) => s,
-                None => &exact_core_regions::template::Fresh,
+                None => &exact_core_regions::template::Fresh(0),
             };
             let mut scope = Image::<DATA>::new(self.state, changes);
             scope.questions = Some(&self.questions);

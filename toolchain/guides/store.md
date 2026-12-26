@@ -224,6 +224,12 @@ Build the application as the stock `ios` worker does, with
 `core` the application links every part of the engine: Notes is then
 6.7 MB instead of 4.5 MB.
 
+The command names its output folder after the folder that holds
+`app.contract`, not after `app.json`. A copy of the app in another folder
+therefore goes to another place. Two apps in folders of the same name share
+one place. Take the path of the app from `result.bundle` in the JSON that
+the command prints.
+
 ```sh
 python3 -B toolchain/mobile_worker.py ios-archive "$app" \
   --archive "$archive" --compiler "$revision" --plan-sha256 "$plan_sha" \
@@ -315,7 +321,8 @@ If an `ios` input links an app-owned provider that requires
 `com.apple.developer.healthkit` to `true`. In `app.json`, list each required
 name as a bare string in `grants`. Put its purpose text under the
 [corresponding key](../../modules/AUTHORING.md#ask-for-access) in
-`apple.permissions`.
+`apple.permissions`. For `device.health-background`, the profile must also set
+`com.apple.developer.healthkit.background-delivery` to `true`.
 
 If an `ios` input links an app-owned provider that requires
 `device.cloudkit`, `app.json` must grant it. The profile must allow

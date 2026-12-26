@@ -348,6 +348,7 @@ internal class SharedNativeModuleState(
 ) {
     var onRetry: ((CommandTargets) -> Unit)? = null
     var onIntrinsicSize: ((Long, Int, Int, Float, Float, Float?) -> Unit)? = null
+    var sizes = NativeSizes()
     val specs = LinkedHashMap<Int, NativeViewSpec>(4)
     val validatedSpecs = HashMap<Int, Pair<String, String>>(4)
     val mountedViews = IdentityHashMap<View, Any>(4)
@@ -1475,10 +1476,10 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
 }
 
 /** An immutable lookup for the owner, with callbacks that run and recheck identity on main. */
-internal typealias CommandTargets = Map<Pair<String, String>, Pair<Any, (String, Map<String, Any?>) -> Unit>>
+internal typealias CommandTargets = Map<Pair<String, String>, Pair<Any, (String, Map<String, Any?>) -> Any?>>
 
 internal fun NativeViewHostSlot.captureCommandTargets(): CommandTargets {
-    val targets = mutableMapOf<Pair<String, String>, Pair<Any, (String, Map<String, Any?>) -> Unit>>()
+    val targets = mutableMapOf<Pair<String, String>, Pair<Any, (String, Map<String, Any?>) -> Any?>>()
     val ambiguous = mutableSetOf<Pair<String, String>>()
     for ((instance, raw) in shared.mountedInstances) {
         val binding = raw as NativeBinding
@@ -1486,10 +1487,11 @@ internal fun NativeViewHostSlot.captureCommandTargets(): CommandTargets {
         val token = binding.commandToken ?: continue
         val id = binding.commandId ?: continue
         val key = binding.tag to id
-        val dispatch: (String, Map<String, Any?>) -> Unit = { operation, args ->
-            check(!shared.destroyed && !shared.deferringEvents && binding.instance === instance)
-            check(binding.commandToken === token && !binding.isInert && !binding.isDisabled && !binding.isHidden)
-            check(binding.commandId == id)
+        val dispatch: (String, Map<String, Any?>) -> Any? = { operation, args ->
+            if (shared.destroyed || shared.deferringEvents || binding.instance !== instance ||
+                binding.commandToken !== token || binding.isInert || binding.isDisabled ||
+                binding.isHidden || binding.commandId != id
+            ) throw ExactTargetGone()
             instance.command(operation, args)
         }
         if (targets.put(key, token to dispatch) != null) ambiguous.add(key)

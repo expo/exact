@@ -341,6 +341,7 @@ pub fn uses_invokers(plan: &Plan) -> bool {
         b.is_prop(PropId::Commandfor)
             || b.is_prop(PropId::Popovertarget)
             || b.is_prop(PropId::AccessibilityActions)
+            || b.is_prop(PropId::AccessibilityDetails)
             || (cfg!(any(not(exact_core_product), exact_interest))
                 && b.is_prop(PropId::Interestfor))
     })

@@ -588,6 +588,13 @@ impl Collecting {
         }
     }
 
+    /// Demand the window's rows again: another window's commit moved the store's head.
+    pub fn read_again(&mut self) {
+        if let Some(mut state) = self.state_mut() {
+            state.read_again();
+        }
+    }
+
     /// The settled head.
     pub fn head(&self) -> Option<Head> {
         self.state().and_then(|s| s.head())

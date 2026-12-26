@@ -440,8 +440,18 @@ fn apple_collection_preflight_selects_the_standalone_product() {
         .contains("loose `app.ibc`"));
     let (supported, _) = super::run("exact check ios", &account);
     assert_eq!(supported.verdict, Verdict::Pass, "{supported:?}");
+    assert!(supported.findings.is_empty(), "{supported:?}");
 
     let notes = std::str::from_utf8(source).unwrap();
+    // The app can open several windows.
+    let asks = "column:\n      link href=\"/\" target=\"_blank\":\n        text \"One\"\n      link href=\"/\" target=\"_blank\":\n        text \"Two\"";
+    let windows = notes.replace("column gap=8:", asks);
+    assert_ne!(windows, notes);
+    let files = [("app.contract", windows.as_bytes()), account[1]];
+    let (out, _) = super::run("exact check ios", &files);
+    assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+    assert!(out.findings.is_empty(), "{:?}", out.findings);
+
     let ungranted = notes.replace("secret:auth.access_token", "secret:other.token");
     let files = [("app.contract", ungranted.as_bytes()), account[1]];
     let (out, _) = super::run("exact check ios", &files);
@@ -515,7 +525,7 @@ component Notes:
         assert_eq!(build, finding.message);
     };
     refuse(&bundled, "bundled `app.ibc`");
-    let window = "one window";
+    let window = "supports plain windows";
     let inputs = "Remove delivery.json";
     let native = "supports plain text";
     for file in ["delivery.json", "app.ts"] {
@@ -566,12 +576,11 @@ component Notes:
         "a field's `submit` handler",
     );
     let column = "column gap=8:";
-    change(
-        column,
-        "column:\n      link href=\"/\" target=\"_blank\":\n        text \"Open\"",
-        window,
-    );
     for (from, to) in [
+        (
+            column,
+            "column:\n      link href=\"/\" target=\"_blank\":\n        text \"Open\"",
+        ),
         (
             column,
             "column:\n      link href=\"/\":\n        text \"Open\"",

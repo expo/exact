@@ -892,7 +892,8 @@ impl Snapshot {
             } else {
                 top.get(&entry_partition(entry)) != Some(&order)
             };
-            let covered = covered || pending || (tabbed && entry.stack().is_none());
+            let covered =
+                covered || pending || (tabbed && entry.stack().is_none()) || entry.pane_hidden();
             if covered {
                 self.covered.insert(entry.node);
             } else if track_sheets
@@ -1114,7 +1115,7 @@ fn navigation_changes(
 }
 
 /// Fields that affect entry references or coverage. URL, route and Back guard can change alone.
-fn entry_shape(entry: Entry) -> (u32, u32, u32, u32, u32, bool, bool, bool) {
+fn entry_shape(entry: Entry) -> (u32, u32, u32, u32, u32, bool, bool, bool, bool) {
     (
         entry.stack_order(),
         entry.node,
@@ -1123,6 +1124,7 @@ fn entry_shape(entry: Entry) -> (u32, u32, u32, u32, u32, bool, bool, bool) {
         entry.modal_group,
         entry.presentation == Presentation::Sheet as u32,
         entry.presenter_live(),
+        entry.pane_hidden(),
         entry.stack().is_some(),
     )
 }

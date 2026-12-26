@@ -246,13 +246,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   }
   mounted.dataSources = async () => (await ensure("app")).impl;
   mounted.call = (extension, op, args = [], signal, command, sample) => {
-    /*waits{*/
-    // This call waits for a person. Other calls must not queue behind it.
-    if (extension === "location") return ensure(extension).then(entry => {
-      if (!entry || destroyed) throw Error("Cancelled");
-      return entry.impl[op](args[0], signal);
-    });
-    /*}else{*//*}waits*//*typed{*/
+    /*typed{*/
     if (extension.startsWith("local/")/*streams{*/ || standardStreams[extension]?.streams[op]/*}else{*//*}streams*/) {
       if (destroyed || signal?.aborted) return Promise.reject(Error("module-cancelled"));
       const lease = new AbortController(), cancel = () => lease.abort();
@@ -267,7 +261,13 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
         calls.delete(lease);
       });
     }
-    /*}else{*//*}typed*/
+    /*}else{*//*}typed*//*waits{*/
+    // This call waits for a person. Other calls must not queue behind it.
+    if (extension === "location") return ensure(extension).then(entry => {
+      if (!entry || destroyed || signal?.aborted) throw Error("Cancelled");
+      return entry.impl[op](args[0], signal);
+    });
+    /*}else{*//*}waits*/
     /*login{*/const login = extension === "app" && options.login?.();
     /*}else{*//*}login*/const run = callQueue.then(async () => {
       /*login{*/if (login) login.signal.throwIfAborted();
@@ -280,7 +280,10 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       signal?.throwIfAborted();
       return signal ? fn(args[0], signal) : fn(...args);
     });
-    callQueue = run.catch(() => {});
+    /*reads{*/
+    // The browser can ask the person before it reads the clipboard. Later calls must not wait for that.
+    if (extension === "clipboard" && op === "readText") return run;
+    /*}else{*//*}reads*/callQueue = run.catch(() => {});
     return run;
   };
   /*typed{*/
@@ -291,7 +294,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     if (command) {
       const matches = [...mountedViews].filter(([node, s]) => node.isConnected &&
         s.tag === command.tag && JSON.parse(s.propsJson)["@exact:id"] === options.target);
-      if (matches.length !== 1) throw Error("missing or ambiguous view command target");
+      if (matches.length !== 1) throw Error("missing or ambiguous view command target"/*answers{*/, {cause: "targetGone"}/*}else{*//*}answers*/);
       target = [...matches[0], matches[0][1].revision];
     }
     /*}else{*//*}local*/const entry = await ensure(extension);
@@ -300,11 +303,17 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       const [node, s, revision] = target;
       if (revision !== s.revision || !s.ready || s.destroyed || mountedViews.get(node) !== s || !node.isConnected ||
           node.closest("[inert],[hidden],[aria-hidden=true]") || !node.getClientRects().length)
-        throw Error("view command target retired or hidden");
+        throw Error("view command target retired or hidden"/*answers{*/, {cause: "targetGone"}/*}else{*//*}answers*/);
       const {target: _, ...args} = options;
       const schema = s.mod.__exact.commands?.[s.viewName]?.[command.command];
       if (!schema) throw Error("unknown view command");
-      return s.instance.command(command.command, mapFields(s.mod.__exact, schema, args, false));
+      /*answers{*/if (Array.isArray(schema)) {
+        const answer = await s.instance.command(command.command, mapFields(s.mod.__exact, schema[0], args, false));
+        // The view can go away while its command waits. Another one may stand in its place.
+        if (s.destroyed || mountedViews.get(node) !== s) throw Error("view command target retired", {cause: "targetGone"});
+        return convert(s.mod.__exact, schema[1], answer, true);
+      }
+      /*}else{*//*}answers*/return s.instance.command(command.command, mapFields(s.mod.__exact, schema, args, false));
     }
     /*}else{*//*}local*/const {impl, mod} = entry, api = mod.__exact/*streams{*/ ?? standardStreams[extension]/*}else{*//*}streams*/;
     const fn = impl?.[op];
@@ -374,7 +383,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   function failedMount(node, state, error) {
     if (!state || mountedViews.get(node) !== state || state.destroyed || destroyed) return null;
     mounted.unmountView(node);
-    options.onError?.(error);
+    (options.onError ?? console.error)(error);
     if (!node.isConnected || !node.ownerDocument) return null;
     const retry = node.ownerDocument.createElement("button");
     retry.textContent = "View unavailable. Retry";

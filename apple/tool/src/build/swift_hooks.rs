@@ -219,7 +219,7 @@ pub(super) enum DeliveryHooks {
     Account,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(super) struct LayoutPan {
     axis: bool,
     selection: bool,
@@ -273,6 +273,7 @@ const LATER_ROWS_HOOK: &str = r#"@MainActor final class LaterRows: NSObject {
 }
 "#;
 
+#[derive(Debug)]
 /// Optional Swift host hooks emitted into generated `Links.swift`.
 ///
 /// Unselected features and acceptance suites compile to `@inline(__always)` empty
@@ -303,19 +304,25 @@ pub(super) struct SwiftHooks {
     /// A canvas opens the software keyboard.
     pub canvas_keyboard: bool,
     pub shortcuts: bool,
+    pub undo_button: bool,
+    pub pad_buttons: bool,
     pub press_detail: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub background_layers: bool,
+    pub pane_choice: bool,
     pub menu_commands: bool,
     /// The page lists rows in the menu of the app's icon.
     pub icon_rows: bool,
     /// `host.ios.infoPlist` gives that menu items of its own.
     pub icon_items: bool,
     pub button_hints: bool,
+    pub access_options: bool,
     pub textarea: bool,
     pub field_selection: bool,
     pub smart_typing: bool,
+    /// Buttons join the menu of selected text.
+    pub selection_actions: bool,
     pub field_decorations: bool,
     /// A field with a `paste` handler. `paste_html` also reads the HTML of the paste.
     pub paste: bool,
@@ -327,6 +334,8 @@ pub(super) struct SwiftHooks {
     pub field_atom_checks: bool,
     pub atom_press_checks: bool,
     pub run_checks: bool,
+    pub fit_checks: bool,
+    pub language_checks: bool,
     pub selected_run_checks: bool,
     pub measured_checks: bool,
     /// A label can own the selection of its paragraph.
@@ -338,6 +347,7 @@ pub(super) struct SwiftHooks {
     /// The system colours that the drawings name, as their records number them.
     pub vector_colours: std::collections::BTreeSet<u8>,
     pub vector_motion: bool,
+    pub vector_loops: bool,
     /// The system colours that the backgrounds of boxes name.
     pub background_colours: std::collections::BTreeSet<u8>,
     pub hrefs: bool,
@@ -363,6 +373,8 @@ pub(super) struct SwiftHooks {
     pub menu_interactions: bool,
     pub select_control: bool,
     pub live_options: bool,
+    pub option_groups: bool,
+    pub option_lines: bool,
     pub slider: bool,
     pub stepper: bool,
     pub color_well: bool,
@@ -385,6 +397,7 @@ pub(super) struct SwiftHooks {
     pub refresh: bool,
     pub motion: bool,
     pub scroll_timelines: bool,
+    pub drag_timelines: bool,
     pub native_tab_bar: bool,
     pub remote_tab_icons: bool,
     pub custom_fonts: bool,
@@ -476,10 +489,13 @@ pub(super) struct SwiftHooks {
     pub window_host: bool,
     pub back_history: bool,
     pub account_view: bool,
+    pub account_windows: bool,
     pub in_app_abi: bool,
     pub in_app_styled: bool,
     pub route_split: bool,
     pub modal_sheets: bool,
+    /// A page of a stack can continue its fill behind the bar and the safe areas.
+    pub page_grounds: bool,
     pub route_splits: Vec<(u32, u32, u32, u32)>,
     pub route_sheet_sizes: Vec<(exact_plan::RoutesId, bool, Option<f64>)>,
     pub route_detents: Vec<(u32, Vec<String>)>,
@@ -582,6 +598,8 @@ impl SwiftHooks {
             field_atom_checks, "field-atoms", "FieldAtomChecks";
             atom_press_checks, "press-atoms", "AtomPressChecks";
             run_checks, "runs", "RunChecks";
+            fit_checks, "fitting", "FitChecks";
+            language_checks, "languages", "LanguageChecks";
             selected_run_checks, "selected-runs", "SelectedRunChecks";
             measured_checks, "measured", "MeasuredChecks";
             fields_acceptance, "fields", "FieldChecks";
@@ -813,7 +831,8 @@ struct HistoryPop {
             self.vectors, "loadVectorsIfNeeded() throws";
             self.vectors, "vectorFace(_ id: UInt32)";
             self.vectors, "addVectorTouched(_ touched: inout Set<UInt32>, _ revision: Revision, _ snapshot: Snapshot)" =>
-                &format!("\n    touched.formUnion(vectorRoots(revision.vectors.map {{ $0.node }}))\n{}  ",
+                &format!("\n    touched.formUnion(vectorRoots(revision.vectors.map {{ $0.node }}))\n{}{}  ",
+                    swift(self.vector_loops, "    touched.formUnion(vectorRoots(revision.nodes.filter { $0.kind == SceneKind.svgpart.rawValue }.map { $0.node }))\n", ""),
                     swift(self.vector_acceptance, "    if seeded(\"vector-extra-work\") { touched.formUnion(vectorRoots(snapshot.all)) }\n", ""));
             self.vector_acceptance, "vectorAccessibilitySeed(_ view: UIView)";
             self.hrefs, "hrefFace(_ id: UInt32)";
@@ -832,15 +851,17 @@ struct HistoryPop {
             self.document_head, "updateDocumentTitle(contextChanged: Bool, revision: Revision)";
             self.accessibility, "presentAccess(_ view: UIView, _ id: UInt32, inert: @autoclosure () -> Bool? = nil)";
             self.accessibility, "retireAccess(_ id: UInt32)";
-            self.button_hints, "controlHint(_ id: UInt32, _ scene: Snapshot) -> String?" => r"
+            self.button_hints, "controlHint(_ id: UInt32, _ scene: Snapshot) -> String?" =>
+                swift(self.access_options, "accessAdvice(scene, id).hint", r"
     let hint = stringBytes { exact_snapshot_side_text(scene.raw, SceneTable.advisorytitle.rawValue, UInt64(id), $0) }
     return hint.isEmpty ? nil : hint
-  ", "nil";
-            self.button_hints, "applyControlHint(_ view: NSObject, _ node: ExactSceneNode, _ scene: Snapshot)" => r"
+  "), "nil";
+            self.button_hints, "applyControlHint(_ view: NSObject, _ node: ExactSceneNode, _ scene: Snapshot)" =>
+                swift(self.access_options, "applyAccessAdvice(view, node, scene)", r"
     if node.kind != SceneKind.nativeview.rawValue {
       view.accessibilityHint = controlHint(node.node, scene)
     }
-  ";
+  ");
             self.accessibility && self.button_hints, "applyViewlessHint(_ node: ExactSceneNode, _ scene: Snapshot)" => r"
     if let element = accessObjects[node.node]?.1 { applyControlHint(element, node, scene) }
   ";

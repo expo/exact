@@ -425,7 +425,13 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let margins = extended.map(|e| e.field_margins()).unwrap_or_default();
                 crate::native::field(sides, node, margins, site, control, row, linked)?;
                 #[cfg(exact_field_decorations)]
-                crate::native::decorations::publish(sides, node, &row.properties, self.columns)?;
+                crate::native::decorations::publish(
+                    &self.plan,
+                    sides,
+                    node,
+                    &row.properties,
+                    self.columns,
+                )?;
                 #[cfg(exact_inline_atoms)]
                 self.atoms.publish_field(
                     &self.plan,
@@ -638,12 +644,18 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         // An authored direction sets the inline start of text, progress and a button's caption, and
-        // the side of a thumb.
+        // the side at which a slider, a stepper, a switch and a select begin.
         let directed = matches!(
             kind,
-            Kind::Text | Kind::Field | Kind::Progress | Kind::Button
-        ) || cfg!(exact_android_toggles) && kind == Kind::Switch
-            || cfg!(exact_android_slider) && kind == Kind::Range;
+            Kind::Text
+                | Kind::Field
+                | Kind::Progress
+                | Kind::Button
+                | Kind::Switch
+                | Kind::Range
+                | Kind::Stepper
+                | Kind::Select
+        );
         // A symbol such as a chevron points along the line.
         #[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
         let directed = directed || site.node_type == NodeType::Image as u8;
@@ -689,7 +701,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     exact_plan::EventKind::Scrolldragstart
                     | exact_plan::EventKind::Scrolldragend => drags = true,
                     exact_plan::EventKind::Scroll => listeners |= exact_scene::flag::SCROLLCHANGES,
-                    exact_plan::EventKind::Scrollend => {
+                    exact_plan::EventKind::Scrollend | exact_plan::EventKind::Scrollsnapchange => {
                         listeners |= exact_scene::flag::SCROLLCOMPLETION
                     }
                     #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
@@ -1054,7 +1066,12 @@ impl<const SELECT: u32> Sites<SELECT> {
             exact_scene::Role::None as u32,
         );
         let role = authored.unwrap_or(default_role as u32);
-        if authored.is_some() || state.0 != 0 {
+        // UIKit gives a plain text its access itself, unless the text has this row.
+        #[cfg(all(exact_access_options, not(exact_host_appkit)))]
+        let placed = carried_ref.is_some_and(carried::places_touch);
+        #[cfg(not(all(exact_access_options, not(exact_host_appkit))))]
+        let placed = false;
+        if authored.is_some() || state.0 != 0 || placed {
             if helpers::custom_segments::<SELECT>(role, row) {
                 state.0 |= exact_scene::state::CUSTOMSEGMENTS;
             }
@@ -1069,17 +1086,42 @@ impl<const SELECT: u32> Sites<SELECT> {
             let pressable = flags & exact_scene::flag::PRESSABLE != 0;
             crate::carried::pointer_target(&self.plan, site, node, cursor, pressable, sides);
         }
-        #[cfg(exact_inline_atoms)]
+        #[cfg(any(
+            exact_inline_atoms,
+            exact_text_language,
+            not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+        ))]
         let labelled = fields.label.is_some();
         if let Some(label) = fields.label {
             insert(sides, exact_scene::Label::new(node), label);
+        }
+        #[cfg(exact_access_sets)]
+        if let Some(facts) = carried_ref.and_then(carried::WidgetFacts::read) {
+            // -1 is a total that the author does not know.
+            let total = |written: Option<i32>| written.unwrap_or(-2) as u32;
+            let row = exact_scene::AccessSet {
+                node,
+                position: facts.position as u32,
+                size: total(facts.size),
+                rows: total(facts.rows),
+                columns: total(facts.columns),
+                row: facts.row as u32,
+                column: facts.column as u32,
+                multiselectable: facts.multiselectable.map_or(0, |on| 1 + u32::from(on)),
+                ..Default::default()
+            };
+            insert(sides, row, facts.role_description.unwrap_or_default());
         }
         #[cfg(exact_shortcuts)]
         if let Some(keys) = carried::shortcut_prop(&row.properties) {
             insert(sides, exact_scene::Shortcut::new(node), keys);
         }
         #[cfg(any(exact_advisory, exact_native))]
-        if let Some(text) = carried::advisory(kind, role, carried_ref).map_err(fault)? {
+        let advice = carried::advisory(kind, role, carried_ref).map_err(fault)?;
+        #[cfg(exact_access_options)]
+        let advice = carried::access_options(advice, carried_ref).map_err(fault)?;
+        #[cfg(any(exact_advisory, exact_native))]
+        if let Some(text) = advice {
             insert(sides, exact_scene::AdvisoryTitle::new(node), text);
         }
         #[cfg(all(exact_native, exact_host_appkit))]
@@ -1183,6 +1225,22 @@ impl<const SELECT: u32> Sites<SELECT> {
                 insert(sides, exact_scene::GlyphLines::new(node, 0), wire);
             }
         }
+        #[cfg(any(
+            exact_text_language,
+            not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+        ))]
+        {
+            let typeset = fields.typography.is_some() && kind != Kind::Field;
+            // VoiceOver also reads the name of an element that shows no text of its own.
+            let named = cfg!(any(target_os = "ios", exact_host_appkit)) && labelled;
+            if let Some(row) = extended.filter(|_| typeset || named) {
+                let language = exact_schema::Language::from_bytes(row.typography.language.bytes());
+                if !language.tag().is_empty() {
+                    let row = exact_scene::TextLanguage::new(node);
+                    insert(sides, row, language.tag().into());
+                }
+            }
+        }
         if let Some(text) = fields.typography {
             // Android draws text and sets up its editors with the size layout measured.
             // Native headings keep their own size, even with an app-defined root.
@@ -1198,20 +1256,6 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             if let Some([l, d]) = text.color {
                 side(sides, TextColour::new(node, l, d));
-            }
-            #[cfg(any(
-                exact_text_language,
-                not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
-            ))]
-            if let Some(language) = extended
-                .filter(|_| kind != Kind::Field)
-                .map(|e| e.typography.language)
-            {
-                let language = exact_schema::Language::from_bytes(language.bytes());
-                if !language.tag().is_empty() {
-                    let row = exact_scene::TextLanguage::new(node);
-                    insert(sides, row, language.tag().into());
-                }
             }
             if text.weight != 0 || text.alignment != 0 || is_markdown || cfg!(exact_typography) {
                 let style = TextStyle {

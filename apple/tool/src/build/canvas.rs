@@ -19,16 +19,19 @@ pub(super) struct Configuration {
     pub(super) clock: bool,
     pub(super) localized: bool,
     pub(super) page: bool,
+    pub(super) activities: bool,
     pub(super) system_spacing: bool,
     pub(super) markdown: bool,
     pub(super) app_http: bool,
     pub(super) app_upload: bool,
     pub(super) app_download: bool,
     pub(super) button_hints: bool,
+    pub(super) access_options: bool,
     pub(super) press_detail: bool,
     pub(super) popover_side: bool,
     pub(super) popover_anchor: bool,
     pub(super) background_layers: bool,
+    pub(super) text_language: bool,
     pub(super) field_events: bool,
     pub(super) secure_field: bool,
     pub(super) field_change: bool,
@@ -104,6 +107,7 @@ impl Configuration {
             popover_side: resident || crate::selection::popover_side(plan),
             popover_anchor: resident || crate::selection::popover_anchor(plan),
             background_layers: resident || crate::selection::background_layers(plan),
+            text_language: resident || exact_core_plan::text_language(plan),
             field_events,
             secure_field: crate::selection::secure_field_text(plan),
             field_change,
@@ -119,12 +123,14 @@ impl Configuration {
             clock: crate::selection::clock(plan),
             localized: exact_origin_state::time::reads_region(plan),
             page: resident || exact_core_plan::host_facts::reads_window_visibility(plan),
+            activities: !resident && exact_core_plan::host_facts::reads_push_start(plan),
             system_spacing: exact_core_plan::needs_system_spacing(plan),
             markdown: crate::selection::markdown_labels(plan),
             app_http: false,
             app_upload: false,
             app_download: false,
             button_hints: crate::selection::control_hints(plan),
+            access_options: exact_core_plan::access_options(plan),
         }
     }
 
@@ -142,6 +148,7 @@ impl Configuration {
         if matches!(host, Host::Resident(_)) {
             self.markdown = true;
             self.button_hints = true;
+            self.access_options = true;
             self.system_spacing = true;
         }
         prebuilt::Recipe::new(host.kind()).rust_flags(development, Some(self))
@@ -427,7 +434,7 @@ pub fn typecheck_caltrain_canvas_inputs(compiler: &Path) -> Result<()> {
 fn typecheck_caltrain(app: &Path, compiler: &Path) -> Result<()> {
     let (plan, map) = contract::compile_path_mapped(&app.join("app.contract"))
         .map_err(|error| Failure::Internal(format!("Caltrain fixture: {error}")))?;
-    let (canvas, _) = resident::admit(&plan, &map, app, app, Some(compiler))?;
+    let (canvas, _) = resident::admit(&plan, &map, app, app, Some(compiler), false)?;
     let kind = ResidentKind::for_plan(&plan.encode(), !canvas.drawers.is_empty())?;
     let configuration = Configuration::for_plan(&plan, true);
     reject_if!(!kind.draws() || !configuration.clock =>

@@ -44,6 +44,7 @@ struct ExactSceneEntry {
   var node: UInt32
   var outlet: UInt32
   var column: UInt32
+  var modal_group: UInt32 = 0
 }
 
 struct ExactSceneChrome {
@@ -190,6 +191,8 @@ final class Snapshot {
   }
   var menu = [UInt32: ExactSceneMenuCommand]()
 }
+
+func shortcutMenuOnly(_ scene: Snapshot, _ id: UInt32) -> Bool { false }
 
 func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool {
   scene.row(id, .chromeitem) as ExactSceneChromeItem? != nil

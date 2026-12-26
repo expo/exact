@@ -44,11 +44,13 @@ impl IosAdmissionRefusal {
     }
 }
 
-pub(crate) const STANDALONE_BUILD: &str = "From an Exact checkout, build a standalone app with `cargo run --locked -p exact-apple-tool -- build simulator --app <path/to/app.contract> development`.";
+pub(crate) const STANDALONE_BUILD: &str =
+    "On a Mac with an Exact checkout, `exact dev ios` builds that app and opens it.";
 
 const WRAP_HINT: &str = "Write a literal `overflow-wrap=\"anywhere\"` or `\"break-word\"` on the outermost `text` of the paragraph.";
 
-const TIMELINE_HINT: &str = "This host cannot drive keyframes from a scroll offset. Remove the timeline declarations to use timed keyframes, or target iOS.";
+const SCROLL_HINT: &str = "This host cannot drive keyframes from a scroll offset. Remove the scroll timeline to use timed keyframes, or target iOS.";
+const TIMELINE_HINT: &str = "This host cannot drive keyframes from a scroll offset or a drag. Remove the timeline declarations to use timed keyframes, or target iOS.";
 
 const ROTATION_HINT: &str = "Use one `rotate` declaration with a finite number of degrees, a literal angle or a choice between literal angles. On macOS and on iOS gesture nodes, rotate around the z axis. If the guard reads a component prop, rotate a wrapper in the caller. Give the dataset literal keys and vary only their values. Move nonzero rotations off the transformDragFor handle and its ancestors.";
 
@@ -58,17 +60,18 @@ const SCALE_ORIGIN_HINT: &str = "Remove `transform-origin` from this node. For a
 
 pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular or large on a native button.";
 
-pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` that has a literal `white-space="nowrap"` and no elements inside it. Any other text and the title of a `button` keep their font size: cut a long line off with `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
+pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. Inside it, use only `text` elements without `markup`. Any other text and the title of a `button` keep their font size: cut a long line off with `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
 
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
-        ("value.style.animation_timeline", r#"On iOS, give the scroller a name with `scroll-timeline="--feed y"` and use `animation-timeline="--feed"` on the animated view."#),
+        ("value.style.animation_timeline", r#"On iOS, give the scroller a name with `scroll-timeline="--feed y"` and use `animation-timeline="--feed"` on the animated view. On Android, an animation can follow only a drag, which `-exact-drag-timeline` names."#),
         ("style.animation_timeline", TIMELINE_HINT),
         ("style.animation_range", TIMELINE_HINT),
-        ("style.scroll_timeline_name", TIMELINE_HINT),
-        ("style.scroll_timeline_axis", TIMELINE_HINT),
+        ("style.scroll_timeline_name", SCROLL_HINT),
+        ("style.scroll_timeline_axis", SCROLL_HINT),
         ("style.timeline_scope", TIMELINE_HINT),
+        ("style.drag_timeline", TIMELINE_HINT),
         ("value.style.transition", TRANSITION_HINT),
         ("value.style.rotate_axis", ROTATION_HINT),
         ("value.style.rotate", ROTATION_HINT),
@@ -80,7 +83,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         (FILTER_VALUE, link::UIKIT_FILTER_REPAIR),
         ("value.style.background_image", r#"On iOS and macOS, use one to four literal linear or radial gradients on a view, with percentage stops. On Android, use one linear gradient, as in background-image="linear-gradient(white, black)"."#),
         ("value.style.text_shadow", "Apply `text-shadow` to a single text label. Use `drop-shadow()` on a container."),
-        ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a textarea with `value` and an `input` handler that updates it, or use fixed sizing"),
+        ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a `textarea`, or on Android on an `input` with `-exact-text-axis=\"vertical\"`. Give it `value` and an `input` handler that updates it, or use fixed sizing"),
         ("value.style.resize", "use literal `resize=\"none\"` on a textarea or omit `resize` to leave sizing to layout"),
         ("value.style.scroll_behavior", r#"On iOS, set `scroll-behavior` to the literal "auto" or "smooth" on a `scroll`."#),
         ("style.scroll_behavior", "Omit `scroll-behavior` on this host. Use `scrollLeft` or `scrollTop` for an immediate update."),
@@ -220,6 +223,8 @@ fn minute_picker_supported(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 pub const SPINBUTTON_REPAIR: &str = "Write the role on a `column`, `row` or `view` with `tabindex=0` and a `keydown` handler for `ArrowUp` and `ArrowDown`, and without `press`.";
+/// iOS presents a list and its items, and says which button is selected (LLP 1172.015 E2).
+pub const OWN_SET_REPAIR: &str = "On iOS, write `role=\"list\"` on the outer element and `role=\"listitem\"` on each item, with a `button` in it that has `aria-selected`.";
 pub const DATE_TIME_REPAIR: &str =
     "Write literal values as YYYY-MM-DDTHH:mm and put min before max.";
 
@@ -359,6 +364,8 @@ pub struct Playback {
     /// The app follows or moves the player, which then watches its item.
     pub audio_reports: bool,
     pub audio_ticks: bool,
+    /// The app reads how loud its audio plays.
+    pub audio_level: bool,
     pub video_seek: bool,
     pub video_reports: bool,
     pub video_ticks: bool,
@@ -421,6 +428,8 @@ pub(crate) fn playback(
         "command.fastSeek",
         "Give fastSeek the id of a video or an audio.",
     ));
+    let audio_level = exact_core_plan::native_tables::reads_audio_level(plan, modules::reads_level)
+        .map_err(|repair| ("module.playbackLevel", repair))?;
     let policy = unlinked_video_policy(plan);
     let events = unlinked_video_events(plan);
     let picture = unlinked_video_picture(plan);
@@ -460,6 +469,7 @@ pub(crate) fn playback(
                 !n.handlers.is_empty() || last_prop(plan, &n, PropId::CurrentTime).is_some()
             }),
         audio_ticks: players().any(|n| ticks(&n)),
+        audio_level,
         video_seek: video_seek.is_some(),
         video_reports: events.is_some(),
         video_ticks: plan.nodes.iter().any(|n| !is_audio(&n) && ticks(&n)),
@@ -548,6 +558,9 @@ pub fn check_ios_plan(
     if let Err(message) = manifest.admit_data_actor(standalone, true) {
         refusals.push(app_error(Some("dataActor".into()), message, None));
     }
+    if let Err(message) = manifest.native_streams(plan, standalone) {
+        refusals.push(app_error(Some("event_streams".into()), message, None));
+    }
     if let Err(message) = build::clipboard::select(plan, &manifest.json, standalone) {
         refusals.push(app_error(Some("command.copyText".into()), message, None));
     }
@@ -580,6 +593,7 @@ pub fn check_ios_plan(
         ));
         check(exact_apple_stamp::classify::unlinked_atom_faces(plan));
         check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
+        check(exact_apple_stamp::classify::unlinked_pane_choice(plan));
         refusals.extend(
             exact_module_schema::local::standalone_ios_refusals(plan)
                 .map(|(message, fix)| app_error(Some("modules.send".into()), message, Some(fix))),
@@ -722,7 +736,7 @@ pub fn check_ios_plan(
         refusals.push(app_error(None, message, None));
     }
     if standalone && !check_links {
-        if let Err(message) = link::check_uikit_decorations(plan) {
+        if let Err(message) = link::check_decorations(plan, exact_core_plan::AdmissionHost::UIKit) {
             refusals.push(app_error(Some("prop.decorations".into()), message, None));
         }
         if let Err(message) = link::check_atoms(plan) {
@@ -770,7 +784,7 @@ fn style_binding(plan: &Plan, site: u32, name: &str) -> Option<exact_plan::Bindi
 }
 
 /// Styles the prebuilt development host refuses. `exact check ios` warns about each
-/// one that a standalone app draws, before `exact dev ios` stops on it.
+/// one that a standalone app draws.
 pub fn development_styles(plan: &Plan, canvas: bool) -> Vec<(AdmissionSite, String)> {
     let refused = |tier2| selection::style_refusals_for_product(plan, tier2, canvas);
     // Only a standalone app without a canvas links the inline text renderer.
@@ -892,6 +906,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
             ..Default::default()
         });
     }
+    let drags = contract::drags::refusals(plan);
     let faded: Vec<_> = link::progressive_blur_bindings(plan).collect();
     for (idx, node) in plan.nodes.iter().enumerate() {
         let node_id = NodesId(idx as u32);
@@ -925,6 +940,9 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                 "UIKit would scroll a box's own `progressive-blur` away with its content".into(),
                 "Put the material on a box around the one that scrolls, or on one over it.",
             );
+        }
+        for r in drags.iter().filter(|r| r.node == node_id) {
+            refuse(format!("host.ios.{}", r.key), r.message.into(), r.hint);
         }
         if !bridge && !node.handlers.is_empty() {
             for event in build::bridge_events(plan, &node) {
@@ -1066,6 +1084,19 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                                 key,
                                 "UIKit cannot present the `paragraph` role implied by `p`.".into(),
                                 "Replace `p` with `text` and keep its contents.",
+                            );
+                        } else if let Role::Listbox
+                        | Role::Tree
+                        | Role::Treeitem
+                        | Role::Grid
+                        | Role::Treegrid
+                        | Role::Row
+                        | Role::Gridcell = role
+                        {
+                            refuse(
+                                key,
+                                format!("UIKit cannot present `role=\"{name}\"`."),
+                                OWN_SET_REPAIR,
                             );
                         } else {
                             refuse(

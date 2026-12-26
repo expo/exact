@@ -588,7 +588,7 @@ fn simulator_extensions_link_the_declared_keychain_groups() {
         probe: None,
         selected_inputs: None,
         app_worlds: &BTreeMap::new(),
-        surface_calls: &BTreeMap::new(),
+        given: &Default::default(),
         two_contacts: false,
         delivery_json: None,
         auth: None,
@@ -682,7 +682,15 @@ component App:
         );
 
         write("app.contract", plain);
-        let refusal = Resident::preflight_interactive("dev", app.path()).unwrap_err();
+        let preview = Resident::preflight_interactive("dev", app.path());
+        if cfg!(target_os = "macos") {
+            assert!(matches!(
+                preview.unwrap().host,
+                InteractiveHost::Standalone(_)
+            ));
+            continue;
+        }
+        let refusal = preview.unwrap_err();
         let refusal = refusal.to_string();
         assert!(
             refusal.contains(&format!("host.ios.{field}"))

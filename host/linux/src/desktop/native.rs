@@ -12,6 +12,16 @@ use std::fmt::Write;
 #[cfg(feature = "glass-trial")]
 mod glass;
 
+/// GTK keeps a direction for each widget, so the parts of a control do not follow it by themselves.
+fn turn(widget: &Widget, direction: gtk4::TextDirection) {
+    widget.set_direction(direction);
+    let mut next = widget.first_child();
+    while let Some(child) = next {
+        turn(&child, direction);
+        next = child.next_sibling();
+    }
+}
+
 pub(super) struct DialogSlot {
     root: gtk4::Overlay,
     widgets: std::cell::OnceCell<DialogWidgets>,
@@ -188,7 +198,7 @@ pub(super) struct Native {
     pub child: Option<views::Mount>,
     pub widget: Widget,
     #[cfg(feature = "commands")]
-    pub select: Option<forms::Select>,
+    pub kept: Option<forms::Kept>,
     #[cfg(feature = "commands")]
     picker: Option<forms::picker::Field>,
     #[cfg(feature = "commands")]
@@ -216,6 +226,7 @@ pub(super) struct Native {
     /// None until the control first says whether it is expanded.
     expanded_state: Option<bool>,
     described: bool,
+    widget_facts: Option<Box<exact_core_engine::WidgetFacts>>,
     applying: LazyCell<Rc<Cell<bool>>>,
     edit: Option<Rc<FieldEdit>>,
     tint: Option<gtk4::CssProvider>,
@@ -470,6 +481,7 @@ mod hints;
 mod pressable;
 mod roles;
 mod rows;
+mod sets;
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
 pub(super) use fields::{editor, Editors};
@@ -510,7 +522,8 @@ impl Native {
         if !self.same_region(c) {
             return false;
         }
-        let canvas = cfg!(feature = "canvas-trial") && c.kind == Kind::Canvas;
+        let canvas =
+            cfg!(any(feature = "canvas-trial", feature = "surfaces")) && c.kind == Kind::Canvas;
         self.menu == c.menu
             && self.mouse_press == c.meta.mouse_press
             && self.asks_context == layers::asks_context(&c.meta)
@@ -563,11 +576,17 @@ impl Native {
             .as_ref()
             .map(|_| forms::picker::Field::new(target, tx.clone()));
         #[cfg(feature = "commands")]
-        let select = (c.kind == Kind::Select).then(|| forms::Select::new(target, tx.clone()));
+        let kept = forms::Kept::new(c.kind, target, &tx, &applying);
         #[cfg(feature = "providers")]
         let mut child = None;
         let fresh = revealed.is_none();
         let widget: Widget = match c.kind {
+            #[cfg(feature = "surfaces")]
+            Kind::Canvas if let Some(drawn) = &c.drawn => {
+                let view = mounts.surfaces.mount(c, drawn, &tx);
+                content = Some(view.clone().upcast());
+                view.upcast()
+            }
             #[cfg(feature = "canvas-trial")]
             Kind::Canvas => {
                 let layer = gtk4::Overlay::new();
@@ -596,9 +615,9 @@ impl Native {
                 picker.as_ref().unwrap().button.clone().upcast()
             }
             #[cfg(feature = "commands")]
-            Kind::Select => select.as_ref().unwrap().widget.clone().upcast(),
+            Kind::Select | Kind::Range => kept.as_ref().unwrap().widget(),
             #[cfg(feature = "commands")]
-            Kind::Checkbox | Kind::Switch | Kind::Range => {
+            Kind::Checkbox | Kind::Switch => {
                 forms::input(c.kind, target, tx.clone(), applying.clone())
             }
             #[cfg(feature = "reader")]
@@ -759,7 +778,7 @@ impl Native {
             #[cfg(feature = "reader")]
             reader,
             #[cfg(feature = "commands")]
-            select,
+            kept,
             #[cfg(feature = "commands")]
             picker,
             #[cfg(feature = "commands")]
@@ -788,6 +807,7 @@ impl Native {
             pressed_state: false,
             expanded_state: None,
             described: false,
+            widget_facts: None,
             applying,
             edit,
             tint: None,
@@ -839,6 +859,18 @@ impl Native {
             } else {
                 gtk4::TextDirection::None
             });
+        }
+        if matches!(
+            c.kind,
+            Kind::Range | Kind::Switch | Kind::Select | Kind::Progress
+        ) {
+            let direction = match c.rtl {
+                true => gtk4::TextDirection::Rtl,
+                false => gtk4::TextDirection::Ltr,
+            };
+            if w.direction() != direction {
+                turn(w, direction);
+            }
         }
         if self.content.is_some() {
             properties.push_str("padding: 0; border: 0;");
@@ -920,6 +952,10 @@ impl Native {
         if let Some(reader) = &mut self.reader {
             reader.present(c.document.as_deref());
         }
+        #[cfg(feature = "surfaces")]
+        if let Some(view) = w.downcast_ref::<surface::View>() {
+            view.apply(c);
+        }
         w.set_opacity(f64::from(c.meta.opacity.clamp(0., 1.)));
         let use_title = c.name.is_empty() && c.kind != Kind::Field;
         let name = if use_title { &c.title } else { &c.name };
@@ -954,6 +990,7 @@ impl Native {
         if described {
             spoken.update_property(&[Property::Description(&c.description)]);
         }
+        sets::apply(spoken, &mut self.widget_facts, c.meta.widget.as_deref());
         let selected = c.state & state::SELECTED != 0;
         let checked = c.state & state::CHECKED != 0;
         let pressed = c.state & state::PRESSED != 0;
@@ -971,6 +1008,10 @@ impl Native {
             Role::Tab | Role::Treeitem | Role::Option => {
                 w.update_state(&[State::Selected(Some(selected))])
             }
+            Role::Row | Role::Gridcell if selected => {
+                w.update_state(&[State::Selected(Some(true))])
+            }
+            Role::Row | Role::Gridcell => w.reset_state(gtk4::AccessibleState::Selected),
             Role::Radio | Role::Menuitemradio | Role::Menuitemcheckbox => {
                 w.update_state(&[State::Checked(tri(checked))])
             }
@@ -995,7 +1036,7 @@ impl Native {
         #[cfg(feature = "commands")]
         if let Some(form) = c.form.as_deref() {
             self.applying.set(true);
-            forms::apply(w, form);
+            forms::apply(w, form, self.kept.as_ref());
             self.applying.set(false);
         }
         if pressable.is_some_and(|button| button.update_caption(c, sources)) {

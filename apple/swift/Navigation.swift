@@ -279,10 +279,11 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     content.host = self
     content.tag = Int(entry.node)
     let sheet = entry.modal_group != 0 && entry.presentation == ScenePresentation.sheet.rawValue
-    content.backgroundColor =
-      sheet ? groupedSheetGround(self, entry.node) ?? .systemBackground : .systemBackground
     modalController.view = content
     controllers[entry.visit] = modalController
+    content.backgroundColor =
+      routeGround(self, entry.node) ?? (sheet ? groupedSheetGround(self, entry.node) : nil)
+      ?? .systemBackground
     routeTransition(self, entry, modalController)
     return modalController
   }
@@ -962,9 +963,15 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
               continue
             }
             let content = entry.view!
-            let clear = clear && entry === backingEntry
-            let background: UIColor = clear ? .clear : .systemBackground
-            if content.backgroundColor != background { content.backgroundColor = background }
+            let fill = routeGround(self, UInt32(clamping: content.tag))
+            let clear = clear && entry === backingEntry && fill == nil
+            let background: UIColor = fill ?? (clear ? .clear : .systemBackground)
+            if content.backgroundColor != background {
+              content.backgroundColor = background
+              #if NAV_CHROME
+                refreshBarGround(entry, UInt32(clamping: content.tag))
+              #endif
+            }
             if content.isOpaque == clear { content.isOpaque = !clear }
           }
         } else {
@@ -995,6 +1002,12 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       if !inserting, nav.view.frame != placedFrame { joinLayout(self, place) } else { place() }
     }
     if containersOnly { return }
+    #if ROUTED_PAINT
+      // UIKit's own transition changes the ground along with the pages.
+      if navigation.values.allSatisfy({ $0.transitionCoordinator == nil }) {
+        updateViewportGround()
+      }
+    #endif
     if tabbedDelta && orderParents.isEmpty { return }
     if let snapshot, !orderParents.isEmpty {
       for id in mountOrder(snapshot.all) {
@@ -1116,6 +1129,11 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     #endif
     let id = ObjectIdentifier(nav)
     let change = nav.transitionCoordinator
+    #if ROUTED_PAINT
+      change?.animate(alongsideTransition: { [weak self] _ in self?.updateViewportGround() }) {
+        [weak self] _ in self?.updateViewportGround()
+      }
+    #endif
     if let posted = postedPops[id], change.map(ObjectIdentifier.init) != posted {
       postedPops[id] = nil
     }
@@ -1249,6 +1267,7 @@ private func reportSheetInteraction(
   _: some UIView, _: ExactSceneEntry, _: UISheetPresentationController
 ) -> Int32 { 0 }
 private func groupedSheetGround(_: some UIView, _: UInt32) -> UIColor? { nil }
+private func routeGround(_: some UIView, _: UInt32) -> UIColor? { nil }
 private func updateFormSheetHeights(_: some UIView) {}
 @MainActor private func configureRouteSheet(
   _: some UIView, _: UInt32, _ nav: UINavigationController

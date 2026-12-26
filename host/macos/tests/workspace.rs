@@ -340,6 +340,9 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
     let end = plain.find("func applyMacSectionHeaders(").unwrap();
     let headers = &plain[start..end + plain[end..].find('\n').unwrap()];
     let swipe = &plain[plain.find("struct MacSwipe").unwrap()..];
+    let snap = &plain[plain.find("struct SnapRests").unwrap()..];
+    let last = snap.find("func snapMacScrollTarget(").unwrap();
+    let snap = &snap[..last + snap[last..].find('\n').unwrap()];
     let scroll_links = plain
         .lines()
         .filter(|line| {
@@ -419,6 +422,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             include_str!("../swift/TabStrip.swift"),
             include_str!("../swift/WorkspaceRules.swift"),
             &swipe[..swipe.find("\n}").unwrap() + 2],
+            snap,
             &scroll_links,
             include_str!("../swift/Scroll.swift"),
             include_str!("../swift/ScrollReports.swift"),
@@ -707,6 +711,52 @@ component Article:
         let (header, swift) = emit_links(&selected);
         assert_eq!(header.contains("set_split_width"), draggable);
         assert_eq!(swift.contains("class MacRouteDivider"), draggable);
+    }
+}
+
+#[test]
+fn only_an_app_that_names_a_pane_links_the_choice() {
+    use exact_macos::build::{emit_links, select_for_plan};
+    let (asks, plain) = (
+        r#"paneHidden(nav, "library")"#,
+        r#"splitCollapsed(nav, "library")"#,
+    );
+    for (command, read, choice) in [
+        ("chosen = true", plain, false),
+        (r#"hidePane("library")"#, plain, true),
+        (r#"showPane("library")"#, plain, true),
+        ("chosen = true", asks, true),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  library "/" split Library:
+    article "/article" Article
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      outlet
+component Library:
+  state chosen = false
+  action choose:
+    {command}
+  view:
+    button "Choose" press=choose
+component Article:
+  view:
+    text `${{{read}}}`
+"#
+        );
+        let config = MacosAppConfig::defaults_for("Library");
+        let selected = select_for_plan(&contract::compile(&source).unwrap(), &config, true);
+        let (header, swift) = emit_links(&selected);
+        assert_eq!(
+            header.contains("set_split_width"),
+            choice,
+            "{command} {read}"
+        );
+        for name in ["func addMacSidebarCommand", "func toggleSidebar"] {
+            assert_eq!(swift.contains(name), choice, "{name}: {command} {read}");
+        }
     }
 }
 

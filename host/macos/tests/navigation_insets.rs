@@ -12,6 +12,10 @@ mod scroll_sources;
 #[path = "links/dashes.rs"]
 mod dashes;
 
+#[cfg(target_os = "macos")]
+#[path = "links/loops.rs"]
+mod loops;
+
 static NAVIGATION: LazyLock<exact_plan::Plan> = LazyLock::new(|| {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-navigation/app.contract");
@@ -289,6 +293,7 @@ fn layout_transitions_follow_the_scroll_clip() {
         include_str!("../../../apple/transform/TransitionTiming.swift"),
         include_str!("../swift/LayoutViewport.swift"),
         include_str!("../swift/Transform.swift"),
+        include_str!("../swift/Pose.swift"),
         include_str!("../swift/Transitions.swift"),
         include_str!("ClippedTransitions.swift"),
     ]

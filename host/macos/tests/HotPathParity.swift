@@ -154,7 +154,7 @@ final class SceneTextView: SceneIdentifiedView, MacAccessibilityLeaf {
     text: String, font: NSFont, lightInk: UInt32, darkInk: UInt32, hasInk: Bool,
     alignment: NSTextAlignment, decoration: UInt32, spacing: Float, lineHeight: CGFloat?,
     clamp: Int, ellipsis: Bool, keepsEnd: Bool, whitespace: UInt32, paint: ExactScenePaint?,
-    runs: MacInlineRuns, insets: NSEdgeInsets, smoothing: MacSmoothing
+    runs: MacInlineRuns, insets: NSEdgeInsets, smoothing: MacSmoothing, language: TextLanguage
   ) {
     configurations += 1
   }
@@ -255,8 +255,14 @@ final class TestBackdrop: NSView {}
 func isAppBackdropSubview(_ v: NSView) -> Bool { v is TestBackdrop }
 func isFormControlSceneKind(_ kind: UInt32) -> Bool { false }
 func macHeaderCovered(_ s: Snapshot, _ id: UInt32) -> Bool { false }
+func macInStatusBar(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func macTabRanksChanged(_ r: Revision, _ before: Snapshot) -> Bool { false }
 func macListStopsChanged(_ r: Revision, _ before: Snapshot) -> Bool { false }
+func macPaneHidden(_ e: ExactSceneEntry) -> Bool { false }
+func macPaneSuccessor(_ e: [ExactSceneEntry], _ v: Set<UInt32>, _ f: (UInt32) -> Bool) -> UInt32? {
+  nil
+}
+@MainActor func enterMacPage(_ h: SessionView, _ page: UInt32, _ target: UInt32) -> Bool { false }
 func restoreMacCovers(_ h: SessionView, _ s: Snapshot, _ r: Revision, _ i: inout [UInt32]) {}
 func refreshShownAuthority(_ s: UnsafeMutableRawPointer, _ snap: Snapshot) {}
 func syncAppDialogs(_ h: SessionView, _ s: Snapshot, _ r: Revision) {}
@@ -276,6 +282,10 @@ func appRowRecycleContainsOld(_ plan: Int, _ id: UInt32) -> Bool { false }
 @MainActor func retireAppBoxShadow(_ h: SessionView, _ id: UInt32) { h.shadows.retire(id) }
 func addGlyphTextTouched(_ set: inout Set<UInt32>, _ r: Revision) {}
 func addVectorTouched(_ set: inout Set<UInt32>, _ r: Revision, _ s: Snapshot) {}
+struct TextLanguage: Hashable {}
+func textLanguage(_ s: Snapshot, _ id: UInt32) -> TextLanguage { TextLanguage() }
+func withLanguages(_ nodes: [UInt32], _ r: Revision) -> [UInt32] { nodes }
+func showLanguage(_ f: MacButtonFace, _ s: Snapshot, _ id: UInt32) {}
 func isAppToolbarChromeNode(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func nameMacText(_ view: NSView, _ s: Snapshot, _ id: UInt32) {}
 func macSuppressesFocusRing(_ flags: UInt32) -> Bool { false }
@@ -442,9 +452,6 @@ func resolveMacFont(
   _ size: CGFloat, _ weight: UInt32, _ slant: UInt32, _ numeric: UInt32, _ family: UInt32
 ) -> NSFont { NSFont.systemFont(ofSize: size) }
 func macClippedRowImage(_ v: NSView) -> Bool { false }
-func snapMacScrollTarget(_ h: SessionView, _ id: UInt32, _ sc: SceneScrollView, _ p: CGPoint)
-  -> CGPoint
-{ p }
 func queryAppScrollQuiet(
   _ s: UnsafeMutableRawPointer, _ id: UInt32, _ lo: UnsafeMutablePointer<Double>,
   _ hi: UnsafeMutablePointer<Double>

@@ -1364,8 +1364,12 @@ session_jni!(Java_exact_android_LocalCalls_complete(
     env, session: &mut Session,
     id: JLong,
     reply: JByteArray,
+    target_gone: JBoolean,
     now: JLong,
 ) -> JBoolean, fallback(0) {
+    if target_gone != 0 {
+        return session.lose_command_target(id as u64, now as u64) as JBoolean;
+    }
     // Kotlin sends null for a call that failed.
     let bytes = if reply.is_null() {
         None

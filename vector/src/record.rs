@@ -223,7 +223,7 @@ impl Dynamic {
     }
 
     /// The shape that a bound outline or stroke metric changes.
-    fn shape(self) -> Option<u16> {
+    pub fn shape(self) -> Option<u16> {
         match self {
             Self::Fill | Self::Stroke | Self::Color => None,
             Self::Path(n)
@@ -303,6 +303,17 @@ pub struct Motion {
 
 pub type Clips = std::collections::BTreeMap<u16, Vec<Outline>>;
 
+/// The nodes that draw one element inside a loop. The host copies them for each such element in
+/// the scene. A loop has a group in the record, which is the parent of its outermost parts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Part {
+    /// The plan node of the element.
+    pub site: u32,
+    pub node: u16,
+    /// A shape whose fill and stroke have a layer each has a group before them.
+    pub nodes: u8,
+}
+
 /// A gradient that replaces the one paint of its shape node.
 ///
 /// Colours are interpolated in sRGB without premultiplying them by alpha, SVG 2
@@ -330,11 +341,13 @@ pub struct Stop {
 /// ```text
 /// record  := flags:u8 align:u8 nodes:u16 rows:u16 [viewBox:4f32] [label:u16 len, utf8]
 ///            node* row* [clipCount:u16 clip*] [gradientCount:u16 gradient*]
+///            ... [partCount:u16 part*]
 /// clip    := target:u16 count:u16 (kind:u8 evenOdd:u8 transform:6f32 geometry)*
 /// gradient := target:u16 radial:u8 stops:u16 matrix:6f32 (offset:f32 opacity:f32 paint)*
 /// flags   := 1 viewBox | 2 slice | 4 label | 8 static clips | 16 gradients | 32 system colours
 ///            (8, 16 and 32 UIKit catalogue only)
-/// align   := 0 none | 1 + x + 3y (x, y in 0..3)
+/// align   := (0 none | 1 + x + 3y (x, y in 0..3)) | 128 parts of loops (Apple catalogues only)
+/// part    := node:u16 nodes:u8 site:u32
 /// node    := parent:u16 (0xffff none) kind:u8 (0 group 1 path 2 ellipse 3 rect)
 ///            bits:u8 [transform:6f32] [opacity:f32] shape?
 /// bits    := 1 transform | 2 opacity | 4 even-odd | 8 stroke | 16 dashes
@@ -598,6 +611,20 @@ pub(crate) fn append_path_lengths(o: &mut Vec<u8>, lengths: &[(u16, f32)]) -> Re
     Ok(())
 }
 
+/// Appends the parts of loops and sets the high bit of the alignment, which a reader without them refuses.
+pub(crate) fn append_parts(o: &mut Vec<u8>, parts: &[Part]) -> Result<(), String> {
+    if !parts.is_empty() {
+        o[1] |= 128;
+        o.extend(u16::try_from(parts.len()).map_err(|_| "too many shapes in loops")?.to_le_bytes());
+        for part in parts {
+            o.extend(part.node.to_le_bytes());
+            o.push(part.nodes);
+            o.extend(part.site.to_le_bytes());
+        }
+    }
+    Ok(())
+}
+
 /// Checked binary encoding; refuses any record that exceeds the wire format's integer limits.
 pub fn try_encode(r: &Record) -> Result<Vec<u8>, String> {
     let mut o = Vec::new();
@@ -693,12 +720,20 @@ pub fn check_dash_budget(g: &Geometry, dashes: &[f32]) -> Result<(), &'static st
 
 /// Validates a binary vector record against runtime security ceilings without panicking.
 pub fn validate_runtime_wire(bytes: &[u8]) -> Result<(), &'static str> {
-    parse_runtime::<false>(bytes).map(|_| ())
+    parse_runtime::<false, false>(bytes).map(|_| ())
 }
 
 /// Decodes and validates a binary vector record against runtime security ceilings without panicking.
 pub fn decode_runtime(bytes: &[u8]) -> Result<Record, &'static str> {
-    parse_runtime::<true>(bytes).map(|r| r.expect("record built"))
+    parse_runtime::<true, false>(bytes).map(|r| r.expect("record built").0)
+}
+
+/// A record with the `pathLength` of its shapes that follow state.
+type Baked = (Record, Vec<(u16, f32)>);
+
+/// Reads a record of an app's own catalogue, which can bind its shapes, under the same ceilings.
+pub(crate) fn decode_drawing(bytes: &[u8]) -> Result<Baked, &'static str> {
+    parse_runtime::<true, true>(bytes).map(|r| r.expect("record built"))
 }
 
 #[inline]
@@ -723,7 +758,7 @@ fn read_coords<const N: usize>(bytes: &[u8], at: &mut usize) -> Result<[f32; N],
     Ok(out)
 }
 
-fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'static str> {
+fn parse_runtime<const BUILD: bool, const SHAPES: bool>(bytes: &[u8]) -> Result<Option<Baked>, &'static str> {
     if bytes.len() > RUNTIME_MAX_WIRE_BYTES {
         return Err("vector wire exceeds 64 KiB budget");
     }
@@ -736,7 +771,7 @@ fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'st
         v.is_finite().then_some(v).ok_or("non-finite float")
     };
     let flags = u8r(&mut at)?;
-    let align = match (flags, u8r(&mut at)?) {
+    let align = match (if SHAPES { flags & !128 } else { flags }, u8r(&mut at)?) {
         (0..=7, 0) => Align::None,
         (0..=7, b @ 1..=9) => Align::Fit((b - 1) % 3, (b - 1) / 3),
         _ => return Err("unknown flags or alignment"),
@@ -765,6 +800,7 @@ fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'st
     // Each parent needs only its depth and one high bit to mark a shape.
     let mut meta = [0u8; RUNTIME_MAX_NODES];
     let mut nodes: Vec<Node> = Vec::with_capacity(usize::from(BUILD) * count.min((bytes.len() - at) / 4));
+    let mut moving = std::collections::BTreeSet::new();
     let mut total_segs = 0usize;
     for i in 0..count {
         let parent_raw = u16r(&mut at)?;
@@ -805,7 +841,7 @@ fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'st
                 if !(1.0..=RUNTIME_MAX_MITER_LIMIT).contains(&s.miter) {
                     return Err("miter limit out of [1, 10]");
                 }
-                if bits & 128 != 0 {
+                if bits & 128 != 0 && !SHAPES {
                     return Err("moving dashes need a baked record");
                 }
                 if bits & 16 != 0 {
@@ -867,7 +903,14 @@ fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'st
                 }
                 _ => return Err("unknown node kind"),
             };
-            check_dash_budget_parts(path_len, dash_count, dash_period, neg_dash)?;
+            if bits & 128 == 0 {
+                check_dash_budget_parts(path_len, dash_count, dash_period, neg_dash)?;
+            } else if neg_dash {
+                return Err("stroke-dasharray entry must be finite and non-negative");
+            } else {
+                // They are counted with the values of the shape.
+                moving.insert(i as u16);
+            }
             s.geometry = geometry;
             BUILD.then_some(s)
         } else {
@@ -884,14 +927,48 @@ fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'st
     for _ in 0..row_count {
         let site = u32r(&mut at)?;
         const ROWS: [Dynamic; 3] = [Dynamic::Fill, Dynamic::Stroke, Dynamic::Color];
-        let what = ROWS.get(usize::from(u8r(&mut at)?)).copied().ok_or("invalid runtime vector row")?;
+        const SHAPE_ROWS: [fn(u16) -> Dynamic; 6] = [
+            Dynamic::Path,
+            Dynamic::Radius,
+            Dynamic::StrokeWidth,
+            Dynamic::StrokeOpacity,
+            Dynamic::DashOffset,
+            Dynamic::Dashes,
+        ];
+        let tag = usize::from(u8r(&mut at)?);
+        let what = match (ROWS.get(tag), SHAPE_ROWS.get(tag.wrapping_sub(3))) {
+            (Some(what), _) => *what,
+            (None, Some(what)) if SHAPES => {
+                let n = u16r(&mut at)?;
+                if usize::from(n) >= count || meta[usize::from(n)] & 0x80 == 0 {
+                    return Err("a row for no shape");
+                }
+                what(n)
+            }
+            _ => return Err("invalid runtime vector row"),
+        };
         if BUILD {
             rows.push(Row { site, what });
         }
     }
-    (at == bytes.len())
-        .then(|| BUILD.then_some(Record { view_box, align, slice: flags & 2 != 0, label, nodes, rows }))
-        .ok_or("trailing bytes")
+    let mut path_lengths = Vec::new();
+    if flags & 128 != 0 {
+        for _ in 0..u16r(&mut at)? {
+            let (n, units) = (u16r(&mut at)?, f32r(&mut at)?);
+            if !rows.iter().any(|row: &Row| row.what.shape() == Some(n)) || units <= 0.0 {
+                return Err("a path length for no bound shape");
+            }
+            path_lengths.push((n, units));
+        }
+    }
+    if at != bytes.len() {
+        return Err("trailing bytes");
+    }
+    let record = Record { view_box, align, slice: flags & 2 != 0, label, nodes, rows };
+    if SHAPES && moving != record.live_dashes() {
+        return Err("moving dashes need a row of their shape");
+    }
+    Ok(BUILD.then_some((record, path_lengths)))
 }
 
 /// `o` starts with the flags of the record.

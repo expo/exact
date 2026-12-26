@@ -40,9 +40,10 @@ pub(super) fn select(
     id: u32,
     bounds: Rect,
     clip: Clip,
-    (disabled, palette, alpha): (bool, Palette, u32),
+    (palette, alpha, flags): (Palette, u32, u32),
     native: &mut impl Native,
 ) {
+    let (disabled, rtl) = (flags & flag::DISABLED != 0, flags & flag::LAYOUTRTL != 0);
     let grid = native.grid();
     let rect = grid.rect(bounds);
     let shape = grid.radii([(4, 4); 4]);
@@ -66,12 +67,13 @@ pub(super) fn select(
         MARK,
         MARK,
     );
-    let device = grid.rect(mark);
+    let device = grid.rect(mark.mirror(bounds, rtl));
     bend(frame, device, inside, faded(ink, alpha), CHEVRON);
     let choices = exact_core_engine::forms::Choices::read(view.snapshot, id);
     let shown = choices.and_then(|c| Some(c.options.get(c.selected?)?.title.clone()));
     let text = shown.unwrap_or_default();
     let place = Rect::new(bounds.x + 9, bounds.y, bounds.w - MARK - 24, bounds.h);
+    let place = place.mirror(bounds, rtl);
     let label = Label {
         id,
         face: id,
@@ -88,7 +90,10 @@ pub(super) fn select(
     if !native.label(view, frame, label, &mut None) {
         let at = grid.rect(place);
         let top = at.y + (at.h - font::LINE as i32) / 2;
-        frame.text(&text, at.x, top, 1, grid.clip(label.clip), label.ink);
+        // A title that is too long goes past the edge that its direction leads to.
+        let spare = at.w - font::width(&text) as i32;
+        let left = at.x + if rtl { spare } else { 0 };
+        frame.text(&text, left, top, 1, grid.clip(label.clip), label.ink);
     }
 }
 
@@ -98,10 +103,10 @@ pub(super) fn draw(
     grid: Grid,
     bounds: Rect,
     clip: Clip,
-    (switch, on, disabled): (bool, bool, bool),
-    palette: Palette,
-    alpha: u32,
+    (switch, on): (bool, bool),
+    (palette, alpha, flags): (Palette, u32, u32),
 ) {
+    let disabled = flags & flag::DISABLED != 0;
     let rect = grid.rect(bounds);
     let clip = grid.clip(clip.within(bounds));
     let line = grid.widths(bounds, [1; 4]);
@@ -131,6 +136,7 @@ pub(super) fn draw(
             false => rect.x + gap,
         };
         let knob = Rect::new(x, rect.y + gap, side, side);
+        let knob = knob.mirror(rect, flags & flag::LAYOUTRTL != 0);
         let ink = if on { mark } else { edge };
         frame.fill(knob, [(side / 2, side / 2); 4], clip, ink);
     } else if on {
@@ -145,8 +151,7 @@ pub(super) fn progress(
     bounds: Rect,
     clip: Clip,
     done: Option<f32>,
-    palette: Palette,
-    alpha: u32,
+    (palette, alpha, flags): (Palette, u32, u32),
 ) {
     let clip = grid.clip(clip.within(bounds));
     let accent = faded(palette.tone(Tone::Accent, [0x0067c0ff, 0x60cdffff]), alpha);
@@ -176,5 +181,6 @@ pub(super) fn progress(
     let round = [(track.h / 2, track.h / 2); 4];
     frame.fill(track, round, clip, faded(rail, alpha));
     let w = (track.w as f32 * done).round() as i32;
-    frame.fill(Rect { w, ..track }, round, clip, accent);
+    let done = Rect { w, ..track }.mirror(track, flags & flag::LAYOUTRTL != 0);
+    frame.fill(done, round, clip, accent);
 }

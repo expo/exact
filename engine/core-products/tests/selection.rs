@@ -8,6 +8,8 @@ use exact_engine_api::*;
 use exact_plan::Plan;
 use exact_scene::Snapshot;
 
+#[path = "support/android_cases.rs"]
+mod android_cases;
 #[path = "support/borders.rs"]
 mod borders;
 #[path = "support/indexed.rs"]
@@ -773,7 +775,7 @@ fn responsive_font_inherits_and_follows_viewport_and_reader_settings() {
     let first = admitted.boot(inputs(1), space, "/", 0.).unwrap();
     let carry = first.extract_terminal_carry(&first.snapshot_root_slot_inits(), Default::default());
     let (restored, _, _) = admitted
-        .boot_terminal_with_carry(inputs(2), space, "/", 0., &carry)
+        .boot_terminal_with_carry(inputs(2), space, "/", 0., Default::default(), &carry)
         .unwrap();
     for session in [&first, &restored] {
         assert_eq!(session.core().layout_env(), Some(&env));
@@ -1118,6 +1120,28 @@ mod outline;
 #[path = "support/visibility.rs"]
 mod visibility;
 
+/// The links that a build generates admit the app that they were generated for.
+#[test]
+fn an_android_product_admits_a_property_that_only_android_reads() {
+    for (name, plan) in android_cases::products() {
+        macro_rules! missing {
+            ($($case:literal),*) => {
+                match name {
+                    $($case => {
+                        const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/", $case, ".links.rs"));
+                        LINKS.admit_linked_on::<{ LINKS.data.is_some() }, { LINKS.selection() }>(
+                            exact_core_plan::AdmissionHost::AndroidCanvas, &plan, |_, _| {},
+                        ).unwrap().missing
+                    })*
+                    _ => panic!("no product for {name}"),
+                }
+            }
+        }
+        let missing = missing!("vertical", "vertical-branch");
+        assert!(missing.is_empty(), "{name}: {missing:?}");
+    }
+}
+
 #[test]
 fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
     let mut failures = vec![];
@@ -1230,11 +1254,6 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
         exact_core_plan::VIEWPORT_MINIMA,
         "layout.positioned-viewport-geometry"
     );
-    pair!(
-        "caption",
-        exact_core_plan::CENTERED_CAPTION,
-        "layout.button-text-direction"
-    );
     pair!("hidden-text", HIDDEN_TEXT, "style.visibility");
     pair!("display-length", GUARD_CALLS, "style-binding.computed");
     assert_eq!(
@@ -1246,7 +1265,6 @@ fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {
             | LISTS
             | MUTATION_OWNERS
             | exact_core_plan::VIEWPORT_MINIMA
-            | exact_core_plan::CENTERED_CAPTION
             | GUARD_CALLS
     );
     // The same bit selects the regional reader in a product with keyed rows.

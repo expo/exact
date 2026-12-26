@@ -3,7 +3,9 @@
 package dev.exact.sdui
 
 import android.content.Context
+import android.content.DialogInterface
 import android.os.Build
+import android.os.SystemClock
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -136,7 +138,7 @@ class ExactSduiBridge(
                 setContentView(
                     TextView(context).apply { text = "Update Android System WebView to open this." }
                 )
-                setOnDismissListener { if (activeSheet === it) activeSheet = null }
+                setOnDismissListener(::sheetClosed)
                 show()
             }
             return
@@ -190,6 +192,8 @@ class ExactSduiBridge(
                 }
             }
         }
+        var start = 0L
+        var count = 0
         // The sandbox gives the document an opaque origin, which no origin rule can name.
         WebViewCompat.addWebMessageListener(
             webView,
@@ -199,7 +203,13 @@ class ExactSduiBridge(
             if (isMainFrame && message.type == WebMessageCompat.TYPE_STRING) {
                 val data = message.data ?: return@addWebMessageListener
                 if (data.toByteArray(Charsets.UTF_8).size <= 4096) {
-                    onWidgetEvent(data)
+                    val now = SystemClock.uptimeMillis()
+                    if (now - start >= 1000) {
+                        start = now
+                        count = 0
+                    }
+                    count += 1
+                    if (count <= 64) onWidgetEvent(data)
                 }
             }
         }
@@ -210,8 +220,7 @@ class ExactSduiBridge(
             setContentView(webView)
             setOnDismissListener {
                 webView.destroy()
-                nativeDismissArtifactSheet(handle)
-                activeSheet = null
+                sheetClosed(it)
             }
         }
         activeSheet = dialog
@@ -219,8 +228,16 @@ class ExactSduiBridge(
     }
 
     fun dismissArtifactSheet() {
-        activeSheet?.dismiss()
+        val sheet = activeSheet ?: return
+        sheet.dismiss()
+        sheetClosed(sheet)
+    }
+
+    /** A dialog calls its listener later, when the next sheet can already be open. */
+    private fun sheetClosed(sheet: DialogInterface) {
+        if (activeSheet !== sheet) return
         activeSheet = null
+        nativeDismissArtifactSheet(handle)
     }
 
     override fun close() {

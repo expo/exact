@@ -179,6 +179,38 @@ component App:
 
 The room follows the reader's text size, a `line-height` that the element sets, and a font that changes under the same text. `min-height="calc(2lh + 4px)"` adds to it. `line-clamp` stays a limit of its own: without it a longer text takes the lines it needs. In a terminal app `lh` is one row of cells. In other properties, such as `gap`, `1lh` is 16 px.
 
+### Shrink a text to its box
+
+`text-fit="shrink 50%"` draws a text that is too large for its box at the largest size that fits, down to half of its font size.
+
+```contract
+component App:
+  state sentence = "A long flashcard sentence that wraps across lines and should shrink to fit"
+  view:
+    column width=200 gap=12 padding=16:
+      text "1,204,331 ml" font-size="2rem" white-space="nowrap" text-fit="shrink 50%"
+      text sentence font-size="1.5rem" line-clamp=2 text-fit="shrink 50%"
+      text sentence font-size="1.5rem" max-height="4rem" text-fit="shrink 50%"
+```
+
+| Host | A line with `white-space="nowrap"` | A text that wraps |
+|---|---|---|
+| iOS, macOS | shrinks | shrinks |
+| Web | shrinks | keeps its font size and is cut off |
+| Android, Linux, Windows | shrinks | `exact check` refuses `text-fit` |
+
+On iOS and macOS, a text that wraps shrinks until three things hold:
+
+- It has no more lines than its `line-clamp`.
+- It is no higher than its box, if the box has a `height` or a `max-height`. In a `column` of a fixed height, `min-height=0` on the text lets the column bound it.
+- No word is wider than the box, unless `overflow-wrap` lets a word break.
+
+A text that is still too large at the limit is cut off there. The `text` elements inside a paragraph shrink by the same share as the paragraph. `exact check` refuses `markup` and images in it. The size follows the words, the box and the reader's text size.
+
+The host measures a text that wraps 15 to 35 times to find its size, and again only when one of these changes. In a virtualized list, that happens for the rows near the screen.
+
+For a web app, choose a `font-size` that fits a text that wraps. `exact check web` names the first such text with a `line-clamp`, a `height` or a `max-height`.
+
 ### Fit a corner to the box around it
 
 On iOS, macOS, Android, Linux and Windows, `border-radius="-exact-concentric"` gives a box corners that run parallel to the corners of the card it stands in.
@@ -389,8 +421,7 @@ This app passes `exact check` on the web, iOS, macOS and Android, so one style s
 | `:active` with `opacity` or `scale` | Yes | Yes | Yes | Yes | Refused |
 | `:active` with `color` or `cursor` | Yes | Refused | Refused | Refused | Refused |
 | `:active` with `#name:`, a child's rows | Yes | Yes | Not yet | Yes | Refused |
-| `:disabled`, `:checked` on a literal, such as `disabled=true` | Yes | Yes | Yes | Yes | Yes |
-| `:disabled`, `:checked` on state, such as `aria-pressed=bold` | Refused | Yes | Yes | Yes | Yes |
+| `:disabled`, `:checked` | Yes | Yes | Yes | Yes | Yes |
 
 ### A child in its parent's state
 
@@ -635,7 +666,7 @@ The button is as wide as the longest of these titles and its own, in its current
 - `symbol:sf/<name>` names an SF Symbol. If the name matches a Forma icon or a role, the compiler uses that icon or role and warns with `lower-symbol-alias`. For example, `symbol:sf/gearshape` becomes `symbol:settings`. For other SF Symbols, `exact check` warns with `lower-symbol-platform` about hosts listed under `host` in `app.json` that leave the image blank. `exact check <host>`, such as `exact check web`, limits this warning to that host.
 - `symbol:icon.<name>` is an icon token from the `icons` block of `app.forma` (see [Design tokens with Forma](forma.md)), such as `icon.split = icon(sf "rectangle.split.2x1", svg "icons/split.svg")`. `sf` names an SF Symbol, and `svg` names a file under `assets/` by its path there.
 
-On iOS and macOS, a symbol that points along the line, such as `symbol:forward-chevron`, points left under `direction="rtl"`. On Linux, `symbol:back` and `symbol:forward` turn around there too.
+On iOS and macOS, a symbol that points along the line, such as `symbol:forward-chevron`, points left under `direction="rtl"`, in a native button too. On Linux, `symbol:back` and `symbol:forward` turn around there too.
 
 To change a symbol, write each one in the image's source, as in `image (liked ? "symbol:heart-fill" : "symbol:heart") alt=""`. On the web, the name can also come from [a state, a record](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) or a function call. To choose between a symbol and a file, use two images and an `if`, because the web can refuse a source that lists both.
 
@@ -693,6 +724,10 @@ component App:
 ```
 
 The inner column has 12px of padding and 8px of margin on the right, with 4px of padding on the left. Changing the outer column to `direction="ltr"` swaps the sides.
+
+An app can compute the value, as in `direction=(arabic ? "rtl" : "ltr")`. An open page then turns when `arabic` changes. On iOS and macOS the page keeps its scroll position, and a field that a person is editing keeps the focus and the text.
+
+On the web, iOS, macOS, Android, Linux and Windows, `direction="rtl"` also mirrors sliders, progress bars and switches. A slider then has its lowest value at the right, and a drag to the left raises the value. On iOS, macOS, Linux and Windows it mirrors selects too, and from iOS 17 on the two buttons of a stepper.
 
 To set one side, use `padding-inline-start`, `padding-inline-end`, `margin-inline-start` or `margin-inline-end`. For a positioned element, use `inset-inline-start` or `inset-inline-end`. Keep each pair in one coordinate system. For example, `margin-inline-start` can share an element with `margin-top`, but either `margin-left` or `margin-right` could address the same edge.
 

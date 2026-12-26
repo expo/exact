@@ -145,6 +145,23 @@ pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
             }
         }
     }
+    for (i, name) in value["multiTouchWorlds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        if let Some(name) = name
+            .as_str()
+            .filter(|name| value["worlds"].get(name).is_none())
+        {
+            issues.add(
+                "manifest-value",
+                format!("/multiTouchWorlds/{i}"),
+                format!("Declare `{name}` in `worlds` or remove it from `multiTouchWorlds`."),
+            );
+        }
+    }
     if value.pointer(super::Manifest::ANDROID_MINIMUM).is_some() {
         let world = value.pointer("/worlds/world").is_some();
         if let Err(why) = super::Manifest::android_minimum(value, world, None) {

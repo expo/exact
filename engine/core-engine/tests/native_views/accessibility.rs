@@ -64,6 +64,71 @@ fn advisory_updates_use_the_selected_property() {
     }
 }
 
+#[cfg(exact_access_options)]
+#[test]
+fn the_other_names_of_a_button_follow_its_description() {
+    let plan = contract::compile(include_str!(
+        "../../../../apple/tool/tests/accessibility/input-labels.contract"
+    ))
+    .unwrap();
+    let names = ["play", "clear", "next"];
+    let (mut engine, mut scene, nodes) = mount(plan, &names);
+    let hint = if cfg!(exact_host_appkit) {
+        "\0Word audio"
+    } else {
+        "Word audio"
+    };
+    let first = "\u{1}Play%20pronunciation\nListen%2C%20now%3A%20100%25\n\
+        %E3%82%82%E3%81%86%E4%B8%80%E5%BA%A6\n";
+    for (press, labels) in [(None, first), (Some(0), "\u{1}Stop\n"), (Some(1), "")] {
+        if let Some(button) = press {
+            let press = Event::Press {
+                node: nodes[button],
+            };
+            assert_eq!(engine.post(press), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            apply_next(&mut engine, &mut scene);
+        }
+        let row = |node| {
+            let row = scene.row::<exact_scene::AdvisoryTitle>(node);
+            row.map(|r| r.1.to_string())
+        };
+        assert_eq!(row(nodes[0]), Some(format!("{hint}{labels}")));
+        assert_eq!(row(nodes[1]).as_deref(), Some("\u{1}Plain%20names\n"));
+        assert_eq!(row(nodes[2]), None);
+    }
+}
+
+#[cfg(all(exact_access_options, not(exact_host_appkit)))]
+#[test]
+fn the_start_of_a_touch_follows_the_page() {
+    let plan = contract::compile(include_str!(
+        "../../../../apple/tool/tests/accessibility/activation-point.contract"
+    ))
+    .unwrap();
+    let (mut engine, mut scene, nodes) = mount(plan, &["wave", "marker", "back", "take"]);
+    for share in ["0.8", "0.25"] {
+        let row = |node| {
+            let row = scene.row::<exact_scene::AdvisoryTitle>(node);
+            row.map(|r| r.1.to_string())
+        };
+        let wave = format!("\u{1}\u{1}{share} 0 0.4 0");
+        assert_eq!(row(nodes[0]), Some(wave));
+        assert_eq!(row(nodes[1]).as_deref(), Some("\u{1}\u{1}1 0 0 8"));
+        assert_eq!(row(nodes[2]), None);
+        // A plain text has its own access row, and a place that is no point leaves the middle.
+        let take = (share == "0.8").then_some("\u{1}\u{1}0 0 1 0");
+        assert_eq!(row(nodes[3]).as_deref(), take);
+        assert!(scene.row::<exact_scene::Authored>(nodes[3]).is_some());
+        if share == "0.8" {
+            let press = Event::Press { node: nodes[2] };
+            assert_eq!(engine.post(press), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            apply_next(&mut engine, &mut scene);
+        }
+    }
+}
+
 #[test]
 fn a_stepper_moves_by_whole_steps_and_stops_at_the_last() {
     use exact_scene::{FormControl, Text};
@@ -139,6 +204,29 @@ fn an_own_spinbutton_speaks_its_text_or_its_number() {
         apply_next(&mut engine, &mut scene);
         assert_eq!(scene.row::<Text>(boxes.node).unwrap().1, spoken);
     }
+}
+
+#[test]
+fn only_an_alert_that_asks_for_it_is_critical() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      dialog id="plain" role="alertdialog" aria-label="Delete?" testId="plain":
+        text "The row goes."
+        button "Cancel" commandfor="plain" command="close"
+      dialog id="lost" role="alertdialog" -exact-severity="critical" aria-label="Quit?" testId="lost":
+        text "The last save failed."
+        button "Cancel" commandfor="lost" command="close"
+"#,
+    )
+    .unwrap();
+    let (_, scene, nodes) = mount(plan, &["plain", "lost"]);
+    let critical = |node: u32| {
+        let row = scene.row::<exact_scene::Authored>(node).unwrap().0;
+        row.state & exact_scene::state::CRITICAL != 0
+    };
+    assert_eq!([0, 1].map(|i| critical(nodes[i])), [false, true]);
 }
 
 /// Bit 9 says that there is a neutral value, and bits 10 to 31 say where on the track it is.

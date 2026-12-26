@@ -79,6 +79,8 @@ component App
 - `scroll-snap-align` is `"start"`, `"center"` or `"end"`. `scroll-padding` moves the edges.
 - `scroll-snap-stop="always"` stops a flick at the next element: the web, iOS and Android.
   `exact check` refuses it for macOS, Linux and Windows, which take the other two.
+- `scrollsnapchange=settled` tells an action which element the scroll came to rest on:
+  `action settled(e: SnapEvent)` reads `e.snapTargetInline?.id`. The web and Android.
 
 ## rich-text: a highlighted or pressable word in a paragraph
 names: runs, highlight, attributed-string, inline-link
@@ -271,8 +273,10 @@ test "a course is picked"
 - In a test or a drive, `type` picks an option by its `value`; a tap does not open the menu.
 - An option whose `value` is `""` stands for none chosen ("None", "Choose…"). Two to five
   short options are a `choice` (a segmented control).
-- On the web, `optgroup label="Installed"` around some of the options puts them under a
-  heading in the menu, and its `disabled` disables them all. The other hosts refuse it.
+- On the web, iOS and macOS, `optgroup label="Installed"` around some of the options puts them
+  under a heading in the menu, and its `disabled` disables them all. A second `text` in an
+  option stands under its title in the menu (on the web, beside it), and the option then needs
+  a `value`. The other hosts refuse both.
 - A `select` is no wider than what holds it (an implied `max-width: 100%`), however long its
   options. Beside a label in a row it keeps its width until the row is full: let the row
   wrap (`flex-wrap="wrap"`), or give the select `min-width=0` to shrink with the row.
@@ -1318,7 +1322,7 @@ A test opens one with `tap "sort"`, a long-press one with `tap "row-1" contextme
 taps the item. A row whose `popovertarget` names another menu is its submenu.
 
 ## search: the bar's search field, filtering a list or querying a server, and a search tab
-names: searchable, searchbar, search-bar, UISearchBar, UISearchController, search bar, search field, hidesSearchBarWhenScrolling, hideWhenScrolling, sticky search, search tab, UISearchTab, Tab(role: .search), automaticallyActivatesSearch
+names: searchable, searchbar, search-bar, UISearchBar, UISearchController, search bar, search field, hidesSearchBarWhenScrolling, hideWhenScrolling, sticky search, search tab, UISearchTab, Tab(role: .search), automaticallyActivatesSearch, searchTabSelection
 
 An `input type="search"` in a route's `header` is the bar's search field: on iOS UIKit's
 search controller (a magnifier, a clear button, Cancel), on the web a field under the title.
@@ -1410,8 +1414,9 @@ More: docs/recipes/list-rows.md
 and later, UIKit shows a `UISearchTab` with the tab's own symbol and label.
 
 With no search field, iOS 26.5 sets the tab apart at the trailing end of the bar.
-iOS 27.0 and 27.2 group it with the other tabs. The web, the Mac's sidebar and the
-other hosts keep the tab where it is written.
+iOS 27.0 and 27.2 group it with the other tabs. The Mac's sidebar and Android keep the
+tab where it is written. The web, Linux and Windows refuse `rel` on a tab; leave it out
+in an app for them.
 
 To add a search field, put `input type="search"` in the `header` of the tab's root route.
 On iOS, `autofocus` only requests focus when the field appears. In the example below,
@@ -1456,6 +1461,9 @@ component App
           text "Speakers"
 ```
 
+- For Cancel to return to the tab the search was opened from, keep `nav.tab` in the action
+  that opens Search and give the field a `cancel` action that selects it again. Only iOS
+  sends `cancel`. The tabs recipe has the whole app.
 - A field on a list's own screen filters that list (`contract vocab search`); a search tab
   searches the app. Never push a route for the bar's search.
 - A tablist accepts only tabs, so `role="search"` on a tab is an error. A second
@@ -1629,6 +1637,13 @@ selected text. Write the button directly after its `input` or `textarea`, give t
 system's commands and Markdown's Format, in document order. The button also stays in the page, where
 the keyboard and assistive technology reach it.
 
+`-exact-menu="selection only"` shows the action in that menu alone. The page has no button and no
+gap for it, and Tab and VoiceOver do not find one there. VoiceOver reads the action in the menu.
+Give the button `aria-keyshortcuts` when a person with a hardware keyboard needs the action often.
+Set `disabled` to dim the action in the menu. To remove it, put the field and the button together
+inside `if`: an `if` around the button alone is refused. A Contract test taps the button by its
+`testId`. Without `only`, a button that `display="none"` hides is not in the menu either.
+
 The menu offers the action while the field has one unbroken selection and no input method is
 composing. Choosing it runs `press` if the field still has the same text and selection. The handler
 can take the selection as a `TextRange`. A press in the page gives the field's current selection,
@@ -1670,7 +1685,7 @@ component App
   view
     column
       input id="word" bind=word aria-label="Word"
-      button "Edit Reading" aria-controls="word" -exact-menu="selection" press=ask
+      button "Edit Reading" aria-controls="word" -exact-menu="selection only" press=ask
       match asked
         some(range)
           input submit=submit aria-label=`Reading of ${range.start}–${range.end}`
@@ -1901,7 +1916,7 @@ component App:
       text `${n}`
 ```
 
-On iOS, Android and the web, call `haptic(kind)` to request feedback after the action commits.
+On the web, iOS, macOS and Android, call `haptic(kind)` to request feedback after the action commits.
 An action can also report an outcome with `"success"`, `"warning"` or `"error"`.
 Use `exact check web`, `exact check ios` or `exact check android` to check the app for its host.
 
@@ -2028,6 +2043,10 @@ component App:
       button "Share Link" press=shareLink
 ```
 
+On the web, `send outcome = share(url=link)` with `mutation outcome as shape string`
+gives the app `"handoff"` or `"cancelled"`, and `failed(outcome)` is true when the
+sheet did not open or its share failed. The other hosts refuse it.
+
 A browser can lack a share sheet. Show the button where the `canShare` field
 of `exactPage()` is true, and a `copyText` button elsewhere. When a host
 refuses a share, nothing opens and its log says why. Closing the sheet is
@@ -2120,10 +2139,10 @@ Contract has no camera tag. A camera is a view of a package.
 
 - For a live picture on iOS, macOS and the web, run `exact module install camera`. It adds
   `requestCamera()` and the view `camera-preview` as `local/camera`.
-- To read a QR code or barcode from the live picture on iOS and the web, list
+- To read a QR code or barcode from the live picture on iOS, Android and the web, list
   `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`. `facing="user"`
   scans with the front camera.
-- To read one on more hosts, copy `modules/camera` from
+- To read one on macOS and Linux too, copy `modules/camera` from
   `apps/stocktake`. It works on iOS, macOS, Android, the web and Linux, and also needs the
   libraries that the README there names.
 - To read codes from the bytes of a picture on iOS and macOS, run
@@ -2165,8 +2184,10 @@ names: Svg, vector, SvgXml, Path, Circle, Rect, drawing
 An `svg` is SVG's, children and attributes by SVG's names: `viewBox`, `path d=…`, `rect`,
 `circle`, `line`, `polyline`, `polygon`, `g transform=…`, `fill`, `stroke`, `stroke-width`,
 `stroke-linecap`. Any attribute may be computed (a path's `d` from a `fn`, a `fill` from
-state or a theme token), `if` and `for` work among its children, and keyframes animate its
-geometry.
+state or a theme token), and keyframes animate its geometry. On the web, `if` and `for` work
+anywhere in it. iOS and macOS also draw a `for`, but not in a `clipPath`, `mask` or gradient.
+Android, Linux and Windows refuse a `for`. Each host but the web takes one `if` on state,
+directly in the `svg` and beside plain shapes only, as below.
 
 ```contract
 component App
@@ -2183,6 +2204,9 @@ component App
           path d="M8 5v14l11-7z" fill="currentColor"
 ```
 
+- In place of another `if`, keep the shape and hide it with a value: `fill=(on ? "red" : "none")`,
+  or `r=(on ? 10 : 0)` on a host other than Android. In place of a `for`, draw the list on Linux
+  and Windows as one `path` whose `d` a `fn` computes. On Android put the `for` around the `svg`.
 - An icon the platform has is `image "symbol:<role>"`, drawn from each host's own set; a one-colour
   SVG file is an `app.forma` icon (docs/recipes/symbols.md), and an `.svg` asset is an
   `image` source too.
@@ -2468,7 +2492,7 @@ component NotFoundPage:
 
 More: web/AUTHORING.md (`docs/recipes/website.md`)
 
-## aria: describe a composite widget on the web
+## aria: describe a composite widget
 names: aria-multiselectable, aria-readonly, aria-posinset, aria-setsize, aria-rowcount, aria-colcount, aria-rowindex, aria-colindex, aria-roledescription
 
 Give an item its position and the full size even when only a few items are mounted.
@@ -2484,7 +2508,7 @@ component App:
 - `aria-multiselectable` and `aria-readonly` take `bool` or `bool?`. Use `readonly` on text, number, date and time inputs and on `textarea`. Checkboxes, switches and ranges take `aria-readonly`.
 - `aria-posinset`, `aria-rowindex` and `aria-colindex` start at 1. `aria-setsize`, `aria-rowcount` and `aria-colcount` start at 0 or take `-1` for an unknown total. All six take whole numbers up to 2147483647.
 - `aria-roledescription` takes a nonempty string on an element with a role, such as `role="region" aria-roledescription="carousel"`.
-- `none` omits the attribute. The web keeps `false`. Your app supplies the keys and actions. These attributes are silent on iOS, macOS and Android where the role is supported. Linux and Windows refuse them.
+- `none` omits the attribute. The web keeps `false`. Your app supplies the keys and actions. Android passes them to the screen reader, except `aria-readonly`. Linux passes them on, except the row and column numbers. They are silent on iOS and macOS where the role is supported. `exact check` warns about each silent one. Windows refuses them.
 
 ## aria-actions: offer a button's press on another element
 names: accessibilityActions, accessibilityCustomActions
@@ -2504,5 +2528,26 @@ component App:
 ```
 
 - The value is one or more literal ids, separated by spaces. Each belongs to a `button` with `press` in the same component and, in a `for`, in the same row.
-- Use it on a `text`, a `button`, a `link` or an element with a widget role.
+- Use it on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role.
 - VoiceOver on iOS and macOS and TalkBack on Android offer the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it. Linux and Windows refuse it.
+
+## aria-details: more to hear on demand
+names: accessibilityCustomContent
+
+Keep a row's name short and offer the rest when a screen reader's user asks.
+
+```contract
+component App:
+  view:
+    column role="group" a11y-merge=true aria-details="history":
+      text "Cat"
+      dl id="history":
+        dt:
+          text "Seen"
+        dd:
+          text "12 times"
+```
+
+- The value is one or more literal ids of `dl` elements in the same component and, in a `for`, in the same row.
+- Use it on a box with `role="group" a11y-merge=true`, a `text`, a `button`, a `link` or an element with a widget role. A list inside a merged box stays out of its name.
+- VoiceOver on iOS and macOS has each term and its description under More Content. The web writes the attribute. Android, Linux and Windows refuse it.

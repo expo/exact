@@ -453,7 +453,7 @@ fn seeded_the_page_leaves_a_status_item_to_the_panel() {
     host.press_placed(item, button.generation).unwrap();
     assert_eq!(backend::Backend::take_ask(&mut host), Some(Ask::Show));
     host.press(host.find("leave").unwrap()).unwrap();
-    assert_eq!(backend::Backend::take_ask(&mut host), Some(Ask::Close));
+    assert!(backend::Backend::take_close(&mut host));
     assert_eq!(backend::Backend::take_ask(&mut host), None);
 
     let own = APP.replace(
@@ -548,7 +548,7 @@ fn seeded_a_collection_has_a_status_item() {
         asked(Ask::Hide);
         asked(Ask::Show);
         send(Action::Status(row(1).node, row(1).generation));
-        asked(Ask::Close);
+        wait_for(input, pages, |f| f.closes);
     });
 }
 

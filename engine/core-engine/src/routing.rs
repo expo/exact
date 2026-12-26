@@ -249,6 +249,7 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
         return Some(("/".into(), Entries::default()));
     };
     let router = routes.router(value).expect("validated router");
+    let geom = session.hide_panes(geom);
     let url = routes.spelled(value, |router| spelled(plan, router))??;
     let mut entries = Entries::default();
     #[cfg(all(exact_native, exact_host_appkit))]
@@ -326,7 +327,8 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
     // entries count from the first tab, native entries from the selected root.
     if !plan.route_splits.is_empty() {
         let (outlet_x, outlet_w, rtl, has_placeholder) = outlet_geometry(session, geom.width_px);
-        if has_placeholder || (cfg!(exact_host_appkit) && pair.is_some()) {
+        let hiding = exact_route::PANES && geom.hidden_panes() != 0;
+        if has_placeholder || hiding || (cfg!(exact_host_appkit) && pair.is_some()) {
             let active = exact_route::active_split_layout(
                 &router,
                 &projected,
@@ -337,6 +339,14 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
                 rtl,
                 has_placeholder,
             );
+            if hiding && active.pane_hidden() {
+                let tab = projected[active.active_start].presented_stack;
+                for (row, _) in entries.rows.values_mut() {
+                    if row.modal_group == 0 && row.column == 0 && row.presented_stack == tab {
+                        *row = row.with_presenter_live(true);
+                    }
+                }
+            }
             #[cfg(exact_host_appkit)]
             if let Some((detail, _)) = pair {
                 let column = entries.rows[&detail].0.column;
@@ -1171,6 +1181,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if guarded {
             self.discard_window_launches();
         }
+        self.drop_kept();
+        #[cfg(not(exact_core_no_std))]
+        if let Some(app) = &self.window.app {
+            self.window.seen_resets = 1 + app
+                .resets
+                .fetch_add(1, core::sync::atomic::Ordering::AcqRel);
+        }
         guarded
+    }
+
+    /// A `reset` ends a person's use of the app, so the next launch starts without kept answers.
+    /// The stored image can hold some that this window never had.
+    pub(super) fn drop_kept(&mut self) {
+        if exact_core_plan::kept::has_kept_declared(&self.plan) {
+            let store = self.kept.get_or_insert_with(Default::default);
+            store.dirty = true;
+            store.image.entries.clear();
+        }
     }
 }

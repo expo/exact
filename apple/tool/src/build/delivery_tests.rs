@@ -440,7 +440,7 @@ fn staging_refuses_an_optional_asset_it_cannot_remove() {
     for name in ["app.ibc", "launch.exls"] {
         let bundle = tempfile::tempdir().unwrap();
         let path = bundle.path().join(name);
-        let stage = || stage_bundle_assets(bundle.path(), None, None, b"plan", None);
+        let stage = || stage_bundle_assets(bundle.path(), None, None, b"plan", None, true);
         fs::write(&path, b"stale").unwrap();
         stage().unwrap();
         assert!(!path.exists());
@@ -826,6 +826,10 @@ fn an_ios_update_names_the_parts_of_the_drawing_code_that_it_needs() {
         (
             "circle r=4 fill=\"url(#g)\"\n        linearGradient id=\"g\":\n          stop stop-color=\"red\"\n          stop offset=1 stop-color=\"blue\"",
             &["gradients"],
+        ),
+        (
+            "for x in [4, 9] key=x:\n          circle cx=x r=4",
+            &["loops"],
         ),
         (
             "circle r=4 fill=\"-exact-system-red\"",

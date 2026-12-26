@@ -683,13 +683,30 @@ fn the_slot_parent_decides_whether_a_link_needs_inline_controls() {
     let titles = button_metrics::content(&plan).titles;
     assert_eq!(titles, [((1, 2), ["Save".to_owned()].into())].into());
     let inline = |plan: &exact_plan::Plan| {
-        swift_link::text_sources(&mut Vec::new(), false, false, plan, false).0
+        swift_link::text_sources(&mut Vec::new(), false, false, plan, None).0
     };
     assert!(!inline(&plan));
     // Contract only permits explicit runs in a paragraph. A decoded plan can use a slot.
     let parent = plan.component_slots[0].parent.unwrap();
     plan.nodes.to_mut()[parent.0 as usize].node_type = exact_schema::NodeType::Text as u8;
     assert!(inline(&exact_plan::Plan::decode(&plan.encode()).unwrap()));
+}
+
+#[test]
+fn a_reloadable_host_links_symbols_and_hover_in_text_only_with_their_views() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Hi\"\n").unwrap();
+    for linked in [false, true] {
+        let hooks = swift_hooks::SwiftHooks {
+            images: linked,
+            hover: linked,
+            ..Default::default()
+        };
+        let mut sources = Vec::new();
+        swift_link::text_sources(&mut sources, true, true, &plan, Some(&hooks));
+        for file in ["fonts/RunSymbol.swift", "hover/InlineHover.swift"] {
+            assert_eq!(sources.iter().any(|s| s.ends_with(file)), linked, "{file}");
+        }
+    }
 }
 
 #[test]
@@ -1119,9 +1136,24 @@ fn field_defaults_select_a_per_app_reader_outside_the_shared_catalogue() {
 #[test]
 fn live_options_link_only_for_changing_menus_or_reload() {
     let dir = tempfile::tempdir().unwrap();
-    for (body, live) in [
-        ("option \"Calm\"", false),
-        ("for m in [\"Calm\"] key=m:\n        option m", true),
+    let lines = "option value=\"calm\":\n        text \"Calm\"\n        text \"Slow\"";
+    let group = |options| format!("optgroup label=\"Quiet\":\n        {options}");
+    for (body, live, groups, two) in [
+        ("option \"Calm\"".into(), false, false, false),
+        (
+            "for m in [\"Calm\"] key=m:\n        option m".into(),
+            true,
+            false,
+            false,
+        ),
+        (lines.into(), false, false, true),
+        (group("option \"Calm\""), false, true, false),
+        (
+            group("for m in [\"Calm\"] key=m:\n          option m"),
+            true,
+            true,
+            false,
+        ),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  view:\n    select aria-label=\"Mood\":\n      {body}\n"
@@ -1142,8 +1174,15 @@ fn live_options_link_only_for_changing_menus_or_reload() {
             .unwrap();
             let mut swift = String::new();
             hooks.emit(&mut swift);
-            let expected = live || resident || dynamic;
-            assert!(swift.contains(&format!("linksLiveOptions() -> Bool {{ {expected} }}")));
+            for (name, used) in [
+                ("LiveOptions", live),
+                ("OptionGroups", groups),
+                ("OptionLines", two),
+            ] {
+                let expected = used || resident || dynamic;
+                let flag = format!("links{name}() -> Bool {{ {expected} }}");
+                assert!(swift.contains(&flag), "{body}: {flag}");
+            }
         }
     }
 }

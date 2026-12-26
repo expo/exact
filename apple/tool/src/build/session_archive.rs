@@ -6,7 +6,7 @@ use crate::{root, Result};
 use exact_core_plan::host_facts::PRODUCTION;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct SessionArchive {
     pub field_defaults: bool,
     pub functions: bool,
@@ -32,6 +32,7 @@ pub(super) struct SessionArchive {
     pub context_events: bool,
     pub shortcuts: bool,
     pub button_hints: bool,
+    pub access_options: bool,
     pub press_detail: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
@@ -39,6 +40,7 @@ pub(super) struct SessionArchive {
     pub localized: bool,
     pub wall_clock: bool,
     pub page: bool,
+    pub activities: bool,
     pub markdown_runs: bool,
     pub bundle_version: bool,
     pub development: bool,
@@ -96,6 +98,7 @@ impl SessionArchive {
             context_events: crate::selection::context_events(plan),
             shortcuts: crate::selection::shortcuts(plan),
             button_hints: crate::selection::control_hints(plan),
+            access_options: exact_core_plan::access_options(plan),
             press_detail: plan.reads_mouse_record(),
             popover_side: crate::selection::popover_side(plan),
             popover_anchor: crate::selection::popover_anchor(plan),
@@ -105,6 +108,7 @@ impl SessionArchive {
             localized: exact_origin_state::time::reads_region(plan),
             wall_clock: exact_origin_state::time::reads_wall_clock(plan),
             page: exact_core_plan::host_facts::reads_window_visibility(plan),
+            activities: exact_core_plan::host_facts::reads_push_start(plan),
         };
         (archive != Self::default()).then_some(archive)
     }
@@ -190,6 +194,7 @@ impl SessionArchive {
         for (needed, suffix, flag) in [
             (shortcuts, "-shortcuts", "exact_shortcuts"),
             (self.button_hints, "-advisory", "exact_advisory"),
+            (self.access_options, "-access", "exact_access_options"),
             (self.press_detail, "-press-detail", "exact_press_detail"),
             (self.popover_side, "-popover-side", "exact_popover_side"),
             (
@@ -222,6 +227,7 @@ impl SessionArchive {
             (self.localized, "-localized", "exact_localized"),
             (self.wall_clock, "-wall-clock", "exact_wall_clock"),
             (self.page, "-page", "exact_page"),
+            (self.activities, "-activities", "exact_activities"),
         ] {
             if needed {
                 dir.push_str(suffix);

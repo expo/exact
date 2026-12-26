@@ -316,13 +316,18 @@ pub(super) fn shadow_refusal<'p, const SELECT: u32>(
             // A drop shadow can cover children. A blur needs its own drawing surface.
             let mut invalid = false;
             let closed = crate::binding_closed_values_with::<SELECT>(plan, &binding, true, |v| {
-                match read(plan, &binding, &v) {
-                    Some(crate::Declaration::Shadows(_)) => drop = true,
-                    Some(crate::Declaration::Paint(op)) => {
-                        blur |= op.value != crate::paint::PaintValue::Points(0)
+                let Some(declared) = read(plan, &binding, &v) else {
+                    invalid = true;
+                    return Some(());
+                };
+                for declared in declared.in_modes() {
+                    match declared {
+                        crate::Declaration::Shadows(_) => drop = true,
+                        crate::Declaration::Paint(op) => {
+                            blur |= op.value != crate::paint::PaintValue::Points(0)
+                        }
+                        _ => {}
                     }
-                    None => invalid = true,
-                    _ => {}
                 }
                 Some(())
             });
@@ -559,13 +564,19 @@ fn system_gap(p: &Plan, computed: impl Fn(exact_plan::Code) -> bool) -> bool {
     })
 }
 
+/// Whether this is an `input` that wraps its value (LLP 1245.001 D4).
+pub fn vertical_input(plan: &Plan, node: &NodesRow) -> bool {
+    node_bindings(plan, node).any(|b| b.is_prop(PropId::TextAxis))
+}
+
 pub(super) fn editor_sizing(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> bool {
-    if !crate::native_tables::editor(plan, node, false) {
+    let textarea = crate::native_tables::editor(plan, node, false);
+    if !textarea && !vertical_input(plan, node) {
         return false;
     }
     let value = binding.direct_text(plan);
     if binding.id == StyleId::Resize as u16 {
-        return value == Some("none");
+        return textarea && value == Some("none");
     }
     match value {
         Some("fixed") => true,
@@ -577,23 +588,46 @@ pub(super) fn editor_sizing(plan: &Plan, node: &NodesRow, binding: &BindingsRow)
     }
 }
 
-/// Whether a native host can shrink this text to its box.
+/// Whether a native host can shrink this text to its box, if it does not wrap.
 pub fn shrinks_one_line(
     p: &Plan,
     id: NodesId,
     fit: &BindingsRow,
     leaf: impl Fn(NodesId) -> bool,
 ) -> bool {
-    let none = |fit: &str| fit.trim().eq_ignore_ascii_case("none");
-    fit.direct_text(p).is_some_and(none) || plain_line(p, id, leaf)
+    never_shrinks(p, fit) || plain_line(p, id, leaf)
 }
 
-/// A line of its own that never wraps. A paragraph with nested elements has several sizes, and a
-/// native control lays out its own text.
+/// Whether a host that also shrinks a text that wraps can shrink this one.
+#[cfg(exact_text_fit)]
+pub fn shrinks_lines(
+    p: &Plan,
+    id: NodesId,
+    fit: &BindingsRow,
+    leaf: impl Fn(NodesId) -> bool,
+) -> bool {
+    never_shrinks(p, fit) || plain_text(p, id, leaf)
+}
+
+fn never_shrinks(p: &Plan, fit: &BindingsRow) -> bool {
+    fit.direct_text(p)
+        .is_some_and(|fit| fit.trim().eq_ignore_ascii_case("none"))
+}
+
+/// A line of its own that never wraps.
 pub fn plain_line(p: &Plan, id: NodesId, leaf: impl Fn(NodesId) -> bool) -> bool {
-    use NodeType::{Control, Text, TextInput};
     let node = p.node(id);
     let white_space = styles(p, &node).filter(|(id, _)| *id == StyleId::WhiteSpace);
+    white_space.last().is_some_and(|(_, b)| {
+        crate::style_selection::unthemed_literal(p, &b)
+            .is_some_and(|v| v.as_str() == Some("nowrap"))
+    }) && plain_text(p, id, leaf)
+}
+
+/// A paragraph of its own, whose elements `leaf` accepts. A native control lays out its own text.
+fn plain_text(p: &Plan, id: NodesId, leaf: impl Fn(NodesId) -> bool) -> bool {
+    use NodeType::{Control, Text, TextInput};
+    let node = p.node(id);
     // The compiler expands a component inside a paragraph, so its text has the paragraph around it.
     let owned = || {
         enclosing(p, id).is_some_and(|at| {
@@ -602,10 +636,6 @@ pub fn plain_line(p: &Plan, id: NodesId, leaf: impl Fn(NodesId) -> bool) -> bool
         })
     };
     node.node_type == Text as u8
-        && white_space.last().is_some_and(|(_, b)| {
-            crate::style_selection::unthemed_literal(p, &b)
-                .is_some_and(|v| v.as_str() == Some("nowrap"))
-        })
         && !node_bindings(p, &node).any(|b| b.is_prop(PropId::Markup))
         && leaf(id)
         && !owned()
@@ -789,9 +819,16 @@ pub fn alert_checkboxes(p: &Plan) -> bool {
     })
 }
 
-/// Products with a date control need the native calendar picker.
+/// Products with a date or time control need the native calendar or clock.
 pub fn needs_date_picker(p: &Plan) -> bool {
-    controls_of_kind(p, LayoutKind::Date).next().is_some()
+    needs_time_picker(p) || controls_of_kind(p, LayoutKind::Date).next().is_some()
+}
+
+/// Whether the plan mounts an input for a time, or for a date with a time.
+pub fn needs_time_picker(p: &Plan) -> bool {
+    [LayoutKind::Time, LayoutKind::DateTimeLocal]
+        .into_iter()
+        .any(|kind| controls_of_kind(p, kind).next().is_some())
 }
 
 /// File inputs need a document picker on the target host.
@@ -890,9 +927,30 @@ pub fn scroll_drags(p: &Plan) -> bool {
         .any(|h| matches!(h.event, Scrolldragstart | Scrolldragend))
 }
 
-/// The canvases and boxes that take keys: each has `tabindex` and `keydown`.
-pub fn key_surfaces(p: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
-    crate::native_tables::listeners(p, EventKind::Key)
+/// Whether a scroller can snap and hears which element it came to rest on.
+pub fn snap_changes(p: &Plan) -> bool {
+    let event = exact_plan::EventKind::Scrollsnapchange;
+    p.handlers.iter().any(|h| h.event == event) && crate::native_tables::uses_scroll_snap(p)
+}
+
+/// Whether an `aria-keyshortcuts` can hold a string that `names` accepts. A computed one can be
+/// any string of the plan.
+pub fn names_shortcut(p: &Plan, names: impl Fn(&str) -> bool) -> bool {
+    (p.bindings.iter())
+        .filter(|b| b.is_prop(PropId::AccessibilityKeyShortcuts))
+        .any(|b| match crate::native_tables::literal_string(p, b.expr) {
+            Some(keys) => names(keys),
+            None => p.strings.iter().any(&names),
+        })
+}
+
+/// The canvases and boxes that take keys: each has `tabindex` and hears one of these events.
+pub fn key_surfaces<'a>(
+    p: &'a Plan,
+    events: &'a [EventKind],
+) -> impl Iterator<Item = NodesRow> + 'a {
+    (events.iter())
+        .flat_map(move |&event| crate::native_tables::listeners(p, event))
         .map(|(_, node)| node)
         .filter(|node| {
             [NodeType::View as u8, NodeType::Canvas as u8].contains(&node.node_type)
@@ -901,8 +959,8 @@ pub fn key_surfaces(p: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
 }
 
 /// Whether a canvas that takes keys can open the software keyboard.
-pub fn canvas_keyboard(p: &Plan) -> bool {
-    key_surfaces(p).any(|node| {
+pub fn canvas_keyboard(p: &Plan, events: &[EventKind]) -> bool {
+    key_surfaces(p, events).any(|node| {
         node.node_type == NodeType::Canvas as u8
             && node_bindings(p, &node).any(|b| b.is_prop(PropId::InputMode))
     })

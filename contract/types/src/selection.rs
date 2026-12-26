@@ -87,7 +87,9 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
     match attr {
         // A `contextmenu` is DOM's `PointerEvent` too (UI Events): where the secondary click
         // was.
-        "pointerdown" | "pointerup" | "pointermove" | "contextmenu" => Some("PointerEvent"),
+        "pointerdown" | "pointerup" | "pointercancel" | "pointermove" | "contextmenu" => {
+            Some("PointerEvent")
+        }
         "dblclick" => Some("TapEvent"),
         "panrelease" => Some("PanEvent"),
         "hover" => Some("HoverEvent"),
@@ -99,6 +101,7 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "keyboardgeometrychange" => Some("KeyboardGeometryEvent"),
         // A scroll drag's release, as UIKit's `scrollViewWillEndDragging` gives it (:value`).
         "scrolldragend" => Some("ScrollDragEvent"),
+        "scrollsnapchange" => Some("SnapEvent"),
         "toggle" => Some("ToggleEvent"),
         // @ref LLP 1115.000 D5.5 — the history swipe the host tracks.
         "historyswipe" => Some("HistorySwipeEvent"),
@@ -289,6 +292,23 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("targetLeft".into(), target()),
             ("targetTop".into(), target()),
             ("settling".into(), Ty::Bool),
+        ],
+    );
+    // The snapped element's authored `id`, empty without one as the DOM's is, and the key of the
+    // innermost loop row around it.
+    shapes.map.insert(
+        "SnapTarget".into(),
+        vec![
+            ("id".into(), Ty::String),
+            ("key".into(), Ty::Option(Box::new(Ty::String))),
+        ],
+    );
+    let snapped = || Ty::Option(Box::new(Ty::Record("SnapTarget".into())));
+    shapes.map.insert(
+        "SnapEvent".into(),
+        vec![
+            ("snapTargetBlock".into(), snapped()),
+            ("snapTargetInline".into(), snapped()),
         ],
     );
     shapes.map.insert(

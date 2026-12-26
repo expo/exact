@@ -284,8 +284,10 @@ fn solve_simple_flex_items(
             automatic_min && (has_kids || (leaf_src.is_some() && opt_base.is_some())),
         );
 
-        // Sole flexible item skips intrinsic/base measurement altogether.
+        // Sole flexible item skips intrinsic/base measurement altogether. A column as wide as its
+        // content reads the natural width of an image.
         let is_sole_flex = sole_flex == Some(ch)
+            && !(col_max_content && cs.leaf_sizing.is_replaced())
             && opt_base.is_none()
             && !automatic_min
             && pref_ratio.is_none()
@@ -1179,7 +1181,7 @@ fn solve_simple_flex_items(
             s,
             space.env,
             size,
-            [physical_sides(c_pad), c_border],
+            physical_sides(c_pad),
             kids,
             ctx,
             cold,

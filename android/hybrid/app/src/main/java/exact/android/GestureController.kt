@@ -58,6 +58,12 @@ class GestureController(
     ) {
         var pending = true
         var active = false
+
+        /** The box's keyframes follow a drag. They move with it and ask for no frame of their own. */
+        var follows = false
+
+        /** Set while the player has keyframes that it got with system animations off. */
+        var still: Any? = null
     }
     private val styles = HashMap<Int, StyleSlot>()
     private val photos = HashMap<Int, Int>()
@@ -286,6 +292,7 @@ class GestureController(
         if (h == 0L) return
 
         val now = nowSeconds()
+        val still = MOTION_TRANSACTION && scene.still
         val next = HashMap<Int, MotionBinding>()
         for (id in ids) {
             val node = scene.nodes[id] ?: continue
@@ -306,7 +313,14 @@ class GestureController(
         val it = registrations.entries.iterator()
         while (it.hasNext()) {
             val (id, registered) = it.next()
-            if (next[id] != registered) {
+            val wanted = next[id]
+            if (wanted != registered) {
+                // A swipe that only plays other cues keeps the finger it follows.
+                if (wanted != null && wanted.copy(spec = registered.spec) == registered &&
+                    Native.gestureRetune(h, id.toLong(), registered.spec, wanted.spec)) {
+                    registered.spec = wanted.spec
+                    continue
+                }
                 settlements.remove(id)?.let { hostView.removeCallbacks(it) }
                 delivered.remove(id)
                 pending.remove(id)
@@ -365,18 +379,18 @@ class GestureController(
                     queueGeometry(id, live)
                     priorScales[binding.target]?.let { setStyle(id.toLong(), 1, null, now, it.first) }
                 }
-                syncTarget(id, live, now)
+                syncTarget(id, live, now, still)
                 continue
             }
             val smask = node.gestureStyleMask
             if (smask != 0 && registrations.containsKey(id)) {
                 val nowS = nowSeconds()
-                var wake = syncTransform(node, nowS)
+                var wake = syncTransform(node, nowS, still)
                 if ((smask and (1 shl 3)) != 0) {
-                    if (Native.gestureObserveStyle(h, id.toLong(), 3, node.gestureAuthoredOpacity.toDouble(), 0.0, nowS)) wake = true
+                    if (observe(id, 3, node.gestureAuthoredOpacity, 0f, nowS, still)) wake = true
                 }
                 if ((smask and (1 shl 4)) != 0) {
-                    if (Native.gestureObserveStyle(h, id.toLong(), 4, node.gestureAuthoredHeight.toDouble(), 0.0, nowS)) wake = true
+                    if (observe(id, 4, node.gestureAuthoredHeight, 0f, nowS, still)) wake = true
                 }
                 if (wake) ensureAnimating()
             }
@@ -387,9 +401,15 @@ class GestureController(
             val m = node.motion ?: continue
             val old = styles[id]
             // Opacity travels in the node's paint, so it can change under an equal motion row.
-            if (old?.style == m && (!m.observesOpacity || old.opacity == node.opacity)) continue
+            if (old?.style == m && (!m.observesOpacity || old.opacity == node.opacity)) {
+                if (KEYFRAMES && old.still != null && !reducedMotion()) old.pending = true
+                continue
+            }
             val start = priorScales[id] ?: if (old == null && node.mountedAt != scene.revision && m.timing != null) 1f to 1f else null
             start?.let { (x, y) -> setStyle(styleKey(id), 1, null, now, x, y) }
+            if (MOTION_TRANSACTION && still) m.changes(node, old?.style, old?.opacity) { prop, x, y, z, w ->
+                setStyle(styleKey(id), prop, null, now, x, y, z, w, node)
+            }
             styles[id] = StyleSlot(node.generation, m, node.opacity, old?.sample ?: TransformState())
         }
         syncReorderToNative(h)
@@ -414,19 +434,32 @@ class GestureController(
             timing?.p2?.toDouble() ?: 0.0, timing?.p3?.toDouble() ?: 0.0, timing?.p4?.toDouble() ?: 0.0, now))
     }
 
-    private fun syncTransform(node: SceneNode, now: Double) = node.observeTransform { property, x, y ->
-        Native.gestureObserveStyle(handle, node.id.toLong(), property, x.toDouble(), y.toDouble(), now)
+    /**
+     * Give an element with a gesture its authored value, and return whether it now plays. A property that a finger
+     * holds ignores the value.
+     */
+    private fun observe(id: Int, prop: Int, x: Float, y: Float, now: Double, still: Boolean): Boolean {
+        val changed = Native.gestureObserveStyle(handle, id.toLong(), prop, x.toDouble(), y.toDouble(), now)
+        if (MOTION_TRANSACTION && still && changed) {
+            check(Native.gestureSetBoxStyle(handle, id.toLong(), prop, x.toDouble(), y.toDouble(), 0.0, 0.0, 0.0, 0.0,
+                LAND, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, now))
+            return false
+        }
+        return changed
     }
 
-    private fun syncTarget(id: Int, binding: MotionBinding, now: Double) {
+    private fun syncTransform(node: SceneNode, now: Double, still: Boolean = false) =
+        node.observeTransform { property, x, y -> observe(node.id, property, x, y, now, still) }
+
+    private fun syncTarget(id: Int, binding: MotionBinding, now: Double, still: Boolean = false) {
         val node = scene.nodes[binding.target] ?: return
         if (binding.kind == HEIGHT_HANDLE) {
             if (id in settlements) return
-            Native.gestureObserveStyle(handle, id.toLong(), 4, node.height.toDouble(), 0.0, now)
+            observe(id, 4, node.height, 0f, now, still)
         } else if (binding.kind == PHOTO_HANDLE) {
             val m = node.motion
-            Native.gestureObserveStyle(handle, id.toLong(), 0, m?.tx?.toDouble() ?: 0.0, m?.ty?.toDouble() ?: 0.0, now)
-            Native.gestureObserveStyle(handle, id.toLong(), 1, m?.scale?.toDouble() ?: 1.0, 0.0, now)
+            observe(id, 0, m?.tx ?: 0f, m?.ty ?: 0f, now, still)
+            observe(id, 1, m?.scale ?: 1f, 0f, now, still)
         }
     }
 
@@ -453,20 +486,28 @@ class GestureController(
         if (styles.isEmpty()) return active
         val animate = !reducedMotion()
         for ((id, slot) in styles) {
-            if (!slot.pending && !slot.active) continue
+            if (!slot.pending && !slot.active && !(KEYFRAMES && slot.follows)) continue
             val node = scene.nodes[id] ?: continue
             val m = slot.style
             val key = styleKey(id)
-            if (slot.pending || !animate) {
+            if (slot.pending || slot.active && !animate) {
                 setStyle(key, 1, m.timing.takeIf { animate }, now, m.scale, m.scaleY)
                 if (m.observesOpacity) setStyle(key, 3, m.opacityTiming.takeIf { animate }, now, slot.opacity)
                 if (m.observesTranslate) setStyle(key, 0, m.translateTiming.takeIf { animate }, now, m.tx, m.ty, m.txPct, m.tyPct, node)
                 if (m.observesRotate) setStyle(key, 2, m.rotateTiming.takeIf { animate }, now, m.rotate)
-                slot.pending = false
+                // Keyframes start with the first frame that shows them.
+                slot.pending = KEYFRAMES && m.keyframes != null && !showsKeyframes(hostView, node)
+                if (KEYFRAMES && !slot.pending) {
+                    slot.follows = playKeyframes(handle, key, m.keyframes, now, !animate)
+                    slot.still = if (animate) null else slot.still ?: watchAnimators {
+                        hostView.post { if (styles[id] === slot) syncFromScene() }
+                    }
+                }
             }
             slot.active = Native.gestureSampleTransform(handle, key, now, sampled)
-            if (slot.active) active = true
+            if (slot.active && (!KEYFRAMES || m.keyframes == null || showsKeyframes(hostView, node))) active = true
             val sample = slot.sample
+            val seen = KEYFRAMES && sample.opacityOr(node.opacity) > 0f
             sample.readSample(sampled, authored = true)
             // The scene applies the authored translation and angle to the sample.
             if (m.observesTranslate) {
@@ -477,8 +518,11 @@ class GestureController(
                 sample.ty = m.ty
             }
             if (m.observesRotate) sample.rotateDeg = (sample.rotateDeg - scene.transforms.angle(id)) % 360f
-            sample.opacityOverride = if (m.opacityTiming != null && sample.opacity != node.opacity) sample.opacity else Float.NaN
+            sample.opacityOverride = if (m.fades && sample.opacity != node.opacity) sample.opacity else Float.NaN
             sample.opacity = 1f
+            if (node.hasKeyframes && seen != sample.opacityOr(node.opacity) > 0f) {
+                (hostView as? ExactCanvasView)?.onKeyframesShown()
+            }
         }
         return active
     }
@@ -1304,6 +1348,8 @@ class GestureController(
 
     companion object {
         private val EMPTY_LONGS = LongArray(0)
+        /** A curve code for `gestureSetBoxStyle`: end the transition and keep its declaration. */
+        private const val LAND = -2
         private const val PHASE_DOWN = 0
         private const val PHASE_MOVE = 1
         private const val PHASE_UP = 2

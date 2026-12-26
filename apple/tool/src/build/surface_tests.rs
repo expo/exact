@@ -91,8 +91,7 @@ fn a_table_of_surfaces_links_no_game_session() {
     assert_eq!(world["features"], vec!["surface"].into());
     let release = |doc: &toml::Value| doc["profile"]["release"].get("lto").cloned();
     assert_eq!(release(&doc), Some("fat".into()));
-    let row =
-        "    ;\n    \"meter\" => meter_view::Meter => include_bytes!(\"surface-0.shaders\"),\n";
+    let row = "    ;\n    \"meter\" => meter_view::Meter => include_bytes!(\"surface-0.shaders\") => include!(\"surface-fonts.rs\"),\n";
     assert!(source.contains(row), "{source}");
 
     let mut both = meter();
@@ -204,8 +203,11 @@ impl Surface for Terminal {
     let out = manifest.parent().unwrap();
     let bake = |argument: &str| {
         let call = vec![(argument.into(), "number".into())];
-        let calls = Calls::from([("terminal".into(), [call].into())]);
-        bake(&root(), (&rows, &calls), &dirs, Some(&lock), "macos", out).map_err(|e| e.to_string())
+        let given = Given {
+            calls: Calls::from([("terminal".into(), [call].into())]),
+            ..Given::default()
+        };
+        bake(&root(), (&rows, &given), &dirs, Some(&lock), "macos", out).map_err(|e| e.to_string())
     };
     assert_eq!(bake("font").unwrap().len(), 1);
     let why = "surface terminal takes font, not fnt.";
@@ -227,7 +229,7 @@ fn a_crate_that_does_not_build_here_is_refused_by_name() {
     let manifest = super::world::table_crate(&root(), app.path(), &rows, app.path()).unwrap();
     let lock = manifest.with_file_name("Cargo.lock");
     let out = manifest.parent().unwrap();
-    let rows = (&rows, &Calls::new());
+    let rows = (&rows, &Given::default());
     let why = bake(&root(), rows, &dirs, Some(&lock), "macos", out).unwrap_err();
     assert_eq!(why.to_string(), "terminal_view must also build on this machine, which bakes its shaders. Move device-only dependencies under [target.…dependencies].");
 }
@@ -274,4 +276,58 @@ component Terminal(font: number):
         ("terminal".into(), terminal.into()),
     ]);
     assert_eq!(calls(plan, map), expected);
+}
+
+#[test]
+fn an_app_that_hears_only_its_surface_links_the_native_events() {
+    let plan = contract::compile(
+        r#"component App:
+  state said = ""
+  action heard(message: string):
+    said = message
+  view:
+    canvas surface=terminal() message=heard width=9 height=9
+"#,
+    )
+    .unwrap();
+    let hooks = super::swift_hooks::SwiftHooks {
+        surface_events: hears_surfaces(&plan),
+        ..Default::default()
+    };
+    assert!(!crate::selection::native_hints(&plan) && hooks.needs_native_hints(&plan));
+}
+
+#[test]
+fn a_surface_is_given_each_face_that_the_contract_declares() {
+    let app = scratch("surface-fonts");
+    let assets = app.path().join("assets/fonts");
+    fs::create_dir_all(&assets).unwrap();
+    for name in ["Mono.ttf", "Mono-Italic.ttf"] {
+        let font = root().join("layout/corpus/data/flow-square.ttf");
+        fs::copy(font, assets.join(name)).unwrap();
+    }
+    let source = r#"font "Term":
+  100 900 = "assets/fonts/Mono.ttf"
+  400 italic = "assets/fonts/Mono-Italic.ttf"
+
+component App:
+  view:
+    canvas surface=terminal() width=9 height=9
+"#;
+    let entry = app.path().join("app.contract");
+    fs::write(&entry, source).unwrap();
+    let compiled = contract::CompileSession::new()
+        .compile_path_ported_for_target(&entry, "ios")
+        .unwrap();
+    let contract::PortCompiled::Ordinary(plan, map) = &compiled else {
+        panic!("a plan")
+    };
+    let face = |source: &str, weights: [u16; 2], italic: bool| {
+        format!("    exact_apple_world::surface::Face {{ family: \"Term\", source: \"assets/fonts/{source}\", weights: {weights:?}, italic: {italic} }},\n")
+    };
+    let expected = [
+        face("Mono.ttf", [100, 900], false),
+        face("Mono-Italic.ttf", [400, 400], true),
+    ];
+    assert_eq!(given(plan, map).fonts, expected.concat());
 }

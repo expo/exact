@@ -38,6 +38,8 @@ pub enum AttrTarget {
     DataTransfer,
     /// `requires=` on a grouped row: the compiler checks it and no host reads it.
     RequiredLayout,
+    /// The title of a header button where the platform has no system toolbar buttons.
+    FallbackTitle,
 }
 /// A tag's node type, its fixed rows, and how positional arguments land.
 #[derive(Debug, Clone, PartialEq)]
@@ -208,6 +210,7 @@ pub fn tag(name: &str) -> Option<Tag> {
             positional: Some(PropId::Src),
         },
         "audio" => crate::media::AUDIO,
+        "source" => crate::media::SOURCE,
         "image" => Tag {
             node_type: NodeType::Image,
             fixed_styles: &[],
@@ -463,6 +466,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // seek moves when the platform gives none.
         "metadata" => MediaMetadata,
         "requires" => AttrTarget::RequiredLayout,
+        "-exact-fallback-title" => AttrTarget::FallbackTitle,
         "dataTransfer" => DataTransfer,
         "decorations" => Prop(Decorations),
         // LLP 1045.000 D3: a Markdown node's atom kinds and faces (the
@@ -520,6 +524,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "dblclick" => Handler("dblclick"),
         "pointerdown" => Handler("pointerdown"), // LLP 1005 §Events, DOM's own
         "pointerup" => Handler("pointerup"),
+        "pointercancel" => Handler("pointercancel"),
         "pointermove" => Handler("pointermove"), // LLP 1056 §3 stage 3
         "beforeunload" => Handler("beforeunload"),
         // @ref LLP 1125 D8 — Each mounted listener receives messages from its listed inputs.
@@ -552,6 +557,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "refresh" => Handler("refresh"),
         "scroll" => Handler("scroll"),
         "scrollend" => Handler("scrollend"),
+        "scrollsnapchange" => Handler("scrollsnapchange"),
         "scrolldragstart" => Handler("scrolldragstart"),
         "scrolldragend" => Handler("scrolldragend"),
         "pan" => Handler("pan"),
@@ -679,19 +685,25 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "retainFocus" => Prop(RetainFocus),
         "focusGuide" => Prop(FocusGuide),
         "-exact-type-select" => Prop(TypeSelect),
+        "-exact-scroll-clip-margin" => Prop(ScrollClipMargin),
         "aria-live" => Prop(AccessibilityLive),
         "aria-busy" => Prop(AccessibilityBusy),
         "aria-atomic" => Prop(AccessibilityAtomic),
         "autofocus" => Prop(Autofocus),
         "-exact-accessibility-default-focus" => Prop(AccessibilityDefaultFocus),
+        "-exact-input-labels" => Prop(AccessibilityInputLabels),
+        "-exact-accessibility-activation-point" => Prop(AccessibilityActivationPoint),
         "action" => Prop(Action),
         "aria-label" => Prop(AccessibilityLabel),
         "aria-actions" => Prop(AccessibilityActions),
+        "aria-details" => Prop(AccessibilityDetails),
+        "speak-as" => Prop(AccessibilitySpeakAs),
         "-exact-menu" => Prop(MenuPlacement),
         "-exact-menu-remove" => Prop(MenuRemove),
         "-exact-menu-keys" => Prop(MenuKeys),
         "-exact-return-presses" => Prop(ReturnPresses),
         "-exact-button-role" => Prop(ButtonRole),
+        "-exact-severity" => Prop(Severity),
         "aria-keyshortcuts" => Prop(AccessibilityKeyShortcuts),
         "aria-description" => Prop(AccessibilityHint),
         "aria-level" => Prop(AccessibilityHeadingLevel),
@@ -712,6 +724,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "spellcheck" => Prop(Spellcheck),
         "writingsuggestions" => Prop(WritingSuggestions),
         "-exact-smart-quotes" => Prop(SmartQuotes),
+        "-exact-text-axis" => Prop(TextAxis),
         "-exact-smart-dashes" => Prop(SmartDashes),
         "-exact-text-replacement" => Prop(TextReplacement),
         // The viewport meta's `viewport-fit=cover`, read from the first root
@@ -1004,8 +1017,14 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "hint" | "accessibilityHint" => "aria-description",
         "headingLevel" => "aria-level",
         "accessibilityActions" | "accessibilityCustomActions" => "aria-actions",
+        "accessibilityCustomContent" => "aria-details",
+        "speechSpellsOutCharacters" | "speechAlwaysIncludesPunctuation" => "speak-as",
         "accessibilityDefaultFocus" => "-exact-accessibility-default-focus",
+        "accessibilityInputLabels" | "accessibilityUserInputLabels" => "-exact-input-labels",
+        "accessibilityActivationPoint" => "-exact-accessibility-activation-point",
         "neutralValue" => "-exact-neutral-value",
+        "overflow-clip-margin" | "scrollClipDisabled" => "-exact-scroll-clip-margin",
+        "severity" | "dialogSeverity" => "-exact-severity",
         "inputMode" | "keyboardType" => "inputmode",
         "enterKeyHint" | "returnKeyType" => "enterkeyhint",
         "autoComplete" | "textContentType" | "autoCompleteType" => "autocomplete",

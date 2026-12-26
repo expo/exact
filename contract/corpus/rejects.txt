@@ -321,6 +321,23 @@ component A:
   view:
     image src="picture.png"
 ---
+== lower-option-text
+component A:
+  view:
+    select aria-label="Type":
+      option value="listening":
+        text "Listening"
+        text "Audio on front"
+        text "Transcript on back"
+---
+== lower-option-value
+component A:
+  view:
+    select aria-label="Type":
+      option:
+        text "Listening"
+        text "Audio on front"
+---
 == lower-one-root
 component A:
   view:
@@ -1091,6 +1108,16 @@ component A
   view
     text (page.focused ? "yes" : "no")
 ---
+== bake-activities-field
+# LLP 1126.001 WP9: a push-to-start token can be absent.
+type Activities = {
+  pushToStartToken: string,
+}
+component A
+  resource activities = exactActivities() as shape Activities
+  view
+    text activities.pushToStartToken
+---
 == lower-scheme-color
 # LLP 1069.000 D1: a colour branches on the system's scheme; `light-dark()` does it.
 type M = {
@@ -1416,6 +1443,16 @@ component Child
   state m = 0
   action go
     cb()
+  view
+    button press=go
+      text "a"
+---
+== type-share-outcome
+# `share` answers a word (LLP 1069.003).
+component A
+  mutation shared as shape bool
+  action go
+    send shared = share(url="https://example.com")
   view
     button press=go
       text "a"
@@ -2132,6 +2169,12 @@ component A:
     seek = seek + 30
   view:
     audio "assets/a.mp3" seekforward=skip
+---
+== lower-media-source
+component A:
+  view:
+    video "assets/a.mp4":
+      source "assets/a.webm" type="video/webm"
 ---
 == contract-sequence-body
 component A:
@@ -3687,6 +3730,16 @@ component App:
   view:
     text `${chats.length}`
 ---
+== type-motion
+component App:
+  state x = 0
+  action restore:
+    motion(transition="opacity 200ms")
+    x = 0
+  view:
+    button press=restore:
+      text `${x}`
+---
 == type-refreshes-not-resource
 component App:
   state page = 0
@@ -3792,6 +3845,12 @@ component App:
     column:
       button "Go" press=go
       text "Empty"
+---
+== type-dial
+component App:
+  state name = "hue"
+  view:
+    text `${dial(name)}`
 ---
 == type-set-mode
 component App:

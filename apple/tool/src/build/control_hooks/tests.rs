@@ -170,7 +170,14 @@ fn a_control_description_links_just_the_hint_reader() {
         hooks.configure_window_hosts(&plan, false, false, false, false, reloadable);
         let mut source = String::new();
         hooks.emit(&mut source);
-        source.contains(".accessibilityHint =")
+        let names = source.contains("applyAccessAdvice(");
+        let options = [
+            "-exact-input-labels",
+            "-exact-accessibility-activation-point",
+        ];
+        let used = options.iter().any(|option| element.contains(option));
+        assert_eq!(names, reloadable || used);
+        names || source.contains(".accessibilityHint =")
     };
     let toggle = r#"input type="checkbox" switch aria-label="Daily reminder""#;
     assert!(reader(
@@ -184,6 +191,14 @@ fn a_control_description_links_just_the_hint_reader() {
     ));
     assert!(reader(r#"button "Favorites""#, true));
     assert!(!reader(r#"button "Favorites""#, false));
+    assert!(reader(
+        r#"button "Favorites" -exact-input-labels=["Starred"]"#,
+        false
+    ));
+    assert!(reader(
+        r#"button "Favorites" -exact-accessibility-activation-point="80% 50%""#,
+        false
+    ));
     assert!(!reader(r#"button "Favorites" title="Favorites""#, false));
 }
 
@@ -255,6 +270,7 @@ fn a_selection_action_selects_no_other_menu() {
         ("none", false, false),
         ("status", false, false),
         ("selection", true, false),
+        ("selection only", true, false),
         ("app", false, true),
     ] {
         let plan = contract::compile(&format!(

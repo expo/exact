@@ -41,6 +41,11 @@ internal inline fun NativeViewHostSlot.onDestroyNativeViewHost() {}
 
 internal inline fun NativeViewHostSlot.flushPendingNativeViewEvents() {}
 
+internal inline fun NativeViewHostSlot.sendWaitingSizes(
+    @Suppress("UNUSED_PARAMETER") handle: Long,
+    @Suppress("UNUSED_PARAMETER") revision: Long,
+) {}
+
 internal inline fun NativeViewHostSlot.runNativeViewDecodeFailureReset(reset: () -> Unit) {
     reset()
 }
@@ -57,7 +62,7 @@ internal inline fun computeUnderlayStackZ(
     @Suppress("UNUSED_PARAMETER") rootOverride: Int = 0,
 ): Map<Int, Float> = emptyMap()
 
-internal typealias CommandTargets = Map<Pair<String, String>, Pair<Any, (String, Map<String, Any?>) -> Unit>>
+internal typealias CommandTargets = Map<Pair<String, String>, Pair<Any, (String, Map<String, Any?>) -> Any?>>
 internal inline fun NativeViewHostSlot.captureCommandTargets(): CommandTargets? = null
 
 internal inline fun NativeViewHostSlot.observeNativeUpdates(

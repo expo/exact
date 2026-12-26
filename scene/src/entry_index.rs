@@ -246,6 +246,7 @@ fn same_index_fields(a: Entry, b: Entry) -> bool {
         && outlet(a) == outlet(b)
         && a.modal_group == b.modal_group
         && is_modal(a) == is_modal(b)
+        && a.pane_hidden() == b.pane_hidden()
 }
 
 /// An entry's order in its outlet: stack order, then visit.
@@ -468,7 +469,8 @@ impl EntryIndex {
                 entries.get(&visit).filter(|(entry, _)| entry.node != 0).and_then(|&(entry, _)| {
                     let outlet = outlet(entry);
                     let order = u64::from(entry.stack_order());
-                    let covered_entry = if pending || (tabbed && outlet & 1 == 0) {
+                    let hidden = pending || entry.pane_hidden();
+                    let covered_entry = if hidden || (tabbed && outlet & 1 == 0) {
                         true
                     } else if let Some((top_group, top_order)) =
                         modal_top.filter(|(group, _)| entry.modal_group <= *group)
