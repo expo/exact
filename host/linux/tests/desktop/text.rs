@@ -121,7 +121,7 @@ fn seeded_label_measurements_follow_the_run_and_font_context() {
     check(&request, false);
     check(&request, true);
     let mut japanese = heavier.clone();
-    japanese[0].style.language = Language::parse("ja");
+    japanese[0].style.language = exact_schema::Language::parse("ja");
     request.runs = &japanese;
     check(&request, false);
     check(&request, true);
