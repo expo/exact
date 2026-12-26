@@ -568,6 +568,20 @@ component App
     assert!(crate::routes::address(&plan, "/other/x").is_err());
     let other = eval_js_codec(&emit_for_plan(&plan), &[("/other/x", false)]);
     assert_eq!(other[0]["reason"], "UnknownRoute");
+    // A table of plain literals carries no code for escapes.
+    let plain = contract::compile(
+        &source
+            .replace("%20", "")
+            .replace("%61", "a")
+            .replace("%3A", "")
+            .replace('é', "e"),
+    )
+    .unwrap();
+    let js = emit_for_plan(&Plan::new(&plain));
+    assert!(
+        js.contains("target.parts.map(tp=>") && !js.contains("literals"),
+        "{js}"
+    );
 }
 
 #[test]
