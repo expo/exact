@@ -72,12 +72,29 @@ component Ring:
           transition="stroke-dashoffset 400ms ease-out"
 ```
 
-- Only iOS draws a computed `stroke-dashoffset`, on a shape whose dash list, `stroke-width` and geometry are literal. The web takes a choice between literal offsets, such as `stroke-dashoffset=(done ? 0 : 251.3)`.
+- iOS and macOS draw a computed `stroke-dashoffset`, and iOS alone moves it with a transition. Write the dash list as a literal. The web takes a choice between literal offsets, such as `stroke-dashoffset=(done ? 0 : 251.3)`.
 - On other hosts `exact check` names the property and the element, as in `a transition of r on <circle>`. Android accepts these names in the list of the `svg` itself and shows the change at once. Linux refuses every `transition` on an `svg`.
 - A `fill` or `stroke` that several shapes inherit moves as the nearest element says that has a transition for it, up to the element that binds it.
 - On iOS a list on an SVG element is one literal that names its properties. `all` and `color` are refused, and a change of `currentColor` or of the theme shows at once. Reduce Motion shows every change at once.
 - On iOS the bound geometry of one shape moves as one outline, so its properties share one duration, easing and delay. A bound `width` cannot move, so it is refused beside geometry that does. A height or radius of 0 hides the shape, and a transition can start or end there.
 - On iOS `d` moves between two paths with the same kinds of segments in the same order. Any other change shows at once. The handles of a curve turn on their way instead of moving in a line.
+- On iOS a shape with both dashes and `pathLength` changes its geometry at once. `exact check ios` refuses a transition of it, because the length of a dash would change in every frame.
+
+`pathLength` states how long the outline is in the unit of its dashes. With a length of 1, one dash of 1 covers any outline, also one that comes from data, and the offset says how much of it is still missing. This line is drawn up to `progress` on iOS and macOS:
+
+```contract
+component Line:
+  state line = "M10 60C10 10 50 10 50 60S90 110 90 60"
+  state progress = 0.25
+  action more:
+    progress = (progress < 1 ? progress + 0.25 : 0)
+  view:
+    column padding=16 gap=12:
+      button "More" press=more
+      svg width=100 height=100 viewBox="0 0 100 100" aria-label="Line":
+        path d=line fill="none" stroke="#1f6feb" stroke-width=6 stroke-linecap="round"
+          pathLength=1 stroke-dasharray="1" stroke-dashoffset=(1 - progress)
+```
 
 ## Springs
 
