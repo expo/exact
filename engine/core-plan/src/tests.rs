@@ -725,8 +725,15 @@ component App:
                 assert_eq!(lookup(key), Some(Lower::Metadata), "{key}");
             }
         }
-        if host != AdmissionHost::UIKit {
+        if host == AdmissionHost::AppKit {
+            assert!(matches!(
+                lookup("style.press_haptic"),
+                Some(Lower::Paint(_))
+            ));
+        } else if host != AdmissionHost::UIKit {
             assert_eq!(lookup("style.press_haptic"), Some(Lower::Metadata));
+        }
+        if host != AdmissionHost::UIKit {
             for key in ["style.filter", "style.text_shadow", "style.scroll_behavior"] {
                 // The Android canvas blurs images.
                 if host == AdmissionHost::AndroidCanvas && key == "style.filter" {

@@ -1,0 +1,36 @@
+import AppKit
+
+/// Plays cues on a trackpad that gives feedback. macOS has three patterns for the ten cues, and
+/// other hardware does nothing.
+@MainActor struct HapticFeedback {
+  static func forSession(_: SessionView) -> HapticFeedback { HapticFeedback() }
+
+  func play(_ cue: HapticCue, in _: NSView) {
+    let pattern: NSHapticFeedbackManager.FeedbackPattern
+    switch cue {
+    case .selection, .impactLight, .impactSoft: pattern = .alignment
+    case .success, .warning, .error: pattern = .levelChange
+    case .impact, .impactMedium, .impactHeavy, .impactRigid: pattern = .generic
+    }
+    NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
+  }
+
+  /// Plays the cue of the innermost control or field below the pointer.
+  static func press(_ host: SessionView, _ event: NSEvent) {
+    guard let snapshot = host.snapshot else { return }
+    var hit = host.contentHit(at: event.locationInWindow, in: event.window?.contentView)
+    while let view = hit, view !== host {
+      hit = view.superview
+      let id =
+        (view as? SceneBoxView)?.nodeId ?? macFieldNodeId(view) ?? macFormControlNodeId(view)
+      guard let id, let node = snapshot.node(id),
+        node.flags & (SceneFlag.pressable | SceneFlag.editable) != 0
+      else { continue }
+      guard node.flags & SceneFlag.disabled == 0, !snapshot.inert(id),
+        let row: ExactScenePressCue = snapshot.row(id, .presscue), row.cue > 0,
+        let raw = UInt8(exactly: row.cue - 1), let cue = HapticCue(rawValue: raw)
+      else { return }
+      return forSession(host).play(cue, in: view)
+    }
+  }
+}
