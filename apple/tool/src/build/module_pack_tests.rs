@@ -37,6 +37,19 @@ fn the_installed_kit_binds_sdk_target_revision_and_each_input() {
     }
     fs::write(dir.join("LocalPrevious.swiftmodule"), "stale").unwrap();
     assert!(verify(&host).is_err());
+    fs::remove_file(dir.join("LocalPrevious.swiftmodule")).unwrap();
+
+    // A kept pack also needs the executable that its manifest names.
+    let mut kept = host.clone();
+    kept.hosts[0].executable_sha256 = sha256_hex(b"linked");
+    let app = temp.path().join(&kept.hosts[0].bundle_dir);
+    fs::create_dir_all(&app).unwrap();
+    let path = temp.path().join("apple/manifest.json");
+    fs::write(path, serde_json::to_vec(&kept).unwrap()).unwrap();
+    for (executable, usable) in [("linked", true), ("changed", false)] {
+        fs::write(app.join(&kept.hosts[0].executable_name), executable).unwrap();
+        assert_eq!(super::verify(temp.path()).is_ok(), usable);
+    }
 }
 
 /// The error names the app's own file, and needs no packed module SDK.

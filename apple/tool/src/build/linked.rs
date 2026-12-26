@@ -277,6 +277,24 @@ fn tools(skipped: &[PathBuf], sdk_name: &str) -> Result<[(String, String); 3]> {
     ])
 }
 
+/// The apps that a module SDK is built from: the prebuilt host's, and the one that exercises
+/// the registration ABI.
+const PACKED: [&str; 2] = ["hello", "frame"];
+
+/// One digest of what a module SDK of this checkout is built from. Another app, `app` among
+/// them, is no part of it.
+pub(super) fn checkout_key(app: &Path) -> Result<String> {
+    let apps = root().join("apps");
+    let packed = PACKED.map(|name| apps.join(name));
+    let mut skipped = vec![app.canonicalize()?];
+    for entry in fs::read_dir(&apps)? {
+        skipped.push(entry?.path());
+    }
+    skipped.retain(|dir| !packed.iter().any(|packed| dir.starts_with(packed)));
+    let tools = tools(&skipped, catalogue::names(true).1)?;
+    Ok(digest(format!("{tools:?}").as_bytes()))
+}
+
 /// The files of a bundle by path. A bundle with a symbolic link leaves no record.
 fn files(bundle: &Path) -> Result<Digests> {
     let mut files = Digests::new();

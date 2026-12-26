@@ -149,11 +149,12 @@ fn prebuilt_interactive_host_sends_requests_and_runs_app_code() {
 
 /// The body also carries an answer that `app.ts` awaits from the app's own Swift, and `app.ts`
 /// sends it through `exact:http`. An edit to `app.ts` changes it without changing the executable.
+/// A second launch finds the module SDK of the first.
 #[test]
 #[ignore = "packs the simulator module SDK and launches an app linked with it"]
 fn prebuilt_module_host_sends_requests_and_runs_app_code_beside_swift() {
     let dir = root().join(format!("target/module-http-{}", std::process::id()));
-    let (app, pack) = (dir.join("app"), dir.join("pack"));
+    let app = dir.join("app");
     let received = serve(&app, &format!("{METER}${{await read()}}`;\n{POST}"));
     let edit = |file: &str, from: &str, to: &str| {
         let text = std::fs::read_to_string(app.join(file)).unwrap();
@@ -169,7 +170,18 @@ fn prebuilt_module_host_sends_requests_and_runs_app_code_beside_swift() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
-    dev_host::pack_dev_sim(&pack, &"a".repeat(40)).unwrap();
+    let launch = |prepare: &dyn Fn()| {
+        dev_host::checkout_pack(&app, || {
+            prepare();
+            Ok(())
+        })
+        .unwrap()
+    };
+    let pack = launch(&|| ());
+    assert_eq!(
+        launch(&|| panic!("the second launch built another SDK")),
+        pack
+    );
     let executable = module_pack::SimulatorLink::default();
     let build = |out: &str| -> StampResult {
         assemble(

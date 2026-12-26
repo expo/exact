@@ -24,7 +24,7 @@ pub(super) fn bundle_id(app: &Path, host: &InteractiveHost) -> Option<String> {
 
 #[derive(Default)]
 pub(super) struct Modules {
-    checkout_pack: Option<tempfile::TempDir>,
+    checkout_pack: Option<PathBuf>,
     executable: module_pack::SimulatorLink,
 }
 
@@ -52,22 +52,22 @@ impl Modules {
         let (pack, commit, pin) = if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
             release::installed_host_pack(app, sdk, |_| {})?
         } else {
-            if self.checkout_pack.is_none() {
-                module_pack::check_sources(app)?;
-                eprintln!("exact dev (iOS): preparing the simulator module SDK from source...");
-                let dir = tempfile::tempdir()?;
-                let revision = exact_apple_tool::run(
-                    "git",
-                    &exact_apple_tool::strings(&["rev-parse", "HEAD"]),
-                )?;
-                dev_host::pack_dev_sim(dir.path(), &revision)?;
-                self.checkout_pack = Some(dir);
-            }
-            (
-                self.checkout_pack.as_ref().unwrap().path().to_owned(),
-                None,
-                None,
-            )
+            // One run keeps its pack. Another run may take it away after an edit of the checkout.
+            let kept = self.checkout_pack.take().filter(|pack| pack.is_dir());
+            let pack = kept.map_or_else(
+                || {
+                    dev_host::checkout_pack(app, || {
+                        module_pack::check_sources(app)?;
+                        eprintln!(
+                            "exact dev (iOS): preparing the simulator module SDK from source..."
+                        );
+                        Ok(())
+                    })
+                },
+                Ok,
+            )?;
+            self.checkout_pack = Some(pack.clone());
+            (pack, None, None)
         };
         let result = assemble(
             &StampRequest {
