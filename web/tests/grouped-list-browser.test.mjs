@@ -836,7 +836,7 @@ test('a windowed section with an optional footer stands where the whole list put
       const b=e.getBoundingClientRect();
       return [e.dataset.testid,b.height&&Math.round((b.top-top)*8)/8,Math.round(b.height*8)/8,!!e.querySelector('footer')];
     });
-    return {top:Math.round(list.scrollTop),total:list.scrollHeight,days,mounted:days.length,last:days.some(d=>d[0]==='day-'+${last})};
+    return {padding:parseFloat(getComputedStyle(list).paddingBottom)||0,top:Math.round(list.scrollTop),total:list.scrollHeight,days,mounted:days.length,last:days.some(d=>d[0]==='day-'+${last})};
   })()`);
   const click = (tab, id) => tab.evaluate(`document.querySelector(${literal(testId(id))}).click()`);
   const settle = tab => tab.evaluate('new Promise(done=>{let n=3;const step=()=>n--?requestAnimationFrame(step):done();step();})');
@@ -882,9 +882,14 @@ test('a windowed section with an optional footer stands where the whole list put
     await scroll(page, 1e6);
     await both('choose-59');
     await compare('chooses the last day', 60);
+    // Another section becomes the last while neither is mounted. The new days have the estimate.
     await both('more');
+    const more = await read(other, 69);
+    const added = more.days.find(day => day[0] === 'day-60')[1];
+    expect((await read(page, 69)).total, `${at}: days follow the last`).toBe(Math.round(added + more.padding + 10 * 120));
     await compare('has more days', 70);
     await both('fewer');
+    expect((await read(page, 19)).total, `${at}: the last days leave`).toBe((await read(other, 19)).total);
     await compare('has fewer days', 20);
     await both('more');
     await page.send('Page.bringToFront');

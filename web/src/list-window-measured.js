@@ -35,7 +35,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
             continue;
           }
         }/*}else{*//*}window-image*/
-        pending.set(key,height/*sections{*/-(state.sectionInset&&slot.dataset.sectionPos==='1'?state.sectionInset:0)/*}else{*//*}sections*/);
+        pending.set(key,height/*sections{*/-(state.sectionInset&&slot.dataset.sectionPos==='1'?state.sectionInset:0)/*}else{*//*}sections*//*section-gaps{*/+closing(key,slot,height)/*}else{*//*}section-gaps*/);
       }
     }
     return !invalid&&pending.size>0;
@@ -60,7 +60,17 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   }
   fonts.addEventListener('loading',settle,{signal});
   if(fonts.status==='loading')settle();
-  /*sections{*/
+  /*section-gaps{*/
+  // Cache the height a section has before another, so that any key can become the last one. The
+  // last section has only the bottom margin that its footer chose.
+  function closing(key,slot,height){
+    const bottom=height&&parseFloat(getComputedStyle(slot.firstElementChild).marginBottom);
+    const lack=height&&Math.max(0,state.sectionGap-bottom)||0;
+    (heights.lacks??=new Map()).set(key,lack);
+    return slot.hasAttribute('data-section-end')?lack:0;
+  }
+  const lacking=key=>heights.has(key)&&heights.lacks.get(key)||0;
+  /*}else{*//*}section-gaps*//*sections{*/
   // Cache the height without the inset so a key can move through the first position.
   const size=(i,h)=>h===undefined?pitch:i===0?h+state.sectionInset:h;
   /*}else{*//*}sections*/function adjust(i,from,to){
@@ -80,7 +90,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     }
     return y;
   }
-  state.offsetAt=i=>i*pitch+deviationAt(Math.min(i,rows.length));
+  state.offsetAt=i=>i*pitch+deviationAt(Math.min(i,rows.length))/*section-gaps{*/-(i===rows.length?lacking(rows.at(-1)?.key):0)/*}else{*//*}section-gaps*/;
   state.rowAt=y=>{
     let i=0;
     for(let step=2**Math.floor(Math.log2(rows.length||1));step>=1;step/=2){
@@ -143,7 +153,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
       const oldKey=rows[i]?.key,newKey=next[i]?.key;
       if(oldKey===newKey)continue;
       adjust(i,heights.get(oldKey),heights.get(newKey));
-      if(!state.keys.has(oldKey))/*fresh{*/{/*}else{*//*}fresh*/heights.delete(oldKey);/*fresh{*/fresh.delete(oldKey);}/*}else{*//*}fresh*/
+      if(!state.keys.has(oldKey))/*fresh{*/{/*}else{*//*}fresh*/heights.delete(oldKey)/*section-gaps{*/&&heights.lacks.delete(oldKey)/*}else{*//*}section-gaps*/;/*fresh{*/fresh.delete(oldKey);}/*}else{*//*}fresh*/
     }
     /*window-kept{*/state.indexed=/*}else{*//*}window-kept*/rows=next;
     dirty.clear();

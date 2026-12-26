@@ -74,18 +74,23 @@ pub(super) fn product_literal(
         return safe_area(value, column);
     }
     let allow_roles = !literal_colours && supports_colour_roles(None);
-    if !b.written
-        && matches!(
-            value.as_str(),
-            Some(
-                "-exact-grouped-list-bottom"
-                    | "-exact-grouped-compact-list-top"
-                    | "-exact-grouped-section-bottom"
-                    | "-exact-grouped-section-bottom-footer"
-                    | "-exact-grouped-compact-section-bottom"
-            )
-        )
-    {
+    // A Mac session opens in the web column.
+    let session = if column == Column::Mac {
+        Column::Web
+    } else {
+        column
+    };
+    let chosen = match value.as_str().filter(|_| !b.written) {
+        Some("-exact-grouped-list-bottom" | "-exact-grouped-compact-list-top") => Some(column),
+        // The section's top margin is a literal, which the session's column decides.
+        Some(
+            "-exact-grouped-section-bottom"
+            | "-exact-grouped-section-bottom-footer"
+            | "-exact-grouped-compact-section-bottom",
+        ) => Some(session),
+        _ => None,
+    };
+    if let Some(column) = chosen {
         return metric_with_roles(plan, b, value, column, allow_roles);
     }
     if value.as_str().and_then(calc::math_function).is_some()
@@ -93,12 +98,7 @@ pub(super) fn product_literal(
             .and_then(super::style_operand)
             .is_some_and(|p| p.accepts_math_input())
     {
-        let column = if column == Column::Mac {
-            Column::Web
-        } else {
-            column
-        };
-        return parse_in_column(plan, b, value, column);
+        return parse_in_column(plan, b, value, session);
     }
     parse_with_roles(plan, b, value, allow_roles)
 }
