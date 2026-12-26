@@ -4430,6 +4430,7 @@ grow = [
   [175, "Rows aligned at a baseline are laid out in one pass, a resize tries a refused box only once, and nine kinds of boxes get the size that browsers give them, two of them after an edit."],
   [119, "A flex line, a dropped grid and a paragraph with many spans or a directional override are laid out in parts, so that no call grows with their size."],
   [2, "Lay out one text of a long column, not all of them. A text that wraps onto another line in a column had every row of the column asked again: 10,002 questions at 10,000 rows instead of 3."],
+  [4, "A refused turn also undoes the edits of a new box whose parent was removed in the same turn."],
 ]
 
 [[piece]]
