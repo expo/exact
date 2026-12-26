@@ -288,7 +288,7 @@ pub use links::{
     bound_clips, keyed_regions_with, needs_layout, regions_with, BodyLink, ClipUnit, IntoPlan,
     KeptLinks, LaunchRoute, PlanInput, PlanRef, Product, RegionOccurrence, RegionOccurrences,
     RegionRender, RegionShape, Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink,
-    BORDERS, BOUND_STYLE, CALL_SENDS, CARRIED, CENTERED_CAPTION, CLIPBOARD_WRITER, CLIPS,
+    BORDERS, BOUND_STYLE, CALL_SENDS, CARRIED, CLIPBOARD_WRITER, CLIPS,
     COMPONENTS, CONTROLS, DECODE_COMPONENTS, DISPLAY_TOGGLE, DYNAMIC_SOURCES, GUARD_CALLS,
     HIDDEN_TEXT, HOST_COMMANDS, HTTP_SENDS, IMAGES, IMAGE_ERRORS, KEYED_REGIONS, LAUNCH_ROOTED,
     LISTS, MOUNTED_STYLE, MUTATION_OWNERS, NATIVE_BAR, OPTIONAL_DISPLAY, ORIENTATIONLOCK,
