@@ -10,7 +10,7 @@ component App:
   view:
     column role="group" aria-label="Word" padding=80 gap=12:
       button (reading == "" ? "Add" : reading) press=edit testId="edit" aria-label="Edit reading for 生" -exact-accessibility-value=reading
-      column role="button" press=edit testId="meaning" aria-label="Edit meaning" -exact-accessibility-value=(presses == 0 ? "raw" : none):
+      column role="button" press=edit testId="meaning" aria-label="Edit meaning" -exact-accessibility-value=(presses == 0 ? "raw" : ""):
         text "Meaning" aria-hidden=true
       button press=save testId="save" -exact-accessibility-value="Draft":
         if saving:

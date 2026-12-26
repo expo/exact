@@ -2,6 +2,7 @@
 
 const READING: &str = r#"component App:
   state reading = "せい"
+  state later: string? = none
   action edit:
     reading = "なま"
   view:
@@ -26,7 +27,7 @@ fn a_host_reads_the_value_of_a_button_or_refuses_it() {
             continue;
         }
         let refusal = &checked.err().unwrap()[0];
-        assert_eq!(refusal.span.line, 7);
+        assert_eq!(refusal.span.line, 8);
         assert!(refusal.message.contains("put the value into `aria-label`"));
         assert_eq!(saved.unwrap_err()[0].message, refusal.message);
         assert_eq!(built.unwrap_err()[0].message, refusal.message);
@@ -47,7 +48,7 @@ fn only_a_button_has_this_value() {
         (format!("row aria-label=\"Edit\" {value}"), "with `role=\"button\"`"),
         (format!("button reading role=\"radio\" {value}"), "with `role=\"button\"`"),
         (
-            "input type=\"range\" value=1 input=edit aria-label=\"Size\" -exact-accessibility-value=reading".into(),
+            "row role=\"slider\" aria-label=\"Size\" aria-valuenow=1 -exact-accessibility-value=reading".into(),
             "takes `aria-valuetext`",
         ),
         (
@@ -64,6 +65,10 @@ fn only_a_button_has_this_value() {
         ),
         (
             "button reading press=edit -exact-accessibility-value=3".into(),
+            "string",
+        ),
+        (
+            "button reading press=edit -exact-accessibility-value=later".into(),
             "string",
         ),
     ] {
