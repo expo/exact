@@ -20,7 +20,7 @@ rustup target add aarch64-linux-android
 
 Run `exact setup --check` to check the SDK platform, build tools, NDK, JDK, Kotlin, Python and `zip`. For a build from the clone, it also checks Cargo and the Android target for the pinned Rust version. If a tool is missing, setup tells you how to install or select it.
 
-An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools), including `exact-ts-build`.
+An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools), including `exact-ts-build`. `exact build android` names a missing one before it compiles anything.
 
 ## Build and install the app
 

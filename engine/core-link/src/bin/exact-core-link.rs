@@ -28,6 +28,7 @@ const QUERIES: &[&str] = &[
     "--has-dialogs",
     "--has-disclosures",
     "--has-drag-timelines",
+    "--has-exit-motion",
     "--has-field-commands",
     "--has-field-decorations",
     "--has-field-sizing",
@@ -184,6 +185,7 @@ fn main() {
                     exact_core_plan::presentation::uses_layout_motion(&plan)
                         || exact_core_plan::shared_elements(&plan)
                 }
+                "--has-exit-motion" => exact_core_link::plan_uses_exits(&plan),
                 "--has-shared-elements" => exact_core_plan::shared_elements(&plan),
                 "--has-list-reveals" => exact_core_link::plan_uses_element_scroll(&plan),
                 "--has-field-commands" => exact_core_link::plan_uses_field_commands(&plan),
