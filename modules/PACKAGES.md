@@ -515,9 +515,8 @@ for more than 1 MiB of text.
 
 If the person does not allow it, the call fails and `failure(pasted)?.code` is
 `PermissionDenied` on iOS and macOS, and `PERMISSION_DENIED` on the web. On
-Linux, a read fails
-after five seconds when the app that copied the text does not answer, and
-the app can open a dialog, copy or read again meanwhile.
+Linux, a read fails after five seconds when the app that copied the text does
+not answer, and the app can open a dialog, copy or read again meanwhile.
 
 In [`exact test`](../docs/site/pages/testing.md), `readText` returns what the
 app copied with `writeText` or `copyText`, and never the computer's clipboard.

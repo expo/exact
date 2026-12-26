@@ -20,8 +20,8 @@ final class Observe: XCTestCase {
       NSPredicate(format: "label == %@", answer)
     ).firstMatch
     XCTAssertTrue(
-      button.waitForExistence(timeout: 15), "missing \(answer)\n\(system.debugDescription)",
-      line: line)
+      button.waitForExistence(timeout: 15),
+      "missing \(answer)\n\(system.debugDescription)\n\(app.debugDescription)", line: line)
     button.tap()
   }
 
