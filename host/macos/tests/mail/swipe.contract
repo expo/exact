@@ -6,6 +6,7 @@ component App:
   state slide = 0
   state follows = false
   state gap = 1
+  state wide = 320
   state swiping = true
   action grade(delta: number):
     score = score + delta
@@ -21,6 +22,9 @@ component App:
   action open:
     log = log + "S"
     gap = 20
+  action widen:
+    log = log + "W"
+    wide = 600
   action home:
     place = place == 0 ? 30 : 0
   action stop:
@@ -53,6 +57,8 @@ component App:
           button "Home" press=home testId="home"
           button "Stop" press=stop testId="stop"
           button "Watch" press=watch testId="watch"
+        box testId="share" width=wide height=30 gesture="swipe(both, knee=25%)" swiperight=widen:
+          text "A quarter"
         if swiping:
           box testId="gone" width=320 height=30 gesture="swipe(both)" swiperight=note("X"):
             text "Goes"

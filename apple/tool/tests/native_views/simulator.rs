@@ -1,6 +1,9 @@
 use super::{fs, repo_root, xctest, Path};
 use exact_apple_tool::simulator::Simulator;
 
+#[path = "scanner.rs"]
+mod scanner;
+
 pub(super) fn check_keychain_sections(
     executable: &Path,
     expected: &[(&str, usize)],
@@ -86,13 +89,45 @@ pub(super) fn check_fixture_on(
         name,
         &repo_root().join("apple/tool/tests").join(contract),
     )?;
+    check_product_on(device, name, &product, test, source)
+}
+
+fn check_product_on(
+    device: fn(&str) -> exact_apple_tool::Result<Simulator>,
+    name: &str,
+    product: &exact_apple_tool::build::Product,
+    test: &str,
+    source: &str,
+) -> exact_apple_tool::Result<()> {
     let mut device = device(&format!("{name}-{}", std::process::id()))?;
-    let result = device.install(&product).and_then(|()| {
+    let result = device.install(product).and_then(|()| {
         let source = source.replace("PRODUCT_IDENTIFIER", &product.identifier);
         xctest::run_xctest(&device, test, &source)
     });
     device.delete()?;
     result
+}
+
+#[test]
+#[ignore = "types into the fields of an account app on an owned iOS simulator"]
+fn an_app_with_an_origin_limits_its_fields() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::build;
+    let product = build::build_app_from(
+        build::Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "account-limits",
+        &repo_root().join("apple/tool/tests/account_limits/app.contract"),
+    )?;
+    check_product_on(
+        Simulator::named,
+        "account-limits",
+        &product,
+        "testLimits",
+        include_str!("../account_limits/Observe.swift"),
+    )
 }
 
 #[test]

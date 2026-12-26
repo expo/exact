@@ -1,12 +1,14 @@
 //! Declared, opt-in web replies (LLP 1016.000 and 1264.002 D4).
 use crate::events::Template;
 use crate::projection::{nodes, props};
-use crate::resource::sources::{keyed, tracks_inputs};
+use crate::resource::quote;
+use crate::resource::sources::{keyed, shares_answers, tracks_inputs};
 use crate::routes::select_template;
 use crate::{census::Census, plan::Plan};
 use base64::Engine;
 use exact_kernel_style::PropId;
 use exact_plan::{ActionsId, Code, StrId};
+use exact_plan_kernel_helpers::{bridge, decorations};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[cfg(test)]
@@ -19,13 +21,34 @@ pub(crate) const AUTHOR_OPTIONS: [&str; 6] = [
     "tables",
 ];
 
+/// The lines of a styled Markdown field. An author's sheet overrides the layer.
+const LINES: &str = "@layer{\
+[data-exact-editor]:empty::before{display:inline-block}\
+[data-exact-line]{--exact-bars:calc(14px*var(--exact-quote,0));\
+padding-inline-start:calc(var(--exact-bars) + 40px*var(--exact-level,0));\
+background:var(--exact-bar,none 0)/var(--exact-bars) 100% no-repeat,\
+var(--exact-rule,none) 0/100% 1px no-repeat content-box}\
+[data-exact-level]{--exact-hang:1.5em;text-indent:calc(-1*var(--exact-hang))}\
+[data-exact-line=ordered]{--exact-hang:2.5em}\
+[data-exact-line]:not([data-exact-quote])>[data-exact-marker]{opacity:.62}\
+[data-exact-marker]::after{content:'\\9';tab-size:var(--exact-hang)}\
+[data-exact-quote]{opacity:.62;--exact-bar:repeating-linear-gradient(90deg,currentColor 0 3px,transparent 3px 14px) 0}\
+[data-exact-quote]:dir(rtl){--exact-bar:repeating-linear-gradient(-90deg,currentColor 0 3px,transparent 3px 14px) 100%}\
+[data-exact-line=done]>:not([data-exact-marker]){text-decoration:line-through}\
+[data-exact-line=fence],[data-exact-line=code]{background-color:color-mix(in srgb,currentColor 8%,transparent)}\
+[data-exact-line=rule]{--exact-rule:linear-gradient(currentColor,currentColor)}\
+[data-exact-line=rule]>span{color:transparent}}";
+
 #[derive(Default, Clone)]
 pub(crate) struct Replies {
     pub live: bool,
     pub editor: bool,
     styled: bool,
     pub handle_sites: BTreeSet<usize>,
+    /// A field draws atoms.
     pub atoms: bool,
+    /// The texts that draw atoms.
+    pub atom_texts: BTreeSet<usize>,
     pub markdown_editor: bool,
     pub sites: BTreeSet<usize>,
     reader_inputs: HashSet<Code>,
@@ -40,6 +63,11 @@ fn callbacks(stream: &contract::ResolvedStream) -> [Option<ActionsId>; 3] {
 impl Replies {
     fn handles(&self) -> bool {
         !self.handle_sites.is_empty()
+    }
+
+    /// Whether the reader in the page draws atoms.
+    pub fn reads_atoms(&self) -> bool {
+        !self.sites.is_disjoint(&self.atom_texts)
     }
 
     pub fn upgrades(&self) -> bool {
@@ -87,6 +115,8 @@ impl Replies {
     }
 
     pub fn style(&self, css: &mut String) {
+        // The label wraps with the words around it.
+        css.push_if(!self.atom_texts.is_empty(), "[data-exact-atom]{border-radius:1em;padding-inline:.35em;background:color-mix(in srgb,currentColor 14%,transparent);-webkit-box-decoration-break:clone;box-decoration-break:clone}[data-exact-atom-press]{cursor:pointer}");
         css.push_if(self.atoms, "[data-exact-editor] [data-exact-atom]{display:inline-block;white-space:pre;border-radius:1em;padding-inline:.35em;background:color-mix(in srgb,currentColor 14%,transparent)}");
         css.push_if(self.handles(), "@media (any-hover:hover){:where([data-exact-block-handles][contenteditable=plaintext-only]){\
             box-sizing:border-box;padding-inline-start:28px;--exact-padding-inline-start:28px;\
@@ -104,7 +134,11 @@ impl Replies {
     }
 
     pub fn enabled(&self) -> bool {
-        self.editor || !self.streams.is_empty() || !self.sites.is_empty()
+        self.reads() || !self.streams.is_empty()
+    }
+    /// Whether the page runs the live Markdown reader, whose Wasm its policy admits.
+    pub fn reads(&self) -> bool {
+        self.editor || !self.sites.is_empty()
     }
     pub fn streams(&self, name: StrId) -> bool {
         self.streams.contains_key(&name)
@@ -141,11 +175,8 @@ impl Replies {
             let Some(kinds) = props::direct(plan, i, PropId::Atoms) else {
                 continue;
             };
-            if !area {
-                return Err(
-                    "The web draws `atoms` only in a textarea. Remove `atoms` from display text."
-                        .into(),
-                );
+            if !area && crate::markup::preview_paragraph(plan, i) {
+                return Err("A column with `data-markdown-source` needs the source of each paragraph as written. Remove `atoms` from the text in it.".into());
             }
             let kinds: Vec<serde_json::Value> =
                 serde_json::from_str(kinds).map_err(|e| e.to_string())?;
@@ -166,14 +197,17 @@ impl Replies {
             {
                 return Err("Remove styles from the atom declaration. Set color and backgroundColor on each AtomFace.".into());
             }
-            result.atoms = true;
+            if area {
+                result.atoms = true;
+            } else {
+                result.atom_texts.insert(i);
+            }
         }
-        if result.atoms
-            && plan
-                .handlers
-                .iter()
-                .any(|h| h.event == exact_plan::EventKind::Atompress)
-        {
+        let refused = |&i: &usize| presses_atoms(plan, i) && !result.atom_texts.contains(&i);
+        if let Some(i) = (0..plan.nodes.len()).find(refused) {
+            if !nodes::textarea(plan, &plan.node(exact_plan::NodesId(i as u32))) {
+                return Err("`atompress` needs `atoms` on the same text.".into());
+            }
             return Err("Web editors select a token on press. Replace `atompress` with `select` and read `MarkdownSelection.atom`.".into());
         }
         result.editor = result.markdown_editor || result.atoms;
@@ -252,6 +286,10 @@ pub fn editor(plan: &Plan, site: usize, tag: &str, attrs: &mut Vec<String>) -> S
         if atoms || markup {
             attrs.push("'data-exact-editor':''".into());
         }
+        let replies = &plan.facts.replies;
+        if markup && (replies.styled || replies.upgrades()) {
+            plan.facts.part_rules.borrow_mut().insert(LINES.into());
+        }
         if plan.facts.replies.handle_sites.contains(&site) {
             return ",handles:true".into();
         }
@@ -262,12 +300,31 @@ pub fn editor(plan: &Plan, site: usize, tag: &str, attrs: &mut Vec<String>) -> S
     String::new()
 }
 
+/// The name of the row's field for one of the atom properties. Text that is drawn at build time
+/// has its labels in the row already.
+pub fn atom_field(plan: &Plan, site: usize, prop: PropId) -> Option<&'static str> {
+    let replies = &plan.facts.replies;
+    match (replies.atom_texts.contains(&site), prop) {
+        (false, _) => Some(prop.name()),
+        (true, _) if !replies.sites.contains(&site) => None,
+        (true, PropId::Atoms) => Some("kinds"),
+        _ => Some("faces"),
+    }
+}
+
+pub fn presses_atoms(plan: &Plan, site: usize) -> bool {
+    let node = plan.node(exact_plan::NodesId(site as u32));
+    crate::events::handles(plan, &node, exact_plan::EventKind::Atompress)
+}
+
 pub fn content(plan: &Plan, site: usize, text: String) -> String {
     if plan.facts.replies.sites.contains(&site) {
         let mapped = !plan.facts.replies.editor && crate::markup::preview_paragraph(plan, site);
+        let press = presses_atoms(plan, site);
         format!(
-            "reader:true,{}text:{text}",
-            crate::control_emission::pick(mapped, "mapped:true,")
+            "reader:true,{}{}text:{text}",
+            crate::control_emission::pick(mapped, "mapped:true,"),
+            crate::control_emission::pick(press, "atompress:true,")
         )
     } else {
         format!("text:{text}")
@@ -316,7 +373,8 @@ pub(crate) fn reopen(plan: &Plan, mut runtime: String) -> Result<String, String>
     }
     let mut rows = String::new();
     for (index, row) in plan.resources.iter().enumerate() {
-        if row.args.len != 0 && plan.facts.replies.streams(row.name) {
+        let fixed = |arg| crate::bindings::settled(plan, plan.arg(arg).expr, None);
+        if plan.facts.replies.streams(row.name) && !row.args.iter().all(fixed) {
             let none = crate::resource::sources::resource(plan, row)?;
             rows.push_str(&format!("{index}:[()=>{none},{}],", row.context));
         }
@@ -352,8 +410,24 @@ fn sections(plan: &Plan, script: &str) -> String {
 /// The script that tells whether the value of a resource is current.
 pub(crate) fn current(plan: &Plan) -> String {
     let source = include_str!("current.js");
-    let source = select_template(source, "shared", plan.shares_answers());
+    let source = select_template(source, "shared", shares_answers(plan));
     select_template(&source, "stream", reads_current(plan))
+}
+
+/// The entries of an object from the name of each theme colour to its CSS. A face that arrives in
+/// the page names a colour as one in the source does.
+fn theme_colors(plan: &Plan) -> String {
+    use exact_kernel_style::gradient::{color_text, ColorText};
+    let _theme = exact_kernel_style::style::theme::bind(&bridge::theme_table(plan));
+    let mut out = String::new();
+    for name in plan.theme.iter().map(|token| plan.str(token.name)) {
+        if let Some(color) = decorations::face_color(name) {
+            let mut css = String::new();
+            color_text(&mut css, color, ColorText::Wire);
+            out.push_str(&format!("{}:{},", quote(name), quote(&css)));
+        }
+    }
+    out
 }
 
 pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
@@ -389,11 +463,12 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             replies.streams.values().any(|s| s.socket_url.is_none()),
         ));
     }
-    if replies.editor || !replies.sites.is_empty() {
+    if replies.reads() {
         let preview = replies
             .sites
             .iter()
             .any(|&site| crate::markup::preview_paragraph(plan, site));
+        let read = replies.reads_atoms();
         let mapped = preview && !replies.editor;
         let module: &[u8] = if replies.editor {
             let select = |source: &str| select_template(source, "atoms", replies.atoms);
@@ -426,6 +501,12 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             }
             if !replies.markdown_editor && replies.sites.is_empty() {
                 include_bytes!(concat!(env!("OUT_DIR"), "/plain.wasm"))
+            } else if read && replies.handles() {
+                include_bytes!(concat!(env!("OUT_DIR"), "/handles-read.wasm"))
+            } else if read && moves {
+                include_bytes!(concat!(env!("OUT_DIR"), "/moves-read.wasm"))
+            } else if read {
+                include_bytes!(concat!(env!("OUT_DIR"), "/editor-read.wasm"))
             } else if replies.atoms && replies.handles() {
                 include_bytes!(concat!(env!("OUT_DIR"), "/atom-handles.wasm"))
             } else if replies.handles() {
@@ -439,12 +520,22 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             } else {
                 include_bytes!(concat!(env!("OUT_DIR"), "/editor.wasm"))
             }
+        } else if read {
+            include_bytes!(concat!(env!("OUT_DIR"), "/read-atoms.wasm"))
         } else if mapped {
             include_bytes!(concat!(env!("OUT_DIR"), "/mapped.wasm"))
         } else {
             include_bytes!(concat!(env!("OUT_DIR"), "/reader.wasm"))
         };
-        let reader = select_template(include_str!("live_markdown.js"), "editor", replies.editor);
+        // The sections of `theme` lie inside those of `atoms`, which lie inside the others.
+        let ink = if read {
+            theme_colors(plan)
+        } else {
+            String::new()
+        };
+        let reader = select_template(include_str!("live_markdown.js"), "theme", !ink.is_empty());
+        let reader = select_template(&reader.replace("/*ink*/", &ink), "atoms", read);
+        let reader = select_template(&reader, "editor", replies.editor);
         let reader = select_template(&reader, "preview", preview);
         let reader = select_template(&reader, "mapped", mapped);
         let reader = select_template(&reader, "ranges", mapped || replies.editor);
@@ -464,40 +555,6 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
     }
 }
 
-#[test]
-fn web_atom_refusals_name_the_supported_form() {
-    let source = r#"atom mention prefix="@"
-component Tokens:
-  state draft = ""
-  action pick(event: AtomEvent):
-    draft = event.source
-  view:
-    textarea value=draft atoms="mention" aria-label="Draft"
-"#;
-    let (_temp, request) = crate::regressions_tests::fixture(source);
-    let entry = request.app.join("app.contract");
-    for (from, to, remedy) in [
-        (
-            "textarea value=draft",
-            "text draft markup=\"markdown\"",
-            "Remove `atoms` from display text",
-        ),
-        ("prefix=\"@\"", "link=\"relative\"", "Use a prefix atom"),
-        (
-            "prefix=\"@\"",
-            "prefix=\"@\" color=\"red\"",
-            "Set color and backgroundColor",
-        ),
-        (
-            "textarea",
-            "textarea atompress=pick",
-            "Replace `atompress` with `select`",
-        ),
-    ] {
-        let findings = crate::check_source(&entry, &source.replace(from, to));
-        assert!(
-            findings.iter().any(|d| d.message.contains(remedy)),
-            "{findings:?}"
-        );
-    }
-}
+#[cfg(test)]
+#[path = "live_replies_tests.rs"]
+mod tests;
