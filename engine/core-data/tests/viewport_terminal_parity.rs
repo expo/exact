@@ -92,7 +92,8 @@ fn viewport_project_covers_segments_preferences_overflow_fallback_and_refusals()
             panic!("expected record");
         };
         assert_eq!(fields.len(), 29);
-        // The tests run on a host with a mouse.
+        // The tests run on a host with a mouse. A phone has only a finger.
+        assert_eq!(viewport::any_input(true), ("coarse", "none"));
         assert_eq!(fields[26], Value::list(vec![Value::str("fine")]));
         assert_eq!(fields[27], Value::str("hover"));
         let seen = [1., 0., 0., 600., 800.].map(Value::Number);

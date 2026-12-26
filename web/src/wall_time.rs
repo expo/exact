@@ -172,7 +172,9 @@ pub(crate) fn sample(plan: &Plan) -> String {
     let locale =
         if crate::texts::clock_slot(plan).is_some() || crate::commands::selected(plan).locale {
             "$textsReady"
-        } else if fields.contains("resolvedLocale") && !plan.locales.is_empty() {
+        } else if fields.contains("resolvedLocale") && !plan.locales.is_empty()
+            || crate::texts::turns(plan)
+        {
             js.push_str(&crate::texts::lookup(plan));
             "resolved"
         } else {

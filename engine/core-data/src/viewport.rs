@@ -155,6 +155,15 @@ fn project_segments(plan: &Plan, list_ty: TypesId, fold: &ViewportFold) -> Optio
     Some(Value::List(Items::from(&stack[..active.len()])))
 }
 
+/// `anyPointer` and `anyHover` of a phone or tablet (`touch`), or of a computer.
+pub const fn any_input(touch: bool) -> (&'static str, &'static str) {
+    if touch {
+        ("coarse", "none")
+    } else {
+        ("fine", "hover")
+    }
+}
+
 pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
     let record = plan.type_(ty);
     if record.kind != TypeKind::Record {
@@ -168,7 +177,7 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
     } else {
         "continuous"
     };
-    let touch = cfg!(any(target_os = "ios", target_os = "android"));
+    let (any_pointer, any_hover) = any_input(cfg!(any(target_os = "ios", target_os = "android")));
     let display = if cfg!(target_os = "ios") {
         "standalone"
     } else {
@@ -210,11 +219,8 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
             "verticalViewportSegments" => Value::Number(f64::from(sample.fold.rows.max(1))),
             "pointer" => Value::str("fine"),
             "hover" => Value::str("hover"),
-            "anyPointer" => {
-                let kind = if touch { "coarse" } else { "fine" };
-                Value::List(Items::from(&[Value::str(kind)][..]))
-            }
-            "anyHover" => Value::str(if touch { "none" } else { "hover" }),
+            "anyPointer" => Value::List(Items::from(&[Value::str(any_pointer)][..])),
+            "anyHover" => Value::str(any_hover),
             "update" => Value::str("fast"),
             "accessibilityTextSize" => match plan.type_(field.ty).kind {
                 TypeKind::Bool => Value::Bool(sample.ios_accessibility_text_size.unwrap_or(false)),

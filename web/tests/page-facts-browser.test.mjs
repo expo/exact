@@ -147,4 +147,61 @@ for (const flags of [[], ['--dev']]) {
       }
     }
   }, 60_000);
+
+  test(`${mode}: a page that shows no translated text still has the direction of its reader`, async () => {
+    const tables = { 'strings/en.json': '{}', 'strings/fr.json': '{}', 'strings/ar.json': '{}' };
+    const { server } = publish('untranslated-' + mode, {
+      ...tables, 'app.json': manifest({ strings: { base: 'en' } }), 'app.contract': `component App:
+  resource clock = exactTime()
+  view:
+    text (clock.direction == "rtl" ? "←" : "→") testId="arrow"
+`,
+    }, flags);
+    const context = await browser.newContext({ locale: 'ar-EG' });
+    const page = await context.newPage();
+    const shows = (arrow, dir) => page.waitForFunction(([arrow, dir]) =>
+      document.querySelector('[data-testid=arrow]').textContent === arrow
+        && getComputedStyle(document.documentElement).direction === dir, [arrow, dir]);
+    try {
+      await page.goto(server.url.href);
+      await shows('←', 'rtl');
+      // The words stay English.
+      expect(await page.locator('html').getAttribute('lang')).toBe('en');
+      for (const [tag, arrow, dir] of [['fr', '→', 'ltr'], ['ar', '←', 'rtl'], ['de', '→', 'ltr']]) {
+        await page.evaluate(tag => {
+          Object.defineProperty(navigator, 'languages', { value: [tag], configurable: true });
+          dispatchEvent(new Event('languagechange'));
+        }, tag);
+        await shows(arrow, dir);
+      }
+    } finally {
+      await context.close();
+      server.stop(true);
+    }
+  }, 60_000);
+
+  test(`${mode}: a clock that opens later has the direction of a right-to-left base`, async () => {
+    const { server } = publish('gated-' + mode, {
+      'strings/ar.json': '{}', 'app.json': manifest({ strings: { base: 'ar' } }), 'app.contract': `component App:
+  state open = false
+  resource clock = exactTime() when open
+  action show:
+    open = true
+  view:
+    column:
+      button "Show" press=show testId="show"
+      if open:
+        text clock.direction testId="direction"
+`,
+    }, flags);
+    const page = await browser.newPage();
+    try {
+      await page.goto(server.url.href);
+      await page.getByTestId('show').click();
+      expect(await text(page, 'direction')).toBe('rtl');
+    } finally {
+      await page.close();
+      server.stop(true);
+    }
+  }, 60_000);
 }

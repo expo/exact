@@ -43,8 +43,10 @@ pub(super) fn check(
     id: &'static str,
 ) -> Result<(), BakeError> {
     let mut ty = plan.type_(ty);
+    let mut open = "string";
     if let Some(elem) = ty.elem.filter(|_| ty.kind == TypeKind::List) {
         ty = plan.type_(elem);
+        open = "string[]";
     }
     // String enums carry their members in the field table. Plain strings have none.
     if ty.kind != TypeKind::String || ty.fields.len == 0 {
@@ -59,7 +61,7 @@ pub(super) fn check(
             return Err(BakeError::Lint {
                 site: None,
                 id,
-                message: format!("`{source}().{field}` can return {answer:?}. Include it in the enum or declare the field as `string`."),
+                message: format!("`{source}().{field}` can return {answer:?}. Include it in the enum or declare the field as `{open}`."),
             });
         }
     }
