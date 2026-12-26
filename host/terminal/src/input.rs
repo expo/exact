@@ -179,6 +179,13 @@ impl<
         } else {
             boundaries.nth(range.len() - 1).unwrap_or(value.len())
         };
+        let preferences = self
+            .companion
+            .node(node)
+            .and_then(|m| m.preferences.as_ref());
+        let kept = [&value[..start], &value[end..]];
+        let limit = preferences.and_then(|p| p.max_length);
+        let replacement = exact_core_engine::fit_field(limit, kept, replacement);
         if start == end && replacement.is_empty() {
             return Ok(());
         }

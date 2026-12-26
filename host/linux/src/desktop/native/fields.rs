@@ -16,6 +16,10 @@ pub(super) fn field_state(field: &impl IsA<gtk4::Accessible>, c: &Control) -> bo
     !read_only
 }
 
+pub(in crate::desktop) fn maxlength(c: &Control) -> Option<u32> {
+    c.meta.preferences.as_ref()?.max_length
+}
+
 pub(super) fn field_hints(
     meta: &exact_core_engine::TerminalNodeMeta,
 ) -> (InputPurpose, InputHints) {
@@ -69,6 +73,7 @@ pub(super) struct FieldEdit {
     pub(super) focus_serial: Cell<u64>,
     pub(super) advance: Cell<bool>,
     pub(super) sent: Cell<u64>,
+    pub(super) limit: Cell<Option<u32>>,
     pub(super) marked: Cell<bool>,
     pub(super) settling: Cell<bool>,
     deferred: Cell<bool>,
@@ -85,6 +90,7 @@ impl FieldEdit {
             focus_serial: Cell::default(),
             advance: Cell::default(),
             sent: Cell::default(),
+            limit: Cell::default(),
             marked: Cell::default(),
             settling: Cell::default(),
             deferred: Cell::default(),
@@ -147,6 +153,14 @@ impl FieldEdit {
                 }
             }
         }
+    }
+
+    /// The start of `text` to insert instead when `maxlength` has no room for all of it.
+    /// `applying` marks a write by the app and a step of the history, which stay whole.
+    pub(super) fn cut(&self, value: &str, text: &str, applying: &Cell<bool>) -> Option<usize> {
+        let limit = self.limit.get().filter(|_| !applying.get());
+        let fits = exact_core_engine::fit_field(limit, [value, ""], text).len();
+        (fits < text.len()).then_some(fits)
     }
 
     pub(super) fn publish(&self, text: String) {

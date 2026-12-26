@@ -30,6 +30,20 @@ pub struct FieldPreferences {
     pub placeholder_colour: Option<[u32; 2]>,
 }
 
+/// The start of `inserted` that a field's `maxlength` leaves room for between the two parts
+/// of its text that stay. The limit counts UTF-16 units and never cuts inside a character.
+pub fn fit_field<'a>(limit: Option<u32>, kept: [&str; 2], inserted: &'a str) -> &'a str {
+    let Some(limit) = limit else { return inserted };
+    let units = |s: &str| s.encode_utf16().count();
+    let mut room = (limit as usize).saturating_sub(kept.into_iter().map(units).sum());
+    let past = inserted.char_indices().find(|(_, c)| {
+        let left = room.checked_sub(c.len_utf16());
+        room = left.unwrap_or(0);
+        left.is_none()
+    });
+    past.map_or(inserted, |(end, _)| &inserted[..end])
+}
+
 fn preferences(
     row: &TextNode,
     control: Option<&str>,
