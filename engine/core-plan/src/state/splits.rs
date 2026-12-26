@@ -17,9 +17,9 @@ use exact_core::style_ir::{Display, StyleOperand, StylePropId, StyleValue};
 use exact_core::{CoreFault, SlotId, Turn};
 use exact_core_eval::routes::{
     active_split_layout, project_stacks_with_presentation_requests, ColumnRect, PaneRequest,
-    ProjectedVisit, Router, SplitPanes, StackPresentation, ViewportGeometry, WidthClass,
+    ProjectedVisit, Router, SplitPanes, StackPresentation, ViewportGeometry, WidthClass, PANES,
 };
-use exact_plan::{Plan, Value};
+use exact_plan::{Plan, SlotsId, Value};
 
 pub use exact_core::layout_seam::OwnerBlock;
 
@@ -261,7 +261,58 @@ impl PaneStyleState {
     }
 }
 
+/// The geometry with each pane that the person has hidden, as the plan's slots hold it.
+fn hide_panes<'v>(
+    plan: &Plan,
+    mut geom: ViewportGeometry,
+    value: impl Fn(SlotsId) -> Option<&'v Value>,
+) -> ViewportGeometry {
+    if PANES {
+        let hidden = plan
+            .pane_slots()
+            .filter(|&(row, slot)| row < 32 && value(slot) == Some(&Value::Bool(true)));
+        geom.hide_panes(hidden.fold(0, |rows, (row, _)| rows | 1 << row));
+    }
+    geom
+}
+
+impl State {
+    fn hide_panes(
+        &self,
+        plan: &Plan,
+        geom: ViewportGeometry,
+        changes: &BTreeMap<usize, Value>,
+    ) -> ViewportGeometry {
+        hide_panes(plan, geom, |slot| {
+            let at = slot.0 as usize;
+            let settled = || self.graph.slots.get(at).map(|slot| &slot.value);
+            changes.get(&at).or_else(settled)
+        })
+    }
+}
+
 impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
+    /// The geometry with each pane that the person has hidden.
+    pub fn hide_panes(&self, geom: ViewportGeometry) -> ViewportGeometry {
+        hide_panes(&self.plan, geom, |slot| self.slot(slot))
+    }
+
+    /// Write the person's choice for the pane of a split row that the app names, in one turn. The
+    /// result is the slot that changed.
+    pub fn hide_pane(
+        &mut self,
+        row: usize,
+        hidden: bool,
+        now: Option<f64>,
+    ) -> Option<Result<SlotsId, super::ActionError>> {
+        let (_, slot) = self.plan.pane_slots().find(|&(split, _)| split == row)?;
+        let hidden = Value::Bool(hidden);
+        if self.slot(slot) == Some(&hidden) {
+            return None;
+        }
+        Some(self.write_slot(slot, hidden, now).map(|()| slot))
+    }
+
     pub fn presentation_request(&self, visit: u64) -> Option<StackPresentation> {
         self.requests()?.by_visit.get(&visit)?.presentation
     }
@@ -636,7 +687,8 @@ fn projected_bounds(column: &ColumnRect) -> Option<PaneBounds> {
     let units = |px: u32| i32::try_from(px.saturating_mul(64)).unwrap_or(i32::MAX);
     // AppKit and the desktop painter mount the entry directly in the outlet.
     // UIKit and Android place a column container and lay out its child locally.
-    (column.visible && column.width_px > 0 || DESKTOP).then(|| PaneBounds {
+    // A pane that the person has hidden keeps its bounds, and with them its scroll position.
+    (column.width_px > 0 || DESKTOP).then(|| PaneBounds {
         left: if cfg!(exact_host_appkit) || DESKTOP {
             units(column.x_px)
         } else {
@@ -717,6 +769,7 @@ pub(super) fn stage_columns(
     if needs_pane_styles {
         if let Some(geom) = state.split_geometry {
             *before = Some(state.split_saved_styles.clone());
+            let geom = state.hide_panes(plan, geom, changes);
             route_columns(plan, state, staged_router, turn, geom)?;
         }
     }
@@ -985,7 +1038,12 @@ pub(super) fn apply_column_styles(
     let Some((_, link)) = state.routing() else {
         return Ok(());
     };
-    (link.operations.columns)(plan, state, router_override, turn, geom)
+    let columns = link.operations.columns;
+    if PANES {
+        let geom = state.hide_panes(plan, geom, &BTreeMap::new());
+        return columns(plan, state, router_override, turn, geom);
+    }
+    columns(plan, state, router_override, turn, geom)
 }
 
 // Keep the native callbacks local to the plan crate. Only the Linux and Windows

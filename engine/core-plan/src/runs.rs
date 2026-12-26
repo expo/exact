@@ -97,6 +97,23 @@ pub fn pads_runs(p: &Plan) -> bool {
     padded || symbol_runs(p)
 }
 
+/// Whether an element inside a paragraph has a background or a border.
+pub fn inline_pills(p: &Plan) -> bool {
+    use StyleId::*;
+    run_binds(p, |b| {
+        matches!(
+            b.style_id(),
+            Some(
+                BackgroundColor
+                    | BorderWidthTop
+                    | BorderWidthRight
+                    | BorderWidthBottom
+                    | BorderWidthLeft
+            )
+        )
+    })
+}
+
 /// The text view must own a single paragraph and be the one drawing its lines.
 pub(super) fn native_paragraph<const SELECT: u32>(
     mounts: &crate::Mounts<'_, SELECT>,
@@ -167,13 +184,15 @@ pub(super) fn split_paragraphs<const SELECT: u32>(
     split
 }
 
-/// AppKit's reader knows the text, font, colour, press, hover and horizontal padding of a run, and
-/// shows the run's background and border behind its text. It cannot hide a run.
+/// AppKit's reader knows the text, speech, font, colour, press, hover and horizontal padding of a
+/// run, and shows the run's background and border behind its text. It cannot hide a run.
 fn reader_run(p: &Plan, n: &NodesRow) -> bool {
     if n.node_type == NodeType::Image as u8 {
         return run_symbol(p, n);
     }
-    use PropId::{AccessibilityRole, FontShorthand, Href, SemanticTag, TestId, Text};
+    use PropId::{
+        AccessibilityRole, AccessibilitySpeakAs, FontShorthand, Href, SemanticTag, TestId, Text,
+    };
     use StyleId::*;
     let mut events = n.handlers.iter().map(|h| p.handler(h).event);
     n.node_type == NodeType::Text as u8
@@ -189,6 +208,7 @@ fn reader_run(p: &Plan, n: &NodesRow) -> bool {
                     || b.is_prop(Href)
                     || b.is_prop(TestId)
                     || b.is_prop(FontShorthand)
+                    || b.is_prop(AccessibilitySpeakAs)
                     || b.is_prop(AccessibilityRole)
                         && (!b.written
                             || press_handler(p, n)

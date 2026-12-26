@@ -428,7 +428,8 @@ void exact_session_free(void *raw) { (void)raw; }
         format!(
             "{fold_hooks}\n{hatch_hooks}\n\
              @MainActor @inline(__always) func syncLinkedFaces(_ view: SessionView, _ id: UInt32) {{ view.syncMaterialFace(id) }}\n\
-             {extents}\n"
+             {extents}\n\
+             private func scrollBorder<T>(_: T?) -> CGFloat {{ 0 }}\n"
         ),
     )
     .unwrap();

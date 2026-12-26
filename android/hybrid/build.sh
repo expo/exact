@@ -267,6 +267,7 @@ host_tool exact-android-tool \
 
 world_crate=$(awk -F= '$1=="world_package"{print $2}' "$stage/world-table.meta")
 world_game=$(awk -F= '$1=="world_stem"{print $2}' "$stage/world-table.meta")
+world_cfgs=$(awk -F= '$1=="world_multi_touch" && $2==1{print " --cfg exact_game_two_contacts --cfg exact_game_multi_touch"}' "$stage/world-table.meta")
 if [ -n "$export_kit" ] && [ "$use_core:$world_game:$play_input:${CARGO_TARGET_DIR:-}" != "1:::" ]; then
     echo "Export a core APK without worlds or Cargo target directory overrides." >&2
     exit 2
@@ -425,6 +426,9 @@ if [ "$has_atoms" = 1 ]; then
     has_paragraphs=1
     rustflags="--cfg exact_inline_atoms --cfg exact_markdown_labels $rustflags"
 fi
+if [ "$has_field_decorations" = 1 ]; then
+    rustflags="--cfg exact_field_decorations $rustflags"
+fi
 if [ "$has_atom_press" = 1 ]; then
     rustflags="--cfg exact_atom_press $rustflags"
 fi
@@ -473,6 +477,7 @@ for option in \
     "$has_scroll_drags:--cfg exact_scroll_drags" \
     "$has_pull_refresh:--cfg exact_pull_refresh" \
     "$has_select:--cfg exact_select_control" \
+    "$has_live_options:--cfg exact_live_options" \
     "$has_toggles:--cfg exact_android_toggles --cfg exact_control_label" \
     "$has_slider:--cfg exact_android_slider --cfg exact_slider_text" \
     "$has_own_spinbutton:--cfg exact_own_spinbutton --cfg exact_slider_text" \
@@ -824,7 +829,7 @@ if [ -n "$world_game" ]; then
         export CARGO_TARGET_DIR="$root/target/android/world-target-$pkg"
         export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang"
         export CC_aarch64_linux_android="$clang"
-        export RUSTFLAGS="--cfg exact_baked_shaders -C link-arg=-Wl,-z,max-page-size=16384"
+        export RUSTFLAGS="--cfg exact_baked_shaders$world_cfgs -C link-arg=-Wl,-z,max-page-size=16384"
         run_locked_cdylib_build "$world_lock" "$stage/unstripped/libexact_surface.so" "" "" \
             cargo build --offline --manifest-path "$stage/world-table/Cargo.toml" \
             --release --target aarch64-linux-android \
@@ -991,6 +996,7 @@ for f in "$host_dir"/*.kt; do
         "$has_backdrop_blur:backdrop/ExactBackdropBlur.kt" \
         "$field_scheme:fields/FieldScheme.kt" \
         "$field_length:fields/FieldLength.kt" \
+        "$has_field_decorations:fields/FieldDecorations.kt" \
         "$has_set_scheme:scheme/AppScheme.kt" \
         "$has_hrefs:ExactExternalLinkStub.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
@@ -1197,7 +1203,7 @@ compile_host() {
             ProgressStubKt.class TogglesStubKt.class SliderStubKt.class SpinbuttonStubKt.class AppSchemeStubKt.class \
             MaterialBackdropStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
             ScrollDragsStubKt.class FieldSchemeStubKt.class ExactDynamicPaletteStubKt.class \
-            InputEditTextStubKt.class GrowingFieldStubKt.class DeliveryStubKt.class FieldLengthStubKt.class \
+            InputEditTextStubKt.class GrowingFieldStubKt.class DeliveryStubKt.class FieldLengthStubKt.class FieldDecorationsStubKt.class \
             WheelScrollStubKt.class ExactDocumentActivityStubKt.class \
             PressDetailStubKt.class ContextPressStubKt.class ExactExternalLinkStubKt.class \
             HitSlopStubKt.class PressFeedbackStubKt.class ElementActionsStubKt.class NodeViewsStubKt.class \

@@ -182,6 +182,9 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android transforms require --cfg exact_native --cfg exact_transforms"
     } else if !(native && cfg!(exact_gradients)) && link::plan_uses_gradient(plan) {
         "Android linear backgrounds require --cfg exact_native --cfg exact_gradients"
+    } else if !(native && cfg!(exact_field_decorations)) && exact_core_plan::field_decorations(plan)
+    {
+        "Android decorations require --cfg exact_native --cfg exact_field_decorations"
     } else if !(native && cfg!(exact_inline_atoms)) && exact_core_plan::atom_faces(plan) {
         "Android atomFaces require --cfg exact_native --cfg exact_inline_atoms"
     } else if !(native && cfg!(exact_atom_press)) && exact_core_plan::atom_press(plan) {
@@ -209,6 +212,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
             cfg!(exact_dynamic_colours),
             native && cfg!(exact_scene_admission),
         )?;
+        link::check_decorations(plan, exact_core_plan::AdmissionHost::AndroidCanvas)?;
         if !(native && cfg!(exact_native_views)) && link::plan_uses_native_views(plan) {
             return Err(
                 "node.NativeView requires --cfg exact_native --cfg exact_native_views".into(),

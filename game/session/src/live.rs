@@ -74,6 +74,17 @@ impl<V: ViewStorage> Session<V> {
         Ok(())
     }
 
+    /// No finger holds the contacts of a loaded world.
+    #[cfg(exact_game_multi_touch)]
+    pub(crate) fn release_contacts(&mut self, _: Vec<InputEvent>) -> Result<(), Refusal> {
+        if !self.supplied {
+            for cancel in self.sim_mut().contact_cancellations() {
+                self.queue(cancel)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Starts a live host from a loaded save. It queues releases for the save's
     /// held controls before later input.
     pub fn resume_live(&mut self) -> Result<(), Refusal> {

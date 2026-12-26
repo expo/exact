@@ -59,6 +59,8 @@ pub fn prebuild_resident() -> Result<()> {
 include!("build/archive_recipes.rs");
 
 pub mod account_origin;
+mod action;
+use action::BuildAction;
 mod admission;
 mod ahap;
 pub mod appkit;
@@ -166,40 +168,6 @@ pub mod sounds;
 mod system_colours;
 mod vectors;
 pub mod wakelock;
-
-enum BuildAction<'a> {
-    Compile,
-    Link,
-    LinkWithLaunchAudit(&'a Path),
-    /// Link the product with a session archive of its own (LLP 1190 C8).
-    LinkOwn(core_product::Own),
-    LinkPath {
-        core: bool,
-        out: Option<&'a Path>,
-    },
-    LinkSimulatorApp,
-    ModuleHost(&'a Path),
-    /// Link that product again, with the host's launch mark compiled in.
-    LinkObserved(core_product::Own),
-    LinkOrigin,
-    LinkOriginProbe(origin_product::Probe<'a>),
-    #[cfg(test)]
-    OriginLinkSeed {
-        origin: bool,
-        out: &'a Path,
-        edit: &'a origin_product_tests::LinkEdit<'a>,
-    },
-    /// Report the Swift that a build would compile, and stop there.
-    #[cfg(test)]
-    ListSwift(&'a BuildAction<'a>, &'a mut prebuilt_reader_tests::Linked),
-    LinkImageFieldProbe,
-    LinkScrollOnlyAutomationSeed,
-    RecordSwift {
-        selection: &'a mut String,
-        archive: Option<&'a Path>,
-    },
-    PrepareAndLink(fn(bool) -> Result<PathBuf>),
-}
 
 fn build_fix(platform: &str) -> [&str; 7] {
     let tool = "exact-apple-tool";
@@ -471,6 +439,9 @@ fn build_at(
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
         sources.swift(own.config.button_subtitles, "glass/ButtonSubtitle");
+        let spinner = enabled(exact_core_plan::button_spinner);
+        sources.swift(spinner, "glass/ButtonSpinner");
+        sources.swift(spinner, "scene/SpinnerWords");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.appearance_acceptance, "tool/tests/appearance/Checks");
@@ -943,12 +914,8 @@ fn build_at(
                     worker: worker_engine,
                 },
             );
-            if hooks.resizable_split() {
-                let prefix = CapturedInputs::session_prefix(Some(selected), false);
-                header +=
-                    &format!("int32_t {prefix}set_split_width(void *, uint32_t, uint32_t);\n");
-                registry +=
-                    &format!("let exact_session_set_split_width = {prefix}set_split_width\n");
+            if hooks.resizable_split() || hooks.hides_panes() {
+                selected.emit_split_width(&mut header, &mut registry);
             }
             if placement {
                 list_placement::emit(selected, companion, &mut header, &mut registry);
@@ -1164,8 +1131,7 @@ fn build_at(
             sources.push(root().join("apple/accessibility/Accessibility.swift"));
             let default_focus = enabled(exact_core_plan::default_focus);
             sources.swift(default_focus, "accessibility/DefaultFocus");
-            let access_actions = enabled(exact_core_plan::access_actions);
-            sources.swift(access_actions, "accessibility/AccessActions");
+            sources.group("", &selection::element_access(&plan, reloadable));
             if hooks.accessibility_acceptance {
                 sources.group("tool/tests/accessibility", &["Checks", "Reference", "Tree"]);
             }

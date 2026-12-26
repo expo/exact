@@ -76,6 +76,12 @@ fn check_build(
             })
             .collect(),
     };
+    let manifest = compiled.1.admitted_manifest();
+    if manifest.is_some_and(|(manifest, _)| manifest.json["multiTouchWorlds"].get(0).is_some()) {
+        let message = "`multiTouchWorlds` in app.json has no effect on web. Set `multiTouch: true` in the game's page.mjs for the web.";
+        let warning = Diagnostic::new(exact_diag::ids::CHECK_WARNING, message);
+        findings.push(warning.actual("multiTouchWorlds"));
+    }
     if findings.is_empty() {
         return findings;
     }

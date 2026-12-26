@@ -307,6 +307,7 @@ pub(super) struct SwiftHooks {
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub background_layers: bool,
+    pub pane_choice: bool,
     pub menu_commands: bool,
     /// The page lists rows in the menu of the app's icon.
     pub icon_rows: bool,

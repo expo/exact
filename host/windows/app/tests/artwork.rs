@@ -1,5 +1,7 @@
 //! Pictures, symbols and drawings in the painted window (LLP 1271.003).
 #![cfg(feature = "standard")]
+#[path = "../../../../vector/tests/dashes/desktop.rs"]
+mod dashes;
 #[path = "../../../linux/tests/photos/large.rs"]
 mod large;
 mod support;
@@ -338,6 +340,58 @@ fn seeded_a_package_without_a_picture_is_refused() {
     assert!(error.contains("assets/sample.png"), "{error}");
 }
 
+/// The window at twice the usual scale.
+fn doubled(display: &Display<Standard>) -> exact_windows::Frame {
+    struct Double;
+    impl exact_windows::paint::Native for Double {
+        fn grid(&self) -> Grid {
+            Grid::new(SIZE, (SIZE.0 * 2, SIZE.1 * 2))
+        }
+    }
+    display
+        .host
+        .stage_native(Vec::new(), &mut Double, |_| Default::default())
+        .frame
+}
+
+#[test]
+fn bound_shapes_and_their_dashes_agree_with_the_browser() {
+    dashes::agrees_with_the_browser(|source| {
+        let frame = doubled(&open(source));
+        // Each drawing begins at the corner of the window.
+        let (width, height) = (dashes::SIZE.0 as i32, dashes::SIZE.1 as i32);
+        let places = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
+        places
+            .map(|(x, y)| frame.pixel(x, y).unwrap() as u8)
+            .collect()
+    });
+}
+
+#[test]
+fn a_shape_that_follows_state_is_drawn_again() {
+    let source = r##"component App:
+  state n = 2
+  action flip:
+    n = 6 - n
+  view:
+    column width=200 align-items="start":
+      for i in range(2) key=i:
+        svg width=24 height=24 viewBox="0 0 24 24" fill="red" testId=`bar-${i}`:
+          rect x=4 y=4 width=(i == 1 ? 4 * n : 4) height=4
+      svg width=24 height=24 viewBox="0 0 24 24" stroke="red" stroke-width=4 testId="dash":
+        path d="M0 12H24" pathLength=6 stroke-dasharray=`${n} 6`
+      button press=flip testId="flip":
+        text "Flip"
+"##;
+    let mut display = open(source);
+    for n in [2, 4, 2] {
+        assert_eq!(count(&display, "bar-0", RED), 16);
+        assert_eq!(count(&display, "bar-1", RED), 16 * n);
+        assert_eq!(count(&display, "dash", RED), 16 * n);
+        click(&mut display, "flip");
+    }
+}
+
 #[test]
 fn seeded_a_symbol_shows_everywhere_in_the_window_at_every_scale() {
     let source = r##"component App:
@@ -346,23 +400,13 @@ fn seeded_a_symbol_shows_everywhere_in_the_window_at_every_scale() {
       image "symbol:sf/star.fill" color="#0000ff" width=30 height=30 testId="far"
 "##;
     let display = open(source);
-    /// A window at twice the usual scale.
-    struct Double;
-    impl exact_windows::paint::Native for Double {
-        fn grid(&self) -> Grid {
-            Grid::new(SIZE, (SIZE.0 * 2, SIZE.1 * 2))
-        }
-    }
     let ink = |frame: &exact_windows::Frame| {
         let blue = |p: &&u32| **p == 0xff0000ff;
         frame.pixels.iter().filter(blue).count()
     };
     let small = ink(&display.host.presented().unwrap().frame);
     assert!(small > 100, "{small}");
-    let painted = display
-        .host
-        .stage_native(Vec::new(), &mut Double, |_| Default::default());
-    let large = ink(&painted.frame);
+    let large = ink(&doubled(&display));
     assert!(large > small * 3, "{large} after {small}");
 }
 

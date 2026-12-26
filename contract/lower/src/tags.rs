@@ -38,6 +38,8 @@ pub enum AttrTarget {
     DataTransfer,
     /// `requires=` on a grouped row: the compiler checks it and no host reads it.
     RequiredLayout,
+    /// The title of a header button where the platform has no system toolbar buttons.
+    FallbackTitle,
 }
 /// A tag's node type, its fixed rows, and how positional arguments land.
 #[derive(Debug, Clone, PartialEq)]
@@ -463,6 +465,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // seek moves when the platform gives none.
         "metadata" => MediaMetadata,
         "requires" => AttrTarget::RequiredLayout,
+        "-exact-fallback-title" => AttrTarget::FallbackTitle,
         "dataTransfer" => DataTransfer,
         "decorations" => Prop(Decorations),
         // LLP 1045.000 D3: a Markdown node's atom kinds and faces (the
@@ -687,6 +690,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "action" => Prop(Action),
         "aria-label" => Prop(AccessibilityLabel),
         "aria-actions" => Prop(AccessibilityActions),
+        "aria-details" => Prop(AccessibilityDetails),
+        "speak-as" => Prop(AccessibilitySpeakAs),
         "-exact-menu" => Prop(MenuPlacement),
         "-exact-menu-remove" => Prop(MenuRemove),
         "-exact-menu-keys" => Prop(MenuKeys),
@@ -1004,6 +1009,8 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "hint" | "accessibilityHint" => "aria-description",
         "headingLevel" => "aria-level",
         "accessibilityActions" | "accessibilityCustomActions" => "aria-actions",
+        "accessibilityCustomContent" => "aria-details",
+        "speechSpellsOutCharacters" | "speechAlwaysIncludesPunctuation" => "speak-as",
         "accessibilityDefaultFocus" => "-exact-accessibility-default-focus",
         "neutralValue" => "-exact-neutral-value",
         "inputMode" | "keyboardType" => "inputmode",

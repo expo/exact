@@ -11,6 +11,8 @@ export const places = {
   'fixtures/belfry bin:exact-game-belfry': { 'native-belfry': 'belfry' },
   'fixtures/belfry example:migration_page': { 'belfry-migration': 'belfry' },
   'fixtures/bridge cdylib': { bridge: 'bridge' },
+  // Dice registers the one producer the bridge's case registers.
+  'fixtures/dice cdylib': { dice: 'bridge' },
   'fixtures/drift cdylib': { drift: 'drift' },
   // UIKit draws this one, so it registers no producer.
   'fixtures/drift example:drift_preview': { 'drift-preview': '' },
@@ -63,6 +65,7 @@ export const notGames = ['fixtures/arena-shooter example:arena_pins', 'fixtures/
   'fixtures/belfry example:rollback', 'fixtures/belfry example:save_fixture',
   'fixtures/belfry example:schema', 'fixtures/belfry example:sounds',
   'fixtures/belfry example:wasm_drive', 'fixtures/bridge example:schema',
+  'fixtures/dice example:bake_shaders', 'fixtures/dice example:schema',
   'fixtures/drift example:hash', 'fixtures/drift example:playtest', 'fixtures/easel example:description',
   'fixtures/easel example:hostile', 'fixtures/easel example:schema',
   'fixtures/lantern-isle example:isle_save', 'fixtures/lantern-isle example:schema',
