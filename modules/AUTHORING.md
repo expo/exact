@@ -3225,6 +3225,94 @@ component NotFound:
     text "Not found"
 ```
 
+### Open a SwiftUI Settings scene on macOS
+
+An app with Contract windows can keep its SwiftUI `Settings` scene and the
+model behind it. The first command registers the scene in an
+[NSHostingSceneRepresentation](https://developer.apple.com/documentation/swiftui/nshostingscenerepresentation),
+so no launch part is needed. The type needs macOS 26.
+
+```json app.json
+{
+  "app": { "id": "org.example.notes", "name": "Notes" },
+  "host": { "macos": { "minimumOS": "26.0" } },
+  "packages": ["local/settings"]
+}
+```
+
+```text modules/settings/module.contract
+module:
+  async openSettings() -> bool
+```
+
+The button with `Meta+,` is the **Settings…** item in the app menu. Every
+window that shows it sends the same command.
+
+```contract app.contract
+use openSettings from "local/settings"
+
+routes nav:
+  home "/"
+  notfound
+
+component App:
+  mutation opened as shape bool
+  action settings:
+    send opened = openSettings()
+  action another:
+    openWindow(path("home"), reuse=false)
+  view:
+    column padding=24 gap=12:
+      button "Settings" press=settings aria-keyshortcuts="Meta+," testId="settings"
+      button "New window" press=another testId="another"
+      if failed(opened):
+        text "Settings could not open." role="alert"
+```
+
+The model and the scene are static, so all windows share them. The scene is
+added once per process, and later commands bring the same window forward.
+
+```swift modules/settings/macos/Settings.swift
+import AppKit
+import ExactAppModules
+import ExactModules
+import SwiftUI
+
+@MainActor @Observable
+final class ReviewSettings {
+  static let shared = ReviewSettings()
+  var newCards = 20
+}
+
+private struct ReviewPane: View {
+  @Bindable var settings: ReviewSettings
+
+  var body: some View {
+    Form {
+      Stepper("New cards a day: \(settings.newCards)", value: $settings.newCards, in: 0...100)
+    }
+    .padding()
+  }
+}
+
+final class SettingsModule: ExactModule {
+  private static let scene = {
+    let scene = NSHostingSceneRepresentation {
+      Settings { ReviewPane(settings: .shared) }
+    }
+    NSApplication.shared.addSceneRepresentation(scene)
+    return scene
+  }()
+
+  func openSettings(
+    context: CallContext, args: LocalSettings_OpenSettingsArgs
+  ) async throws -> Bool {
+    Self.scene.environment.openSettings()
+    return true
+  }
+}
+```
+
 ### Tell the system which rows are selected
 
 On iOS and macOS, a list with `bind` keeps the keys of selected rows after
