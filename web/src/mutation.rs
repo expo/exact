@@ -506,6 +506,7 @@ pub(crate) fn script(
         misfit: crate::resource::sources::misfit(plan),
         account: crate::admission::auth::declared(plan),
         modules: !plan.modules.is_empty(),
+        command_answers: crate::modules::command_answers(plan),
         shares: crate::commands::sends_share(plan),
         timeouts: plan.has_timeouts(),
     };

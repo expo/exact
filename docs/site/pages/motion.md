@@ -388,9 +388,42 @@ component App:
 - In an app that is also for a host that refuses the attribute, write the element twice, with the attribute in the arm of `if page.platform == "android":`, where `page` comes from `exactPage()`.
 - A name must belong to one element on each screen. While two elements of a screen have it, neither moves. In a list, put the row's id in the name.
 - The names can also be in the two arms of an `if` on one screen.
-- The element, its corners and its background change over 250 ms, and what is inside grows with it. A new tap or Back turns it around from where it is. After a Back gesture it starts from where the finger left the page. An image shows the last picture of its name until its own is decoded.
+- The element, its corners and its background change over 250 ms with the `ease` curve, and what is inside grows with it. An `-exact-layout-transition` on the element in the new place sets another time and curve. A new tap or Back turns it around from where it is. After a Back gesture it starts from where the finger left the page. An image shows the last picture of its name until its own is decoded.
 - A screen with [`navigationSource`](navigation.md#grow-a-screen-out-of-what-was-pressed) does not grow out of its card while an element flies.
 - The element appears in its new place at once when its old place is scrolled out of view, when the new one is, and when animations are off in the settings of the device. This is also so for an element in a dialog, and for one that is or holds a field, a video, a frame or another platform view.
+
+### Move a label between two layouts
+
+On Android, a `text` with a `sharedElement` name and an `-exact-layout-transition` moves without growing. Below, the centered label of a search bar moves to the start of the row when editing starts, and back. Give both texts the same name and a transition: the one that appears sets the time.
+
+```contract
+style Move:
+  -exact-layout-transition="300ms ease"
+
+component Search:
+  state editing = false
+  state query = ""
+  action toggle:
+    editing = !editing
+  action edit(value: string):
+    query = value
+  view:
+    column padding=16 gap=12:
+      button "Toggle" press=toggle
+      if editing:
+        row gap=8 align-items="center":
+          text "Find" sharedElement="label" class=Move
+          input aria-label="Query" flex=1 value=query input=edit
+      else:
+        row justify-content="center":
+          text "Find" sharedElement="label" class=Move
+```
+
+- With `-exact-layout-transition="none"` or a duration of `0ms` on the text that appears, the label does not animate: it stands in its new place at once.
+- The label has its new font size and color from the start. The middle of its left edge travels, or of its right edge in a right-to-left layout.
+- The row places the label. In a `text` as wide as its row, `text-align="center"` moves the letters inside the box, and they jump.
+- The field is in its place at once and can take the focus while the label moves.
+- For an app on iOS, macOS or the web, keep one `text` with `-exact-layout-transition` in one `row justify-content="center"`, and put only the `input flex=1` in the `if`. That also works on Android.
 
 ### Shrink a departing box
 

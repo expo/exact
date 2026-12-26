@@ -488,6 +488,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             crate::build::selected([
                 (self.accessibility, "resetRecycledPresentation(id, view)"),
                 (self.button_hints, "view.accessibilityHint = nil"),
+                (self.access_options, "clearAccessOptions(view)"),
                 (self.swipe_actions, "view.accessibilityCustomActions = nil"),
             ]),
         );

@@ -413,6 +413,11 @@ impl Services {
         self.exports.contains_key(source)
     }
 
+    #[cfg(feature = "providers")]
+    pub(crate) fn commands_views(&self) -> bool {
+        !self.methods.is_empty()
+    }
+
     /// Give the window what it presents. Without one, a presentation is refused.
     pub fn connect(&mut self, send: Box<dyn Fn(Notice) -> bool + Send>) {
         self.present = Some(send);
@@ -472,7 +477,10 @@ impl Services {
                 let source = plan.str(result.name);
                 #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
                 if let Some((view, name)) = plan.str(row.declared).split_once('.') {
-                    let method = Method::link(&schema, view, name, plan.str(row.substitute))?;
+                    let method =
+                        Method::link(&schema, view, name, plan.str(row.substitute), || {
+                            Shape::from_plan(plan, result.ty)
+                        })?;
                     if row.live || methods.insert(source.to_owned(), method).is_some() {
                         return Err(format!("invalid Linux view command {source}"));
                     }
@@ -584,6 +592,8 @@ impl Calls for Services {
             address,
             name: method.name.clone(),
             fields,
+            result: method.result.clone(),
+            answer: None,
         })
     }
 
@@ -612,6 +622,11 @@ impl Calls for Services {
     }
 
     fn call(&mut self, source: &str, args: &[Value], answer: Answer) {
+        // `view_command` found no view for it.
+        #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
+        if self.methods.contains_key(source) {
+            return answer.complete(Err(target_gone()));
+        }
         #[cfg(all(feature = "script", feature = "notifications"))]
         if !self.exports.contains_key(source) {
             if let Some(worker) = &mut self.application {

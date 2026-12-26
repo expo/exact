@@ -303,6 +303,21 @@ fn a_check_says_where_a_shared_element_does_not_move() {
             &[("check.warning", 9, 1)]
         };
         assert_eq!(found, expected, "{host}: {:?}", out.findings);
+        if host != "android" {
+            let label = source.replace("box shared", "text \"Find\" shared");
+            let label = run_app(&format!("exact check {host}"), &label);
+            let row = "keep it mounted in one row with `-exact-layout-transition`";
+            assert!(
+                format!("{:?}", label.findings).contains(row),
+                "{:?}",
+                label.findings
+            );
+            assert!(
+                !format!("{:?}", out.findings).contains(row),
+                "{:?}",
+                out.findings
+            );
+        }
     }
 }
 
