@@ -319,32 +319,19 @@ pub(super) fn bundle(
     })
 }
 
-// Contract has already checked the entity. Use the browser's string codec
-// even when the ID is nested in a list or option.
-fn wire_type(ty: &TypeRef) -> TypeRef {
-    let mut wire = ty.clone();
-    let mut leaf = &mut wire;
-    while let TypeRef::Option { inner } | TypeRef::List { item: inner, .. } = leaf {
-        leaf = inner;
-    }
-    if matches!(leaf, TypeRef::Id { .. }) {
-        *leaf = TypeRef::String { max_bytes: None };
-    }
-    wire
-}
-
+// Contract has already checked the entity of an ID, so the browser uses its codec for strings.
 pub(super) fn provider_api(schema: &ModuleSchema) -> Value {
     fn fields(fields: &[FieldDecl]) -> BTreeMap<&str, TypeRef> {
         fields
             .iter()
-            .map(|f| (f.name.as_str(), wire_type(&f.ty)))
+            .map(|f| (f.name.as_str(), f.ty.wire()))
             .collect()
     }
     let mut api = serde_json::json!({"ops":{},"events":{},"commands":{},"streams":{},"props":{},"values":{},"types":{},"grants":schema.slices[0].grants});
     for op in &schema.operations {
         api["ops"][&op.name] = serde_json::json!([
             fields(&op.args),
-            wire_type(&op.result),
+            op.result.wire(),
             op.requires_user_activation
         ]);
     }
@@ -353,7 +340,7 @@ pub(super) fn provider_api(schema: &ModuleSchema) -> Value {
     }
     for st in &schema.streams {
         let mut row = vec![
-            serde_json::json!(wire_type(&st.item)),
+            serde_json::json!(st.item.wire()),
             serde_json::json!(st.contract),
         ];
         if !st.args.is_empty() {
@@ -362,12 +349,12 @@ pub(super) fn provider_api(schema: &ModuleSchema) -> Value {
         api["streams"][&st.name] = row.into();
     }
     for value in &schema.published_values {
-        api["values"][&value.name] = serde_json::json!(wire_type(&value.ty));
+        api["values"][&value.name] = serde_json::json!(value.ty.wire());
     }
     for view in &schema.views {
         api["props"][&view.name] = serde_json::json!(fields(&view.props));
         for event in &view.events {
-            api["events"][&view.name][&event.name] = serde_json::json!(wire_type(&event.payload));
+            api["events"][&view.name][&event.name] = serde_json::json!(event.payload.wire());
         }
         for command in &view.commands {
             api["commands"][&view.name][&command.name] = serde_json::json!(fields(&command.args));
