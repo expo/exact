@@ -65,3 +65,61 @@ fn seeded_distant_text_skips_wrap_but_keeps_visible_overflow() {
     assert_eq!(collect("\n\nA", Pre, 2, -3 * height + 1, 0, 1).len(), 3);
     assert!(!collect("x", Pre, u32::MAX, i32::MIN, i32::MAX, 1).is_empty());
 }
+
+#[test]
+fn filled_rules_and_borders_preserve_half_point_ink() {
+    struct Display(Grid);
+    impl Native for Display {
+        fn grid(&self) -> Grid {
+            self.0
+        }
+    }
+    let draw = |size: usize, raw: [f32; 4], paint: Paint, vertical| {
+        let n = size as u32;
+        let mut display = Display(Grid::new((4, 4), (n, n)));
+        let mut frame = Frame::new(n, n, 0xffff_ffff);
+        let [x, y, w, h] = raw;
+        boxed::<false>(
+            &mut frame,
+            &paint,
+            (Rect::snap(x, y, w, h), SQUARE, raw),
+            Clip::to(Rect::snap(0., 0., 4., 4.)),
+            255,
+            &mut None,
+            &mut display,
+        );
+        let mut ink: Vec<_> = (0..size)
+            .map(|i| 255 - frame.pixels[if vertical { i } else { i * size }] as u8)
+            .collect();
+        ink.drain(..ink.iter().take_while(|&&v| v == 0).count());
+        ink
+    };
+    let black = 0x0000_00ff;
+    let fill = Paint {
+        background_light: black,
+        ..Paint::default()
+    };
+    let right = Paint {
+        right: 0.5,
+        right_light: black,
+        ..Paint::default()
+    };
+    let bottom = Paint {
+        bottom: 0.5,
+        bottom_light: black,
+        ..Paint::default()
+    };
+    let page = [0., 0., 4., 4.];
+    for (size, want) in [
+        (4, vec![128]),
+        (6, vec![191]),
+        (8, vec![255]),
+        (12, vec![128, 255]),
+    ] {
+        assert_eq!(draw(size, [3.5, 0., 0.5, 4.], fill, true), want);
+        assert_eq!(draw(size, page, right, true), want);
+        assert_eq!(draw(size, [0., 3.5, 4., 0.5], fill, false), want);
+        assert_eq!(draw(size, page, bottom, false), want);
+    }
+    assert_eq!(draw(4, [3.75, 0., 0.5, 4.], fill, true), [64]);
+}

@@ -7,7 +7,6 @@ use super::{After, Calls, Editing, Editor, Host, Http};
 use crate::font;
 use crate::keymap;
 use crate::keys::{Held, Keys};
-use crate::paint::field_value;
 use exact_core_engine::{CoreEngine, DataPath};
 use exact_scene::Kind;
 
@@ -141,18 +140,6 @@ where
             self.snapshot.item(node)?.node.generation,
             self.deliveries,
         ))
-    }
-
-    /// On a permanent root listener, take the first arrow and poll once
-    /// before presenting. Return None to keep ordinary dispatch.
-    #[cfg(feature = "paired-arrows")]
-    pub fn sample_arrow(
-        &mut self,
-        name: &str,
-        next: impl FnOnce() -> bool,
-    ) -> Result<Option<After>, String> {
-        self.sample_navigation(name, None, || next().then_some(name))
-            .map(|result| result.map(|(after, _)| after))
     }
 
     /// Sample one more key before presentation. Return the final dispatch
@@ -298,7 +285,7 @@ where
     /// Type a key into `field`, at the end of its text: a key that types a character adds
     /// it, and Backspace takes the last away.
     fn edit(&mut self, field: u32, name: &str) {
-        let mut text = field_value(&self.snapshot, &self.companion, &self.typed, field).to_string();
+        let mut text = self.field_text(field).to_owned();
         let mut characters = name.chars();
         match (characters.next(), characters.next()) {
             (Some(character), None) => text.push(character),

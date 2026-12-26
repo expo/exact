@@ -118,41 +118,30 @@ pub fn chord_matches(chord: &str, name: &str, held: Held) -> bool {
 }
 
 pub(crate) fn parse_chord(chord: &str) -> Option<(&str, Held)> {
-    let mut parts: Vec<&str> = chord.split('+').collect();
-    // A chord that ends in the plus key is spelt with `Plus` or with a second `+`.
-    let key = if chord == "+" {
-        parts.clear();
-        "Plus"
-    } else if parts.len() >= 3 && parts[parts.len() - 2..].iter().all(|p| p.is_empty()) {
-        parts.truncate(parts.len() - 2);
-        "Plus"
-    } else {
-        parts.pop().unwrap_or("")
-    };
-    let key = match key {
+    let mut parts = chord.rsplit('+');
+    let key = match parts.next()? {
+        // A bare '+' or the final two plus signs in "Control++".
+        "" if parts.next() == Some("") => "+",
         "Plus" => "+",
         "Space" => " ",
         key => key,
     };
+    // Function keys use decimal numbers with no sign or leading zero.
     let function = key
         .strip_prefix('F')
-        .and_then(|n| n.parse::<u8>().ok())
-        .is_some_and(|n| (1..=35).contains(&n) && key == format!("F{n}"));
+        .is_some_and(|n| !n.starts_with(['0', '+']) && matches!(n.parse::<u8>(), Ok(1..=35)));
     if key.chars().count() != 1 && !NAMED.contains(&key) && !function {
         return None;
     }
-    let modifier = |part: &&str| matches!(*part, "Meta" | "Control" | "Alt" | "Shift");
-    if !parts.iter().all(modifier) {
-        return None;
+    let mut held = Held::default();
+    for modifier in parts {
+        match modifier {
+            "Meta" => held.meta = true,
+            "Control" => held.control = true,
+            "Alt" => held.alt = true,
+            "Shift" => held.shift = true,
+            _ => return None,
+        }
     }
-    let has = |modifier: &str| parts.contains(&modifier);
-    Some((
-        key,
-        Held {
-            meta: has("Meta"),
-            control: has("Control"),
-            alt: has("Alt"),
-            shift: has("Shift"),
-        },
-    ))
+    Some((key, held))
 }

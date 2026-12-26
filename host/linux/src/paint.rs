@@ -333,6 +333,10 @@ impl Label<'_> {
 }
 
 pub trait Native {
+    fn selection_fill(&self, _dark: bool) -> Option<u32> {
+        None
+    }
+
     /// Mark focus on an authored face after its contents have reached the frame.
     fn focus(&self, frame: &mut Frame, rect: Rect, radii: Radii, clip: Clip, _palette: Palette) {
         frame.invert(rect, radii, clip);
@@ -655,6 +659,11 @@ fn node<'scene, const HARDWARE: bool>(
     let (mut radii, mut widths) = (SQUARE, [0; 4]);
     if let Some(p) = fill.filter(|_| !moving && !navigation.transparent(id)) {
         let mut paint = palette.resolve(snapshot, id, *p);
+        if meta.and_then(|m| m.background_material.as_deref()) == Some("selection") {
+            if let Some(ink) = native.selection_fill(palette.dark) {
+                paint.background_light = ink;
+            }
+        }
         radii = corners(&paint);
         if let Some(background) = change.background {
             paint.background_light = background;
@@ -662,7 +671,7 @@ fn node<'scene, const HARDWARE: bool>(
         widths = boxed::<HARDWARE>(
             &mut out.frame,
             &paint,
-            (rect, radii),
+            (rect, radii, [x, y, w, h]),
             from.clip,
             alpha,
             batch,
@@ -907,16 +916,14 @@ impl Palette {
             self.dark = dark;
             self.styled = true;
         }
-        self.accent = match scope.accent {
-            ScopeColor::Inherit => self.accent,
-            ScopeColor::Auto => self.system_accent.map(|color| [color; 2]),
+        let resolve = |declaration, inherited, auto| match declaration {
+            ScopeColor::Inherit => inherited,
+            ScopeColor::Auto => auto,
             ScopeColor::Pair(pair) => Some(pair),
         };
-        self.caret = match scope.caret {
-            ScopeColor::Inherit => self.caret,
-            ScopeColor::Auto => None,
-            ScopeColor::Pair(pair) => Some(pair),
-        };
+        let accent = self.system_accent.map(|color| [color; 2]);
+        self.accent = resolve(scope.accent, self.accent, accent);
+        self.caret = resolve(scope.caret, self.caret, None);
         self
     }
 
@@ -1090,11 +1097,51 @@ fn control_inset(quads: &mut Vec<Quad>, rect: Rect, radii: Radii, clip: Clip, rg
     true
 }
 
+fn thin(width: f32) -> bool {
+    width > 0.0 && width < 1.0
+}
+
+fn covered(ink: u32, fraction: f32) -> u32 {
+    faded(ink, (255.0 * fraction).round() as u32)
+}
+
+// Boxes that share an edge keep their usual pixel snap. For a filled rule,
+// measure the ink along its short axis before either edge gets rounded.
+fn rule(
+    [x, y, w, h]: [f32; 4],
+    area: Rect,
+    grid: Grid,
+    clip: Rect,
+    rgba: u32,
+) -> Option<impl Iterator<Item = (Rect, u32)>> {
+    let vertical = thin(w);
+    let (origin, thickness, scale, lo, len) = if vertical && h >= 1.0 {
+        (x, w, grid.scale().0, clip.x, clip.w)
+    } else if thin(h) && w >= 1.0 {
+        (y, h, grid.scale().1, clip.y, clip.h)
+    } else {
+        return None;
+    };
+    let start = origin * scale;
+    let end = start + thickness * scale;
+    let hi = lo.saturating_add(len);
+    let pixels = lo.max(start.floor() as i32)..hi.min(end.ceil() as i32);
+    Some(pixels.map(move |i| {
+        let strip = if vertical {
+            Rect::new(i, area.y, 1, area.h)
+        } else {
+            Rect::new(area.x, i, area.w, 1)
+        };
+        let fraction = end.min(i as f32 + 1.0) - start.max(i as f32);
+        (strip, covered(rgba, fraction))
+    }))
+}
+
 /// Return border widths for clipping descendants and fitting pictures.
 fn boxed<const HARDWARE: bool>(
     frame: &mut Frame,
     paint: &Paint,
-    (rect, radii): (Rect, Radii),
+    (rect, radii, raw): (Rect, Radii, [f32; 4]),
     clip: Clip,
     alpha: u32,
     batch: &mut Option<&mut Vec<Quad>>,
@@ -1105,20 +1152,31 @@ fn boxed<const HARDWARE: bool>(
     let corners = grid.radii(radii);
     let clip = grid.clip(clip);
     let rgba = faded(paint.background_light, alpha);
-    let widths = [paint.top, paint.right, paint.bottom, paint.left].map(pixel);
-    if let Some(quads) = batch {
-        let handled = if widths == [0; 4] {
-            rgba & 255 == 0 || solid(quads, area, corners, clip, rgba)
-        } else {
-            area.intersect(clip.rect).is_empty()
-        };
-        if handled {
+    let edges = [paint.top, paint.right, paint.bottom, paint.left];
+    let widths = edges.map(pixel);
+    let has_border = edges.iter().any(|&n| n > 0.0);
+    if has_border && area.intersect(clip.rect).is_empty() {
+        return widths;
+    }
+    let mut fill = |rect, ink| {
+        if let Some(quads) = batch {
+            if !has_border && (ink & 255 == 0 || solid(quads, rect, corners, clip, ink)) {
+                return;
+            }
+            finish::<HARDWARE>(frame, batch, native);
+        }
+        frame.fill(rect, corners, clip, ink);
+    };
+    if !has_border && corners == SQUARE && rgba & 255 != 0 {
+        if let Some(strips) = rule(raw, area, grid, clip.rect, rgba) {
+            for (strip, ink) in strips {
+                fill(strip, ink);
+            }
             return widths;
         }
-        finish::<HARDWARE>(frame, batch, native);
     }
-    frame.fill(area, corners, clip, rgba);
-    if widths != [0; 4] {
+    fill(area, rgba);
+    if has_border {
         let colours = [
             paint.top_light,
             paint.right_light,
@@ -1126,7 +1184,31 @@ fn boxed<const HARDWARE: bool>(
             paint.left_light,
         ]
         .map(|colour| faded(colour, alpha));
-        frame.border(area, corners, grid.widths(rect, widths), colours, clip);
+        // Paint the covered pixels first, then the fractional inner edge.
+        let mut whole = grid.widths(rect, widths);
+        let (sx, sy) = grid.scale();
+        let mut fraction = [0.0; 4];
+        for i in 0..4 {
+            if thin(edges[i]) {
+                let pixels = edges[i] * [sy, sx, sy, sx][i];
+                whole[i] = pixels.floor() as i32;
+                fraction[i] = pixels.fract();
+            }
+        }
+        if whole != [0; 4] {
+            frame.border(area, corners, whole, colours, clip);
+        }
+        if fraction != [0.0; 4] {
+            let (inset, radii) = inner(area, corners, whole);
+            let ink = std::array::from_fn(|i| covered(colours[i], fraction[i]));
+            frame.border(
+                inset,
+                radii,
+                fraction.map(|f| i32::from(f > 0.0)),
+                ink,
+                clip,
+            );
+        }
     }
     widths
 }

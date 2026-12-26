@@ -7,11 +7,11 @@ pub use display::{AudioEvent, AudioTrack};
 /// An off-thread interpreter for packaged TypeScript functions.
 #[cfg(feature = "script")]
 pub type Script = display::worker::Worker<false>;
-use exact_core_plan::{Links, StyleColumn, vocab::NodeType};
+use exact_core_plan::{vocab::NodeType, Links, StyleColumn};
 use exact_plan::Plan;
 use std::sync::{
-    Arc,
     atomic::{AtomicU64, Ordering},
+    Arc,
 };
 use std::{collections::HashMap, time::Duration};
 
@@ -40,8 +40,8 @@ pub use win32::run_animated;
 pub use win32::run_desktop;
 #[cfg(windows)]
 pub use win32::{
-    Bitmap, client_size, paint_window, run, run_program, run_with_calls, with_window,
-    with_window_class,
+    client_size, paint_window, run, run_program, run_with_calls, with_window, with_window_class,
+    Bitmap,
 };
 
 #[cfg(all(windows, feature = "directwrite"))]
@@ -73,14 +73,10 @@ impl<C: Sources> Animation<C> {
     /// node ids only. Return the next absolute sample time or None to sleep
     /// until the scene changes. Late samples skip directly to the current time.
     pub fn new(
-        sample: impl FnMut(
-            &Host<C>,
-            Duration,
-            &mut HashMap<u32, Effect>,
-        ) -> Result<Option<Duration>, String>
-        + Send
-        + std::panic::UnwindSafe
-        + 'static,
+        sample: impl FnMut(&Host<C>, Duration, &mut HashMap<u32, Effect>) -> Result<Option<Duration>, String>
+            + Send
+            + std::panic::UnwindSafe
+            + 'static,
     ) -> Self {
         Self {
             sample: Some(Box::new(sample)),
@@ -1312,15 +1308,9 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
         }
         // Keep the displayed commands available until the presenter accepts
         // their replacement, even when a resize switches to a CPU upload.
-        let mut commands = if let Some((a, _)) = animation.as_mut() {
-            std::mem::take(&mut a.pending)
-        } else if let Some(v) = view.as_mut() {
-            std::mem::take(&mut v.pending)
-        } else {
-            Vec::new()
-        };
         let mut next = None;
-        let effects = if let Some((a, now)) = animation.as_mut() {
+        let (mut commands, effects) = if let Some((a, now)) = animation.as_mut() {
+            let commands = std::mem::take(&mut a.pending);
             a.effects.clear();
             let effects = if let Some(sample) = &mut a.sample {
                 next = sample(host, *now, &mut a.effects)?;
@@ -1335,19 +1325,17 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
                     .unwrap_or_default();
                 Effects::rows(rows, &mut a.effects)
             };
-            Some(effects)
+            (commands, Some(effects))
         } else {
-            None
+            let pending = view.as_mut().map(|v| std::mem::take(&mut v.pending));
+            (pending.unwrap_or_default(), None)
         };
-        let (mut painted, text) = match (effects, view.as_deref_mut()) {
+        let (mut painted, text) = match view.as_deref_mut() {
             #[cfg(all(windows, feature = "directwrite"))]
-            (
-                effects,
-                Some(Viewport {
-                    labels: Some(labels),
-                    ..
-                }),
-            ) => {
+            Some(Viewport {
+                labels: Some(labels),
+                ..
+            }) => {
                 commands.clear();
                 labels.grid = display::frame::Grid::new(host.size(), dest);
                 let painted = host.stage_native_layers::<HARDWARE>(
@@ -1358,22 +1346,21 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
                 );
                 let pending = std::mem::take(&mut labels.pending);
                 labels.check()?;
-                (
-                    painted,
-                    TextLayer {
-                        labels: (!pending.is_empty()).then(|| pending.into()),
-                    },
-                )
+                let text = TextLayer {
+                    labels: (!pending.is_empty()).then(|| pending.into()),
+                };
+                (painted, text)
             }
-            (Some(effects), _) => (
-                host.stage_layers::<HARDWARE>(pixels, &mut commands, |id| effects.get(id)),
-                TextLayer::default(),
-            ),
-            (None, _) if batch.is_some() => (
-                host.stage_static_layers::<HARDWARE>(pixels, &mut commands),
-                TextLayer::default(),
-            ),
-            (None, _) => (host.stage_in(pixels, |_, _, _| false), TextLayer::default()),
+            _ => {
+                let painted = if let Some(effects) = effects {
+                    host.stage_layers::<HARDWARE>(pixels, &mut commands, |id| effects.get(id))
+                } else if batch.is_some() {
+                    host.stage_static_layers::<HARDWARE>(pixels, &mut commands)
+                } else {
+                    host.stage_native(pixels, &mut |_, _, _| false, |_| Effect::default())
+                };
+                (painted, TextLayer::default())
+            }
         };
         if !painted.has_only_readonly_rows()
             && painted.controls.iter().any(|control| {
