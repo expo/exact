@@ -71,7 +71,7 @@ pub fn compile_applier_probe(
     for (name, old, new, expected) in [
         (
             "border_change",
-            "if border != retainedBorder(id, whole: whole)",
+            "if border != (whole ? 0 : scrollBorder(views[id]))",
             "if false",
             "border missed the port",
         ),

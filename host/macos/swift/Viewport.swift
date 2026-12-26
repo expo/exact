@@ -56,11 +56,12 @@ final class AppViewport {
     guard let window = view.window,
       window.contentView === view || pageBesideSidebar(window) === view
     else { return }
-    guard window.styleMask.contains(.fullSizeContentView) != cover else { return }
+    let full = keepsMacTitleBar(window, cover) || cover
+    guard window.styleMask.contains(.fullSizeContentView) != full else { return }
     // AppKit lays out synchronously while changing the style mask.
     fitting = true
     let before = window.frame
-    if cover {
+    if full {
       window.styleMask.insert(.fullSizeContentView)
     } else {
       window.styleMask.remove(.fullSizeContentView)
@@ -111,5 +112,6 @@ final class AppViewport {
   }
 }
 
-// An app whose tabs can be a sidebar links the concrete overload.
+// An app whose tabs can be a sidebar links the concrete overloads.
+@inline(__always) private func keepsMacTitleBar<T>(_: T, _: Bool) -> Bool { false }
 @inline(__always) private func pageBesideSidebar<T>(_: T) -> SessionView? { nil }

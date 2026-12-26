@@ -468,6 +468,13 @@ extension FrameObserver {
       item.preferredSearchBarPlacement = .stacked
       if #available(iOS 26.0, *) { item.searchBarPlacementAllowsToolbarIntegration = false }
     }
+    if let index = step["search-scope"].flatMap(Int.init),
+      let bar = h.navigation.values.first?.topViewController?.navigationItem.searchController?
+        .searchBar
+    {
+      bar.selectedScopeButtonIndex = index
+      bar.delegate?.searchBar?(bar, selectedScopeButtonIndexDidChange: index)
+    }
     if let change = step["toolbar-search"], let window = h.window,
       let search = h.navigation.values.first?.topViewController?.navigationItem.searchController
     {

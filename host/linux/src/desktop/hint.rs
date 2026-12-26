@@ -174,8 +174,11 @@ impl Hints {
         }
         let weak = Rc::downgrade(self);
         let after = std::time::Duration::from_millis(delay.into());
-        let timer = glib::timeout_add_local_once(after, move || {
-            let Some(hints) = weak.upgrade() else { return };
+        // After a stall the scroll is as late as this timer. Its frame goes first.
+        let timer = glib::timeout_add_local_full(after, glib::Priority::DEFAULT_IDLE, move || {
+            let Some(hints) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
             if by_focus {
                 hints.follow(&ports);
             }
@@ -183,6 +186,7 @@ impl Hints {
             state.timer = None;
             state.asked = Some(target);
             let _ = hints.tx.send(Action::Hint(Some(target)));
+            glib::ControlFlow::Break
         });
         let mut state = self.state.borrow_mut();
         state.timer = Some(timer);
@@ -243,6 +247,9 @@ impl Hints {
         }
         let shown = self.popover.is_visible();
         self.popover.popdown();
+        // A surface that closes before its first frame keeps its size for the next hint, and GTK
+        // closes a popover whose surface is too small.
+        WidgetExt::unrealize(&self.popover);
         shown
     }
 

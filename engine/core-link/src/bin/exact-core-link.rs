@@ -25,6 +25,7 @@ const QUERIES: &[&str] = &[
     "--has-context-menus",
     "--has-date-picker",
     "--has-dialogs",
+    "--has-disclosures",
     "--has-field-commands",
     "--has-field-sizing",
     "--has-font-typography",
@@ -189,6 +190,7 @@ fn main() {
                 "--has-slider" => exact_core_plan::needs_slider(&plan),
                 "--has-sizing-titles" => exact_core_plan::sizing_titles(&plan),
                 "--has-date-picker" => exact_core_plan::needs_date_picker(&plan),
+                "--has-disclosures" => exact_core_plan::disclosures(&plan),
                 "--has-invokers" => native_tables::uses_invokers(&plan),
                 "--has-keyboard-dismissal" => exact_core_plan::keyboard_dismissal(&plan),
                 "--has-dialogs" => {

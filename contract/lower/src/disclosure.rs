@@ -33,12 +33,16 @@ fn attr(name: &str, value: Expr, span: Span) -> Attr {
 
 /// Whether the platform draws the indicator after the label, at the far edge.
 fn trails(host: Option<&str>) -> bool {
-    host == Some("ios")
+    matches!(host, Some("ios" | "android"))
 }
 
+/// Material's `expand_more` and `expand_less` as icons that only a plan with a disclosure holds.
+const EXPAND_MORE: &str = "icon||0 0 24 24|M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6Z|";
+const EXPAND_LESS: &str = "icon||0 0 24 24|M12 8l-6 6 1.41 1.41L12 10.83l4.59 4.58L18 14Z|";
+
 /// The platform's indicator: a symbol that points along the line and turns down when the
-/// content shows. The symbol mirrors by writing direction. As in a browser, a summary that its
-/// author lays out with `display` shows none.
+/// content shows. The symbol mirrors by writing direction. Android's points down and turns up. As
+/// in a browser, a summary that its author lays out with `display` shows none.
 fn indicator(host: Option<&str>, open: &Expr, gap: f64, span: Span, instance: u32) -> Node {
     let word = |s: &str| Expr::Str(s.into(), span);
     let number = |name: &str, value| attr(name, Expr::Number(value, span), span);
@@ -48,11 +52,14 @@ fn indicator(host: Option<&str>, open: &Expr, gap: f64, span: Span, instance: u3
         number("flex-shrink", 0.0),
         number("font-weight", 600.0),
     ];
-    let (closed, opened) = if host == Some("linux") {
+    let (closed, opened) = match host {
         // The Linux host draws these two as GTK's `pan-end-symbolic` and `pan-down-symbolic`.
-        ("arrowtriangle.forward.fill", "arrowtriangle.down.fill")
-    } else {
-        ("chevron.forward", "chevron.down")
+        Some("linux") => (
+            "sf/arrowtriangle.forward.fill",
+            "sf/arrowtriangle.down.fill",
+        ),
+        Some("android") => (EXPAND_MORE, EXPAND_LESS),
+        _ => ("sf/chevron.forward", "sf/chevron.down"),
     };
     attrs.extend(match host {
         // UICellAccessory.outlineDisclosure: a cell's chevron in the secondary colour.
@@ -61,6 +68,12 @@ fn indicator(host: Option<&str>, open: &Expr, gap: f64, span: Span, instance: u3
             attr("height", word("0.82em"), span),
             attr("margin-inline-start", word("auto"), span),
             attr("color", word("-exact-secondary-label"), span),
+        ],
+        // Material's icon size, in the colour of the label.
+        Some("android") => vec![
+            number("width", 24.0),
+            number("height", 24.0),
+            attr("margin-inline-start", word("auto"), span),
         ],
         // GtkExpander: the label follows the arrow at once, in the same colour.
         Some("linux") => vec![
@@ -79,8 +92,8 @@ fn indicator(host: Option<&str>, open: &Expr, gap: f64, span: Span, instance: u3
     });
     let symbol = Expr::Ternary(
         Box::new(open.clone()),
-        Box::new(word(&format!("symbol:sf/{opened}"))),
-        Box::new(word(&format!("symbol:sf/{closed}"))),
+        Box::new(word(&format!("symbol:{opened}"))),
+        Box::new(word(&format!("symbol:{closed}"))),
         span,
     );
     Node::Element {
@@ -125,7 +138,8 @@ impl Lowerer<'_> {
         }
         let host = self.cx.shortcut_platform;
         if self.profile == Profile::Terminal
-            || host.is_some_and(|host| !matches!(host, "web" | "macos" | "ios" | "linux"))
+            || host
+                .is_some_and(|host| !matches!(host, "web" | "macos" | "ios" | "linux" | "android"))
         {
             return refuse(
                 "This host has no `details`. Keep `open` in state, toggle it from a `button` with `aria-expanded=open`, show the content `if open`, and call `focus(\"id\")` for the button when it closes.".into(),
@@ -222,7 +236,7 @@ impl Lowerer<'_> {
                     attrs.push(attr("-exact-return-presses", itself, span));
                 }
                 let drawn = host.is_some_and(|h| h != "web") && !laid_out;
-                let gap = grouped::summary(attrs, drawn, span);
+                let gap = grouped::summary(attrs, drawn, host, span);
                 if drawn {
                     let chevron = indicator(host, &open.value, gap, open.span, instance);
                     let at = if trails(host) { children.len() } else { 0 };
