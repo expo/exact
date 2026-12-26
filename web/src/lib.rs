@@ -463,6 +463,7 @@ fn prepare_inner(
     output::check_declared_paths(&plan, manifest)?;
     routes::codec::read_options(&mut plan, manifest)
         .map_err(input_error("Check web route options in app.json"))?;
+    plan.facts.route_options.embedded = census.embed.is_some();
     if standalone {
         plan.facts.route_options.sheets = map.declared_modals().iter().cloned().collect();
     }
