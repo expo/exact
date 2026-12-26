@@ -44,11 +44,24 @@ internal fun dispatchWindowIntents(
             if (!reused) {
                 activity.postOwnerResult { launchSecondaryWindow(activity, url) }
             }
-        } else if (kind == "close" && !isPrimaryWindow) {
-            activity.postOwnerResult { activity.finishAndRemoveTask() }
+        } else if (kind == "close") {
+            activity.postOwnerResult {
+                val tasks = activity.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                val windows = tasks?.appTasks?.size ?: 1
+                if (!activity.isFinishing && closesWindow(flag, isPrimaryWindow, windows)) {
+                    activity.finishAndRemoveTask()
+                }
+            }
         }
     }
 }
+
+/**
+ * A sign-out closes each window but the first one. An action closes its own, unless the app has
+ * no other.
+ */
+internal fun closesWindow(signedOut: Boolean, isPrimaryWindow: Boolean, windows: Int): Boolean =
+    if (signedOut) !isPrimaryWindow else windows > 1
 
 private fun raiseTaskToFront(activity: ExactActivity, targetTaskId: Int) {
     val am = activity.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return

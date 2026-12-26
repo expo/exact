@@ -331,6 +331,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     | RemoveAllRanges | ScrollBy(..) | Reveal(..) => continue,
                     FocusWindow => ("focus", Vec::new()),
                     HideWindow => ("hideWindow", Vec::new()),
+                    CloseWindow => ("close", Vec::new()),
                     Fullscreen(true) => ("requestFullscreen", Vec::new()),
                     Fullscreen(false) => ("exitFullscreen", Vec::new()),
                     SetWindowOpacity(bits) => {

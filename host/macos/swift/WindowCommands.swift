@@ -31,6 +31,14 @@
       return
     }
     window.toggleFullScreen(nil)
+  case 99:
+    // A document reviews its own close. performClose does nothing under a sheet, which a dialog
+    // and a modal page can be, so the others ask their delegate as the close button does.
+    if window.windowController != nil {
+      window.performClose(nil)
+    } else if window.delegate?.windowShouldClose?(window) != false {
+      window.close()
+    }
   default:
     break
   }

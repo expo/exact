@@ -115,7 +115,10 @@ final class WindowHost {
           }
         }
       } else if kind == 2, UIApplication.shared.supportsMultipleScenes,
-        let sceneSession = view.window?.windowScene?.session
+        let sceneSession = view.window?.windowScene?.session,
+        // A sign-out sets the flag. An action leaves the only window, as on an iPhone.
+        flag
+          || UIApplication.shared.openSessions.count(where: { $0.role == .windowApplication }) > 1
       {
         UIApplication.shared.requestSceneSessionDestruction(
           sceneSession, options: nil, errorHandler: nil)
