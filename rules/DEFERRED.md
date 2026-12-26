@@ -265,7 +265,8 @@ than the beta still needs that reason answered.
 - **Mutation failure handlers** (LLP 1217.000 D4, LLP 1172.013 E11), granted 2026-12-18 under the owner's delegation, pending ratification.
   The waiver covers `on failed(e)` on mutations. Answers keep `then`.
   The owner waiver of 2026-12-23 also releases `key=` on parallel sends,
-  `pending(m, key)` and the optional second parameter in `on failed(e, key)`.
+  `pending(m, key)`, the optional second parameter in `on failed(e, key)` and
+  `then` on parallel mutations, whose action takes the reply and that key.
   Cancellation arms and sending the same mutation from its handler remain deferred.
 
 - **Standalone calendar labels** (LLP 1172.011 E1). The owner waiver of
