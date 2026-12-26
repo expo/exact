@@ -43,7 +43,7 @@ fn simulator_embeds_the_push_environment_of_an_app_without_modules() {
         return;
     }
     let mut packages = local::Packages::default();
-    packages.start_activities_by_push(false);
+    packages.show_activities(true, false);
     let required = requirements(&packages, false);
     let out = tempfile::tempdir().unwrap();
     let mut args = Vec::new();
