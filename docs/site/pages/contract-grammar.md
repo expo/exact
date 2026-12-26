@@ -266,7 +266,7 @@ source-line = ( "url" STRING
 | `body json` | Sends the parameters as one JSON object, without any that only a `header` line names. Set a method other than `GET`, except with `socket`, which takes no `method`. |
 | `graphql "query …"` | Sends a GraphQL operation by `POST` with the parameters as its variables. Omit `method` and `body`. |
 | `pointer "/data"` | Reads the reply from this JSON Pointer. |
-| `refusal "error"` | Checks `error` for a refusal code after `reason`. Use `refusal none` to clear the fallback set by an `api`. |
+| `refusal "error"` | Checks `error` for a refusal code after `reason`. Use a JSON Pointer such as `refusal "/error/code"` for a nested code. Use `refusal none` to clear the fallback set by an `api`. |
 | `live` | [Keeps the answer up to date](contract.md#keep-a-resource-up-to-date) while a resource shows it. Exact asks again on its own. |
 | `timeout 20000` | [Ends a request](contract.md#limit-how-long-a-request-may-take) that takes longer than this many milliseconds, at least 100. Use `timeout none` to clear the limit set by an `api`. |
 | `next link` | Follows the next link in a served collection's `GET` response. |

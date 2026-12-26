@@ -216,18 +216,23 @@ Compiler intrinsics and special forms additionally include:
 | `capped(feed)` | Boolean. The list reached `limit` with a next token still available. | `capped(feed)` is `true` after page 10 of `limit 10` when there is a page 11 |
 
 `failure(x).code` preserves a nonempty string `reason` from a source error.
-A declared HTTP `source` or an `api` accepts one `refusal "field"` line.
-The name can include Unicode, as in `refusal "échec"`. Use 1 to 128 UTF-8
-bytes with at least one non-whitespace character. Dots, slashes, ASCII control
-characters and the names `reason`, `constructor`, `prototype` and `__proto__`
-are reserved. An `api` supplies a default. A source can override it or clear
+A declared HTTP `source` or an `api` accepts one `refusal "field"` line. It
+names a top-level member, or gives a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901)
+to a nested one, as in `refusal "/error/code"` or `refusal "/errors/0/code"`.
+A value that starts with `/` is a pointer. In a pointer, write `~` as `~0` and
+a `/` inside a key as `~1`. Both forms can include Unicode, as in
+`refusal "échec"`. Use 1 to 128 UTF-8 bytes with at least one non-whitespace
+character and no ASCII control characters. A member name has no dots or slashes
+and cannot be `reason`, `constructor`, `prototype` or `__proto__`.
+
+An `api` supplies a default. A source can override it or clear
 it with `refusal none`. Only a source accepts `none`. Clear any default on a
 source used by `event_streams`, which does not read error bodies. Binary
 `remote X3RS` sources reject `refusal`.
 
-On a status outside 200–299, Exact reads only the JSON object's own top-level
-members. A nonempty string in `reason` wins. Otherwise Exact tries the named
-field. A nonempty string supplies both `code` and `reason`. If neither qualifies,
+On a status outside 200–299, Exact reads only members that the JSON body itself
+holds. A nonempty string in the top-level `reason` wins. Otherwise Exact tries the
+declared field. A nonempty string supplies both `code` and `reason`. If neither qualifies,
 `code` is `"error"` and `reason` is `""`. Only successful replies use the
 `pointer` and result shape.
 
