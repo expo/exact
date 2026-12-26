@@ -20,6 +20,7 @@ pub(crate) fn check(
     app: &Path,
     census: &mut crate::census::Census,
 ) -> Vec<exact_diag::Diagnostic> {
+    census.motion = Motion::default();
     let mut warnings: Vec<exact_diag::Diagnostic> = Vec::new();
     let (exit, exits) = map
         .style_declaration_count(StyleId::ExitAnimation)
@@ -108,10 +109,9 @@ pub(crate) fn check(
             }
             if node.arm.is_some() {
                 match crate::keyframes::check_exit(plan, site) {
-                    Ok((fields, scroll)) => {
-                        census.motion.exit_scroll |= scroll;
+                    Ok(scrolls) => {
                         census.motion.exit_embed = census.embed.is_some();
-                        census.motion.exit_fields |= fields;
+                        census.motion.exit_fields |= scrolls;
                         census.motion.exits.insert(site, (id, choices));
                     }
                     // The exit still plays when the dialog or popover closes in place.
@@ -172,7 +172,6 @@ pub(crate) struct Motion {
     layouts: Layouts,
     exits: BTreeMap<usize, (exact_plan::BindingsId, BTreeMap<String, String>)>,
     exit_fields: bool,
-    exit_scroll: bool,
     exit_embed: bool,
     wasm: bool,
     /// The published module that loads the program engine.
@@ -372,10 +371,15 @@ impl Motion {
         Ok(format!(",exit:{effect}"))
     }
 
+    /// Whether an element can leave a copy among the children of its parent.
+    pub(crate) fn leaves_copies(&self) -> bool {
+        !self.exits.is_empty()
+    }
+
     pub(crate) fn wire_exits(&self, plan: &Plan, dom: &mut String) -> Result<(), String> {
         use crate::events::Template;
         // A transactional session can load a sibling's template after opening.
-        let sibling = plan.facts.tx_split && !self.exits.is_empty();
+        let sibling = plan.facts.tx_split && self.leaves_copies();
         if !sibling && !plan.facts.live_rows.borrow().exits {
             return Ok(());
         }
@@ -386,7 +390,6 @@ impl Motion {
             ("fields", self.exit_fields),
             ("windows", crate::list_window::enabled(plan)),
             ("groups", crate::viewport_list::enabled(plan)),
-            ("scroll", self.exit_scroll),
             ("embed", self.exit_embed),
             ("modes", modes),
             ("slide", plan.facts.route_options.slide),
@@ -404,7 +407,7 @@ impl Motion {
         use exact_core_plan::BindingKey;
         use EventKind as E;
 
-        let mut motion = Self::default();
+        let mut motion = std::mem::take(&mut census.motion);
         for node in plan.nodes.iter().filter(|n| regions::emitted_node(plan, n)) {
             let gesture = has_gesture(plan, &node);
             motion.surface |= gesture;
@@ -489,6 +492,8 @@ impl Motion {
                     motion.reorder && crate::list_window::widgets(plan),
                 ),
                 ("tap", motion.tap_position),
+                // Inside a choice of `tiles`.
+                ("exits", motion.leaves_copies()),
                 ("tiles", tiles),
                 ("order", motion.reorder),
                 ("release", motion.photo_release),
