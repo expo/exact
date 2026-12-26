@@ -175,6 +175,7 @@ fn picture_in_picture(key: &str) -> bool {
 fn binding_repair(key: &str) -> Option<&'static str> {
     Some(match key {
         "select.options" => "For a changing list, put a button for each choice in a column.",
+        "select.optgroup" => "Put the options directly in the `select` for this host. Only the web shows headings in the menu.",
         "select.child" => "Return only option elements inside a select.",
         _ if picture_in_picture(key) => "Keep the video inline on this host. Remove the picture-in-picture commands and listeners.",
         "command.requestFullscreen" | "handlers.event.fullscreenchange" => "Remove this use from the native entry. Only the web can show an individual element full screen.",
@@ -182,6 +183,8 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "command.requestFullscreen.window" | "command.exitFullscreen" => "Remove this call from this entry. Only the web, macOS, Linux and Windows can show a whole page or window full screen.",
         "handlers.event.toggle" => "Remove `toggle` here. On a row with `delete`, only Android reports it. For a popover, change your state in the action that shows or hides it.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
+        "handlers.event.scrolldragstart" => "Use `scroll` and `scrollend` here: they run while the content moves and once it has come to rest. Only Android and a standalone iOS app report the start of a drag.",
+        "handlers.event.scrolldragend" => "Use `scrollend` here: it runs once the content has come to rest, momentum included. Only Android reports that a finger let go or lost the touch.",
         "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => "Only the web answers what is under a point. Put the handler on each element that can be under it, or compare the point with `frame(id)`.",
         "command.format" => FORMAT_REPAIR,
         "command.setSelectionRange.then" => "Remove `then=` from this call. Only the web, iOS and macOS can say what a field has selected.",
@@ -709,6 +712,9 @@ fn select_repairs_distinguish_host_support_from_invalid_children() {
     assert!(binding_repair("select.options")
         .unwrap()
         .contains("button for each choice"));
+    assert!(binding_repair("select.optgroup")
+        .unwrap()
+        .contains("Only the web"));
     assert!(binding_repair("select.child")
         .unwrap()
         .contains("only option"));

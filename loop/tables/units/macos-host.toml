@@ -27,8 +27,10 @@ gate = true
 package = "exact-macos"
 paths = [
     "host/macos",
+    "apple/haptics/HapticCommands.swift",
     "apple/reveal",
     "apple/scene/GeometryObservers.swift",
+    "apple/scene/RangeFrames.swift",
     "apple/scene/PasteHTML.swift",
     "apple/scene/PasteOrder.swift",
     "apple/scene/PastePlain.swift",
@@ -92,6 +94,7 @@ paths = [
     "apple/tool/tests/carrier/server.rs",
     "apple/tool/tests/fields/selection-answers.contract",
     "apple/tool/tests/fields/selection-menu.contract",
+    "apple/tool/tests/fields/measured.contract",
     "apple/tool/tests/fields/text-ranges.contract",
     "apple/tool/tests/gestures/card-delete/app.contract",
     "apple/tool/tests/native_views/fixture.rs",

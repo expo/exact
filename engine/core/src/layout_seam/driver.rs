@@ -565,6 +565,16 @@ pub trait LayoutDriver: core::any::Any {
     ) -> Result<(), CoreFault> {
         Ok(())
     }
+    /// Update or clear the first baseline that a native view reported with its size, in points
+    /// from its top.
+    #[cfg(any(not(exact_core_product), exact_native))]
+    fn set_native_baseline(
+        &mut self,
+        _id: SlotId,
+        _baseline: Option<f32>,
+    ) -> Result<(), CoreFault> {
+        Ok(())
+    }
     /// Update or clear width/height reservation candidates (`\n`-separated) for a live text node.
     fn set_text_reservation(
         &mut self,

@@ -118,6 +118,8 @@ struct NodeMeta {
     /// Baseline published by the last flush, independent of later speculative measurements.
     first_baseline: i32,
     leaf_stale: bool,
+    /// The first baseline that a native view reported, from its top.
+    native_baseline: Option<LayoutUnit>,
     last_delta: Option<PublishedDelta>,
 }
 const _: () = assert!(core::mem::size_of::<NodeMeta>() <= 176);
@@ -143,6 +145,9 @@ pub struct CoreLayoutDriver {
     /// A record is held apart from the table, whose spare room is then a pointer wide.
     nodes: Pages<Box<NodeMeta>>,
     roots: Vec<SlotId>,
+    /// The boxes of the top layer, which are roots with a parent. One that has left it stays here
+    /// until the next commit.
+    top_layer: Vec<SlotId>,
     /// The boxes whose containing block is not their parent: the frame of each is
     /// re-read when a box moves, because a box between the two may have.
     abs_nodes: BTreeSet<SlotId>,
@@ -311,6 +316,13 @@ impl CoreLayoutDriver {
             self.roots.shrink_to(self.roots.len().max(16));
             self.root_specs = Vec::new();
         }
+        let nodes = &self.nodes;
+        let stays = |slot| {
+            nodes
+                .find(&slot_key(slot))
+                .is_some_and(|m| m.in_top_layer())
+        };
+        self.top_layer.retain(|&slot| stays(slot));
         self.observations_before = None;
         self.styled_before = None;
         self.viewport_space_before = None;
@@ -486,6 +498,7 @@ impl CoreLayoutDriver {
             key_to_slot: Pages::default(),
             nodes: Pages::default(),
             roots: Vec::new(),
+            top_layer: Vec::new(),
             abs_nodes: BTreeSet::new(),
             buttons,
             measurer: Rc::new(RefCell::new(TextSource::default())),
@@ -888,6 +901,7 @@ impl LayoutDriver for CoreLayoutDriver {
                 self.new_box(id, kind, style, &text, false, parent_key, space)?;
             if viewport.is_some() {
                 self.roots.push(id);
+                self.top_layer.extend(parent.map(|_| id));
             }
             self.key_to_slot.insert(key, id);
             (Some(key), viewport, shared, meta_space)
@@ -913,6 +927,7 @@ impl LayoutDriver for CoreLayoutDriver {
                 participates: false,
                 first_baseline: 0,
                 leaf_stale: false,
+                native_baseline: None,
                 last_delta: None,
             }),
         );
@@ -1212,6 +1227,12 @@ impl LayoutDriver for CoreLayoutDriver {
         self.set_image_intrinsic(id, size)
     }
 
+    #[cfg(any(not(exact_core_product), exact_native))]
+    fn set_native_baseline(&mut self, id: SlotId, baseline: Option<f32>) -> Result<(), CoreFault> {
+        unmounted!(self, "set_native_baseline");
+        self.set_leaf_baseline(id, baseline)
+    }
+
     fn set_text_reservation(
         &mut self,
         id: SlotId,
@@ -1306,9 +1327,12 @@ impl LayoutDriver for CoreLayoutDriver {
         }
         self.set_viewport_space(space);
         self.resize_root(id, space)?;
-        for i in 0..self.roots.len() {
-            let slot = self.roots[i];
-            if slot != id && self.document(slot).is_some_and(|(root, _)| root == id) {
+        for i in 0..self.top_layer.len() {
+            let slot = self.top_layer[i];
+            let meta = self.nodes.find(&slot_key(slot));
+            if meta.is_some_and(|m| m.in_top_layer())
+                && self.document(slot).is_some_and(|(root, _)| root == id)
+            {
                 self.resize_root(slot, space)?;
             }
         }

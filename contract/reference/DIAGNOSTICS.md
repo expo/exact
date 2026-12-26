@@ -8056,8 +8056,10 @@ Read the full message for this ID in the compiler output for your program.
 ### `lower-option-parent`
 
 ```text
-`option` belongs in a `select`
-a `select` holds `option`s, not `…`
+`…` belongs in a `select`
+a `select` holds `option`s and `optgroup`s, not `…`
+an `optgroup` holds `option`s, not `…`
+an `optgroup` holds no other `optgroup`: put both directly in the `select`
 ```
 
 ### `lower-pages-input`
@@ -10307,7 +10309,7 @@ component A:
 ```
 
 ```text
-[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedTransparency, prefersContrast, prefersColorScheme, colorGamut, dynamicRange, displayMode, fullscreen, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, gpuTier, accessibilityTextSize, update
+[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedTransparency, prefersContrast, differentiateWithoutColor, showBorders, prefersColorScheme, colorGamut, dynamicRange, displayMode, fullscreen, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, gpuTier, accessibilityTextSize, update
 ```
 
 ### `bake-zero-size`
@@ -10525,6 +10527,18 @@ Write a value of type ….
 
 ```text
 `…` of `…` is called from data code alone: its answer would become a mutation's value in `state`; call it in `app.ts`, and send what the server answers
+```
+
+### `module-name-global`
+
+```text
+…nothing in scope declares `…`, so this reads the global `…` of the window or worker…. Declare or import the `…` you mean, or write `globalThis.…` for the global
+```
+
+### `module-name-undeclared`
+
+```text
+nothing in scope declares `…`, and a browser has no global `…`, so this throws a ReferenceError when it runs…. Declare or import it, or write `globalThis.…` if another script defines it
 ```
 
 ### `quick-actions-root`

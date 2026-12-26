@@ -64,6 +64,7 @@ pub struct Node {
     pub context: Option<(bool, u32)>,
     /// The buttons whose presses the element offers.
     pub actions: Vec<u32>,
+    pub shared_element: String,
     pub press: Option<(u8, [f32; 2], u32)>,
     /// The control whose press the row shows, or zero for the node itself.
     pub press_control: u32,
@@ -443,6 +444,11 @@ impl Mirror {
                 node.actions = Vec::new();
                 if has_hints == 0x23 {
                     node.actions = r.ids();
+                    has_hints = r.u8();
+                }
+                node.shared_element = String::new();
+                if has_hints == 0x26 {
+                    node.shared_element = r.string();
                     has_hints = r.u8();
                 }
                 let has_limit = matches!(has_hints, 9 | 11 | 13 | 14);

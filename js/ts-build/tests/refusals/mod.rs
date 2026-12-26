@@ -281,3 +281,132 @@ fn corpus_helper_diagnostic_names_authored_file() {
         },
     );
 }
+
+/// An app whose `app.ts` is `entry`, beside `words.ts`.
+fn beside_words(
+    dir: &std::path::Path,
+    entry: &str,
+    words: &str,
+) -> Result<exact_js_ts_build::BuiltBundle, exact_js_ts_build::BuildError> {
+    let tools = Tools::resolve().unwrap();
+    std::fs::write(dir.join("app.ts"), entry).unwrap();
+    std::fs::write(dir.join("words.ts"), words).unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        "component App:\n  resource said = read() as shape string\n  view:\n    text said\n",
+    )
+    .unwrap();
+    let (dts, sources) = compile_contract_seam(&dir.join("app.contract"));
+    build(
+        &tools,
+        &BuildRequest {
+            app_dir: dir,
+            entry_file: "app.ts",
+            contract_dts: &dts,
+            expected_sources: &sources,
+            dep_root: None,
+            grants: GrantedCapabilities::default(),
+            mode: BuildMode::Release,
+        },
+    )
+}
+
+#[test]
+fn an_import_suffix_changes_nothing_that_the_build_emits() {
+    if resolve_tools_or_skip("an_import_suffix").is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let built = |path: &str| {
+        let entry = format!(
+            "import {{ words }} from \"{path}\";\nexport function read(): string {{ return words(); }}\n"
+        );
+        let words = "export const words = (): string => \"Hi\";\n";
+        beside_words(dir.path(), &entry, words)
+            .unwrap()
+            .bundle_mjs
+            .to_string()
+    };
+    assert_eq!(built("./words"), built("./words.ts"));
+}
+
+#[test]
+fn a_refusal_lists_types_exports_and_admission_together() {
+    if resolve_tools_or_skip("a_refusal_lists").is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let entry = "import { words } from \"./words\";
+export function read(): string {
+  const count: number = \"1\";
+  return words() + count + window.name;
+}
+export function pickFiles(): string { return window.name; }
+export function other(): string { return \"\"; }
+";
+    let words = "export const words = (): string => new Function(\"return 1\")();\n";
+    let error = beside_words(dir.path(), entry, words).err().unwrap();
+    // The first reason keeps its code and place.
+    assert_eq!(error.code(), "contract-ts-typecheck");
+    let said = error.to_string();
+    for reason in [
+        "TS2322",
+        "pickFiles (app.ts:6)",
+        "other (app.ts:7)",
+        "only the web calls these by name",
+        "`window` in app at app.ts:4:28",
+        "Also at app.ts:6:46",
+        "`new Function` in app at words.ts:1:36",
+    ] {
+        assert!(said.contains(reason), "{reason}: {said}");
+    }
+    assert_eq!(said.matches("`window`").count(), 1, "{said}");
+}
+
+/// An import that both the checker and the bundler cannot resolve is named once.
+/// A bundler error that the checker did not report stays.
+#[test]
+fn seeded_a_type_error_keeps_the_bundle_errors_that_only_the_bundler_reports() {
+    if resolve_tools_or_skip("a_type_error_keeps").is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let said = |hidden: &str| {
+        let entry = format!(
+            "import * as path from \"node:path\";
+export async function read(): Promise<string> {{
+  const count: number = \"1\";
+  // @ts-ignore
+  const hidden = await import(\"{hidden}\");
+  return path.sep + count + hidden;
+}}
+"
+        );
+        let error = beside_words(dir.path(), &entry, "").err().unwrap();
+        assert_eq!(error.code(), "contract-ts-typecheck");
+        error.to_string()
+    };
+    let unresolved = said("exact:fs");
+    for reason in [
+        "TS2322",
+        "'node:path'",
+        "[contract-ts-bundle]",
+        "Could not resolve \"exact:fs\"",
+    ] {
+        assert!(unresolved.contains(reason), "{reason}: {unresolved}");
+    }
+    assert_eq!(
+        unresolved.matches("Could not resolve").count(),
+        1,
+        "{unresolved}"
+    );
+    assert!(!unresolved.contains("errors"), "{unresolved}");
+
+    // The checker names both imports, so the bundler adds nothing.
+    let entry = "import * as path from \"node:path\";
+export async function read() { return path.sep + (await import(\"exact:fs\")); }
+";
+    let named = beside_words(dir.path(), entry, "").err().unwrap();
+    assert!(named.message.contains("'exact:fs'"), "{named}");
+    assert!(!named.message.contains("Could not resolve"), "{named}");
+}

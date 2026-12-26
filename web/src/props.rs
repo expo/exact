@@ -432,6 +432,14 @@ pub(crate) fn live(plan: &Plan) -> bool {
         })
 }
 
+/// An attribute that only this element has for the property.
+fn own_attribute(id: PropId, tag: &str) -> Option<(&'static str, Printer)> {
+    match (id, tag) {
+        (PropId::AccessibilityLabel, "optgroup") => Some(("label", Printer::String)),
+        _ => crate::disclosure::attribute(id, tag),
+    }
+}
+
 fn row(id: PropId, tag: &str, namespace: &str) -> Result<(&'static str, Printer), String> {
     if namespace == super::nodes::HTML && matches!(tag, "iframe" | "exact-preview") {
         match id {
@@ -440,7 +448,7 @@ fn row(id: PropId, tag: &str, namespace: &str) -> Result<(&'static str, Printer)
             _ => {}
         }
     }
-    if let Some(row) = crate::disclosure::attribute(id, tag) {
+    if let Some(row) = own_attribute(id, tag) {
         return Ok(row);
     }
     match disposition(id) {
@@ -715,11 +723,11 @@ pub(crate) fn direct(plan: &exact_plan::Plan, site: usize, id: PropId) -> Option
 /// The attribute that a write to the property changes on this element.
 pub(crate) fn written(plan: &Plan, site: usize, id: PropId) -> Option<(&'static str, Printer)> {
     let tag = direct(plan, site, PropId::SemanticTag).unwrap_or_default();
-    let own = || match disposition(id) {
+    let common = || match disposition(id) {
         Disposition::Attribute(name, printer, _) => Some((name, printer)),
         _ => None,
     };
-    crate::disclosure::attribute(id, tag).or_else(own)
+    own_attribute(id, tag).or_else(common)
 }
 
 pub(crate) fn literal(plan: &Plan, site: usize, id: PropId) -> Option<String> {

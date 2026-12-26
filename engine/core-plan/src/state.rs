@@ -173,7 +173,12 @@ struct State {
     #[cfg(not(exact_core_no_std))]
     pending_direct_slots: Vec<(SlotsId, Value)>,
     #[cfg(not(exact_core_no_std))]
-    geometry_frames: hooks::Geometry,
+    action_geometry: hooks::Geometry,
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(exact_selection_events, not(exact_core_product))
+    ))]
+    selection_revision: u64,
     /// What the plan's actions read from the last layout.
     #[cfg(not(exact_core_no_std))]
     layout_reads: LayoutReads,
@@ -935,7 +940,7 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         if let Some(parts) = &mut self.siblings {
             parts.invalidate();
         }
-        self.state.geometry_frames.read(op, args, pc)
+        self.state.action_geometry.read(op, args, pc)
     }
     fn reads(&mut self) -> Option<&mut BTreeSet<usize>> {
         Some(&mut self.reads)

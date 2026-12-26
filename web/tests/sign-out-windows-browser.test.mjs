@@ -867,6 +867,116 @@ component App:
     expect(await page.getByRole('heading').textContent()).toBe('account');
   });
 
+// A kept answer opens an app before the server answers, or without a connection. It does not outlive
+// a 401 or a 403. A development page does not run `keep`.
+for (const engine of ['chromium', 'webkit', 'firefox']) {
+  published(`a refusal of the server ends a kept answer in ${engine}`, `windows-kept-refused-${engine}`, `${session}type News = {
+  title: string,
+}
+source getNews() -> News:
+  url "https://session.invalid/news"
+routes nav:
+  home "/" render=client
+  account "/account" render=client
+    when session.signedIn else redirect login
+  login "/login" render=client
+component App:
+  resource session = getSession() as shape Session else empty() keep
+  resource news = getNews() as shape News else empty(title="none") keep
+  action account:
+    nav = go(nav, "/account")
+  action again:
+    refresh session
+    refresh news
+  view:
+    column:
+      h1 top(nav).name
+      text \`News \${news.title}\`
+      text \`Failed \${failed(session) && failed(news)}\`
+      button "Account" press=account
+      button "Again" press=again
+`, '/', async (page, mode) => {
+    const context = page.context(), url = new URL('/account', page.url()).href, keeps = mode === 'release';
+    let answer, held, asked = Promise.withResolvers();
+    const open = {status: 200, json: {signedIn: true, title: 'first'}, headers: cors};
+    await context.route('https://session.invalid/**', async route => {
+      if (held) asked.resolve();
+      await held?.promise;
+      await (answer ? route.fulfill(answer) : route.abort());
+    });
+    await context.addInitScript(() => {
+      window.shown = [];
+      new MutationObserver(() => {
+        const title = document.querySelector('h1'), name = title?.textContent;
+        if (name && title.checkVisibility({opacityProperty: true, visibilityProperty: true}) && window.shown.at(-1) !== name) window.shown.push(name);
+      }).observe(document, {attributes: true, childList: true, subtree: true, characterData: true});
+    });
+    const says = (window, text) => window.getByText(text, {exact: true}).waitFor();
+    const stored = () => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('exact:kept:')).length);
+    const visit = async check => {
+      const other = await context.newPage();
+      other.setDefaultTimeout(5000);
+      await other.goto(url);
+      await check(other);
+      await other.close();
+    };
+    answer = open;
+    await page.goto(url);
+    for (const status of [401, 403]) {
+      await heading(page, 'account');
+      await says(page, 'News first');
+      expect(await stored()).toBe(keeps ? 2 : 0);
+      if (keeps) for (const failure of [null, {status: 500, json: {}, headers: cors}]) {
+        answer = failure;
+        await visit(async other => {
+          await says(other, 'Failed true');
+          await says(other, 'News first');
+          await heading(other, 'account');
+          expect(await other.evaluate(() => window.shown)).toEqual(['account']);
+        });
+        expect(await stored()).toBe(2);
+      }
+      answer = {status, json: {}, headers: cors};
+      if (keeps) {
+        held = Promise.withResolvers();
+        asked = Promise.withResolvers();
+        await visit(async other => {
+          await asked.promise;
+          expect(await other.evaluate(() => window.shown)).toEqual([]);
+          held.resolve();
+          await heading(other, 'login');
+          await says(other, 'News none');
+        });
+        held = undefined;
+        expect(await stored()).toBe(0);
+      }
+      await visit(async other => {
+        await heading(other, 'login');
+        await says(other, 'Failed true');
+        expect(await other.evaluate(() => window.shown)).toEqual(['login']);
+      });
+      if (!keeps) {
+        answer = open;
+        continue;
+      }
+      await press(page, 'Again');
+      await heading(page, 'login');
+      await says(page, 'News none');
+      // Asking again brings back nothing while the answer is on its way.
+      answer = open;
+      held = Promise.withResolvers();
+      await press(page, 'Again');
+      await says(page, 'Failed false');
+      await says(page, 'News none');
+      await heading(page, 'login');
+      held.resolve();
+      held = undefined;
+      await says(page, 'News first');
+      await press(page, 'Account');
+    }
+  }, [], {}, engine);
+}
+
 // A page with this many rows takes another way through its first turn (`coldPatch`). The timer starts
 // only if that turn has committed.
 const rows = Array.from({length: 60}, (_, i) => `      text "Row ${i}"\n`).join('');

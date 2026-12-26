@@ -238,13 +238,13 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
         src.join("FieldCommandsStub.kt").is_file() && src.join("ListRevealsStub.kt").is_file();
     "ImageEventsStubKt images/ImageResultsStubKt images/ImageDataStubKt images/ImageSizesStubKt images/ImageSizesStub
         InlineControlsStubKt LinkRoleStubKt ExactControlsStubKt RoundedClipsStubKt VirtualHitTestStubKt
-        StatusBarStubKt BorderPatternStubKt BoxShadowStubKt ImageBlurStubKt HitSlopStubKt PressFeedbackStubKt ElementActionsStubKt NodeViewsStubKt TapPositionsStubKt
+        StatusBarStubKt BorderPatternStubKt BoxShadowStubKt ImageBlurStubKt HitSlopStubKt PressFeedbackStubKt ElementActionsStubKt SharedElementsStubKt SharedElementsStub NodeViewsStubKt TapPositionsStubKt
         PressDetailStubKt ContextPressStubKt ExactExternalLinkStubKt ExactProtocolStubKt
         SettingsStubKt WheelScrollStubKt ScrollSnapStubKt PullRefreshStubKt LayoutPanStubKt PopoverAnchorStubKt PopoverStubKt RouteSheetsStubKt RouteZoomStubKt TextBoxStubKt TextSelectionStubKt TextDecorationStubKt TextDecorationKt TextLanguageStubKt
         ExactDocumentActivityStubKt orientation/ScreenActivityStubKt power/WakeActivityStubKt ShareStubKt HapticsStubKt SoundsStubKt OpenUrlStubKt ExactGradientsStubKt AtomsStubKt AppSchemeStubKt
          SelectMenuStubKt ExactBackdropBlurStubKt CanvasEffectsKt
          ExactPickerHostStubKt CaretStubKt CompositionStubKt DisclosureStubKt FieldLengthStubKt FieldCommandsStubKt ProgressStubKt TogglesStubKt SliderStubKt SpinbuttonStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
-        FieldSchemeStubKt ExactDynamicPaletteStubKt
+        ScrollDragsStubKt FieldSchemeStubKt ExactDynamicPaletteStubKt
          ExactLocalCallsStubKt ExactAudioHostStubKt ExactWallClockStubKt PreferredLanguagesStubKt OffsetWakeStubKt ExactPageStubKt PlayerReportsStubKt MediaSeekStubKt WindowSchemeStubKt MotionPreferenceStubKt KeyboardMotionStubKt KeyboardDismissalStubKt KeySurfaceStubKt
         RustSourcesStubKt AppHttpStubKt AppUploadStubKt AppDownloadStubKt
          ExactNativeViewHostStubKt ExactFrameHostStubKt GrowingFieldStubKt InputEditTextStubKt DeliveryStubKt"

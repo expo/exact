@@ -104,7 +104,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     if actor {
         force(&mut args, "EXACT_DATA_ACTOR", &plan.data_actor.join("\n"));
     }
-    if plan.uikit.worker_haptics {
+    if plan.worker_haptics {
         features.push("worker-haptics".to_owned());
     }
     if !features.is_empty() {
@@ -215,7 +215,10 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     flags.extend(host_cfgs(plan, links));
     flags.extend_from_slice(release_size_flags(target, plan.development));
     push_rustflags(&mut args, &flags);
-    push_own_std(&mut args, target, plan.development);
+    // Cargo compiles the app's own library apart, and rustc refuses two builds of `std` in one link.
+    if plan.mac_store_package.is_none() {
+        push_own_std(&mut args, target, plan.development);
+    }
     args
 }
 
@@ -264,6 +267,8 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_share_html"),
         (true, "exact_reveal_results"),
         (true, "exact_text_ranges"),
+        (true, "exact_range_frames"),
+        (true, "exact_scroll_metrics"),
         (true, "exact_key_routes"),
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
@@ -338,7 +343,6 @@ pub struct UIKitFeatures {
     pub(super) positions: bool,
     /// A page of the app can have rows far below its port, which follow its first frame.
     pub(super) later_rows: bool,
-    pub(super) worker_haptics: bool,
     pub(super) delivery_check: bool,
     pub(super) field_decorations: bool,
     pub(super) orientationlock: bool,
@@ -438,6 +442,7 @@ pub struct CoreArchivePlan {
     pub wakelock: bool,
     /// The app links `apple/sound` and the archive hands it the voice table's operations.
     pub sounds: bool,
+    pub worker_haptics: bool,
     pub inline_atoms: bool,
     pub atom_press: bool,
     pub playback: crate::admit::Playback,
@@ -469,6 +474,8 @@ pub struct CoreArchivePlan {
     /// A reveal with `then=`.
     pub reveal_results: bool,
     pub text_ranges: bool,
+    pub range_frames: bool,
+    pub scroll_metrics: bool,
     pub root_settings: bool,
     /// An AppKit plan that opens a second window and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
@@ -617,6 +624,8 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_swipes, "exact_mac_swipes"),
         (mac && plan.font_smoothing, "exact_font_smoothing"),
         (plan.list_selection, "exact_list_selection"),
+        (plan.range_frames, "exact_range_frames"),
+        (plan.scroll_metrics, "exact_scroll_metrics"),
     ])
 }
 

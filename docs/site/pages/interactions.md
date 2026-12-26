@@ -608,8 +608,52 @@ component Chapters:
 - A `testId` does not replace the `id`, except on Linux and Windows. `exact check` warns when `scrollIntoView`, `focus` or `showModal` names an `id` that nothing in the app has.
 - If no element on the screen has the `id`, nothing moves. A development build says so on the web in the browser console, on macOS in the terminal and on iOS in the device log.
 - `scrollBy("id", x, y)` works on the web, iOS and macOS. On the web, `scrollBy(x, y)` without an `id` moves the page itself and leaves the scrollers inside it alone. An app that another page embeds names a scroller of its own.
-- On the web, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
+- On the web, iOS and macOS, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
 - There is no `scrollTo`.
+
+### Hold new rows while a finger drags a list
+
+On Android, `scrolldragstart` runs when a finger begins to drag a `scroll` or `list`, and `scrolldragend` runs once when it lets go or the system takes the touch away. To keep a refresh from replacing the rows under the finger, publish it after the drag, or after the momentum that follows:
+
+```contract
+component Photos:
+  state photos = ["Harbor", "Forest"]
+  state moving = false
+  state waiting = false
+  action publish:
+    photos = ["Sunrise", "Harbor", "Forest"]
+    waiting = false
+  action refreshed:
+    if moving:
+      waiting = true
+    else:
+      publish()
+  action grabbed:
+    moving = true
+  action released(e: ScrollDragEvent):
+    moving = e.settling
+    if waiting && !e.settling:
+      publish()
+  action settled:
+    moving = false
+    if waiting:
+      publish()
+  view:
+    column:
+      button "Refresh" press=refreshed
+      list height=300 scrolldragstart=grabbed scrolldragend=released scrollend=settled:
+        for photo in photos key=photo:
+          text photo height=200
+```
+
+- `e.settling` is `true` when the list moves on, by momentum or to a snap position. A `scrollend` follows once it stops. Without `settling`, the list is already at rest.
+- `e.velocityX` and `e.velocityY` are in CSS pixels per millisecond, positive as the offsets grow. `e.targetLeft` and `e.targetTop` say where the list will stop.
+- A drag that the system cancels has no velocity, and `settling` is `false`.
+- A finger that rests on the list without moving it is not a drag. A finger that stops partway through a drag still holds the list.
+- A wheel, a keyboard and `scrollIntoView` send neither event, and neither does a change of the rows.
+- If the list leaves the page during the drag, no `scrolldragend` runs.
+
+A standalone iOS app sends `scrolldragstart` only. The web, macOS, Linux and Windows send neither, and `exact check` names the event it refuses.
 
 ### How a reveal ended
 
@@ -1322,6 +1366,8 @@ component Talk:
 Call `haptic(kind)` in an action to request feedback after the action commits. Use `"selection"`, an impact such as `"impact-light"`, or an outcome such as `"success"`, `"warning"` or `"error"`.
 
 On iOS the command plays a haptic.
+
+On macOS it plays one of the trackpad's three [feedback patterns](motion.md#press-feedback). A Mac without a haptic trackpad does nothing.
 
 On Android the active view requests [touch feedback](https://developer.android.com/develop/ui/views/haptics/haptic-feedback) without the `VIBRATE` permission. The device and the user's touch feedback settings determine what plays.
 
