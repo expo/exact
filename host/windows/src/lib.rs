@@ -696,6 +696,8 @@ pub struct Targets {
     forms: Arc<std::sync::Mutex<win32::forms::Pending>>,
     #[cfg(all(windows, feature = "web"))]
     frames: Arc<std::sync::Mutex<win32::frames::Pending>>,
+    #[cfg(feature = "web")]
+    reports: frames::Reports,
     version: Arc<AtomicU64>,
     #[cfg(all(windows, feature = "shell"))]
     cursor: Arc<std::sync::atomic::AtomicU8>,
@@ -995,6 +997,12 @@ impl<C: Sources> Display<C> {
 
     fn read(&mut self, message: Message) -> Result<Option<Input>, String> {
         let input = self.view.accept(&message);
+        #[cfg(feature = "web")]
+        let input = {
+            let view = &mut self.view;
+            let told = view.frames.told(&mut self.host, &view.targets.reports)?;
+            input.or(told.then_some(Input::Tick))
+        };
         #[cfg(feature = "button-access")]
         if let (Some(_), Some(request)) = (input, message.button) {
             request.deliver(&mut self.host)?;

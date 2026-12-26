@@ -1273,3 +1273,18 @@ fn component_frame_arity_uses_the_first_definition_frame() {
         })
     ));
 }
+
+#[test]
+fn a_swipe_is_found_among_the_clauses_of_a_gesture() {
+    use crate::presentation::swipes;
+    for (spec, found) in [
+        ("swipe(both, knee=64)", true),
+        ("tap(taps=2); swipe(left); exclusive(0, 1)", true),
+        ("tap(taps=2);swipe(left)", true),
+        ("pan", false),
+        ("detents(translate, 0, 300)", false),
+        ("", false),
+    ] {
+        assert_eq!(swipes(spec), found, "{spec}");
+    }
+}
