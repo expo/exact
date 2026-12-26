@@ -445,7 +445,7 @@ component Article:
 - Hiding the list is no navigation. The address, Back, and the article's scroll position and state stay as they are. The hidden list keeps its own scroll position and state.
 - The choice does not depend on the width of the window. While the app shows one screen at a time, `splitCollapsed` is true, `paneHidden` keeps its value, and `showPane` and `hidePane` set what happens when there is room for both again.
 - On iPadOS 26 or later the bar has the system's sidebar button. An app that uses one of the three calls keeps the two side by side in portrait too. Where the system has no room for both, it shows the list over the article, and `paneHidden` is false while the list is on screen.
-- On macOS an app that uses one of the three calls also has **View > Hide Sidebar** and Control-Command-S. They act on the key window. A command of your own with the same shortcut takes its place.
+- On macOS an app that uses one of the three calls also has **View > Hide Sidebar** and Control-Command-S. They act on the key window. Your own command with the same shortcut wins.
 - Only the first column can hide. Each window has its own choice, and a new launch starts with the list shown.
 - The component in `empty` can call `showPane`, but it cannot read `nav` and so cannot ask `paneHidden`.
 - Android, Linux, Windows and the web refuse the three calls (`route-split-target`).

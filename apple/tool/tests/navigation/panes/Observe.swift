@@ -53,7 +53,7 @@ final class Observe: XCTestCase {
       check(library: true, "swipe \(swipe) from the edge")
     }
 
-    // A turn keeps the choice, and a launch in portrait starts with what the screen shows.
+    // A turn keeps the choice, and a launch in portrait shows both columns.
     device.orientation = .portrait
     check(library: true, "a turn to portrait")
     toggle.tap()
@@ -63,9 +63,9 @@ final class Observe: XCTestCase {
     device.orientation = .portrait
     app.terminate()
     app.launch()
-    if !row.waitForExistence(timeout: 5) || !row.isHittable { toggle.tap() }
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
     row.tap()
-    check(library: row.isHittable, "a launch in portrait")
+    check(library: true, "a launch in portrait")
     app.buttons["Hide"].tap()
     check(library: false, "the app hides it in portrait")
     toggle.tap()

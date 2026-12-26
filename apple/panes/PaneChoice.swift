@@ -30,13 +30,16 @@ import UIKit
   return split.host.map { frame.intersection($0.bounds) } ?? frame
 }
 
+/// Keep both columns in view wherever they fit, in portrait too.
+@available(iOS 26.0, *)
+@MainActor func tilePane(_ split: DetailSplit) {
+  split.preferredSplitBehavior = .tile
+  split.minimumSecondaryColumnWidth = 240
+}
+
 @available(iOS 26.0, *)
 @MainActor func settlePane(_ split: DetailSplit, _ frames: [CGRect], placed: Bool) {
   guard !split.isCollapsed, let host = split.host else { return }
-  if split.preferredSplitBehavior != .tile {
-    split.preferredSplitBehavior = .tile
-    split.minimumSecondaryColumnWidth = 240
-  }
   let hidden = !frames[0].intersects(host.bounds)
   guard hidden != (split.displayMode == .secondaryOnly) else { return }
   if hidden {
