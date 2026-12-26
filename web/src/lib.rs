@@ -464,6 +464,7 @@ fn prepare_inner(
     let mut plan = plan::Plan::new(&compiled);
     plan.event_fields = Some(map.event_fields());
     plan.expansions = Some(&expansions);
+    plan.places = Some((map, app));
     readers.check_baked(&plan, &mut replies, map, app)?;
     plan.facts.replies = replies;
     plan.locations = Some(&locations);
@@ -477,6 +478,11 @@ fn prepare_inner(
     routes::codec::read_options(&mut plan, manifest)
         .map_err(input_error("Check web route options in app.json"))?;
     plan.facts.route_options.embedded = census.embed.is_some();
+    if census.embed.is_none() && census.fragment.is_none() && routes::declared(&plan).reset {
+        let key = route_window::app_id_hash(&plan, census.app_id.as_deref());
+        let script = concat!("<script>", include_str!("past-page.js"), "</script>");
+        plan.facts.route_options.fresh = Some(script.replace("/*app.key*/", &key));
+    }
     if standalone {
         plan.facts.route_options.sheets = map.declared_modals().iter().cloned().collect();
     }

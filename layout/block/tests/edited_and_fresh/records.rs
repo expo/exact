@@ -297,6 +297,31 @@ fn a_percentage_inset_moves_a_box_that_becomes_relative() {
     assert_fresh(root, &edits);
 }
 
+/// A flex container has no use for grid rows, so only the percentage gap has it read the height
+/// of its content once that is definite. The text is then a tenth of 16px down, as in Chromium.
+#[test]
+fn a_percentage_gap_in_the_place_of_unused_grid_rows_moves_an_item() {
+    let mut rows = column();
+    rows.grid.rows = vec![GridTrackSize::Length(LengthValue::Percent(0.25))];
+    let mut gap = column();
+    gap.gap[1] = LengthValue::Percent(0.1);
+    for around in [
+        vec![style(Display::Flex)],
+        vec![style(Display::Flex), column()],
+        vec![grid(Display::Grid, 1), column()],
+    ] {
+        let at = around.len();
+        let items = vec![
+            node(style(Display::Block), vec![]),
+            text(style(Display::Block), 2),
+        ];
+        let root = (around.into_iter().rev())
+            .fold(node(rows.clone(), items), |inside, s| node(s, vec![inside]));
+        let edits = [gap.clone(), rows.clone()].map(|s| Edit::Style(at, s));
+        assert_fresh(root, &edits);
+    }
+}
+
 /// An absolute box without insets follows the box before it, and one with a `top` stays.
 #[test]
 fn an_absolute_box_without_insets_follows_the_flow_after_an_edit() {

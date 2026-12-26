@@ -1,9 +1,19 @@
-// Dashes along an outline that changes, or with an offset that does. Core
-// Animation cuts them on the layer of the shape, so a new offset is one number
-// and draws no new geometry.
+// Dashes that change, or follow an outline that does. Core Animation cuts them
+// on the layer of the shape, so a new list or offset draws no new geometry.
 import QuartzCore
 
+/// The outline and the dash list in the text of a scene row with a bound list. The search starts
+/// at the end, because an outline can be long.
+func outlineAndDashes(_ text: String) -> (String, String) {
+  guard let end = text.utf8.lastIndex(of: UInt8(ascii: ";")) else { return (text, "") }
+  return (String(text[..<end]), String(text[text.utf8.index(after: end)...]))
+}
+
 extension VectorShape {
+  mutating func setDashes(_ list: String) {
+    dashes = list.split(separator: " ").compactMap { Double($0).map { CGFloat($0) } }
+  }
+
   /// The offset in dash units. A whole number of periods changes no pixel, so
   /// a large offset keeps its precision without them.
   func phase(_ offset: CGFloat) -> CGFloat {
@@ -15,8 +25,7 @@ extension VectorShape {
 }
 
 extension VectorNode {
-  /// The record keeps a dash list only when its outline or offset is bound.
-  var dashed: Bool { shape?.dashes.isEmpty == false }
+  var dashed: Bool { shape?.live == true }
 
   /// Core Animation measures dashes along a coarse flattening of the path. The
   /// layer holds an outline 64 times its size, as the record cuts static
@@ -76,29 +85,41 @@ extension CAShapeLayer {
     set { setValue(newValue, forKey: "exactDashUnit") }
   }
 
+  /// The length of the outline in user units.
+  private var outlineLength: CGFloat {
+    get { value(forKey: "exactOutlineLength") as? CGFloat ?? 0 }
+    set { setValue(newValue, forKey: "exactOutlineLength") }
+  }
+
   /// Measures an outline and cuts the dashes of a shape along it. Returns
   /// false for one with too many dashes, which stays hidden.
   @discardableResult
   func dash(_ s: VectorShape, along outline: CGPath) -> Bool {
-    guard !s.dashes.isEmpty else {
-      lineDashPattern = nil
+    guard s.live else {
+      (lineDashPattern, isHidden) = (nil, false)
       return true
     }
     lineWidth = s.width * dashScale
     let length = outline.length
-    let periods = (s.pathLength ?? length) / s.dashes.reduce(0, +)
-    guard periods * CGFloat(s.dashes.count) <= maxComputedDashes else {
-      path = CGMutablePath()
-      return false
-    }
+    outlineLength = length
     path = outline.enlarged
     // The margin keeps rounding from starting the next dash at the very end of the outline.
     let share = length > 0 ? s.pathLength.map { length * 1.00001 / $0 } : nil
     dashUnit = dashScale * (share ?? 1)
+    return setDashes(s)
+  }
+
+  /// Cuts the dashes of a shape along the outline that the layer has.
+  @discardableResult
+  func setDashes(_ s: VectorShape) -> Bool {
     // A stroke whose dashes have no length is solid (SVG 2 §13.5.4).
-    let solid = s.pathLength != nil && length == 0
-    lineDashPattern = solid ? nil : s.dashes.map { NSNumber(value: Double($0 * dashUnit)) }
+    let solid = s.dashes.isEmpty || s.pathLength != nil && outlineLength == 0
+    let periods = solid ? 0 : (s.pathLength ?? outlineLength) / s.dashes.reduce(0, +)
+    let drawn = periods * CGFloat(s.dashes.count) <= maxComputedDashes
+    isHidden = !drawn
+    lineDashPattern =
+      solid || !drawn ? nil : s.dashes.map { NSNumber(value: Double($0 * dashUnit)) }
     lineDashPhase = s.phase(s.dashOffset) * dashUnit
-    return true
+    return drawn
   }
 }

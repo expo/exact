@@ -796,6 +796,7 @@ pub fn check_declarations(
     routes::declare(file, &mut shapes)?;
     selection::declare(file, &mut shapes);
     geometry::declare(file, &mut shapes);
+    geometry::declare_grapheme(file, &mut shapes);
     decorations::declare(&mut shapes);
     text_ranges::declare(file, &mut shapes);
     failure::declare(&mut shapes);

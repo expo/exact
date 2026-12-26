@@ -442,6 +442,10 @@ fn prebuilt_hosts_link_the_live_hosts_readers_without_simulator_checks() {
             ),
             ("scrollend", links.contains("= CompletionScroll")),
             (
+                "right-to-left scrolling",
+                links.contains("scroll.contentOffset.x = x"),
+            ),
+            (
                 "links",
                 hooks.hrefs && hooks.spring_links && hooks.drag_links && hooks.local_drops,
             ),

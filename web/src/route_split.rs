@@ -122,8 +122,9 @@ pub(crate) fn browser_default<'a>(
     }
 }
 
+/// The width of a pane that is a column of its own, on a stack without a declared split.
 pub(crate) fn width(plan: &Plan, site: usize) -> Option<f64> {
-    if !pane(plan, site) {
+    if !plan.route_splits.is_empty() || !pane(plan, site) {
         return None;
     }
     let width = props::direct(plan, site, PropId::NavigationSplit)?
@@ -134,9 +135,29 @@ pub(crate) fn width(plan: &Plan, site: usize) -> Option<f64> {
 }
 
 pub(crate) fn bound_width(plan: &Plan, site: usize) -> bool {
-    pane(plan, site)
+    plan.route_splits.is_empty()
+        && pane(plan, site)
         && props::binding(plan, site, PropId::NavigationSplit)
             .is_some_and(|b| literal_value(plan, b.expr).is_none())
+}
+
+/// What a pane asks for to hide its column.
+const COLLAPSED: &str = "collapsed";
+
+/// Whether this pane of a declared split asks for a width of its own (LLP 1212.003 D1).
+pub(crate) fn asks(plan: &Plan, site: usize) -> bool {
+    !plan.route_splits.is_empty()
+        && pane(plan, site)
+        && props::binding(plan, site, PropId::NavigationSplit).is_some_and(|b| {
+            literal_value(plan, b.expr).is_none_or(|value| {
+                let width = value.trim().parse::<f64>();
+                value == COLLAPSED || width.is_ok_and(|w| w > 0. && w.is_finite())
+            })
+        })
+}
+
+pub(crate) fn any_asks(plan: &Plan) -> bool {
+    (0..plan.nodes.len()).any(|site| asks(plan, site))
 }
 
 pub(crate) fn pane_width(plan: &Plan, site: usize, attrs: &mut Vec<String>) -> bool {
@@ -262,6 +283,7 @@ pub(crate) fn owns_property(plan: &Plan, site: usize, property: PropId) -> bool 
     property == PropId::NavigationSplit
         && (width(plan, site).is_some()
             || bound_width(plan, site)
+            || asks(plan, site)
             || is_placeholder(plan, site)
             || pane(plan, site) && props::direct(plan, site, property) == Some("none"))
 }
@@ -857,6 +879,7 @@ fn cold_decl_split_info(
     runner: &DevStyleSnapshot,
     key: &str,
     embed: bool,
+    collapsed: &[&str],
 ) -> Option<(Option<(u32, u32)>, usize, bool)> {
     let stack = selected_stack(plan, runner)?;
     let split_for = |r_idx: usize| {
@@ -873,10 +896,13 @@ fn cold_decl_split_info(
                 })
             })
     };
+    // A pane that hides its column opens none beside it.
+    let hidden = |visit: &str| collapsed.contains(&visit);
     let route_idx = |name: &str| plan.routes.iter().position(|r| plan.str(r.name) == name);
     let mut column = 0;
     let mut owner = None;
     let mut previous = None;
+    let mut below_hidden = false;
     let mut found = None;
     for (i, entry) in stack.iter().enumerate() {
         let route = visit_route_name(entry).and_then(route_idx);
@@ -885,14 +911,18 @@ fn cold_decl_split_info(
             if column < 2
                 && previous == owner
                 && previous.is_some_and(|prev| {
-                    split_for(prev).is_some()
+                    !below_hidden
+                        && split_for(prev).is_some()
                         && super::declared_ancestors(plan, index).any(|i| i == prev)
                 })
             {
                 column += 1;
                 owner = None;
             }
-            owner.get_or_insert(index);
+            below_hidden = visit_key(entry).is_some_and(|visit| hidden(&visit));
+            if !below_hidden {
+                owner.get_or_insert(index);
+            }
             previous = route;
         }
         if let Some((_, selected, pane)) = &mut found {
@@ -904,9 +934,19 @@ fn cold_decl_split_info(
         }
     }
     let (top, selected, route) = found?;
+    let route = route.filter(|_| !hidden(key));
     let spec = route.and_then(split_for).map(|s| (s.width, threshold(s)));
     let fold_hide = !embed && !top && spec.is_some() && selected == 0 && column >= 2;
     Some((spec, selected, fold_hide))
+}
+
+/// The visits beside `node` whose panes hide their column.
+pub(crate) fn cold_collapsed<'a>(runner: &'a DevStyleSnapshot, node: &SsrNode<'a>) -> Vec<&'a str> {
+    let parent = node.parent.and_then(|id| runner.view_node(id));
+    (parent.iter().flat_map(|parent| parent.child_nodes()))
+        .filter(|pane| pane.props.str(PropId::NavigationSplit) == Some(COLLAPSED))
+        .filter_map(|pane| pane.props.str(PropId::NavigationKey))
+        .collect()
 }
 
 /// A covered list can still paint beside its detail at the wide breakpoint.
@@ -917,6 +957,7 @@ pub(crate) fn append_cold_split_attrs(
     embed: bool,
     covered: bool,
     list: Option<f64>,
+    collapsed: &[&str],
     attrs: &mut String,
 ) -> bool {
     use std::fmt::Write;
@@ -928,7 +969,7 @@ pub(crate) fn append_cold_split_attrs(
                 r#" data-exact-visit="{}""#,
                 crate::projection::escape(key)
             );
-            cold_decl_split_info(plan, runner, key, embed)
+            cold_decl_split_info(plan, runner, key, embed, collapsed)
         });
     let _ = write!(attrs, " data-route-top=\"{}\"", !covered);
     if let Some((spec, col, fold_hide)) = decl_info {
@@ -1066,8 +1107,11 @@ pub(crate) fn runtime_for(
     // Tabs keep their visits mounted. The split's host is the parent of the current stack's first
     // one, and `split-tabs` releases the lists of the other stacks.
     let mut source = include_str!("route-split.js").to_owned();
-    // Inner markers (`split-tabs`, `split-fold`, `split-resize`) MUST expand before enclosing `split-decl`.
+    // Inner markers (`split-asks`, `split-tabs`, `split-fold`, `split-resize`) MUST expand before enclosing `split-decl`.
     for (choice, selected) in [
+        // Panes that ask for a width, or 0 to hide their column. A patch keeps the old content of
+        // a column it finds hidden, so showing one takes another turn.
+        ("split-asks", any_asks(plan)),
         // A field named style shadows its form's CSS declaration.
         (
             "split-form",

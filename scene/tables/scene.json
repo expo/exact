@@ -1114,6 +1114,27 @@
       ]
     },
     {
+      "name": "Color",
+      "from": [
+        "TextInput:Color"
+      ],
+      "role": "none",
+      "drawn_by_role": true,
+      "flags": [
+        "pressable",
+        "focusable"
+      ],
+      "tier": {
+        "uikit": "View",
+        "painted": "View",
+        "android": "Nothing"
+      },
+      "presented": [
+        "uikit"
+      ],
+      "uikit_catalogue": "native"
+    },
+    {
       "name": "Field",
       "from": [
         "TextInput"
@@ -5278,6 +5299,17 @@
           "targets",
           "str"
         ]
+      ]
+    },
+    {
+      "name": "TextLanguage",
+      "rows": "text_languages",
+      "feature": "text_language",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["tag", "str", "The BCP 47 tag that the text inherits from the nearest `lang`."]
       ]
     }
   ],

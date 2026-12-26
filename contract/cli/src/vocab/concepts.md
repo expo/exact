@@ -1195,6 +1195,30 @@ component App:
 
 The web, Android, Linux and Windows refuse this `appearance`. Remove it there for a slider.
 
+## color-picker: the platform's own picker for a color
+names: color-well, colour-picker, UIColorWell, UIColorPickerViewController, NSColorWell, NSColorPanel
+
+`input type="color"` opens the picker of the browser, iOS or macOS. Its value is
+`#rrggbb` text without opacity. `input` runs for each color a person tries and
+`change` once, when the picker closes on another color:
+
+```contract
+component App:
+  state tint = "#336699"
+  state saved = "#336699"
+  action preview(value: string):
+    tint = value
+  action save(value: string):
+    saved = value
+  view:
+    column gap=12 padding=16 align-items="flex-start":
+      input type="color" value=tint input=preview change=save aria-label="Highlight color" testId="tint"
+      text "Highlighted text" background-color=tint
+```
+
+Android and Windows refuse it, and Linux shows a text field. Offer the colors as
+buttons or in a `select` there.
+
 ## gradients: CSS backgrounds and masks
 names: background-image, mask-image, repeating-linear-gradient
 
@@ -1506,11 +1530,12 @@ When Find Next owns ⌘G, Grade with `aria-keyshortcuts="Meta+G"` has no key
 equivalent. Earlier UIKit, iPhone and web keep the ordinary button and any
 supported shortcut.
 
-On Mac, the placement also accepts `dock` beside a menu id or alone. A `status` hint
-must stand alone (`lower-menu-status`, LLP 1133.025). iPad ignores these hints.
-Windows ignores `dock`. `status` puts the button in the notification area, and any
-menu adds the button to the window's menu bar, with `app` in File and `about` in Help
-(LLP 1271.005 D7, D8). Write `Mod` in the shortcut, because Windows keeps `Meta`.
+The placement also accepts `icon` beside a menu id or alone, for the menu of the app's
+icon (`icon-menu` below). A `status` hint must stand alone (`lower-menu-status`,
+LLP 1133.025), and iPad ignores it. On Windows `status` puts the button in the
+notification area, and any menu adds it to the window's menu bar, with `app` in File
+and `about` in Help (LLP 1271.005 D7, D8). Write `Mod` in the shortcut there, because
+Windows keeps `Meta`.
 The agent taps the button. On Mac a root
 `-exact-menu-remove="show-tab-bar autofill close-all"` removes selected
 standard items and their menu equivalents. The fixed ids are `close-all`, `autofill`, `show-tab-bar`, `show-all-tabs`, `enter-full-screen`,
@@ -1545,6 +1570,53 @@ component App
       button "Check for Updates…" -exact-menu="app" press=checkUpdates testId="updates"
       text message
 ```
+
+## icon-menu: actions in the menu of the app's icon
+names: quick action, quick actions, Home Screen quick actions, UIApplicationShortcutItem, shortcutItems, performActionFor, 3D Touch, long press on the app icon, app shortcuts, Dock menu, applicationDockMenu, jump list
+
+`-exact-menu="icon"` lists a button or a link of the page in the menu of the app's icon: a long
+press on the Home Screen on iOS and iPadOS, and the menu of the Dock on macOS. `dock` is another
+spelling of `icon`. Linux lists the row in the application menu, where an app with collections can
+have only buttons. Windows, Android and the web show only the control in the page.
+
+```contract
+routes nav
+  home "/"
+  review "/review"
+
+component App
+  state decks = 0
+  derive due = 12 - decks
+  action follow(url: string)
+    nav = go(nav, url)
+  action addDeck
+    decks = decks + 1
+  view
+    main navigationKey=`${top(nav).id}` navigate=follow
+      if top(nav).name == "home"
+        link href="/review" -exact-menu="icon"
+          image "symbol:sf/clock"
+          text "Review"
+          text `${due} due`
+        button -exact-menu="icon" press=addDeck
+          text "New Deck"
+      text `Decks: ${decks}`
+```
+
+The first text is the row's title, unless the control has an `aria-label`, and on iOS the second
+text is its subtitle and an `image "symbol:sf/…"` its icon. The rows follow the page. iOS shows the
+first four, in document order, leaves out a `disabled` control and keeps the rows when the app
+ends. The Dock dims a `disabled` one.
+
+On iOS a link opens its `href`, as a URL would. A button runs its `press`. When its page is covered
+or the app has to start, the app opens the page first and presses the button once it is there. The
+title finds the button again, so put a count that changes in the second text. The press waits for a
+button that is not there yet until the app leaves the foreground. `exact check ios` refuses `icon`
+in an app with collections. Write `dock` there to list the row on the Mac.
+
+`host.ios.infoPlist` in app.json can list `UIApplicationShortcutItems`, which are there before the
+first launch. They come first, and one opens the path in its `UIApplicationShortcutItemUserInfo`
+under `url`.
 
 ## selection-menu: an app action beside Copy
 names: selection menu, edit menu, text selection menu, UIEditMenuInteraction, editMenuForTextIn
@@ -1607,8 +1679,8 @@ component App
 Other hosts refuse the value with `lower-menu-placement`. A search field, a password field, a
 field with `multiple` and a field whose `type` is not a literal take no action. Put an ordinary button beside the field there.
 
-## text-range: replace the text that a late answer belongs to
-names: TextRange, commitTextRange, RangeResult, dictation, transcript, stale selection
+## text-range: replace the text that a late answer belongs to, and learn what a field selected
+names: TextRange, commitTextRange, RangeResult, dictation, transcript, stale selection, setSelectionRange then, selection result, same selection, marked text
 
 On iOS and macOS a `TextRange` is a selection that belongs to one text in one field. It has `start`
 and `end`, in UTF-16 offsets. Only the host makes one: `selectionchange=act` on a plain field, or
@@ -1652,6 +1724,38 @@ component App
 - Two records with the same text look alike to the field. Give each record a field of its own, so
   that the other record ends the range: `for card in [current] key=card.id`, with the field in it.
 - A password field gives no range. Other hosts refuse the type with `lower-text-range`.
+
+`selectionchange` runs only when a selection changes. On the web, iOS and macOS, `then=` on
+`setSelectionRange` runs an action once for each call, also when the field already had the range.
+The action takes the values you pass, then `outcome: string, start: number, end: number`.
+
+```contract
+component App
+  state draft = "A猫B"
+  state request = 0
+  state ready = false
+  action selected(ticket: number, outcome: string, start: number, end: number)
+    if ticket == request
+      ready = outcome == "selected" && start == 1 && end == 2
+  action selectWord
+    let next = request + 1
+    request = next
+    ready = false
+    focus("draft")
+    setSelectionRange("draft", 1, 2, then=selected(next))
+  view
+    column
+      textarea id="draft" bind=draft aria-label="Draft"
+      button "Select word" press=selectWord
+      button "Next" disabled=!ready
+```
+
+- `selected`: the field has the range from `start` to `end`, in UTF-16 offsets. An offset past the
+  text moves to its end, so compare them with the ones you asked for.
+- `composing`: an input method has marked text, and that text stays. Ask again in `compositionend`.
+- `unavailable`: the field is missing, hidden, disabled or behind a dialog, has no focus on iOS, or
+  its text or selection changed first. The offsets of a refusal are -1.
+- On the web, an action cannot name itself with `then=`.
 
 ## ::placeholder: a text field's placeholder colour
 names: placeholder, placeholder-color, -exact-placeholder-color, placeholderTextColor, ::before, ::after

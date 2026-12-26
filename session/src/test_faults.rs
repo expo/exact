@@ -3,6 +3,7 @@ use contract_syntax::{
     CallFailure as CallFault, CallFailureKind as CallWord, FetchAssertion, FetchCheck,
     FetchFailure as FetchWord, Span, Step,
 };
+use exact_core_plan::clipboard_identity;
 use exact_engine_api::{
     CallFailure, CallFailureKind, CapabilityInfo, FailureKind, Reply, Ticket, Work,
 };
@@ -151,11 +152,25 @@ impl Prefixes {
         self.filters(prefix).entry(method.clone()).or_default()
     }
 
-    /// Every matching filter counts the release. Only the most specific live rule replies.
+    /// Every matching filter counts the release.
     fn release(&mut self, work: &Work<CapabilityInfo>) -> Option<&mut Armed> {
+        let header_names = || work.headers.iter().map(|(name, _)| name);
+        self.matching(work, |filter| {
+            filter.releases += 1;
+            for (name, present) in &mut filter.headers {
+                *present = header_names().any(|key| key.eq_ignore_ascii_case(name));
+            }
+        })
+    }
+
+    /// Visit every matching filter. Only the most specific live rule replies.
+    fn matching(
+        &mut self,
+        work: &Work<CapabilityInfo>,
+        mut visit: impl FnMut(&mut Filter),
+    ) -> Option<&mut Armed> {
         let mut node = 0;
         let mut best = None;
-        let header_names = || work.headers.iter().map(|(name, _)| name);
         for byte in work.url.bytes() {
             let Some(&next) = self.edges.get(&(node, byte)) else {
                 break;
@@ -166,10 +181,7 @@ impl Prefixes {
                 if key.as_ref().is_some_and(|m| m != &work.method) {
                     continue;
                 }
-                filter.releases += 1;
-                for (name, present) in &mut filter.headers {
-                    *present = header_names().any(|key| key.eq_ignore_ascii_case(name));
-                }
+                visit(filter);
                 if filter.rule.as_ref().is_some_and(Armed::live) {
                     best = Some((node, index));
                 }
@@ -204,6 +216,25 @@ fn account_sources(
         let name = plan.str(row.name);
         Some((name, row, signed_out(name)?))
     })
+}
+
+fn clipboard_reads(plan: &exact_plan::Plan) -> Result<HashMap<String, Shape>, String> {
+    plan.modules
+        .iter()
+        .filter(|m| {
+            local(plan, m)
+                && plan.str(m.package).strip_prefix("local/")
+                    == Some(clipboard_identity::PACKAGE_ID)
+                && plan.str(m.declared) == clipboard_identity::READ_TEXT
+        })
+        .map(|m| {
+            let row = plan.source(m.source);
+            Ok((
+                plan.str(row.name).to_owned(),
+                Shape::from_plan(plan, row.ty)?,
+            ))
+        })
+        .collect()
 }
 
 /// Sign-in cannot leave the test process. An authored answer overrides the offline result.
@@ -517,6 +548,9 @@ pub(crate) struct Table {
     /// failed. Another call can have made that request.
     pub settled: BTreeMap<Ticket, bool>,
     modules: Vec<String>,
+    /// The sources that read the clipboard, which in a test holds only what the app copied.
+    clipboard_reads: HashMap<String, Shape>,
+    pub copied: Option<String>,
     calls: HashMap<String, Armed>,
     /// The target and error of the last failed app call, until that target succeeds.
     pub failed_call: Option<(String, String)>,
@@ -589,9 +623,24 @@ impl Table {
     /// none always fails the test.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn send(&mut self, work: &Work<CapabilityInfo>) -> Result<Reply, String> {
-        let Some((armed, name)) = self.lookup(Release::Fetch(work)) else {
+        let Some(reply) = self.scripted(work) else {
             return Err(self.missing_reply(work));
         };
+        self.hits.push(Hit {
+            work: work.clone(),
+            reply: reply.clone(),
+        });
+        Ok(reply)
+    }
+
+    /// Whether a step replies to this request, which no filter counts yet.
+    pub fn replies_to(&mut self, work: &Work<CapabilityInfo>) -> bool {
+        self.fetch.matching(work, |_| ()).is_some()
+    }
+
+    /// The reply that a step has for a request from `app.ts`.
+    pub fn scripted(&mut self, work: &Work<CapabilityInfo>) -> Option<Reply> {
+        let (armed, name) = self.lookup(Release::Fetch(work))?;
         let reply = armed.take(name);
         if let Reply::Failed {
             kind: kind @ (FailureKind::Status | FailureKind::Decode),
@@ -604,14 +653,10 @@ impl Table {
                 work.method, work.url
             ));
         }
-        self.hits.push(Hit {
-            work: work.clone(),
-            reply: reply.clone(),
-        });
-        Ok(reply)
+        Some(reply)
     }
 
-    fn missing_reply(&mut self, work: &Work<CapabilityInfo>) -> String {
+    pub fn missing_reply(&mut self, work: &Work<CapabilityInfo>) -> String {
         let (method, url) = (&work.method, &work.url);
         let why = format!("No reply for {method} {url}. Add `answer fetch` or `fail fetch`.");
         self.error(why.clone());
@@ -663,6 +708,7 @@ impl Table {
     pub fn prepare_browser(&mut self, plan: &exact_plan::Plan) -> Result<(), String> {
         self.prepare_calls(plan)?;
         self.modules.clear();
+        self.clipboard_reads.clear();
         Ok(())
     }
 
@@ -682,6 +728,7 @@ impl Table {
             });
         self.permission = contract::test_permission::permission(plan);
         self.modules = module_calls(plan).collect();
+        self.clipboard_reads = clipboard_reads(plan)?;
         self.accounts = offline_account(plan)?;
         self.secret_headers.clear();
         self.unsigned.clear();
@@ -866,6 +913,11 @@ impl Table {
                 ))
             };
             return Ok(Some(Reply::Called(answer)));
+        }
+        if let Some(shape) = self.clipboard_reads.get(source) {
+            let text = self.copied.as_deref().filter(|text| !text.is_empty());
+            let json = serde_json::json!({ "text": text }).to_string();
+            return call_reply(shape, &json).map(Some);
         }
         let Some(reply) = self.accounts.get(source) else {
             return Ok(None);

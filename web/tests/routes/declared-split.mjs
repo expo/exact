@@ -247,6 +247,84 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.deepEqual(errors, []);
   }, engines);
 
+  const lefts = page => page.evaluate(() => ['list', 'detail'].map(id => {
+    const pane = document.querySelector(`[data-testid=${id}]`), box = pane.getBoundingClientRect();
+    return getComputedStyle(pane).visibility === 'visible' && !pane.inert ? [box.left, box.width] : null;
+  }));
+
+  regressionTest('split-live', 1024, 'moves its columns when a pane asks for another width', async (page, url, errors) => {
+    const check = async (width, cause) => {
+      await frames(page);
+      assert.deepEqual(await lefts(page), width ? [[0, width], [width, 1024 - width]] : [null, [0, 1024]], cause);
+      assert.equal(new URL(page.url()).pathname, '/detail');
+    };
+    await page.goto(url.href);
+    await page.getByRole('button', { name: 'Open' }).click();
+    await check(320, 'the declared width');
+    const sidebar = page.getByRole('button', { name: 'Sidebar' });
+    const slider = page.getByRole('slider');
+
+    await sidebar.click();
+    await check(0, 'press');
+    // The list missed this while it was hidden, and shows it when it returns.
+    await slider.fill('300');
+    await sidebar.click();
+    await check(300, 'press');
+    assert.ok(await page.getByText('Width 300').isVisible());
+
+    for (const width of [0, 300]) {
+      await page.keyboard.press('[');
+      await check(width, 'shortcut');
+    }
+    for (const [value, width] of [['280', 280], ['400', 400], ['0', 320]]) {
+      await slider.fill(value);
+      await check(width, 'slider');
+    }
+    for (const height of [480, 760]) {
+      await page.setViewportSize({ width: 1024, height });
+      await check(height < 500 ? 0 : 320, 'window');
+    }
+    assert.deepEqual(errors, []);
+  }, ['chromium', 'firefox']);
+
+  regressionTest('split-live-bounded', 1024, 'bounds the width a pane asks for', async (page, url, errors) => {
+    await page.goto(url.href);
+    await page.getByRole('button', { name: 'Open' }).click();
+    for (const [value, width] of [['0', 320], ['50', 200], ['900', 400], ['280', 280], ['0', 320]]) {
+      await page.getByRole('slider').fill(value);
+      await frames(page);
+      assert.deepEqual(await lefts(page), [[0, width], [width, 1024 - width]], value);
+      assert.equal(await page.getByRole('separator').count(), value === '0' ? 1 : 0, 'the app holds this width');
+    }
+    assert.deepEqual(errors, []);
+  });
+
+  // The engine's `two_panes_share_the_room_for_the_widths_they_ask_for` has the same rule.
+  for (const [name, widths] of [
+    ['split-live-nested', { 0: [320, 200], 300: [300, 300], 700: [700, 323], 2000: [1022, 1] }],
+    ['split-live-nested-bounded', { 300: [300, 300], 900: [900, 123] }],
+  ]) regressionTest(name, 1024, `keeps every column in the window (${name})`, async (page, url, errors) => {
+    await page.goto(url.href);
+    await page.getByRole('button', { name: 'Open' }).click();
+    const slider = page.getByRole('slider', { includeHidden: true });
+    for (const [value, [first, second]] of Object.entries(widths)) {
+      await slider.fill(value);
+      await frames(page);
+      const boxes = await page.evaluate(() => ['list', 'middle', 'detail'].map(id => {
+        const box = document.querySelector(`[data-testid=${id}]`).getBoundingClientRect();
+        return [box.left, box.width];
+      }));
+      assert.deepEqual(boxes, [[0, first], [first, second], [first + second, 1024 - first - second]], value);
+    }
+    // The second list keeps its column when the first one hides.
+    await slider.fill('0');
+    await page.getByRole('button', { name: 'Sidebar' }).click();
+    await frames(page);
+    assert.deepEqual(await lefts(page), [null, [200, 824]]);
+    assert.equal(await page.getByTestId('middle').evaluate(pane => pane.getBoundingClientRect().width), 200);
+    assert.deepEqual(errors, []);
+  });
+
   regressionTest('split-widths', 900, 'reads splitCollapsed for independent split routes', async (page, url, errors, engine) => {
     const layout = page.getByTestId('layout');
     await page.goto(new URL('/book?cold', url).href);

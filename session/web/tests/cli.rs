@@ -118,6 +118,37 @@ fn hosted_answer_reports_the_spent_reply_cause() {
 }
 
 #[test]
+fn an_old_bun_is_named_before_the_app_is_published() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = tempfile::tempdir().unwrap();
+    let bun = scratch.path().join("bun");
+    std::fs::write(&bun, "#!/bin/sh\necho 1.1.42\n").unwrap();
+    std::fs::set_permissions(&bun, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let app = scratch.path().join("app");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(app.join("app.contract"), "broken").unwrap();
+    std::fs::write(
+        app.join("app.test.contract"),
+        "test \"opens\":\n  expect tree has \"id\"\n",
+    )
+    .unwrap();
+    let path = std::env::join_paths(
+        [scratch.path().to_owned()]
+            .into_iter()
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    );
+    let output = Command::new(binary())
+        .args(["test", "web", "--json"])
+        .current_dir(&app)
+        .env("PATH", path.unwrap())
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stdout);
+    let why = "The `bun` on your PATH is version 1.1.42, and a web session needs 1.2 or later";
+    assert!(report.contains(why), "{report}");
+}
+
+#[test]
 fn notes_cli_web() {
     assert!(Command::new(env!("CARGO"))
         .args(["build", "--quiet", "-p", "exact-cli", "--bins"])

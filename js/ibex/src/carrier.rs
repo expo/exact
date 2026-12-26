@@ -30,6 +30,8 @@ struct SourceSpec {
 // Keep the resolver out of hosts that only run local operations.
 pub(crate) struct InstallHttp {
     pub(crate) session: crate::CapSecSession,
+    /// What the transport does with `exactBodyTo`.
+    pub(crate) replies: Result<crate::download::Read, &'static str>,
     stateless: Box<dyn Fn(&mut IbexEngine)>,
 }
 
@@ -297,8 +299,10 @@ impl IbexAppCarrier {
             engine.set_call_gate(gate);
         };
         install(self.engine_mut());
+        let http = self.services.http.as_ref();
         self.install_http = Some(Box::new(InstallHttp {
             session,
+            replies: http.map_or(Err(crate::download::NO_REPLY_FILES), |to| to.file_replies()),
             stateless: Box::new(install),
         }));
         Ok(())

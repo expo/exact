@@ -188,6 +188,47 @@ fn spacing_and_decoration_reach_the_canvas_and_clear_on_style_only_updates() {
     assert_eq!(mirror.nodes[&sale].text_flags & 0x0c, 0);
 }
 
+#[test]
+fn a_language_reaches_the_canvas_and_leaves_with_its_declaration() {
+    let plan = compile_plan(
+        r#"component App:
+  state tag = "ja"
+  action change(next: string):
+    tag = next
+  view:
+    column lang=tag:
+      text "骨" testId="inherits"
+      text "骨" lang="ko" testId="own"
+      button "Chinese" press=change("zh-Hans") testId="chinese"
+      button "None" press=change("") testId="none"
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    for (button, tag) in [
+        (None, "ja"),
+        (Some("chinese"), "zh-Hans"),
+        (Some("none"), ""),
+    ] {
+        if let Some(id) = button.map(|button| mirror.by_test_id(button).unwrap()) {
+            let revision = session.snapshot().header.revision;
+            assert!(session.press(revision, id, mirror.nodes[&id].generation, 1));
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        }
+        let language = |id| &mirror.nodes[&mirror.by_test_id(id).unwrap()].language;
+        let carried = cfg!(not(exact_native)) || cfg!(exact_text_language);
+        assert_eq!(language("inherits"), if carried { tag } else { "" });
+        assert_eq!(language("own"), if carried { "ko" } else { "" });
+    }
+}
+
 #[cfg(exact_typography)]
 #[test]
 fn a_line_cut_in_its_middle_reaches_the_canvas() {

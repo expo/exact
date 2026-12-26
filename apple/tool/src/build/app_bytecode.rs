@@ -71,16 +71,15 @@ pub(super) fn resolve(
         let actor = map
             .admitted_manifest()
             .map_or_else(Vec::new, |(m, _)| m.data_actor());
-        let code = calls::compile_app(
+        return calls::compile_app(
             dir,
             &declarations.text,
             &expected,
             !development,
             &env,
             &actor,
-        )?;
-        exact_js_ibex::refuse_reply_files(&code)?;
-        return Ok(Some(code));
+        )
+        .map(Some);
     }
     if !authored && sidecar.is_file() {
         return fs::read(&sidecar)
