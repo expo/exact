@@ -68,6 +68,8 @@ mod step_limit_tests;
 mod stream_tests;
 #[path = "test_driver_tests/tap_name_tests.rs"]
 mod tap_name_tests;
+#[path = "test_driver_tests/unusable_reply_tests.rs"]
+mod unusable_reply_tests;
 
 #[path = "test_driver_tests/back_guard_tests.rs"]
 mod back_guard_tests;
