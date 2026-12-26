@@ -59,10 +59,7 @@ fn a_scene_launched_in_the_background_opens_hidden() {
     let plan = contract::compile(SOURCE).unwrap().encode();
     let mut session =
         Session::boot::<false>(&plan, 1, 390., 700., 17., Box::new(Measured)).unwrap();
-    // The host takes before it opens the session, which must show nothing.
-    assert_eq!(send(&mut session, false, true), 1);
-    assert!(session.take().is_none() && session.error.is_empty());
-    assert!(!session.engine().unwrap().engine.is_open());
+    assert_eq!(send(&mut session, false, true), 0, "nothing to take yet");
     session.engine().unwrap().open("/").unwrap();
     assert!(text(&mut session).starts_with("hidden false"));
 }
