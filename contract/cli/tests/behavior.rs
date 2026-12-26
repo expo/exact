@@ -278,12 +278,15 @@ component App:
         let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
         assert!(errors[0].message.contains(why), "{host}: {errors:?}");
     }
-    let refused = contract::compile(&source.replace("count=3", "count=-1")).unwrap_err();
-    assert!(refused.message.contains("count"), "{refused}");
-    let unnamed = source.split_once('\n').unwrap().1;
-    let refused = contract::compile(unnamed).unwrap_err();
+    let refused = |source: &str| {
+        let errors = contract::compile_path_source_mapped(path, source).unwrap_err();
+        errors[0].message.clone()
+    };
+    let negative = refused(&source.replace("count=3", "count=-1"));
+    assert!(negative.contains("count"), "{negative}");
+    let unnamed = refused(source.split_once('\n').unwrap().1);
     let fix = "`use setAppBadge from \"@exact/notifications\"`";
-    assert!(refused.message.contains(fix), "{refused}");
+    assert!(unnamed.contains(fix), "{unnamed}");
 }
 
 #[test]
