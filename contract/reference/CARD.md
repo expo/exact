@@ -203,7 +203,7 @@ reading and writing data: Draw rows while `current(x)`; `match` (`Ok`, `Pending`
       text(items.join(", "))
     if failed(items):
       text("Failed")
-a dated record: Log an `"iso"` day key. `formatDay` says Today/Yesterday, `time.utcOffset` is now's: a stored time takes `time.timeZone` instead. Tests pin `epoch` and `time-zone`.
+a dated record: Log an `"iso"` day key. `formatDay` says Today/Yesterday, `time.utcOffset` is now's: a stored time takes `time.timeZone`. Tests pin `epoch` and `time-zone`.
   state days = []
   resource time = exactTime()
   action log:
@@ -222,7 +222,7 @@ composing a screen: One primary action: `buttonStyle="filled"`. Put `input(type=
     button("Log", buttonStyle="filled")
 
 rules
-- Event payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.
+- Payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.
 - Text `input`/`change` can pass an `InputEvent` after text.
 
 ```contract
