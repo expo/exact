@@ -45,6 +45,7 @@ plan_answers \
     --has-link-role \
     --has-list-placement \
     --has-list-reveals \
+    --has-live-options \
     --has-markdown \
     --has-media-artwork \
     --has-page \
@@ -130,6 +131,7 @@ read -r \
     has_link_role \
     has_placement \
     has_list_reveals \
+    has_live_options \
     has_markdown \
     has_media_artwork \
     has_page \
