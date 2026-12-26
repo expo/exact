@@ -258,6 +258,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_modal_blur"),
         (true, "exact_share_html"),
         (true, "exact_reveal_results"),
+        (true, "exact_text_ranges"),
         (true, "exact_key_routes"),
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
@@ -450,6 +451,7 @@ pub struct CoreArchivePlan {
     pub share_html: bool,
     /// A reveal with `then=`.
     pub reveal_results: bool,
+    pub text_ranges: bool,
     pub root_settings: bool,
     pub watch_state: bool,
     /// An AppKit plan that opens a second window and persists root state: its
@@ -626,6 +628,7 @@ fn host_cfgs(
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.share_html, "exact_share_html"),
         (plan.reveal_results, "exact_reveal_results"),
+        (plan.text_ranges, "exact_text_ranges"),
         (plan.selection_events, "exact_selection_events"),
         (plan.composition, "exact_composition"),
         (plan.sizing_titles, "exact_sizing_titles"),

@@ -779,9 +779,8 @@ fn ported_styles_and_actions_use_the_selected_host_and_grants() {
     };
     check("ios", false, Some(("command.copyText", "copyText")));
     check("ios", true, None);
-    for host in ["android", "macos"] {
-        check(host, true, Some(("style.filter", "filter")));
-    }
+    check("android", true, Some(("value.style.filter", "filter")));
+    check("macos", true, Some(("style.filter", "filter")));
 }
 
 #[test]

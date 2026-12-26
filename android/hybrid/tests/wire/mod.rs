@@ -58,6 +58,7 @@ pub struct Node {
     pub shadows: Vec<(bool, [f32; 4], u32)>,
     /// One pattern tag a byte: the top side in the lowest, then clockwise.
     pub border_patterns: u32,
+    pub image_blur: Option<f32>,
     pub hit_slop: Option<[f32; 4]>,
     pub press: Option<(u8, [f32; 2], u32)>,
     pub backdrop: f32,
@@ -398,6 +399,11 @@ impl Mirror {
                     node.border_patterns = r.u32();
                     has_hints = r.u8();
                 }
+                node.image_blur = (has_hints == 0x22).then(|| {
+                    let radius = r.f32();
+                    has_hints = r.u8();
+                    radius
+                });
                 node.hit_slop = (has_hints == 0x20).then(|| {
                     let edges = std::array::from_fn(|_| r.f32());
                     has_hints = r.u8();
