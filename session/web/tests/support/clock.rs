@@ -70,6 +70,7 @@ export async function rows(after: string, asked: number) {
   return { items: [String(asked)], next: null };
 }
 "#;
+
 fn launch(seed: &str, source: &str) -> Running {
     launch_with(seed, source, "")
 }
@@ -303,15 +304,13 @@ component App:
 /// Each timer starts a call that takes a while, and the next is due 10 ms later.
 #[test]
 fn a_step_waits_for_each_call_that_a_timer_started() {
-    let source = r#"use getInfo, DeviceInfo from "@exact/device"
-type Rows = { items: string[9], next: string? }
+    let source = r#"type Rows = { items: string[9], next: string? }
 
 component App:
   state log = ""
   state asked = 0
   mutation older as shape number then ended
   mutation newer as shape number then answered
-  mutation device as shape DeviceInfo then described
   resource feed = rows(cursor ?? "", asked)
     pages cursor: string
     next page => page.next
@@ -321,11 +320,9 @@ component App:
   task second mount:
     after(3600000, again)
   task third mount:
-    after(3600010, describe)
+    after(3600010, reload)
   task fourth mount:
-    after(3600020, reload)
-  task fifth mount:
-    after(3600030, late)
+    after(3600020, late)
   action start:
     send older = wait(1)
   action again:
@@ -334,10 +331,6 @@ component App:
     log = log + "w"
   action answered:
     log = log + "a"
-  action describe:
-    send device = getInfo()
-  action described:
-    log = log + "d"
   action reload:
     log = log + `r${shown}`
     asked = 1
@@ -349,18 +342,44 @@ component App:
       text shown testId="shown"
       button "Start" press=start testId="start"
 "#;
-    let mut run = launch_with("", source, r#","packages":["@exact/device"]"#);
-    run.probe(
-        "NavigatorUAData.prototype.getHighEntropyValues=async()=>{const {port1,port2}=new MessageChannel();\
-         for(let n=0;n<5000;n++)await new Promise(r=>{port1.onmessage=r;port2.postMessage(n);});return {};}",
-    );
+    let mut run = launch("", source);
     let limit = Instant::now() + Duration::from_secs(30);
     while run.shown("shown") != "0" && Instant::now() < limit {
         std::thread::sleep(Duration::from_millis(50));
     }
     run.host.send(Record::Press("start".into())).result.unwrap();
-    run.clock(Some(HOUR + 30.));
-    assert_eq!(run.shown("log"), "wadr0l1");
+    run.clock(Some(HOUR + 20.));
+    assert_eq!(run.shown("log"), "war0l1");
+    run.host.send(Record::Close).result.unwrap();
+}
+
+#[test]
+fn a_step_waits_for_a_call_of_a_package() {
+    let source = r#"use geolocationPermission, GeolocationPermission from "@exact/location"
+component App:
+  state log = ""
+  mutation choice as shape GeolocationPermission then answered
+  task first mount:
+    after(3600000, read)
+  task second mount:
+    after(3600010, late)
+  action read:
+    send choice = geolocationPermission()
+  action answered:
+    log = log + "a"
+  action late:
+    log = log + "l"
+  view:
+    text log testId="log"
+"#;
+    let more = r#","packages":["@exact/location"],"grants":["geolocation"]"#;
+    let mut run = launch_with("", source, more);
+    run.probe(
+        "Permissions.prototype.query=async()=>{const {port1,port2}=new MessageChannel();\
+         for(let n=0;n<5000;n++)await new Promise(r=>{port1.onmessage=r;port2.postMessage(n);});return {state:'prompt'};}",
+    );
+    run.clock(Some(HOUR + 10.));
+    assert_eq!(run.shown("log"), "al");
     run.host.send(Record::Close).result.unwrap();
 }
 

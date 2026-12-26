@@ -171,7 +171,7 @@ function followClock(offset,fireLimit,movableDate){
   // A page's own id of a timer is the browser's first id for it.
   const tasks=new Map(),{port1,port2}=new MessageChannel();
   let held;
-  // Let the page run what is ready. A browser delays a chain of timers by 4 ms each, and a message starts a new chain.
+  // Let the page run what is ready. A browser delays each timer that another one sets by 4 ms. A message is no timer.
   const turn=()=>new Promise(resolve=>{port1.onmessage=()=>later(resolve);port2.postMessage(0);});
   const now=()=>held?held.at:real()+offset;
   function arm(id,task){
