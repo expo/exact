@@ -94,6 +94,7 @@ fn an_escaped_pipe_is_a_pipe_everywhere_in_a_cell() {
         (r"https://youtu.be/a?b=c\|d", "https://youtu.be/a?b=c|d"),
         (r"<https://youtu.be/a?b=c\|d>", "https://youtu.be/a?b=c|d"),
         (r"![a\|b](c.png)", "a|b"),
+        (r"![a\\|b](c.png)", "a|b"),
     ] {
         assert_eq!(shown(cell), text, "{cell}");
     }

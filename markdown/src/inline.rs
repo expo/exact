@@ -742,15 +742,16 @@ impl Scanner<'_> {
 
     /// Hides the backslash of each `\|` in `inner`, text that keeps its other
     /// backslashes, and returns the text without them. GFM §4.10 (example 200)
-    /// unescapes a cell's pipes before it reads the cell's inline content.
-    fn cell_pipes(&mut self, inner: &B, outer: &B) -> Option<String> {
+    /// unescapes a cell's pipes before it reads the cell's inline content. In a
+    /// `caption`, a second backslash then escapes the pipe and hides too.
+    fn cell_pipes(&mut self, inner: &B, outer: &B, caption: bool) -> Option<String> {
         let text = self.source.get(inner.clone()).filter(|_| self.cell)?;
         let before = self.out.hidden.len();
         self.out
             .hidden
             .extend(text.match_indices("\\|").map(|(at, _)| {
-                let at = inner.start + at;
-                (at..at + 1, outer.clone())
+                let from = at - usize::from(caption && text[..at].ends_with('\\'));
+                (inner.start + from..inner.start + at + 1, outer.clone())
             }));
         (self.out.hidden.len() > before).then(|| text.replace("\\|", "|"))
     }
@@ -786,7 +787,7 @@ impl Scanner<'_> {
             }
             let outer = self.pos(i)..self.pos(j + len);
             let inner = self.pos(from)..self.pos(to);
-            self.cell_pipes(&inner, &outer);
+            self.cell_pipes(&inner, &outer, false);
             self.construct(CODE, outer, inner, None);
             return Some(j + len);
         }
@@ -796,7 +797,7 @@ impl Scanner<'_> {
     fn autolink(&mut self, i: usize, hi: usize, end: &mut AutolinkEnd) -> Option<usize> {
         let (c, scheme) = end.find(self.source, &self.cs[..hi], i)?;
         let (inner, outer) = (self.pos(i + 1)..self.pos(c), self.pos(i)..self.pos(c + 1));
-        let unescaped = self.cell_pipes(&inner, &outer);
+        let unescaped = self.cell_pipes(&inner, &outer, false);
         let href = if scheme {
             unescaped.map_or_else(|| Href::Range(inner.clone()), Href::Owned)
         } else {
@@ -829,7 +830,7 @@ impl Scanner<'_> {
     fn push_link(&mut self, i: usize, j: usize) -> usize {
         debug_assert!(!matches!(self.ch(j - 1), '*' | '_' | '~'));
         let range = self.pos(i)..self.pos(j);
-        let unescaped = self.cell_pipes(&range, &range);
+        let unescaped = self.cell_pipes(&range, &range, false);
         self.out.marks.push(Mark {
             href: Some(unescaped.map_or_else(|| Href::Range(range.clone()), Href::Owned)),
             range,
@@ -928,7 +929,7 @@ impl Scanner<'_> {
             self.pos(start)..self.pos(k + 1),
         );
         if img {
-            self.cell_pipes(&inner, &outer);
+            self.cell_pipes(&inner, &outer, true);
         } else {
             self.scan(i + 1, j, depth + 1);
         }
