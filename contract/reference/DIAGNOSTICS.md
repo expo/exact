@@ -4578,7 +4578,7 @@ component A:
 ```
 
 ```text
-3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameMessage`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
+3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameMessage`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `Grapheme`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
 ```
 
 ### `type-unknown-action`
@@ -10777,7 +10777,7 @@ Read the full message for this ID in the compiler output for your program.
 ```text
 `AccentColor` is …:1 as a link's text on the page in …: below …:1, WCAG's ratio for text; the web and iOS draw a link in the accent, so … its … side or give the link a `color` (the first at line …)
 `AccentColor` is …:1 under a prominent button's white label in …: below …:1, a control label's ratio; UIKit keeps the label white on any tint, so leave the accent unsaid (the platform's blue) or deepen its … side (the first at line …)
-`…` on `…` is …:1 in… …: below …:1, WCAG's ratio for text…
+`…` on `…` is …:1 in… ……: below …:1, WCAG's ratio for text……
 ```
 
 ### `forma-cycle`
@@ -10807,6 +10807,24 @@ a cycle: …
 `…` is outside `…`'s range; a value out of range is refused, not clamped
 a colour dial has no range
 a … dial has a closed range: `in low..high`
+```
+
+### `forma-dial-runtime`
+
+```text
+`in …..…` does not end on a step of `…`, which changes while the app runs: from …, each step adds …
+`step=…`: the step of `…`, which changes while the app runs, is a number above 0
+`…` changes while the app runs, so its line needs a range and a step: `…: number = … in … step=… runtime`
+`…` changes while the app runs, which no host shows yet. Remove `runtime`
+`…` has `persist` without `runtime`: only a dial that changes while the app runs has a value to keep
+`…` has … values: a dial that changes while the app runs has at most …, so that the check looks at each; use a larger step
+`…` is a …: only a `number` dial can change while the app runs
+`…` mixes `…` in with `color-mix()`, which cannot follow a dial that changes while the app runs yet. Write `oklch(L C …)`
+`…` reads `…` and `…`. A token, and a token with its `pair`, can follow one run-time dial
+`…` reads `…`, which changes while the app runs. Only a colour can follow it
+`…` replaces a colour role and cannot follow `…` yet. Give the colour a name of its own, such as `accent.fill`
+`…` uses `…` in a form that the hosts do not compute. Write `oklch(L C …)`, with `calc(c0 + c1 * pow(max(0, cos((… - peak) * 1deg)), n))` for a chroma that depends on it
+`…`'s default `…` is not on a step: from …, each step adds …
 ```
 
 ### `forma-duplicate`

@@ -693,7 +693,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     }
                     #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
                     exact_plan::EventKind::Toggle
-                        if exact_core_plan::presentation::has_swipe(&self.plan, &declaration) =>
+                        if exact_core_plan::swipes::has_swipe(&self.plan, &declaration) =>
                     {
                         listeners |= exact_scene::flag::SCROLLCOMPLETION
                     }

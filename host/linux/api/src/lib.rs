@@ -952,12 +952,6 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 {
                     continue;
                 }
-                if style == ExitAnimation {
-                    return Err(
-                        "Linux does not play -exact-exit-animation. Remove it from the Linux entry"
-                            .into(),
-                    );
-                }
                 if matches!(
                     style,
                     BorderStyleTop

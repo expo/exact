@@ -1,4 +1,5 @@
-//! A stroke that draws itself, against the browser's pixels in `vector/tests/dashes/pixels.txt`.
+//! A stroke that draws itself and the ring of a timer, against the browser's pixels in
+//! `vector/tests/dashes`.
 use std::{fs, process::Command};
 
 #[path = "../../../../vector/tests/dashes/drawing.rs"]
@@ -16,10 +17,12 @@ fn appkit_draws_a_stroke_along_a_bound_outline_as_the_browser_does() {
         include_str!("../../../../vector/tests/dashes/Dashes.swift"),
     ]
     .join("\n");
-    let shift = "layer.lineDashPhase = shape.phase(offset) * layer.dashUnit";
+    let shift = "layer.lineDashPhase = boundShape(node, shape).phase(offset) * layer.dashUnit";
     // A new offset draws new geometry, too close to the old one to see.
     let again =
         format!("{shift}; layer.path = layer.path!.copy(using: [CGAffineTransform(translationX: offset / 1e6, y: 0)])");
+    let list = "shapeLayer(node)?.setDashes(boundShape(node, shape))";
+    let again_for_a_list = format!("{list}; shapeLayer(node).map {{ $0.path = $0.path!.copy(using: [CGAffineTransform(translationX: CGFloat(text.count) / 1e6, y: 0)]) }}");
     let faults = [
         ("", ""),
         // A new outline keeps the length of the one before it.
@@ -32,6 +35,9 @@ fn appkit_draws_a_stroke_along_a_bound_outline_as_the_browser_does() {
         ("node.dashed ? node.reduced : ", ""),
         (shift, ""),
         (shift, &again),
+        (list, ""),
+        (list, &again_for_a_list),
+        ("s.dashes.isEmpty || ", ""),
     ];
     let builds: Vec<_> = (0..faults.len())
         .map(|i| {
@@ -59,9 +65,9 @@ fn appkit_draws_a_stroke_along_a_bound_outline_as_the_browser_does() {
         .collect();
     for (i, mut build) in builds.into_iter().enumerate() {
         assert!(build.wait().unwrap().success());
-        let seeds = if i == 0 { seeds } else { 0 };
+        let seeds = if i == 0 { seeds } else { [0; 2] };
         let drawn = Command::new(path.join(format!("fault{i}")))
-            .arg(seeds.to_string())
+            .args(seeds.map(|n| n.to_string()))
             .current_dir(path)
             .status()
             .unwrap();
