@@ -58,6 +58,19 @@ pub fn beside(rows: &str) -> String {
     replace(rows, &[(LOOP, screen)])
 }
 
+/// The E18 Rows plan with its rows between two conditions of the view's first column, as
+/// an app without routes tells a failed reply. The row loop must occur exactly once.
+#[allow(dead_code)] // The build script shares this file and compiles no such plan.
+pub fn root(rows: &str) -> String {
+    let error = |text| format!("      if failed(list):\n        text \"{text}\"\n");
+    let around = [
+        &error("The rows could not be loaded."),
+        LOOP,
+        &error("Try again."),
+    ];
+    replace(rows, &[(LOOP, &around.concat())])
+}
+
 /// A list plan of [`list`] whose first two rows share a key: the rows' ids count from 1, and
 /// the row of id 1 takes the key of the row of id 2, so the second is numbered as a repeat.
 /// The key must occur exactly once.

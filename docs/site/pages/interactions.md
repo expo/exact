@@ -217,7 +217,7 @@ Each software key calls `keydown` once, with the character, `Enter` or `Backspac
 A canvas does not show text while a person composes it, as in Japanese or Chinese, and has no selection or paste menu. The page hears only the finished characters. Use an `input` or a `textarea` for messages, names and any other text that people write in their own language.
 
 - `exact check` for the web and iOS refuses a `canvas` that nothing draws, such as the one above. Give it a `surface` from a [drawing module or a game](contract-grammar.md#media-and-embedded-content), or on iOS from the app's Rust data crate.
-- Linux and Windows refuse `tabindex`, so a canvas cannot take keys there, even with a `surface`. Use an `input` for typing.
+- Windows refuses `canvas`, and Linux refuses `tabindex`, so a canvas cannot take the focus for a `keydown` action there. Use an `input` for typing. On Linux, a canvas under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) takes the focus without `tabindex`: at a press, or when it appears and nothing else in the window has the focus. The Rust that draws it hears the keys, and a `keydown` action on the canvas does not run.
 - On iOS, the canvas takes the focus only when the app's Rust data crate (`data/Cargo.toml`) draws it. The canvas of a game, or of a type under `surfaces` in `app.json`, passes `exact check ios`, but a tap or `focus("id")` does not give it the focus.
 - On the web, a phone opens its keyboard only for a field. `exact check web` warns about a canvas that asks for it. A hardware keyboard works.
 - On iOS and Android, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. On iOS, it must not have a `press` or `role="separator"`. It never opens the software keyboard, so it takes no `inputmode`.
@@ -796,6 +796,35 @@ component Days:
 ```
 
 `mandatory` always rests on an element. `scroll-snap-type="x"` does so only when the scroll ends near one. A scroller that rests on an element stays on it when the window changes size or content arrives in front of it. For pages, give each child `width="100%"` and `scroll-snap-align="start"`. On iOS such pages run from edge to edge, also beside a camera. Keep their content clear of it with `padding-left="env(safe-area-inset-left)"` and `padding-right="env(safe-area-inset-right)"`. All hosts take these two attributes on a `scroll`. `scroll-snap-stop="always"`, which keeps a flick from passing an element, works on the web, iOS and Android, and `exact check` refuses it elsewhere.
+
+### Know which card a scroll rests on
+
+On the web and Android, `scrollsnapchange` runs once when a scroll with `scroll-snap-type` comes to rest on another element. Its action can take a `SnapEvent`, which names that element by its own `id` and by the key of the innermost `for` around it:
+
+```contract
+component Shelf:
+  state books = ["Dune", "Emma", "Ulysses"]
+  state current = "Dune"
+  action settled(e: SnapEvent):
+    current = e.snapTargetInline?.id ?? ""
+  view:
+    column gap=8:
+      text `Now showing ${current}`
+      scroll height=120 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" scrollsnapchange=settled aria-label="Books":
+        row gap=12:
+          for name in books key=name:
+            column id=name width="9rem" height=100 flex-shrink=0 scroll-snap-align="center":
+              text name
+```
+
+- `e.snapTargetInline` is the element on the horizontal axis and `e.snapTargetBlock` the one on the vertical axis. Each is `none` when nothing is snapped on that axis.
+- `id` is empty when the element has none. Put `id=` on the element that has `scroll-snap-align`. `key` is `none` outside a `for`, and text for a number: `"7"`.
+- The event runs before `scrollend`. The element at the start is not reported, so give the state its first value yourself.
+- A scroll that ends on the same element sends no event. Neither does a book that arrives before the one shown.
+- When the element at rest is removed, a browser can report the next one at once. Android reports it when the next scroll ends.
+- In a browser without the event, Exact finds the element from the layout at `scrollend`.
+
+iOS, macOS, Linux and Windows do not send it yet, and `exact check` refuses it there by name.
 
 ### Show the shadows of a row of cards
 
@@ -1435,6 +1464,8 @@ With a handle focused, press Space to lift, use the arrows to move, then press E
 
 "Not yet" means that `exact check` accepts the event, but the host does not send it yet.
 
+Windows sends `hover`, `pointerdown`, `pointermove` and `pointerup`, and refuses the other events in this table.
+
 Declare the gesture on the element that handles it. For a left swipe, use `gesture="swipe(left)" swipeleft=remove`. Linux refuses `touch-action="pan-y"` but accepts this gesture. On Linux, `longpress` works as the first step of a hold and drag (`gesture="long-press(duration=0.35); pan; sequence(0, 1)"`), and `dblclick` works on a photo with `gesture="photo-transform(min-scale=0.6, max-scale=3.0); tap(taps=2); simultaneous(0, 1)"`.
 
 On macOS, `dblclick` needs no `gesture`. If the element has a `gesture` for another event, add `tap(taps=2)` to it. Each click runs `press` at once, so one click can select a card and a double-click can edit it:
@@ -1561,7 +1592,7 @@ The second button does the opposite. It fills its row, so the empty space betwee
 
 On the web, Exact sends `pointerdown`, `pointermove` and `pointerup` only for the primary pointer. With two fingers down, lifting the first ends the hold. The second finger doesn't take over. `e.isPrimary` is therefore true in these three handlers.
 
-An element with `pointerdown` and `pointerup` hears a press of the primary button and, once, the end of that press. On the web it hears the end wherever the pointer is by then, also when the browser cancels the press. These two handlers don't take the pointer: text inside can be selected, the controls inside keep their `press`, and the elements inside and around it hear the pointer too. To keep a press from the elements around this one, call `stopPropagation()` in the `pointerdown` action. On macOS, only the innermost element with a pointer handler hears a press.
+An element with `pointerdown` and `pointerup` hears a press of the primary button and, once, the end of that press. On the web it hears the end wherever the pointer is by then, also when the browser cancels the press. These two handlers don't take the pointer: text inside can be selected, the controls inside keep their `press`, and the elements inside and around it hear the pointer too. To keep a press from the elements around this one, call `stopPropagation()` in the `pointerdown` action. On macOS and Windows, only the innermost element with a pointer handler hears a press.
 
 To make an element that can be dragged, bind `pointermove` on it as well. On the web, a drag begins when the pointer has moved more than four CSS pixels. From then on the element captures the pointer: it keeps receiving moves and the release outside its bounds, the other elements hear no moves, and the drag ends without a `press`. An element around it that heard the press still hears its end. Save `e.pointerId` on `pointerdown` and handle only the moves and release that match it.
 
@@ -1569,7 +1600,7 @@ Use `pointerup` to clear the hold and `press` to activate the button. A tap send
 
 To tell an interruption from a release, add `pointercancel` on the web, or on [a range on Linux](controls.md#sliders-and-progress). The element then hears one of the two at the end of each press: `pointerup` for a release and `pointercancel` for an interruption. Without a `pointercancel` handler it hears `pointerup` for both.
 
-On macOS, the same pattern works with the mouse. If the window loses focus during a hold, the button gets one `pointerup` and no `press`.
+On macOS and Windows, the same pattern works with the mouse. If the window loses focus during a hold, the button gets one `pointerup` and no `press`. On Windows, the element that hears the press also hears the release, wherever it happens. If it has `pointermove`, it receives every move until then, also outside its bounds, and moving more than four layout pixels ends the hold without a `press`. A press on a slider, a scroll bar or a text field stays with that control, so the elements around it do not hear it.
 
 ```contract
 component Talk:

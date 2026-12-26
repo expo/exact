@@ -2,6 +2,7 @@ use super::*;
 
 fn config() -> AuthConfig {
     AuthConfig {
+        grant: Default::default(),
         issuer: "https://id.example".into(),
         authorization_endpoint: "https://id.example/authorize".into(),
         token_endpoint: "https://id.example/token".into(),

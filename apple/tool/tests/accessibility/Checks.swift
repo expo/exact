@@ -73,6 +73,8 @@ final class AccessibilityChecks {
     if visibilityWork { return measureVisibility(host, snapshot) }
     if CommandLine.arguments.contains("--inline-controls") { return checkInline(host, snapshot) }
     if CommandLine.arguments.contains("--editor-hints") { return checkEditors(host, snapshot) }
+    if CommandLine.arguments.contains("--input-labels") { return checkNames(host, snapshot) }
+    if CommandLine.arguments.contains("--activation-point") { return checkPoints(host, snapshot) }
     if CommandLine.arguments.contains("--tab-hints") { return checkTabHints(host, snapshot) }
     if CommandLine.arguments.contains("--disclosure") { return checkDisclosure(host, snapshot) }
     if reference == nil, let parent = host.superview {
@@ -155,6 +157,68 @@ final class AccessibilityChecks {
     else { return poll() }
     record(field)
     finish()
+  }
+  /// The names that Voice Control and VoiceOver get, before and after a press and a removal.
+  private func checkNames(_ host: SessionView, _ snapshot: Snapshot) {
+    func view(_ name: String) -> UIView? {
+      host.views.values.first { $0.accessibilityIdentifier == name }
+    }
+    guard let play = view("play") as? UIControl, let clear = view("clear") as? UIControl,
+      let next = view("next"),
+      let presses = snapshot.order.first(where: { snapshot.text($0).hasSuffix(" presses") })
+    else {
+      failures.append("missing a control")
+      return finish()
+    }
+    records.append([
+      "names": [play, clear, next].map { $0.accessibilityUserInputLabels ?? [] },
+      "voice": play.accessibilityLabel ?? "", "hint": play.accessibilityHint ?? "",
+      "bare": clear.accessibilityHint == nil, "text": snapshot.text(presses),
+    ])
+    guard step < 2 else { return finish() }
+    waitingFor = snapshot.header.revision
+    step += 1
+    (step == 1 ? play : clear).sendActions(for: .touchUpInside)
+    poll()
+  }
+  /// Where a touch of VoiceOver starts: a percentage of the width, and points from the top.
+  private func checkPoints(_ host: SessionView, _ snapshot: Snapshot) {
+    func view(_ name: String) -> UIView? {
+      host.views.values.first { $0.accessibilityIdentifier == name }
+    }
+    guard let page = view("page") as? UIScrollView, let wave = view("wave"),
+      let marker = view("marker"), let take = view("take"), let back = view("back"),
+      let narrow = view("narrow"),
+      let screen = host.window?.screen,
+      let presses = snapshot.order.first(where: { snapshot.text($0).contains(" presses") })
+    else {
+      failures.append("missing a control")
+      return finish()
+    }
+    host.layoutIfNeeded()
+    func points() -> [[Double]] {
+      [wave, marker, take, back].map { view in
+        let point = view.accessibilityActivationPoint
+        let frame = view.convert(view.bounds, to: screen.coordinateSpace)
+        let share = (point.x - frame.minX) / frame.width * 100
+        return [share, point.y - frame.minY].map { Double(($0 * 10).rounded() / 10) }
+      }
+    }
+    let before = points()
+    let top = wave.accessibilityActivationPoint.y
+    page.contentOffset.y += 20
+    if points() != before || abs(wave.accessibilityActivationPoint.y - top + 20) > 0.1 {
+      failures.append("a scroll at step \(step) leaves the point behind")
+    }
+    records.append([
+      "points": before, "width": Double(wave.bounds.width), "text": snapshot.text(presses),
+    ])
+    guard step < 3 else { return finish() }
+    let control = [wave, back, narrow][step]
+    waitingFor = snapshot.header.revision
+    step += 1
+    if !control.accessibilityActivate() { failures.append("no press at step \(step)") }
+    poll()
   }
   /// The state that VoiceOver reads, the side of the chevron, and the lines in the card.
   private func checkDisclosure(_ host: SessionView, _ snapshot: Snapshot) {

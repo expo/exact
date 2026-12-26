@@ -25,6 +25,7 @@ plan_answers \
     --has-date-picker \
     --has-dialogs \
     --has-disclosures \
+    --has-drag-timelines \
     --has-field-commands \
     --has-field-decorations \
     --has-field-sizing \
@@ -55,6 +56,7 @@ plan_answers \
     --has-markdown \
     --has-media-artwork \
     --has-media-seek \
+    --has-motion-transaction \
     --has-own-spinbutton \
     --has-page \
     --has-pan \
@@ -84,6 +86,7 @@ plan_answers \
     --has-shared-settings \
     --has-sizing-titles \
     --has-slider \
+    --has-snap-changes \
     "--has-sounds=$app_dir/app.json" \
     --has-status-bar-style \
     --has-swipe-toggles \
@@ -128,6 +131,7 @@ read -r \
     has_date_picker \
     has_dialogs \
     has_disclosures \
+    has_drag_timelines \
     has_field_commands \
     has_field_decorations \
     has_field_sizing \
@@ -158,6 +162,7 @@ read -r \
     has_markdown \
     has_media_artwork \
     has_media_seek \
+    has_motion_transaction \
     has_own_spinbutton \
     has_page \
     has_pan \
@@ -187,6 +192,7 @@ read -r \
     has_shared_settings \
     has_sizing_titles \
     has_slider \
+    has_snap_changes \
     sound_session \
     has_status_bar \
     has_swipe_toggles \

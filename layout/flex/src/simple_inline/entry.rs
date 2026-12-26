@@ -337,7 +337,7 @@ fn height_sets_lines(
         // Without a maximum there is a single line, but the height it finds can break it.
         None => {
             own.is_none()
-                && info.style.max_size[1] == LengthValue::Auto
+                && info.style.max_size[1].is_auto()
                 && !percentages_shorten_items(tree, info.children)
         }
     }

@@ -2,6 +2,7 @@ package exact.android.app
 
 import android.app.Activity
 import android.os.Handler
+import exact.android.CommandTargets
 import exact.android.ExactCommand
 import exact.android.ExactModuleContext
 import exact.android.ExactOperationEntry
@@ -16,7 +17,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
 class GeneratedLocalCalls : ExactOperationEntry {
-    override fun presentation(packageId: String, operation: String) = if (operation == "now") null else emptySet<String>()
+    override fun presentation(packageId: String, operation: String) = if (operation == "now" || operation == "ink.undo") null else emptySet<String>()
 
     override suspend fun invoke(
         context: ExactModuleContext,
@@ -28,6 +29,7 @@ class GeneratedLocalCalls : ExactOperationEntry {
         if (operation == "now") return ByteArray(4) {
             if (runCatching { emitSample(context, byteArrayOf(1), false) }.isSuccess) 1 else 0
         }
+        if (operation == "ink.undo") return byteArrayOf((command("ink", "a", "undo", emptyMap()) as Int).toByte())
         // A prompt over the screen, until the person answers or the call ends.
         return suspendCoroutine { reply ->
             var open = true
@@ -45,6 +47,7 @@ private val prompts = CopyOnWriteArrayList<() -> Unit>()
 
 fun main() {
     samples()
+    commands()
     for (answered in listOf(false, true)) presents(answered)
 }
 
@@ -61,7 +64,7 @@ private fun presents(answered: Boolean) {
     val frames = ArrayDeque(listOf(frame(words(7, 1) + text), frame(words(-7, 1)), frame(words(8, 2) + text)))
     val calls = object : LocalCalls(Activity()) {
         override fun take(handle: Long): ByteArray? = frames.removeFirstOrNull()
-        override fun complete(handle: Long, id: Long, reply: ByteArray?, now: Long) = replies.add(reply)
+        override fun complete(handle: Long, id: Long, reply: ByteArray?, targetGone: Boolean, now: Long) = replies.add(reply)
     }
     fun drain() = calls.drainCalls(5, OwnerGate(posts::offer), { 5L }, { 100L }, false) {}
     fun land() = checkNotNull(posts.poll(20, TimeUnit.SECONDS)) { "no reply" }.invoke()
@@ -90,6 +93,52 @@ private fun presents(answered: Boolean) {
     }
 }
 
+/** The caller of a command gets the answer of its view, or hears that the view has gone. */
+private fun commands() {
+    val key = "ink" to "a"
+    val mounted = Any()
+    fun view(token: Any, answer: Any?): CommandTargets = mapOf(key to Pair(token, { _, _ -> answer }))
+    val cases = listOf(
+        Triple(view(mounted, 0), view(mounted, 3), 3 to false),
+        Triple(emptyMap(), view(mounted, 4), 4 to false),
+        Triple(view(mounted, 0), view(mounted, "three"), null to false),
+        Triple(view(mounted, 0), view(Any(), 5), null to true),
+        Triple(view(mounted, 0), emptyMap(), null to true),
+    )
+    for ((before, after, expected) in cases) {
+        val posts = LinkedBlockingQueue<() -> Unit>()
+        var answer: Pair<Int?, Boolean>? = null
+        val calls = object : LocalCalls(Activity()) {
+            private var taken = false
+            override fun take(handle: Long): ByteArray? {
+                if (taken) return null
+                taken = true
+                return ByteBuffer.allocate(39).order(ByteOrder.LITTLE_ENDIAN)
+                    .putInt(35).putLong(9).putLong(0)
+                    .putInt(3).put("ink".toByteArray()).putInt(8).put("ink.undo".toByteArray()).array()
+            }
+            override fun complete(handle: Long, id: Long, reply: ByteArray?, targetGone: Boolean, now: Long): Boolean {
+                answer = reply?.single()?.toInt() to targetGone
+                return true
+            }
+        }
+        try {
+            calls.publishTargets(before)
+            calls.drainCalls(5, OwnerGate(posts::offer), { 5L }, { 100L }, true) {}
+            calls.publishTargets(after)
+            val deadline = System.nanoTime() + 20_000_000_000
+            while (answer == null) {
+                check(System.nanoTime() < deadline) { "no answer" }
+                Handler.drain()
+                posts.poll(5, TimeUnit.MILLISECONDS)?.invoke()
+            }
+            check(answer == expected) { "$answer instead of $expected" }
+        } finally {
+            calls.closeCalls()
+        }
+    }
+}
+
 private fun samples() {
     val posts = LinkedBlockingQueue<() -> Unit>()
     val sequences = mutableListOf<Long>()
@@ -110,7 +159,7 @@ private fun samples() {
             }
         }
 
-        override fun complete(handle: Long, id: Long, reply: ByteArray?, now: Long): Boolean {
+        override fun complete(handle: Long, id: Long, reply: ByteArray?, targetGone: Boolean, now: Long): Boolean {
             answer = reply
             return true
         }

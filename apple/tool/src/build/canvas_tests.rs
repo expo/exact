@@ -66,6 +66,33 @@ fn canvas_button_hints_follow_the_plan_or_reload_capability() {
 }
 
 #[test]
+fn a_canvas_app_reads_languages_when_it_declares_one_and_the_shared_host_always() {
+    let source = "component App:\n  view:\n    column:\n      text \"One\"\n";
+    for (source, declared) in [
+        (source.to_owned(), false),
+        (source.replace("\"One\"", "\"One\" lang=\"ja\""), true),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let fixed = Host::Standalone {
+            ibex_carrier: false,
+            app_http: false,
+            app_upload: false,
+            app_download: false,
+        };
+        for (host, reads) in [
+            (fixed, declared),
+            (Host::Resident(ResidentKind::Canvas), true),
+        ] {
+            let resident = matches!(host, Host::Resident(_));
+            let flags = Configuration::for_plan(&plan, resident).rust_flags(host, false);
+            assert_eq!(flags.contains("exact_text_language"), reads, "{flags}");
+        }
+    }
+    let shared = prebuilt::Recipe::new(ResidentKind::Core).rust_flags(true, None);
+    assert!(shared.contains("exact_text_language"));
+}
+
+#[test]
 fn canvas_links_the_systems_distances_for_its_gap_or_an_edit() {
     for (gap, links) in [("8", false), ("\"-exact-system\"", true)] {
         let source =

@@ -411,7 +411,7 @@
   },
   {
    "property": "sharedElement",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the web does not move an element from the place of another one; keep one element mounted with `-exact-layout-transition`"
   },
   {
    "property": "headEdited",
@@ -668,6 +668,18 @@
   {
    "property": "messageOrigins",
    "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "severity",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "scrollClipMargin",
+   "reason": "the page's own rule widens the clip of the scroll it names"
+  },
+  {
+   "property": "textAxis",
+   "reason": "only Android wraps an `input` with `-exact-text-axis`; put a `text` with the same value and `overflow-wrap=\"break-word\"` below it"
   }
  ],
  "View": {

@@ -239,9 +239,16 @@ fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
     }
 }
 
-pub(crate) fn cases() -> Vec<Case> {
+/// The rows that a constant page can show. A drag timeline needs a gesture and its script, so
+/// `web/tests/drag-timeline-browser.test.mjs` compares it.
+fn compared() -> impl Iterator<Item = &'static (StyleId, &'static str, Printer)> {
     STYLES
         .iter()
+        .filter(|(id, ..)| *id != StyleId::DragTimeline)
+}
+
+pub(crate) fn cases() -> Vec<Case> {
+    compared()
         .flat_map(|&(style, css, printer)| {
             values(style, printer)
                 .into_iter()
@@ -472,7 +479,7 @@ fn every_printed_row_holds_to_the_browsers_recorded_verdict() {
         .zip(&outcomes)
         .filter_map(|(c, o)| verdict(&c.key(), o, &recorded))
         .collect();
-    for &(id, _, _) in &STYLES {
+    for &(id, _, _) in compared() {
         let accepted = cases
             .iter()
             .zip(&outcomes)

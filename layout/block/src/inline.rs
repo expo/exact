@@ -625,7 +625,7 @@ impl Paragraph {
                     return Ok(Some(f.ask_intrinsic(ctx, n)));
                 }
                 let parallel = !logical::is_orthogonal(parent_writing, s.writing);
-                if parallel && s.size[0] == LengthValue::Auto && !s.leaf_sizing.is_replaced() {
+                if parallel && s.size[0].is_auto() && !s.leaf_sizing.is_replaced() {
                     self.shrink = Some((n, style));
                     return Ok(Some(f.ask_intrinsic(ctx, n)));
                 }

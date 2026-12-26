@@ -116,6 +116,9 @@ extension SessionView {
     if !slider.isEnabled || slider.identity != (id, node.generation) { slider.dragStart = nil }
     slider.identity = (id, node.generation)
     slider.accessibilityLabel = snapshot.name(id)
+    // Without a direction, UIKit mirrors a control under a language read from the right.
+    slider.semanticContentAttribute =
+      node.flags & SceneFlag.layoutRtl != 0 ? .forceRightToLeft : .forceLeftToRight
     slider.minimumTrackTintColor = slider.tintColor
     // While UIKit owns the thumb, an earlier input can still be coming back through the scene.
     guard slider.dragStart == nil else { return }

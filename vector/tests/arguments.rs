@@ -36,8 +36,8 @@ fn unresolved_conditions_name_the_site_and_operand_and_publish_nothing() {
         );
         let plan = contract::compile(&source).unwrap();
         let refusal = exact_vector::bake(&plan).unwrap_err();
-        assert!(refusal.contains("svg plan node 1"), "{refusal}");
-        assert!(refusal.contains("not a constant") && refusal.contains("choice"), "{refusal}");
+        assert!(refusal.contains("svg plan node 2"), "{refusal}");
+        assert!(refusal.contains("an `if` on `choice` inside an SVG"), "{refusal}");
         assert!(exact_vector::lower::lower_plan(&plan, None).0.is_empty());
         eprintln!("{refusal}");
     }
@@ -498,9 +498,9 @@ fn unknown_conditions_are_distinct_from_named_budget_limits_and_runtime_reads() 
         calls += &format!("fn f{i}() -> bool = f{}()\n", i - 1);
     }
     for (functions, condition, reason) in [
-        ("", "\"a\" < \"b\"", "constancy unknown"),
+        ("", "\"a\" < \"b\"", "a value that the build does not know"),
         (calls.as_str(), "f17()", "spent depth"),
-        ("", "choice", "not a constant"),
+        ("", "choice", "an `if` on `choice`"),
     ] {
         let source = format!(
             "{functions}component App\n  state choice = true\n  view\n    svg\n      g\n        if {condition}\n          circle r=1\n"
@@ -537,7 +537,7 @@ fn row_operands_are_not_constants() {
     let grouped = source.replace("if i == 0\n            circle", "g\n            if i == 0\n              circle");
     let plan = contract::compile(&grouped).unwrap();
     let refusal = exact_vector::bake(&plan).unwrap_err();
-    assert!(refusal.contains("not a constant: LoadItem"), "{refusal}");
+    assert!(refusal.contains("a value that the build does not know"), "{refusal}");
 }
 
 #[test]
@@ -552,8 +552,8 @@ fn kept_svg_runtime_conditions_do_not_claim_constancy() {
         let plan = contract::compile(&app).unwrap();
         assert_eq!(plan.regions.len(), 1, "{condition}");
         let refusal = exact_vector::bake(&plan).unwrap_err();
-        if !refusal.contains("svg plan node 1")
-            || !(refusal.contains("constancy unknown") || refusal.contains("expression not folded"))
+        if !refusal.contains("svg plan node 2")
+            || !(refusal.contains("inside an SVG") || refusal.contains("expression not folded"))
             || refusal.contains("constant but not decided")
         {
             failures.push(format!("{condition}: {refusal}"));

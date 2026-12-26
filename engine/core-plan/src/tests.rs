@@ -744,14 +744,17 @@ component App:
                 assert_eq!(lookup(key), None, "{key}");
             }
             if cfg!(any(not(exact_core_product), exact_native)) {
-                for key in [
+                let scrolls = ["style.scroll_timeline_name", "style.scroll_timeline_axis"];
+                let follows = [
                     "style.animation_timeline",
                     "style.animation_range",
                     "style.timeline_scope",
-                    "style.scroll_timeline_name",
-                    "style.scroll_timeline_axis",
                     "style.drag_timeline",
-                ] {
+                ];
+                // The Android canvas follows a drag but no scroller.
+                let drags = host != AdmissionHost::AndroidCanvas;
+                for key in (scrolls.iter()).chain(follows.iter().filter(|_| drags)) {
+                    let key = *key;
                     assert!(expected.remove(key), "{key}");
                     assert_eq!(lookup(key), None, "{key}");
                 }
