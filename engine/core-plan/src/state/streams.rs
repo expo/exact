@@ -164,7 +164,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             None,
             false,
             [],
-            sample.map(|sample| (index, sample)),
+            sample.map(|sample| (index, sample)).into_iter().collect(),
         )
     }
 }

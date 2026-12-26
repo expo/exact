@@ -693,7 +693,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             false,
             values,
             #[cfg(feature = "app-modules")]
-            None,
+            Vec::new(),
         )
     }
 
@@ -702,23 +702,28 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.data()?.stream_sequence(index)?.checked_add(1)
     }
 
-    /// Commit one subscription value without spending the resource's end token.
-    /// The book still owns cancellation when its gate closes or arguments change.
+    /// Commit one subscription value for all its readers in one turn, without spending their
+    /// end tokens. The book still owns cancellation when a gate closes or arguments change.
     #[cfg(feature = "app-modules")]
     pub fn publish_module_value(
         &mut self,
-        cap: Capability,
+        readers: &[Capability],
         value: Value,
         now: Option<f64>,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        let Some(crate::WorkTarget::Resource(index)) = self.work_target(cap) else {
-            return Err(ActionError::MissingRouter);
-        };
-        let sequence = self
-            .next_module_sequence(index)
-            .ok_or(ActionError::MissingRouter)?;
-        if !value.conforms(&self.plan, self.plan.resources[index].ty) {
-            return Err(ActionError::MissingRouter);
+        let (mut taken, mut samples) = (Vec::new(), Vec::new());
+        for &cap in readers {
+            let Some(crate::WorkTarget::Resource(index)) = self.work_target(cap) else {
+                return Err(ActionError::MissingRouter);
+            };
+            let sequence = self
+                .next_module_sequence(index)
+                .ok_or(ActionError::MissingRouter)?;
+            if !value.conforms(&self.plan, self.plan.resources[index].ty) {
+                return Err(ActionError::MissingRouter);
+            }
+            taken.push((index, cap, sequence));
+            samples.push((index, Sample::Value(value.clone())));
         }
         let writes = self.sampled(now, ActionError::MissingRouter, |s| {
             s.settle_with_reply(
@@ -728,11 +733,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 None,
                 false,
                 [],
-                Some((index, Sample::Value(value))),
+                samples,
             )
         })?;
         if let Some(data) = self.data_mut() {
-            data.confirm_sample(index, cap, sequence);
+            for (index, cap, sequence) in taken {
+                data.confirm_sample(index, cap, sequence);
+            }
         }
         Ok(writes)
     }
@@ -752,7 +759,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             landed,
             [],
             #[cfg(feature = "app-modules")]
-            None,
+            Vec::new(),
         );
         match result {
             Ok(writes) => Ok(Delivered {
