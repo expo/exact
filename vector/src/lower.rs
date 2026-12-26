@@ -869,7 +869,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
         };
         // The host measures an outline whose dashes move.
         let live = live_path || radius || dash_offset || dash_list;
-        if live && !measures && !paint.shape.dashes.is_empty() {
+        if live && !measures && paint.strokes() && !paint.shape.dashes.is_empty() {
             return self.refuse(site, "dashes on a bound outline", "Use a solid stroke or a literal outline");
         }
         let measured = path_length.filter(|_| live);

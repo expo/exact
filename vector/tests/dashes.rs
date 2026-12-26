@@ -154,6 +154,7 @@ fn android_says_what_it_draws() {
     bake_android(&drawing(r#"path d="M0 0H50" stroke-dasharray="4 2" stroke-dashoffset=1"#)).unwrap();
     // Android scales the stroke of its dashes, which stay as they are.
     bake_android(&drawing("rect width=9 height=9 stroke-width=r stroke-dasharray=4")).unwrap();
+    bake_android(&drawing("g fill=\"red\" stroke-dasharray=4:\n        circle r=r stroke=\"none\"")).unwrap();
     let group = bake_android(&drawing("g stroke-width=p stroke-dashoffset=p:\n        path d=d")).unwrap_err();
     for part in [
         "stroke-width; Write a literal number here, or bind it on each shape",
