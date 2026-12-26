@@ -2199,6 +2199,7 @@ grow = [
   [10, "Open an app at its start_url when the iOS development host launches it."],
   [15, "Sliders, steppers, switches and date inputs report what the person chose in iOS apps with an account."],
   [15, "Give the Apple host hooks and the last link step their own files. The files that most changes to the Apple build touch, `swift_hooks.rs` (1,413 lines) and `swift_link.rs` (1,431), were close to the 1,500 lines that a file may have."],
+  [290, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
 ]
 
 [[piece]]
@@ -3459,6 +3460,7 @@ grow = [
   [1, "Repair daily checks that fail on a sound tree. Five daily rows failed for reasons of their own:"],
   [23, "Read the manifests of a revision with one Git process. The queue looks up package directories in both revisions when a change touches a unit file."],
   [2, "Let the hourly row of the Apple archive keys pass on a sound tree. Its fixtures name a lockfile of their own to Cargo."],
+  [2, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
 ]
 
 [[piece]]
@@ -3847,6 +3849,7 @@ grow = [
     [5, "Keep the readback staging preference across Vulkan recovery (LLP 1187 D2)."],
     [202, "Reuse bounded CPU stroke coverage and test invalidation and eviction (LLP 1187 D5)."],
     [31, "Retain a single overlay replay through completion (LLP 1231.000 D11)."],
+  [949, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
 ]
 
 [[piece]]
@@ -4018,6 +4021,7 @@ grow = [
   [43, "Preview and package a game with the files it declares. A name in `files` may begin with ./ in the web preview and in a delivery, as `html` may."],
   [1, "An Android app can play, schedule and change its own short sounds."],
   [27, "Allow the loader of an app's own provider in the reload policy. The provider that an author writes in Rust for a desktop app is a library in the program's folder, which the program loads."],
+  [199, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
 ]
 
 [[piece]]
