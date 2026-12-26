@@ -319,6 +319,8 @@ def scales(shown):
         drew = set(shown.told(since, "drew"))
         assert drew <= {f"drew {size[0]} {size[1]} {scale:g}"}, (scale, drew)
         print(f"scale {scale}: {size[0]} by {size[1]} pixels", flush=True)
+        # The next scale would move the page under the pointer, and the surface draws for each move.
+        shell.move(0, 0)
     return size
 
 
