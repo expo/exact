@@ -215,6 +215,8 @@ fn a_language_selects_its_scene_row_and_the_paint_that_reads_it() {
             assert_eq!(has(format!("{name}Stub.kt")), !selected, "{body} {name}");
         }
     }
+    // The scene calls a function of this file, so its class belongs in the package.
+    assert!(!compile_only_classes(&root).any(|name| name == "TextLanguageKt"));
 }
 
 #[test]
