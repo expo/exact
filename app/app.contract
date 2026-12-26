@@ -1,0 +1,21 @@
+component App:
+  state command = "No action yet"
+  action choose(label: string):
+    command = label
+  view:
+    column padding=24 gap=14 font-family="sans-serif":
+      text "Message actions" font-size=22 font-weight=600
+      text command testId="command" font-size=15
+      button "More" aria-haspopup="menu" testId="invoker" popovertarget="actions"
+      column id="actions" role="menu" aria-label="Message actions" popover="auto" width=200 padding=6:
+        scroll testId="scroller" display="flex" flex-direction="column" align-items="stretch" max-height=148 overflow-y="auto":
+          button "Edit" role="menuitem" disabled=true min-height=36 flex-shrink=0
+          button "Save" role="menuitem" testId="item-0" press=choose("Save") min-height=36 flex-shrink=0 popovertarget="actions" popovertargetaction="hide"
+          button "Copy link" role="menuitem" testId="item-1" press=choose("Copy link") min-height=36 flex-shrink=0 popovertarget="actions" popovertargetaction="hide"
+          button "Pin" role="menuitem" testId="item-2" press=choose("Pin") min-height=36 flex-shrink=0 popovertarget="actions" popovertargetaction="hide"
+          button "Mark unread" role="menuitem" testId="item-3" press=choose("Mark unread") min-height=36 flex-shrink=0 popovertarget="actions" popovertargetaction="hide"
+          button "Translate" role="menuitem" testId="item-4" press=choose("Translate") min-height=36 flex-shrink=0 popovertarget="actions" popovertargetaction="hide"
+          button "Forward" role="menuitem" testId="item-5" press=choose("Forward") min-height=36 flex-shrink=0 popovertarget="actions" popovertargetaction="hide"
+          button "Quote" role="menuitem" testId="item-6" press=choose("Quote") min-height=36 flex-shrink=0 popovertarget="actions" popovertargetaction="hide"
+          button "Print" role="menuitem" testId="item-7" press=choose("Print") min-height=36 flex-shrink=0 popovertarget="actions" popovertargetaction="hide"
+          button "Delete" role="menuitem" disabled=true min-height=36 flex-shrink=0

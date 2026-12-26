@@ -1,0 +1,41 @@
+Mode,Version,Visit,Keys,Focused row,Whole row visible,Center hits row,Final action,Command that ran
+dev,before,Page Down then Enter,PageDown,Save,False,False,Enter,Save
+dev,before,Repeat at bottom,PageDown then PageDown,Save,False,False,Enter,Save
+dev,before,Page Up then Enter,End then PageUp,Print,False,False,Enter,Print
+dev,before,Pointer after Page Down,PageDown,Save,False,False,Click Quote,Quote
+dev,before,Up from last,PageDown then ArrowUp,Print,True,True,Enter,Print
+dev,before,Repeat after scrolling away,End then Wheel to the top then PageDown,Print,False,False,Enter,Print
+dev,before,Arrow Down wraps,End then ArrowDown,Save,True,True,Enter,Save
+dev,before,Arrow Up wraps,Home then ArrowUp,Print,True,True,Enter,Print
+dev,before,Move without pressing,End then Home then ArrowDown,Copy link,True,True,Enter,Copy link
+dev,before,End followed by Up,End then ArrowUp,Quote,True,True,Enter,Quote
+dev,after,Page Down then Enter,PageDown,Print,True,True,Enter,Print
+dev,after,Repeat at bottom,PageDown then PageDown,Print,True,True,Enter,Print
+dev,after,Page Up then Enter,End then PageUp,Save,True,True,Enter,Save
+dev,after,Pointer after Page Down,PageDown,Print,True,True,Click Quote,Quote
+dev,after,Up from last,PageDown then ArrowUp,Quote,True,True,Enter,Quote
+dev,after,Repeat after scrolling away,End then Wheel to the top then PageDown,Print,True,True,Enter,Print
+dev,after,Arrow Down wraps,End then ArrowDown,Save,True,True,Enter,Save
+dev,after,Arrow Up wraps,Home then ArrowUp,Print,True,True,Enter,Print
+dev,after,Move without pressing,End then Home then ArrowDown,Copy link,True,True,Enter,Copy link
+dev,after,End followed by Up,End then ArrowUp,Quote,True,True,Enter,Quote
+release,before,Page Down then Enter,PageDown,Save,False,False,Enter,Save
+release,before,Repeat at bottom,PageDown then PageDown,Save,False,False,Enter,Save
+release,before,Page Up then Enter,End then PageUp,Print,False,False,Enter,Print
+release,before,Pointer after Page Down,PageDown,Save,False,False,Click Quote,Quote
+release,before,Up from last,PageDown then ArrowUp,Print,True,True,Enter,Print
+release,before,Repeat after scrolling away,End then Wheel to the top then PageDown,Print,False,False,Enter,Print
+release,before,Arrow Down wraps,End then ArrowDown,Save,True,True,Enter,Save
+release,before,Arrow Up wraps,Home then ArrowUp,Print,True,True,Enter,Print
+release,before,Move without pressing,End then Home then ArrowDown,Copy link,True,True,Enter,Copy link
+release,before,End followed by Up,End then ArrowUp,Quote,True,True,Enter,Quote
+release,after,Page Down then Enter,PageDown,Print,True,True,Enter,Print
+release,after,Repeat at bottom,PageDown then PageDown,Print,True,True,Enter,Print
+release,after,Page Up then Enter,End then PageUp,Save,True,True,Enter,Save
+release,after,Pointer after Page Down,PageDown,Print,True,True,Click Quote,Quote
+release,after,Up from last,PageDown then ArrowUp,Quote,True,True,Enter,Quote
+release,after,Repeat after scrolling away,End then Wheel to the top then PageDown,Print,True,True,Enter,Print
+release,after,Arrow Down wraps,End then ArrowDown,Save,True,True,Enter,Save
+release,after,Arrow Up wraps,Home then ArrowUp,Print,True,True,Enter,Print
+release,after,Move without pressing,End then Home then ArrowDown,Copy link,True,True,Enter,Copy link
+release,after,End followed by Up,End then ArrowUp,Quote,True,True,Enter,Quote

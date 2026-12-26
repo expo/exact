@@ -1,0 +1,6 @@
+87682fe9585f1cac0ee334286dd099cbb951710d Refuse a call that the web lacks, and declare a fixture's permissions
+d4d5c202ba2f0873fd7eb3e2b8bc2135e975f33c Keep the command in view when paging through a menu
+rustc 1.100.1 (20ddd0171 2026-11-25)
+Python 3.12.14
+Playwright 1.62.0
+Chromium 151.0.7922.173 built on Debian GNU/Linux 13 (trixie)
