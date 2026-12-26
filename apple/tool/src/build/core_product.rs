@@ -311,6 +311,7 @@ impl Selected {
             && !self.config.sounds
             && !(per_app && self.config.timer_delays)
             && !self.config.uikit.button_metrics
+            && !(per_app && exact_core_plan::text_language(plan))
         {
             return Ok(());
         }

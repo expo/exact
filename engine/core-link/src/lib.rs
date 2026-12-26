@@ -53,7 +53,7 @@ pub use native::{
     refused_filter, uikit_filter_repair, uikit_paint_repair, unlinked_uikit_paint, AppkitGaps,
     IosArchive, PaintGap, PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal,
     ProductGaps, ANDROID_FILTER_REPAIR, ANDROID_STYLES, COMPOSITION_START_REPAIR, COMPUTED,
-    FILTER_VALUE, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
+    FILTER_VALUE, MOTION_REPAIR, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod post_stream;
@@ -463,6 +463,9 @@ fn link_product<const EMIT: bool>(
         Some("regions_with")
     };
     let mut options = String::new();
+    if exact_core_plan::rows_beside(p) {
+        options.push_str(".with_rows_beside()");
+    }
     if regions.is_some() && exact_core_plan::needs_conditional_descriptions(p) {
         options.push_str(".with_descriptions()");
     }
@@ -694,7 +697,10 @@ fn link_product<const EMIT: bool>(
         plan_uses_host_commands(p)
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
             || (android || apple)
-                && (plan_uses_element_scroll(p) || leaves_app || has("command.fastSeek"))
+                && (plan_uses_element_scroll(p)
+                    || leaves_app
+                    || has("command.fastSeek")
+                    || has("command.motion"))
             || apple
                 && [
                     "command.requestPictureInPicture",

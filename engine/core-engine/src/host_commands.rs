@@ -101,6 +101,9 @@ pub enum HostCommand<Id = u32, Target = u32> {
     /// the text.
     #[cfg(exact_mac_text_export)]
     TextExport(u32, Box<(String, String)>),
+    /// The revision that carries this shows its changes without playing a transition.
+    #[cfg(exact_motion_transaction)]
+    StillTransitions,
 }
 
 pub use exact_scene::selection_payload::RangeMode;
@@ -448,7 +451,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         exact_list_reveals,
         exact_field_commands,
         exact_android_frames,
-        exact_media_seek
+        exact_media_seek,
+        exact_motion_transaction
     ))]
     pub fn take_scene_commands(&mut self, shown: Acknowledgement, out: &mut Vec<HostCommand>) {
         if let Some((ack, commands)) = &mut self.window.in_flight_host_commands {
@@ -458,6 +462,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Frame(..) => true,
                     #[cfg(exact_media_seek)]
                     SeekMedia(..) => true,
+                    #[cfg(exact_motion_transaction)]
+                    StillTransitions => true,
                     Reveal(..) | RevealInsets(..) => cfg!(exact_list_reveals),
                     #[cfg(any(not(exact_core_product), exact_reveal_results))]
                     RevealTicket(..) => cfg!(exact_list_reveals),
@@ -523,6 +529,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     && (apple || exact_core_plan::ANDROID_URL_BRIDGE || cfg!(feature = "web-links"))
             }
             "removeAllRanges" => appkit,
+            #[cfg(exact_motion_transaction)]
+            "motion" => n == 1,
             "close" => n == 0 && appkit,
             // Keep its place among the commands that show the window.
             "hideWindow" if cfg!(feature = "kept-window") => true,
@@ -618,6 +626,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 ("focus", []) if appkit || cfg!(feature = "kept-window") => FocusWindow,
                 ("removeAllRanges", []) => RemoveAllRanges,
+                #[cfg(exact_motion_transaction)]
+                ("motion", [_]) => StillTransitions,
                 #[cfg(any(exact_modal_blur, not(exact_core_product)))]
                 (exact_core_plan::BLUR_BEFORE_MODAL, [id]) => {
                     BlurBeforeModal(id.as_str().expect("validated modal target").to_owned())
@@ -982,6 +992,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 SetPageZoom(bits) => Some(SetPageZoom(bits)),
                 SetWindowOpacity(bits) => Some(SetWindowOpacity(bits)),
                 Fullscreen(on) => Some(Fullscreen(on)),
+                #[cfg(exact_motion_transaction)]
+                StillTransitions => Some(StillTransitions),
             };
             self.window.resolved_host_commands.extend(command);
         }
