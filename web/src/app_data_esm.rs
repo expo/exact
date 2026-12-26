@@ -530,6 +530,13 @@ fn transpile_and_admit(
     positions: Option<&mut MapWriter>,
 ) -> Result<(String, BTreeSet<String>), String> {
     let source = semantic.source_text();
+    if semantic
+        .nodes()
+        .iter()
+        .any(|node| matches!(node.kind(), AstKind::ImportMeta(_)))
+    {
+        return Err("app.ts reads `import.meta`; add \"modules\": [\"app-sources\"] to app.json, which runs app.ts in the page".into());
+    }
     let (mut exports, mut consts) = (BTreeSet::new(), BTreeSet::new());
     let mut edits = Vec::new();
 
