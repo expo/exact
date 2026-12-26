@@ -202,6 +202,22 @@ impl Origin {
         };
         (origin, body)
     }
+
+    /// The record, one JSON object, with an origin below the app's as its first member.
+    pub fn mark(self, record: &str) -> String {
+        let word = match self {
+            Self::Device => "device",
+            Self::Wake => "wake",
+            Self::Tool => "tool",
+            Self::App => return record.to_string(),
+        };
+        let members = record.trim_start()[1..].trim_start();
+        if members.starts_with('}') {
+            format!("{{\"_origin\":\"{word}\"}}")
+        } else {
+            format!("{{\"_origin\":\"{word}\",{members}")
+        }
+    }
 }
 
 /// Normalize RGBA8 or BGRA8 in place. Refuse other formats and partial pixels atomically.
