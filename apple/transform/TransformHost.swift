@@ -5,6 +5,8 @@ import UIKit
 private func outerShadowLayers<T: UIView>(_: T, _: UInt32) -> [CALayer] { [] }
 @inline(__always)
 private func resizeOuterShadows<T: UIView>(_: T, _: UInt32, with _: CALayer) {}
+@inline(__always)
+private func stopShadowPaths(_: some Sequence<CALayer>) {}
 
 /// Session-owned model transforms.
 @MainActor
@@ -243,7 +245,7 @@ private final class PresentationPolicy {
   private let keys = [
     "transform.scale.x", "transform.scale.y", "opacity", "transform.translation.x",
     "transform.translation.y", "bounds.size.height", "position.y", "bounds.size.width",
-    "position.x", "transform.rotation.z", "shadowPath",
+    "position.x", "transform.rotation.z",
   ]
   init(_ row: ExactSceneTransform) { self.row = row }
 
@@ -261,9 +263,11 @@ private final class PresentationPolicy {
     background?.cancel()
     background = nil
     for layer in layers where row.continuous != 0 { layer.cornerCurve = .circular }
-    for layer in layers + shadows + shadows.compactMap(\.mask) {
-      for key in keys { layer.removeAnimation(forKey: "exact." + key) }
+    for key in keys {
+      for layer in layers { layer.removeAnimation(forKey: "exact." + key) }
+      for shadow in shadows { shadow.removeAnimation(forKey: "exact." + key) }
     }
+    stopShadowPaths(shadows)
     shadows.removeAll()
     layers.removeAll()
     previous.removeAll()

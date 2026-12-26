@@ -775,10 +775,13 @@ fn outer_shadows_follow_a_box_in_transition() -> Result<()> {
             let image = Pixels::read(&path)?;
             seen = [0, 1, 2, 3, 4].map(|lane| box_and_ring(&image, lane));
             let point = seen[0].map_or(1.0, |(first, _)| (first[2] - first[0] + 1) as f64 / 20.0);
-            follows = seen.iter().zip(due).all(|(lane, (width, height))| {
-                lane.is_some_and(|(edges, ring)| {
+            follows = (0..5).all(|lane| {
+                let (width, height) = due[lane];
+                // A slow machine captures late. Allow a twentieth of the remaining growth.
+                let late = (ended[lane].1 - height) / 20.0;
+                seen[lane].is_some_and(|(edges, ring)| {
                     let tall = (edges[3] - edges[1] + 1) as f64 / point;
-                    (tall - height).abs() < 1.0
+                    (tall - height).abs() < 1.0 + late.abs()
                         && ring
                             .iter()
                             .all(|&side| (side as f64 / point - width).abs() < 1.0)

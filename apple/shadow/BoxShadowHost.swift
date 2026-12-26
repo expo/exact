@@ -229,19 +229,23 @@ private func drawnAlpha<T>(_: T, _ effect: ExactSceneEffect?) -> CGFloat {
 
   func outerLayers(for id: UInt32) -> [CALayer] { entries[id]?.outer ?? [] }
 
+  private static let pathKey = "exact.shadowPath"
+
+  static func stopPaths(_ shadows: [CALayer]) {
+    for shadow in shadows {
+      shadow.removeAnimation(forKey: pathKey)
+      shadow.mask?.removeAnimation(forKey: pathKey)
+    }
+  }
+
   /// Gives the paths of the outer shadows the clock of the tracks that resize their box.
   func resize(_ id: UInt32, on session: SessionView, with box: CALayer) {
     guard let entry = entries[id] else { return }
-    let name = "exact.shadowPath"
     let tracks = ["width", "height"].map {
       box.animation(forKey: "exact.bounds.size." + $0) as? CABasicAnimation
     }
     guard let latest = tracks.compactMap({ $0 }).max(by: { $0.beginTime < $1.beginTime }) else {
-      for layer in entry.outer {
-        layer.removeAnimation(forKey: name)
-        layer.mask?.removeAnimation(forKey: name)
-      }
-      return
+      return Self.stopPaths(entry.outer)
     }
     let shown = box.presentation()?.bounds.size ?? box.bounds.size
     func ends(_ track: CABasicAnimation?, _ shown: CGFloat, _ model: CGFloat) -> [CGFloat] {
@@ -260,14 +264,14 @@ private func drawnAlpha<T>(_: T, _ effect: ExactSceneEffect?) -> CGFloat {
       let paths = sizes.map { Self.path($0, radii, CGFloat(spec.spread)) }
       func play(_ target: CALayer, _ key: String, _ paths: [CGPath]) {
         // Only a new clock or shape replaces the running paths.
-        if let running = target.animation(forKey: name) as? CABasicAnimation,
+        if let running = target.animation(forKey: Self.pathKey) as? CABasicAnimation,
           running.beginTime == latest.beginTime, CFEqual(running.toValue as CFTypeRef, paths[1])
         {
           return
         }
         guard let track = latest.copy() as? CABasicAnimation else { return }
         (track.keyPath, track.fromValue, track.toValue) = (key, paths[0], paths[1])
-        target.add(track, forKey: name)
+        target.add(track, forKey: Self.pathKey)
       }
       play(layer, "shadowPath", paths)
       guard let mask = layer.mask else { continue }
