@@ -56,6 +56,10 @@ component App:
 
 `exact test` doesn't decode images, so `expect layout` can pass while the photo covers the row on a phone.
 
+### Icons in a row have different heights
+
+A `symbol:` image with no size is about as tall as its text. In a native app a few tall symbols, such as `symbol:share`, stick out by a few points and push the label below them down. Give every symbol in the row the same `width` and `height`.
+
 ### A background hides the text in front of it
 
 An element with `position="absolute"` is drawn above siblings that have no `position`, even siblings that come later in the file. Set `position="relative"` on the text.
@@ -142,7 +146,7 @@ component App:
 
 ### A list row's `delete` passes on iOS and fails on the web
 
-The web, Linux and Windows refuse `delete` on a row. For an app that ships to those hosts, give each row a Delete button. [Long and grouped lists](interactions.md#long-and-grouped-lists) shows what each host draws.
+The web, Linux and Windows refuse `delete` on a row or a [card](interactions.md#let-people-swipe-a-card-to-delete-it). For an app that ships to those hosts, give each one a Delete button. [Long and grouped lists](interactions.md#long-and-grouped-lists) shows what each host draws.
 
 ### Rows in a closed dialog still use memory
 

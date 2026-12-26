@@ -115,11 +115,10 @@ reason = "Length resolution turns authored pixels, binary percentages, and calc 
 
 ["layout/api/src/style/undo.rs"]
 class = "distribution"
-reason = "The flex factors are tested against zero to find whether an edit of an item's edges changes how far it shrinks, and which items grow or shrink."
+reason = "The flex factors are tested against zero to find whether an edit of an item's edges changes how far it shrinks, and which items grow."
 "height_readers" = "comparison 1, constant 1, field 1"
 "may_be_beside_excused" = "comparison 1, constant 1, field 1"
 "self_only_style_change" = "comparison 1, constant 1, field 1"
-"style_hints" = "comparison 1, constant 1, field 1"
 
 ["layout/api/src/ratio.rs"]
 class = "style"
@@ -142,6 +141,7 @@ class = "host"
 reason = "An answer passes on the ratio of a host's measurement, and a font-relative block's ems times its font size are truncated once."
 "answer" = "call 1, field 1"
 "answer_complex" = "local 3, call 30, field 1"
+"measure_image" = "local 2, call 5, field 1"
 "read_em_block" = "named 2, local 1, arithmetic 1, call 5, field 1"
 
 ["layout/api/src/leaf/metrics.rs"]
@@ -232,11 +232,12 @@ reason = "Each operand of a share is formed as the pinned browser forms it (LLP 
 
 ["layout/grid/src/tracks.rs"]
 class = "distribution"
-reason = "An fr factor becomes a fixed-point weight at admission. The definite search sums factors in track order at binary32 precision. Both expansions carry the residue of a share that reaches its base, and preserve the incoming residue below the base (LLP 1186 §1.2)."
+reason = "An fr factor becomes a fixed-point weight at admission. The definite search sums factors in track order at binary32 precision. Both expansions carry the residue of a share that reaches its base, and preserve the incoming residue below the base (LLP 1186 §1.2). An exact tie of a base and a share is decided by the binary32 products."
 "FrRemainder" = "stored 1"
 "add_fr_weight" = "named 2, arithmetic 1, cast 3"
 "breadth" = "named 2, local 2, arithmetic 2, comparison 1, cast 2, call 4, constant 5"
 "default" = "call 1"
+"exceeds_fr_share" = "named 4, arithmetic 2, comparison 1, cast 4"
 "expand" = "named 7, local 2, arithmetic 7, cast 7, constant 1, field 2"
 
 ["layout/grid/src/table.rs"]
@@ -301,11 +302,6 @@ reason = "A stored calculation is found by the bits of its terms. Nothing is com
 "end" = "call 1"
 "intern" = "call 1"
 
-["layout/block/src/button_scope.rs"]
-class = "style"
-reason = "An authored pixel inset of a button is tested against zero to choose its scope. It is not converted here."
-"check" = "local 1, comparison 1, constant 1"
-
 ["layout/block/src/inline.rs"]
 class = "style"
 reason = "Authored lengths are tested, not converted: an infinite fraction marks a calc() entry as a comparison, and a zero pixel or percentage decides whether an inline box is culled."
@@ -343,7 +339,7 @@ reason = "Independent children have a zero grow factor and zero margins, both re
 class = "distribution"
 reason = "The flex factors are tested against zero to decide which items a container sizes by; no share is computed from a float."
 "accumulate" = "comparison 2, constant 2, field 2"
-"simple_flex_intrinsic" = "comparison 2, constant 2, field 2"
+"simple_flex_intrinsic" = "comparison 3, constant 3, field 3"
 
 ["layout/flex/src/item.rs"]
 class = "distribution"
@@ -363,9 +359,14 @@ reason = "The inline flex fast path reads flex factors from computed style, wide
 
 ["layout/flex/src/simple_inline/line.rs"]
 class = "distribution"
-reason = "The lines of the inline flex fast path test grow and shrink factors against zero and one, and pass each item's factor and running sum to PhaseShares."
-"grow_line" = "local 1, comparison 4, call 3, constant 3, field 5"
-"resolve_line" = "comparison 4, call 1, constant 4, field 4"
+reason = "The lines of the inline flex fast path test grow and shrink factors against zero and one, and pass each item's factor and running sum to PhaseShares. Whether the share of an item measured up to its maximum is under a unit decides the path, never a size."
+"flex_line" = "comparison 4, call 1, constant 4, field 4"
+"grow_line" = "named 1, local 1, arithmetic 1, comparison 5, cast 1, call 5, constant 4, field 7"
+
+["layout/flex/src/simple_inline/images.rs"]
+class = "host"
+reason = "Whether the host's measurement of an image states a ratio. The ratio is not read here."
+"open_sizes_are_simple" = "call 1, field 1"
 
 ["layout/flex/src/simple_inline/support.rs"]
 class = "distribution"
@@ -391,13 +392,19 @@ reason = "The flex factors are tested against zero and one to find the one growi
 
 ["layout/flex/src/simple_inline/patch.rs"]
 class = "distribution"
-reason = "An edited column of given height keeps its earlier layout only if no item grows and none shrinks, so the flex factors are tested against zero; no share is computed from a float."
+reason = "An edited column of given height keeps its earlier layout only if no item grows and none shrinks, and an edited row only if no item wider than its line can shrink, so the flex factors are tested against zero; no share is computed from a float."
 "lines_overflow" = "comparison 2, constant 2, field 2"
+"wrapped_row" = "comparison 1, constant 1, field 1"
 
 ["layout/flex/src/simple_inline/record.rs"]
 class = "distribution"
-reason = "An item's grow factor is tested against zero to decide what the parent read of it."
-"record_flex_child_obs" = "comparison 1, constant 1, field 1"
+reason = "An item's grow factor is tested against zero to decide what the parent read of it. Its share of the line's room is worked out only to compare it with two units; no size comes from it."
+"record_flex_child_obs" = "named 1, local 1, arithmetic 2, comparison 2, cast 1, call 3, constant 3, field 2"
+
+["layout/grid/src/simple_inline/patch.rs"]
+class = "distribution"
+reason = "An edited grid of automatic height keeps its other rows only if no row's flex factor is under 1, so the factors are compared with 1; no share is computed from a float."
+"try_patch_prev_grid" = "local 1, comparison 1, constant 1"
 
 ["layout/grid/src/simple_inline/support.rs"]
 class = "distribution"

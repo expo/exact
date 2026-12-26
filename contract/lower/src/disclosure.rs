@@ -33,16 +33,22 @@ fn attr(name: &str, value: Expr, span: Span) -> Attr {
 
 /// Whether the platform draws the indicator after the label, at the far edge.
 fn trails(host: Option<&str>) -> bool {
-    matches!(host, Some("ios" | "android"))
+    matches!(host, Some("ios" | "android" | "windows"))
 }
 
 /// Material's `expand_more` and `expand_less` as icons that only a plan with a disclosure holds.
 const EXPAND_MORE: &str = "icon||0 0 24 24|M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6Z|";
 const EXPAND_LESS: &str = "icon||0 0 24 24|M12 8l-6 6 1.41 1.41L12 10.83l4.59 4.58L18 14Z|";
+/// WinUI's `ChevronDown` and `ChevronUp`. The host tells two icons apart by their Apple names.
+const CHEVRON_DOWN: &str =
+    "icon|chevron.down|0 0 16 16|M3.35 5.65 8 10.3l4.65-4.65.7.7L8 11.7 2.65 6.35Z|";
+const CHEVRON_UP: &str =
+    "icon|chevron.up|0 0 16 16|M3.35 10.35 8 5.7l4.65 4.65.7-.7L8 4.3 2.65 9.65Z|";
 
 /// The platform's indicator: a symbol that points along the line and turns down when the
-/// content shows. The symbol mirrors by writing direction. Android's points down and turns up. As
-/// in a browser, a summary that its author lays out with `display` shows none.
+/// content shows. The symbol mirrors by writing direction. The symbol of Android and of Windows
+/// points down and turns up. As in a browser, a summary that its author lays out with `display`
+/// shows none.
 fn indicator(host: Option<&str>, open: &Expr, gap: f64, span: Span, instance: u32) -> Node {
     let word = |s: &str| Expr::Str(s.into(), span);
     let number = |name: &str, value| attr(name, Expr::Number(value, span), span);
@@ -59,6 +65,7 @@ fn indicator(host: Option<&str>, open: &Expr, gap: f64, span: Span, instance: u3
             "sf/arrowtriangle.down.fill",
         ),
         Some("android") => (EXPAND_MORE, EXPAND_LESS),
+        Some("windows") => (CHEVRON_DOWN, CHEVRON_UP),
         _ => ("sf/chevron.forward", "sf/chevron.down"),
     };
     attrs.extend(match host {
@@ -73,6 +80,12 @@ fn indicator(host: Option<&str>, open: &Expr, gap: f64, span: Span, instance: u3
         Some("android") => vec![
             number("width", 24.0),
             number("height", 24.0),
+            attr("margin-inline-start", word("auto"), span),
+        ],
+        // WinUI's Expander: a chevron in the colour of the label.
+        Some("windows") => vec![
+            number("width", 16.0),
+            number("height", 16.0),
             attr("margin-inline-start", word("auto"), span),
         ],
         // GtkExpander: the label follows the arrow at once, in the same colour.
@@ -137,10 +150,7 @@ impl Lowerer<'_> {
             return Ok(None);
         }
         let host = self.cx.shortcut_platform;
-        if self.profile == Profile::Terminal
-            || host
-                .is_some_and(|host| !matches!(host, "web" | "macos" | "ios" | "linux" | "android"))
-        {
+        if self.profile == Profile::Terminal || host == Some("tvos") {
             return refuse(
                 "This host has no `details`. Keep `open` in state, toggle it from a `button` with `aria-expanded=open`, show the content `if open`, and call `focus(\"id\")` for the button when it closes.".into(),
                 span,

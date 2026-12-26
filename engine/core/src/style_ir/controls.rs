@@ -44,6 +44,12 @@ impl ComputedStyle {
     pub fn button_configuration(&self) -> [u32; 2] {
         [StylePropId::BUTTON_STYLE, StylePropId::CONTROL_SIZE].map(|p| self.control_keyword(p))
     }
+    /// Whether a native button stacks its symbol and title, and its gap along that axis.
+    pub fn caption_axis(&self) -> (bool, StyleValue) {
+        use super::FlexDirection::{Column, ColumnReverse};
+        let column = matches!(self.flex_direction, Column | ColumnReverse);
+        (column, self.gap[usize::from(!column)])
+    }
     pub fn control_corner_style(&self) -> u32 {
         self.control_keyword(StylePropId::CONTROL_CORNER_STYLE)
     }

@@ -1874,6 +1874,12 @@ component A:
 ---
 == type-geometry-outside-action
 component A:
+  view:
+    column lang="ja" id="quote":
+      text langOf("quote")
+---
+== type-geometry-outside-action
+component A:
   derive hits = elementsFromPoint(10, 10)
   view:
     text hits.length.toString()
@@ -2377,7 +2383,7 @@ component A
     iframe "https://example.com" partition="persist:work" sandbox="allow-scripts"
 ---
 == lower-iframe-partition-message
-# LLP 1020.002 D1: a partitioned guest has no message bridge.
+# LLP 1020.002 D4: a partitioned guest reaches the app only from an origin it trusts.
 component A
   action got(data: string)
     let x = data
@@ -5010,6 +5016,34 @@ component A:
   view:
     select bind=deck aria-label="Deck":
       option "Inbox"
+---
+== lower-layout-pan-cancel
+component App:
+  state x = 0
+  action moved(dx: number, dy: number):
+    x = x + dx
+  action back:
+    x = 0
+  view:
+    box pan=moved:
+      box pancancel=back
+---
+== lower-layout-pan-start
+component App:
+  state x = 0
+  action moved(dx: number, dy: number):
+    x = x + dx
+  view:
+    box pan=moved:
+      box -exact-pan-start="inline-start 20px"
+---
+== lower-attr-value
+component App:
+  state x = 0
+  action moved(dx: number, dy: number):
+    x = x + dx
+  view:
+    box pan=moved -exact-pan-start="inline-start 5%"
 ---
 == lower-hit-slop
 component App:

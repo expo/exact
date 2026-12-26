@@ -56,8 +56,14 @@ impl CapturedInputs {
         (clock || shown || scroll || companion).then_some(Self { clock, shown })
     }
 
-    pub fn emit_worlds(self, header: &mut String, swift: &mut String) {
+    pub fn emit_worlds(self, surfaces: bool, header: &mut String, swift: &mut String) {
         let prefix = self.prefix();
+        if surfaces {
+            *header += &format!(
+                "const uint8_t *{prefix}surface_args(void *, uint32_t, uint32_t, size_t *);\n"
+            );
+            *swift += &format!("let exact_session_surface_args = {prefix}surface_args\n");
+        }
         *header += &format!(
             "bool {prefix}set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n             bool {prefix}take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n"
         );

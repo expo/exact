@@ -2,6 +2,7 @@
 use super::{ActorInstance, IbexActorRuntime};
 use crate::capsec::{http_headroom, http_options, http_response_js, js_str, wrap_frozen_binding};
 use crate::capsec_carriers::{CarrierError, ExactHttpCarrier, HttpResponse, HttpTransport};
+use crate::download;
 use crate::upload::{self, Progress, RequestBody};
 use crate::{CapSecResolver, IbexAppCarrier, IbexEngine};
 use ibex_bc::CapManifest;
@@ -56,7 +57,7 @@ impl Exchanges {
         let root = self.roots.unwrap() + number;
         self.out.remove(&number);
         let result = match reply.and_then(|response| fitting(vm, response)) {
-            Ok(response) => http_response_js(vm, response),
+            Ok(response) => http_response_js(vm, response, None),
             Err(error) => Err(error.into_js_error(vm)),
         };
         let (state, value) = match result {
@@ -130,7 +131,9 @@ impl CapabilityResolver for Resolver {
                         ));
                     };
                     // Getters may themselves call fetch. Read all fields before claiming a number.
-                    let (method, headers, body) = http_options(vm, *options, Ok(upload::read))?;
+                    let replies = Err(download::NO_REPLY_FILES);
+                    let (method, headers, body, _) =
+                        http_options(vm, *options, Ok(upload::read), replies)?;
                     let mut exchanges = exchanges.lock().unwrap();
                     let Some(roots) = exchanges.roots else {
                         return Err(vm.make_type_error("Call fetch inside the actor source"));

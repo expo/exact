@@ -84,7 +84,7 @@ class ExactCanvasView(
                 event.dispatchCancel { processTouch(it, null) }
             }
             // A moving pane can put an unrelated control at the original screen position.
-            val hit = if (EXACT_NATIVE_VIEWS_ENABLED && origin != 0 && event.actionMasked == MotionEvent.ACTION_DOWN) {
+            val hit = if ((EXACT_NATIVE_VIEWS_ENABLED || WEB_FRAMES) && origin != 0 && event.actionMasked == MotionEvent.ACTION_DOWN) {
                 hitTest(event.x / density, event.y / density).also {
                     if (it.nativeViewId != origin) return@routeCanvasTouch false
                 }

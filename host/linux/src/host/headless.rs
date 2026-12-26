@@ -31,7 +31,7 @@
 //! scrolling, justified text and borders other than solid or none are unsupported.
 //! Keep state local to the session. It has no router, storage or running clock.
 //! Derive time and dimensions from the template or frame number. The session
-//! cannot answer `performanceNow()`, `frame()` or `measure()`.
+//! cannot answer `performanceNow()`, `frame()`, `measure()` or `langOf()`.
 //! Each side of a frame or image takes 1 to 16,384 pixels, up to 16,777,216
 //! pixels in total.
 
@@ -144,6 +144,7 @@ fn admit(plan: &Plan) -> Result<(), String> {
         Opcode::Call => match Stdlib::from_wire(ins.args[0] as u8)? {
             Stdlib::Frame => Some("frame()"),
             Stdlib::Measure => Some("measure()"),
+            Stdlib::LangOf => Some("langOf()"),
             Stdlib::PerformanceNow => Some("performanceNow()"),
             _ => None,
         },
@@ -192,17 +193,12 @@ impl Session {
         self.render()
     }
 
-    fn displayed(&self, node: u32) -> bool {
-        let scene = self.host.snapshot();
-        !std::iter::successors(Some(node), |&n| scene.parent(n)).any(|n| scene.display_none(n))
-    }
-
     fn sources(&self) -> impl Iterator<Item = &str> {
-        self.host
-            .companion
-            .nodes
-            .iter()
-            .filter_map(|(&id, m)| m.image_source.as_deref().filter(|_| self.displayed(id)))
+        self.host.companion.nodes.iter().filter_map(|(&id, m)| {
+            m.image_source
+                .as_deref()
+                .filter(|_| self.host.displayed(id))
+        })
     }
 
     fn validate_frame(&self) -> Result<(), String> {
@@ -217,7 +213,7 @@ impl Session {
         }
         let text = self.host.snapshot().rows::<exact_scene::Text>();
         for (row, label) in text.values() {
-            if !self.displayed(row.node) {
+            if !self.host.displayed(row.node) {
                 continue;
             }
             let meta = self.host.companion.node(row.node);

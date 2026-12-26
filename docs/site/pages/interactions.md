@@ -40,6 +40,7 @@ component Signup:
 
 - A text field or a `select` passes a `string`, a range a `number`, and a checkbox or switch a `bool`. An optional last parameter of type `InputEvent` adds the selection and the kind of edit. [Events](contract-grammar.md#events) lists every event and the fields of its record.
 - `textarea` takes the same `value`, `input` and `change` as a text field.
+- A field passes a number as text. For a price, see how to [read an amount of money](controls.md#read-an-amount-of-money).
 - iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. Android refuses inputs for a time. See [Controls on each host](controls.md).
 - Every host refuses `input type="radio"`. Use a `select` for one choice among several.
 - On macOS and iOS, a `readonly` date or time input shows a disabled picker.
@@ -120,7 +121,7 @@ component Keys:
 - The web, macOS and iOS send `keydown` and `keyup`.
 - iOS sends hardware keyboard presses to the focused editor, `canvas` or box, or to a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing.
 - On iOS and macOS, `keyup` runs at the element that heard the press, then at the elements around it. It comes once for each held key, also when a sheet covers that element, the focus moves or the app leaves the foreground. An action can therefore hide on `keyup` what it showed on `keydown`. If the element is gone by then, no action runs. On the web, `keyup` goes to the element that has the focus when the key comes up, and no `keyup` follows when the window loses the focus.
-- Android accepts `keydown`, `keyup` and `keycapture`, but does not send them yet. `exact check android` warns once for each of these events and lists every place that uses it.
+- Android sends `keydown` only to a [spinbutton](accessibility.md#build-a-stepper) that TalkBack adjusts, and does not send `keyup` or `keycapture` yet. It accepts all three. `exact check android` warns once for each event that it does not send and lists every place that uses it.
 - `exact check linux` accepts all three too, but an ordinary window sends none of them. An app with a `canvas` drawer sends `keydown` from the focused field, for a key pressed without Control, Alt or Meta, and `preventDefault()` does not keep the key from the field. Use `submit` for Enter in a field and `aria-keyshortcuts` for a shortcut.
 - Windows does not send them, and `exact check windows` refuses all three. Use `submit` for Enter in a field.
 
@@ -198,6 +199,8 @@ component Notes:
       if deleted:
         text "Deleted" role="status"
 ```
+
+Other platforms show their own alert. Styles on the `dialog` and its buttons change nothing there, so you can keep them for the web. A person can always close it: when an `if` hides every button, the alert gets the system's OK, or a tap beside it closes it.
 
 Leave `press` off the Cancel button. A Cancel with a `press` counts as another action, and a dialog without a cancel is no longer an alert. On iOS it becomes a menu, and a tap beside the menu closes it.
 
@@ -532,7 +535,7 @@ component Chapters:
 - On the web, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
 - There is no `scrollTo`.
 
-#### How a reveal ended
+### How a reveal ended
 
 Name an action with `then=` to learn how a `scrollIntoView` ended:
 
@@ -679,6 +682,8 @@ component Feed:
           text i.title
 ```
 
+In a native app, a row of a virtualized list whose outermost element has no horizontal padding gets the inset of a system list row, 16 points on each side. The web adds none. To get the same rows everywhere, write the padding on the row's outermost element, where `padding=0` makes a row as wide as the list, or write `listStyle="none"` on the list.
+
 On the web, a list can also scroll sideways. Give it a `height` in points and `display="flex" flex-direction="row"`. The page holds every row, and the browser lays out only those in and near the visible area. `estimated-item-width` is the width of a row that it has not laid out yet. Choose a value close to the real width: the browser does not hold the place while it measures rows. With a wrong estimate, a jump to a row far ahead can end beside that row, and rows shift when someone scrolls back over them. iOS, macOS, Android, Linux and Windows refuse such a list.
 
 ```contract
@@ -711,7 +716,37 @@ component Cards:
           button card press=open(card) height=48
 ```
 
-On iOS, tap a row or its circle to toggle selection. A two-finger drag can start selection and select several rows at once. Hold the fingers near the top or bottom edge to scroll on and keep selecting. On macOS, Command-click toggles a row and Shift-click selects a range without its disabled rows. The keys belong to the component that declares the state, so each visit to a page has its own selection. They stay in collection order. Scrolling a row offscreen keeps its key selected. Removing it from the collection drops its key. To tell the system which items are selected, [map the keys to App Entities](../../@main/modules/AUTHORING.md#tell-the-system-which-rows-are-selected).
+On iOS, tap a row or its circle to toggle selection. A two-finger drag can start selection and select several rows at once. Hold the fingers near the top or bottom edge to scroll on and keep selecting. The keys belong to the component that declares the state, so each visit to a page has its own selection. They stay in collection order. Scrolling a row offscreen keeps its key selected. Removing it from the collection drops its key. To tell the system which items are selected, [map the keys to App Entities](../../@main/modules/AUTHORING.md#tell-the-system-which-rows-are-selected).
+
+On macOS the list selects as a system table does. A click on a row gives the list the keys, and Tab reaches it too:
+
+| Click or key | What it does |
+| --- | --- |
+| Click | Selects only that row |
+| Command-click | Adds the row or takes it away |
+| Shift-click | Selects the range from the row that was chosen before |
+| Up, Down | Selects the next row, or the first or last one if you add Option |
+| Shift-Up, Shift-Down | Grows or shrinks the selection |
+| Command-A, Edit > Select All | Selects every row |
+| Home, End, Page Up, Page Down | Scrolls and selects nothing |
+
+Disabled rows are left out. The row that an arrow key reaches scrolls into view. A selection longer than the bound of the state, such as `string[100]`, changes nothing. A text field that has the focus keeps its own keys. An app's `keydown` action hears the arrow keys and the four keys that scroll before the list answers them. If your action handles such a key itself, call `preventDefault()` in it. Command-A is a command of the Edit menu and does not reach `keydown`.
+
+To select one row at a time, such as the destination of a move, bind an optional key instead of a list. A click, a tap or an arrow key replaces the key, and `none` clears it. A key that names no row selects nothing. A removed row clears the state. The rows have no circles on iOS, and a tap on the selected row keeps it. Show the selection in the row's own style:
+
+```contract
+component Move:
+  state decks: string[100] = ["Biology", "Chemistry", "History"]
+  state destination: string? = none
+  view:
+    column:
+      list virtualized=true bind=destination height=200 estimated-item-height=48:
+        for deck in decks key=deck:
+          button deck height=48 background-color=(destination == some(deck) ? "-exact-fill" : "transparent")
+      button "Move" disabled=(destination == none)
+```
+
+In both forms a tap or a click on a row selects it and does not run its `press`. With an optional list this holds only while the list is `some`. While it is `none`, Tab passes the list by on macOS, and the arrow keys and Command-A leave its rows alone. The web, Android, Linux and Windows refuse `bind` on a list.
 
 A grouped list, such as a settings screen, is a `list` with a `listStyle` of `"inset-grouped"`, `"grouped"` or `"plain"`, and a `section` for each group. `delete` on a row is its swipe to delete.
 
@@ -759,6 +794,7 @@ component Queue:
             text "5 min"
 ```
 
+- iOS, macOS and Android draw the swipe. The web, Linux and Windows refuse `delete` on a card, so give it a visible Delete button there instead.
 - Swipe a card a little to show Delete. On iOS and macOS, a full swipe deletes, showing Delete on one card closes the other, and VoiceOver offers Delete as an action of the card.
 - Put the card in a `column`, a `scroll` or another box whose children go down the page. In a `row` or a grid, `exact check` warns that `delete` does nothing.
 - A `width` or `height` of the card includes its padding, as with `box-sizing="border-box"`.
@@ -827,6 +863,27 @@ section:
   row:
     text "Amount"
 ```
+
+A section's `footer` can come and go while its rows stay. Put the `if`
+inside the `footer`, around its `text`:
+
+```text
+section:
+  row:
+    input value=name input=edit aria-label="Deck name"
+  footer:
+    if name == "":
+      text "Enter a deck name"
+```
+
+While the condition is false, the section has no footer and no space for
+one. The field in the row stays mounted. A `header` needs a `text` for every
+case, as in `text (busy ? "Saving" : "Details")`.
+
+With `virtualized=true`, an `"inset-grouped"` or `"grouped"` list refuses such
+a footer (`lower-grouped-list`), unless the section sets a fixed
+`margin-bottom` of its own, such as `margin-bottom=16`. Otherwise, give the
+footer a `text` for every case, or remove `virtualized`.
 
 ### Confirm before removing a row
 
@@ -1015,6 +1072,29 @@ component App:
 A button, a box, a text, an image and an SVG can take `dblclick` there. `exact check` refuses it on every other element, such as a field, a list, a scroll view or a video. Menu, toolbar and status items do not send it.
 
 See [Motion and gestures](motion.md#gestures) for the gesture clauses, their defaults and examples of drag handles.
+
+### Start a pan at one side
+
+On the web, `-exact-pan-start` limits where the `pan` of an element can start. Give a side and a distance in pixels, such as `"inline-start 24px"`. The sides are `left`, `right`, `top`, `bottom`, `inline-start` and `inline-end`. This page opens a drawer from its leading edge, and closes it from anywhere:
+
+```contract
+component App:
+  state shift = 0
+  action pull(dx: number, dy: number):
+    shift = max(0, min(280, shift + dx))
+  action settle(vx: number, vy: number):
+    shift = shift + vx * 0.2 > 140 ? 280 : 0
+  view:
+    column width="100%" height="100%" touch-action="pan-y" translate=`${shift}px 0px`
+      pan=pull
+      panrelease=settle
+      -exact-pan-start=(shift > 0 ? "auto" : "inline-start 24px")
+      text "Inbox"
+```
+
+The distance is measured from the element's own box, where it is on the screen when the finger lands. `inline-start` is the left side in left-to-right text and the right side in right-to-left text. A pan that has started continues outside the strip. A drag that starts elsewhere runs no pan handler of this element, and a `pan` on an element around it can take the drag. `auto`, the default, starts the pan anywhere. Write each value as a literal, on the element with `pan` and without a `gesture`.
+
+`exact check` refuses `-exact-pan-start` on the other hosts. On iOS, macOS and Android, put `pan` on a narrow box along that side.
 
 ### Place a card beside the hovered element
 

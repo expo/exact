@@ -61,14 +61,30 @@ export function setProps() {}
 export function destroy() {}
 `;
 
-function publish(name, {title = 'One', offline = true, flags = [], source = pages(title, name === 'requests')} = {}) {
+/** A view that shows a file of `modules/web`. */
+const reader = `export const abi = 1;
+export const roster = {'demo-map': {}};
+export function create(tag, el) {
+  fetch(new URL('./words/en.txt', import.meta.url)).then(reply => reply.text(), () => 'Not available')
+    .then(text => { el.textContent = 'Words: ' + text; });
+  return el;
+}
+export function setProps() {}
+export function destroy() {}
+`;
+
+function publish(name, {title = 'One', offline = true, flags = [], source = pages(title, name === 'requests'),
+  modules = {'index.js': view}} = {}) {
   const app = join(dir, name + '-app'), out = join(dir, name);
   mkdirSync(join(app, 'modules/web'), {recursive: true});
   mkdirSync(join(app, 'assets'), {recursive: true});
   const host = offline === null ? {} : {host: {web: {offline}}};
   writeFileSync(join(app, 'app.json'), JSON.stringify({app: {id: 'dev.exact.field', name: 'Field'}, modules: ['demo-map'], ...host}));
   writeFileSync(join(app, 'app.contract'), source);
-  writeFileSync(join(app, 'modules/web/index.js'), view);
+  for (const [file, text] of Object.entries(modules)) {
+    mkdirSync(join(app, 'modules/web', file, '..'), {recursive: true});
+    writeFileSync(join(app, 'modules/web', file), text);
+  }
   writeFileSync(join(app, 'assets/mark.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>');
   const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app, '--out', out, '--json', ...flags], {cwd: root});
   expect(built.exitCode, built.stdout.toString() + built.stderr).toBe(0);
@@ -425,4 +441,88 @@ component App:
     await site.start();
   }
   await site.stop();
+}, 120000);
+
+const except = {offline: {except: ['modules/web/words']}};
+/** Opens the page whose view shows the words, and reads them. */
+async function words(context, site) {
+  const page = await open(context, site.url + '/map');
+  await page.getByRole('button', {name: 'Show'}).click();
+  return page.getByText('Words: ').textContent();
+}
+const storedWords = page => page.evaluate(async () =>
+  (await (await caches.open('exact-offline')).keys()).filter(({url}) => url.includes('/words/')).length);
+
+for (const engine of engines) test(`${engine} a file left out comes with its first use and stays through a new version`, async () => {
+  const name = `${engine}-later`, site = await origin();
+  // A file with the same bytes and another name is not taken for this one.
+  const modules = {'index.js': reader, 'words/de.txt': 'apple', 'words/en.txt': 'apple'};
+  site.publish(publish(name + '-one', {...except, modules}));
+  let context = await browser(name, engine);
+  const reopened = async () => {
+    await context.close();
+    context = await browser(name, engine);
+  };
+  const asked = () => site.requests.filter(url => url.includes('/words/')).length;
+  try {
+    const first = await open(context, site.url + '/');
+    await worker(first, 'active');
+    expect([asked(), await storedWords(first), first.errors]).toEqual([0, 0, []]);
+    await saved(name, engine);
+    await site.stop();
+    await reopened();
+    expect(await words(context, site)).toBe('Words: Not available');
+
+    await site.start();
+    expect(await words(context, site)).toBe('Words: apple');
+    const [page] = context.pages().slice(-1);
+    await until('the words are stored', async () => await storedWords(page) === 1);
+    expect(asked()).toBe(1);
+    await site.stop();
+    await reopened();
+    expect(await words(context, site)).toBe('Words: apple');
+
+    // The new script moves the words to another address.
+    await site.start();
+    const held = registrations(name), two = publish(name + '-two', {...except, title: 'Two', modules: {...modules, 'index.js': reader + '// 2'}});
+    const address = out => Object.keys(known(out)).find(file => file.endsWith('/words/en.txt'));
+    expect(address(two)).not.toBe(address(join(dir, name + '-one')));
+    site.publish(two);
+    await worker(await open(context, site.url + '/'), 'waiting');
+    await saved(name, engine, held);
+    await site.stop();
+    await reopened();
+    const last = await open(context, site.url + '/');
+    expect(await version(last)).toBe('Two');
+    expect(await words(context, site)).toBe('Words: apple');
+    await site.start();
+    await open(context, site.url + '/map');
+    await until('the copy of the first version is gone', async () => await storedWords(last) === 1);
+    expect(asked()).toBe(1);
+  } finally {
+    await context.close();
+    await site.stop();
+  }
+}, 120000);
+
+test('a file left out is not kept when the host changes it', async () => {
+  let changed = true;
+  const site = await origin((dist, req, res) => changed && req.url.includes('/words/')
+    ? res.writeHead(200, {'content-type': 'text/plain'}).end('pear') : plain(dist, req, res));
+  site.publish(publish('changed', {...except, modules: {'index.js': reader, 'words/en.txt': 'apple'}}));
+  const context = await browser('changed'), said = [];
+  context.on('serviceworker', worker => worker.on('console', message => said.push(message.text())));
+  try {
+    const page = await open(context, site.url + '/');
+    await worker(page, 'active');
+    expect(await words(context, site)).toBe('Words: pear');
+    await until('the worker says so', () => said.some(text => /words\/en\.txt: it is not as the build wrote it/.test(text)));
+    expect(await storedWords(page)).toBe(0);
+    changed = false;
+    expect(await words(context, site)).toBe('Words: apple');
+    await until('the words are stored', async () => await storedWords(page) === 1);
+  } finally {
+    await context.close();
+    await site.stop();
+  }
 }, 120000);

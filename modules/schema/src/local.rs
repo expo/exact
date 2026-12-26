@@ -1,5 +1,6 @@
 //! App-owned, single-slice module interfaces (LLP 1172.008.003 D1–D3).
 use super::*;
+use exact_plan_analysis::device::ICLOUD_GRANTS;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,7 +26,7 @@ mod apple;
 pub use apple::{
     apple_access, apple_provider, check_ios_background, icloud_container, ios_background_audio,
     ios_calls_requested, ios_entitlements, requests_background_audio, signs_entitlements,
-    AppleAccess, AppleAccessError, AppleProvider, CLOUDKIT, LAUNCH,
+    AppleAccess, AppleAccessError, AppleProvider, LAUNCH,
 };
 mod info_keys;
 pub use info_keys::info_keys;
@@ -68,6 +69,8 @@ struct Interface {
     push_line: Option<u32>,
 }
 
+#[path = "../../packages/dictionary/src/schema.rs"]
+pub mod dictionary;
 #[path = "../../packages/maps/src/schema.rs"]
 pub mod maps;
 #[path = "../../packages/barcode-scanner/src/schema.rs"]
@@ -158,9 +161,11 @@ pub fn native_packages(plan: &exact_plan::Plan) -> Result<BTreeMap<&str, &str>, 
 
 /// Both app-owned packages and linked standard providers use this namespace.
 pub fn provider_ids(plan: &exact_plan::Plan) -> impl Iterator<Item = &str> {
+    // The view and the calls of one provider are two extensions.
+    let mut seen = BTreeSet::new();
     plan.package_extensions()
         .into_values()
-        .filter(|id| id.starts_with("local/"))
+        .filter(move |id| id.starts_with("local/") && seen.insert(*id))
 }
 
 pub const PUSH_REQUIREMENT: &str = "requires notifications.push";
@@ -198,10 +203,11 @@ pub fn permits_temporary_files(manifest: &Value, name: &str) -> bool {
         .any(|line| !line.contains('\n') && GrantSet::parse(line).is_ok_and(|g| g.permits(&access)))
 }
 
-/// Whether the app grants this capability. The CloudKit line can name a container.
+/// Whether the app grants this capability. An iCloud line can name a container.
 pub fn approves(manifest: &Value, name: &str) -> bool {
     grant_lines(manifest).any(|line| {
-        line == name || (name == apple::CLOUDKIT && line.split_whitespace().next() == Some(name))
+        line == name
+            || (ICLOUD_GRANTS.contains(&name) && line.split_whitespace().next() == Some(name))
     })
 }
 
@@ -914,6 +920,7 @@ pub fn provider_interface(id: &str) -> &str {
             | device::PACKAGE_ID
             | local_auth::PACKAGE_ID
             | location::PACKAGE_ID
+            | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
             | scanner::PACKAGE_ID
             | translation::PACKAGE_ID),
@@ -938,7 +945,9 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | device::PACKAGE_ID
             | local_auth::PACKAGE_ID
             | location::PACKAGE_ID
+            | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
+            | scanner::PACKAGE_ID
             | translation::PACKAGE_ID => Some((name, id)),
             media::PACKAGE_ID if media::VIDEO_CALLS.contains(&name) => Some((name, id)),
             _ => None,
@@ -985,7 +994,10 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
                 matches!(target, "ios" | "android")
             }
             (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
-            (translation::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos"),
+            (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "web"),
+            (dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
+                matches!(target, "ios" | "macos")
+            }
             (NOTIFICATIONS, "local", SCHEDULE) => {
                 matches!(target, "ios" | "macos" | "android" | "linux")
             }
@@ -997,6 +1009,29 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             m.package.insert_str(0, "local/");
         }
     }
+}
+
+/// Completes the interface of a toolchain package that only the Apple hosts provide.
+fn apple_only(schema: &mut ModuleSchema, (binding, min_os): (&str, Option<&str>), elsewhere: &str) {
+    schema.kind = ModuleKind::FirstParty;
+    schema.version = env!("CARGO_PKG_VERSION").into();
+    let provider = &mut schema.providers[0];
+    provider.default_for_targets = vec![Target::Ios, Target::Macos];
+    provider.targets = Target::ALL
+        .into_iter()
+        .map(|target| {
+            let supported = provider.default_for_targets.contains(&target);
+            TargetSupport {
+                target,
+                supported,
+                min_os: min_os.filter(|_| supported).map(str::to_owned),
+                binding: supported.then(|| binding.into()),
+                refusal_reason: (!supported).then(|| elsewhere.into()),
+                predicates: vec![],
+                receipt_class: ReceiptClass::Unattended,
+            }
+        })
+        .collect();
 }
 
 pub fn browser_provider(
@@ -1038,6 +1073,16 @@ pub fn device_provider(
         schema,
         &[(device::CORE, device::CALLS)],
         include_bytes!("../../registry/declarations/device.json"),
+    )
+}
+
+pub fn dictionary_provider(plan: &exact_plan::Plan, id: &str) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        dictionary::schema(),
+        &[(dictionary::CORE, dictionary::CALLS)],
+        include_bytes!("../../registry/declarations/dictionary.json"),
     )
 }
 

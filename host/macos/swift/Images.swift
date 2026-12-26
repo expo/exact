@@ -1013,7 +1013,10 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       img, size: targetSize, tint: icon != nil || drawing.paint == nil ? effectiveTint : nil)
     {
       (symbolDrawing, currentImage) = (drawing, cg)
-      displayImage(img.size)
+      // Symbols of one font share its line height, so labels below a row of them line up.
+      let font = NSFont.systemFont(ofSize: drawing.pointSize, weight: drawing.weight)
+      let line = icon == nil ? (font.ascender - font.descender).rounded() : 0
+      displayImage(CGSize(width: img.size.width, height: max(img.size.height, line)))
     } else {
       // Keep the previous pixels visible but retry even if placement is unchanged.
       symbolDrawing = nil
@@ -1024,7 +1027,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   // rasterizing, so a crop only allocates pixels for the visible box.
   private func symbolRect(_ natural: CGSize, in box: CGRect) -> CGRect {
     guard natural.width > 0, natural.height > 0 else { return box }
-    let size = fittedSize(natural, in: box.size, fit: fit)
+    let size = fittedSize(natural, in: box.size, fit: [2, 3, 4, 5].contains(fit) ? fit : 2)
     return CGRect(
       origin: CGPoint(x: box.midX - size.width / 2, y: box.midY - size.height / 2), size: size)
   }

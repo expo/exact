@@ -298,6 +298,8 @@ impl MacosAppConfig {
                 })?;
             }
         }
+        reject_if!(macos.get("mcpHttp").is_some() && !config.store =>
+            "host.macos.mcpHttp requires host.macos.store. Supply a store.rs that opens LocalMcpHttp or remove mcpHttp.");
         if let Some(exceptions) = macos.get("appTransportSecurity") {
             config.transport_security = TransportSecurity::deserialize(exceptions)
                 .map_err(|e| format!("invalid host.macos.appTransportSecurity: {e}"))?;

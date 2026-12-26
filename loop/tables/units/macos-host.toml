@@ -121,6 +121,8 @@ paths = [
     "apple/scene/SearchOptions.swift",
     "apple/selection/GlyphLayout.swift",
     "modules/apple-runtime/ExactAppModules.swift",
+    "apple/vectors/swift/VectorDashes.swift",
+    "vector/tests/dashes",
     "apple/vectors/swift/VectorRecord.swift",
     "apple/swift/ScrollPositionAxes.swift",
     "apple/swift/ShareRequest.swift",

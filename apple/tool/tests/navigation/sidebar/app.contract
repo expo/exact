@@ -7,12 +7,18 @@ routes nav:
 component App:
   state extra = false
   state renamed = false
+  state due = false
+  state off = false
   action pick(name: string):
     nav = select(nav, name)
   action follow(url: string):
     nav = go(nav, url)
   action rename:
     renamed = !renamed
+  action speak:
+    due = !due
+  action block:
+    off = !off
   action insert:
     extra = !extra
   view:
@@ -29,6 +35,8 @@ component App:
                 scroll flex=1 min-height=0:
                   if e.name == "library":
                     link "Open Birds" href="/deck/birds" height=48
+                    button "Speak" press=speak height=48
+                    button "Block" press=block height=48
                   for row in range(60) key=row:
                     text `${e.name} ${row}` height=40
       row role="tablist" toolbarPlacement="sidebar-adaptable":
@@ -39,7 +47,7 @@ component App:
         button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library"):
           image "symbol:book"
           text (renamed ? "Decks" : "Library")
-        button role="tab" aria-controls="panel-review" aria-selected=(nav.tab == "review") press=pick("review"):
+        button role="tab" aria-label=(due ? "Cards due today" : "Cards to review") inert=off aria-controls="panel-review" aria-selected=(nav.tab == "review") press=pick("review"):
           image "symbol:checkmark"
           text "Review"
         button role="tab" aria-controls="panel-stats" aria-selected=(nav.tab == "stats") press=pick("stats"):

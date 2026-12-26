@@ -114,7 +114,7 @@ fn android_check_admits_dialog_detents_and_refuses_non_dialog_targets() {
   state compact = false
   view:
     column:
-      dialog id="sheet" closedby="any" navigationDetent=(compact ? "240" : "medium large") navigationGrabber=(compact ? "visible" : "auto"):
+      dialog id="sheet" aria-label="Sheet" closedby="any" navigationDetent=(compact ? "240" : "medium large") navigationGrabber=(compact ? "visible" : "auto"):
         text "Sheet"
 "#;
     let (ok, _) = run(
@@ -961,6 +961,7 @@ fn android_check_warns_about_each_keyboard_event_it_does_not_send() {
     main keycapture=pressed:
       input keydown=pressed submit=done aria-label="Guess"
       button "Hold" press=done keyup=pressed
+      column role="spinbutton" tabindex=0 keydown=pressed aria-label="Boxes" aria-valuenow="1"
       text last
 "#;
     let warned = |command| {

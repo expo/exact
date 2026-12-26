@@ -1169,8 +1169,9 @@ names: UIStepper, NSStepper, -exact-stepper
 
 `appearance="-exact-stepper"` draws an `input type="range"` as `UIStepper` or
 `NSStepper`. Its value is a number from `min` to `max`. A press moves it by `step`,
-and holding a button repeats until the last step. VoiceOver reads the name and the
-value, and adjusts it. The control shows no number, so show it beside:
+and holding a button repeats until the last step. `input` runs for each step and
+`change` once, when the button is let go. VoiceOver reads the name and the value,
+and adjusts it. The control shows no number, so show it beside:
 
 ```contract
 component App:
@@ -2005,7 +2006,8 @@ Contract has no camera tag. A camera is a view of a package.
 - For a live picture on iOS, macOS and the web, run `exact module install camera`. It adds
   `requestCamera()` and the view `camera-preview` as `local/camera`.
 - To read a QR code or barcode from the live picture on iOS and the web, list
-  `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`.
+  `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`. `facing="user"`
+  scans with the front camera.
 - To read one on more hosts, copy `modules/camera` from
   `apps/stocktake`. It works on iOS, macOS, Android, the web and Linux, and also needs the
   libraries that the README there names.

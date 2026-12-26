@@ -278,6 +278,24 @@ fn finite(value: f64) -> Option<f32> {
     value.is_finite().then_some(value)
 }
 
+/// The animations `text` names, each with the last `keyframes` rule of its name.
+#[cfg(not(exact_core_no_std))]
+pub fn named_animations(plan: &exact_plan::Plan, text: &str) -> Option<exact_motion::Animations> {
+    let mut animations = exact_motion::Animations::parse(text).ok()?;
+    if animations.0.len() > exact_motion::MAX_ANIMATIONS {
+        return None;
+    }
+    for animation in &mut animations.0 {
+        let row = plan
+            .keyframes
+            .iter()
+            .rev()
+            .find(|row| plan.str(row.name) == animation.name)?;
+        animation.keyframes = exact_motion::Keyframes::parse(plan.str(row.css)).ok()?;
+    }
+    Some(animations)
+}
+
 #[cfg(not(exact_core_no_std))]
 pub fn parse_keyframe_animation(
     plan: &exact_plan::Plan,
@@ -285,7 +303,7 @@ pub fn parse_keyframe_animation(
     value: &exact_plan::Value,
 ) -> Option<crate::Declaration> {
     use crate::Declaration;
-    use exact_motion::{Animations, Keyframes, Property};
+    use exact_motion::Property;
     use exact_plan::Value;
 
     if matches!(value, Value::Option(None)) {
@@ -298,28 +316,18 @@ pub fn parse_keyframe_animation(
     {
         return Some(Declaration::EmptyAnim(is_exit));
     }
-    let parsed = Animations::parse(text).ok()?;
+    let parsed = named_animations(plan, text)?;
     if parsed.0.is_empty() {
         return Some(Declaration::EmptyAnim(is_exit));
     }
-    if parsed.0.len() > exact_motion::MAX_ANIMATIONS {
-        return None;
-    }
     let mut entries = Vec::with_capacity(parsed.0.len());
-    for mut anim in parsed.0 {
+    for anim in parsed.0 {
         if anim.name.len() > u16::MAX as usize {
             return None;
         }
-        let row = plan
-            .keyframes
-            .iter()
-            .rev()
-            .find(|row| plan.str(row.name) == anim.name)?;
-        let kf = Keyframes::parse(plan.str(row.css)).ok()?;
-        if kf.0.len() > exact_motion::MAX_KEYFRAMES {
+        if anim.keyframes.0.len() > exact_motion::MAX_KEYFRAMES {
             return None;
         }
-        anim.keyframes = kf;
         if is_exit && (anim.paused || !anim.end_time().is_finite()) {
             return None;
         }

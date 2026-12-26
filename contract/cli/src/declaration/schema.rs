@@ -1,5 +1,6 @@
 //! Compiler input exported from a module schema.
 
+use contract_syntax::ast::vnext::EnumVocab;
 use contract_syntax::{FieldDefault, FieldLiteral, File, ModuleKind, Span};
 use exact_module_schema::local::{shader, webview, BROWSER_PROVIDER};
 use serde_json::{json, Value};
@@ -25,6 +26,16 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
             defaults.insert((shape.clone(), field.clone()), absent);
         }
     }
+    for (name, members) in super::object(&json["enums"]) {
+        let values = serde_json::from_value(members.clone()).map_err(|e| e.to_string())?;
+        let vocab = EnumVocab {
+            values,
+            default: None,
+            span,
+        };
+        let enums = &mut file.names.vnext_mut().enum_vocabs;
+        enums.insert(name.clone(), vocab);
+    }
     let mut add = |entry: &Value, slice: &str| -> Result<(), String> {
         let mut module = super::module(entry, package, json, span)?;
         if local {
@@ -43,7 +54,7 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
         let name = op["name"].as_str().ok_or("operation missing `name`")?;
         let slice = op["slice"].as_str().ok_or("operation missing `slice`")?;
         let options = &op["options"];
-        let kind = if local && op["readOnly"] == true {
+        let kind = if op["readOnly"] == true {
             "source"
         } else {
             "send"
