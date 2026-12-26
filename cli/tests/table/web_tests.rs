@@ -808,7 +808,6 @@ rotate portrait
 fold 130
 keyboard height 100
 await keyboard overlap
-resize 500x700
 screenshot "file.png"
 expect drag "id" has "text/plain" == "A"
 close
@@ -867,6 +866,7 @@ tap "id" mediasession "play"
         "ExpectRefusal",
         "ExpectNoFailures",
         "Reload",
+        "Resize",
         "ScreenshotRegion",
         "Scroll",
         "Tap",
