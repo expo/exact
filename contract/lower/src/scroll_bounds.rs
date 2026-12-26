@@ -163,11 +163,27 @@ pub(crate) fn sized_by_call(c: &Component, attrs: &[Attr]) -> bool {
 
 /// Refuses a `scroll` that nothing bounds and that a parent stacks, so it
 /// would grow with its content and never scroll.
-pub(crate) fn check(attrs: &[Attr], parents: Parents, span: Span) -> Result<(), LowerError> {
+pub(crate) fn check(
+    attrs: &[Attr],
+    is_doc: bool,
+    parents: Parents,
+    span: Span,
+) -> Result<(), LowerError> {
     let clips_y = attrs
         .iter()
         .any(|a| a.name == "overflow-y" && matches!(&a.value, Expr::Str(v, _) if v == "hidden"));
+    // On the web, a page-level `scroll document` with `overflow-y="visible"`
+    // intentionally grows with its content so the window scrolls and
+    // `position="sticky"` descendants stay sticky for the full document height.
+    let doc_visible = (is_doc
+        || attrs
+            .iter()
+            .any(|a| a.name == "document" && matches!(&a.value, Expr::Bool(true, _))))
+        && attrs
+            .iter()
+            .any(|a| a.name == "overflow-y" && is_keyword(&a.value, "visible"));
     if clips_y
+        || doc_visible
         || has_height_limit(attrs)
         || flex_bounds(attrs)
         || insets_bound(attrs, false)
