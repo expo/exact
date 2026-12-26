@@ -561,7 +561,7 @@ fi
 if [ "$has_native_views$has_local_calls" != "00" ]; then
     cargo_feature_flags="$cargo_feature_flags --features app-modules"
     # A `latest-value` stream sends each sample on as one that a later sample can replace.
-    if [ "$profile" != host-dev ] && ! grep -qs 'emit(out.finish(), true)' "$nv_stage/src/calls.kt"; then
+    if [ "$profile" != host-dev ] && ! grep -qs 'emit(.*, true)' "$nv_stage"/src/*.kt; then
         rustflags="--cfg exact_no_shared_streams $rustflags"
     fi
 fi

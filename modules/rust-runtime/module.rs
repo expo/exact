@@ -1,5 +1,6 @@
 //! What a host gives an app's Rust provider (LLP 1172.008.003 D3). The build compiles this file
 //! into the provider's own crate, whose lock belongs to the app, so it uses only `std`.
+#![allow(unexpected_cfgs)] // `exact_streams`, which the build of a module with a stream sets.
 use std::{
     any::Any,
     collections::BTreeMap,
@@ -11,6 +12,8 @@ use std::{
 pub struct Context<'a> {
     data_dir: &'a Path,
     cancelled: &'a AtomicBool,
+    #[cfg(exact_streams)]
+    pub(super) output: Option<std::sync::Arc<dyn super::stream::Output>>,
 }
 
 impl<'a> Context<'a> {
@@ -18,7 +21,16 @@ impl<'a> Context<'a> {
         Self {
             data_dir,
             cancelled,
+            #[cfg(exact_streams)]
+            output: None,
         }
+    }
+
+    /// The generated adapter passes it to the function that opens a stream.
+    #[cfg(exact_streams)]
+    pub(super) fn sender<T>(&self) -> Result<super::stream::Sender<T>, String> {
+        let output = self.output.clone().ok_or("this call opens no stream")?;
+        Ok(super::stream::Sender::new(output))
     }
 
     /// The package owns this directory. Merely resolving the path creates no files.
