@@ -290,20 +290,20 @@ pub struct SavedChildren<'a> {
     read: &'a core::cell::Cell<Option<Box<dyn core::any::Any>>>,
 }
 
-impl SavedChildren<'_> {
-    /// Only the fixed height, its percentage basis and padding can change.
-    /// The solver proved that no child depends on that basis when it saved the rows.
-    pub fn resized_scroll(&self) -> Option<(ChildList, Baselines, ScrollContent)> {
-        let mark = self.mark;
-        let &ScrollRows {
-            mut content,
-            mut baselines,
-            epoch,
-        } = mark.scroll.as_deref()?;
-        let obs = self.state.caches.observation(&self.node)?;
+impl crate::job::JobState {
+    /// The rows that `mark` saved, where they answer the question `next` too.
+    fn rows_at<'a>(
+        &self,
+        tree: &dyn LayoutTree,
+        mark: &'a Bookmark,
+        node: NodeKey,
+        next: &ConstraintSpace,
+    ) -> Option<&'a ScrollRows> {
+        let rows = mark.scroll.as_deref()?;
+        let obs = self.caches.observation(&node)?;
         // A parent may keep its placement while this port publishes new rows.
         // The replacement can supply the next move only if it owns this bookmark.
-        let replacement = self.state.patched_live.get(&self.node);
+        let replacement = self.patched_live.get(&node);
         if obs.accepted() != Some(mark.fragment)
             || obs.run_serial != mark.serial
             || obs.held.below()
@@ -313,19 +313,11 @@ impl SavedChildren<'_> {
         {
             return None;
         }
-        let arena = &self.state.arena;
-        let next = arena.space(self.space);
         let (_, Definite(true)) = next.fixed[1]? else {
             return None;
         };
-        let (mut children, padding, changed) = arena.with(mark.fragment, |f| {
-            if epoch != self.tree.epoch(self.node)
-                || f.provisional.is_some()
-                || f.children.len() != self.tree.children(self.node).len()
-            {
-                return None;
-            }
-            let mut prior = arena.space(f.key.0);
+        let stand = self.arena.with(mark.fragment, |f| {
+            let mut prior = self.arena.space(f.key.0);
             prior.fixed[1] = next.fixed[1];
             prior.percent_basis[1] = next.percent_basis[1];
             if matches!(
@@ -334,8 +326,44 @@ impl SavedChildren<'_> {
             ) {
                 prior.available[1] = next.available[1];
             }
-            (prior == next).then(|| (f.children.clone(), f.padding, f.key.1 != epoch))
-        })?;
+            rows.epoch == tree.epoch(node)
+                && f.provisional.is_none()
+                && f.children.len() == tree.children(node).len()
+                && prior == *next
+        });
+        stand.then_some(rows)
+    }
+
+    /// Whether the general solver answers `space` for a scroll container with the rows it saved,
+    /// at a cost that does not follow their number.
+    pub(crate) fn keeps_rows(
+        &self,
+        tree: &dyn LayoutTree,
+        (node, info): (NodeKey, &NodeInfo<'_>),
+        space: &ConstraintSpace,
+    ) -> bool {
+        let Some(mark) = self.bookmarks.get(&node) else {
+            return false;
+        };
+        let next = space.normalize_for(info.deps, info.hints);
+        self.rows_at(tree, mark, node, &next).is_some()
+    }
+}
+
+impl SavedChildren<'_> {
+    /// Only the fixed height, its percentage basis and padding can change.
+    /// The solver proved that no child depends on that basis when it saved the rows.
+    pub fn resized_scroll(&self) -> Option<(ChildList, Baselines, ScrollContent)> {
+        let arena = &self.state.arena;
+        let next = arena.space(self.space);
+        let &ScrollRows {
+            mut content,
+            mut baselines,
+            epoch,
+        } = self.state.rows_at(self.tree, self.mark, self.node, &next)?;
+        let (mut children, padding, changed) = arena.with(self.mark.fragment, |f| {
+            (f.children.clone(), f.padding, f.key.1 != epoch)
+        });
         if changed {
             let style = self.tree.style(self.node);
             let [top, right, bottom, left] = resolve_nonneg_edges(

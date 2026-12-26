@@ -94,6 +94,25 @@ fn a_native_button_keeps_the_size_of_the_largest_title_it_names() {
     assert_eq!(faces("", &format!("{computed}{branches}")), kept);
 }
 
+#[test]
+fn a_symbol_beside_the_titles_and_its_gap_count_once() {
+    let symbol = "\n        image \"symbol:search\"\n        text (shown ? hide : reveal)";
+    for direction in ["row", "column"] {
+        let own = faces("", &format!("flex-direction=\"{direction}\"{symbol}"));
+        let [reveal, hide, _, afficher] = own;
+        assert!(hide[0] < reveal[0] && reveal[0] < afficher[0], "{own:?}");
+        let titles = "-exact-sizing-titles=[hide, reveal]";
+        let named = faces(
+            "",
+            &format!("flex-direction=\"{direction}\" {titles}{symbol}"),
+        );
+        assert_eq!(named, [reveal, reveal, afficher, afficher]);
+    }
+    // The symbol takes its place beside the text.
+    let alone = faces("(shown ? hide : reveal)", "")[0][0];
+    assert!(faces("", symbol)[0][0] > alone + 10.);
+}
+
 /// The size of the one button in `view`, before and after its press.
 fn pressed(view: &str) -> [[f32; 2]; 2] {
     let source = format!(

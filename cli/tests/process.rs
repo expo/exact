@@ -16,6 +16,9 @@ mod app_folder;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[path = "process/linux.rs"]
 mod linux;
+#[cfg(target_os = "macos")]
+#[path = "process/macos_stopped.rs"]
+mod macos_stopped;
 #[path = "process/stdin.rs"]
 mod stdin;
 #[path = "process/test_server.rs"]
@@ -298,7 +301,7 @@ fn check_admits_the_editor_buffer_for_the_selected_host_or_preview() {
     let saved = "component App:\n  view:\n    text \"Hello\"";
     std::fs::write(dir.join("app.contract"), saved).unwrap();
     let edit = dir.join("edit");
-    // UIKit accepts blur. Contrast still exercises refusal of an unsupported value.
+    // iOS and Android accept a blur, so they refuse the value; the others refuse the property.
     std::fs::write(&edit, format!("{saved} filter=\"contrast(1.5)\"\n")).unwrap();
     for host in ["ios", "android", "macos", "--strict"] {
         let out = Command::new(env!("CARGO_BIN_EXE_exact"))
@@ -309,10 +312,9 @@ fn check_admits_the_editor_buffer_for_the_selected_host_or_preview() {
             .unwrap();
         let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(out.status.code(), Some(1), "{report}");
-        let capability = if host == "ios" {
-            "value.style.filter"
-        } else {
-            "style.filter"
+        let capability = match host {
+            "ios" | "android" => "value.style.filter",
+            _ => "style.filter",
         };
         assert_eq!(report["findings"][0]["actual"], capability);
         assert_eq!(report["findings"][0]["range"]["line"], 3);
@@ -779,9 +781,8 @@ fn ported_styles_and_actions_use_the_selected_host_and_grants() {
     };
     check("ios", false, Some(("command.copyText", "copyText")));
     check("ios", true, None);
-    for host in ["android", "macos"] {
-        check(host, true, Some(("style.filter", "filter")));
-    }
+    check("android", true, Some(("value.style.filter", "filter")));
+    check("macos", true, Some(("style.filter", "filter")));
 }
 
 #[test]

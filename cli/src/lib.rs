@@ -85,6 +85,7 @@ pub const APP_BUILDER: exact_session::cli::AppBuilder = exact_session::cli::AppB
             input.sources,
             &env,
             kept.as_ref(),
+            input.actor,
         )
     },
     rust: rust_answers,

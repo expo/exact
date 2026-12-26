@@ -63,6 +63,8 @@ pub mod reads;
     not(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))
 ))]
 mod reads;
+#[cfg(all(target_os = "linux", any(feature = "desktop", feature = "frames")))]
+mod shaped;
 #[cfg(any(feature = "pointing", all(target_os = "linux", feature = "desktop")))]
 mod snap;
 #[cfg(feature = "loopback")]
@@ -96,6 +98,8 @@ pub use exact_core_engine::{AudioEvent, AudioTrack};
 #[cfg(feature = "range-text")]
 pub use exact_core_engine::{ReplacementSelection, TextReplacement};
 pub use frame::{Frame, Picture, Rect};
+#[cfg(all(target_os = "linux", feature = "frames"))]
+pub use host::frames;
 #[cfg(feature = "headless")]
 pub use host::headless;
 pub use host::{After, Calls, Host, Http, Keyboard, Leave, Pictures, Search, TOUCH_SLOP};

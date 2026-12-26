@@ -114,7 +114,9 @@ fn run() -> Result<()> {
             flag("gestures", host::needs_gestures(&plan));
             flag(
                 "tap_positions",
-                plan.uses_tap_positions() || plan.reads_mouse_record(),
+                plan.uses_tap_positions()
+                    || plan.reads_mouse_record()
+                    || exact_core_link::plan_uses_context_menus(&plan),
             );
             flag("text_root", host::is_fixed_text(&plan));
             flag("viewport_scheme", host::reads_viewport_scheme(&plan));

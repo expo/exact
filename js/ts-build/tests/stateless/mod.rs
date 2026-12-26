@@ -73,27 +73,34 @@ fn seeded_only_stateless_bytecode_admits_computed_keys() {
         let refusal = result.unwrap_err();
         assert!(refusal.contains("[<dynamic>]"), "{refusal}");
     }
-    for kept in [None, Some(&Default::default())] {
-        let hostless = exact_js_ts_build::calls::compile_hostless(
+    let device = |release, actor| {
+        exact_js_ts_build::calls::compile_app(
+            req.app_dir,
+            req.contract_dts,
+            req.expected_sources,
+            release,
+            &env,
+            actor,
+        )
+    };
+    let hostless = |kept, actor| {
+        exact_js_ts_build::calls::compile_hostless(
             req.app_dir,
             req.contract_dts,
             req.expected_sources,
             &env,
             kept,
+            actor,
         )
-        .unwrap();
-        assert!(hostless.starts_with(b"XSC1"));
+    };
+    assert!(device(true, &[]).unwrap().starts_with(b"XSC1"));
+    let stateless = device(false, &[]).unwrap();
+    for kept in [None, Some(&Default::default())] {
+        assert!(hostless(kept, &[]).unwrap() == stateless);
+        let refusal = hostless(kept, req.expected_sources).unwrap_err();
+        assert_eq!(refusal, device(false, req.expected_sources).unwrap_err());
+        assert!(refusal.contains("[<dynamic>]"), "{refusal}");
     }
-    let ibc = exact_js_ts_build::calls::compile_app(
-        req.app_dir,
-        req.contract_dts,
-        req.expected_sources,
-        true,
-        &env,
-        &[],
-    )
-    .unwrap();
-    assert!(ibc.starts_with(b"XSC1"));
     let [esm, manifest, hex] = driver_output(serde_json::json!({
         "app_dir": req.app_dir, "contract_dts": req.contract_dts,
         "sources": req.expected_sources, "dev": false,

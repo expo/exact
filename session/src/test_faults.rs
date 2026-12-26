@@ -64,6 +64,15 @@ impl Failure {
     }
 }
 
+/// Whether a request got this reply instead of what the app asked for.
+pub fn refused(reply: &Reply) -> bool {
+    match reply {
+        Reply::Failed { .. } | Reply::Called(Err(_)) => true,
+        Reply::Response { status, .. } => !(200..300).contains(status),
+        _ => false,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Hit {
     pub work: Work<CapabilityInfo>,
@@ -525,6 +534,9 @@ pub(crate) struct Table {
     pub secret_headers: BTreeMap<Ticket, String>,
     /// Requests this launch refused because the case's store lacks their secret.
     pub unsigned: BTreeSet<Ticket>,
+    /// The calls that the session actor answered, and whether the last request before the answer
+    /// failed. Another call can have made that request.
+    pub settled: BTreeMap<Ticket, bool>,
     modules: Vec<String>,
     /// The sources that read the clipboard, which in a test holds only what the app copied.
     clipboard_reads: HashMap<String, Shape>,
@@ -699,6 +711,7 @@ impl Table {
         self.accounts = offline_account(plan)?;
         self.secret_headers.clear();
         self.unsigned.clear();
+        self.settled.clear();
         let mut sources = plan.sources.iter();
         if let Some(row) = sources.find(|row| plan.str(row.name) == "exactAccount") {
             if self.secrets.signed_in()? {

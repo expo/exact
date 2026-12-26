@@ -417,14 +417,16 @@ component App:
 #[test]
 fn copy_text_says_why_nothing_was_copied() {
     crate::tests::run_js(&format!(
-        "{}const written=[],said=[];console.error=(...words)=>said.push(words.join(' '));
+        "const r={{}};{}const written=[],said=[];console.error=(...words)=>said.push(words.join(' '));
 const turn=()=>new Promise(done=>setTimeout(done));
 const clipboard=value=>Object.defineProperty(globalThis,'navigator',{{value:{{clipboard:value}},configurable:true}});
 clipboard({{writeText:async text=>{{written.push(text);}}}});copyText('tea');await turn();
 if(written.join()!=='tea'||said.length)throw Error('copied: '+written+said);
 clipboard({{writeText:async()=>{{throw Error('no focus');}}}});copyText('tea');await turn();
 clipboard(undefined);copyText('tea');await turn();
-if(said.length!==2||!said.every(words=>words.includes('copyText copied nothing')))throw Error(said.join());",
+if(said.length!==2||!said.every(words=>words.includes('copyText copied nothing')))throw Error(said.join());
+r._copying={{clipboardData:{{setData:(type,text)=>written.push(type,text)}},preventDefault:()=>written.push('kept')}};
+copyText('cell');if(written.join()!=='tea,text/plain,cell,kept'||said.length!==2)throw Error('copying: '+written+said);",
         include_str!("copy-text.js")
     ));
 }
@@ -1234,12 +1236,13 @@ component App:
 }
 
 #[test]
-fn translate_and_filter_transitions_print_as_css() {
+fn translate_filter_and_transform_transitions_print_as_css() {
     let html = crate::expr_tests::build(
         r#"component App:
   view:
     column translate="10px 0px" transition="translate 200ms ease":
       text "Hi" filter="blur(4px)" transition="filter 200ms ease"
+      box transform="skewX(-3deg) scaleY(1.06)" transition="transform 300ms ease"
 "#,
     )
     .unwrap();
@@ -1248,6 +1251,8 @@ fn translate_and_filter_transitions_print_as_css() {
         "transition:translate 0.2s ease 0s;",
         "filter:blur(4px);",
         "transition:filter 0.2s ease 0s;",
+        "transform:skewX(-3deg) scale(1, 1.06);",
+        "transition:transform 0.3s ease 0s;",
     ] {
         assert!(html.contains(css), "{css} missing from {html}");
     }

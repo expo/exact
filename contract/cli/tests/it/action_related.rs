@@ -208,12 +208,11 @@ fn all_event_payload_arities_share_the_lowering_rule() {
         contract_analyze::handler_arity("reorderdrop", 0),
         Some(2..=3)
     );
-    // `input` and `change` carry their value, then optionally the `InputEvent`.
-    for event in ["input", "change"] {
+    // `input`, `change` and `hover` carry their value, then optionally their event record.
+    for event in ["input", "change", "hover"] {
         assert_eq!(contract_analyze::handler_arity(event, 0), Some(1..=2));
     }
     for (event, count) in [
-        ("hover", 1),
         ("timeupdate", 1),
         ("durationchange", 1),
         ("pan", 2),

@@ -218,7 +218,7 @@ pub fn fixed_transition(rows: &exact_motion::Transitions) -> bool {
     rows.0.iter().any(|t| {
         matches!(
             t.property,
-            All | Filter | Property(Translate | Rotate | Scale)
+            All | Filter | Transform | Property(Translate | Rotate | Scale)
         )
     })
 }

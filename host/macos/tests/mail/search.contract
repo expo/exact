@@ -24,13 +24,21 @@ component App:
   state localSearch = false
   state term = ""
   state scope = "current"
+  state indexing = true
+  state settling = false
   state pending = false
   state added = false
+  task ready when settling:
+    after(1000, indexed)
   action choose(value: string):
     scope = value
     pending = true
   action finish:
     pending = false
+  action index:
+    settling = true
+  action indexed:
+    indexing = false
   action clear:
     term = ""
   action add:
@@ -117,6 +125,7 @@ component App:
             if localSearch:
               text scope testId="chosen"
               button "Finish" press=finish testId="finish"
+              button "Index" press=index testId="index"
             column id="page-results" flex=1 min-height=0:
               if localSearch:
                 if pending:

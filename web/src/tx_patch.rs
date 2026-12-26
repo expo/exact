@@ -39,13 +39,13 @@ pub(crate) struct First {
 
 impl First {
     /// The history entry of a page can record a router with another address or another stack than
-    /// the markup shows. Nor does the markup know a reply that the browser kept, a parameter, a
-    /// query, a fragment, or a path that was not found. A split document selects its rows before
-    /// this point.
+    /// the markup shows, and a server can have rendered the markup. Nor does the markup know a reply
+    /// that the browser kept, a parameter, a query, a fragment, or a path that was not found. A split
+    /// document selects its rows before this point.
     pub fn new(
         plan: &Plan,
         boot: &mut crate::tx_lazy::Boot,
-        [routed, kept, guards]: [bool; 3],
+        [routed, kept, guards, answers]: [bool; 4],
     ) -> Self {
         let reopens = routed && !plan.facts.tx_split;
         boot.reads_address = reopens && crate::url_inputs::opens(plan);
@@ -56,7 +56,8 @@ impl First {
             .map(|i| plan.str(plan.routes[i].name));
         let lost = crate::resource::quote(lost.unwrap_or_default());
         let reopen = reopens.then(|| {
-            format!("historyEntry().getState()?.router{stored}||(t=>t[5]||t[4].join('')||t[2].includes('?')||t[1]==={lost})(routeTop())")
+            let arrived = pick(answers, "arrived||");
+            format!("{arrived}historyEntry().getState()?.router{stored}||(t=>t[5]||t[4].join('')||t[2].includes('?')||t[1]==={lost})(routeTop())")
         });
         Self {
             kept,

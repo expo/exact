@@ -4,11 +4,11 @@ use super::*;
 fn system_scheme_reaches_the_first_and_next_frames_on_both_owners() {
     use crate::captured::{both, exact_links_create_deferred};
     let bytes = contract::compile(
-        r#"type Prefs = { prefersColorScheme: string, screenReader: string, safeAreaTop: number }
+        r#"type Prefs = { prefersColorScheme: string, screenReader: string, displayMode: string, safeAreaTop: number }
 component App:
   resource vp = exactViewport() as shape Prefs
   view:
-    text `${vp.prefersColorScheme}:${vp.screenReader}:${vp.safeAreaTop}`
+    text `${vp.prefersColorScheme}:${vp.screenReader}:${vp.safeAreaTop}:${vp.displayMode}`
 "#,
     )
     .unwrap()
@@ -53,12 +53,20 @@ component App:
             let wake = worker.then(|| attach_wake(raw));
             let mut scene = exact_scene::Snapshot::default();
             let samples = [
-                (Some((true, None)), 12., "dark:unknown:12"),
-                (Some((false, Some(false))), 12., "light:off:12"),
-                (Some((false, Some(true))), 12., "light:on:12"),
-                (Some((true, None)), 12., "dark:on:12"),
-                (None, 18., "dark:on:18"),
-                (Some((true, Some(false))), 18., "dark:off:18"),
+                (Some((true, None, false)), 12., "dark:unknown:12:browser"),
+                (
+                    Some((false, Some(false), false)),
+                    12.,
+                    "light:off:12:browser",
+                ),
+                (
+                    Some((false, Some(true), true)),
+                    12.,
+                    "light:on:12:fullscreen",
+                ),
+                (Some((true, None, true)), 12., "dark:on:12:fullscreen"),
+                (None, 18., "dark:on:18:fullscreen"),
+                (Some((true, Some(false), false)), 18., "dark:off:18:browser"),
             ];
             for (index, (scheme, top, expected)) in samples.into_iter().enumerate() {
                 let safe = SafeAreaInsets {
@@ -66,7 +74,7 @@ component App:
                     ..Default::default()
                 };
                 let status = match scheme {
-                    Some((dark, reader)) => report(
+                    Some((dark, reader, fullscreen)) => report(
                         raw,
                         390.,
                         700.,
@@ -81,6 +89,7 @@ component App:
                         dark,
                         reader.is_some(),
                         reader == Some(true),
+                        fullscreen,
                     ),
                     None => geometry(
                         raw,

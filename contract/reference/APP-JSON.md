@@ -392,7 +392,7 @@ The manifest cannot scope a standard package grant to a URL origin or path prefi
 
 ### Named TypeScript sources
 
-[`dataActor`](#data-build-and-run) is available only in development builds. Release builds refuse it. Use the CLI built from source on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build macos`. For a device, `exact build ios --sdk device --unsigned` produces a bundle for separate signing. Shared hosts and `exact test` refuse the declaration.
+[`dataActor`](#data-build-and-run) is available only in development builds. Release builds refuse it. Use the CLI built from source on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build macos`. For a device, `exact build ios --sdk device --unsigned` produces a bundle for separate signing. `exact test` runs it. Shared hosts, `exact open` and `exact verify` refuse the declaration.
 
 By default, each native `app.ts` call starts with fresh module state. Grant `clock` for `Date` and `crypto.random` for `crypto.getRandomValues`, `crypto.randomUUID` and `crypto.subtle.digest`. Put the grant lines in one string literal or a template without interpolation.
 
@@ -407,7 +407,7 @@ For an app that calls a named TypeScript source, `exact check ios`, `exact check
 
 A `net.fetch` grant does not add a global `fetch`. For HTTP reads, declare a [Contract source](../../web/DATA.md#data-layers-and-appts). In `exact dev ios`, a standalone iOS or macOS app without a collection, or an Android, Linux or Windows app, you can [import `fetch` from `exact:http`](../../docs/site/pages/typescript.md#what-a-function-can-use). Declare a matching `net.fetch` grant in `app.ts`.
 
-A stateless call can issue a request only for a non-durable mutation sent by an action. The [session actor](../../docs/site/pages/typescript.md#share-typescript-state-across-calls) can request on any one-shot call from its sources, with one request in flight at a time. To [send an app file](../../docs/site/pages/typescript.md#send-an-app-file) with `exactBodyFrom`, add an `fs.read` grant for its path beside the `net.fetch` grant. With `dataActor`, every function in `app.ts` uses `await fetch(url, options)`.
+A stateless call can issue a request only for a non-durable mutation sent by an action. The [session actor](../../docs/site/pages/typescript.md#share-typescript-state-across-calls) can request on any one-shot call from its sources, with up to eight requests out at once. To [send an app file](../../docs/site/pages/typescript.md#send-an-app-file) with `exactBodyFrom`, add an `fs.read` grant for its path beside the `net.fetch` grant. With `dataActor`, every function in `app.ts` uses `await fetch(url, options)`.
 
 ### Data module grants
 
@@ -502,6 +502,7 @@ export const grants = 'device.geolocation-approximate locationPurpose';
 - `device.attestation`: no iOS key or Android permission.
 - `device.age-range`: no iOS key or Android permission.
 - `device.shareplay`: no iOS key or Android permission.
+- `device.cloudkit`: no iOS key or Android permission.
 - `device.live-activities`: iOS `NSSupportsLiveActivities`.
 - `device.tracking <key>`: iOS `NSUserTrackingUsageDescription`.
 - `device.alarms <key>`: iOS `NSAlarmKitUsageDescription`; Android `SCHEDULE_EXACT_ALARM`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `WAKE_LOCK`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SYSTEM_EXEMPTED`.

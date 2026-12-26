@@ -89,7 +89,10 @@ pub(crate) fn android(plan: &Plan, binding: &BindingsRow, value: &Value) -> Opti
             return None;
         }
     }
-    Some(declaration)
+    // The canvas blurs a picture. It draws no shadow of what a picture covers.
+    let shadow =
+        binding.is_style(StyleId::Filter) && matches!(declaration, Declaration::Shadows(_));
+    (!shadow).then_some(declaration)
 }
 
 fn caret_role(plan: &Plan, word: &str) -> Option<u8> {

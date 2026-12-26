@@ -581,9 +581,6 @@ fn counter() -> (Host<(), impl Http>, Target) {
 "#,
     )
     .unwrap();
-    #[cfg(feature = "reader-trial")]
-    let provider = reader::Documents::default();
-    #[cfg(not(feature = "reader-trial"))]
     let provider = ();
     let host = Host::boot(plan, "/", (), provider, (240, 96)).unwrap();
     let go = target(&host, "go");

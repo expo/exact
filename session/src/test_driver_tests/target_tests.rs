@@ -1,0 +1,283 @@
+//! `exact test --target`: one platform for `use … by platform` and `exactPage().platform`.
+use super::*;
+
+const APP: &str = r#"use { ExtLink } from "./links.contract" by platform
+type Host = { platform: string }
+
+component App:
+  resource host = exactPage() as shape Host
+  view:
+    column:
+      text host.platform testId="page-platform"
+      if host.platform == "macos":
+        text "arm" testId="macos-arm"
+      text formatShortcut("Mod+K") testId="keys"
+      ExtLink(url="https://example.com")
+"#;
+const SHARED: &str = r#"component ExtLink(url: string):
+  view:
+    text "shared" testId="impl"
+"#;
+const NATIVE: &str = r#"use { openBrowser, BrowserResult } from "{scope}/in-app-browser"
+
+component ExtLink(url: string):
+  mutation reply as shape BrowserResult
+  derive closed = match reply { case some(r) => r.dismissed, case none => false }
+  action go:
+    send reply = openBrowser(url=url)
+  view:
+    column:
+      button "macos-native" press=go testId="impl"
+      if closed:
+        text "closed" testId="closed"
+"#;
+const MACOS: &str = r#"test "macos":
+  answer call "openBrowser" with {"dismissed":true}
+  expect text "page-platform" == "macos"
+  expect text "impl" == "macos-native"
+  expect tree has "macos-arm"
+  expect text "keys" == "⌘K"
+  tap "impl"
+  expect text "closed" == "closed"
+"#;
+const WEB: &str = r#"test "web":
+  expect text "page-platform" == "web"
+  expect text "impl" == "shared"
+  expect tree missing "macos-arm"
+  expect text "keys" == "Ctrl+K"
+"#;
+
+fn app(tests: &str, more: &[(&str, &str)]) -> Dir {
+    let dir = Dir::fresh().unwrap();
+    let manifest = r#"{"app":{"id":"example.testplat","name":"TestPlat"},"packages":["{scope}/in-app-browser"]}"#;
+    let files = [
+        ("app.json", manifest),
+        ("app.contract", APP),
+        ("links.contract", SHARED),
+        ("links.macos.contract", NATIVE),
+        ("app.test.contract", tests),
+    ];
+    for (name, text) in files.iter().chain(more) {
+        std::fs::write(dir.0.join(name), text.replace("{scope}", "@exact")).unwrap();
+    }
+    dir
+}
+
+fn on(dir: &Dir, host: Option<&'static str>, targets: &[&str]) -> exact_op::Outcome {
+    let targets = targets.iter().map(ToString::to_string).collect();
+    let mut request = request(&dir.0, "app.test.contract");
+    request.host = host;
+    request.args = [("target", Some(exact_op::Arg::Strings(targets)))].into();
+    crate::cli::authored_test(&request)
+}
+
+fn failed(outcome: &exact_op::Outcome) -> Vec<String> {
+    assert!(!outcome.result.is_null(), "{:?}", outcome.findings);
+    failures(outcome).into_iter().flat_map(|(_, f)| f).collect()
+}
+
+#[test]
+fn a_target_chooses_the_file_and_the_page_answer_together() {
+    let dir = app(MACOS, &[]);
+    let passed = on(&dir, None, &["macos"]);
+    assert!(passed.findings.is_empty(), "{:?}", passed.findings);
+    assert_eq!(passed.text, "macos: 1 tests, 0 failed");
+    // Without the package's file, the statement names a call that the program does not have.
+    let web = on(&dir, None, &["web"]);
+    assert!(web.findings[0]
+        .message
+        .contains("undeclared app source \"openBrowser\""));
+
+    // A failure looks for the name in the files of its own platform.
+    let closed = MACOS.replace("  tap \"impl\"\n", "");
+    let failures = failed(&on(&app(&closed, &[]), None, &["macos"]));
+    let hint = "\"closed\" (the source has it; it is not on screen at this step)";
+    assert!(failures[0].contains(hint), "{failures:?}");
+
+    // Each half can fail alone.
+    let shared = APP.replace(" by platform", "");
+    let macos = MACOS.lines().filter(|line| !line.contains("openBrowser"));
+    let macos = macos.take(5).collect::<Vec<_>>().join("\n") + "\n";
+    let faults = [
+        (shared, ["\"impl\"", "shared"]),
+        (
+            APP.replace("text host.platform", "text \"web\""),
+            ["\"page-platform\"", "web"],
+        ),
+    ];
+    for (source, names) in faults {
+        let failures = failed(&on(
+            &app(&macos, &[("app.contract", &source)]),
+            None,
+            &["macos"],
+        ));
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(
+            names.iter().all(|n| failures[0].contains(n)),
+            "{failures:?}"
+        );
+    }
+}
+
+/// `app` with a file for the web beside the shared one.
+fn web_file(tests: &str) -> Dir {
+    let own = SHARED.replace("shared", "web-own");
+    app(tests, &[("links.web.contract", &own)])
+}
+
+#[test]
+fn without_a_target_every_machine_loads_the_shared_file_and_answers_as_the_web() {
+    let dir = web_file(WEB);
+    let outcome = exact_test(&dir.0, "app.test.contract");
+    assert!(outcome.findings.is_empty(), "{:?}", outcome.findings);
+    let dir = web_file(&WEB.replace("shared", "web-own"));
+    let outcome = on(&dir, None, &["web"]);
+    assert!(outcome.findings.is_empty(), "{:?}", outcome.findings);
+}
+
+#[test]
+fn a_session_without_a_host_answers_as_the_web() {
+    let dir = web_file(WEB);
+    for mode in [CompileMode::Development, CompileMode::Verification] {
+        let tests = parse(&dir.0, WEB, mode).unwrap();
+        let ran = run(
+            &dir.0,
+            crate::built_carrier(),
+            &tests[0],
+            mode,
+            |_, result| Ok(messages(result.assertions)),
+        );
+        assert_eq!(ran.unwrap().0, [""; 0]);
+    }
+}
+
+#[test]
+fn several_targets_run_the_suite_once_each_and_name_every_line() {
+    let dir = app(MACOS, &[]);
+    let source = MACOS.lines().filter(|line| !line.contains("openBrowser"));
+    let source = source.take(3).collect::<Vec<_>>().join("\n") + "\n";
+    std::fs::write(dir.0.join("app.test.contract"), &source).unwrap();
+    std::fs::write(dir.0.join("more.test.contract"), &source).unwrap();
+    let mut request = request(&dir.0, "app.test.contract");
+    request.more = vec!["more.test.contract".into(), "absent.test.contract".into()];
+    let targets = ["macos", "ios", "macos"].map(String::from).to_vec();
+    request.args = [("target", Some(exact_op::Arg::Strings(targets)))].into();
+    let out = crate::cli::authored_test(&request);
+    let lines: Vec<_> = out.text.lines().collect();
+    assert_eq!(lines.len(), 8, "{lines:?}");
+    let named = |text: &str, at: usize, of: usize| {
+        text.starts_with(if at < of / 2 { "macos: " } else { "ios: " })
+    };
+    assert!(lines
+        .iter()
+        .enumerate()
+        .all(|(at, line)| named(line, at, 8)));
+    assert_eq!(
+        lines[3],
+        "macos: 2 tests, 0 failed, 1 of 3 files did not run"
+    );
+    assert_eq!(lines[7], "ios: 2 tests, 2 failed, 1 of 3 files did not run");
+    let known = |f: &exact_diag::Diagnostic| {
+        f.message.starts_with("macos: ") || f.message.starts_with("ios: ")
+    };
+    assert!(out.findings.iter().all(known), "{:?}", out.findings);
+    let rows = out.result["tests"].as_array().unwrap();
+    let platforms: Vec<_> = rows.iter().map(|row| row["platform"].clone()).collect();
+    assert_eq!(platforms, ["macos", "macos", "ios", "ios"]);
+}
+
+#[test]
+fn every_platform_of_by_platform_is_a_target() {
+    for &platform in contract::MODULE_TARGETS {
+        let own = SHARED.replace("shared", "own");
+        let file = format!("links.{platform}.contract");
+        let tests = format!(
+            "test \"own\":\n  expect text \"page-platform\" == \"{platform}\"\n  expect text \"impl\" == \"own\"\n"
+        );
+        let out = on(&app(&tests, &[(&file, &own)]), None, &[platform]);
+        assert!(out.findings.is_empty(), "{platform}: {:?}", out.findings);
+    }
+}
+
+#[test]
+fn a_target_that_cannot_run_is_refused() {
+    let dir = app(WEB, &[]);
+    let refused = |host, targets: &[&str]| {
+        let out = on(&dir, host, targets);
+        assert!(out.result.is_null());
+        assert_eq!(out.findings[0].id, "cli.argument-malformed");
+        out.findings[0].message.clone()
+    };
+    assert_eq!(
+        refused(None, &["ios", "mac"]),
+        "`--target` takes one of ios, macos, tvos, android, web, linux, windows, not `mac`"
+    );
+    assert!(refused(Some("web"), &["web"]).contains("leave out `--target`"));
+}
+
+#[test]
+fn the_web_takes_the_options_that_only_its_publisher_takes() {
+    let json = r#"{"app":{"id":"example.testplat","name":"TestPlat"},"packages":["{scope}/in-app-browser"],
+        "web_routes":{"transition":"slide"},"event_streams":{"message":{"on_event":"received"}}}"#;
+    let source = r#"type Message = { text: string }
+source chat() -> Message:
+  url "https://chat.example/messages"
+component App:
+  state history = ""
+  resource message = chat() as shape Message else empty()
+  action received:
+    history = history + message.text
+  view:
+    text history testId="history"
+"#;
+    let tests = r#"answer events "message" with [at 1 {"text":"Hi"}] close at 2
+test "stream":
+  clock +2
+  expect text "history" == "Hi"
+"#;
+    let dir = app(tests, &[("app.json", json), ("app.contract", source)]);
+    for targets in [&["web"][..], &[]] {
+        let out = on(&dir, None, targets);
+        assert!(out.findings.is_empty(), "{:?}", out.findings);
+    }
+    let macos = on(&dir, None, &["macos"]);
+    let why = &macos.findings[0].message;
+    assert!(why.contains("requires the web publisher"), "{why}");
+}
+
+#[test]
+fn a_target_refuses_an_attribute_that_its_host_does_not_support() {
+    let source = r#"component App:
+  view:
+    textarea value="x" aria-label="Note" keyboardDismissMode="on-drag" testId="note"
+"#;
+    let tests = "test \"note\":\n  expect tree has \"note\"\n";
+    let dir = app(tests, &[("app.contract", source)]);
+    let ios = on(&dir, None, &["ios"]);
+    assert!(ios.findings.is_empty(), "{:?}", ios.findings);
+    let macos = on(&dir, None, &["macos"]);
+    let why = &macos.findings[0].message;
+    assert!(why.contains("`macos` cannot dismiss the keyboard"), "{why}");
+    let mut rows = macos.result["tests"].as_array().unwrap().iter();
+    assert!(rows.all(|row| row["passed"] != true), "{}", macos.result);
+}
+
+#[test]
+fn a_target_that_the_app_leaves_out_of_host_is_named() {
+    let host = r#"{"app":{"id":"example.testplat","name":"TestPlat"},"packages":["{scope}/in-app-browser"],"host":{"ios":{}}}"#;
+    let dir = app(MACOS, &[("app.json", host)]);
+    let out = on(&dir, None, &["macos"]);
+    assert_eq!(failed(&out), [""; 0]);
+    let [finding] = &out.findings[..] else {
+        panic!("{:?}", out.findings)
+    };
+    assert_eq!(finding.severity, exact_diag::Severity::Warning);
+    assert!(finding
+        .message
+        .starts_with("macos: `host` in app.json names ios, not macos."));
+    // The tests ran, so nothing is lost.
+    assert_eq!(finding.lost, None);
+    // The run without a target tests the shared files of an app for any platform.
+    std::fs::write(dir.0.join("app.test.contract"), WEB).unwrap();
+    assert!(exact_test(&dir.0, "app.test.contract").findings.is_empty());
+}

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { PROVIDER_LIBRARY, scanCargoManifestText, scanRepoReloadPolicy, scanSourceText } from '../policy.mjs';
+import { PROVIDER_LIBRARY, SYSTEM_LIBRARY, scanCargoManifestText, scanRepoReloadPolicy, scanSourceText } from '../policy.mjs';
 
 const REPO = resolve(import.meta.dir, '../../..');
 
@@ -78,6 +78,25 @@ describe('LLP 1229 static policy & zero-release-bytes containment', () => {
     ]) {
       expect(kinds(elsewhere)).toEqual(['library-path']);
     }
+  });
+
+  test("W1 seeded changes to the loader of the system's web view are refused", () => {
+    const loader = readFileSync(join(REPO, SYSTEM_LIBRARY), 'utf8');
+    const kinds = (text, file = SYSTEM_LIBRARY) => [...new Set(scanSourceText(file, text).map(v => v.kind))];
+    const changed = (from, to) => {
+      expect(loader.split(from).length).toBe(2);
+      return loader.replace(from, to);
+    };
+    expect(kinds(loader)).toEqual([]);
+    expect(kinds(loader, 'host/linux/src/desktop/reader.rs')).toEqual(['forbidden-dlopen']);
+    const load = 'let library = libloading::Library::new(name)?;';
+    expect(kinds(changed(load, `${load} let newer = libloading::Library::new(path)?;`))).toEqual(['second-library-load']);
+    expect(kinds(changed(load, `${load} unsafe { dlopen(path, 1) };`))).toEqual(['second-library-load']);
+    expect(kinds(changed('std::mem::forget(library);', 'drop(library);'))).toEqual(['library-unload']);
+    expect(kinds(changed("name: &'static str", 'name: &Path'))).toEqual(['library-path']);
+    const manifest = '[dependencies]\nlibloading = "0.8"\n';
+    expect(scanCargoManifestText('host/linux/Cargo.toml', manifest)).toEqual([]);
+    expect(scanCargoManifestText('host/macos/Cargo.toml', manifest).length).toBe(1);
   });
 
   test('W1 seeded DevCallExported verifies every dev-reload Wasm export is listed in CHECK_ONLY.exports and gated in exports.rs', () => {

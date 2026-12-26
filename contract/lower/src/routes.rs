@@ -173,6 +173,78 @@ pub(super) fn detents(row: &contract_syntax::RouteDecl, android: bool) -> Option
 }
 
 impl Lowerer<'_> {
+    /// Synthesize navigation IR props from declarative `routes` when not authored explicitly (LLP 1212 D2/D3).
+    pub(super) fn bind_navigation(
+        &mut self,
+        first_root: bool,
+        span: Span,
+        scope: &Scope,
+        locals: u16,
+        bindings: &mut Vec<BindingsRow>,
+        origins: &mut Option<Vec<Origin>>,
+    ) -> Result<(), LowerError> {
+        let has_prop = |rows: &[BindingsRow], prop: exact_kernel_style::PropId| {
+            rows.iter()
+                .any(|b| b.kind == BindingKind::Prop && b.id == prop as u16)
+        };
+        if first_root {
+            if let Some(meta) = self.declared_routes.clone() {
+                if !has_prop(bindings, exact_kernel_style::PropId::NavigationKey) {
+                    let key_expr = routes::top_id_expr(&meta.slot, span);
+                    let key_code = self.expr_code(&key_expr, scope, locals)?;
+                    bindings.push(prop_row(
+                        exact_kernel_style::PropId::NavigationKey,
+                        key_code,
+                        IMPLIED,
+                    ));
+                }
+                if !has_prop(bindings, exact_kernel_style::PropId::NavigationBack) {
+                    let back_code = self.b.constant(&Value::str(&meta.back));
+                    bindings.push(prop_row(
+                        exact_kernel_style::PropId::NavigationBack,
+                        back_code,
+                        IMPLIED,
+                    ));
+                }
+                if let Some(origins) = origins {
+                    origins.resize(bindings.len(), Origin::Tag);
+                }
+            }
+        } else if let Some(entry_var) = self.route_entry_var.as_deref() {
+            let nav_exprs = self.declared_routes.as_ref().map(|meta| {
+                let arm_name = self.route_arm_name.as_deref();
+                (
+                    routes::entry_id_expr(entry_var, span),
+                    meta.scroll_expr(entry_var, arm_name, span),
+                )
+            });
+            if let Some((key_expr, scroll_expr)) = nav_exprs {
+                if !has_prop(bindings, exact_kernel_style::PropId::NavigationKey) {
+                    let key_code = self.expr_code(&key_expr, scope, locals)?;
+                    bindings.push(prop_row(
+                        exact_kernel_style::PropId::NavigationKey,
+                        key_code,
+                        IMPLIED,
+                    ));
+                }
+                if let Some(scroll_expr) = scroll_expr {
+                    if !has_prop(bindings, exact_kernel_style::PropId::NavigationScroll) {
+                        let scroll_code = self.expr_code(&scroll_expr, scope, locals)?;
+                        bindings.push(prop_row(
+                            exact_kernel_style::PropId::NavigationScroll,
+                            scroll_code,
+                            IMPLIED,
+                        ));
+                    }
+                }
+                if let Some(origins) = origins {
+                    origins.resize(bindings.len(), Origin::Tag);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn declare_routes(&mut self, file: &File) {
         let Some(routes) = &file.routes else { return };
         let mut names: std::collections::BTreeSet<String> =

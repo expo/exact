@@ -2,15 +2,21 @@ package exact.android
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.TypedValue
 import android.view.View.MeasureSpec
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.TextView
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.ceil
@@ -48,11 +54,27 @@ internal fun checkRunBackground(draw: CanvasPrimitives) {
 
 private class Run(val text: String, val size: Float = 32f, val family: Int = 8, val weight: Int = 400)
 
-/** Paragraphs whose runs share a line of 48 dp keep it in measurement and drawing. Others keep the platform's lines. */
+private typealias Box = Pair<Int, Int>
+
+/** Each line of a paragraph takes the largest ascent and descent of its fonts, half of each line gap with them. */
 internal fun checkParagraphs(draw: CanvasPrimitives, measurer: PlanTextMeasurer, density: Float, failures: MutableList<String>) {
+    // Poppins has 1.05, 0.35 and 0.1 em, and Roboto about 0.93, 0.24 and none.
+    val (large, normal, small) = listOf(35 to 13, 18 to 7, 14 to 6)
+    val roboto = 30 to 8
+    fun union(a: Box, b: Box) = maxOf(a.first, b.first) to maxOf(a.second, b.second)
     val shared = listOf(Run("One two "), Run("three four", weight = 600))
-    val mixed = listOf(Run("One two "), Run("three four", 20f))
-    for ((runs, size) in listOf(shared to 32f, shared to 16f, mixed to 32f)) for (clamp in listOf(0, 2)) {
+    val cases = listOf(
+        Triple(shared, 32f, List(4) { large }),
+        Triple(shared, 16f, List(4) { large }),
+        Triple(listOf(Run("One two "), Run("three four", 13f)), 32f, List(3) { large }),
+        Triple(listOf(Run("One\n", 16f), Run("two", 32f), Run("\nthree", 16f)), 16f, listOf(normal, large, normal)),
+        Triple(listOf(Run("One\n", 16f), Run("two", 32f, family = 0), Run("\nthree", 16f)), 16f,
+            listOf(normal, union(normal, roboto), normal)),
+        // The larger word wraps to the line that a clamp hides.
+        Triple(listOf(Run("One two three one two three ", 13f), Run("four", 32f)), 13f,
+            listOf(small, small, large)),
+    )
+    for ((runs, size, boxes) in cases) for (clamp in listOf(0, 2)) {
         val scene = SceneState()
         val label = SceneNode(1).apply {
             kind = KIND_TEXT
@@ -78,25 +100,117 @@ internal fun checkParagraphs(draw: CanvasPrimitives, measurer: PlanTextMeasurer,
                 .put(0).put(0).putFloat(0f)
         }
         val text = runs.joinToString("") { it.text }
-        fun height(limit: Int, lineHeight: Float = 0f, parent: Float = size) = FloatArray(3).also {
-            measurer.measureRuns(text, parent, 400, 8, false, lineHeight, 0f, false, 110f, limit, it, records.array())
+        fun height(limit: Int) = FloatArray(3).also {
+            measurer.measureRuns(text, size, 400, 8, false, 0f, 0f, false, 110f, limit, it, records.array())
         }[1]
 
         draw.drawParagraph(null, scene, label, 110 * density, Color.BLACK)
         val layout = checkNotNull(label.cachedLayout)
         val baselines = (0 until layout.lineCount).map { layout.getLineBaseline(it) }
         val name = "density=$density paragraph of ${runs.map { it.size }} in $size clamped to $clamp"
-        if (runs === shared) {
-            val lines = if (clamp == 0) 4 else clamp
-            val steps = baselines.zipWithNext { a, b -> b - a }.toSet()
-            if (baselines.size != lines || steps != setOf((48 * density).roundToInt())) failures.add("$name drew $baselines")
-            val authored = height(clamp, 48f, 32f)
-            if (height(clamp) != authored) failures.add("$name measured ${height(clamp)}, authored $authored")
-        } else if (layout.spacingAdd != 0f || height(clamp) != ceil(layout.height / density)) {
-            failures.add("$name measured ${height(clamp)}, drew ${layout.height} px spaced by ${layout.spacingAdd}")
+        var bottom = 0
+        val expected = (if (clamp == 0) boxes else boxes.take(clamp)).map { (above, below) ->
+            val baseline = bottom + above
+            bottom = baseline + below
+            (baseline * density).roundToInt()
+        }
+        if (baselines != expected) failures.add("$name drew $baselines, not $expected")
+        if (height(clamp) != bottom.toFloat() || layout.height != (bottom * density).roundToInt()) {
+            failures.add("$name measured ${height(clamp)}, drew ${layout.height} px, not $bottom dp")
         }
         val trimmed = height(clamp or Int.MIN_VALUE)
         if (trimmed != baselines.last() / density) failures.add("$name trimmed at $trimmed, drew $baselines")
+    }
+}
+
+/** The editors of [scene] as the app's host lays them out. */
+internal class Editors(context: Context, scene: SceneState, fonts: ExactFontRegistry?, density: Float) {
+    private val own = context.createConfigurationContext(
+        Configuration(context.resources.configuration).apply { densityDpi = (160 * density).roundToInt() },
+    )
+    private val root = FrameLayout(own)
+    private val host = ExactFieldHost(
+        own, own.packageName, root, scene, null, fonts = fonts,
+        onDispatchText = { _, _, _, _, _, _ -> }, onDispatchEnd = { _, _, _, _, _, _ -> },
+        onDispatchFocus = { _, _, _, _ -> },
+    )
+
+    fun layout() {
+        host.sync(false)
+        val size = MeasureSpec.makeMeasureSpec(20_000, MeasureSpec.EXACTLY)
+        root.measure(size, size)
+        root.layout(0, 0, 20_000, 20_000)
+    }
+
+    fun view(id: Int) = host.bindings.getValue(id).view
+}
+
+/**
+ * An editor's lines stand where a label's do, also with glyphs of taller fonts on one. They fill the box without
+ * scrolling, and the caret keeps the height that the platform gives it.
+ */
+internal fun checkEditors(
+    context: Context, fonts: ExactFontRegistry, measurer: TextMeasurer, density: Float, failures: MutableList<String>,
+) {
+    for (size in listOf(14f, 16f, 17f, 32f)) for (family in listOf(8, 0)) for (padding in listOf(0f, 8f)) {
+        val paint = measurer.paintFor(size, 400, family, false, false, 0f)
+        val box = paint.lineBox(density)
+        val node = SceneNode(1).apply {
+            kind = KIND_FIELD
+            flags = FLAG_EDITABLE or FLAG_FIELD_MULTILINE
+            fontSize = size
+            fontFamily = family
+            width = 200f
+            height = 3 * (box.above + box.below) + 2 * padding
+            fieldHints = FieldHints(0, 0, top = padding, bottom = padding)
+        }
+        val scene = SceneState().apply {
+            roots = intArrayOf(node.id)
+            nodes[node.id] = node
+            editableIds.add(node.id)
+        }
+        val editors = Editors(context, scene, fonts, density)
+        // An authored height leaves a fixed text area to the platform. Without one it gets its own lines back.
+        for ((lineHeight, text) in listOf(0f to "H\nH\nH", 20f to "H\nH\nH", 0f to "H\nH\u1019\u103C\u102D\uD83E\uDDE9\nH")) {
+            node.lineHeight = lineHeight
+            node.text = text
+            scene.revision++
+            editors.layout()
+            val edit = editors.view(node.id)
+            val plain = EditText(edit.context).apply {
+                setSingleLine(false)
+                background = null
+                includeFontPadding = false
+                setPadding(0, 0, 0, 0)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, paint.textSize)
+                typeface = paint.typeface
+                setText(text)
+                measure(MeasureSpec.makeMeasureSpec(edit.width, MeasureSpec.EXACTLY), MeasureSpec.UNSPECIFIED)
+                layout(0, 0, measuredWidth, measuredHeight)
+            }
+            val name = "density=$density editor of $size in $family, padding $padding, $lineHeight, ${text.length}"
+            val own = family == 8 && lineHeight == 0f
+            if (edit.paddingBottom < 0 || edit.paddingTop < 0) failures.add("$name has a negative inset")
+            if (own && edit.canScrollVertically(1)) {
+                failures.add("$name scrolls ${edit.layout.height} px in ${edit.height}, insets ${edit.paddingTop} and ${edit.paddingBottom}")
+            }
+            val top = (padding * density).roundToInt()
+            for (line in 0 until 3) {
+                fun caret(view: TextView) = view.layout.getLineBottom(line, false) - view.layout.getLineTop(line)
+                val fallback = line == 1 && text.length > 5
+                if (Build.VERSION.SDK_INT >= 34 && !fallback && caret(edit) != caret(plain)) {
+                    failures.add("$name has a caret of ${caret(edit)} px in line $line, not ${caret(plain)}")
+                }
+                if (!own) {
+                    val moved = edit.paddingTop - top + edit.layout.getLineBaseline(line) - plain.layout.getLineBaseline(line)
+                    if (moved != 0) failures.add("$name moved line $line by $moved px")
+                    continue
+                }
+                val want = top + ((line * (box.above + box.below) + box.above) * density).roundToInt()
+                val drawn = edit.paddingTop + edit.layout.getLineBaseline(line)
+                if (kotlin.math.abs(drawn - want) > 1) failures.add("$name draws line $line at $drawn px, not $want")
+            }
+        }
     }
 }
 
@@ -113,11 +227,13 @@ class LineHeightTest : Instrumentation() {
                 checkRunBackground(draw)
                 val scene = measure(plan, measurer)
                 val nodes = scene.nodes.values.filter { it.kind == KIND_TEXT || it.kind == KIND_FIELD }
-                check(nodes.size == 19)
+                check(nodes.size == 21)
                 if (registry != null) {
                     checkNormalLines(draw, nodes, density, failures)
                     checkParagraphs(draw, measurer, density, failures)
+                    checkEditors(targetContext, registry, measurer, density, failures)
                 }
+                val editors = Editors(targetContext, scene, registry, density).apply { layout() }
                 for (node in nodes.filter { ' ' in it.text }) {
                     val paint = measurer.drawPaintFor(node, if (node.hasTextColor) node.textColor else Color.BLACK)
                     val metrics = paint.fontMetricsInt
@@ -127,13 +243,13 @@ class LineHeightTest : Instrumentation() {
                     val frame = (node.height * density).roundToInt()
                     val width = node.width * density
                     val field = node.kind == KIND_FIELD
-                    val line = if (node.lineHeight > 0f || field) node.lineHeight else paint.normalLine(density)
+                    val line = if (node.lineHeight > 0f) node.lineHeight else paint.normalLine(density)
                     val pitch = if (line > 0f) (line * density).roundToInt() else natural
                     val tight = pitch < natural
                     val lines = node.text.count { it == ' ' } + 1
                     if (registry != null && lines == 11 && density == 2f) check(natural == 36 && gap == 0)
                     val layout = if (field) {
-                        editorLayout(node, paint, density, width.roundToInt(), frame, failures)
+                        editorLayout(editors.view(node.id), density, failures)
                     } else {
                         checkLabel(draw, measurer, node, paint, density, frame, tight, failures)
                         checkNotNull(node.cachedLayout)
@@ -143,7 +259,8 @@ class LineHeightTest : Instrumentation() {
                         layout.getLineBaseline(i) - layout.getLineBaseline(i - 1) == advance
                     }
                     val heightDp = if (line > 0f) lines * line else layout.height / density
-                    val requested = (ceil(heightDp) * density).roundToInt()
+                    val fixed = field && !node.growsWithContent
+                    val requested = if (fixed) frame else (ceil(heightDp) * density).roundToInt()
                     val expected = if (tight) requested else maxOf(requested, layout.height)
                     if (!correctPitch || layout.lineCount != lines || frame != expected) {
                         failures.add("density=$density gap=$gap kind=${node.kind} lineHeight=${node.lineHeight} " +
@@ -160,6 +277,8 @@ class LineHeightTest : Instrumentation() {
     private fun checkNormalLines(
         draw: CanvasPrimitives, nodes: List<SceneNode>, density: Float, failures: MutableList<String>,
     ) {
+        val name = nodes.single { it.kind == KIND_FIELD && it.text == "One" }
+        if (name.height != 48f) failures.add("density=$density input is ${name.height} dp high")
         val labels = nodes.filter { it.kind == KIND_TEXT && it.fontSize == 32f }.groupBy { it.text }
         check(labels.size == 2)
         for ((text, pair) in labels) {
@@ -230,29 +349,11 @@ class LineHeightTest : Instrumentation() {
         }
     }
 
-    private fun editorLayout(
-        node: SceneNode, paint: TextPaint, density: Float, width: Int, height: Int, failures: MutableList<String>,
-    ): Layout {
-        val edit = GrowingEditText(targetContext)
-        edit.setSingleLine(false)
-        edit.background = null
-        edit.setPadding(0, 0, 0, 0)
-        edit.setTextSize(TypedValue.COMPLEX_UNIT_PX, paint.textSize)
-        edit.typeface = paint.typeface
-        edit.setText(node.text)
-        syncGrowingField(node, edit, density)
-        check(edit.contentSized)
-        edit.maxLines = textareaLineLimit(edit, height)
-        edit.measure(
-            MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
-            MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
-        )
-        edit.layout(0, 0, width, height)
+    private fun editorLayout(edit: GrowingEditText, density: Float, failures: MutableList<String>): Layout {
         val layout = checkNotNull(edit.layout)
-        val visible = height - edit.extendedPaddingTop - edit.extendedPaddingBottom
-        if (visible != height || edit.allowVerticalScroll) {
-            failures.add("density=$density frame=$height lineHeight=${edit.lineHeight} " +
-                "lines=${layout.lineCount} layout=${layout.height} visible=$visible scroll=${edit.allowVerticalScroll}")
+        if (edit.maxLines != Int.MAX_VALUE || edit.canScrollVertically(1)) {
+            failures.add("density=$density frame=${edit.height} lineHeight=${edit.lineHeight} grows=${edit.contentSized} " +
+                "lines=${layout.lineCount} of ${edit.maxLines} layout=${layout.height} below ${edit.paddingTop}")
         }
         return layout
     }

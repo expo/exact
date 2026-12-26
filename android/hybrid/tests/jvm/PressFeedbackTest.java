@@ -363,7 +363,22 @@ final class PressFeedbackTest {
         }
     }
 
+    private static void longPresses() {
+        ContextPressTestKt.testContextPresses((scene, press, heard) -> {
+            var context = new CanvasHandoffTest.ScrollContext();
+            context.getResources().getDisplayMetrics().density = 2f;
+            var view = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
+                    new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
+                    (r, i, g) -> press.invoke(i), (i, y) -> Unit.INSTANCE,
+                    (r, i, g, kind, value) -> kind == 0 ? press.invoke(i) : heard.invoke(i, kind, value), () -> Unit.INSTANCE);
+            view.setSizeForTest(800, 1400);
+            view.setAttachedToWindowForTest(true);
+            return view;
+        });
+    }
+
     static void run() throws ReflectiveOperationException {
+        longPresses();
         heldThenLifted();
         lateFrame();
         quickTap();

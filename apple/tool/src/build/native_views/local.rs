@@ -3,10 +3,7 @@ use super::library::Library;
 use crate::build::swift_link::{self, SimulatorJobs};
 use crate::{root, strings};
 pub use exact_apple_stamp::plist::APPLE_SIGN_IN;
-use exact_apple_stamp::{
-    plist::{requires_healthkit, Entitlements},
-    SdkTarget,
-};
+use exact_apple_stamp::{plist::Entitlements, SdkTarget};
 pub use exact_module_schema::local::passkeys::GRANT as PASSKEYS;
 pub use exact_module_schema::local::protocol_routes;
 use exact_module_schema::{codegen, local, Target};
@@ -26,7 +23,9 @@ pub struct Packages {
     pub apple_sign_in: bool,
     /// The domain whose passkeys the app may use.
     pub passkey_domain: Option<String>,
-    healthkit: bool,
+    /// Grants of iOS modules, some of which sign entitlements.
+    ios_grants: BTreeSet<String>,
+    icloud_container: Option<String>,
     pub(in crate::build) receipt: Option<Vec<u8>>,
     graph: super::sdk::Graph,
     lock: PathBuf,
@@ -319,8 +318,9 @@ fn resolve_packages(
         }
         let access = provider.access;
         result.apple_sign_in |= access.names.iter().any(|name| name == APPLE_SIGN_IN);
-        result.healthkit |=
-            target == Target::Ios && access.names.iter().any(|name| requires_healthkit(name));
+        if target == Target::Ios {
+            result.ios_grants.extend(access.names.iter().cloned());
+        }
         result.temporary_files |= provider.temporary_files;
         result.picked_files |= provider.picked_files;
         result.safari_services |=
@@ -332,6 +332,7 @@ fn resolve_packages(
         result.entitlements.extend(access.entitlements);
         result.live_activities |= access.live_activities;
         result.passkey_domain = result.passkey_domain.or(access.passkey_domain);
+        result.icloud_container = result.icloud_container.or(access.icloud_container);
         result.callbacks.extend(access.schemes);
         let grants = access
             .names
@@ -651,7 +652,10 @@ impl Packages {
             self.views || self.calls,
             account,
         );
-        entitlements.healthkit = self.healthkit;
+        let development = sdk == SdkTarget::Simulator || development;
+        for name in &self.ios_grants {
+            entitlements.enable_device(name, self.icloud_container.as_deref(), development);
+        }
         if self.apple_sign_in {
             entitlements.enable_apple_sign_in();
         }
@@ -659,7 +663,7 @@ impl Packages {
             entitlements.enable_passkeys(domain);
         }
         if self.push_notifications() {
-            entitlements.enable_push(sdk == SdkTarget::Simulator || development);
+            entitlements.enable_push(development);
         }
         entitlements
     }

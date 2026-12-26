@@ -180,6 +180,7 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
       guard label.bounds.contains(local) else { return false }
       // Only an inline label holds controls. Another label would ask its own reader again.
       return !(isInlineLabel(label) && label.hitTest(local, with: event) is UIControl)
+        && hoverHit(label, local, event) == nil
     }
   }
 
@@ -451,6 +452,7 @@ private func isInlineLabel(_: some UIView) -> Bool { false }
 }
 
 // A text with inline atoms links the concrete overload.
+@inline(__always) private func hoverHit<T>(_: T, _: CGPoint, _: UIEvent?) -> UIView? { nil }
 @inline(__always) private func copiedText<T>(_ text: String, _: NSRange, _: () -> [T]) -> String {
   text
 }

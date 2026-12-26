@@ -246,12 +246,21 @@ fn code_span(content: &str, ticks: usize, padded: bool) -> (String, String) {
 /// nothing, and at the start of a line it opens a code block.
 fn part_tildes(source: &str, analysis: &Analysis, range: &B, reps: &mut Vec<(B, String)>) {
     let bytes = source.as_bytes();
-    let code = analysis.constructs.iter().filter(|c| c.kind == CODE);
-    let raw: Vec<_> = code.map(|c| &c.outer).chain(&analysis.hidden).collect();
-    let is_hidden = |at: usize| raw.iter().any(|r| r.contains(&at));
+    // Each list is sorted and has no overlaps. Code delimiters are hidden;
+    // their contents carry CODE even inside another format.
+    let Analysis { hidden, spans, .. } = analysis;
+    let protected = |at: usize| {
+        let h = hidden.partition_point(|r| r.end <= at);
+        let s = spans.partition_point(|(r, _, _)| r.end <= at);
+        hidden.get(h).is_some_and(|r| r.start <= at)
+            || spans
+                .get(s)
+                .is_some_and(|(r, flags, _)| r.start <= at && flags & CODE != 0)
+    };
     let literal = |&at: &usize| {
-        let escaped = at > 0 && bytes[at - 1] == b'\\' && is_hidden(at - 1);
-        bytes.get(at) == Some(&b'~') && !escaped && !is_hidden(at)
+        bytes[at] == b'~'
+            && !protected(at)
+            && !(at > 0 && bytes[at - 1] == b'\\' && protected(at - 1))
     };
     for end in [range.start, range.end] {
         let before = (0..end).rev().take_while(literal);

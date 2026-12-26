@@ -16,6 +16,9 @@ from xml.parsers import expat
 APP = "application-identifier"
 TEAM = "com.apple.developer.team-identifier"
 HEALTH = "com.apple.developer.healthkit"
+SERVICES = "com.apple.developer.icloud-services"
+CONTAINERS = "com.apple.developer.icloud-container-identifiers"
+ENVIRONMENT = "com.apple.developer.icloud-container-environment"
 PREFIX = "$(AppIdentifierPrefix)"
 LIMIT = 2 * 1024 * 1024
 
@@ -84,6 +87,13 @@ def permits(pattern, value):
     return pattern == value or (pattern.endswith(".*") and value.startswith(pattern[:-1]))
 
 
+def allows(allowed, value):
+    """Whether a profile allows each value. A trailing * in the profile stands for any ending."""
+    patterns = [p for p in (allowed if isinstance(allowed, list) else [allowed]) if isinstance(p, str)]
+    return all(any(p == v or p.endswith("*") and v.startswith(p[:-1]) for p in patterns)
+               for v in (value if isinstance(value, list) else [value]))
+
+
 def grants(profile, required, device, now):
     platforms = profile.get("Platform")
     require(strings(platforms) and "iOS" in platforms, "Platform")
@@ -120,6 +130,13 @@ def grants(profile, required, device, now):
                     "Enable Sign in with Apple for the App ID. Regenerate the development "
                     f'provisioning profile with {key} = ["Default"] and build again. '
                     "Use --unsigned if this build does not need to sign in.")
+        elif key in (SERVICES, CONTAINERS, ENVIRONMENT):
+            require(strings(required.get(CONTAINERS)), "Entitlements." + CONTAINERS)
+            require((value == "Development" if key == ENVIRONMENT else strings(value))
+                    and allows(grant, value), field,
+                    "Turn on iCloud with CloudKit for the App ID, assign it the container "
+                    f"{required[CONTAINERS][0]} and regenerate the development profile. "
+                    f"It must allow {key} = {json.dumps(value)}.")
         elif key in (HEALTH, "get-task-allow"):
             require(value is True, field)
         elif key in ("keychain-access-groups", "com.apple.developer.associated-domains"):

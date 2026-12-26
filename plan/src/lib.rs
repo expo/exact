@@ -39,6 +39,7 @@ mod family_name;
 mod fetch_body;
 mod functions;
 mod lives;
+mod looks;
 mod mutation_failures;
 mod refusal;
 mod sheets;
@@ -120,6 +121,15 @@ pub const STATIC_PAGES: &str = "@static";
 /// Begins the command that follows a reveal with `then=`. The action's name completes it, and the
 /// held values are its arguments (LLP 1070.000 §1).
 pub const REVEAL_THEN: &str = "@then/";
+
+/// The type of a range that a field's selection hands an action (LLP 1258.001 D3.2).
+pub const TEXT_RANGE: &str = "TextRange";
+
+/// The field of a [`TEXT_RANGE`] that names the text it belongs to. Authored names exclude `@`.
+pub const TEXT_RANGE_TEXT: &str = "@text";
+
+/// The send that replaces a range only while the field still holds that text.
+pub const COMMIT_TEXT_RANGE: &str = "commitTextRange";
 
 /// Commands drained together after a successful turn (LLP 1096).
 pub const SOUND_COMMANDS: [&str; 4] = ["playSound", "playSounds", "stopSounds", "setSounds"];
@@ -726,9 +736,7 @@ impl Plan {
                 field: "node",
             });
         }
-        // A look is `:hover` (1) or `:focus-visible` (2): `:active` (0) lowers
-        // to the press paint (LLP 1121 D8).
-        if let Some(i) = self.looks.iter().position(|l| !(1..=2).contains(&l.state)) {
+        if let Some(i) = self.looks.iter().position(|l| !l.has_state()) {
             return Err(PlanError::BadReference {
                 table: "looks",
                 row: i as u32,

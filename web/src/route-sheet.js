@@ -48,7 +48,10 @@ function routeSheetMount(node,{sheet:stops,attrs}){
   }else if(!attrs['aria-labelledby'])node.removeAttribute('aria-labelledby');
   if(node.open)return;
   queueMicrotask(()=>{
-    if(node.isConnected&&!node.inert&&!node.open)node.showModal();
+    /*focus-claim{*/if(!node.isConnected||node.inert||node.open)return;
+    const held=r._claim&&r.getRootNode().activeElement;
+    node.showModal();
+    if(held&&node.contains(held))held.focus({preventScroll:true});/*}else{*/if(node.isConnected&&!node.inert&&!node.open)node.showModal();/*}focus-claim*/
   });
   if(node._sheet)return;
   node._sheet=true;

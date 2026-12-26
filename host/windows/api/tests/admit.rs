@@ -118,6 +118,16 @@ fn the_page_scroller_of_the_web_is_an_ordinary_scroller() {
     assert_eq!(refused(&page), "");
 }
 
+#[test]
+fn a_list_of_each_style_is_accepted() {
+    for style in ["plain", "grouped", "inset-grouped"] {
+        let list = view(&format!(
+            "list listStyle=\"{style}\" height=90:\n        section:\n          row:\n            text \"Row\""
+        ));
+        assert_eq!(refused(&list), "", "{style}");
+    }
+}
+
 /// Each construct used to be accepted without being performed.
 /// A page that names the element it grows out of opens as usual here.
 #[test]

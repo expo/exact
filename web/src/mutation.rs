@@ -506,6 +506,7 @@ pub(crate) fn script(
         bare,
         direct,
         app_mutations,
+        misfit: crate::resource::sources::misfit(plan),
         account: crate::admission::auth::declared(plan),
         modules: !plan.modules.is_empty(),
         timeouts: plan.has_timeouts(),
@@ -626,7 +627,18 @@ pub(crate) fn script(
         && cold_writer
         && !viewport_lists
         && crate::tx_opt::cold_patch_eligible(plan, census);
-    let first = cold_patch.then(|| First::new(plan, &mut page.boot, [routed, has_kept, guards]));
+    let first = cold_patch.then(|| {
+        First::new(
+            plan,
+            &mut page.boot,
+            [
+                routed,
+                has_kept,
+                guards,
+                crate::request_answers::enabled(plan, census),
+            ],
+        )
+    });
     if plan.facts.live_rows.borrow().kept && !cold_patch {
         return Err("A static subtree has no row, and this page's patch needs every row".into());
     }

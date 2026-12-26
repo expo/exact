@@ -302,6 +302,12 @@ impl SourceMap {
         &self.graph_base.app_root
     }
 
+    /// Whether this program was compiled for a session that has neither a host nor a target. Its
+    /// `exactPage().platform` is `"web"`, but its `by platform` imports read the shared files.
+    pub fn hostless(&self) -> bool {
+        self.sources.hostless
+    }
+
     /// Look up the declaration by the local name, independent of the import alias.
     pub fn local_view(
         &self,
@@ -393,12 +399,13 @@ impl SourceMap {
         self.event_streams.as_deref().map_err(String::as_str)
     }
 
-    /// A hostless runner cannot retain a TypeScript realm between calls.
+    /// Only a test keeps a TypeScript module between calls. The replay of an opened session and
+    /// the verifier's walk cannot restore one.
     pub fn admit_hostless_calls(&self) -> Result<(), String> {
-        if let Some((manifest, _)) = self.admitted_manifest() {
-            manifest.admit_data_actor(false, true)?;
+        match self.admitted_manifest() {
+            Some((manifest, _)) if !manifest.data_actor().is_empty() => Err("app.json/dataActor cannot run in `exact open` or `exact verify`. Run `exact test`, or build the app with `exact build ios --sdk simulator` or `exact build macos`.".into()),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     /// The manifest selected for this compilation and its input bytes.

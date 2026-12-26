@@ -16,6 +16,12 @@ fn is_text_slot(kind: LayoutKind) -> bool {
     matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
 }
 
+/// Whether a box is an image that a paragraph can keep room for.
+#[inline]
+fn is_run_image(kind: LayoutKind) -> bool {
+    cfg!(exact_run_room) && kind == LayoutKind::Image
+}
+
 pub fn run_decorations(style: &ComputedStyle) -> u8 {
     #[cfg(exact_typography)]
     {
@@ -108,10 +114,11 @@ struct Runs {
 
 #[cfg(exact_run_room)]
 impl Runs {
-    /// Puts the horizontal padding of `element` before the first and after the last of its texts,
-    /// which are the runs from `start` (CSS 2.2 §8.6).
-    fn pad(&mut self, element: SlotId, start: usize, style: &ComputedStyle) {
-        use crate::style_ir::Direction;
+    /// Puts the horizontal border and padding of `element` before the first and after the last of
+    /// its texts, which are the runs from `start` (CSS 2.2 §8.6). An image is one text with its
+    /// own width before it.
+    fn pad(&mut self, element: SlotId, start: usize, style: &ComputedStyle, kind: LayoutKind) {
+        use crate::style_ir::{Direction, StyleValue};
         self.rooms.resize(self.list.len(), (element, [0; 2]));
         let own = start..self.list.len();
         let shown = |i: &usize| !self.list[*i].text.is_empty();
@@ -128,10 +135,16 @@ impl Runs {
             return;
         };
         // The box that a percentage reads is not known yet, so it counts as nothing.
-        let units = |side: usize| style.padding[side].length(0).ok().flatten();
-        let [left, right] = [3, 1].map(|side| units(side).unwrap_or(0).max(0));
+        let units = |length: StyleValue| length.length(0).ok().flatten().unwrap_or(0).max(0);
+        let border = style.layout_border();
+        let [left, right] =
+            [3, 1].map(|side| units(style.padding[side]) + (border[side] * 64.) as i32);
         let rtl = style.direction == Direction::Rtl;
-        let (before, after) = if rtl { (right, left) } else { (left, right) };
+        let (before, after) = match kind {
+            LayoutKind::Image => (units(style.width), 0),
+            _ if rtl => (right, left),
+            _ => (left, right),
+        };
         for (i, side, units) in [(first, 0, before), (last, 1, after)] {
             self.rooms[i].1[side] += units;
             self.list[i].room[side] += points(units);
@@ -160,10 +173,10 @@ pub(super) fn with_room([before, after]: [f32; 2], text: &str) -> String {
 impl LayoutSeam {
     fn paragraph_root(&self, mut slot: SlotId) -> Option<SlotId> {
         let row = self.rows.get(slot)?;
-        if !is_text_slot(row.kind) {
+        let mut root = is_text_slot(row.kind).then_some(slot);
+        if root.is_none() && !is_run_image(row.kind) {
             return None;
         }
-        let mut root = slot;
         while let Some(parent) = self.rows.get(slot).and_then(|r| r.parent) {
             let Some(prow) = self.rows.get(parent) else {
                 break;
@@ -171,10 +184,10 @@ impl LayoutSeam {
             if !is_text_slot(prow.kind) {
                 break;
             }
-            root = parent;
+            root = Some(parent);
             slot = parent;
         }
-        Some(root)
+        root
     }
 
     #[cfg(exact_markdown_runs)]
@@ -213,12 +226,14 @@ impl LayoutSeam {
             };
             let next = row.next;
             // A `display: none` run makes no run and no width (CSS Display 3 §2.5).
-            if is_text_slot(row.kind) && row.style.get().display != crate::style_ir::Display::None {
+            if (is_text_slot(row.kind) || is_run_image(row.kind))
+                && row.style.get().display != crate::style_ir::Display::None
+            {
                 #[cfg(exact_run_room)]
                 let start = out.list.len();
                 if row.first.is_some() && !row.formatted_time {
                     self.collect_descendant_runs(child, para_color, out)?;
-                } else if row.kind == LayoutKind::Text {
+                } else if row.kind != LayoutKind::AbsentText {
                     let style = row.style.get();
                     let color_rgba = if style.color != para_color {
                         style.color
@@ -233,13 +248,19 @@ impl LayoutSeam {
                         }
                         out.list.append(&mut runs);
                         #[cfg(exact_run_room)]
-                        out.pad(child, start, &style);
+                        out.pad(child, start, &style, row.kind);
                         cur = next;
                         continue;
                     }
                     let font = font_size(row.kind, &style);
                     let transform = style.text_transform();
                     let text = row.text.with_str(|text| {
+                        // An image is a word joiner with room for it.
+                        let text = if is_run_image(row.kind) {
+                            "\u{2060}"
+                        } else {
+                            text
+                        };
                         crate::style_ir::apply_text_transform(text, transform).into_owned()
                     });
                     let typography = style.typography();
@@ -259,7 +280,7 @@ impl LayoutSeam {
                     });
                 }
                 #[cfg(exact_run_room)]
-                out.pad(child, start, &row.style.get());
+                out.pad(child, start, &row.style.get(), row.kind);
             }
             cur = next;
         }

@@ -3,7 +3,10 @@
 # seldom touch the same place.
 plan_answers \
     --has-accent-color \
+    --has-access-actions \
     --has-app-sources \
+    --has-atom-faces \
+    --has-atom-press \
     --has-audio \
     --has-backdrop-blur \
     "--has-background-playback=$app_dir/app.json" \
@@ -17,6 +20,7 @@ plan_answers \
     --has-color-scheme \
     --has-colour-roles \
     --has-composition-end \
+    --has-context-menus \
     --has-date-picker \
     --has-dialogs \
     --has-field-commands \
@@ -29,6 +33,7 @@ plan_answers \
     --has-head \
     --has-hit-slop \
     --has-hrefs \
+    --has-image-blur \
     --has-image-events \
     --has-image-sizes \
     --has-images \
@@ -82,7 +87,10 @@ plan_answers \
     "$stage/assets/app.plan" > "$stage/plan-flags"
 read -r \
     has_accent_color \
+    has_access_actions \
     has_ibc \
+    has_atoms \
+    has_atom_press \
     has_audio \
     has_backdrop_blur \
     has_background_playback \
@@ -96,6 +104,7 @@ read -r \
     has_color_scheme \
     has_colour_roles \
     has_composition \
+    has_context \
     has_date_picker \
     has_dialogs \
     has_field_commands \
@@ -108,6 +117,7 @@ read -r \
     has_head \
     has_hit_slop \
     has_hrefs \
+    has_image_blur \
     has_image_events \
     has_image_sizes \
     has_images \

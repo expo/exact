@@ -256,8 +256,8 @@ pub fn handler_accepts(attr: &str, given: usize, params: &[Ty]) -> bool {
         return false;
     }
     match crate::event_record(attr) {
-        Some(record) if params.len() == *range.end() && range.start() < range.end() => {
-            matches!(params.last(), Some(Ty::Record(r)) if r == record)
+        Some(_) if params.len() == *range.end() && range.start() < range.end() => {
+            matches!(params.last(), Some(Ty::Record(r)) if crate::event_hands(attr, r))
                 || matches!(params.last(), Some(Ty::Unknown))
         }
         _ => true,
@@ -380,7 +380,8 @@ pub fn handler_arity_message(
     };
     // The event's record, the action's to take or leave
     // (`event_record`).
-    let record = crate::event_record(contract_syntax::typed_event(event, control));
+    let typed = contract_syntax::typed_event(event, control);
+    let record = crate::event_record(typed);
     let calls = match (quoted.is_empty(), &then) {
         (true, None) => format!("{site} calls `{name}` with nothing"),
         (true, Some(then)) => format!("{site} calls `{name}` with {then}"),
@@ -432,6 +433,11 @@ pub fn handler_arity_message(
             "{declaration}, or {} for its `{record}`",
             declare(&declared)
         );
+        if crate::event_hands(typed, exact_plan::TEXT_RANGE) {
+            declared.pop();
+            declared.push("range: TextRange".into());
+            declaration += &format!(", or {} for the selected range", declare(&declared));
+        }
     }
     if event == "navigate" && control != Some("iframe") {
         return format!(

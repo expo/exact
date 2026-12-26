@@ -699,11 +699,12 @@ usually only gets slow. A development page on the web stops at the same limit.
 A check gives one warning for each input whose size has no established bound,
 with the places it reaches and, where the plan shows it, about how many rows
 it takes. Where every list has a maximum, one warning gives the worst place
-and how many times over the limit it is, then the other places. It names a
-derive that is charged again for each item of a list: pass its value as an
-argument of a `fn`, so that it is charged once. Other warnings name the
-analysis limit that prevented a bound. Apply the named caps together when an
-evaluation combines several kinds of work. The plan is still emitted.
+and its list steps, then the other places. It names a derive that is charged
+again for each item of a list, or again at each reading in one expression:
+pass its value as an argument of a `fn`, so that it is charged once. Other
+warnings name the analysis limit that prevented a bound. Apply the named caps
+together when an evaluation combines several kinds of work. The plan is still
+emitted.
 
 Failing input:
   --- app.contract

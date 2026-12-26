@@ -618,19 +618,38 @@ class ScreenController: WindowScreen {
 
       override func layoutSubviews() {
         super.layoutSubviews()
+        reportLayout()
+      }
+      private func reportLayout() {
         guard let host else { return }
         sceneContentDidLayoutHook(host, self)
         // Another title or page can change the bar alone. What stands below the page ends with it.
         if host.contentRect.size != host.viewport { host.setNeedsLayout() }
       }
-      // UIKit can move a bar after it has laid out the page.
       override func layoutMarginsDidChange() {
         super.layoutMarginsDidChange()
-        setNeedsLayout()
+        followBar()
       }
       override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
-        setNeedsLayout()
+        followBar()
+      }
+      private var barMoves = 0
+      // UIKit can move a bar after it has laid out the page, so the page lays out again.
+      // During an animated push each of these layouts can expand or shrink a large title once
+      // more, and the pass never ends. Rotation, the most in ordinary use, moves the edges 8
+      // times in one turn of the run loop. After 20, report the last position in the next turn.
+      private func followBar() {
+        if barMoves == 0 {
+          DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let unreported = barMoves > 20 && window != nil
+            barMoves = 0
+            if unreported { reportLayout() }
+          }
+        }
+        barMoves += 1
+        if barMoves <= 20 { setNeedsLayout() }
       }
     #endif
     private func exposedElements(_ read: (SessionView) -> [Any]) -> [Any]? {

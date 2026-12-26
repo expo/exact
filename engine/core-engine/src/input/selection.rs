@@ -70,6 +70,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !sample.changed || session.handler(slot, kind).is_none() {
             return Verdict::Accepted;
         }
+        #[cfg(any(not(exact_core_product), exact_text_ranges))]
+        if kind == EventKind::Selectionchange && self.takes_text_range(slot, kind) {
+            let Some(name) = sample.name.filter(|_| field && !secure) else {
+                return Verdict::Dropped;
+            };
+            let range = range_commits::range(sample.offsets, name);
+            return self.deliver_action_args(slot, kind, &[range], writes);
+        }
         let value = Value::str(sample.text);
         let record = if field {
             let input = sample.replacement.map_or("", |_| "insertReplacementText");
@@ -165,7 +173,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         let before = self.log.refused.len();
-        let verdict = self.deliver_action_args(slot, Selectionchange, &[record("", None)], writes);
+        let selected = record("", None);
+        #[cfg(any(not(exact_core_product), exact_text_ranges))]
+        let selected = match edit.name {
+            _ if !self.takes_text_range(slot, Selectionchange) => selected,
+            Some(name) => range_commits::range(edit.offsets, name),
+            None => return Verdict::Accepted,
+        };
+        let verdict = self.deliver_action_args(slot, Selectionchange, &[selected], writes);
         // As with a control's trailing change, a failed listener cannot undo an accepted edit.
         if input && verdict != Verdict::Accepted {
             self.log.refused.truncate(before);

@@ -324,12 +324,24 @@ fn uikit_release_links_stacking_only_when_the_plan_needs_paint_order() {
 #[test]
 fn slider_text_and_neutral_values_link_only_where_used_or_on_reload() {
     let dir = tempfile::tempdir().unwrap();
-    for description in ["", r#"aria-valuetext="Half""#, "-exact-neutral-value=50"] {
+    let slider =
+        |description| format!(r#"input type="range" value=50 aria-label="Volume" {description}"#);
+    let group = r#"box role="group" tabindex=0 keydown=adjust aria-label="N" aria-valuenow=n"#;
+    for (body, text, neutral) in [
+        (slider(""), false, false),
+        (slider(r#"aria-valuetext="Half""#), true, false),
+        (slider("-exact-neutral-value=50"), false, true),
+        (group.to_owned(), false, false),
+        (group.replace("group", "spinbutton"), true, false),
+    ] {
         let app = contract::compile(&format!(
             r#"component App:
+  state n = 1
+  action adjust(key: string):
+    n = key == "ArrowUp" ? n + 1 : n - 1
   view:
     column:
-      input type="range" value=50 aria-label="Volume" {description}
+      {body}
       box aria-valuetext="Other"
 "#
         ))
@@ -352,17 +364,16 @@ fn slider_text_and_neutral_values_link_only_where_used_or_on_reload() {
             own.config.slider_neutral = hooks.slider_neutral;
             let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+            // Only a slider has Swift code that asks. An own spinbutton needs the engine's part.
+            let asks = reload || body.starts_with("input");
             for (name, cfg, written) in [
-                ("Text", "exact_slider_text", "aria-valuetext"),
-                ("Neutral", "exact_slider_neutral", "-exact-neutral-value"),
+                ("Text", "exact_slider_text", text),
+                ("Neutral", "exact_slider_neutral", neutral),
             ] {
-                let expected = reload || description.starts_with(written);
-                assert!(swift.contains(&format!("linksSlider{name}() -> Bool {{ {expected} }}")));
-                assert_eq!(
-                    args.iter().any(|a| a.contains(cfg)),
-                    expected,
-                    "{description}"
-                );
+                let expected = reload || written;
+                let hook = format!("linksSlider{name}() -> Bool {{ {expected} }}");
+                assert_eq!(swift.contains(&hook), asks, "{body}");
+                assert_eq!(args.iter().any(|a| a.contains(cfg)), expected, "{body}");
             }
         }
     }
@@ -482,6 +493,10 @@ fn file_picker_links_cancellation_only_for_file_listeners_or_reload() {
 #[test]
 fn a_line_gap_links_only_for_an_app_with_its_own_fonts_or_reload() {
     let dir = tempfile::tempdir().unwrap();
+    // No text can use a bundled font that the plan does not name.
+    let fonts = dir.path().join("assets/fonts");
+    std::fs::create_dir_all(&fonts).unwrap();
+    std::fs::write(fonts.join("Unnamed.ttf"), "").unwrap();
     for (style, named) in [
         (r#"font-style="italic""#, false),
         (r#"font-family="ui-serif""#, false),
@@ -503,7 +518,9 @@ fn a_line_gap_links_only_for_an_app_with_its_own_fonts_or_reload() {
             .unwrap();
             let links = |name: &str| sources.iter().any(|s| s.ends_with(name));
             assert!(links("fonts/FontsHost.swift"));
-            assert_eq!(links("fonts/NormalLine.swift"), reload || named, "{style}");
+            for rule in ["fonts/NormalBox.swift", "fonts/NormalLine.swift"] {
+                assert_eq!(links(rule), reload || named, "{style}");
+            }
             (hooks.worker_engine, hooks.typography) = (true, true);
             let mut swift = String::new();
             hooks.emit(&mut swift);

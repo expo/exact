@@ -28,6 +28,8 @@ pub enum TransitionProperty {
     BorderColor,
     /// CSS `filter`. Only the web plays it; the engine has no slot for it.
     Filter,
+    /// CSS `transform`. Only the web plays it; the engine has no slot for it.
+    Transform,
 }
 
 impl TransitionProperty {
@@ -46,7 +48,7 @@ impl TransitionProperty {
                     | Property::BorderBottomColor
                     | Property::BorderLeftColor
             ),
-            TransitionProperty::Filter => false,
+            TransitionProperty::Filter | TransitionProperty::Transform => false,
         }
     }
 
@@ -56,6 +58,7 @@ impl TransitionProperty {
             "all" => Some(TransitionProperty::All),
             "border-color" => Some(TransitionProperty::BorderColor),
             "filter" => Some(TransitionProperty::Filter),
+            "transform" => Some(TransitionProperty::Transform),
             // A path's `d` transitions (LLP 1055.000 D15); no keyframe names it.
             "d" => Some(TransitionProperty::Property(Property::D)),
             name => Property::from_author_name(name).map(TransitionProperty::Property),
@@ -69,6 +72,7 @@ impl TransitionProperty {
             TransitionProperty::Property(p) => p.css_name(),
             TransitionProperty::BorderColor => "border-color",
             TransitionProperty::Filter => "filter",
+            TransitionProperty::Transform => "transform",
         }
     }
 }

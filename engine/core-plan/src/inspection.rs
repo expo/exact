@@ -243,7 +243,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
         };
         #[cfg(not(exact_core_no_std))]
-        if !apple && host != AdmissionHost::Portable && presentation::swipe_group(p, &b).is_some() {
+        if !apple && host != AdmissionHost::Portable && presentation::authored_swipe_group(p, &b) {
             emit("value.SwipeActions");
         }
         missing_typography |= !missing_typography
@@ -622,7 +622,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     opt_outs.preview = preview;
     let leaf = |id: NodesId| is_leaf(id.0 as usize);
     let hidden_content = opt_outs.mounts.hidden_content(&leaf);
-    let filters = filters.filter(|_| (styled || controls()) && host == UIKit);
+    let filters =
+        filters.filter(|_| (styled || controls()) && matches!(host, UIKit | AndroidCanvas));
     let has_semantic_tag = words && has_prop(PropId::SemanticTag);
     let has_refreshing = has_prop(PropId::Refreshing);
     let has_submit = lookup("handlers.event.submit").is_some();
@@ -710,6 +711,16 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             let is_text = matches!(lookup(&key), Some(Lower::Node(k)) if k.is_text());
             (catalog::name(catalog::NODES, n.node_type.into()), is_text)
         });
+        if cfg!(not(exact_core_product))
+            && matches!(host, UIKit | AppKit)
+            && name == Some("Image")
+            && runs::in_text(&opt_outs.mounts, &n)
+            && !runs::run_symbol(p, &n)
+        {
+            let key = "nodes.image-in-text";
+            site(AdmissionSite::Node(node_id), key);
+            a.count_str(key, 1, true);
+        }
         node_counts[n.node_type as usize] += 1;
         arm_nodes += usize::from(n.arm.is_some());
         surface_nodes += usize::from(n.surface.is_some());
@@ -787,6 +798,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.contextmenu-conditional")
                 }
+                E::Hover
+                    if !matches!(host, UIKit | AppKit)
+                        && p.takes_record(core::iter::once(p.handler(id)), 1, |_| true) =>
+                {
+                    Some("handlers.hover-event")
+                }
                 E::Drop if !node_bindings(p, &n).any(|b| b.is_prop(PropId::DropAccept)) => {
                     Some("handlers.drop-target")
                 }
@@ -797,6 +814,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 E::Selectionchange if uikit && !native_tables::editor(p, &n, Site::SELECTION) => {
                     Some("handlers.selectionchange-target")
                 }
+                // UIKit reports the search of a header, and no popover.
+                E::Toggle if uikit && name != Some("TextInput") => Some("handlers.toggle-target"),
                 E::Submit
                     if has_submit
                         && name != Some("NativeView")
@@ -1063,6 +1082,21 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             {
                 mark(location, "value.style.transform_origin", true);
             }
+            // The label that paints the box of a run draws solid edges only.
+            if cfg!(not(exact_core_product))
+                && matches!(host, UIKit | AppKit)
+                && rule
+                    .and_then(Lower::style)
+                    .is_some_and(|style| style.border_style_side().is_some())
+                && !matches!(
+                    b.direct_text(p),
+                    Some("none" | "hidden" | "solid" | "inset")
+                )
+                && name == Some("Text")
+                && runs::in_text(&opt_outs.mounts, &n)
+            {
+                mark(location, "value.style.border_style-run", true);
+            }
             // A container declaration needs inherited invalidation on all its symbol descendants.
             if name != Some("Image")
                 && (b.is_style(StyleId::SymbolRendering) || b.is_style(StyleId::SymbolPalette))
@@ -1184,6 +1218,16 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         a.count(ordinal("node", catalog::NODES, ty as u16), count, true);
     }
     a.count_str("nodes.arm", arm_nodes, true);
+    // The web's page takes the click itself. A portable engine presents no gesture.
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    if host != AdmissionHost::Portable {
+        presentation::cancel_press_sites(p, |at| {
+            if let Some(at) = at {
+                site(at, presentation::CANCEL_PRESS);
+            }
+            a.count_str(presentation::CANCEL_PRESS, 1, true);
+        });
+    }
     if !theme::contextual(links) {
         a.count_str("nodes.surface", surface_nodes, true);
     }
@@ -1224,9 +1268,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     if let Some(walk) = paragraphs {
         walk(p, &mut a, &mut site);
     }
+    // The loop above has checked an image among the runs of a paragraph.
+    let placed =
+        |i| matches!(host, UIKit | AppKit) && node(i).node_type == vocab::NodeType::Image as u8;
     tree_gaps(
         &boxes,
-        |i| node(i).parent.map(|n| n.0 as usize),
+        |i| node(i).parent.filter(|_| !placed(i)).map(|n| n.0 as usize),
         supports_colour_roles(links.style_column) && links.property_mask & LITERAL_COLOURS == 0,
         |key| a.count_str(key, 1, true),
     );

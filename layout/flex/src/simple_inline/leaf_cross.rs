@@ -87,7 +87,7 @@ pub(super) fn measure_leaf_cross(
                 (it.nat_w, natural)
             } else {
                 let src = tree.leaf_source(it.node).flatten()?;
-                let (_, max_w, nat_h, bl) = measure_leaf_cached(
+                let (min_w, max_w, nat_h, bl) = measure_leaf_cached(
                     tree,
                     it.node,
                     src.as_ref(),
@@ -96,6 +96,8 @@ pub(super) fn measure_leaf_cross(
                     leaf_memos,
                 )?;
                 it.set_measured_unconstrained(true);
+                it.set_min_deferred(false);
+                it.nat_min_w = min_w;
                 it.nat_w = max_w;
                 it.nat_h = nat_h;
                 it.nat_block_cap = OptU::some(h_content);
@@ -121,40 +123,57 @@ pub(super) fn measure_leaf_cross(
     Some(())
 }
 
-/// The baseline of an item, held in the border height `height` of a leaf too short for its
-/// content. `None` where its lines show below the box, which only the general solver reports.
-#[inline(always)]
+/// The baseline of a leaf whose border height `height` is too short for its content. `None`
+/// where its lines show below the box, which only the general solver reports.
+#[cold]
+#[inline(never)]
 pub(super) fn cut_leaf_baseline(
     tree: &dyn LayoutTree,
     it: &SimpleItem,
     height: U,
 ) -> Option<Option<U>> {
+    let src = tree.leaf_source(it.node).flatten()?;
+    if shows_overflow(src.as_ref(), tree, it.node) {
+        return None;
+    }
     let mut baseline = it.baselines.first;
-    let content = (height - it.edges[1]).max(ZERO);
-    if it.is_leaf() && content < it.nat_h {
-        core::hint::cold_path();
-        let src = tree.leaf_source(it.node).flatten()?;
-        if shows_overflow(src.as_ref(), tree, it.node) {
-            return None;
-        }
-        if src.baseline_stays_in_box() {
-            baseline = baseline.min(Some(content + it.padding.top + it.border.top));
-        }
-        if tree.style(it.node).is_scroll_container() {
-            baseline = baseline.min(Some(height));
-        }
+    if src.baseline_stays_in_box() {
+        let content = (height - it.edges[1]).max(ZERO);
+        baseline = baseline.min(Some(content + it.padding.top + it.border.top));
+    }
+    if tree.style(it.node).is_scroll_container() {
+        baseline = baseline.min(Some(height));
     }
     Some(baseline)
 }
 
-/// How far the items of a row's line that share a baseline reach above and below it, if any
-/// does.
+/// Finds the baseline that items of each line share, and widens the lines to what reaches
+/// above and below it. Returns by how much in all.
 #[cold]
 #[inline(never)]
-pub(super) fn share_baseline(items: &[SimpleItem]) -> Option<[U; 2]> {
-    let max = |[a, b]: [U; 2], [c, d]: [U; 2]| [a.max(c), b.max(d)];
-    items
-        .iter()
-        .filter_map(SimpleItem::around_baseline)
-        .reduce(max)
+pub(super) fn share_baselines(items: &mut [SimpleItem], lines: &mut [SimpleLine]) -> i64 {
+    let mut widened = 0;
+    for line in lines {
+        line.baseline = None;
+        let mut below_all = ZERO;
+        for it in &mut items[line.start..line.end] {
+            if it.align != AlignItems::Baseline {
+                continue;
+            }
+            if it.auto_side(0) || it.auto_side(2) {
+                it.align = AlignItems::FlexStart;
+                continue;
+            }
+            it.sides |= 1;
+            let [above, below] = it.around_baseline();
+            below_all = line.baseline.map_or(below, |_| below_all.max(below));
+            line.baseline = line.baseline.max(Some(above));
+        }
+        if let Some(above_all) = line.baseline {
+            let cross = line.cross.max(above_all + below_all);
+            widened += i64::from((cross - line.cross).raw());
+            line.cross = cross;
+        }
+    }
+    widened
 }

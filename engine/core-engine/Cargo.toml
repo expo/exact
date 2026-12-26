@@ -49,6 +49,8 @@ document-reader = []
 typed-drag = []
 form-controls = []
 painted-range = ["form-controls"]
+# The declarations that a host reads when it samples transitions and keyframes itself.
+painted-motion = []
 canvas-draw = ["dep:exact-canvas"]
 
 [dependencies]

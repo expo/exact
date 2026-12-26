@@ -15,8 +15,13 @@ pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. A
 /// Ends the protocol of a presenter that links status items.
 pub const TRAY: &str = "+tray";
 
-pub const TRAY_REPAIR: &str =
-    "This presenter was built without status items. Install it again with the `tray` Cargo feature.";
+pub const TRAY_REPAIR: &str = "This presenter was built without status items. Install it again with the `tray` Cargo feature.";
+
+/// Ends the protocol of a presenter that links the pages of an `iframe`.
+pub const READER: &str = "+reader";
+
+pub const READER_REPAIR: &str =
+    "This presenter was built without `iframe`. Install it again with the `reader` Cargo feature.";
 
 pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
     let names = missing

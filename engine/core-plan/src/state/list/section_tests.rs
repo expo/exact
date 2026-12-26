@@ -532,6 +532,31 @@ fn a_reader_who_jumps_or_stands_at_the_start_stays_there() {
     }
 }
 
+/// A section finds its built rows by their place in the card, so rows that share the card with
+/// other content are all built.
+#[test]
+fn rows_beside_other_content_of_their_card_are_built_whole() {
+    for (beside, built) in [("", false), ("          view height=20\n", true)] {
+        let plan = contract::compile(&format!(
+            r#"component App
+  view
+    list id="list" listStyle="grouped" virtualized=true height=300 width=240 testId="list"
+      for g in ["a"] key=g
+        section
+{beside}          for r in range(200) key=r
+            view height=40 testId=`r${{r}}`
+"#
+        ))
+        .unwrap();
+        let mut s = crate::boot(&plan, 1, Constraints::new(240 * 64, 300 * 64)).unwrap();
+        let id = s.target("list").unwrap();
+        settle(&mut s, id, 0.);
+        let rows = boxes(&s, id).len();
+        assert_eq!(rows == 200, built, "{rows} rows");
+        assert!(rows > 7, "{rows} rows");
+    }
+}
+
 #[test]
 fn the_rows_in_view_stay_when_unseen_rows_come_in_above_them() {
     let (mut s, id) = boot(PORT);

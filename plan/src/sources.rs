@@ -17,7 +17,23 @@ pub const RUNNER_OWNED_SOURCES: &[&str] = &[
     "startActivity",
     "updateActivity",
     "endActivity",
+    crate::COMMIT_TEXT_RANGE,
 ];
+
+impl crate::Plan {
+    /// Whether this is the built-in `TextRange`. An app's own type of that name has no such field.
+    pub fn is_text_range(&self, id: crate::TypesId) -> bool {
+        let ty = self.type_(id);
+        self.str(ty.name) == crate::TEXT_RANGE
+            && (ty.fields.iter().last())
+                .is_some_and(|f| self.str(self.field(f).name) == crate::TEXT_RANGE_TEXT)
+    }
+
+    /// Whether an action of this app can receive a range of a field's text.
+    pub fn uses_text_ranges(&self) -> bool {
+        (0..self.types.len()).any(|i| self.is_text_range(crate::TypesId(i as u32)))
+    }
+}
 
 /// Whether the source is supplied by the host's account subsystem.
 pub fn is_account_source(name: &str) -> bool {

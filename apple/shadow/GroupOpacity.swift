@@ -56,7 +56,7 @@ func inheritsPose(_: SessionView, _ layer: CALayer, _ layers: [CALayer]) -> Bool
   layer.superlayer === layers.first
 }
 
-func fadeOwner(_ layers: [CALayer]) -> CALayer? {
+func faceLayer(_ layers: [CALayer]) -> CALayer? {
   guard let paint = layers.last else { return nil }
   return paint.superlayer === layers.first ? layers.first : paint
 }

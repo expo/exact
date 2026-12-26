@@ -23,6 +23,10 @@ pub const DIALOG_TAIL_MAGIC: u32 = 0x4558_4447;
 #[cfg(exact_popover_anchor)]
 pub const HOLD: u32 = u32::MAX;
 
+/// In place of a box: the menu opens at a point, and its coordinates follow.
+#[cfg(exact_popover_anchor)]
+pub const POINT: u32 = u32::MAX - 1;
+
 /// Pending declarative `commandfor` / `command` transition queued by `try_press_dialog` when the
 /// activating press produced a new engine revision that must advance `Session.snapshot` before
 /// opening/toggling the target dialog (so handlers that unmount, make inert, or imperatively close
@@ -32,6 +36,9 @@ pub(crate) struct PendingInvokerTransition {
     pub(crate) target: u32,
     pub(crate) command: u32,
     pub(crate) opener: (u32, u32),
+    /// Where a finger asked for the menu, as the bits of two page coordinates.
+    #[cfg(all(exact_context_events, exact_popover_anchor))]
+    pub(crate) point: Option<[u32; 2]>,
 }
 
 impl PendingInvokerTransition {
@@ -54,6 +61,8 @@ pub struct DialogHostState {
     /// The button that opened each popover, with its generation.
     #[cfg(exact_popover_anchor)]
     pub(crate) openers: std::collections::BTreeMap<u32, (u32, u32)>,
+    #[cfg(all(exact_context_events, exact_popover_anchor))]
+    pub(crate) points: std::collections::BTreeMap<u32, [u32; 2]>,
     /// Live commanded dialog root IDs currently marked `FLAG_DIALOG_ROOT` on the wire (`P1`).
     pub(crate) hidden_roots: BTreeSet<u32>,
     /// Cache only nonempty `EXDG` tables so removing the last dialog sends one clear.
@@ -104,6 +113,7 @@ pub struct DialogTailRow {
     pub popover: bool,
     /// For a popover with a `position-anchor`: its box, the button that opened it and its area.
     /// A box or button that is gone is zero, or [`HOLD`] for a box that leaves with its popover.
+    /// For a menu that a finger asked for: `POINT` and two coordinates.
     #[cfg(exact_popover_anchor)]
     pub place: Option<[u32; 3]>,
     pub grabber: u8,
@@ -318,6 +328,8 @@ impl DialogHostState {
         }
         #[cfg(exact_popover_anchor)]
         self.openers.remove(&target);
+        #[cfg(all(exact_context_events, exact_popover_anchor))]
+        self.points.remove(&target);
         self.open.push((target, item.node.generation));
         self.refused_text.take_if(|(dialog, _)| *dialog == target);
         self.projection_dirty = true;
@@ -331,6 +343,10 @@ impl DialogHostState {
         snapshot: &Snapshot,
         popover: u32,
     ) -> Option<[u32; 3]> {
+        #[cfg(all(exact_context_events, exact_popover_anchor))]
+        if let Some(&[x, y]) = self.points.get(&popover) {
+            return Some([POINT, x, y]);
+        }
         let area = engine.popover_area(popover)?;
         let anchor = snapshot.row::<DialogPart>(popover);
         let anchor = anchor.filter(|(part, _)| part.part == 5);
@@ -579,8 +595,8 @@ pub(crate) fn encode_dialog_tail(
     #[cfg(exact_popover_anchor)]
     if let Some(tail) = &state.last_tail {
         let turned = |row: &DialogTailRow| {
-            let area = row.place.map(|[_, _, area]| area);
-            area.is_some() && area != engine.popover_area(row.node)
+            let turned = |area| Some(area) != engine.popover_area(row.node);
+            (row.place).is_some_and(|[from, _, area]| from != POINT && turned(area))
         };
         state.projection_dirty |= tail.dialogs.iter().any(turned);
     }
@@ -878,12 +894,23 @@ impl crate::Session {
         let deferred = std::mem::take(&mut self.dialogs.deferred_invokers);
         let closed_by_handler = std::mem::take(&mut self.dialogs.closed_in_pending_turn);
         for item in deferred {
+            #[cfg(all(exact_context_events, exact_popover_anchor))]
+            if item.point.is_some() && !crate::context::names(&self.snapshot, item) {
+                continue;
+            }
             if item.opens(&self.dialogs) {
-                if !closed_by_handler.contains(&item.target)
+                let opened = !closed_by_handler.contains(&item.target)
                     && self
                         .dialogs
-                        .open_dialog(&self.snapshot, item.target, item.command != 1)
-                {
+                        .open_dialog(&self.snapshot, item.target, item.command != 1);
+                // A menu that is open already moves to the point.
+                #[cfg(all(exact_context_events, exact_popover_anchor))]
+                if let Some(point) = item.point.filter(|_| self.dialogs.is_open(item.target)) {
+                    self.dialogs.points.insert(item.target, point);
+                    self.dialogs.projection_dirty = true;
+                    self.dialogs.pending_tail_sync = true;
+                }
+                if opened {
                     #[cfg(exact_popover_anchor)]
                     self.dialogs.openers.insert(item.target, item.opener);
                     let hidden = self.hide_popovers_for(item.target, item.opener.0);
@@ -990,6 +1017,8 @@ impl crate::Session {
                         target,
                         command,
                         opener: (shown.node, shown.generation),
+                        #[cfg(all(exact_context_events, exact_popover_anchor))]
+                        point: None,
                     });
                 Some(true)
             }

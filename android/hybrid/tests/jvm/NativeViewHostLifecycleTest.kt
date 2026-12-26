@@ -173,6 +173,7 @@ internal object NativeViewHostLifecycleTest {
         NativeHandoffTest.runAll()
         NativeStretchTest.runAll()
         testToggleState()
+        testElementActions()
         testDisabledDynamicDescendantAndBypassProviderAccessibility()
         testOrdinaryDisabledHideCleanupInertAndFastExitAccessibility()
         testSvgAccessibleName()

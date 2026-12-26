@@ -50,13 +50,7 @@ extension SessionView {
     resetGradient(view)
     resetRecycledGesture(view)
     resetRecycledGlyphText(view)
-    resetRecycledVideo(self, view)
-    resetRecycledNativeView(self, view)
-    resetRecycledMaterial(self, id, view)
-    resetRecycledBoxShadow(self, id)
-    resetRecycledTransform(self, id, view)
-    resetRecycledScrollEdge(self, id, view)
-    resetRecycledRefreshHook(self, id, view)
+    resetLinkedView(self, id, view)
     // UIView keeps a system colour that is cleared after its layer lost the fill. The next box with
     // that colour would then look painted and stay empty.
     if view.backgroundColor != nil { view.backgroundColor = nil }
@@ -204,15 +198,9 @@ extension SessionView {
   }
 }
 private func resetRecycledLabel(_: some UIView, _: UIView) {}
-private func resetRecycledVideo(_: some UIView, _: UIView) {}
-private func resetRecycledNativeView(_: some UIView, _: UIView) {}
+private func resetLinkedView(_: some UIView, _: UInt32, _: UIView) {}
 private func hasActiveHatch(_: some UIView, _: UIView) -> Bool { false }
-private func resetRecycledMaterial(_: some UIView, _: UInt32, _: UIView) {}
-private func resetRecycledBoxShadow(_: some UIView, _: UInt32) {}
-private func resetRecycledTransform(_: some UIView, _: UInt32, _: UIView) {}
 private func presentsTransforms(_: some UIView) -> Bool { false }
-private func resetRecycledScrollEdge(_: some UIView, _: UInt32, _: UIView) {}
-private func resetRecycledRefreshHook(_: some UIView, _: UInt32, _: UIView) {}
 private func resetRecycledMotion(_: some UIView, _: UInt32, _: UIView) {}
 private func resetPooledLayerMotion(_: some UIView, _: CALayer) {}
 private func resetPooledLayerScope<T>(_ layer: T) {}

@@ -1,7 +1,13 @@
 extension Snapshot {
-  func searchOptions(_ id: UInt32) -> (titles: [String], selected: Int) {
+  func searchOptions(_ id: UInt32) -> (titles: [String], enabled: [Bool], selected: Int) {
     let options = children(id)
-    return (options.map { text($0) }, searchIndex(options, text(id)))
+    return (
+      options.map { text($0) }, options.map(searchEnabled), searchIndex(options, text(id))
+    )
+  }
+
+  private func searchEnabled(_ id: UInt32) -> Bool {
+    (node(id)?.flags ?? 0) & SceneFlag.disabled == 0 && !inert(id)
   }
 
   private func searchIndex(_ options: [UInt32], _ value: String) -> Int {
@@ -15,9 +21,9 @@ extension Snapshot {
     let options = children(id)
     let current = text(id)
     restore(searchIndex(options, current))
-    guard acceptsTarget(id, generation: generation), options.indices.contains(index) else {
-      return nil
-    }
+    guard acceptsTarget(id, generation: generation), options.indices.contains(index),
+      searchEnabled(options[index])
+    else { return nil }
     let value = option(options[index]).value
     return current.utf8.elementsEqual(value.utf8) ? nil : value
   }

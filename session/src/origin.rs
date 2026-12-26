@@ -230,17 +230,10 @@ impl PreparedCollection {
         shared: Option<Arc<contract::CompiledCollection>>,
     ) -> Result<Self, String> {
         let entry = app.join("app.contract");
-        let compiled = match (shared, mode) {
-            (Some(app), _) => app,
-            (None, CompileMode::Development | CompileMode::Authored) => Arc::new(
-                contract::compile_path_collection_mapped(&entry).map_err(|why| why.to_string())?,
-            ),
-            (None, CompileMode::Verification) => {
-                let ported = contract::PortCompiled::captured(
-                    &entry,
-                    contract_lower::CaptureSites::Verification,
-                )
-                .map_err(|why| why.to_string())?;
+        let compiled = match shared {
+            Some(app) => app,
+            None => {
+                let ported = mode.compile_ported(&entry).map_err(|why| why.to_string())?;
                 let contract::PortCompiled::Collection(compiled) = ported else {
                     return Err("the app declares no origin collection; reopen it".into());
                 };
@@ -248,7 +241,7 @@ impl PreparedCollection {
             }
         };
         let mut prepared = Self::validate(app, compiled, data)?;
-        prepared.authored = matches!(mode, CompileMode::Authored);
+        prepared.authored = mode.is_authored();
         Ok(prepared)
     }
 

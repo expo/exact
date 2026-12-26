@@ -342,6 +342,12 @@ pub(super) fn read(
         }
         let error = |e: String| format!("line {}: {e}", i + 1);
         let indent = line.len() - line.trim_start().len();
+        let words: Vec<_> = line.split_whitespace().take(2).collect();
+        if let [kind @ ("type" | "use"), name] = words[..] {
+            return Err(error(format!(
+                "write `{kind} {name}` above `module:`, at the start of its line"
+            )));
+        }
         if indent == 4 && in_view {
             let v = schema.views.last_mut().unwrap();
             let map = defaults.entry(v.name.clone()).or_default();

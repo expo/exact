@@ -843,6 +843,7 @@ internal class CanvasAccessibility(
         if (node.label.isNotEmpty()) {
             info.contentDescription = node.label
         }
+        if (INLINE_ATOMS && !node.isDisabled && !node.isPointerNone) node.describeAtoms(info)
         if (info.isClickable) {
             info.addAction(AccessibilityAction.ACTION_CLICK)
             when (expandCollapseActionOf(node)) {
@@ -852,11 +853,16 @@ internal class CanvasAccessibility(
                     info.addAction(AccessibilityAction.ACTION_EXPAND)
             }
         }
+        if (CONTEXT_MENUS && node.asksContext && !node.isPointerNone) {
+            info.isLongClickable = true
+            info.addAction(AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, scene.contextName(node)))
+        }
         if (info.isScrollable) {
             for (scroll in Scroll.entries) {
                 if (scroll.available(node)) info.addAction(scroll.action)
             }
         }
+        if (ELEMENT_ACTIONS) scene.offerElementActions(info, node, view.renderRootOverride)
         if (node.isReorderHandle && !node.reorderHandleDisabled) addReorderActions(info, node)
         if (EXACT_VIDEO_CONTROLS_ENABLED && node.kind == KIND_VIDEO) {
             scene.videoControls?.invoke(node.id)?.accessibilityView?.let { info.addChild(it) }
@@ -966,7 +972,15 @@ internal class CanvasAccessibility(
                 return true
             }
         }
+        if (ELEMENT_ACTIONS) {
+            val button = scene.elementActionButton(node, action, view.renderRootOverride)
+            if (button != null) {
+                onPress(scene.revision, button.id, button.generation)
+                return true
+            }
+        }
         if (actionable(virtualViewId) == null) return false
+        if (CONTEXT_MENUS && action == AccessibilityNodeInfo.ACTION_LONG_CLICK) return view.askContext(node)
         if (SLIDERS && node.kind == KIND_RANGE) return scene.adjustSlider(view, node, action, arguments)
         val expAction = expandCollapseActionOf(node)
         if (action == AccessibilityNodeInfo.ACTION_CLICK || (expAction != 0 && action == expAction)) {
@@ -974,6 +988,11 @@ internal class CanvasAccessibility(
             if (!node.isPressable) return false
             onPress(scene.revision, node.id, node.generation)
             sendVirtual(node.id, AccessibilityEvent.TYPE_VIEW_CLICKED)
+            return true
+        }
+        val atom = if (INLINE_ATOMS) node.atomNamed(action) else null
+        if (INLINE_ATOMS && atom != null) {
+            view.pressAtom(node.id, atom, 0)
             return true
         }
         if (!node.isReorderHandle || node.reorderHandleDisabled) return false
@@ -1009,9 +1028,10 @@ internal class CanvasAccessibility(
 
     internal companion object {
         const val EVENT_INTERVAL_MS = 100L
-        const val AX_REORDER_UP = 0x1001
-        const val AX_REORDER_DOWN = 0x1002
-        const val AX_REORDER_LIST_BASE = 0x1100
+        // Android 10 refuses an action of ours with a number below 0x01000000. The platform's are there.
+        const val AX_REORDER_UP = 0x02010000
+        const val AX_REORDER_DOWN = 0x02020000
+        const val AX_REORDER_LIST_BASE = 0x02030000
         internal const val SCOPED_LIVE_ID_BASE = -1_000_000
 
         internal fun scopedLiveVirtualId(nodeId: Int): Int = SCOPED_LIVE_ID_BASE - nodeId
@@ -1095,6 +1115,7 @@ internal class CanvasAccessibility(
                 node.isPressable ||
                 node.isScrollable ||
                 node.isReorderHandle ||
+                CONTEXT_MENUS && node.asksContext ||
                 node.kind == KIND_TEXT ||
                 node.role == ROLE_IMAGE ||
                 isSemanticRole(node.role) ||

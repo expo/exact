@@ -1,0 +1,57 @@
+package exact.android
+
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
+import java.nio.ByteBuffer
+
+internal const val ELEMENT_ACTIONS = true
+
+/** Added to a button's id, so that no action has the id of one of Android's own. */
+private const val ELEMENT_ACTION_BASE = 1 shl 30
+
+internal class ElementActions {
+    var buttons = IntArray(0)
+
+    /** The generation of each button when a screen reader last read its action here. */
+    val read = HashMap<Int, Int>()
+}
+
+/** The buttons whose presses `aria-actions` offers on other elements (LLP 1114.008). */
+open class ElementActionOwner : ContextOwner() {
+    internal val elementActions = HashMap<SceneNode, ElementActions>()
+}
+
+internal fun SceneState.readElementActions(node: SceneNode, buf: ByteBuffer) {
+    if (buf.get(buf.position()).toInt() != 0x23) return forgetElementActions(node)
+    buf.get()
+    val count = buf.int
+    check(count in 0..buf.remaining() / 4) { "truncated element actions" }
+    elementActions.getOrPut(node, ::ElementActions).buttons = IntArray(count) { buf.int }
+}
+
+internal fun SceneState.forgetElementActions(node: SceneNode) {
+    elementActions.remove(node)
+}
+
+/** The button, while a person can press it in the window with the given root. */
+private fun SceneState.offered(id: Int, root: Int): SceneNode? = nodes[id]?.takeIf {
+    it.isPressable && !it.isDisabled && !it.isPointerNone && it.width > 0f && it.height > 0f &&
+        !isEffectivelyAxHidden(id) && walkScrollChain(it, root) {}
+}
+
+internal fun SceneState.offerElementActions(info: AccessibilityNodeInfo, owner: SceneNode, root: Int) {
+    val actions = elementActions[owner] ?: return
+    for (id in actions.buttons) {
+        val button = offered(id, root) ?: continue
+        val name = button.label.ifEmpty { StringBuilder().also { descendantText(button, it) }.toString() }
+        actions.read[id] = button.generation
+        info.addAction(AccessibilityAction(ELEMENT_ACTION_BASE or id, name))
+    }
+}
+
+/** The button that an action of the element presses now. A screen reader can hold an earlier action. */
+internal fun SceneState.elementActionButton(owner: SceneNode, action: Int, root: Int): SceneNode? {
+    val actions = elementActions[owner] ?: return null
+    val id = actions.buttons.find { ELEMENT_ACTION_BASE or it == action } ?: return null
+    return offered(id, root)?.takeIf { it.generation == actions.read[id] }
+}

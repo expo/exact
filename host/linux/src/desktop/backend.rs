@@ -60,6 +60,11 @@ pub(super) trait Backend {
     fn take_ask(&mut self) -> Option<tray::Ask> {
         None
     }
+    /// What actions asked of the page in an `iframe`, by its node.
+    #[cfg(feature = "reader")]
+    fn take_asks(&mut self) -> Vec<(u32, crate::host::asks::Ask)> {
+        Vec::new()
+    }
     #[cfg(feature = "commands")]
     fn revoke(&mut self) -> Result<(), String> {
         Err("Guarded windows require a desktop session".into())
@@ -187,6 +192,10 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             tray::Ask::Hide
         })
     }
+    #[cfg(feature = "reader")]
+    fn take_asks(&mut self) -> Vec<(u32, crate::host::asks::Ask)> {
+        self.take_asks()
+    }
     #[cfg(feature = "commands")]
     fn revoke(&mut self) -> Result<(), String> {
         self.revoke_presentation()
@@ -272,9 +281,9 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 }
                 self.settle()
             }
-            #[cfg(feature = "reader-trial")]
+            #[cfg(feature = "reader")]
             Action::Measured(value) => self.size_document(*value),
-            #[cfg(feature = "guest-trial")]
+            #[cfg(feature = "reader")]
             Action::Message(value) => {
                 value.apply(&mut self.engine)?;
                 self.settle()

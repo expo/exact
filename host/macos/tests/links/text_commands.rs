@@ -164,6 +164,45 @@ fn macos_replacement_input_links_only_for_a_trailing_record() {
 }
 
 #[test]
+fn macos_range_commits_link_only_for_a_plan_that_sends_one() {
+    for (parameter, send, linked) in [
+        (
+            "range: TextRange",
+            "send result = commitTextRange(range=range, replacement=none)",
+            true,
+        ),
+        ("e: InputEvent", "draft = e.value", false),
+    ] {
+        let mutation = if linked {
+            "  mutation result as shape RangeResult\n"
+        } else {
+            ""
+        };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state draft = "text"
+{mutation}  action keep({parameter}):
+    {send}
+  view:
+    textarea aria-label="Note" bind=draft selectionchange=keep
+"#
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Ranges"), true);
+        assert_eq!(selected.archive_plan.text_ranges, linked);
+        let (_, swift) = emit_links(&selected);
+        for part in [
+            "final class EditorText",
+            "struct RangeCommit ",
+            "rangecommit",
+        ] {
+            assert_eq!(swift.contains(part), linked, "{part}");
+        }
+        assert_eq!(swift.matches("struct MacRangeCommits").count(), 1);
+    }
+}
+
+#[test]
 fn macos_block_moves_link_only_for_a_plan_that_offers_or_names_one() {
     for (markup, command, formats, moves) in [
         (

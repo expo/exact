@@ -1057,6 +1057,7 @@ struct FoldHostProbeMain {
     movingUnreportedGroup()
     headerSearchOrigin()
     movingTitle()
+    endlessTitle()
     foldLayoutAnimation()
     FoldHost.detach(from: view)
     print("S1_FOLD_HOST_SIM_PASSED")

@@ -362,7 +362,10 @@ fn sheet_template(plan: &Plan, source: &str) -> String {
         plan.facts.route_options.sheets.contains(plan.str(r.name))
             && plan.sheet_stops(r).nth(1).is_some()
     });
-    super::select_template(source, "resize", resize)
+    // `showModal()` moves the focus to the first control. A command can have focused another one.
+    let claims = crate::commands::selected(plan).claims_focus;
+    let source = super::select_template(source, "focus-claim", claims);
+    super::select_template(&source, "resize", resize)
 }
 
 pub(crate) fn sheet_runtime(plan: &Plan) -> String {

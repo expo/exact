@@ -603,8 +603,9 @@ module:
     command focus() once
 ```
 
-Write each member on one line. Only a list of arguments in parentheses can
-continue on the lines below.
+Declare types above `module:` and members below it. Write each member on
+one line. Only a list of arguments in parentheses can continue on the lines
+below.
 
 A declaration describes all the members the provider must implement.
 Keep helper functions private. Import a shared record with
@@ -1010,6 +1011,52 @@ to `read` changes the module interface and requires a new app build.
 
 Android, the web and Linux use their own [provider entries](#implement-the-same-member-on-each-host)
 with the same Contract. Linux supports required scalar arguments.
+
+## Give a module a server address
+
+A provider cannot read `app.json` or `.env`. Read the address in `app.ts`
+and pass it to the module as an argument. This works on the web, iOS,
+Android and macOS.
+
+List the setting in `app.json`, and write `LEDGER_URL=https://ledger.example`
+in the `.env` file beside it:
+
+```json
+{
+  "app": { "id": "org.example.ledger", "name": "Ledger" },
+  "env": ["LEDGER_URL"],
+  "modules": ["app-sources"],
+  "packages": ["local/ledger"]
+}
+```
+
+```ts
+export function server(): string {
+  return import.meta.env.LEDGER_URL ?? "";
+}
+```
+
+The operation in `modules/ledger/module.contract` takes the address:
+
+```text
+module:
+  read openBooks(server: string) -> string
+```
+
+```contract
+use openBooks from "local/ledger"
+
+component App:
+  resource address = server() as shape string
+  resource books = openBooks(server=address) when address != "" as shape string
+  view:
+    text books
+```
+
+Only the web reads `app-sources`. It runs `app.ts` as [trusted browser
+code](https://exact.expo.dev/docs/learn/typescript), which can read settings but
+cannot call the module, so call the module from Contract. The value ships
+with the app. Keep secrets out of it.
 
 ## Cancel a thumbnail read when its key changes
 
@@ -3403,6 +3450,34 @@ the builder writes the corresponding purpose to `Info.plist` and requests
 the [HealthKit entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.healthkit).
 Enable HealthKit for the App ID and regenerate the provisioning profile
 before signing. Background delivery requires a separate capability.
+
+A Swift provider that uses
+[CloudKit](https://developer.apple.com/documentation/cloudkit) on iOS declares
+`requires device.cloudkit`, and the app adds `"device.cloudkit"` to `grants`.
+This needs no purpose text. The builder requests the CloudKit
+[service](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.icloud-services)
+and one container. Its name is `iCloud.` and the iOS bundle ID, which is
+`app.id` unless `host.ios.bundleId` names another. For another container, name
+it in the app's grant:
+
+```json
+{
+  "packages": ["local/notes-sync"],
+  "grants": ["device.cloudkit iCloud.org.example.shared"]
+}
+```
+
+An app has one container. The
+[container environment](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.icloud-container-environment)
+is `Production` in a distribution signature and `Development` in any other.
+Deploy the schema to production in the CloudKit Console before you ship.
+Turn on iCloud with CloudKit for the App ID, assign it the container and
+regenerate the provisioning profile. Signing refuses a profile that does not
+allow the service, the container and the environment. The grant adds no push
+notifications and no iCloud Documents. No other host accepts it: there, select
+a module without the grant, which can reach the container through
+[CloudKit Web Services](https://developer.apple.com/library/archive/documentation/DataManagement/Conceptual/CloudKitWebServicesReference/).
+A new container requires a new native release.
 
 A Swift provider that starts its own
 [Live Activity](https://developer.apple.com/documentation/activitykit) on iOS declares

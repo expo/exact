@@ -686,7 +686,7 @@ fn index_patterns<'a, T>(
     mut accepted: impl FnMut(usize, usize),
 ) -> Result<bool, Refusal> {
     // Two rows with captures have one order only in a table of plain literals and text captures.
-    let ordered = std::cell::LazyCell::new(|| {
+    let ordered = core::cell::LazyCell::new(|| {
         rows.iter().map(&pattern_of).all(|r| {
             let captured = |name: &str| parts(r.pattern).any(|s| s.strip_prefix(':') == Some(name));
             let text = |p: &Param<'_>| p.kind == Kind::Text || !captured(p.name);

@@ -520,7 +520,7 @@ impl Begun {
     ) -> Live {
         let name = self.dir.file_name().unwrap_or_default().to_string_lossy();
         let new = match self.compile_mode {
-            CompileMode::Authored => state::State::without_sources,
+            mode if mode.is_authored() => state::State::without_sources,
             _ => state::State::new,
         };
         let mut state = new(engine, make, self.app.as_deref(), name.into_owned());

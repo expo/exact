@@ -30,6 +30,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Some(on) = window.screen_reader {
             next.preferences = (next.preferences & !(3 << 17)) | (1 << 17) | (u32::from(on) << 18);
         }
+        if let Some(on) = window.fullscreen {
+            // The display-mode bits: `fullscreen` is 2, and 0 is the host's usual mode.
+            next.preferences = (next.preferences & !(7 << 11)) | (u32::from(on) << 12);
+        }
         let gap = self.window.layout_env().keyboard_gap;
         // Keep the host values for hierarchy readers. Only layout uses page points.
         let frames = window.frames.take();

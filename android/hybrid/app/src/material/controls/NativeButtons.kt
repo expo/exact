@@ -39,6 +39,15 @@ abstract class ControlCanvas(context: Context) : ScrollCanvas(context) {
     override fun drawChild(canvas: Canvas, child: View, time: Long) =
         child !is SceneView && super.drawChild(canvas, child, time)
 
+    /**
+     * Draw a platform view at the canvas's origin, in a recording of its own. A ripple runs on the render
+     * thread, and Android before 12 throws when it starts in a recording that belongs to no view, as a row's does.
+     */
+    internal fun drawView(canvas: Canvas, view: View) {
+        canvas.translate(-view.left.toFloat(), -view.top.toFloat())
+        super.drawChild(canvas, view, drawingTime)
+    }
+
     override fun onDescendantInvalidated(child: View, target: View) {
         if (child is SceneView) child.repaint() else super.onDescendantInvalidated(child, target)
     }
@@ -149,7 +158,7 @@ internal class NativeButtons(private val canvas: ExactCanvasView, private val sc
         val corners = FloatArray(8) { minOf(radii[it / 2] * density, Float.MAX_VALUE) }
         val save = canvas.save()
         canvas.clipPath(Path().apply { addRoundRect(0f, 0f, width, height, corners, Path.Direction.CW) })
-        face.draw(canvas)
+        this.canvas.drawView(canvas, face)
         canvas.restoreToCount(save)
     }
 
