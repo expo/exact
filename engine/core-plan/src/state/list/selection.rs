@@ -73,7 +73,7 @@ impl List {
             .iter_mut()
             .find(|(field, _)| matches!(field, Field::Column(key, _) if *key == id))
             .ok_or(Trap::Malformed { pc: 0 })?;
-        *value = (!cfg!(target_os = "ios") || bound.is_some()).then_some(Value::Bool(selected));
+        *value = bound.is_some().then_some(Value::Bool(selected));
         Ok(())
     }
 }

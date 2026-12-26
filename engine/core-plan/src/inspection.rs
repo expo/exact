@@ -136,10 +136,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     // Candidate indices can outlive a page. Only a full match in the current
     // page permits reuse, including the property and any deferred refusal.
     let (facts, shared) = p.bindings.fact_slots();
-    // A host that shows the resting style reads no look, so a look's rows need no support. A
-    // resting row can hold the same facts, so check each row alone.
+    // A host that shows the resting style reads no look but a pressed one, so another look's rows
+    // need no support. A resting row can hold the same facts, so check each row alone.
     let ignores_looks = !DOCUMENT && !p.looks.is_empty();
     let mut looks = p.looks.iter().flat_map(|l| l.bindings.iter()).peekable();
+    let plays = ignores_looks && host.plays_press();
+    let pressed: BTreeMap<_, _> = crate::pressed_rows(p).filter(|_| plays).collect();
     let count = if ignores_looks {
         p.bindings.len()
     } else {
@@ -198,6 +200,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         let id = BindingsId(index as u32);
         let switch_size = SELECT & LISTS != 0 && implicit_control_size(&b);
         let look = ignores_looks && looks.next_if_eq(&id).is_some();
+        let (b, look) = pressed.get(&id).map_or((b, look), |row| (*row, false));
         if b.kind == BindingKind::Style && !b.written {
             site(AdmissionSite::Binding(id), "style-binding.implied");
             implied_count += usize::from(!switch_size);

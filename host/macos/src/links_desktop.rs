@@ -820,6 +820,18 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
         "macGlyphCharacter(_ view: NSView, _ point: CGPoint) -> NSRange?" =>
             "(view as? MacGlyphTextView)?.document.character(at: point)", "nil";
     }
+    if selected.archive_plan.app_modules {
+        hooks! { swift, selected.definitions;
+            @MainActor "macDefine(_ host: SessionView, _ term: String, _ node: UInt32, _ mount: UInt32) -> Bool" =>
+                "host.define(term, node, mount)", "false";
+        }
+    }
+    if selected.definitions {
+        hooks! { swift, selected.tier2;
+            @MainActor "macGlyphDefinition(_ view: NSView, _ term: String) -> Bool?" =>
+                "(view as? MacGlyphTextView)?.define(term)", "nil";
+        }
+    }
     if !selected.character_ranges {
         swift.push_str("@inline(__always) func macCharacterRange(_ view: NSView?, _ location: NSPoint?) -> String { \"\" }\n");
     }

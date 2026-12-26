@@ -467,3 +467,95 @@ fn a_ratio_inside_an_item_with_a_ratio_widens_its_column() {
     let edit = Edit::Add(2, with_ratio(&least));
     assert_fresh(grid(item(Display::Flex), &least), &[edit]);
 }
+
+/// The first pass gives an image of 300 by 150 px a column of its natural width. At half its
+/// row's height the image is narrower, so the texts beside it wrap less, and the rows share the
+/// height that is left. An edit of one item shares it again, and so does another height of the
+/// grid. The heights of the grid, the edited text and the image are Chromium's.
+#[test]
+fn rows_keep_their_share_of_a_height_that_an_image_left() {
+    let mut picture = sized(LengthValue::Auto, LengthValue::Percent(0.5));
+    picture.leaf_sizing = LeafSizing::Replaced {
+        ratio_from_host: true,
+    };
+    let words = |n| text(style(Display::Block), n);
+    let around = |height| {
+        let mut s = grid(Display::Grid, 1);
+        s.grid.columns.push(GridTrackSize::Auto);
+        s.size = [px(320.), height];
+        s
+    };
+    let shrinks_less = BoxStyle {
+        flex_shrink: 0.,
+        leaf_sizing: LeafSizing::BlockText,
+        ..style(Display::Block)
+    };
+    let edits = [
+        Edit::Style(2, shrinks_less),
+        Edit::Text(1, 9),
+        Edit::Text(1, 5),
+        Edit::Style(0, around(px(300.))),
+        Edit::Text(1, 9),
+        Edit::Style(0, around(LengthValue::Auto)),
+    ];
+    let image = Node(picture, images::loaded(30, 15), vec![]);
+    let root = node(
+        around(LengthValue::Auto),
+        vec![words(5), words(5), words(2), image],
+    );
+    assert_fresh(root.clone(), &edits);
+    let space = ConstraintSpace::root(
+        [Available::Definite(units(320)), Available::MaxContent],
+        EnvRevision(0),
+    );
+    let heights: Vec<_> = (turns(&space, &root, &edits, Lay::Edited).0.iter())
+        .map(|boxes| [0, 1, 4].map(|k| boxes[k].2.height.raw() as f32 / 64.))
+        .collect();
+    let [five, nine] = [[230., 56., 87.], [294., 96., 99.]];
+    let given = [[300., 91., 104.5], [300., 99., 100.5]];
+    let expected = [five, five, nine, five, given[0], given[1], nine];
+    assert_eq!(heights, expected);
+}
+
+/// The rows are 32 together, each as tall as its content. A quarter of that is then the row with
+/// the percentage, and the other row gets the rest, as in Chromium.
+#[test]
+fn a_row_shares_the_height_with_a_percentage_row_after_an_edit() {
+    let quarter = GridTrackSize::Length(LengthValue::Percent(0.25));
+    let mut s = style(Display::Grid);
+    s.grid.columns = vec![GridTrackSize::Length(px(80.)); 2];
+    let mut explicit = s.clone();
+    explicit.grid.rows = vec![quarter.clone(), GridTrackSize::Auto];
+    s.grid_container.auto_tracks[1] = vec![quarter, GridTrackSize::Auto];
+    for s in [explicit, s] {
+        let items = [1; 4].map(|words| text(style(Display::Block), words));
+        // The new width leaves the height, and the text of three words needs a second line.
+        let narrow = text(sized(px(40.), LengthValue::Auto), 1).0;
+        let edits = [Edit::Style(3, narrow), Edit::Text(4, 3), Edit::Text(4, 1)];
+        assert_fresh(node(s, items.into()), &edits);
+    }
+}
+
+/// The first row takes a part of the height that all rows need together, and the other rows share
+/// the space that is left. The heights are those of Chromium.
+#[test]
+fn rows_share_what_a_small_flex_factor_leaves_after_an_edit() {
+    let half = GridTrackSize::Fr(0.5);
+    let least = GridTrackSize::Length(px(0.));
+    let limited = GridTrackSize::MinMax(Box::new((least, half.clone())));
+    for (rows, heights) in [
+        (vec![half, GridTrackSize::Fr(0.7)], [86, 102, 86]),
+        (vec![limited], [64, 80, 64]),
+    ] {
+        let mut s = style(Display::Grid);
+        s.grid.columns = vec![GridTrackSize::Length(px(80.))];
+        s.grid.rows = rows;
+        let items = [4, 1, 1, 1].map(|words| text(style(Display::Block), words));
+        let tree = node(s, items.into());
+        let edits = [Edit::Text(4, 3), Edit::Text(4, 1)];
+        assert_fresh(tree.clone(), &edits);
+        let boxes = turns(&ConstraintSpace::default(), &tree, &edits, Lay::Edited).0;
+        let grids = boxes.iter().map(|b| b[0].2.height.raw() / 64);
+        assert!(grids.eq(heights));
+    }
+}

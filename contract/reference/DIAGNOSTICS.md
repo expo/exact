@@ -5929,6 +5929,20 @@ alertdialog has a second text field; a prompt asks one thing (one `input`, or on
 alertdialog has a text field inside `for`, which can repeat, and a prompt has one
 ```
 
+### `lower-align-self-on-block`
+
+```contract
+component App:
+  view:
+    scroll flex=1:
+      column max-width=860 align-self="center":
+        text "Tools"
+```
+
+```text
+4:28 warning [lower-align-self-on-block] `align-self` does nothing here: the `scroll` around this box is `display: block`, as in CSS, and `align-self` places a child of a `row`, a `column` or a grid only. To center this box, write `margin-left="auto" margin-right="auto"` in place of `align-self`
+```
+
 ### `lower-anatomy-control`
 
 ```contract

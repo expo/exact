@@ -364,19 +364,20 @@ pub(super) fn room_for_only_column(
 }
 
 /// Whether a flexible column in `spanned` is wider than its exact share, by the part of a unit
-/// carried from those before it. A minimum of that width holds the column (CSS Grid 2 §12.7.1).
+/// carried from those before it, or counts as wider. A minimum of that width holds the column
+/// (CSS Grid 2 §12.7.1).
 #[cold]
 fn exceeds_share(cols: &[crate::tracks::Track], spanned: &[crate::tracks::Track]) -> bool {
-    use crate::tracks::Track;
-    let width = |col: &Track| i128::from(col.base.raw());
+    use crate::tracks::{add_fr_weight, exceeds_fr_share, Track};
+    let width = |col: &Track| i64::from(col.base.raw());
     let shares = |col: &&Track| col.weight() > 0 && !col.fr_frozen;
     let (mut widths, mut weights) = (0, 0);
     for col in cols.iter().filter(shares) {
         widths += width(col);
-        weights += col.weight();
+        weights = add_fr_weight(weights, col.weight());
     }
     let mut spanned = spanned.iter().filter(shares);
-    spanned.any(|col| width(col) * weights > widths * col.weight())
+    spanned.any(|col| exceeds_fr_share(width(col), col.weight(), widths, weights))
 }
 
 #[allow(clippy::too_many_arguments)]
