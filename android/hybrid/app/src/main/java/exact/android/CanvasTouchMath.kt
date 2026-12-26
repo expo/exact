@@ -40,7 +40,7 @@ internal fun isCanvasTargetLive(
     while (steps <= maxSteps) {
         val allowDialogRoot = rootOverride != 0 && node.id == rootOverride
         if (node.isDialogRoot && !allowDialogRoot) return false
-        if (!captured && (node.isCovered || node.opacity <= 0f)) return false
+        if (!captured && (node.isCovered || node.unseen)) return false
         if (allowDialogRoot) return true
         val pid = node.parentId
         if (pid == 0) return rootOverride == 0 && node.id in scene.roots
@@ -406,6 +406,7 @@ internal inline fun isNodeOccludedByOpaqueChild(
         val child = scene.nodeById(cid) ?: continue
         if ((NATIVE_CONTROLS && child.nativeControl) || child.isCovered || child.isDialogRoot || child.opacity < 0.999f || scene.transforms.hasTransform(child.id)) continue
         if (nativeViewsEnabled && child.kind == KIND_NATIVE_VIEW) continue
+        if (SHARED_ELEMENTS && scene.shared.hides(child)) continue
         if (NODE_TRANSFORMS) {
             val cgt = transformFor(child.id)
             if (cgt != null && (cgt.opacity < 0.999f || cgt.hasNonIdentity() || !cgt.heightOverride.isNaN())) continue
@@ -613,6 +614,8 @@ internal fun OverScroller.releaseScroll(
     if (maximum <= minimum || (!coast && !SCROLL_SNAP)) return false
     val x = (node.scrollX * density).roundToInt()
     val y = (node.scrollY * density).roundToInt()
+    node.glideX = 0f
+    var moves = false
     if (coast) {
         val limit = (maximum * density).roundToInt()
         if (across) {
@@ -620,8 +623,10 @@ internal fun OverScroller.releaseScroll(
         } else {
             fling(x, y, 0, velocity.roundToInt(), x, x, (minimum * density).roundToInt(), limit)
         }
+        // A fling against an edge ends where it starts.
+        moves = if (across) finalX != x else finalY != y
     }
-    if (!SCROLL_SNAP) return coast
+    if (!SCROLL_SNAP) return moves
 
     // Choose in document points before rounding the destination to a display pixel.
     val projected = when {
@@ -630,7 +635,7 @@ internal fun OverScroller.releaseScroll(
         else -> finalY / density
     }
     val target = scene.keyboardMotion.settled { scene.snapTarget(node, across, projected) }
-    if (target == projected) return coast
+    if (target == projected) return moves
     val delta = (target * density).roundToInt() - (if (across) x else y)
     if (delta == 0) {
         if (coast) forceFinished(true)
@@ -654,6 +659,7 @@ internal class CanvasScrollReports(
     private val onScrollReport: (Int, Float) -> Unit,
 ) {
     private val moved = ArrayList<ScrollOwner>(1)
+    val owesEnd get() = moved.isNotEmpty()
     private var deferred: ScrollOwner? = null
     private var pendingScrolls = if (LIST_REVEALS) LinkedHashMap<Int, ScrollOwner>() else null
     private var lastReported: ScrollOwner? = null
@@ -695,7 +701,7 @@ internal class CanvasScrollReports(
     }
 
     fun queueWrites(root: Int) {
-        pendingScrolls = scene.queueScrollWrites(pendingScrolls, root)
+        pendingScrolls = scene.queueScrollWrites(pendingScrolls, root) { moved(it) }
         deferred = deferred?.takeUnless { pendingScrolls?.containsKey(it.id) == true }
         writesQueuedAt = scene.applyStamp
     }

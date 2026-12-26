@@ -23,7 +23,7 @@ component App:
   view:
     column gap=8 padding=20:
       if shown:
-        input type="file" accept=".txt,image/png" multiple=many input=preview change=picked cancel=cancelled aria-label="Attach" testId="attach"
+        input type="file" accept=".txt,image/png" id="attachments" multiple=many input=preview change=picked cancel=cancelled aria-label="Attach" testId="attach"
       input type="file" aria-label="Unheard" testId="unheard"
       button "Single" press=single testId="single"
       button "Toggle" press=toggle testId="toggle"

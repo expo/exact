@@ -79,8 +79,14 @@ fn seeded_expand_keeps_the_paused_picture_and_restores_the_playing_row() {
     };
     let small = area(&app);
     assert!(small > 50_000);
+    let node = clip.node;
+    let room = app.box_size(node);
+    let width = (f64::from(room.1) * 16. / 9.).round() as u32;
+    assert_eq!(small as u32, width * room.1);
     key(&mut app, "e", true);
     assert!(area(&app) > 2 * small);
+    assert_eq!(app.box_size(node).0, 640 - 2 * 20);
+    assert!(app.box_size(node).1 > room.1);
     assert!(app.host.find("play-19").is_none());
     for name in ["expand", "timeline", "volume", "toggle", "next", "repeat"] {
         visible(&app, name);
@@ -572,6 +578,11 @@ fn seeded_video_frames_belong_to_the_active_clip() {
     app.dispatch(Input::Tick, show).unwrap();
     let clip = track(&app);
     assert_eq!(app.host.find("video"), Some(clip.node));
+    // Placement must be available before the decoder supplies its first picture.
+    let video = app.host.presented().unwrap().video.unwrap();
+    assert_eq!(video.node, clip.node);
+    assert!(!video.covered);
+    assert!(!video.clip.rect.is_empty());
     assert!(!clip.paused);
     assert_eq!(app.host.title(), Some("Harbor — Player"));
     assert!(app.host.find("back10").is_none());

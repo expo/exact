@@ -14,7 +14,7 @@ private final class ArtifactJailNavigationDelegate: NSObject, WKNavigationDelega
     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
   ) {
     if navigationAction.navigationType == .other,
-      navigationAction.request.url?.absoluteString == "about:blank"
+      navigationAction.request.url == ExactSduiSessionBridge.artifactAddress
     {
       decisionHandler(.allow)
     } else {
@@ -71,6 +71,8 @@ public final class ExactSduiSessionBridge {
   public static let errQuarantined: Int32 = -6
 
   fileprivate static let artifactBridgeName = "exactArtifactBridge"
+  /// WebKit would treat a sandboxed about:blank as secure and give the document more interfaces.
+  fileprivate static let artifactAddress = URL(string: "exact:document")!
   fileprivate static let maxArtifactEventBytes = 4096
   private static let artifactRuleListId = "exact-sdui-artifact-jail"
   private static let artifactContentWorld = WKContentWorld.world(name: "exact-sdui-artifact")
@@ -80,7 +82,7 @@ public final class ExactSduiSessionBridge {
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
     + "img-src data:image/png data:image/jpeg data:image/webp data:image/gif; "
     + "font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; "
-    + "base-uri 'none'; form-action 'none'"
+    + "base-uri 'none'; form-action 'none'; sandbox allow-scripts allow-forms"
 
   private var raw: OpaquePointer?
   private let jailNavDelegate = ArtifactJailNavigationDelegate()
@@ -458,6 +460,14 @@ public final class ExactSduiSessionBridge {
       name: Self.artifactBridgeName
     )
 
+    // Neither the content policy nor the blocking rules cover WebRTC. WebKit runs no such script in
+    // the first window of a child frame whose load is refused. The sandbox of the policy keeps the
+    // document out of every child frame.
+    config.userContentController.addUserScript(
+      WKUserScript(
+        source: "delete window.RTCPeerConnection", injectionTime: .atDocumentStart,
+        forMainFrameOnly: false))
+
     let webView = WKWebView(frame: .zero, configuration: config)
     webView.navigationDelegate = jailNavDelegate
     webView.allowsLinkPreview = false
@@ -478,7 +488,8 @@ public final class ExactSduiSessionBridge {
     activeSheet = sheet
     presenter.present(sheet, animated: true)
 
-    let jailedHtml = Self.injectCspMeta(into: html)
+    // A fragment gets the layout of a whole document.
+    let page = html.range(of: "<head>", options: .caseInsensitive) == nil ? "<!doctype html>" : ""
     WKContentRuleListStore.default().compileContentRuleList(
       forIdentifier: Self.artifactRuleListId,
       encodedContentRuleList: Self.artifactBlockRules
@@ -489,7 +500,15 @@ public final class ExactSduiSessionBridge {
         return
       }
       webView.configuration.userContentController.add(ruleList)
-      webView.loadHTMLString(jailedHtml, baseURL: nil)
+      webView.loadSimulatedRequest(
+        URLRequest(url: Self.artifactAddress),
+        response: HTTPURLResponse(
+          url: Self.artifactAddress, statusCode: 200, httpVersion: nil,
+          headerFields: [
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Security-Policy": Self.artifactCsp,
+          ])!,
+        responseData: Data((page + html).utf8))
     }
   }
 
@@ -527,16 +546,6 @@ public final class ExactSduiSessionBridge {
     if let raw {
       _ = exact_sdui_dismiss_artifact_sheet(raw)
     }
-  }
-
-  private static func injectCspMeta(into html: String) -> String {
-    let meta = #"<meta http-equiv="Content-Security-Policy" content="\#(artifactCsp)">"#
-    if let range = html.range(of: "<head>", options: .caseInsensitive) {
-      var patched = html
-      patched.insert(contentsOf: meta, at: range.upperBound)
-      return patched
-    }
-    return "<!doctype html><head>\(meta)</head><body>\(html)</body>"
   }
 
   private func copyJsonBuffer(

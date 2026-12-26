@@ -9,28 +9,31 @@ use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, Node, Span};
 use exact_kernel_style::StyleId;
 
-/// LLP 1253.001 D1. Spaces inside a menu title belong to that title.
-pub(crate) fn check_menu_placement(tag: &str, attr: &Attr) -> Result<(), LowerError> {
+/// LLP 1253.001 D1. Spaces inside a menu title belong to that title. The answer names the menu
+/// of the app's icon `dock`, the word that the hosts read (LLP 1133.023 D1).
+pub(crate) fn menu_placement(tag: &str, attr: &Attr) -> Result<Attr, LowerError> {
     let invalid = || {
         err(
             "lower-menu-placement",
-            "`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone, `status` or `selection` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field",
+            "`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon` and `separator`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`",
             attr.span,
         )
     };
-    let Expr::Str(value, _) = &attr.value else {
+    let Expr::Str(value, span) = &attr.value else {
         return invalid();
     };
     let mut rest = value.trim();
-    if tag != "button" || rest.is_empty() {
+    let link = tag == "link";
+    if !(link || tag == "button") || rest.is_empty() {
         return invalid();
     }
-    if rest == "status" || value == "selection" {
-        return Ok(());
+    if !link && (rest == "status" || contract_syntax::selection_menu(value)) {
+        return Ok(attr.clone());
     }
     let mut destination = None;
-    let mut dock = false;
+    let mut icon = false;
     let mut separator = false;
+    let mut words = Vec::new();
     while !rest.is_empty() {
         let end = if rest.starts_with("menu(") {
             let Some(close) = rest.find(')') else {
@@ -45,13 +48,14 @@ pub(crate) fn check_menu_placement(tag: &str, attr: &Attr) -> Result<(), LowerEr
             return invalid();
         }
         rest = tail.trim_start();
+        words.push(if id == "icon" { "dock" } else { id });
         match id {
-            "status" => return err(
+            "status" if !link => return err(
                 "lower-menu-status",
                 "`-exact-menu=\"status\"` stands alone because a status item takes the button's place",
                 attr.span,
             ),
-            "dock" if !dock => dock = true,
+            "icon" | "dock" if !icon => icon = true,
             "separator" if !separator => separator = true,
             _ if destination.is_none() && (id == "search" || menu_destination(id)) => {
                 destination = Some(id)
@@ -59,13 +63,16 @@ pub(crate) fn check_menu_placement(tag: &str, attr: &Attr) -> Result<(), LowerEr
             _ => return invalid(),
         }
     }
-    if dock && destination == Some("search") {
+    if icon && destination == Some("search") || link && destination.is_some() {
         return invalid();
     }
     if separator && matches!(destination, None | Some("none")) {
         return invalid();
     }
-    Ok(())
+    Ok(Attr {
+        value: Expr::Str(words.join(" "), *span),
+        ..attr.clone()
+    })
 }
 
 fn menu_destination(id: &str) -> bool {
@@ -125,10 +132,47 @@ pub(crate) fn check_menu_remove(attrs: &[Attr], root: bool) -> Result<(), LowerE
     Ok(())
 }
 
-pub(crate) fn shortcut(value: &mut Expr, command: Option<&'static str>) -> Result<(), LowerError> {
+/// Why `host` cannot press a button for this chord of a game controller.
+fn gamepad(chord: &str, host: Option<&str>) -> Option<String> {
+    use exact_stdlib::shortcut::GAMEPAD;
+    let key = chord.rsplit('+').next()?;
+    let named = key.get(..7)?.eq_ignore_ascii_case("gamepad");
+    if !named {
+        return None;
+    }
+    if !GAMEPAD.contains(&key) {
+        return Some(format!(
+            "does not know the controller button `{key}`. Use one of {}",
+            GAMEPAD.join(", ")
+        ));
+    }
+    if key != chord {
+        return Some(format!(
+            "takes `{key}` without a modifier. A controller has no Shift or Control"
+        ));
+    }
+    let name = match host? {
+        "web" | "ios" | "macos" => return None,
+        "android" => "Android",
+        "linux" => "Linux",
+        "windows" => "Windows",
+        "tvos" => "tvOS",
+        _ => "A terminal",
+    };
+    Some(format!(
+        "cannot use `{key}` here. {name} does not press a button from a game controller. The web, iOS and macOS do. Keep `{key}` out of this build with a file for the platform (`use … by platform`)"
+    ))
+}
+
+pub(crate) fn shortcut(
+    value: &mut Expr,
+    command: Option<&'static str>,
+    host: Option<&str>,
+) -> Result<(), LowerError> {
     if let Expr::Str(text, span) = value {
         for chord in text.split_whitespace() {
-            if let Err(why) = contract_analyze::split_chord(chord, "Mod") {
+            let why = contract_analyze::split_chord(chord, "Mod").err();
+            if let Some(why) = why.or_else(|| gamepad(chord, host)) {
                 return err(
                     "lower-attr-value",
                     format!("`aria-keyshortcuts` {why}"),
@@ -527,6 +571,32 @@ pub(crate) fn implied_closedby(
     Some(attrs)
 }
 
+/// With `only` the menu item takes the button's place, and the page draws none (LLP 1253.001 D1).
+pub(crate) fn menu_only(
+    tag: &str,
+    attrs: &[Attr],
+    span: Span,
+) -> Result<Option<Vec<Attr>>, LowerError> {
+    if tag != "button" || literal(attrs, "-exact-menu") != Some("selection only") {
+        return Ok(None);
+    }
+    if let Some(display) = attrs.iter().find(|a| a.name == "display") {
+        return err(
+            "lower-menu-placement",
+            "a button with `-exact-menu=\"selection only\"` has no box, so `display` has no effect. Remove it, and put the button inside `if` to take the action away",
+            display.span,
+        );
+    }
+    let mut attrs = attrs.to_vec();
+    attrs.push(Attr {
+        name: "display".into(),
+        value: Expr::Str("none".into(), span),
+        span,
+        written: crate::IMPLIED,
+    });
+    Ok(Some(attrs))
+}
+
 /// The most of `rows` that can show at once: rows on different arms of one
 /// `if` or `match` never show together, so a choice counts its fullest
 /// arm. `depth` is how far along each row's path of arms this looks.
@@ -594,6 +664,9 @@ fn literal<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
 /// The system button that a header button stands for (LLP 1172.023.000 R10).
 pub(crate) const BUTTON_ROLE: &str = "-exact-button-role";
 
+/// How serious a native alert is (LLP 1258.001).
+const SEVERITY: &str = "-exact-severity";
+
 fn has(attrs: &[Attr], name: &str) -> bool {
     attrs.iter().any(|a| a.name == name)
 }
@@ -631,6 +704,35 @@ impl Row<'_> {
         }
         false
     }
+}
+
+/// Where a button says which system button it stands for, if it says so in the right place.
+pub(crate) fn check_button_role(
+    tag: &str,
+    parent: Option<&str>,
+    attrs: &[Attr],
+) -> Result<Option<Span>, LowerError> {
+    let Some(a) = attrs.iter().rev().find(|a| a.name == BUTTON_ROLE) else {
+        return Ok(None);
+    };
+    if tag != "button"
+        || parent != Some("header")
+        || !(has(attrs, "press") || has(attrs, "commandfor"))
+    {
+        return err(
+            "lower-attr-tag",
+            "`-exact-button-role` needs a button with `press` or `commandfor` directly in a route’s `header`. Move the action there or remove the attribute",
+            a.span,
+        );
+    }
+    if literal(attrs, BUTTON_ROLE).is_none() {
+        return err(
+            "lower-attr-value",
+            r#"Write `-exact-button-role` as "close", "cancel" or "confirm". For a role that changes, put one button in each arm of an `if`"#,
+            a.span,
+        );
+    }
+    Ok(Some(a.span))
 }
 
 impl Lowerer<'_> {
@@ -689,26 +791,9 @@ impl Lowerer<'_> {
                 );
             }
         }
-        if let Some(a) = attrs.iter().rev().find(|a| a.name == BUTTON_ROLE) {
-            if tag != "button"
-                || parent != Some("header")
-                || !(has(attrs, "press") || has(attrs, "commandfor"))
-            {
-                return err(
-                    "lower-attr-tag",
-                    "`-exact-button-role` needs a button with `press` or `commandfor` directly in a route’s `header`. Move the action there or remove the attribute",
-                    a.span,
-                );
-            }
-            if literal(attrs, BUTTON_ROLE).is_none() {
-                return err(
-                    "lower-attr-value",
-                    r#"Write `-exact-button-role` as "close", "cancel" or "confirm". For a role that changes, put one button in each arm of an `if`"#,
-                    a.span,
-                );
-            }
+        if let Some(at) = check_button_role(tag, parent, attrs)? {
             if let Some(sites) = &mut self.sites {
-                sites.button_role.get_or_insert(a.span);
+                sites.button_role.get_or_insert(at);
             }
         }
         if tag == "header" {
@@ -743,7 +828,28 @@ impl Lowerer<'_> {
             }
         }
         let dialog = tag == "dialog";
-        if literal(attrs, "role") != Some("alertdialog") || !(dialog || has(attrs, "popover")) {
+        let confirmation =
+            literal(attrs, "role") == Some("alertdialog") && (dialog || has(attrs, "popover"));
+        if let Some(a) = attrs.iter().rev().find(|a| a.name == SEVERITY) {
+            if !confirmation {
+                return err(
+                    "lower-attr-tag",
+                    r#"`-exact-severity` needs a `dialog` with `role="alertdialog"`. Write it there or remove it"#,
+                    a.span,
+                );
+            }
+            if literal(attrs, SEVERITY) != Some("critical") {
+                return err(
+                    "lower-attr-value",
+                    r#"Write `-exact-severity="critical"`, or leave it out for an ordinary alert. For a severity that changes, use two dialogs"#,
+                    a.span,
+                );
+            }
+            if let Some(sites) = &mut self.sites {
+                sites.severity.get_or_insert(a.span);
+            }
+        }
+        if !confirmation {
             return Ok(false);
         }
         let mut rows = Vec::new();

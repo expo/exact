@@ -108,9 +108,10 @@ use mutations::MutationChanges;
 pub use mutations::{Due, Send};
 pub use pages::projection;
 
-/// The failure value visible to Contract, with fields in declaration order.
+/// The failure value visible to Contract, with fields in declaration order. A `true` says that the
+/// server refuses the answer to this person, so the resource shows its placeholder again.
 #[derive(Clone, Debug)]
-pub struct Failure(Cause);
+pub struct Failure(Cause, pub bool);
 
 #[derive(Clone, Debug)]
 enum Cause {
@@ -122,11 +123,11 @@ enum Cause {
 impl Failure {
     /// A withdrawn mutation releases its pending slot without running either handler.
     pub fn retired() -> Self {
-        Self(Cause::Retired)
+        Self(Cause::Retired, false)
     }
 
     pub fn page_limit() -> Self {
-        Self(Cause::PageLimit)
+        Self(Cause::PageLimit, false)
     }
 
     pub fn new(code: &str, message: &str, reason: &str) -> Self {
@@ -136,11 +137,8 @@ impl Failure {
         } else {
             detail.clone()
         };
-        Self(Cause::Report(Value::Record(Items::from([
-            exposed,
-            Value::str(message),
-            detail,
-        ]))))
+        let fields = [exposed, Value::str(message), detail];
+        Self(Cause::Report(Value::Record(Items::from(fields))), false)
     }
 
     fn report(&self) -> Option<&Value> {

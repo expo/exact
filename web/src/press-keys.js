@@ -1,4 +1,6 @@
 ((root,signal)=>{
+    let selects;
+    const capture={capture:true,signal};
     function press(e){
         if(e.defaultPrevented||e.ctrlKey||e.altKey||e.metaKey||e.isComposing||e.keyCode===229||
             e.key!=="Enter"&&e.key!==" ")return;
@@ -9,4 +11,10 @@
     }
     root._exactPress=press;
     root.addEventListener("keydown",press,{signal});
+    // A drag that selects text ends with a click. Quick clicks select a word too, and each is a press.
+    root.addEventListener("pointerdown",()=>{selects=false},capture);
+    root.addEventListener("selectstart",()=>{selects=true},capture);
+    root.addEventListener("click",e=>{
+        if(selects&&e.detail===1&&String(getSelection())&&e.target.closest?.("[data-exact-press]"))e.stopPropagation();
+    },capture);
 })

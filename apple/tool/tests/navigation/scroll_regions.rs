@@ -71,6 +71,7 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
             [
                 include_str!("ScrollRegionsProbe.swift"),
                 include_str!("ViewportTypes.swift"),
+                "@MainActor func scrollsLeft(_: SessionView, _: UInt32) -> Bool { false }\n",
             ]
             .concat(),
         )

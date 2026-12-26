@@ -513,11 +513,6 @@ pub const HOST_COMMANDS: u32 = 1 << 22;
 pub const ROOT_FONT: u32 = 1 << 30;
 /// Publish listeners for scroll position, completion and drag start.
 pub const SCROLL_ACTIONS: u32 = 1 << 31;
-/// Admission-only bit in `Links::property_mask` for a literal-colour target (LLP 1252 D2.2).
-/// The product's selection obtains this position from its column link.
-pub const LITERAL_COLOURS: u32 = 1;
-/// A native button inherits a direction and its only caption declares centre alignment.
-pub const CENTERED_CAPTION: u32 = 1 << 28;
 /// Measure hidden labels and project their frames as inert boxes.
 pub const HIDDEN_TEXT: u32 = 1 << 23;
 /// The bits of the admission table's rows with no unit, one a row. A product's links hold
@@ -566,7 +561,6 @@ pub(crate) const PROPERTY_SELECTION: u32 = {
         HIDDEN_TEXT,
         DISPLAY_TOGGLE,
         OPTIONAL_DISPLAY,
-        CENTERED_CAPTION,
         VIEWPORT_MINIMA,
         ROOT_FONT,
         SCROLL_ACTIONS,
@@ -578,15 +572,14 @@ pub(crate) const PROPERTY_SELECTION: u32 = {
         mask |= properties[i];
         i += 1;
     }
-    let admission = LITERAL_COLOURS
-        | DECODE_COMPONENTS
+    let admission = DECODE_COMPONENTS
         | CLIPBOARD_WRITER
         | WAKELOCK
         | TEXT_ROOT
         | IMAGE_ERRORS
         | ORIENTATIONLOCK
         | TABS;
-    assert!(admission.count_ones() == 8);
+    assert!(admission.count_ones() == 7);
     assert!(mask & admission == 0);
     let executable =
         CARRIED | SCHEDULED | STATEFUL | STYLE_MASK | MOUNTED_STYLE | BORDERS | MUTATION_OWNERS;

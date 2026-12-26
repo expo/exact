@@ -861,6 +861,8 @@ final class RevokingInitModule: ExactModule {
     throw ModuleCallError.busy(resource: "/private/WAKE_PATH/db")
   case "local/probe.invalid":
     throw ModuleCallError.invalidArgument(field: "WAKE_FIELD", detail: "SELECT WAKE_SQL")
+  case "local/probe.denied":
+    throw ModuleCallError.permissionDenied(detail: "SELECT WAKE_SQL")
   case "local/probe.custom":
     throw ModuleCallError.custom(code: "busy", message: "/private/WAKE_PATH/db SELECT WAKE_SQL")
   case "local/probe.unknown":
@@ -936,7 +938,8 @@ func runOffMain(_ name: String, _ ctx: ExactBackgroundWakeContext) async -> Exac
 
     // 3–4. Only a public category may cross the bridge, even for a custom error named "busy".
     for (name, code) in [
-      ("busy", "busy"), ("invalid", "invalidArgument"), ("custom", ""), ("unknown", ""),
+      ("busy", "busy"), ("invalid", "invalidArgument"), ("denied", "PermissionDenied"),
+      ("custom", ""), ("unknown", ""),
       ("present", ""), ("grant", ""), ("selfcancel_throw", ""), ("selfcancel_return", ""),
     ] {
       check(await runOffMain(name, ExactBackgroundWakeContext()) == .retry, "\(name) must fail")

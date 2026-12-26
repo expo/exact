@@ -267,6 +267,7 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
         space: Constraints,
         location: &str,
         now_ms: f64,
+        split_geom: exact_core_eval::routes::ViewportGeometry,
         carry: &TerminalCarry,
     ) -> Result<(Session<DATA, SELECT>, Vec<Option<Value>>, CarryReport), String> {
         let mut seed = CarrySeed {
@@ -281,7 +282,7 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
             location,
             now_ms,
             None,
-            exact_core_eval::routes::ViewportGeometry::default(),
+            split_geom,
             None,
             None,
             Some(&mut seed),

@@ -11,7 +11,11 @@ impl SwiftHooks {
                 exact_scene::state::DISPLAYNONE
             );
         }
+        // A fullscreen route takes the host out of the window. These still work above it.
+        let covered =
+            self.window_host && (self.menu_commands || self.undo_button || self.pad_buttons);
         swift_sources! { out;
+            self.surfaces => ["@MainActor @inline(__always) func isSpokenSurface(_ view: SessionView, _ child: UIView) -> Bool { child is SurfaceView && child.isAccessibilityElement }\n"];
             self.moving_mounts => [include_str!("../../../swift/MovingMounts.swift")];
             self.ordered_materials => [include_str!("../../../glass/MaterialMounts.swift")];
             self.recycled_glass_groups => [include_str!("../../../glass/GroupMounts.swift")];
@@ -20,14 +24,31 @@ impl SwiftHooks {
             self.shortcuts => [
                 include_str!("../../../keyboard/Shortcuts.swift"),
                 swift(self.menu_commands, include_str!("../../../system-bars/MenuCommands.swift"), ""),
+                swift(self.undo_button, include_str!("../../../keyboard/UndoButton.swift"), ""),
+                swift(self.pad_buttons, include_str!("../../../keyboard/PadKeys.swift"), ""),
+                swift(self.pad_buttons, include_str!("../../../keyboard/PadButtons.swift"), ""),
                 "private func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
                 swift(self.native_hints, "scene.row(id, .chromeitem) as ExactSceneChromeItem? != nil", "false"),
+                " }\nprivate func shortcutMenuOnly(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
+                swift(self.selection_actions, "scene.isMenuOnly(id)", "false"),
                 " }\nextension ScreenController { fileprivate var shortcutWindow: UIWindow? { viewIfLoaded?.window",
-                swift(self.menu_commands && self.window_host, " ?? soleSession?.modals.presentedWindow", ""),
+                swift(covered, " ?? soleSession?.modals.presentedWindow", ""),
                 " } }\n@MainActor private func shortcutEditor(_ host: SessionView) -> UITextInput? { ",
-                swift(self.field, swift(self.menu_commands && self.window_host,
+                swift(self.field, swift(covered,
                     "KeyboardHost.firstResponder(in: host.window ?? host.modals.presentedWindow ?? host) as? UITextInput",
                     "KeyboardHost.firstResponder(in: host.window ?? host) as? UITextInput"), "nil"),
+                " }\n"
+            ];
+            self.icon_rows || self.icon_items => [include_str!("../../../quick-actions/Launch.swift")];
+            self.icon_items && !self.icon_rows => ["@MainActor private func holdIconRow(_: ScreenController, _: UIApplicationShortcutItem) {}\n@MainActor private func pressIconRow(_: ScreenController, _: UIApplicationShortcutItem) -> Bool { false }\n"];
+            self.icon_rows => [
+                include_str!("../../../quick-actions/IconMenu.swift"),
+                "@MainActor private func iconRowSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> String? { ",
+                swift(self.images, "(scene.row(id, .imagesource) as ExactSceneImageSource?)?.kind == 2 ? host.currentImageSource(scene, id) : nil", "nil"),
+                " }\n@MainActor private func iconRowLink(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> String? { ",
+                swift(self.hrefs, "(scene.row(id, .href) as ExactSceneHref?)?.external == 0 ? scene.hrefValue(id) : nil", "nil"),
+                " }\n@MainActor private func iconRowPage(_ host: SessionView, _ id: UInt32) -> Bool { ",
+                swift(self.window_host, "host.entryByNode[id] != nil", "false"),
                 " }\n"
             ];
             self.uses_menu_interactions() => ["@MainActor func hasMenuInteraction(_ view: UIView) -> Bool { view.interactions.contains { $0 is UIContextMenuInteraction || $0 is UIEditMenuInteraction } }\n"]
@@ -269,7 +290,11 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.app_http && !self.app_upload,
             crate::build::APP_UPLOAD_STUB,
         );
-        out.when(self.app_upload, "func uploadFiles() -> ExactAppFiles { ExactAppFiles(home: NSHomeDirectory(), mac: nil) }\n");
+        out.when(
+            self.app_http && !self.app_download,
+            crate::build::APP_DOWNLOAD_STUB,
+        );
+        out.when(self.app_upload || self.app_download, "func requestFiles() -> ExactAppFiles { ExactAppFiles(home: NSHomeDirectory(), mac: nil) }\n");
         out.when(self.ibex_carrier,
             "func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) { IbexCarrierHost.attach(screen.prepareIbexCarrier() as? IbexCarrierHost, to: view) }\n\
              func closeIbexCarrierHost(_ view: SessionView) { IbexCarrierHost.detach(from: view) }\n",

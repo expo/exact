@@ -630,7 +630,7 @@ fn seeded_bound_vector_shapes_select_bound_path_only_when_used() {
         assert!(links.contains("val.radius"));
     }
     assert!(exact_vector::bake_android(bound_plan).is_err());
-    assert!(exact_vector::bake(bound_plan).is_err());
+    assert!(exact_vector::bake(bound_plan).is_ok());
 
     let static_plan = contract::compile(
         r#"component App:
@@ -856,6 +856,28 @@ fn dialog_owner_does_not_require_a_router_or_programmatic_commands() {
         assert_eq!(links.contains("final class AppRoutePane"), sheet);
         assert!(!links.contains("class MacRouteSheet"));
         assert!(!links.contains("func attachRoute("));
+    }
+}
+
+#[test]
+fn only_a_critical_alert_links_the_reader_of_its_severity() {
+    let config = MacosAppConfig::defaults_for("Quit");
+    for (word, critical) in [("", false), (r#"-exact-severity="critical""#, true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    column:
+      button "Quit" commandfor="lost" command="show-modal"
+      dialog id="lost" role="alertdialog" aria-label="Quit?" {word}:
+        text "The last save failed."
+        button "Cancel" commandfor="lost" command="close"
+"#
+        ))
+        .unwrap();
+        for release in [false, true] {
+            let (_, swift) = emit_links(&select_for_plan(&plan, &config, release));
+            assert_eq!(swift.contains("critical: (snapshot"), critical, "{word}");
+        }
     }
 }
 

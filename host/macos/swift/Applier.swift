@@ -272,7 +272,10 @@ extension SessionView {
     restoreMacCovers(self, snapshot, revision, &inertRoots)
     let positions = ScrollPositionWrites(revision, snapshot)
     captureAppListRows(self, revision)
+    let covered = macosHasRouter ? snapshot.entries.map(\.node).filter(snapshot.inert) : []
     accessibilityRoots += try snapshot.apply(revision)
+    // A view that changed under another page took its inert state.
+    inertRoots += covered.filter { snapshot.node($0) != nil && !snapshot.inert($0) }
     // A delta can leave rows from any earlier revision in the snapshot.
     snapshot.seenTables = (whole ? 0 : snapshot.seenTables) | tables
     fades.retire(self, snapshot, removed, whole) { appRowRecycleContainsOld(recyclePlan, $0) }
@@ -631,6 +634,7 @@ extension SessionView {
     // Install the incoming keyframe before adding the transition to its scale.
     fades.apply(self, snapshot, updates)
     transitions.apply(self, snapshot)
+    press.refresh(self)
     let reordered = !reorderedParents.isEmpty
     syncAppMenuCommands(
       self, snapshot, revision, whole: whole, changed: touched.union(resnapRoots), removed: removed,
@@ -849,7 +853,9 @@ extension SessionView {
       return reuse({ $0 === surface }) { surface }
     }
     if isVideoSceneKind(node.kind) { return reuse(isMacVideoView) { makeMacVideoView(id) } }
-    if isWorldSceneKind(node.kind) { return reuse(isMacWorldView) { makeMacWorldView() } }
+    if isWorldSceneKind(node.kind) {
+      return reuse(isMacWorldView) { makeMacWorldView(id, snapshot) }
+    }
     let kind = SceneKind(rawValue: node.kind) ?? .box
     let wantedType: NSView.Type
     switch kind {
@@ -975,7 +981,9 @@ extension SessionView {
     if closedDialog {
       hiddenByScene.remove(id)
       if !view.isHidden { view.isHidden = true }
-    } else if snapshot.displayNone(id) || routeRoots.hides(id) || macScaleCollapsed(snapshot, id) {
+    } else if snapshot.displayNone(id) || routeRoots.hides(id) || macScaleCollapsed(snapshot, id)
+      || macInStatusBar(snapshot, id)
+    {
       if !view.isHidden {
         view.isHidden = true
         hiddenByScene.insert(id)
@@ -1077,6 +1085,7 @@ extension SessionView {
       guard let linkText else {
         textView.syncMacIdentifier(identifier ?? "")
         MacParagraph.configure(self, textView, snapshot, id, !inert && !disabled, pointerNone)
+        headMacText(textView, snapshot, id)
         return z
       }
       configureBoxCommon(linkText, paint: nil)
@@ -1174,6 +1183,7 @@ extension SessionView {
 
   func refreshAllAppearances() {
     refreshAppearances(in: views.keys)
+    press.refresh(self)
     syncAppCaret(self)
   }
 
@@ -1217,7 +1227,7 @@ func mapAppKitRole(_ role: SceneRole, pressable: Bool, named: () -> Bool = { tru
 typealias MacAXRole = (NSAccessibility.Role, NSAccessibility.Subrole?)
 private func axGroup(_ raw: String) -> MacAXRole { (.group, .init(rawValue: raw)) }
 private let axRoles: [SceneRole: MacAXRole] = [
-  .button: (.button, nil), .heading: (.staticText, nil), .text: (.staticText, nil),
+  .button: (.button, nil), .heading: (headingRole(.staticText), nil), .text: (.staticText, nil),
   .textbox: (.textField, nil), .searchbox: (.textField, .searchField), .list: (.list, nil),
   .listbox: (.list, nil), .listitem: (.row, nil), .row: (.row, nil),
   .treeitem: (.row, .outlineRow), .tree: (.outline, nil), .table: (.table, nil),
@@ -1265,3 +1275,6 @@ struct MacUpdateFonts {
 
 // An app whose tabs can be a sidebar links the concrete overload.
 @inline(__always) private func syncMacSidebar<T>(_: T, _: Snapshot, _: Revision) {}
+
+// An app with a heading links the concrete overload.
+@inline(__always) private func headMacText<T>(_: T, _: Snapshot, _: UInt32) {}

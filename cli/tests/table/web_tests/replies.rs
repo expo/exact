@@ -264,6 +264,54 @@ test "a link that left gets no answer":
   expect text "more-terms-status" == "ready"
   expect text "more-terms-status" == "closed" // wrong
 "#;
+    let sharer = r#"component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      button "Card" press=toggle testId="card"
+      if shown:
+        Card()
+component Card:
+  mutation outcome as shape string
+  action send(link: string):
+    send outcome = share(text="Word", url=link, html="<b>Word</b>")
+  view:
+    column:
+      button "Share" press=send("https://example.com/word") testId="share"
+      text (failed(outcome) ? "failed" : pending(outcome) ? "open" : outcome ?? "none") testId="outcome"
+"#;
+    let sharing = r#"test "a person's answer":
+  answer call "share" with "cancelled"
+  defer call "share"
+  tap "share"
+  expect text "outcome" == "open"
+  expect sent share.0 == none
+  expect sent share.1 == "Word"
+  expect sent share.2 == "https://example.com/word"
+  expect sent share.3 == none
+  expect sent share.4 == "<b>Word</b>"
+  release call "share"
+  expect text "outcome" == "cancelled"
+  expect text "outcome" == "handoff" // wrong
+test "a card that left gets no answer":
+  answer call "share" with "cancelled"
+  defer call "share"
+  tap "share"
+  tap "card"
+  tap "card"
+  release call "share"
+  expect text "outcome" == "none"
+  expect no failures
+  expect text "outcome" == "cancelled" // wrong
+test "a share that fails":
+  fail call "share" as unavailable times 1
+  tap "share"
+  expect text "outcome" == "failed"
+  expect sent share times == 1
+  expect text "outcome" == "none" // wrong
+"#;
     let packages = r#""packages":["@exact/in-app-browser"]"#;
     let near = r#"import { getCurrentPosition } from "@exact/location";
 export async function near(label: string): Promise<{ text: string }> {
@@ -300,6 +348,30 @@ test "the function runs while its reply waits":
     let located = r#""packages":["@exact/location"],"grants":["geolocation"],
 "apple":{"permissions":{"NSLocationWhenInUseUsageDescription":"Shows what is near you."}},
 "permissions":{"android.permission.ACCESS_COARSE_LOCATION":"Shows what is near you."}"#;
+    // `normalize` is a standard function too, so the plan gives this operation another name.
+    let coder = r#"use normalize as itemCode from "local/item-code"
+component App:
+  mutation code as shape string
+  action look:
+    send code = itemCode(value="a1")
+  view:
+    column:
+      button "Look" press=look testId="look"
+      text (failed(code) ? "failed" : pending(code) ? "looking" : match code { case some(c) => c, case none => "" }) testId="code"
+"#;
+    let coding = r#"test "renamed operation":
+  answer call "normalize" with "B2"
+  defer call "normalize"
+  tap "look"
+  expect text "code" == "looking"
+  release call "normalize"
+  expect text "code" == "B2"
+  fail call "normalize" as unavailable times 1
+  tap "look"
+  expect text "code" == "failed"
+  expect text "code" == "B2" // wrong
+"#;
+    let modules = r#""packages":["local/item-code"]"#;
     let streams = r#""event_streams":{"latest":{"on_open":"heard","on_event":"heard","on_end":"heard","idle_ms":60000}}"#;
     let app_json =
         |rest: &str| format!(r#"{{"app":{{"id":"example.test","name":"Test"}},{rest}}}"#);
@@ -309,8 +381,10 @@ test "the function runs while its reply waits":
         (&format!("{grants},{streams}"), feed, "", listening),
         (grants, caller, functions, calls),
         (packages, reader, "", reading),
+        (grants, sharer, "", sharing),
         (packages, links, "", opening),
         (located, finder, near, finding),
+        (modules, coder, "", coding),
     ] {
         only_the_wrong_lines_fail(&app_json(manifest), app, functions, suite);
     }

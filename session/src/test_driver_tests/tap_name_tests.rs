@@ -271,6 +271,29 @@ fn a_control_display_none_hides_does_not_share_a_name() {
 }
 
 #[test]
+fn a_command_that_only_a_menu_shows_is_tapped_by_its_test_id() {
+    let app = r#"component App:
+  state log = ""
+  action look:
+    log = log + "look "
+  view:
+    column:
+      input id="word" aria-label="Word"
+      button "Look Up" aria-controls="word" -exact-menu="selection only" press=look testId="look"
+"#;
+    assert_eq!(pressed(app, "  tap \"look\"\n"), "look ");
+    let hidden = app.replace("column:", "column display=\"none\":");
+    let (failures, log) = tapped(&hidden, "  tap \"look\"\n");
+    assert_eq!(failures, ["the Contract test's Tap was refused"]);
+    assert_eq!(log, "");
+    let (failures, log) = tapped(app, "  tap \"Look Up\"\n");
+    assert_eq!(
+        (failures, log),
+        (missing("Look Up").to_vec(), String::new())
+    );
+}
+
+#[test]
 fn a_name_is_read_on_the_dialog_and_menu_a_person_sees() {
     // Closed, the dialog and the menu hold no control.
     assert_eq!(pressed(SURFACES, "  tap \"Save\"\n"), "page ");

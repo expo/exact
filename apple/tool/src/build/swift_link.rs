@@ -20,8 +20,8 @@ impl crate::admit::Playback {
     pub fn swift(self) -> String {
         // AVPlayer's automatic policy can continue an audio-only file in a video element.
         let video_policy = self.video_policy || self.background || self.picture;
-        let mut out = format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n  static let audioTicks = {}\n  static let videoTicks = {}\n}}\n",
-            self.background, !self.exclusive, video_policy, self.audio_reports, self.audio_ticks, self.video_ticks);
+        let mut out = format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n  static let audioTicks = {}\n  static let videoTicks = {}\n  static let audioLevel = {}\n}}\n",
+            self.background, !self.exclusive, video_policy, self.audio_reports, self.audio_ticks, self.video_ticks, self.audio_level);
         crate::swift_sources! { out;
             self.now_playing() => [include_str!("../../../video/NowPlaying.swift")]
             else "import AVFoundation
@@ -101,6 +101,8 @@ impl swift_hooks::SwiftHooks {
   view.nativeInput(target, .scrolldragstart)
 }
 "#];
+            self.scroll && self.scrolls_left => [include_str!("../../../swift/LeftwardScrolls.swift")]
+                else include_str!("../../../swift/NoLeftwardScrolls.swift");
             self.scroll && self.native_hints => [
                 include_str!("../../../swift/ScrollPositionAxes.swift"),
                 include_str!("../../../swift/ScrollPosition.swift")
@@ -200,13 +202,15 @@ fn needs_ink_edges(plan: &Plan, mounts: &Mounts) -> bool {
     })
 }
 
+/// `reload` is the host of a plan that can change. It has images and hover only if it links them.
 pub(super) fn text_sources(
     sources: &mut Vec<PathBuf>,
     text_styles: bool,
     typography: bool,
     plan: &Plan,
-    reloadable: bool,
+    reload: Option<&swift_hooks::SwiftHooks>,
 ) -> (bool, bool) {
+    let reloadable = reload.is_some();
     if text_styles {
         let sizing = swift(typography, "TextMeasureTypography", "TextMeasureLabel");
         let measuring = ["TextStyle", "TextMeasurement", "FittingWidth", sizing];
@@ -216,7 +220,7 @@ pub(super) fn text_sources(
     let mounts = Mounts::new(plan, &mut cache);
     let pressed = exact_core_plan::atom_press(plan);
     let rooms = reloadable || exact_core_plan::pads_runs(plan);
-    let symbols = reloadable || exact_core_plan::symbol_runs(plan);
+    let symbols = reload.is_some_and(|h| h.images) || exact_core_plan::symbol_runs(plan);
     if typography {
         let markdown = reloadable || selection::markdown_labels(plan);
         let trim = reloadable || plan.bindings.iter().any(|b| b.is_style(TextBoxTrim));
@@ -240,8 +244,12 @@ pub(super) fn text_sources(
         sources.swift(trim, "swift/TextBox");
         sources.swift(reloadable || selection::line_room(plan), "fonts/LineRoom");
     }
-    let hovered = reloadable || selection::appkit::hovered_runs(plan);
-    let inline = hovered || symbols || pressed || exact_core_link::plan_uses_inline_controls(plan);
+    let hovered = reload.is_some_and(|h| h.hover) || selection::appkit::hovered_runs(plan);
+    let inline = reloadable
+        || hovered
+        || symbols
+        || pressed
+        || exact_core_link::plan_uses_inline_controls(plan);
     let text = exact_schema::NodeType::Text as u8;
     let standalone = reloadable
         || plan.nodes.iter().any(|node| {
@@ -349,6 +357,7 @@ impl swift_hooks::SwiftHooks {
             || self.select_control
             || self.slider
             || self.stepper
+            || self.color_well
             || self.switch_control
             || self.file_picker
             || self.date_picker.any()
@@ -357,6 +366,7 @@ impl swift_hooks::SwiftHooks {
 
     pub(super) fn needs_native_hints(&self, plan: &Plan) -> bool {
         self.reads_native_rows()
+            || self.surface_events
             || self.padded_fields
             || self.native_views
             || self.material
@@ -387,6 +397,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.audio, "video/Audio");
     sources.swift(own.config.playback.audio, "video/AudioPlayer");
     sources.swift(own.config.playback.audio_reports, "video/AudioReports");
+    sources.swift(own.config.playback.audio_level, "video/AudioLevel");
     sources.swift(video, "video/VideoView");
     sources.swift(own.config.playback.video_seek, "video/VideoSeek");
     sources.swift(own.config.playback.video_reports, "video/VideoReports");
@@ -405,6 +416,7 @@ pub(super) fn select_opt_in_hosts(
         popover_side: own.config.popover_side,
         popover_anchor: own.config.popover_anchor,
         background_layers: own.config.background_layers,
+        pane_choice: own.config.pane_choice,
         button,
         app_accent,
         window_tint: reloadable || app_accent.is_some(),
@@ -414,6 +426,7 @@ pub(super) fn select_opt_in_hosts(
         live_options: reloadable || exact_core_plan::select_mounts(plan).next().is_some(),
         slider: selection::slider(plan, canvas, reloadable),
         stepper: selection::stepper(plan, canvas, reloadable),
+        color_well: selection::color_well(plan, canvas, reloadable),
         control_label: reloadable || selection::control_label(plan),
         switch_control: selection::switch_control(plan, canvas, reloadable),
         file_picker: selection::file_picker(plan, canvas, reloadable),
@@ -439,9 +452,11 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.switch_control, "swift/Switch");
     sources.swift(hooks.switch_control, "controls/SwitchSurround");
     sources.swift(
-        hooks.file_picker || hooks.date_picker.any(),
+        hooks.file_picker || hooks.date_picker.any() || hooks.color_well,
         "swift/PickerButton",
     );
+    sources.swift(hooks.color_well, "scene/ColorChoice");
+    sources.swift(hooks.color_well, "swift/ColorWell");
     hooks.file_cancel = hooks.file_picker
         && (reloadable
             || exact_core_plan::file_inputs(plan)
@@ -475,7 +490,14 @@ pub(super) fn select_opt_in_hosts(
                         && b.direct_text(plan)
                             .is_none_or(|v| v.trim().starts_with("--"))
                 });
+        hooks.drag_timelines = hooks.scroll_timelines
+            && (reloadable
+                || plan.bindings.iter().any(|b| {
+                    b.is_style(exact_schema::StyleId::DragTimeline)
+                        && b.direct_text(plan).is_none_or(|v| v.trim() != "none")
+                }));
         sources.swift(hooks.scroll_timelines, "motion/ScrollTimelines");
+        sources.swift(hooks.drag_timelines, "motion/DragTimeline");
         sources.swift(hooks.box_shadow, "motion/ShadowExit");
         hooks.keyframe_shadows =
             hooks.box_shadow && (reloadable || super::motion::keyframe_shadows(plan));
@@ -642,7 +664,7 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub probe: Option<origin_product::Probe<'a>>,
     pub selected_inputs: Option<captured_inputs::CapturedInputs>,
     pub app_worlds: &'a BTreeMap<String, String>,
-    pub surface_calls: &'a surface::Calls,
+    pub given: &'a surface::Given,
     pub two_contacts: bool,
     pub delivery_json: Option<&'a [u8]>,
     pub auth: Option<&'a str>,

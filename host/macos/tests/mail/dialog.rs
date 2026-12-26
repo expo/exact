@@ -90,6 +90,19 @@ fn access_actions() {
 }
 
 #[test]
+#[ignore = "reads the speech and the details of elements in an AppKit window as they change"]
+fn spoken_details() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "SpokenDetails",
+            include_str!("spoken-details.contract"),
+            include_str!("SpokenDetailsWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "adjusts the app's own spinbutton in an AppKit window as VoiceOver does"]
 fn own_spinbutton() {
     for worker in [false, true] {
@@ -103,6 +116,19 @@ fn own_spinbutton() {
 }
 
 #[test]
+#[ignore = "adjusts sliders in an AppKit window and reads their text as VoiceOver does"]
+fn slider_text() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "SliderText",
+            include_str!("slider-text.contract"),
+            include_str!("SliderTextWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "joins an element's actions and hides those of buttons that no window shows"]
 fn access_shown() {
     for worker in [false, true] {
@@ -111,6 +137,48 @@ fn access_shown() {
             "AccessShown",
             include_str!("access-shown.contract"),
             include_str!("AccessShownWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "opens a real AppKit window"]
+fn flip_transitions() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Flip",
+            include_str!("flip.contract"),
+            include_str!("FlipWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "holds buttons in an AppKit window and records their look and cues"]
+fn press_look() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "PressLook",
+            include_str!("press-look.contract"),
+            include_str!("PressLook.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "reads headings and descriptions from an AppKit window as an assistive app does"]
+fn headings_and_descriptions() {
+    let contract = include_str!("headings.contract");
+    // Without a named text, the app has no code that sets or clears the value of one.
+    let unnamed = contract.replace(" aria-label=\"Nine hours\"", "");
+    for (worker, contract) in [(false, contract), (true, &unnamed)] {
+        exercise_list_fixture(
+            worker,
+            "Headings",
+            contract,
+            include_str!("HeadingsWindow.swift"),
         );
     }
 }

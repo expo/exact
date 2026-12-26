@@ -245,6 +245,7 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         include_str!("LineWheel.swift"),
         include_str!("SheetClearance.swift"),
         include_str!("ZoomScroll.swift"),
+        include_str!("LeftwardScroll.swift"),
         include_str!("ListPlacementRows.swift"),
         include_str!("RevealEnds.swift"),
     ];
@@ -288,6 +289,7 @@ fn layout_transitions_follow_the_scroll_clip() {
         include_str!("../../../apple/transform/TransitionTiming.swift"),
         include_str!("../swift/LayoutViewport.swift"),
         include_str!("../swift/Transform.swift"),
+        include_str!("../swift/Pose.swift"),
         include_str!("../swift/Transitions.swift"),
         include_str!("ClippedTransitions.swift"),
     ]

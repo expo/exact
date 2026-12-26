@@ -88,6 +88,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &self.core
     }
 
+    /// The mode of the window, as the tuple that a token's slices count.
+    pub fn mode(&self) -> u32 {
+        #[cfg(exact_theme_modes)]
+        {
+            crate::modes::tuple(&self.plan, self.core.modes().window)
+        }
+        #[cfg(not(exact_theme_modes))]
+        {
+            0
+        }
+    }
+
     /// The mounted ancestor a height handle can resize, checked again
     /// when a queued gesture arrives.
     pub fn height_owner(&self, handle: SlotId) -> Option<SlotId> {

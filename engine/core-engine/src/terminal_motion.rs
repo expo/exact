@@ -4,7 +4,8 @@ use exact_core_plan::{
 };
 use exact_plan::{NodesId, Plan};
 
-/// The transform a box is styled with, and the text of its `transition` and `animation`.
+/// The transform a box is styled with, and the text of its `transition`, `animation` and
+/// `-exact-exit-animation`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MotionStyle {
     pub scale: [f32; 2],
@@ -14,15 +15,21 @@ pub struct MotionStyle {
     /// `None` when the node declares none.
     pub transition: Option<String>,
     pub animation: Option<String>,
+    pub exit: Option<String>,
 }
 
 /// Whether an app declares any of them. Its nodes are read only then.
 pub(super) fn declared(uses: &exact_core_plan::Counts) -> bool {
     let named = |key: &String| {
         let style = key.strip_prefix("style.").unwrap_or_default();
-        matches!(style, "transition" | "animation" | "rotate" | "rotate_axis")
-            || style.starts_with("scale")
-            || style.starts_with("translate")
+        let known = [
+            "transition",
+            "animation",
+            "exit_animation",
+            "rotate",
+            "rotate_axis",
+        ];
+        known.contains(&style) || style.starts_with("scale") || style.starts_with("translate")
     };
     uses.keys().any(named)
 }
@@ -56,7 +63,9 @@ pub(super) fn read<const DATA: bool, const SELECT: u32>(
         degrees: turn.and_then(presentation::planar_degrees).unwrap_or(0.),
         transition: text(StyleId::Transition),
         animation: text(StyleId::Animation),
+        exit: text(StyleId::ExitAnimation),
     };
     let moves = style.scale != [1.; 2] || style.translate != [0.; 4] || style.degrees != 0.;
-    (moves || style.transition.is_some() || style.animation.is_some()).then(|| Box::new(style))
+    let played = [&style.transition, &style.animation, &style.exit];
+    (moves || played.iter().any(|text| text.is_some())).then(|| Box::new(style))
 }

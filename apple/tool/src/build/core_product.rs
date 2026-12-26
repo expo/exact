@@ -241,7 +241,7 @@ impl Selected {
             }
         }
         self.config.timer_delays = crate::selection::timer_delays(plan, self.config.any_expression);
-        self.config.uikit.button_hints = selection::control_hints(plan);
+        self.config.button_hints = selection::control_hints(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.uikit.button_metrics = per_app && super::button_metrics::sized(plan);
         self.config.uikit.remote_tab_icons =
@@ -340,11 +340,16 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::popover_anchor(plan);
         self.config.background_layers =
             resident || self.is_dynamic_core() || selection::background_layers(plan);
+        let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
+        self.config.pane_choice = resident || self.is_dynamic_core() || choice.is_some();
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);
         let standalone = !resident && !origin && !has_canvas && !self.config.worlds;
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_selection(plan) {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.list_selection = true;
+        }
+        if let Some((_, message)) = choice {
+            reject_if!(!standalone => message.into());
         }
         self.select_app_providers(plan, manifest, standalone)
             .map_err(Into::into)
@@ -413,6 +418,7 @@ impl Selected {
         sources.swift(self.observed, "swift/LaunchMark");
         if self.is_tier2() {
             sources.push(root().join("apple/selection/GlyphLayout.swift"));
+            sources.push(root().join("apple/selection/GlyphInks.swift"));
             sources.push(root().join("apple/swift/GlyphTextView.swift"));
             sources.swift(self.has_tier2_stress_lab(), "tests/swift/Tier2StressLab");
         }
@@ -526,7 +532,7 @@ impl Selected {
             || self.is_dynamic_core()
             || hooks.resident
             || hooks.delivery != swift_hooks::DeliveryHooks::None;
-        self.config.uikit.worker_haptics = hooks.worker_engine && needed;
+        self.config.worker_haptics = hooks.worker_engine && needed;
         needed
     }
 
@@ -574,7 +580,10 @@ impl Selected {
             self.config.localized = exact_origin_state::time::reads_region(plan);
             self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
             self.config.uikit.page = exact_core_plan::host_facts::reads_window_visibility(plan);
+            self.config.uikit.activities = exact_core_plan::host_facts::reads_push_start(plan);
             self.config.root_settings = plan.root_settings_required();
+            self.config.shared_settings =
+                self.config.root_settings && publication::supports_multiple_scenes(plan);
             self.config.uikit.later_rows = exact_core_plan::lists::opens_long_pages(plan);
             let mut gaps = exact_core_link::ProductGaps::default();
             self.config.development = self.development;

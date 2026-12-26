@@ -83,6 +83,16 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 include_str!("install/maps/index.mjs").into(),
             ),
         ],
+        "reading-text" => vec![
+            (
+                "module.contract".into(),
+                include_str!("install/reading-text/module.contract").into(),
+            ),
+            (
+                "web/index.mjs".into(),
+                include_str!("install/reading-text/index.mjs").into(),
+            ),
+        ],
         "reminders" => apple!("reminders"),
         "scanner" => apple!("scanner"),
         "screen-capture" => windows!("screen-capture"),
@@ -115,7 +125,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         }
         _ => {
             return Err(
-                "Choose audio, camera, contacts, desktop-window, global-shortcuts, maps, midi, reminders, scanner, screen-capture, speech, speech-synthesis or storage."
+                "Choose audio, camera, contacts, desktop-window, global-shortcuts, maps, midi, reading-text, reminders, scanner, screen-capture, speech, speech-synthesis or storage."
                     .into(),
             )
         }

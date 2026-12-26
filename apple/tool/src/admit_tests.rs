@@ -945,7 +945,10 @@ component App:
         ("action=\"hide\"", "action=\"show\""),
         ("press=save ", ""),
         ("button popovertarget=", "button press=save popovertarget="),
-        ("text trip", "text trip\n                    text \"Other\""),
+        (
+            "text trip",
+            "text trip\n                    text \"Other\"\n                    text \"More\"",
+        ),
     ] {
         let (dir, plan) = compile_ios_plan(&source.replace(from, to));
         assert!(
@@ -993,6 +996,34 @@ fn an_own_spinbutton_needs_the_focus_and_the_arrow_keys() {
             assert_eq!(refusal.guidance.as_deref(), Some(SPINBUTTON_REPAIR));
         }
     }
+}
+
+#[test]
+fn an_own_list_box_or_tree_is_refused_with_the_list_that_ios_presents() {
+    let admit = |group: &str, item: &str| {
+        let (dir, plan) = compile_ios_plan(&format!(
+            r#"component App:
+  state day = 1
+  action choose:
+    day = 2
+  view:
+    column role="{group}" aria-label="Days":
+      row {item}:
+        button "Monday" aria-selected=(day == 2) press=choose
+"#
+        ));
+        admit_ios_plan(&plan, dir.path(), false)
+    };
+    for (group, item) in [
+        ("listbox", ""),
+        ("tree", ""),
+        ("list", r#"role="gridcell""#),
+    ] {
+        let refused = admit(group, item).unwrap_err();
+        assert_eq!(refused.len(), 1, "{group}: {refused:?}");
+        assert_eq!(refused[0].guidance.as_deref(), Some(OWN_SET_REPAIR));
+    }
+    admit("list", r#"role="listitem""#).unwrap();
 }
 
 #[test]
@@ -1065,6 +1096,17 @@ fn a_stepper_needs_no_slider_and_a_slider_brings_no_stepper() {
         assert_eq!(crate::selection::stepper(&plan, false, false), steps);
         assert_eq!(crate::selection::slider(&plan, false, false), slides);
     }
+}
+
+#[test]
+fn a_color_input_needs_the_native_well() {
+    let (dir, plan) =
+        compile_ios_plan("component App:\n  view:\n    input type=\"color\" aria-label=\"Tint\"\n");
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    check_ios_plan(&plan, dir.path(), false, false).unwrap();
+    let canvas = inspect_scene(&plan, true, false).refusals;
+    let keys: Vec<_> = canvas.iter().filter_map(|r| r.key.as_deref()).collect();
+    assert_eq!(keys, ["host.ios.unpresented-control.color"]);
 }
 
 #[test]

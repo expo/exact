@@ -21,6 +21,87 @@ fn timelines_without_keyframes_still_select_native_admission() {
 }
 
 #[test]
+fn a_drag_timeline_needs_a_drag_and_a_range_in_points() {
+    let source = r#"keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    box gesture="swipe(right)" -exact-drag-timeline="--grade x":
+      text "Good" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px"
+"#;
+    let refused = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        crate::admit::admit_ios_plan(&plan, &crate::root(), false)
+            .err()
+            .map(|refusals| format!("{refusals:?}"))
+            .unwrap_or_default()
+    };
+    let without = |text: &str, with: &str| {
+        assert!(source.contains(text));
+        refused(&source.replace(text, with))
+    };
+    assert_eq!(refused(source), "");
+    assert_eq!(without("0px 64px", "0px -64px"), "");
+    assert_eq!(
+        without(
+            r#"gesture="swipe(right)" -exact-drag-timeline="--grade x""#,
+            r#"-exact-drag-timeline="none""#
+        ),
+        ""
+    );
+    for (text, with) in [
+        (r#" gesture="swipe(right)""#, ""),
+        ("box gesture", r#"box scroll-timeline="--page" gesture"#),
+        ("box gesture", r#"box transformDragFor="photo" gesture"#),
+        ("swipe(right)", "tap(taps=2)"),
+        ("swipe(right)", "long-press(duration=0.4)"),
+        (
+            "swipe(right)",
+            "height-drag(min=100, max=300, detents=100 300)",
+        ),
+        ("--grade x", "--grade"),
+        (
+            r#"gesture="swipe(right)""#,
+            r#"data-card=(1 + 1) gesture="tap(taps=2)""#,
+        ),
+    ] {
+        let error = without(text, with);
+        assert!(error.contains("would stand still"), "{with}: {error}");
+    }
+    for range in [
+        "",
+        r#" animation-range="0px""#,
+        r#" animation-range="0% 50%""#,
+    ] {
+        let error = without(r#" animation-range="0px 64px""#, range);
+        assert!(error.contains("two lengths"), "{range}: {error}");
+    }
+    for (gesture, axis) in [
+        ("detents(translate, 0, 200)", "y"),
+        ("photo-transform()", "x"),
+        ("tap(taps=2); swipe(right)", "x"),
+    ] {
+        let moved = source.replace("swipe(right)", gesture);
+        let moved = moved.replace("--grade x", &format!("--grade {axis}"));
+        assert_eq!(refused(&moved), "", "{gesture}");
+    }
+    let own = without(
+        " -exact-drag",
+        r#" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px" -exact-drag"#,
+    );
+    assert!(own.contains("on its own drag"), "{own}");
+    // A scroller elsewhere takes the same name.
+    let shared = source.replace(
+        "  view:\n",
+        "  view:\n   column:\n    scroll height=100 scroll-timeline=\"--grade y\":\n      text \"Row\"\n",
+    );
+    let shared_error = refused(&shared);
+    assert!(shared_error.contains("the same name"), "{shared_error}");
+    assert!(refused(&shared.replace("0px 64px", "0% 50%")).contains("two lengths"));
+}
+
+#[test]
 fn scroll_drag_start_selects_only_the_uikit_delegate_and_shown_input() {
     let source = r#"component App:
   state moving = false

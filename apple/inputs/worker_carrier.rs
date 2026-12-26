@@ -241,6 +241,19 @@ pub unsafe extern "C" fn exact_worker_live_clock(
 
 worker_ffi! {
     /// # Safety
+    /// `read` accepts `host` on any thread until `release` has run.
+    #[cfg(any(exact_range_frames, not(exact_core_product)))]
+    unsafe fn exact_worker_read_ranges(
+        &session,
+        host: *mut c_void,
+        read: exact_apple_session::ReadRange,
+        release: unsafe extern "C" fn(*mut c_void),
+    ) {
+        let reader = exact_apple_session::ranges(host, read, release);
+        *session.ranges.lock().unwrap() = Some(Box::new(reader));
+    }
+
+    /// # Safety
     /// The caller exclusively owns this worker handle during the post.
     #[cfg(exact_wall_clock)]
     unsafe fn exact_worker_refresh_wall_clock(&mut session) -> bool {
@@ -263,6 +276,23 @@ worker_ffi! {
             Ok(_) => 0,
             Err(error) => {
                 session.error = format!("window visibility refused ({error:?})");
+                -1
+            }
+        }
+    }
+
+    /// The worker publishes what changes, so main has nothing to take yet.
+    ///
+    /// # Safety
+    /// The caller exclusively owns this worker handle during the post. `json` is readable for
+    /// `len`.
+    #[cfg(any(exact_activities, test))]
+    unsafe fn exact_worker_activities(&mut session, json: *const u8, len: usize) -> i32 {
+        let json = String::from_utf8_lossy(slice::from_raw_parts(json, len)).into_owned();
+        match session.queue_signal(WorkerSignal::Activities(json)) {
+            Ok(_) => 0,
+            Err(error) => {
+                session.error = format!("activity facts refused ({error:?})");
                 -1
             }
         }

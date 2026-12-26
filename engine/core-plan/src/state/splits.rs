@@ -16,10 +16,10 @@ use core::cell::Cell;
 use exact_core::style_ir::{Display, StyleOperand, StylePropId, StyleValue};
 use exact_core::{CoreFault, SlotId, Turn};
 use exact_core_eval::routes::{
-    active_split_layout, project_stacks_with_presentation_requests, ColumnRect, ProjectedVisit,
-    Router, StackPresentation, ViewportGeometry, WidthClass,
+    active_split_layout, project_stacks_with_presentation_requests, ColumnRect, PaneRequest,
+    ProjectedVisit, Router, SplitPanes, StackPresentation, ViewportGeometry, WidthClass, PANES,
 };
-use exact_plan::{Plan, Value};
+use exact_plan::{Plan, SlotsId, Value};
 
 pub use exact_core::layout_seam::OwnerBlock;
 
@@ -202,10 +202,10 @@ impl SavedPane {
     }
 }
 
-/// The presentation that each mounted page requests, by its visit.
+/// The presentation and the column width that each mounted page requests, by its visit.
 #[derive(Clone, Default)]
 pub(super) struct Requests {
-    by_visit: BTreeMap<u64, StackPresentation>,
+    by_visit: BTreeMap<u64, PaneRequest>,
     /// Whether `by_visit` has changed since the host's entries were projected from it.
     changed: Cell<bool>,
 }
@@ -213,7 +213,7 @@ pub(super) struct Requests {
 #[derive(Clone, Default)]
 pub(super) struct PaneStyleState {
     pub(super) saved: BTreeMap<SlotId, SavedPane>,
-    /// Present only when the plan has pages that request their presentation.
+    /// Present only when the plan has pages that request their presentation or their column.
     pub(super) requests: Option<Box<Requests>>,
     pub(super) modal_bounds: BTreeMap<u32, (i32, i32)>,
     /// Whether the router holds more than one visit, so that a page can cover another.
@@ -222,6 +222,16 @@ pub(super) struct PaneStyleState {
     width: WidthClass,
     /// The pages that then stand in the flow. When one unmounts, the page below it is on top.
     tops: Vec<SlotId>,
+}
+
+/// Whether a binding of `navigationSplit` can ask for the width of a column.
+pub(super) fn asks_width(plan: &Plan) -> bool {
+    use crate::sites::BindingKey;
+    plan.bindings.iter().any(|b| {
+        let value = || crate::native_tables::literal_string(plan, b.expr);
+        b.is_prop(crate::vocab::PropId::NavigationSplit)
+            && !matches!(value(), Some("none" | "placeholder"))
+    })
 }
 
 impl PaneStyleState {
@@ -251,19 +261,81 @@ impl PaneStyleState {
     }
 }
 
+/// The geometry with each pane that the person has hidden, as the plan's slots hold it.
+fn hide_panes<'v>(
+    plan: &Plan,
+    mut geom: ViewportGeometry,
+    value: impl Fn(SlotsId) -> Option<&'v Value>,
+) -> ViewportGeometry {
+    if PANES {
+        let hidden = plan
+            .pane_slots()
+            .filter(|&(row, slot)| row < 32 && value(slot) == Some(&Value::Bool(true)));
+        geom.hide_panes(hidden.fold(0, |rows, (row, _)| rows | 1 << row));
+    }
+    geom
+}
+
+impl State {
+    fn hide_panes(
+        &self,
+        plan: &Plan,
+        geom: ViewportGeometry,
+        changes: &BTreeMap<usize, Value>,
+    ) -> ViewportGeometry {
+        hide_panes(plan, geom, |slot| {
+            let at = slot.0 as usize;
+            let settled = || self.graph.slots.get(at).map(|slot| &slot.value);
+            changes.get(&at).or_else(settled)
+        })
+    }
+}
+
 impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
-    pub fn presentation_request(&self, visit: u64) -> Option<StackPresentation> {
-        self.requests()?.by_visit.get(&visit).copied()
+    /// The geometry with each pane that the person has hidden.
+    pub fn hide_panes(&self, geom: ViewportGeometry) -> ViewportGeometry {
+        hide_panes(&self.plan, geom, |slot| self.slot(slot))
     }
 
-    /// Whether a turn has changed what a mounted page requests since the host last called
-    /// `presentation_requests_projected`.
-    pub fn presentation_requests_changed(&self) -> bool {
+    /// Write the person's choice for the pane of a split row that the app names, in one turn. The
+    /// result is the slot that changed.
+    pub fn hide_pane(
+        &mut self,
+        row: usize,
+        hidden: bool,
+        now: Option<f64>,
+    ) -> Option<Result<SlotsId, super::ActionError>> {
+        let (_, slot) = self.plan.pane_slots().find(|&(split, _)| split == row)?;
+        let hidden = Value::Bool(hidden);
+        if self.slot(slot) == Some(&hidden) {
+            return None;
+        }
+        Some(self.write_slot(slot, hidden, now).map(|()| slot))
+    }
+
+    pub fn presentation_request(&self, visit: u64) -> Option<StackPresentation> {
+        self.requests()?.by_visit.get(&visit)?.presentation
+    }
+
+    /// The declared splits, with the widths that mounted visits ask for.
+    pub fn split_panes<'a>(
+        &'a self,
+        routes: &'a exact_core_eval::routes::Routes,
+    ) -> SplitPanes<'a> {
+        SplitPanes {
+            specs: routes.splits(),
+            requests: self.requests().map(|requests| &requests.by_visit),
+        }
+    }
+
+    /// Whether a turn has changed the presentation or the column width that a mounted page
+    /// requests since the host last called `pane_requests_projected`.
+    pub fn pane_requests_changed(&self) -> bool {
         self.requests()
             .is_some_and(|requests| requests.changed.get())
     }
 
-    pub fn presentation_requests_projected(&self) {
+    pub fn pane_requests_projected(&self) {
         if let Some(requests) = self.requests() {
             requests.changed.set(false);
         }
@@ -615,7 +687,8 @@ fn projected_bounds(column: &ColumnRect) -> Option<PaneBounds> {
     let units = |px: u32| i32::try_from(px.saturating_mul(64)).unwrap_or(i32::MAX);
     // AppKit and the desktop painter mount the entry directly in the outlet.
     // UIKit and Android place a column container and lay out its child locally.
-    (column.visible && column.width_px > 0 || DESKTOP).then(|| PaneBounds {
+    // A pane that the person has hidden keeps its bounds, and with them its scroll position.
+    (column.width_px > 0 || DESKTOP).then(|| PaneBounds {
         left: if cfg!(exact_host_appkit) || DESKTOP {
             units(column.x_px)
         } else {
@@ -696,6 +769,7 @@ pub(super) fn stage_columns(
     if needs_pane_styles {
         if let Some(geom) = state.split_geometry {
             *before = Some(state.split_saved_styles.clone());
+            let geom = state.hide_panes(plan, geom, changes);
             route_columns(plan, state, staged_router, turn, geom)?;
         }
     }
@@ -760,19 +834,24 @@ pub(super) fn route_columns(
     if let Some(requests) = requests {
         let mut next = BTreeMap::new();
         for &(slot, visit) in &sites.keyed {
-            if let Some(text) = sites.presentations.get(&slot) {
-                // No host presents a page that stands outside a navigation root.
-                if enclosing_outlet(turn, slot, &sites.outlets).is_none() {
-                    continue;
-                }
-                if let Some(request) = text.with_str(|s| match s {
+            let presentation = sites.presentations.get(&slot).and_then(|text| {
+                text.with_str(|s| match s {
                     "modal" => Some(StackPresentation::Sheet),
                     "push" => Some(StackPresentation::Push),
                     "fullscreen" => Some(StackPresentation::FullScreen),
                     _ => None,
-                }) {
-                    next.insert(visit, request);
-                }
+                })
+            });
+            let request = PaneRequest {
+                presentation,
+                width: sites.widths.get(&slot).copied().filter(|_| has_splits),
+            };
+            // No host presents a page that stands outside a navigation root. The root has a
+            // visit's key too, but only the panes in it are columns.
+            if request != PaneRequest::default()
+                && enclosing_outlet(turn, slot, &sites.outlets).is_some()
+            {
+                next.insert(visit, request);
             }
         }
         if requests.by_visit != next {
@@ -780,13 +859,17 @@ pub(super) fn route_columns(
             requests.changed.set(true);
         }
     }
+    let splits = SplitPanes {
+        specs: routes.splits(),
+        requests: requests.as_ref().map(|requests| &requests.by_visit),
+    };
     let projected = project_stacks_with_presentation_requests(
         &routes.table,
         &router,
         routes.presentations(),
-        routes.splits(),
+        splits,
         geom,
-        |visit| requests.as_ref()?.by_visit.get(&visit).copied(),
+        |visit| requests.as_ref()?.by_visit.get(&visit)?.presentation,
     );
     // An outlet can unmount while its modal group is still on the stack.
     let modal_bounds = &mut state.split_saved_styles.modal_bounds;
@@ -893,7 +976,7 @@ pub(super) fn route_columns(
         let active = active_split_layout(
             &router,
             &projected,
-            routes.splits(),
+            splits,
             geom,
             outlet_x,
             outlet_w,
@@ -955,7 +1038,12 @@ pub(super) fn apply_column_styles(
     let Some((_, link)) = state.routing() else {
         return Ok(());
     };
-    (link.operations.columns)(plan, state, router_override, turn, geom)
+    let columns = link.operations.columns;
+    if PANES {
+        let geom = state.hide_panes(plan, geom, &BTreeMap::new());
+        return columns(plan, state, router_override, turn, geom);
+    }
+    columns(plan, state, router_override, turn, geom)
 }
 
 // Keep the native callbacks local to the plan crate. Only the Linux and Windows

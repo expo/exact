@@ -31,9 +31,10 @@ pub fn text_input_hints(selection: bool, smart_typing: bool) -> String {
     var correction: UITextAutocorrectionType = r.correction_off != 0 ? .no : .default
     if let field = input as? UITextField { searchKeyboardDefaults(field, &keyboard, &correction) }
 ";
+    // UIKit turns both off when a secure field takes focus.
     out += swift(
         smart_typing,
-        "    let typing = applySmartTyping(input, r.substitutions_off)\n    return ",
+        "    let typing = applySmartTyping(input, r.secure != 0 ? 3 : r.substitutions_off)\n    return ",
         "    return ",
     );
     out += r"input.textInputApplyTraits(
@@ -264,6 +265,7 @@ impl SwiftHooks {
             (self.select_control, "select", "Select", system, Control),
             (self.switch_control, "switch", "Switch", Some(""), Control),
             (self.file_picker, "file", "FilePicker", None, Picker),
+            (self.color_well, "color", "ColorWell", None, Picker),
             (self.date_picker.day, "date", "DatePicker", None, Picker),
             (self.date_picker.time, "time", "TimePicker", None, Picker),
             (

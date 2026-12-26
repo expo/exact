@@ -58,6 +58,7 @@ final class SceneStepperView: MacFormView, MacRangeControl {
       let row: ExactSceneFormControl = host.snapshot?.row(nodeId, .formcontrol), row.flags & 4 != 0
     else { return }
     updateBounds(row)
+    speakMacRange(self, host.snapshot)
   }
 
   private var text: String { String(Float(last)) }
@@ -66,5 +67,6 @@ final class SceneStepperView: MacFormView, MacRangeControl {
     guard stepper.doubleValue != last, held == nil || held?.node == nodeId else { return }
     last = stepper.doubleValue
     send(text, commit: held == nil)
+    speakMacRange(self, host?.snapshot)
   }
 }

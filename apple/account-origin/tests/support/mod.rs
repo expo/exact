@@ -51,12 +51,16 @@ pub fn root() -> PathBuf {
 
 /// The fixture compiled as a device build bakes it, with its provider at `port`.
 fn compiled_app(port: u16, local: bool) -> contract::CompiledCollection {
+    compiled_source(port, source(port, local))
+}
+
+fn compiled_source(port: u16, source: String) -> contract::CompiledCollection {
     let dir = tempfile::tempdir().unwrap();
     let manifest = root().join("apps/notes/release/app.json");
     let manifest = std::fs::read_to_string(manifest).unwrap();
     let manifest = manifest.replace("127.0.0.1:8787", &format!("127.0.0.1:{port}"));
     std::fs::write(dir.path().join("app.json"), manifest).unwrap();
-    std::fs::write(dir.path().join("app.contract"), source(port, local)).unwrap();
+    std::fs::write(dir.path().join("app.contract"), source).unwrap();
     contract::compile_path_collection_mapped(&dir.path().join("app.contract")).unwrap()
 }
 
@@ -97,6 +101,28 @@ impl World {
     /// A device whose provider's access tokens last a second.
     pub fn expiring() -> Self {
         Self::compiled(false, Some(Duration::from_secs(1)))
+    }
+
+    /// A device whose app never asks for its profile and has a button `another`, which asks for a
+    /// window at `/notes/other`.
+    pub fn with_another_window() -> Self {
+        let mut world = Self::local();
+        let mut text = source(world.port, true);
+        for (at, added) in [
+            (
+                "  action home:\n",
+                "  action another:\n    openWindow(\"/notes/other\")\n",
+            ),
+            (
+                "        button \"Sign out\"",
+                "        button \"Another\" press=another testId=\"another\"\n",
+            ),
+        ] {
+            assert_eq!(text.matches(at).count(), 1, "{at}");
+            text = text.replacen(at, &format!("{added}{at}"), 1);
+        }
+        world.app = compiled_source(world.port, text);
+        world
     }
 
     fn compiled(local: bool, access_ttl: Option<Duration>) -> Self {

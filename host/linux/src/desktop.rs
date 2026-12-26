@@ -19,6 +19,8 @@ pub mod camera;
 #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
 #[path = "../trials/gtk/canvas.rs"]
 pub mod canvas;
+#[cfg(feature = "clipboard-read")]
+mod clipboard_read;
 #[cfg(feature = "commands")]
 mod commands;
 #[cfg(all(feature = "commands", any(feature = "local", feature = "reads")))]
@@ -236,6 +238,61 @@ impl WindowState {
         let node = Ground::background(pixels, size);
         self.ground.imp().node.replace(Some(node));
         Ok(())
+    }
+
+    /// Hand over the boxes that play an exit: the outermost ones gone from a page still shown.
+    fn leave(&self, old: &mut Widgets, visits: [u64; 2], folded: &HashMap<u32, u32>) {
+        let Some(motion) = &self.motion else { return };
+        let gone = |t: &Target| {
+            visits.contains(&t.visit)
+                && !folded.contains_key(&t.node)
+                && !self.widgets.contains_key(t)
+        };
+        // A list also drops the rows that scroll away.
+        let seen = |w: &Widget| {
+            let port = w.ancestor(gtk4::ScrolledWindow::static_type());
+            port.is_none_or(|port| {
+                let (wide, high) = (port.width() as f32, port.height() as f32);
+                let view = gtk4::graphene::Rect::new(0., 0., wide, high);
+                let bounds = w.compute_bounds(&port);
+                bounds.is_some_and(|b| b.intersection(&view).is_some())
+            })
+        };
+        // A list has an item of its own around each row, and it goes with the row.
+        let item = |row: &Widget| {
+            let item = row.parent().filter(|w| {
+                w.accessible_role() == gtk4::AccessibleRole::ListItem
+                    && w.first_child() == w.last_child()
+            })?;
+            old.values().any(|n| n.widget == item).then_some(item)
+        };
+        let mut roots: Vec<_> = old
+            .iter()
+            .filter(|(t, n)| {
+                gone(t) && motion.exits(**t) && n.widget.is_mapped() && seen(&n.widget)
+            })
+            .map(|(t, n)| (*t, item(&n.widget).unwrap_or(n.widget.clone())))
+            .collect();
+        roots.retain(|(_, root)| {
+            root.parent().is_some_and(|w| w.is::<Fixed>())
+                && !old.values().any(|n| root.is_ancestor(&n.widget))
+        });
+        for (target, root) in roots {
+            let inside = |w: &Widget| *w == root || w.is_ancestor(&root);
+            let focus = || gtk4::prelude::GtkWindowExt::focus(&self.window).filter(inside);
+            if let Some((w, parent)) = focus().zip(root.parent().and_downcast()) {
+                scroll::retire_press(&w, &parent);
+            }
+            if focus().is_some() {
+                gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
+            }
+            let parts = old.extract_if(|_, n| inside(&n.widget)).map(|(_, n)| n);
+            let parts: Vec<_> = parts.collect();
+            for part in &parts {
+                self.editors.forget(&part.widget);
+            }
+            motion.leave(target, root, parts);
+        }
     }
 
     fn present(&mut self, frame: Frame) -> Result<(), String> {
@@ -575,6 +632,7 @@ impl WindowState {
         self.parked = old
             .extract_if(|t, n| n.holds_text() && folded.contains_key(&t.node))
             .collect();
+        self.leave(&mut old, frame.visits, &folded);
         let kept = self.parked.values().map(|n| &n.widget);
         let selections: Vec<_> = kept.clone().map(disclosure::selection).collect();
         let retiring = old.values().map(|n| &n.widget).chain(kept);
@@ -668,6 +726,8 @@ pub use origin::run_product as run_origin;
 pub use origin::run_script_product as run_origin_script;
 
 mod start;
+#[cfg(feature = "surfaces")]
+mod surface;
 #[cfg(feature = "providers")]
 pub use start::run_providers;
 #[cfg(feature = "queries")]
@@ -717,6 +777,8 @@ struct Options {
     collection: Option<opening::Collection>,
     #[cfg(feature = "reader")]
     pages: Rc<reader::App>,
+    #[cfg(feature = "surfaces")]
+    surfaces: surface::App,
     dev: bool,
     /// The app's hover and focus delays for `interestfor`, in milliseconds.
     hint_delays: [Option<u16>; 2],
@@ -788,6 +850,8 @@ impl Options {
             settings: settings::open(plan, || data_dir(app)),
             #[cfg(feature = "reader")]
             pages: reader::App::shared(app),
+            #[cfg(feature = "surfaces")]
+            surfaces: surface::App::new(app),
             system_titlebar: entry::system_titlebar(plan),
             skip_theme_row: plan.nodes.iter().all(visual),
             drain_on_close: cfg!(feature = "local") && app.binding.is_some(),
@@ -1023,8 +1087,12 @@ async fn session(
         }
     });
     let mounted = ground.downgrade();
-    #[cfg_attr(not(feature = "reader"), allow(unused_mut))]
+    #[cfg_attr(not(any(feature = "reader", feature = "surfaces")), allow(unused_mut))]
     let mut mounts = native::Mounts::default();
+    #[cfg(feature = "surfaces")]
+    {
+        mounts.surfaces = options.surfaces;
+    }
     #[cfg(feature = "reader")]
     {
         mounts.pages = options.pages;
@@ -1195,6 +1263,14 @@ async fn session(
             tray::ask(&window, state.tray.as_ref(), *ask);
             continue;
         }
+        #[cfg(feature = "surfaces")]
+        let event = match event {
+            Either::Right((Some(Ok(Frame { drawn, .. })), _)) if !drawn.is_empty() => {
+                state.mounts.surfaces.pass(drawn);
+                continue;
+            }
+            event => event,
+        };
         // The worker needs its viewport before it can accept preference changes.
         if let Either::Right((Some(Ok(frame)), _)) = &event {
             #[cfg(feature = "notifications")]

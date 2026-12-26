@@ -17,6 +17,28 @@ use exact_plan::Stdlib;
 /// What `scrollMetrics` answers: the numbers of a `scroll` event, in its order.
 const METRICS: &str = "ScrollMetrics";
 
+/// What `graphemes` lists.
+const GRAPHEME: &str = "Grapheme";
+
+/// Whether the app declares a type of this name. That type stays, and the call that
+/// answers the compiler's is refused.
+fn declares(file: &File, name: &str) -> bool {
+    (file.shapes.iter().map(|s| &s.name))
+        .chain(file.enums.iter().map(|e| &e.name))
+        .chain(file.data_decls().iter().map(|d| &d.name))
+        .chain(file.names.vnext().iter().flat_map(|v| v.enum_vocabs.keys()))
+        .any(|own| own == name)
+}
+
+/// Declare `Grapheme`, what `graphemes(text)` lists: a segment of `Intl.Segmenter`.
+pub(super) fn declare_grapheme(file: &File, shapes: &mut Shapes) {
+    if !declares(file, GRAPHEME) {
+        let fields = [("segment", Ty::String), ("index", Ty::Number)];
+        let fields = fields.map(|(name, ty)| (name.into(), ty));
+        shapes.map.insert(GRAPHEME.into(), fields.into());
+    }
+}
+
 /// The record both reads answer, in the order the runner builds it:
 /// the border box, then whether it is provisional or unavailable.
 pub(super) fn declare(file: &File, shapes: &mut Shapes) {
@@ -31,11 +53,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("unavailable".into(), Ty::Bool),
         ],
     );
-    // An app's own declaration of this name stays, and `check_call` refuses the read there.
-    let mut own = (file.shapes.iter().map(|s| &s.name))
-        .chain(file.enums.iter().map(|e| &e.name))
-        .chain(file.data_decls().iter().map(|d| &d.name));
-    if own.any(|name| name == METRICS) {
+    if declares(file, METRICS) {
         return;
     }
     let numbers = [
@@ -58,6 +76,20 @@ pub(super) fn check_call(
     shapes: &Shapes,
     span: Span,
 ) -> Result<(), TypeError> {
+    let own_type = |name| shapes.declared.contains(name) || !shapes.map.contains_key(name);
+    let duplicate = |shape: &str| {
+        err(
+            "type-duplicate-shape",
+            format!(
+                "`{}` answers the compiler's shape `{shape}`; name the app's type another way",
+                f.name()
+            ),
+            span,
+        )
+    };
+    if f == Stdlib::Graphemes && own_type(GRAPHEME) {
+        return duplicate(GRAPHEME);
+    }
     if !matches!(
         f,
         Stdlib::Frame
@@ -78,14 +110,8 @@ pub(super) fn check_call(
             span,
         );
     }
-    if f == Stdlib::ScrollMetrics
-        && (shapes.declared.contains(METRICS) || !shapes.map.contains_key(METRICS))
-    {
-        return err(
-            "type-duplicate-shape",
-            "`scrollMetrics` answers the compiler's shape `ScrollMetrics`; name the app's type another way",
-            span,
-        );
+    if f == Stdlib::ScrollMetrics && own_type(METRICS) {
+        return duplicate(METRICS);
     }
     if f == Stdlib::LangOf && !scope.in_action() {
         return err(

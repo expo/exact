@@ -115,6 +115,25 @@ impl Session {
                 _ => 0,
             };
         }
+        #[cfg(all(exact_native, any(exact_scroll_drags, not(target_os = "android"))))]
+        if n.kind == Kind::Scroll as u32
+            && self
+                .snapshot
+                .row::<exact_scene::ScrollExtent>(id)
+                .is_some_and(|(extent, _)| extent.drag_start != 0)
+        {
+            wire_flags |= crate::FLAG_SCROLL_DRAGS;
+        }
+        #[cfg(all(exact_native, any(exact_pull_refresh, not(target_os = "android"))))]
+        if let Some((refresh, _)) = self.snapshot.row::<exact_scene::Refresh>(id) {
+            // Bit 0 is `refreshing` and bit 1 a handler.
+            if refresh.flags & 1 != 0 {
+                wire_flags |= crate::FLAG_REFRESHING;
+            }
+            if refresh.flags & 2 != 0 {
+                wire_flags |= crate::FLAG_REFRESH;
+            }
+        }
         #[cfg(all(exact_native, any(exact_android_selection, not(target_os = "android"))))]
         if n.kind == Kind::Text as u32
             && self
@@ -270,6 +289,10 @@ impl Session {
         {
             return false;
         }
+        #[cfg(exact_android_keyframes)]
+        if !_rev.keyframe_anims.is_empty() {
+            return false;
+        }
         #[cfg(all(exact_native, exact_dialogs))]
         if self.dialogs.pending_tail_sync
             || self.dialogs.projection_dirty
@@ -279,7 +302,12 @@ impl Session {
         {
             return false;
         }
-        #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
+        #[cfg(any(
+            exact_list_reveals,
+            exact_field_commands,
+            exact_android_frames,
+            exact_media_seek
+        ))]
         if !self.host_commands.is_empty() {
             return false;
         }
@@ -313,6 +341,10 @@ impl Session {
         }
         #[cfg(all(exact_native, exact_inline_atoms))]
         if !_rev.markdown_runs.is_empty() {
+            return false;
+        }
+        #[cfg(all(exact_native, exact_field_decorations))]
+        if !_rev.field_decorations.is_empty() {
             return false;
         }
         #[cfg(all(feature = "tier2-text", exact_tier2_text))]

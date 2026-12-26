@@ -313,13 +313,13 @@ pub(crate) fn check_component_expanded(
                 // derives and resources it may read are
                 // (`infer_owned_state_initializers`).
                 Ty::Unknown
-            } else if let Some(span) = expansion
+            } else if let Some((name, span)) = expansion
                 .file
                 .and_then(|file| crate::calls::split_read(file, shapes, &s.expr))
             {
                 sink.push(TypeError::new(
                     "type-initializer-scope",
-                    "Root state initializers run before `splitCollapsed` is available. Read it in the view or in a `derive` that no route guard uses.".into(),
+                    format!("Root state initializers run before `{name}` is available. Read it in the view or in a `derive` that no route guard uses."),
                     span,
                 ));
                 // Keep readers typed so the refusal does not cascade into a guard.
@@ -1000,6 +1000,7 @@ fn refine_element_handlers(
                     }
                     "change"
                     | "input"
+                    | "compositionstart"
                     | "compositionend"
                     | "keydown"
                     | "key"
@@ -1017,7 +1018,16 @@ fn refine_element_handlers(
                     | "resize" => vec![Ty::Number, Ty::Number],
                     "transformgeometry" => vec![Ty::Number; 4],
                     "transformrelease" => vec![Ty::Number; 6],
-                    "reorderdrop" => vec![Ty::String, Ty::Option(Box::new(Ty::String))],
+                    "reorderdrop" => {
+                        let taken = ct.actions[ai].get(args.len()..).unwrap_or_default();
+                        let keys = matches!(taken.first(), Some(Ty::List(_)));
+                        let item = if keys {
+                            Ty::List(Box::new(Ty::String))
+                        } else {
+                            Ty::String
+                        };
+                        vec![item, Ty::Option(Box::new(Ty::String))]
+                    }
                     _ => vec![],
                 };
                 if matches!(event, "press" | "delete")

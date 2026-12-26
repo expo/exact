@@ -1,8 +1,9 @@
 //! Which hooks a plan, its options and a fixture app select.
-use super::super::{core_product, Options, SwiftFiles};
+use super::super::{core_archive::CoreArchivePlan, core_product, Options, SwiftFiles};
 use super::{fades_disabled, swift, window_hooks, SwiftHooks};
 use crate::selection;
 use exact_schema::PropId;
+use std::path::PathBuf;
 
 impl SwiftHooks {
     pub(in super::super) fn configure_window_hosts(
@@ -34,6 +35,9 @@ impl SwiftHooks {
         self.alert_default = reloadable || selection::alert_default(plan);
         self.menu_commands = reloadable || selection::menu_commands(plan);
         self.shortcuts = self.menu_commands || selection::shortcuts(plan);
+        self.icon_rows = reloadable || selection::icon_rows(plan);
+        self.undo_button = reloadable || selection::undo_button(plan);
+        self.pad_buttons = reloadable || selection::pad_buttons(plan);
         self.button_hints = reloadable || selection::control_hints(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
         self.in_app_abi = in_app_abi;
@@ -98,6 +102,34 @@ impl SwiftHooks {
         }
     }
 
+    /// Link the checks that a simulator test of text reads in its own fixture app.
+    pub(in super::super) fn select_text_checks(
+        &mut self,
+        app: &str,
+        config: &CoreArchivePlan,
+        pads_runs: bool,
+        sources: &mut Vec<PathBuf>,
+    ) {
+        self.atom_checks = app == "inline-atoms" && config.inline_atoms;
+        self.field_atom_checks = app == "field-atoms" && self.field_atoms;
+        self.atom_press_checks = app == "press-atoms" && config.atom_press;
+        self.run_checks = app == "inline-runs" && pads_runs;
+        self.fit_checks = app == "fitting-text";
+        self.selected_run_checks = app == "selected-runs";
+        self.measured_checks = app == "measured" && config.range_frames;
+        for (linked, file) in [
+            (self.atom_checks, "AtomChecks"),
+            (self.field_atom_checks, "FieldAtomChecks"),
+            (self.atom_press_checks, "AtomPressChecks"),
+            (self.run_checks, "RunChecks"),
+            (self.fit_checks, "FitChecks"),
+            (self.selected_run_checks, "SelectedRunChecks"),
+            (self.measured_checks, "MeasuredChecks"),
+        ] {
+            sources.swift(linked, &format!("tool/tests/fields/{file}"));
+        }
+    }
+
     pub(super) fn universal_readers(&self) -> bool {
         self.resident || self.development || self.owner.reloadable
     }
@@ -119,6 +151,7 @@ impl SwiftHooks {
         let appearance = shared || fades_disabled(plan);
         self.visual_effects = appearance || selection::visual_effects(plan);
         self.snap = shared || selection::snap(plan);
+        self.scrolls_left = shared || exact_core_plan::lists::scrolls_left(plan);
         self.later_rows = !self.development && exact_core_plan::lists::opens_long_pages(plan);
         // A reloadable host has no pills, so only the app's own faces link their field.
         self.field_atoms = own.config.inline_atoms && exact_core_plan::field_atoms(plan);

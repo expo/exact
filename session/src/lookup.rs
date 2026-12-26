@@ -445,7 +445,7 @@ fn mounted_declaration(
 }
 
 fn presentation(r: &Request, site: &Site, mounted: &MountedDeclaration) -> Option<(String, Value)> {
-    use contract_lower::Presentation::{Grouped, Header};
+    use contract_lower::Presentation::{Grouped, Header, List};
     use exact_engine_api::Presenter;
     use std::fmt::Write as _;
 
@@ -454,6 +454,7 @@ fn presentation(r: &Request, site: &Site, mounted: &MountedDeclaration) -> Optio
     let (layout, reason, incompatible) = match shape {
         Grouped(Ok(why)) => ("value-row", why, None),
         Grouped(Err((span, why))) => ("custom", why, Some(span)),
+        List(style) => (style, "the list's `listStyle` asks for it", None),
         Header if web => (
             "custom",
             "the browser presents the header in the page",

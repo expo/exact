@@ -833,6 +833,18 @@ impl Display {
 }
 
 impl<C: Sources> Display<C> {
+    /// How many pixels of the last frame the box of `node` covers.
+    #[cfg(feature = "player")]
+    pub fn box_size(&self, node: u32) -> (u32, u32) {
+        let shown = self.view.shown;
+        let Some(item) = self.host.snapshot().item(node).filter(|_| shown.0 != 0) else {
+            return (0, 0);
+        };
+        let (x, y) = display::frame::Grid::new(self.host.size(), shown).scale();
+        let pixels = |length: f32, scale: f32| (length * scale).round() as u32;
+        (pixels(item.node.width, x), pixels(item.node.height, y))
+    }
+
     /// Bind a trusted plan to one window's provider. Loose plans never use this path.
     pub fn with_calls(
         plan: Plan,
