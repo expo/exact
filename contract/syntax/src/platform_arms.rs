@@ -701,7 +701,10 @@ mod tests {
   action go:
     {body}
   view:
-    button \"Go\" press=go
+    column:
+      button \"Go\" press=go
+      if page.platform == \"android\":
+        text \"always left out\"
 "
             ));
             for (platform, words) in [("ios", ios), ("web", web)] {
@@ -800,7 +803,8 @@ component App:
     idle()
   action timed:
     tick()
-  task clock = every(1000, timed)
+  task clock mount:
+    every(1000, timed)
   view:
     column:
       button \"Review\" press=review
