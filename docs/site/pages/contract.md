@@ -1010,7 +1010,8 @@ component App:
 
 - The limit covers the whole request, from when it leaves until the last byte of the answer arrives. The smallest is 100.
 - At the limit the request fails with the code `timeout`. The last answer stays, and a reply that comes later is ignored.
-- `failure(names).code` is one of these, or the server's own code: `offline` (no server was reached), `timeout`, `refused` (the host did not allow the request, or the answer was too large), `shape` (the answer does not match the declared type, and in a native app `failure(names).message` says where), `storage` (saving or reading on the device failed) or `error` (anything else). End a `match` on it with `case _`.
+- The `code` of `failure(names)` (read with `match failure(names)` or `failure(names)?.code`) is one of these, or the server's own code: `offline` (no server was reached), `timeout`, `refused` (the host did not allow the request, or the answer was too large), `shape` (the answer does not match the declared type), `storage` (saving or reading on the device failed) or `error` (anything else). End a `match` on it with `case _`.
+- After a `shape` failure, the `message` of `failure(names)` says where the answer differs in a native app. On the web it says so on a page that also uses a mutation, a resource with `pages` or an event stream, but it is empty when a server rendered the page with that answer. On any other page the web build can refuse to read `message` from `failure(names)`, so show `code` there.
 - Exact does not ask again by itself, except for a [`live`](#keep-a-resource-up-to-date) source.
 - On an `api`, `timeout` applies to every source in it. A source can set its own. Give a large upload or download `timeout none`, which leaves it to the host.
 - An app that comes back from the background after the limit waits one more second for a reply that has already arrived.

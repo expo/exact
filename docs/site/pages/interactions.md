@@ -794,6 +794,7 @@ component Queue:
             text "5 min"
 ```
 
+- iOS, macOS and Android draw the swipe. The web, Linux and Windows refuse `delete` on a card, so give it a visible Delete button there instead.
 - Swipe a card a little to show Delete. On iOS and macOS, a full swipe deletes, showing Delete on one card closes the other, and VoiceOver offers Delete as an action of the card.
 - Put the card in a `column`, a `scroll` or another box whose children go down the page. In a `row` or a grid, `exact check` warns that `delete` does nothing.
 - A `width` or `height` of the card includes its padding, as with `box-sizing="border-box"`.
@@ -889,6 +890,27 @@ section:
   row:
     text "Amount"
 ```
+
+A section's `footer` can come and go while its rows stay. Put the `if`
+inside the `footer`, around its `text`:
+
+```text
+section:
+  row:
+    input value=name input=edit aria-label="Deck name"
+  footer:
+    if name == "":
+      text "Enter a deck name"
+```
+
+While the condition is false, the section has no footer and no space for
+one. The field in the row stays mounted. A `header` needs a `text` for every
+case, as in `text (busy ? "Saving" : "Details")`.
+
+With `virtualized=true`, an `"inset-grouped"` or `"grouped"` list refuses such
+a footer (`lower-grouped-list`), unless the section sets a fixed
+`margin-bottom` of its own, such as `margin-bottom=16`. Otherwise, give the
+footer a `text` for every case, or remove `virtualized`.
 
 ### Confirm before removing a row
 
@@ -1077,6 +1099,29 @@ component App:
 A button, a box, a text, an image and an SVG can take `dblclick` there. `exact check` refuses it on every other element, such as a field, a list, a scroll view or a video. Menu, toolbar and status items do not send it.
 
 See [Motion and gestures](motion.md#gestures) for the gesture clauses, their defaults and examples of drag handles.
+
+### Start a pan at one side
+
+On the web, `-exact-pan-start` limits where the `pan` of an element can start. Give a side and a distance in pixels, such as `"inline-start 24px"`. The sides are `left`, `right`, `top`, `bottom`, `inline-start` and `inline-end`. This page opens a drawer from its leading edge, and closes it from anywhere:
+
+```contract
+component App:
+  state shift = 0
+  action pull(dx: number, dy: number):
+    shift = max(0, min(280, shift + dx))
+  action settle(vx: number, vy: number):
+    shift = shift + vx * 0.2 > 140 ? 280 : 0
+  view:
+    column width="100%" height="100%" touch-action="pan-y" translate=`${shift}px 0px`
+      pan=pull
+      panrelease=settle
+      -exact-pan-start=(shift > 0 ? "auto" : "inline-start 24px")
+      text "Inbox"
+```
+
+The distance is measured from the element's own box, where it is on the screen when the finger lands. `inline-start` is the left side in left-to-right text and the right side in right-to-left text. A pan that has started continues outside the strip. A drag that starts elsewhere runs no pan handler of this element, and a `pan` on an element around it can take the drag. `auto`, the default, starts the pan anywhere. Write each value as a literal, on the element with `pan` and without a `gesture`.
+
+`exact check` refuses `-exact-pan-start` on the other hosts. On iOS, macOS and Android, put `pan` on a narrow box along that side.
 
 ### Place a card beside the hovered element
 
