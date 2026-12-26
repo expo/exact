@@ -217,11 +217,11 @@ impl Measurement {
     }
 }
 
-/// A text of a document for the app.
+/// A text of a document for the app, or none once the document has ended its messages.
 pub(super) struct Message {
     grant: Grant,
     active: std::sync::Weak<AtomicBool>,
-    text: String,
+    text: Option<String>,
     _slot: Arc<()>,
 }
 
@@ -235,7 +235,11 @@ impl Message {
             return Ok(());
         };
         let g = self.grant;
-        engine.webview_message(g.session, g.target, g.resource, &g.source, &self.text)
+        let (session, target, resource, source) = (g.session, g.target, g.resource, &*g.source);
+        match self.text {
+            Some(text) => engine.webview_message(session, target, resource, source, &text),
+            None => engine.webview_closed(session, target, resource, source),
+        }
     }
 }
 
@@ -502,6 +506,7 @@ impl Mount {
             steps: RefCell::new(Some(Vec::new())),
             delivered: RefCell::default(),
             failed: Cell::new(false),
+            closed: Cell::new(false),
             posts: RefCell::default(),
         });
         match (load.page.clone(), self.app.webkit()) {
@@ -570,6 +575,8 @@ struct Load {
     // document, even if its replacement has the same source and generation.
     delivered: RefCell<Arc<AtomicBool>>,
     failed: Cell<bool>,
+    /// The document has closed itself, or its process has ended.
+    closed: Cell<bool>,
     /// Texts of the app until the document asks for them, and its request until there is one.
     posts: RefCell<(VecDeque<String>, Option<webkit::Reply>)>,
 }
@@ -601,11 +608,29 @@ impl Load {
 
     fn post(&self, text: String) {
         let mut posts = self.posts.borrow_mut();
-        if self.failed.get() || posts.0.len() == 64 {
+        if self.failed.get() || self.closed.get() || posts.0.len() == 64 {
             return;
         }
         posts.0.push_back(text);
         self.answer(&mut posts);
+    }
+
+    fn tell(&self, text: Option<String>, slot: Arc<()>) {
+        let _ = self.tx.send(Action::Message(Box::new(Message {
+            grant: self.grant.clone(),
+            active: Arc::downgrade(&self.delivered.borrow()),
+            text,
+            _slot: slot,
+        })));
+    }
+
+    /// End the messages of a document with scripts. It stays in its box if it closed itself.
+    fn close(&self) {
+        let scripts = matches!(self.page, Some(Page::Document { scripts: true, .. }));
+        if scripts && !self.closed.replace(true) {
+            self.posts.take();
+            self.tell(None, Arc::default());
+        }
     }
 
     fn answer(&self, (texts, asked): &mut (VecDeque<String>, Option<webkit::Reply>)) {
@@ -832,6 +857,13 @@ fn prepare(webkit: &Rc<WebKit>, owner: &Weak<Load>, guest: Guest<'_>) -> Option<
     let process = owner.clone();
     view.connect_local("web-process-terminated", false, move |_| {
         refuse(&process);
+        // The refusal has cancelled every report before this one.
+        process.upgrade().inspect(|load| load.close());
+        None
+    });
+    let done = owner.clone();
+    view.connect_local("close", false, move |_| {
+        done.upgrade().inspect(|load| load.close());
         None
     });
     let failed = owner.clone();
@@ -913,6 +945,13 @@ fn secure(address: &str) -> bool {
 fn navigation(webkit: &Rc<WebKit>, view: &Widget, owner: &Weak<Load>, expected: String) {
     let first = Cell::new(true);
     let (webkit, owner) = (webkit.clone(), owner.clone());
+    let (opens, window) = (webkit.clone(), owner.clone());
+    view.connect_local("create", false, move |values| {
+        if let Some(load) = window.upgrade().filter(|load| !load.failed.get()) {
+            open(&load, &opens.action(&values[1]));
+        }
+        Some(None::<Widget>.to_value())
+    });
     view.connect_local("decide-policy", false, move |values| {
         let decision = values[1].get::<glib::Object>().unwrap();
         let kind = webkit::number(&values[2]);
@@ -956,6 +995,10 @@ fn navigation(webkit: &Rc<WebKit>, view: &Widget, owner: &Weak<Load>, expected: 
             });
             return Some(true.to_value());
         }
+        if kind == webkit::NEW_WINDOW && load.web() {
+            open(&load, &step);
+            return allow(false);
+        }
         let web = origin(&step.address).is_some();
         if step.gesture && step.link && web && !(load.web() && home(&step.address)) {
             (load.app.browse)(&step.address);
@@ -974,6 +1017,15 @@ fn navigation(webkit: &Rc<WebKit>, view: &Widget, owner: &Weak<Load>, expected: 
         }
         allow(true)
     });
+}
+
+/// Show the new window of a page with `allow-popups` in the browser of the person, once they have
+/// pressed something. A form that posts what they wrote opens nothing, since an address leaves it out.
+fn open(load: &Load, step: &webkit::Step) {
+    let allowed = matches!(&load.page, Some(Page::Web(sandbox)) if has(sandbox, "allow-popups"));
+    if allowed && step.gesture && step.get && origin(&step.address).is_some() {
+        (load.app.browse)(&step.address);
+    }
 }
 
 const LISTENER: &str = r#"
@@ -1009,7 +1061,10 @@ fn listen(
     secure: bool,
 ) -> Option<()> {
     const WORLD: &str = "exact.page";
-    let current = |owner: &Weak<Load>| owner.upgrade().filter(|load| !load.failed.get());
+    let current = |owner: &Weak<Load>| {
+        let load = owner.upgrade()?;
+        (!load.failed.get() && !load.closed.get()).then_some(load)
+    };
     // Only GTK allocates slots. Dropping a queued action on any worker path
     // returns its slot, including discarded actions from a previous visit.
     let slots = Arc::new(());
@@ -1022,12 +1077,7 @@ fn listen(
             return;
         }
         if let Ok(text) = std::str::from_utf8(&bytes) {
-            let _ = load.tx.send(Action::Message(Box::new(Message {
-                grant: load.grant.clone(),
-                active: Arc::downgrade(&load.delivered.borrow()),
-                text: text.into(),
-                _slot: slots.clone(),
-            })));
+            load.tell(Some(text.into()), slots.clone());
         }
     })?;
     if !secure {

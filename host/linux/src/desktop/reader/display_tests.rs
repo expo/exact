@@ -17,6 +17,10 @@ const APP: &str = r#"component App:
     said = text
   action post:
     postMessage("hello", "deck")
+  action finish:
+    postMessage("finish", "deck")
+  action finished:
+    said = "closed"
   action again:
     reload("mail")
   view:
@@ -24,17 +28,18 @@ const APP: &str = r#"component App:
       text "Above"
       iframe id="mail" "/mail.html" sandbox="" load=loaded width="100%"
       text `Loads ${loads}`
-      iframe id="deck" "/deck.html" sandbox="allow-scripts" message=heard width="100%"
+      iframe id="deck" "/deck.html" sandbox="allow-scripts" message=heard close=finished width="100%"
       text `Said ${said}`
       button "Post" press=post
       button "Again" press=again
+      button "Finish" press=finish
       column height=600 flex-shrink=0
         text "End"
 "#;
 const MAIL: &str = r#"<style>body{margin:0;height:60px;background:#00ff00}</style><body><script>document.body.style.background = "red"</script>"#;
 const DECK: &str = r#"<style>body{margin:0;height:80px;background:#0000ff}</style><input style="width:90%;height:30px" onfocus="parent.postMessage('focus', '*')" onkeydown="if (event.key == 'x') parent.postMessage('typed', '*')"><script>
 addEventListener("mousedown", () => parent.postMessage("press", "*"));
-addEventListener("message", event => { if (event.source !== null) return; parent.postMessage("heard " + event.data, "*"); location = "about:blank"; });
+addEventListener("message", event => { if (event.source !== null) return; if (event.data == "finish") return close(); parent.postMessage("heard " + event.data, "*"); location = "about:blank"; });
 </script>"#;
 
 /// Every widget of the window, in order.
@@ -219,6 +224,9 @@ fn seeded_documents_show_between_native_text_and_talk_with_the_app() {
         )
         .await;
         until("the page scrolls", || top() < before).await;
+
+        press("Finish").emit_clicked();
+        says("Said closed").await;
         done.set(true);
         window.close();
     });
@@ -354,11 +362,16 @@ fn answer(mut stream: std::net::TcpStream, port: u16, seen: &Asked) {
         location = n == 20 ? "/go" : "GOES";
         for (let i = 0; i < 10; i++) setTimeout(add);
     }, 10)</script>"#;
+    let windows = r#"<body style="margin:0"><style>a,form,button{display:block;height:50px;margin:0}</style><a href="/linked" target="_blank">Link</a><button onclick="window.open('/scripted')">Open</button><form action="/search" target="_blank"><button name="q" value="tea">Search</button></form><form action="/mailed" method="post" target="_blank"><button>Mail</button></form><form action="/order" method="post"><button>Order</button></form><a href="/next">Next</a><script>window.open("/unasked")</script>"#;
     let next = if path == "/calm" { "/go" } else { "/next" };
     let race = race.replace("GOES", &goes).replace("FRAME", &frame);
     let body = format!(
         r#"<body style="margin:0"><style>a{{display:block;height:100px}}</style><a href="http://localhost:{port}/other">Out</a><a href="{next}">Next</a><a href="file:///etc/hostname">File</a><script>document.body.dataset.ran = 1; if (location.pathname == "/leave") location = "http://localhost:{port}/left"</script><button style="display:block;height:100px" onclick="location = 'http://localhost:{port}/left'">Leave</button><iframe hidden src="{inner}"></iframe>{race}"#
     );
+    let body = match path.as_str() {
+        "/windows" => windows.into(),
+        _ => body,
+    };
     if path == "/go" {
         let _ = write!(stream, "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/raced\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         return;
@@ -507,7 +520,7 @@ fn seeded_a_document_hears_a_text_with_every_character() {
         for action in tab.actions.try_iter() {
             match action {
                 Action::Approve(_, answer) => drop(answer.send(true)),
-                Action::Message(message) => heard = Some(message.text),
+                Action::Message(message) => heard = message.text,
                 _ => {}
             }
         }
@@ -614,6 +627,126 @@ fn seeded_the_keyboard_opens_the_links_of_a_document_without_scripts() {
         );
     });
     window.destroy();
+}
+
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool and WebKitGTK 6"]
+fn seeded_a_web_page_sends_forms_and_opens_windows_only_when_its_sandbox_says_so() {
+    let (home, asked) = server();
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let list = opened.clone();
+    let app = Rc::new(App {
+        browse: Box::new(move |address| list.borrow_mut().push(address.to_owned())),
+        ..App::new(None)
+    });
+    let address = format!("{home}/windows");
+    glib::MainContext::default().block_on(async {
+        // The rows of the page, from the top.
+        let rows = [0, 1, 2, 3, 4, 5].map(|row| row as f32 * 50. + 25.);
+        let [link, script, search, mail, order, next] = rows;
+        let press = async |tab: &Tab, y: f32| {
+            input(&tab.window, Some((&tab.view(), 20., y)), &["click", "1"]).await;
+        };
+        let shut = Tab::new(app.clone(), &address, "allow-scripts");
+        until("the page", || shut.loads() == 1).await;
+        for y in rows {
+            press(&shut, y).await;
+        }
+        until("the last press", || {
+            shut.address() == format!("{home}/next")
+        })
+        .await;
+        assert_eq!(*opened.borrow(), [""; 0]);
+        shut.window.destroy();
+
+        let open = Tab::new(
+            app.clone(),
+            &address,
+            "allow-scripts allow-forms allow-popups",
+        );
+        until("the page with more", || open.loads() == 1).await;
+        for (y, path) in [
+            (link, "/linked"),
+            (script, "/scripted"),
+            (search, "/search?q=tea"),
+        ] {
+            press(&open, y).await;
+            until(path, || !opened.borrow().is_empty()).await;
+            assert_eq!(opened.take(), [format!("{home}{path}")]);
+        }
+        // An address would leave out what this form posts.
+        press(&open, mail).await;
+        press(&open, order).await;
+        until("a form", || open.address() == format!("{home}/order")).await;
+        open.window.destroy();
+        let heads = asked.lock().unwrap().clone();
+        let sent = heads.iter().filter(|(path, _)| path == "/order");
+        let methods: Vec<_> = sent.map(|(_, head)| head.starts_with("POST ")).collect();
+        assert_eq!(methods, [true]);
+        assert_eq!(*opened.borrow(), [""; 0]);
+    });
+}
+
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with WebKitGTK 6"]
+fn seeded_a_document_ends_its_messages_once() {
+    const PAGE: &str = r#"<script>addEventListener("message", event => {
+        if (event.source === null) parent.postMessage("last", "*");
+        else if (event.data == "last") { close(); parent.postMessage("late", "*"); }
+    }); parent.postMessage("ready", "*")</script>"#;
+    let page = Page::Document {
+        html: PAGE.into(),
+        scripts: true,
+    };
+    let mut tab = Tab::open(Default::default(), "/deck.html", page);
+    let heard = RefCell::new(Vec::new());
+    let hear = |tab: &Tab| {
+        for action in tab.actions.try_iter() {
+            match action {
+                Action::Approve(_, answer) => drop(answer.send(true)),
+                Action::Message(message) if message.active.upgrade().is_some() => {
+                    heard
+                        .borrow_mut()
+                        .push(message.text.unwrap_or("closed".into()));
+                }
+                _ => {}
+            }
+        }
+        heard.borrow().join(" ")
+    };
+    // WebKit reports the end of the process as it does a crash.
+    let end = |tab: &Tab| unsafe {
+        type End = unsafe extern "C" fn(*mut glib::gobject_ffi::GObject);
+        let library = libloading::Library::new(tab.mount.app.library).unwrap();
+        let end = library.get::<End>(b"webkit_web_view_terminate_web_process\0");
+        end.unwrap()(tab.view().upcast_ref::<glib::Object>().as_ptr());
+    };
+    let refused = |tab: &Tab| tab.view().is::<Label>();
+    glib::MainContext::default().block_on(async {
+        until("the document", || hear(&tab) == "ready").await;
+        tab.mount.ask(Ask::Post("end".into()));
+        until("the end", || hear(&tab) == "ready last closed").await;
+        // The document stays, and neither side hears the other.
+        tab.mount.ask(Ask::Post("end".into()));
+        assert_eq!(tab.run("1").await, Some(1.));
+        assert_eq!(hear(&tab), "ready last closed");
+        end(&tab);
+        until("the refusal", || refused(&tab)).await;
+        assert_eq!(hear(&tab), "ready last closed");
+
+        tab.mount.ask(Ask::Reload { whole: false });
+        until("the document again", || {
+            hear(&tab) == "ready last closed ready"
+        })
+        .await;
+        end(&tab);
+        until("the end of the process", || {
+            hear(&tab) == "ready last closed ready closed"
+        })
+        .await;
+        assert!(refused(&tab));
+    });
+    tab.window.destroy();
 }
 
 #[gtk4::test]

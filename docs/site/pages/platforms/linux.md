@@ -131,14 +131,15 @@ component App:
 ```
 
 - A document of the app needs `sandbox=""`, or `sandbox="allow-scripts"` with a `message` action. Without a `height`, the `iframe` is as tall as its document. The document loads nothing from the web. All HTML files together can have 4 MB.
-- A document sends a text to the app with `parent.postMessage(text, "*")`. A text from `postMessage` in the app arrives as a `message` event in the document. The limits are those [on Windows](windows.md#exchange-messages-with-a-document).
+- A document sends a text to the app with `parent.postMessage(text, "*")`. A text from `postMessage` in the app arrives as a `message` event in the document. `close` runs once, when the document calls `window.close()` or its process ends, and no message follows it. The limits are those [on Windows](windows.md#exchange-messages-with-a-document).
 - A page of the web needs an `https://` address. It runs scripts only with `allow-scripts`. Give the `iframe` a `height`.
 - `load` runs once each time the page has loaded.
-- A page of the web stays on its own site, which is the first one that answers. Its server can send the `iframe` on to another `https://` address, and not to an `http://` one. A link that the person presses and that leads elsewhere opens in their browser, also from a document of the app. A page opens no window, saves no file and reads no file of the computer.
+- A page of the web stays on its own site, which is the first one that answers. Its server can send the `iframe` on to another `https://` address, and not to an `http://` one. A link that the person presses and that leads elsewhere opens in their browser, also from a document of the app. A page saves no file and reads no file of the computer.
+- A page of the web sends a form only with `allow-forms` in its `sandbox`, and only to its own site. With `allow-popups`, a link with `target="_blank"` and a `window.open` that the person asked for open in their browser. The page gets no access to that window.
 - All pages of the app share one private session, which ends with the app. To keep the cookies and storage of a web page, add `allow-same-origin` to its `sandbox` and set `app.id` in `app.json`.
 - Tab goes to each link and field of the page and then out of it, also with `sandbox=""`. Enter opens a link. The wheel scrolls the app while the pointer is over a document that shows in full.
 
-The check refuses `navigate`, the other events that report where a page goes, and `close`. An app with a collection, an account, Rust packages or queries, live activities, `exactDelivery()`, signed updates, server regions or a game cannot have an `iframe` on Linux.
+The check refuses `navigate` and the other events that report where a page goes. An app with a collection, an account, Rust packages or queries, live activities, `exactDelivery()`, signed updates, server regions or a game cannot have an `iframe` on Linux.
 
 An app with an `iframe` needs presenters with the `reader` feature. Install the core presenters again with it:
 
