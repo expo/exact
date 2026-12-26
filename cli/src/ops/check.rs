@@ -725,12 +725,19 @@ fn check_report(
                 format!("`multiTouchWorlds` in app.json is not supported on {host}. {instead}");
             findings.push(Diagnostic::new(ids::CHECK_FINDING, message).actual("multiTouchWorlds"));
         }
-        let watch = map
-            .admitted_manifest()
-            .filter(|_| host == "ios" && request.flags.get("release") != Some(&true))
+        // The other views of the app that the iPhone build carries.
+        let ios = map.admitted_manifest().filter(|_| host == "ios");
+        let mut refused = ios.map_or_else(Vec::new, |(manifest, _)| {
+            contract::snapshot::compile_drawn(app_dir, manifest)
+                .err()
+                .unwrap_or_default()
+        });
+        let watch = ios
+            .filter(|_| request.flags.get("release") != Some(&true))
             .and_then(|(manifest, _)| manifest.watch().ok().flatten());
-        let refused = watch.map(|entry| contract::watch::compile_drawn(app_dir, &entry));
-        for err in refused.and_then(Result::err).unwrap_or_default() {
+        let watch = watch.map(|entry| contract::watch::compile_drawn(app_dir, &entry));
+        refused.extend(watch.and_then(Result::err).unwrap_or_default());
+        for err in refused {
             let mut finding = compiler_diagnostic(ids::CHECK_FINDING, &err);
             let source = err.file.as_deref();
             let source = source.and_then(|file| Some((file, std::fs::read_to_string(file).ok()?)));
