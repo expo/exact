@@ -501,8 +501,17 @@ fn seeded_a_document_hears_a_text_with_every_character() {
     tab.window.destroy();
 }
 
+struct Server(std::process::Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// An address on `localhost` that answers with a redirect. The certificate is its own.
-fn moved(folder: &std::path::Path, to: &str) -> (String, std::process::Child) {
+fn moved(folder: &std::path::Path, to: &str) -> (String, Server) {
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = port.local_addr().unwrap().port().to_string();
     let key = "req -x509 -newkey rsa:2048 -nodes -subj /CN=localhost -keyout key.pem -out cert.pem";
@@ -517,7 +526,7 @@ fn moved(folder: &std::path::Path, to: &str) -> (String, std::process::Child) {
     let answer = format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\n\r\n");
     std::fs::write(folder.join("moved"), answer).unwrap();
     let serve = format!("s_server -accept {port} -key key.pem -cert cert.pem -HTTP");
-    let server = openssl(&serve).spawn().unwrap();
+    let server = Server(openssl(&serve).spawn().unwrap());
     (format!("https://localhost:{port}/moved"), server)
 }
 
@@ -526,7 +535,7 @@ fn moved(folder: &std::path::Path, to: &str) -> (String, std::process::Child) {
 fn seeded_a_secure_page_is_not_sent_on_to_a_plain_address() {
     let (home, asked) = server();
     let folder = tempfile::tempdir().unwrap();
-    let (address, mut server) = moved(folder.path(), &format!("{home}/plain"));
+    let (address, _server) = moved(folder.path(), &format!("{home}/plain"));
     let app = Rc::new(App::new(Some(folder.path().join("web"))));
     let webkit = app.webkit().unwrap();
     unsafe {
@@ -553,8 +562,6 @@ fn seeded_a_secure_page_is_not_sent_on_to_a_plain_address() {
         assert_eq!(label.text(), FAILED);
         tab.window.destroy();
     });
-    server.kill().unwrap();
-    server.wait().unwrap();
 }
 
 #[test]
