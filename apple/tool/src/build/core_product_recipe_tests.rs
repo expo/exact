@@ -223,6 +223,7 @@ fn intersection_hooks_connect_to_the_displayed_revision_and_clip() {
     let host = include_str!("../../../swift/Applier.swift");
     let reports = include_str!("../../../swift/Reports.swift");
     let link = include_str!("swift_link.rs");
+    let product = include_str!("swift_link/product.rs");
     let broken: Vec<_> = [
         (take, "pendingIntersections(self, revision)"),
         (take, "intersections.apply(self, accepted)"),
@@ -231,7 +232,7 @@ fn intersection_hooks_connect_to_the_displayed_revision_and_clip() {
         (host, "closeIntersections(self)"),
         (reports, "moveIntersections(self, id)"),
         (link, "-DEXACT_GEOMETRY_OBSERVERS"),
-        (link, r#"=> ["GeometryObservers"]"#),
+        (product, r#"=> ["GeometryObservers"]"#),
     ]
     .into_iter()
     .filter_map(|(source, call)| (source.matches(call).count() != 1).then_some(call))
