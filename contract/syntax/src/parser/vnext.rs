@@ -767,13 +767,14 @@ impl Parser<'_> {
             if !disabled {
                 positional.push(value);
             }
-        } else if matches!(self.peek_kind(), TokenKind::Ident(n) if n == "autofocus")
-            && matches!(self.peek2(), TokenKind::Punct("," | ")"))
+        } else if let Some(name) = self
+            .boolean_attr(tag)
+            .filter(|_| matches!(self.peek2(), TokenKind::Punct("," | ")")))
         {
             let aspan = self.next().span;
             if !disabled {
                 attrs.push(Attr {
-                    name: "autofocus".into(),
+                    name: name.into(),
                     value: Expr::Bool(true, aspan),
                     span: aspan,
                     written: true,
@@ -818,6 +819,15 @@ impl Parser<'_> {
         }
         self.finish(am, crate::cst::SyntaxKind::Attr);
         Ok(())
+    }
+
+    /// The HTML boolean attribute whose bare word is next, which means true and names no value.
+    pub(super) fn boolean_attr(&self, tag: &str) -> Option<&'static str> {
+        match self.peek_kind() {
+            TokenKind::Ident(word) if word == "autofocus" => Some("autofocus"),
+            TokenKind::Ident(word) if word == "multiple" && tag == "select" => Some("multiple"),
+            _ => None,
+        }
     }
 
     /// Wrap `for x in xs key=k ... empty ...` into `if xs.length == 0 { empty } else { for ... }`.

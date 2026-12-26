@@ -461,3 +461,53 @@ for (const engine of ['chromium', 'webkit', 'firefox']) {
     } finally { await host.close(); }
   }, 60000);
 }
+/** The filters that a page shows as chosen, and what its action has received. */
+const filters = page => page.evaluate(() => [
+  [...document.querySelector('select').selectedOptions].map(o => o.value).join(),
+  document.querySelector('[data-testid=got]').textContent,
+]);
+/** Clicks the option with this value as a person adds to or takes from a selection. */
+const toggleFilter = (page, value) => page.locator(`option[value="${value}"]`).click({modifiers: ['ControlOrMeta']});
+for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['release', 'development']) {
+  browserTest(`${engine} ${mode} keeps a multiple select on the state of its options`, async () => {
+    const host = await suiteBrowser(engine);
+    const page = await host.newPage({viewport: {width: 400, height: 500}});
+    const press = id => page.locator(`[data-testid=${id}]`).click();
+    try {
+      await page.setContent(readFileSync(resolve(temp, `several-${mode}.html`), 'utf8'));
+      expect(await filters(page)).toEqual(['deck-1,deck-2', '']);
+      expect(await page.locator('select').ariaSnapshot()).toContain('listbox "Filters"');
+      // One of two filters with the same label goes, then a third comes, in the options' order.
+      await toggleFilter(page, 'deck-1');
+      await toggleFilter(page, 'verbs');
+      let got = '[deck-2][deck-2,verbs]';
+      expect(await filters(page)).toEqual(['deck-2,verbs', got]);
+      // A state that refuses the choice sets the browser's selection back.
+      await press('lock');
+      await toggleFilter(page, 'deck-2');
+      got += '[verbs]';
+      expect(await filters(page)).toEqual(['deck-2,verbs', got]);
+      await press('lock');
+      await press('turn');
+      await toggleFilter(page, 'deck-1');
+      got += '[deck-2,verbs,deck-1]';
+      expect(await filters(page)).toEqual(['deck-2,verbs,deck-1', got]);
+      await press('reset');
+      expect(await filters(page)).toEqual(['deck-2', got]);
+    } finally { await page.close(); }
+  }, 30000);
+}
+browserTest('a choice made before the script runs reaches the action', async () => {
+  const host = await suiteBrowser();
+  const page = await host.newPage();
+  try {
+    const html = readFileSync(resolve(temp, 'several-release.html'), 'utf8');
+    // The page adopts its own elements by position, so this script leaves none behind.
+    const early = `<script>document.querySelector("option[value=deck-1]").selected=false;document.currentScript.remove()</script>`;
+    const at = html.indexOf('<script', html.indexOf('</select>'));
+    expect(at).toBeGreaterThan(0);
+    await page.setContent(html.slice(0, at) + early + html.slice(at));
+    await page.waitForFunction(() => document.querySelector('[data-testid=got]').textContent);
+    expect(await filters(page)).toEqual(['deck-2', '[deck-2]']);
+  } finally { await page.close(); }
+});
