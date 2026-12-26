@@ -63,8 +63,15 @@ final class SelectionPan: UIPanGestureRecognizer {
 
   func detach(_ scroll: UIScrollView) {
     drag = nil
-    link?.invalidate()
-    link = nil
+    if let link {
+      link.invalidate()
+      self.link = nil
+      // The next scene is being applied now. Report the end of the scroll after it.
+      let host = scroll.delegate as? SessionView
+      DispatchQueue.main.async { [weak host] in
+        host?.enqueueAutoScroll(scroll, interactive: false)
+      }
+    }
     for cell in cells { cell.removeFromSuperview() }
     scroll.panGestureRecognizer.maximumNumberOfTouches = originalLimit
     scroll.removeGestureRecognizer(self)
@@ -146,8 +153,8 @@ final class SelectionPan: UIPanGestureRecognizer {
       rest()
     } else {
       // Stay in the built rows: the next ones are selected when they have arrived.
-      let bottom = rows.last?.frame.maxY.nextDown ?? y
-      drag = (max(min(y, bottom), rows.first?.frame.minY ?? y), selecting)
+      let bottom = rows.last?.frame.maxY.nextDown ?? last
+      drag = (max(min(y, bottom), rows.first?.frame.minY ?? last), selecting)
       follow()
     }
     // Skip the row occupied by the previous sample. Crossing it again can

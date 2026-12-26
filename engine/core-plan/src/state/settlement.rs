@@ -287,6 +287,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 boot_questions,
                 #[cfg(exact_list_selection)]
                 mut locals,
+                #[cfg(exact_list_selection)]
+                opened,
                 mut writes,
                 mut journal,
                 mut demands,
@@ -420,7 +422,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 #[cfg(exact_list_selection)]
                 questions: boot_questions,
                 #[cfg(exact_list_selection)]
-                opened: Vec::new(),
+                opened,
                 #[cfg(not(exact_list_selection))]
                 questions: BTreeMap::new(),
             };
@@ -542,14 +544,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if edited_visit {
                 staging.ask_visits(|id| locals.values().any(|writes| writes.contains_key(&id)))?;
             }
-            // A list that opens can order the keys of a visit that no event came from.
-            let own = |(address, writes): (&_, &BTreeMap<u32, _>)| {
-                let owner = |slot: &u32| Some(context.owner_slot(*slot)?.0 == address);
-                writes.keys().all(|slot| owner(slot) == Some(true))
-            };
             // A demand can wake other requests through a root resource's flags.
             let local_only = edited_visit
-                && (!cfg!(exact_list_selection) || locals.iter().all(own))
                 && demands.is_empty()
                 && staging.candidate.changes.is_empty()
                 && !clock_changed;
@@ -609,6 +605,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                 .reads
                                 .iter()
                                 .any(|id| staging.candidate.changes.contains_key(id));
+                        #[cfg(exact_list_selection)]
+                        let local_only = local_only && staging.opened.is_empty();
                         let question = data::ask(
                             &self.plan,
                             state,

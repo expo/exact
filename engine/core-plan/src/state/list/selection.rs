@@ -166,6 +166,7 @@ impl State {
                     context
                         .stage(writes, binding.keys.0, next, |_, _| false)
                         .ok()?;
+                    intents.opened.push(context.clone());
                 }
             }
         }
@@ -531,7 +532,14 @@ impl data::Staging<'_> {
         }
         let same = exact_core_eval::equivalent;
         site.context.stage(locals, slot.0, value, same)?;
-        self.opened.push(site.context.clone());
+        if self
+            .plan
+            .visit_inputs
+            .iter()
+            .any(|input| input.slot == slot)
+        {
+            self.opened.push(site.context.clone());
+        }
         self.ask_visits(|id| id == slot.0)
     }
 }

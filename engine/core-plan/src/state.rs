@@ -723,6 +723,8 @@ struct ActionIntents {
     /// The first order of the keys that a visit or another component instance owns.
     #[cfg(exact_list_selection)]
     locals: LocalWrites<Value>,
+    #[cfg(exact_list_selection)]
+    opened: Vec<Context<Value>>,
     #[cfg(exact_locale_choice)]
     locale_choice: Option<locale::Choice>,
     writes: Vec<(SlotsId, Value)>,

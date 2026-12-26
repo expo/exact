@@ -100,7 +100,10 @@ final class SessionView: UIView, UIScrollViewDelegate {
     precondition(scroll.panGestureRecognizer.maximumNumberOfTouches == limit)
     precondition(!scroll.subviews.contains { $0 is UICollectionViewListCell })
     for up in [false, true] {
-      for ending in [UIGestureRecognizer.State.ended, .cancelled] { holdAtEdge(up, ending) }
+      // The last one stands for a list that loses its binding during the drag.
+      for ending in [UIGestureRecognizer.State.ended, .cancelled, .possible] {
+        holdAtEdge(up, ending)
+      }
     }
   }
 
@@ -136,10 +139,15 @@ final class SessionView: UIView, UIScrollViewDelegate {
     precondition(host.scrolled == 0, "the list moved before the fingers reached the edge")
     pan.sweep(.changed, y(edge), 0)
     var (ticks, measured) = (0, 1)
-    while ending == .ended ? host.posts.count < 20 : !host.chosen.contains(end) {
+    while ending == .cancelled ? !host.chosen.contains(end) : host.posts.count < 20 {
       ticks += 1
       precondition(ticks < 900, "the drag stopped at \(host.chosen.sorted())")
       pan.scroll(for: 0.032)
+      // Once the list outruns every row.
+      if ticks == 9 {
+        scene.built = 0..<0
+        syncListSelection(host, [0], [])
+      }
       // The core builds the next rows a few frames later. A row above that turns out to be
       // small moves the others, and the list keeps the reader's place.
       guard ticks % 4 == 0 else { continue }
@@ -160,6 +168,14 @@ final class SessionView: UIView, UIScrollViewDelegate {
       for _ in 0..<30 { pan.scroll(for: 0.032) }
       let limit = up ? -20 : scroll.contentSize.height - 260
       precondition(scroll.contentOffset.y == limit, "the list left its end")
+    }
+    if ending == .possible {
+      host.bound = false
+      syncListSelection(host, [0], [])
+      precondition(host.rested == 0, "the report came while the scene was applied")
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+      precondition(host.rested == 1 && pan.view == nil)
+      return
     }
     pan.sweep(ending, y(edge), 0)
     let (offset, posts) = (scroll.contentOffset, host.posts.count)

@@ -297,6 +297,7 @@ pub(super) struct Staging<'a> {
     pub candidate: Candidate<Value>,
     pub affected: BTreeSet<usize>,
     pub questions: BTreeMap<usize, Question>,
+    /// See [`visits::Edits::opened`].
     #[cfg(exact_list_selection)]
     pub opened: Vec<Context<Value>>,
 }

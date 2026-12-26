@@ -10,7 +10,8 @@ pub(crate) struct Edits<'a> {
     pub(super) state: &'a State,
     pub writes: &'a LocalWrites<Value>,
     pub only: Option<&'a Context<Value>>,
-    /// The places of lists that open in this turn. Their visits have no mounted states yet.
+    /// The places of the lists whose keys this turn put in order. A visit that opens in this
+    /// turn has no mounted states yet.
     #[cfg(exact_list_selection)]
     pub opened: &'a [Context<Value>],
 }

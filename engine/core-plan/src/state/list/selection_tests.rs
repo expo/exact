@@ -446,7 +446,15 @@ fn press(s: &mut Session, name: &str) {
 
 #[test]
 fn each_visit_owns_its_selection_and_its_anchor() {
-    let mut s = selection_session(DECKS);
+    // A native navigation root and a plain one.
+    let native = "main navigationKey=`${top(nav).id}` width=\"100%\" height=\"100%\":";
+    for root in ["main:", native] {
+        two_visits(&DECKS.replace("main:", root));
+    }
+}
+
+fn two_visits(source: &str) {
+    let mut s = selection_session(source);
     select_row(&mut s, "0-A", 0);
     s.action(ActionsId(0), &[]).unwrap();
     assert_eq!(keys_of(&s), ["A", ""], "a new visit starts empty");
