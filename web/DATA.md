@@ -385,7 +385,7 @@ component App:
 {"event_streams": {"line": {"on_event": "record", "on_end": "closed"}}}
 ```
 
-`record` runs once for each line, in order, also when one read brings several. The server must answer with HTTP 200 and Content-Type `application/x-ndjson`. End each line with LF or CRLF, and keep it within 64 KiB. Send an empty line to keep a quiet connection open.
+`record` runs once for each line, in order, also when one read brings several. The server must send HTTP 200 with `Content-Type: application/x-ndjson`, because iOS and macOS can hold back an answer of another type until the connection closes. End each line with LF or CRLF, and keep it within 64 KiB. Send an empty line to keep a quiet connection open.
 
 In this example, each line has a number and the server can start from any of them. When a connection drops, `closed` closes the gate, and `again` opens the next connection after the last line that arrived. A line that the connection cut in half fails the stream, so the next connection asks for it again. `reconnect` repeats the same request instead, with the old `from`, so with it the app would have to skip the lines that it has.
 

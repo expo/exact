@@ -44,7 +44,7 @@ async function startEvents(entry,spec){
     headers.set('Accept',/*ndjson{*/spec.media/*}else{*/'text/event-stream'/*}ndjson*/);/*reconnect{*/
     entry.dropped=true;/*}else{*//*}reconnect*/
     const response=await fetch(request.url,{method:'GET',headers,signal:controller.signal,
-      cache:'no-store',credentials:'omit',redirect:'error'});
+      cache:'no-store',credentials:'omit',redirect:'error'/*development{*/,eventStream:true/*}else{*//*}development*/});
     clearTimeout(timeout);
     if(!current())return;
     controller.signal.throwIfAborted();/*reconnect{*/
