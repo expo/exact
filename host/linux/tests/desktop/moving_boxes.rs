@@ -110,12 +110,36 @@ fn seeded_unplayed_motion_is_refused_by_its_own_name() {
         let why = admit(&source).unwrap_err();
         assert!(why.contains(name), "{to}: {why}");
     }
-    // The last entry that matches a property decides, so this color changes at once.
-    admit(&SOURCE.replace("opacity 200ms linear,", "color 1s, color 0s,")).unwrap();
-    admit(&SOURCE.replace("opacity 200ms linear,", "all 1s,")).unwrap();
-    let color = SOURCE.replace("opacity 200ms linear,", "all 1s,").replace(
-        "box width=80",
-        "box color=(open ? \"#000000\" : \"#ffffff\") width=80",
-    );
-    assert!(admit(&color).unwrap_err().contains("transition of color"));
+}
+
+#[test]
+fn seeded_last_matching_entry_decides_whether_a_property_is_refused() {
+    let border = r##"border="1px solid" border-color=(open ? "#ff0000" : "#00ff00")"##;
+    let color = r##"color=(open ? "#ff0000" : "#00ff00")"##;
+    let weight = "font-weight=(open ? 700 : 400)";
+    for (style, transition, refused) in [
+        ("", "all 1s", None),
+        ("", "color 1s, color 0s", None),
+        (color, "all 1s", Some("color")),
+        (color, "all 1s, color 0s", None),
+        (weight, "all 1s", Some("font-weight")),
+        (weight, "all 1s, font-weight 0s", None),
+        (border, "all 1s", Some("border-top-color")),
+        (border, "all 1s, border-color 0s", None),
+        (border, "border-color 1s", Some("border-color")),
+        (border, "border-color 1s, border-color 0s", None),
+        ("", "filter 1s", Some("filter")),
+        ("", "filter 1s, all 0s", None),
+        ("", "-exact-tint-color 1s", Some("-exact-tint-color")),
+    ] {
+        let source = SOURCE
+            .replace("opacity 200ms linear,", &format!("{transition},"))
+            .replace("box width=80", &format!("box {style} width=80"));
+        let named = refused.map(|name| format!("Linux plays no transition of {name}."));
+        match (admit(&source), named) {
+            (Ok(_), None) => {}
+            (Err(why), Some(name)) if why.contains(&name) => {}
+            (answer, _) => panic!("{style} {transition}: {:?}", answer.err()),
+        }
+    }
 }

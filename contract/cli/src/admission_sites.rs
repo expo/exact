@@ -523,7 +523,7 @@ impl SourceMap {
             errors.push(refusal(
                 "lower-attr-tag",
                 span,
-                format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web, iOS, macOS or Linux."),
+                format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web, iOS or macOS."),
             ));
         }
         if matches!(target, "ios" | "macos") {

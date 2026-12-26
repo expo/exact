@@ -144,7 +144,7 @@ fn push_fill(css: &mut String, kind: Kind, rgba: u32) {
 
 // A percentage of a box that is not square, and a corner that follows the box around it, can have
 // another radius down than across.
-fn push_radii(css: &mut String, p: &exact_scene::Paint) {
+pub(super) fn push_radii(css: &mut String, p: &exact_scene::Paint) {
     write!(
         css,
         "border-radius: {}px {}px {}px {}px / {}px {}px {}px {}px;",

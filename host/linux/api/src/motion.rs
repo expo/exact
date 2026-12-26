@@ -1,7 +1,7 @@
 //! What a window plays of `transition` and `keyframes`. It refuses the rest by name.
 use super::*;
 use exact_core_plan::{presentation::transition_text, BindingKey};
-use exact_motion::{Property, TransitionProperty, Transitions};
+use exact_motion::{Property, Transition, TransitionProperty, Transitions};
 
 pub(super) const REFUSAL: &str = "This Linux window plays no transition, animation or transform. An app has none with a collection, an account, Rust packages or queries, live activities, build facts, signed updates, server regions or a game. Remove transition, animation, scale, translate and rotate from its Linux entry.";
 
@@ -14,14 +14,15 @@ const PLAYED: [Property; 5] = [
 ];
 
 /// Styles that `transition: all` would animate elsewhere, and this host changes at once.
-const AT_ONCE: [(StyleId, &str); 7] = [
-    (StyleId::TextColor, "color"),
-    (StyleId::Height, "height"),
-    (StyleId::BorderColorTop, "border-color"),
-    (StyleId::BorderColorRight, "border-color"),
-    (StyleId::BorderColorBottom, "border-color"),
-    (StyleId::BorderColorLeft, "border-color"),
-    (StyleId::TintColor, "-exact-tint-color"),
+const AT_ONCE: [(StyleId, Property); 8] = [
+    (StyleId::TextColor, Property::Color),
+    (StyleId::Height, Property::Height),
+    (StyleId::FontWeight, Property::FontWeight),
+    (StyleId::BorderColorTop, Property::BorderTopColor),
+    (StyleId::BorderColorRight, Property::BorderRightColor),
+    (StyleId::BorderColorBottom, Property::BorderBottomColor),
+    (StyleId::BorderColorLeft, Property::BorderLeftColor),
+    (StyleId::TintColor, Property::TintColor),
 ];
 
 /// The player reads a list that the shared parser does not, such as one with `steps()`.
@@ -176,22 +177,33 @@ fn transitions(list: &Transitions, changes: impl Fn(StyleId) -> bool) -> Result<
     let refuse = |name: &str| {
         Err(format!("Linux plays no transition of {name}. Name the properties to animate: opacity, scale, translate, rotate or background-color"))
     };
+    let starts = |property| list.matching(property).is_some_and(|t| t.starts());
     for entry in &list.0 {
-        if let TransitionProperty::Property(property) = entry.property {
-            let governs = list.matching(property).is_some_and(|t| t.starts());
-            if governs && !PLAYED.contains(&property) {
-                return refuse(property.css_name());
+        let named = entry.property;
+        let (name, unplayed) = match named {
+            TransitionProperty::All => continue,
+            TransitionProperty::Property(p) => (p.name(), !PLAYED.contains(&p) && starts(p)),
+            TransitionProperty::BorderColor => {
+                let mut sides = AT_ONCE.iter().filter(|(_, p)| named.covers(*p));
+                ("border-color", sides.any(|(_, p)| starts(*p)))
             }
-        }
-    }
-    let all = list.0.iter().rev();
-    let all = all.clone().find(|t| t.property == TransitionProperty::All);
-    if all.is_some_and(|t| t.starts()) {
-        if let Some((_, name)) = AT_ONCE.iter().find(|(style, _)| changes(*style)) {
+            // The engine has no property for it.
+            TransitionProperty::Filter => {
+                let covers =
+                    |t: &&Transition| [named, TransitionProperty::All].contains(&t.property);
+                let last = list.0.iter().rfind(covers);
+                ("filter", last.is_some_and(|t| t.starts()))
+            }
+        };
+        if unplayed {
             return refuse(name);
         }
     }
-    Ok(())
+    let mut kept = AT_ONCE.iter().filter(|(style, _)| changes(*style));
+    match kept.find(|(_, property)| starts(*property)) {
+        Some((_, property)) => refuse(property.name()),
+        None => Ok(()),
+    }
 }
 
 fn animations(p: &Plan, text: &str) -> Result<(), String> {
@@ -202,7 +214,7 @@ fn animations(p: &Plan, text: &str) -> Result<(), String> {
         if let Some(property) = unplayed.iter().find(|p| !PLAYED.contains(p)) {
             return Err(format!(
                 "Linux plays no keyframes of {}. Remove it from the keyframes {:?}",
-                property.css_name(),
+                property.name(),
                 animation.name
             ));
         }

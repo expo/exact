@@ -3,6 +3,7 @@
 use super::*;
 use exact_motion::{Animations, Change, Engine, Property as Slot, Transitions, Value};
 use gtk4::graphene::Point;
+use std::fmt::Write;
 use std::rc::Weak;
 
 /// The values a box is styled with, and how it comes to them.
@@ -52,7 +53,7 @@ struct Moved {
     widget: Widget,
     size: (i32, i32),
     animations: Animations,
-    fill: u32,
+    paint: exact_scene::Paint,
     shown: [Value; 5],
     cover: native::Background,
     /// GTK last placed the widget away from its layout.
@@ -75,12 +76,18 @@ impl Moved {
             Slot::Opacity => self.widget.set_opacity(value.x.clamp(0., 1.)),
             Slot::BackgroundColor => {
                 let fill = u32::from_be_bytes(value.to_rgba8());
-                let cover = (fill != self.fill)
-                    .then(|| format!("background: #{fill:08x}; transition: none;"));
-                self.cover.cover(&self.widget, cover.unwrap_or_default());
+                let mut cover = String::new();
+                if fill != self.paint.background_light {
+                    write!(cover, "background: #{fill:08x}; transition: none;").unwrap();
+                    // A box at rest without a fill has no corners of its own.
+                    native::push_radii(&mut cover, &self.paint);
+                }
+                self.cover.cover(&self.widget, cover);
             }
             // GTK still picks a box that a zero factor leaves no area.
-            Slot::Scale => self.widget.set_child_visible(value.x != 0. && value.y != 0.),
+            Slot::Scale => self
+                .widget
+                .set_child_visible(value.x != 0. && value.y != 0.),
             _ => {}
         }
     }
@@ -353,7 +360,7 @@ impl Play for Rc<Player> {
         let key = u64::from(c.target.generation) << 32 | u64::from(c.target.node);
         let mut state = self.state.borrow_mut();
         let state = &mut *state;
-        let fill = c.background.map_or(0, |p| p.background_light);
+        let paint = c.background.unwrap_or_default();
         let size = (c.rect.w, c.rect.h);
         let before = state.boxes.remove(&key).filter(|m| m.widget == *widget);
         state.boxes.insert(
@@ -362,7 +369,7 @@ impl Play for Rc<Player> {
                 widget: widget.clone(),
                 size,
                 animations: motion.animations.clone(),
-                fill,
+                paint,
                 posed: Cell::new(before.as_ref().is_some_and(|m| m.posed.get())),
                 cover: before.map(|m| m.cover).unwrap_or_default(),
                 shown: [
@@ -380,7 +387,7 @@ impl Play for Rc<Player> {
             .set_transitions(key, motion.transitions.clone());
         let sides = (f64::from(size.0), f64::from(size.1));
         state.engine.set_translate_box(key, Some(sides));
-        let [r, g, b, a] = fill.to_be_bytes();
+        let [r, g, b, a] = paint.background_light.to_be_bytes();
         for (property, value) in SLOTS.into_iter().zip([
             Value::scalar(c.meta.opacity.clamp(0., 1.).into()),
             motion.translate,
@@ -395,6 +402,9 @@ impl Play for Rc<Player> {
                 velocity: None,
             });
         }
+        // An animation takes its `light-dark()` colors when it starts.
+        let dark = Some(c.palette.dark);
+        state.engine.set_node_dark(key, dark, false);
         state.animate(key);
         state.show(key);
     }

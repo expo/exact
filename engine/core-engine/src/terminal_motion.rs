@@ -16,6 +16,17 @@ pub struct MotionStyle {
     pub animation: Option<String>,
 }
 
+/// Whether an app declares any of them. Its nodes are read only then.
+pub(super) fn declared(uses: &exact_core_plan::Counts) -> bool {
+    let named = |key: &String| {
+        let style = key.strip_prefix("style.").unwrap_or_default();
+        matches!(style, "transition" | "animation" | "rotate" | "rotate_axis")
+            || style.starts_with("scale")
+            || style.starts_with("translate")
+    };
+    uses.keys().any(named)
+}
+
 /// `None` for a node that has no transform and declares no motion.
 pub(super) fn read<const DATA: bool, const SELECT: u32>(
     session: &Session<DATA, SELECT>,

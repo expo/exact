@@ -70,8 +70,16 @@ impl Stage {
         self.state.widgets[&self.target].widget.clone()
     }
 
-    /// The opacity, the center in the page, the drawn length of the top edge and the fill.
     #[allow(deprecated)]
+    fn ground(&self) -> Option<gsk::RenderNode> {
+        let w = self.widget();
+        let snapshot = gtk4::Snapshot::new();
+        let (wide, high) = (w.width().into(), w.height().into());
+        snapshot.render_background(&w.style_context(), 0., 0., wide, high);
+        snapshot.to_node()
+    }
+
+    /// The opacity, the center in the page, the drawn length of the top edge and the fill.
     fn seen(&self) -> (f64, [f32; 2], f32, u32) {
         let w = self.widget();
         let (wide, high) = (w.width() as f32, w.height() as f32);
@@ -80,10 +88,8 @@ impl Stage {
                 .unwrap()
         };
         let (a, b, center) = (map(0., 0.), map(wide, 0.), map(wide / 2., high / 2.));
-        let snapshot = gtk4::Snapshot::new();
-        snapshot.render_background(&w.style_context(), 0., 0., wide.into(), high.into());
-        let fill = snapshot
-            .to_node()
+        let fill = self
+            .ground()
             .and_then(|n| n.downcast::<gsk::ColorNode>().ok())
             .map(|n| {
                 let c = n.color();
@@ -206,6 +212,39 @@ fn seeded_keyframes_play_until_the_app_stops_them() {
     stage.wait();
     stage.expect((1., [20., 50.], 40., 0x0000ffff));
     assert_eq!(stage.player.step(8.), None);
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_keyframes_take_the_colors_of_the_dark_scheme_around_the_box() {
+    let source = KEYFRAMES
+        .replace("COUNT", "infinite")
+        .replace("\"#000000\"", "\"light-dark(#ff0000, #000000)\"")
+        .replace("height=300", "height=300 color-scheme=\"dark\"");
+    let stage = Stage::open(&source, "spinner", 0, true);
+    stage.at(5.);
+    stage.expect((0., [20., 50.], 40., 0x000000ff));
+    stage.at(5.5);
+    stage.expect((0.5, [25., 55.], 50., 0x808080ff));
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_fill_that_fades_out_keeps_its_round_corners() {
+    let source = CARD
+        .replace("padding=0", "padding=0, border-radius=8")
+        .replace("#0000ff", "transparent");
+    let mut stage = Stage::open(&source, "card", 1, true);
+    let round = |stage: &Stage| {
+        let ground = stage.ground();
+        ground.is_some_and(|n| n.node_type() == gsk::RenderNodeType::RoundedClipNode)
+    };
+    assert!(round(&stage));
+    stage.next();
+    stage.at(10.);
+    assert!(round(&stage));
+    stage.at(10.5);
+    assert!(round(&stage));
 }
 
 #[gtk4::test]

@@ -29,6 +29,24 @@ fn open_display(plan: exact_plan::Plan, links: Links, width: f32, height: f32) -
 }
 
 #[test]
+fn only_an_app_that_declares_motion_has_its_nodes_read_for_it() {
+    for (style, reads) in [
+        ("opacity=0.5", false),
+        ("scale=2", true),
+        ("translate=\"4px 50%\"", true),
+        ("transition=\"opacity 1s\"", true),
+    ] {
+        let source = format!("component App:\n  view:\n    column {style}:\n      text \"Card\"\n");
+        let plan = contract::compile(&source).unwrap();
+        let mut engine = open_display(plan, desktop(), 360., 200.);
+        let (_, display) = engine.take_revision_with_display(None).unwrap().unwrap();
+        let moving = display.nodes.values().filter(|m| m.motion.is_some());
+        let found = (engine.view.sites.moves, moving.count());
+        assert_eq!(found, (reads, usize::from(reads)), "{style}");
+    }
+}
+
+#[test]
 fn both_displays_publish_busy_state_tab_order_and_menu_action_independently() {
     let plan = contract::compile(
         r#"component App:

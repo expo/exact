@@ -94,6 +94,8 @@ pub(super) struct Sites<const SELECT: u32> {
     pub selectable_paragraphs: bool,
     #[cfg(not(exact_core_no_std))]
     pub focus_bubbles: bool,
+    #[cfg(not(exact_core_no_std))]
+    pub moves: bool,
     #[cfg(exact_native)]
     pub hover: bool,
     #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
@@ -263,6 +265,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             selectable_paragraphs: links.publishes_selectable_text::<SELECT>(plan, _uses),
             #[cfg(not(exact_core_no_std))]
             focus_bubbles,
+            #[cfg(not(exact_core_no_std))]
+            moves: crate::terminal_motion::declared(_uses),
             #[cfg(exact_native)]
             field_policy: focus_bubbles
                 || has("handlers.event.submit")
