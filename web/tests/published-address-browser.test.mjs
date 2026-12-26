@@ -1,7 +1,9 @@
-import {expect} from 'bun:test';
+import {expect, test} from 'bun:test';
+import {join} from 'node:path';
+import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {prose, publishedPages} from './support/published-pages.mjs';
 
-const {published} = publishedPages();
+const {publish, published} = publishedPages();
 
 // Each page is built once for its path, and its address chooses another arm of an `if`.
 const arms = declared => `routes nav:
@@ -116,6 +118,87 @@ component Opener(go: action()):
   await page.getByRole('heading', {name: 'Second'}).waitFor();
   expect(new URL(page.url()).pathname).toBe('/second');
 });
+
+// An app that keeps no state has a smaller script, and both kinds own their address in the same way.
+for (const [kind, name, root, state, button] of [
+  ['without state', 'embed-address', 'home', '', ''],
+  ['with state', 'embed-address-state', 'tab home', '  state count = 0\n  action add:\n    count = count + 1\n', '      button "Add" press=add\n'],
+]) for (const engine of ['chromium', 'firefox']) test(`${engine}: an embedded app ${kind} opens and follows its own address`, async () => {
+  const source = `routes nav:
+  ${root} "/":
+    wide "/wide"
+      ?q: string = ""
+    item "/item/:id"
+component App:
+${state}  view:
+    column:
+      text [top(nav).name, top(nav).url, searchParam(top(nav), "q"), fragment(top(nav)), depth(nav) > 1 ? "deep" : "flat"].join("|") testId="at"
+${button}`;
+  const home = 'home|/|||flat', wide = 'wide|/wide?q=2|2|own|deep', item = 'item|/item/9|||deep';
+  const browser = await suiteBrowser(engine), sites = {};
+  for (const [history, around, initialUrl, first, next] of [
+    ['memory', '/around?q=1#part', undefined, home, '/around?q=1#part'],
+    ['memory', '/', '/wide?q=2#own', wide, '/'],
+    ['memory', '/around', '/item/9', item, '/around'],
+    ['memory', '/wide?q=2', '/missing', 'UnknownRoute /missing'],
+    ['hash', '/around?q=1#part', '/wide?q=2#own', wide, '/around?q=1#/item/9'],
+    ['hash', '/around#/wide?q=2#own', '/', wide, '/around#/item/9'],
+    ['document', '/wide?q=2#own', '/', wide, '/item/9'],
+  ]) {
+    const {site} = sites[history] ??= publish(name, source, '--embed', '--history', history);
+    const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request => {
+      const {pathname} = new URL(request.url);
+      return pathname === '/index.js' ? new Response(Bun.file(join(site, 'index.js')))
+        : new Response('<!doctype html><div id="host"></div>', {headers: {'content-type': 'text/html'}});
+    }});
+    const page = await browser.newPage(), what = `${history} ${around} ${initialUrl}`;
+    const shows = text => page.waitForFunction(text => document.querySelector('#host').shadowRoot
+      .querySelector('[data-testid=at]').textContent === text, text, {timeout: 5000}).catch(async () => {
+      expect(await page.getByTestId('at').textContent(), what).toBe(text);
+    });
+    const address = () => page.url().slice(server.url.origin.length);
+    try {
+      await page.goto(new URL(around, server.url).href);
+      const refused = await page.evaluate(async initialUrl => {
+        const {mount} = await import('/index.js'), host = document.querySelector('#host');
+        window.view = mount(host, {initialUrl});
+        const text = host.shadowRoot.textContent;
+        return text.includes('"reason"') && JSON.parse(text.slice(text.indexOf('{"reason"')));
+      }, initialUrl);
+      if (!next) {
+        expect(`${refused.reason} ${refused.detail}`, what).toBe(first);
+        continue;
+      }
+      expect(refused, what).toBe(false);
+      await shows(first);
+      expect(address(), what).toBe(around);
+      expect(await page.evaluate(() => view.url), what).toBe(first.split('|')[1]);
+      await page.evaluate(() => view.navigate('/item/9'));
+      await shows(item);
+      expect(address(), what).toBe(next);
+      expect(await page.evaluate(() => view.url), what).toBe('/item/9');
+      if (history === 'hash') {
+        const type = hash => page.evaluate(hash => new Promise(done => {
+          addEventListener('hashchange', () => done(), {once: true});
+          location.hash = hash;
+        }), hash);
+        await type('#/missing');
+        await shows(item);
+        await type('#/wide?q=2#own');
+        await shows(wide);
+      }
+      // The router of an app with state decides itself which visits add to the history.
+      if (history === 'document' && !state) {
+        await page.goBack();
+        await shows(first);
+        expect(address(), what).toBe(around);
+      }
+    } finally {
+      await page.close();
+      server.stop(true);
+    }
+  }
+}, 120000);
 
 // An element that is drawn again loses what a person scrolled or selected before the script ran.
 published('a page opened as it was built keeps every element', 'address-kept', `routes nav:

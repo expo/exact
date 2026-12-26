@@ -358,7 +358,7 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
         ""
     };
     let navigate_body = if plan.router.is_some() {
-        "if(typeof turn==='function'&&typeof routeMove==='function'){turn(()=>{nav=routeMove('open',nav,String(url||'/'));});}else if(typeof routeURL==='function'&&typeof patch==='function'){const d=routeURL(String(url||'/'),true);nav=[0,d.row.name,d.url,'',[],d.fragment||''];patch(r,view());}"
+        "if(typeof turn==='function'&&typeof routeMove==='function'){turn(()=>{nav=routeMove('open',nav,String(url||'/'));});}else if(typeof routeShow==='function'){routeShow(String(url||'/'),true);patch(r,view());}"
     } else {
         "void url;"
     };

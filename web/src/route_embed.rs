@@ -84,6 +84,48 @@ r.exactDestroy=()=>{{routeEmbedAc.abort();}};"
     }
 }
 
+/// How the page of an embedded app without a route session reads, writes and follows its address.
+/// `routeShow(raw,push)` opens an address; `d` is what it opens.
+pub(crate) struct OwnAddress {
+    /// The address with its fragment.
+    pub(crate) full: String,
+    pub(crate) read: &'static str,
+    pub(crate) write: &'static str,
+    pub(crate) follow: String,
+}
+
+impl OwnAddress {
+    pub(crate) fn of(history: HistoryMode) -> Self {
+        let (full, read, write) = match history {
+            HistoryMode::Document => (
+                "location.pathname+location.search+location.hash".into(),
+                "location.pathname+location.search",
+                "history[push?'pushState':'replaceState'](null,'',d.url+(d.fragment&&'#'+d.fragment));",
+            ),
+            _ => (
+                format!("routeEmbedAddress()+{}", crate::routes::requests::OWN_HASH),
+                "routeEmbedAddress()",
+                "routeEmbedStamp(d.url,push);",
+            ),
+        };
+        // A refused address leaves the page as it is.
+        let show = format!("()=>{{try{{routeShow({full});}}catch{{return;}}patch(r,view());}}");
+        let follow = match history {
+            HistoryMode::Document => format!("addEventListener('popstate',{show});"),
+            HistoryMode::Hash => {
+                format!("routeNavApi.addEventListener('currententrychange',{show});")
+            }
+            HistoryMode::Memory => String::new(),
+        };
+        Self {
+            full,
+            read,
+            write,
+            follow,
+        }
+    }
+}
+
 /// Adapts stylesheet root rules for ShadowRoot container-scoped embeds (`LLP 1212.002` D4).
 /// Leaves `container: exact-split / inline-size` exclusively on the split outlet wrapper
 /// (never on `:host`, so sibling rails never skew container width).
