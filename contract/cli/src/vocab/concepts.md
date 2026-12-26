@@ -1195,6 +1195,30 @@ component App:
 
 The web, Android, Linux and Windows refuse this `appearance`. Remove it there for a slider.
 
+## color-picker: the platform's own picker for a color
+names: color-well, colour-picker, UIColorWell, UIColorPickerViewController, NSColorWell, NSColorPanel
+
+`input type="color"` opens the picker of the browser, iOS or macOS. Its value is
+`#rrggbb` text without opacity. `input` runs for each color a person tries and
+`change` once, when the picker closes on another color:
+
+```contract
+component App:
+  state tint = "#336699"
+  state saved = "#336699"
+  action preview(value: string):
+    tint = value
+  action save(value: string):
+    saved = value
+  view:
+    column gap=12 padding=16 align-items="flex-start":
+      input type="color" value=tint input=preview change=save aria-label="Highlight color" testId="tint"
+      text "Highlighted text" background-color=tint
+```
+
+Android and Windows refuse it, and Linux shows a text field. Offer the colors as
+buttons or in a `select` there.
+
 ## gradients: CSS backgrounds and masks
 names: background-image, mask-image, repeating-linear-gradient
 

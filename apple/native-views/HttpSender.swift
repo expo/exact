@@ -25,7 +25,11 @@ class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     let config = URLSessionConfiguration.ephemeral
     config.timeoutIntervalForRequest = 30
     config.timeoutIntervalForResource = 35
-    return prepare(head, config, queue: nil) { session, request in
+    return start(head: head, body: body, config)
+  }
+
+  func start(head: [String], body: Data, _ config: URLSessionConfiguration) -> URLSessionDataTask? {
+    prepare(head, config, queue: nil) { session, request in
       var request = request
       if !body.isEmpty { request.httpBody = body }
       return session.dataTask(with: request)
@@ -107,6 +111,7 @@ class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 // Both hosts transfer a newly started worker and retain it only on success.
 func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
   installIbexUpload(worker)
+  installIbexDownload(worker)
   let installed = exact_http_sender_install(
     worker,
     { head, headLen, body, bodyLen, out, event in

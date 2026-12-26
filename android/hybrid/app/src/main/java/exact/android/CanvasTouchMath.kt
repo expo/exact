@@ -613,6 +613,7 @@ internal fun OverScroller.releaseScroll(
     if (maximum <= minimum || (!coast && !SCROLL_SNAP)) return false
     val x = (node.scrollX * density).roundToInt()
     val y = (node.scrollY * density).roundToInt()
+    node.glideX = 0f
     var moves = false
     if (coast) {
         val limit = (maximum * density).roundToInt()

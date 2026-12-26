@@ -1071,6 +1071,17 @@ fn a_stepper_needs_no_slider_and_a_slider_brings_no_stepper() {
 }
 
 #[test]
+fn a_color_input_needs_the_native_well() {
+    let (dir, plan) =
+        compile_ios_plan("component App:\n  view:\n    input type=\"color\" aria-label=\"Tint\"\n");
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    check_ios_plan(&plan, dir.path(), false, false).unwrap();
+    let canvas = inspect_scene(&plan, true, false).refusals;
+    let keys: Vec<_> = canvas.iter().filter_map(|r| r.key.as_deref()).collect();
+    assert_eq!(keys, ["host.ios.unpresented-control.color"]);
+}
+
+#[test]
 fn range_with_default_bounds_still_selects_the_form_control_row() {
     let (_, plan) = compile_ios_plan(
         "component App:\n  view:\n    input type=\"range\" value=33 aria-label=\"Level\"\n",

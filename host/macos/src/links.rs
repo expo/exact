@@ -1132,13 +1132,17 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
         "configureMacGlyphTextView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ pointerNone: Bool) -> Bool" => [r#"{
   guard let glyphView = view as? MacGlyphTextView else { return false }
   let ink = snapshot.textInk(id)
+  var inks: [ExglWire.Ink] = []
+  snapshot.visitGlyphTexts(id) { child, bytes in
+    if let (light, dark) = snapshot.textInk(child) { inks.add(bytes, light, dark) }
+  }
   glyphView.axHidden = snapshot.isAccessibilityHidden(id)
   nameMacText(glyphView, snapshot, id)
   glyphView.pointerEventsNone = pointerNone
   glyphView.apply(
     wire: snapshot.sideText(id, .glyphlines),
     lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil, host: host,
-    paint: snapshot.row(id, .paint))
+    paint: snapshot.row(id, .paint), inks: inks)
   headMacText(glyphView, snapshot, id)
   glyphView.textMark.bind(id)
   glyphView.syncMacIdentifier(testId ?? "")

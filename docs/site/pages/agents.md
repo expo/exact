@@ -84,7 +84,9 @@ This server runs on your machine. To search these guides, use the docs site's ow
 
 ## Declare tools in your app
 
-A `tool` describes one of the root component's actions to an agent. You can export these descriptions, but no host offers the actions to a caller yet. `exact check web` checks the declarations. iOS, macOS, Android and Linux refuse them (`table.tools`), so leave them out of an app for those hosts.
+A `tool` describes one of the root component's actions to an agent. A site built with `exact --static-web build` can offer its `reads` and `writes` tools to the assistant of a browser that supports WebMCP. You can also [export the descriptions](#export-the-tool-list).
+
+`exact check web` checks the declarations. `exact check` refuses them for iOS, macOS, Android, Linux and Windows (`table.tools`). In an app for those hosts, leave out the `tool` lines with their clauses and the `intents` entry in `app.json`.
 
 ```contract
 routes nav:

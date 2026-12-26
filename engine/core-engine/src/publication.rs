@@ -665,6 +665,13 @@ impl<const SELECT: u32> Sites<SELECT> {
                 && row
                     .layout
                     .is_some_and(|l| l.direction == exact_core_plan::Direction::Rtl));
+        // A scroller whose content continues to the left starts at its right end.
+        let rtl = rtl
+            || kind == Kind::Scroll
+                && computed_style.as_ref().is_some_and(|s| s.scrolls_left())
+                && extended
+                    .and_then(|e| e.scroll())
+                    .is_some_and(|s| s.travel().0 > 0.);
         let indicators = match extended.map(|e| e.scrollbar_width()) {
             Some(1) => exact_scene::flag::SCROLLBARTHIN,
             Some(2) => exact_scene::flag::SCROLLBARHIDDEN,

@@ -19,6 +19,9 @@ On **iOS, Android, macOS and Linux**, Contract can call
 - Standalone iOS, macOS and Android apps without collections can record
   audio and read the level with [`@exact/media`](#exactmedia).
   On iOS this requires an app without Canvas drawers or `worlds`.
+- Standalone Android apps without collections, and Linux apps without
+  collections or `app.ts`, can read the clipboard's text with
+  [`readText`](#exactclipboard).
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation). On iOS, the app must
   also omit Canvas drawers and `worlds`.
@@ -414,8 +417,11 @@ The web, iOS, Android, macOS and Linux accept `writeText` as a statement.
 Windows refuses it. Use the [`copyText` built-in](BUILTINS.md#copy-text)
 with the `clipboard.write` grant on Windows.
 
-Only the web supports `readText` and `writeHtml`.
-`writeHtml` sanitizes the HTML, writes it with a plain-text copy and
+Android, Linux and the web support `readText`. On iOS and macOS, use the
+[`paste` event](BUILTINS.md#read-the-html-of-a-paste) of a text field to receive the text that a
+person pastes. On Windows, let a person paste into a text field.
+
+Only the web supports `writeHtml`. It sanitizes the HTML, writes it with a plain-text copy and
 returns the sanitized HTML. The HTML keeps `ruby`, `rt` and `rp` without
 their attributes. The plain text omits the contents of `rt` and `rp`, so
 `<ruby>日<rt>ひ</rt></ruby>` pastes as `日` into a plain-text field.
@@ -428,8 +434,37 @@ their attributes. The plain text omits the contents of `rt` and `rp`, so
 | `writePng` | `png: bytes` | none | `clipboard.write` |
 
 `ClipboardText` is `{ text: string? }`, with no text when the clipboard
-is empty. Call `readText` from an action that a person starts, such as a
-button press. All six targets refuse a Contract import of `writePng` with
+is empty or holds only pictures or files. Send `readText` to a mutation
+from an action that a person starts, such as a button press.
+
+```contract
+use readText, ClipboardText from "@exact/clipboard"
+
+component App:
+  mutation pasted as shape ClipboardText
+  derive address = match pasted { case some(c) => c.text ?? "Nothing to paste", case none => "" }
+  action paste:
+    send pasted = readText()
+  view:
+    column:
+      button "Paste an address" press=paste
+      text (failed(pasted) ? "Could not read the clipboard" : address)
+```
+
+A timer or a task at launch cannot read the clipboard: the call fails, and
+the system shows the person nothing. On Android and Linux the call also
+fails for more than 1 MiB of text. From Android 12, the system can tell
+the person that the app pasted from the clipboard. On Linux, a read fails
+after five seconds when the app that copied the text does not answer, and
+the app can open a dialog, copy or read again meanwhile.
+
+In [`exact test`](../docs/site/pages/testing.md), `readText` returns what the
+app copied with `writeText` or `copyText`, and never the computer's clipboard.
+A test does not check for a press, so a timer's call succeeds there too.
+To stand for text from another app, use
+`answer call "readText" with {"text":"https://example.org"}`.
+
+All six targets refuse a Contract import of `writePng` with
 `contract-module-bytes` because Contract cannot pass its `bytes` argument.
 On the web, [call it from `app.ts`](#call-a-package-from-typescript) with a
 `Uint8Array`.
@@ -622,7 +657,9 @@ On macOS the definition opens beside the word, and `lookUp` answers `true` at
 once. `element` is the `id` of the element that shows the word, which can be
 one word or a whole sentence. Without it, the definition opens at the element
 that was pressed. Nothing opens and `lookUp` answers `false` if the word is
-scrolled out of sight, or if no element or more than one has the `id`.
+scrolled out of sight, if no element has the `id`, or if several elements on
+the open screen have it. An element on a covered screen of a navigation stack
+or in an `inert` part of the view does not count, so it can use the same `id`.
 
 ### `@exact/in-app-browser`
 
@@ -808,7 +845,7 @@ only when `status` is `"located"`.
 | `status` | Meaning |
 |---|---|
 | `"located"` | `coords` holds the position. |
-| `"prompt"` | Android needs a press before it can ask. Call again from a button. |
+| `"prompt"` | Android could not open the permission dialog, or interrupted it without an answer. Call again from a button. |
 | `"denied"` | The person or a device setting refused. |
 | `"unavailable"` | The device cannot find its position, or the Android app is no longer on the screen. |
 | `"timeout"` | No position arrived within 15 seconds. |
@@ -1094,7 +1131,8 @@ collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.packag
 `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
 calls such as `startActivity`. Linux reminder windows also exclude command
 controls such as checkboxes and shortcuts, clipboard writes, `exactPage`,
-network requests, remote images and other native modules or views.
+network requests, remote images and other native modules or views. Without
+collections or `app.ts`, they can use [`readText`](#exactclipboard).
 Standalone iOS apps without
 collections, Canvas drawers or `worlds` support both `scheduleLocal` and
 registration with Apple Push Notification service (APNs).

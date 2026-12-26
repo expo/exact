@@ -218,3 +218,14 @@ fn inline_pills_on_appkit() {
         );
     }
 }
+
+#[test]
+#[ignore = "reads the colours of a shaped line in both appearances in an AppKit window"]
+fn a_shaped_line_draws_each_run_in_its_own_light_and_dark_ink() {
+    super::exercise_list_fixture(
+        false,
+        "Inks",
+        include_str!("../../../../apple/tool/tests/appearance/glyph-inks.contract"),
+        include_str!("InksWindow.swift"),
+    );
+}

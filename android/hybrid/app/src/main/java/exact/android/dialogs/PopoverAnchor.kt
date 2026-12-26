@@ -3,7 +3,6 @@ package exact.android
 import android.graphics.Rect
 import android.os.Build
 import android.view.Gravity
-import android.view.View
 import android.view.WindowManager
 import kotlin.math.roundToInt
 
@@ -22,9 +21,6 @@ internal fun ExactDialogHost.placePopovers(insets: ExactWindowInsets) {
         val page = insets.current
         fun px(value: Float) = (value * insets.density).roundToInt()
         val free = Rect(px(page.left), px(page.top), px(page.width - page.right), px(page.height - maxOf(page.bottom, page.keyboard)))
-        // API 29 lays the page out inside the bars and above the keyboard.
-        val corner = IntArray(2).also((hostCanvas().parent as View)::getLocationInWindow)
-        free.offset(corner[0], corner[1])
         val (width, height) = record.lastCardW to record.lastCardH
         val atPoint = place.box == POINT
         val box = if (atPoint) pressedPoint(place) else shownBox(place.box, whole) ?: shownBox(place.button, whole)
