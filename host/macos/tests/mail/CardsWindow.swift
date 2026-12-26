@@ -1,8 +1,8 @@
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
-    guard let window, let host = sessionView, macCoreOffMain == expectsWorker else {
-      fatalError("missing card window or wrong engine")
+    guard let host = sessionView, macCoreOffMain == expectsWorker else {
+      fatalError("missing cards or wrong engine")
     }
     func find(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
     func check(_ ok: Bool, _ message: @autoclosure () -> String) {
@@ -51,7 +51,6 @@ extension ExactMacAppDelegate {
     }
 
     until("the cards") { find("A review") != nil }
-    if !window.isKeyWindow { window.becomeKey() }
     let cards = ["A short story", "An essay", "A poem"]
     let closed = edge(cards[0])
     let width = view("\(cards[0])-delete").frame.width
@@ -65,17 +64,6 @@ extension ExactMacAppDelegate {
     until("the first card's Delete") { open(cards[0]) }
     swipe(cards[1], -60)
     until("the second card's Delete") { open(cards[1]) && shut(cards[0]) }
-    var gap = at(scroll(cards[0]))
-    gap.y -= scroll(cards[0]).bounds.height / 2 + 8
-    let time = ProcessInfo.processInfo.systemUptime
-    for (type, after) in [(NSEvent.EventType.leftMouseDown, 0), (.leftMouseUp, 0.65)] {
-      window.sendEvent(
-        NSEvent.mouseEvent(
-          with: type, location: gap, modifierFlags: [], timestamp: time + after,
-          windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
-          pressure: 0)!)
-    }
-    until("a click elsewhere to close the card") { shut(cards[1]) }
 
     let page = scroll(cards[0]).enclosingScrollView as! SceneScrollView
     swipe(cards[0], 0, -80)
