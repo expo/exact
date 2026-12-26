@@ -653,9 +653,11 @@ component Slides:
 
 ### Pull to refresh
 
-On iOS, macOS and the web, set `refresh=reload` on a `list` or `scroll` to run `reload` when someone pulls down from the top and releases. Use a trackpad on macOS or a touch screen on the web. iOS and macOS 27 show the refresh control of the system. Set `refreshing` to `true` while the request runs and clear it on success or failure.
+On iOS, Android, macOS and the web, set `refresh=reload` on a `list` or `scroll` to run `reload` when someone pulls down from the top and releases. Use a trackpad on macOS or a touch screen on the web. iOS and macOS 27 show the refresh control of the system. Android shows its circular indicator, in the `accent-color`. Set `refreshing` to `true` while the request runs and clear it on success or failure.
 
-Android has no pull-to-refresh control. Both `exact check android` and `exact build android` reject either attribute, even `refreshing=false`. For a screen shared with Android, Linux or Windows, omit both attributes and use a button such as `button "Refresh" press=reload`.
+On Android the pull starts with one finger, when the list and any scroller inside it under the finger are at their top. TalkBack offers it as the "Refresh" action of the list.
+
+For a screen shared with Linux or Windows, omit both attributes and use a button such as `button "Refresh" press=reload`.
 
 ## Long and grouped lists
 

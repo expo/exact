@@ -258,6 +258,8 @@ fn paint_roles(snap: &Snapshot, id: u32) -> Option<ColourRoles> {
             roles.tint = R::GrayText;
         } else if node.kind == exact_scene::Kind::Progress as u32
             || crate::fields::slider(node.kind)
+            || cfg!(any(exact_pull_refresh, not(target_os = "android")))
+                && snap.row::<exact_scene::Refresh>(id).is_some()
         {
             roles.tint = R::AccentColor;
         } else if let Some(on) = crate::fields::checked(snap, id) {

@@ -1022,9 +1022,6 @@ pub use android::{
     android_presenter_refusals, check_android_commands, check_android_source_plan, PresenterRefusal,
 };
 
-const REFRESH_REPAIR: &str =
-    "Remove `refresh` and `refreshing`. Use a button to run the refresh action.";
-
 /// Check that the selected native target can present every admitted style and control.
 pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Result<(), String> {
     use exact_core_plan::presentation::rotates;
@@ -1058,9 +1055,7 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
     } else if scene || host == Some(AdmissionHost::UIKit) {
         return Ok(());
     } else if super::plan_uses_refresh(p) {
-        return Err(format!(
-            "pull-to-refresh requires a native Table::Refresh presenter. {REFRESH_REPAIR}"
-        ));
+        "pull-to-refresh requires a native Table::Refresh presenter. Remove `refresh` and `refreshing`. Use a button to run the refresh action."
     } else if host != Some(AdmissionHost::AppKit) && super::plan_uses_press_feedback(p) {
         "press feedback (`-exact-press-opacity` / `:active` press styles) requires a native target with `Table::PressFeedback`; fix: target iOS or remove press-feedback styles"
     } else if super::plan_uses_animations(p) {

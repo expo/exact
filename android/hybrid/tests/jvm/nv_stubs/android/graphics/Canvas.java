@@ -126,6 +126,16 @@ public class Canvas {
         drawRect(rect.left, rect.top, rect.right, rect.bottom, p);
     }
 
+    /** `l` and `t` are the first angle and the sweep. */
+    public void drawArc(float l, float t, float r, float b, float start, float sweep, boolean centre, Paint p) {
+        ops.add(new DrawOp("drawArc", start, sweep, 0, 0, p.getColor(), 255, false, p.getStyle() == Paint.Style.STROKE));
+    }
+
+    /** `l` and `t` are the middle, and `r` is the radius. */
+    public void drawCircle(float x, float y, float radius, Paint p) {
+        ops.add(new DrawOp("drawCircle", x, y, radius, 0, p.getColor(), 255, false, false));
+    }
+
     public void drawText(String text, float x, float y, Paint p) {}
     public void drawBitmap(Bitmap bitmap, Rect from, RectF to, Paint p) {}
     public void drawRoundRect(RectF box, float rx, float ry, Paint p) {
