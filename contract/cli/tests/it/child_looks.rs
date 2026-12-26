@@ -158,6 +158,47 @@ fn a_name_that_is_not_in_reach_is_refused_with_the_ones_that_are() {
 }
 
 #[test]
+fn a_dead_press_says_where_its_rows_show() {
+    let warned = |source: &str| {
+        let (plan, warnings) = contract::compile_warned(source);
+        plan.unwrap();
+        let mut dead = warnings.into_iter().filter(|w| w.id == "lower-state-dead");
+        dead.next().map(|w| w.message)
+    };
+    let held = |tag: &str| format!("{tag}:\n  :active:\n    opacity=0.5\n");
+    let said = |children: &str| warned(&row("", children)).unwrap();
+    let start = "`:active` never holds here: the node writes no `press`, so its rows never show";
+    let pressed = ". To show them while the `column` on line 7 is pressed, ";
+    for (children, place) in [
+        (held("view#dot"), "put them under `#dot:` in its `:active:` block"),
+        (
+            format!("if on:\n  view:\n{}", nested(&nested(&held("text \"A\"")))),
+            "name this element, as `text#name`, and put them under `#name:` in the other's `:active:` block",
+        ),
+    ] {
+        assert_eq!(said(&children), format!("{start}{pressed}{place}"));
+    }
+    // The compiler takes what the message says, and has nothing left to warn of.
+    let moved = row(":active:\n  #dot:\n    opacity=0.5\n", "view#dot\n");
+    assert_eq!(warned(&moved), None);
+    // No block of the row can name these.
+    let each = format!("for item in items key=item:\n{}", nested(&held("view")));
+    for children in [each, held("view id=(on ? \"a\" : \"b\")")] {
+        assert_eq!(said(&children), start);
+    }
+    // A native button's press restyles no child. One that the app draws does.
+    for (look, native) in [("", true), (" appearance=\"none\"", false)] {
+        let button = format!("button press=flip{look}:\n{}", nested(&held("view#dot")));
+        let alone = row("", &button).replace(" press=flip role=\"button\" aria-label=\"Row\"", "");
+        let message = warned(&alone).unwrap();
+        assert!(message.starts_with(start), "{message}");
+        let owner = "while the `button` on line 8 is pressed";
+        assert_eq!(message.contains(owner), !native, "{message}");
+        assert_eq!(message == start, native, "{message}");
+    }
+}
+
+#[test]
 fn a_childs_shadow_is_none_of_the_section_that_names_it() {
     let section = "list listStyle=\"inset-grouped\":\n  section background-color=\"transparent\":\n    :hover:\n      #dot:\n        box-shadow=\"0px 1px 2px #000000\"\n    view aria-label=\"A\" role=\"group\":\n      view#dot\n";
     let plan = compile(&row("", section)).unwrap();
