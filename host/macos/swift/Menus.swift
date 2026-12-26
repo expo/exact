@@ -612,15 +612,16 @@ final class MacMenuHost: NSObject {
 
   func postMenuEvent(
     _ snapshot: Snapshot, _ target: ExactSceneTarget, _ kind: UInt32, _ value: String,
-    then: ((SessionView, Snapshot) -> Void)?
+    anchor: ExactSceneTarget? = nil, then: ((SessionView, Snapshot) -> Void)?
   ) -> Bool {
     guard let host, let session = host.session else { return false }
     menuRequest += 1
     let request = menuRequest
     pendingMenu = then.map { complete in
       { host, current in
-        guard let node = current.node(target.node), node.generation == target.generation,
-          node.flags & SceneFlag.disabled == 0, !current.inert(target.node)
+        let source = anchor ?? target
+        guard let node = current.node(source.node), node.generation == source.generation,
+          node.flags & SceneFlag.disabled == 0, !current.inert(source.node)
         else { return }
         complete(host, current)
       }
@@ -673,10 +674,12 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
     let vc = NSViewController()
     vc.view = content
     let pop = NSPopover()
-    pop.behavior = .transient
+    let owner = positioningView?(id)
+    pop.behavior = owner == nil ? .transient : .applicationDefined
     pop.delegate = self
     pop.contentViewController = vc
-    pop.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: .maxY)
+    let view = owner ?? anchor.view
+    pop.show(relativeTo: anchor.view.convert(anchor.rect, to: view), of: view, preferredEdge: .maxY)
     guard pop.isShown else { return false }
     active[id] = (pop, onClose)
     return true
@@ -684,6 +687,7 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
 
   var popovers: [NSPopover] { active.values.map(\.popover) }
 
+  var positioningView: ((UInt32) -> NSView?)?
   var animateHeightChange: ((UInt32) -> Bool?)?
 
   func resize(_ id: UInt32, to size: NSSize) {
