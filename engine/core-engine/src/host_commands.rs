@@ -748,7 +748,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     let node = match destination {
                         RevealTarget::Element(id) => {
                             let found = target(&id).map(|t| (t.node, t.slot));
-                            #[cfg(any(exact_core_dynamic, not(exact_core_product)))]
+                            #[cfg(any(test, all(target_vendor = "apple", exact_core_dynamic)))]
                             if found.is_none_or(|t| self.view.scene.snapshot().inert(t.0)) {
                                 self.window.missed_reveal = Some(id);
                             }

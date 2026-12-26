@@ -1098,6 +1098,7 @@ grow = [
   [6, "Name the app.json setting that keeps an app with a module from running."],
   [38, "Info.plist keys of an app, with the ones Exact writes itself refused by name"],
   [6, "Divide the check of an app for the prebuilt iOS host by topic. `apple/stamp/src/classify.rs` held 1,481 of the 1,500 lines that a file may have."],
+  [122, "Write the iOS preview archive on Linux as on macOS. `exact build ios --profile app-drop --unsigned` was refused on Linux, because `ditto` made the IPA."],
 ]
 
 [[piece]]
@@ -2324,6 +2325,8 @@ grow = [
   [6, "Give the socket and the loop of a session their own files. `session/src/lib.rs` held 1,471 of the 1,500 lines that a file may have."],
   [47, "A declared stream opens a dropped connection again after a growing delay, and a test of the app plays the same delays on its clock."],
   [626, "Browser tests send an app's pointer, key, clipboard, file and drag steps as real browser input, so a test can fail on a covered control, a broken hover or a drop that never arrives."],
+  [5, "`exact test` warns of an answer that does not fit its declared type and names the place, also after a step that cannot run."],
+  [44, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
 ]
 
 [[piece]]
@@ -3427,6 +3430,9 @@ grow = [
   [804, "An app with a virtualized grouped list builds only the rows near the screen in a section of any length. The engine keeps the keys and heights of each section's rows, renders the nearby ones between two spacers in the section's own card, and holds the rows that the reader sees in place."],
   [10, "Send a command to the element on the open screen when covered screens repeat its id, and name a reveal that finds none."],
   [50, "A declared sound repeats without a gap until it is stopped or its page is left, on the web, iOS, macOS and Android."],
+  [10, "A call whose answer does not fit its declared type names the place and the lengths, and no text from the answer."],
+  [776, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
+  [1, "Keep the box of a refused layout behind one pointer in the session. Every session held 72 bytes for the box that a solver refused last, and every host outside a product 24 more for the id that a reveal did not find."],
 ]
 
 [[piece]]
@@ -3460,6 +3466,7 @@ grow = [
   [1, "Repair daily checks that fail on a sound tree. Five daily rows failed for reasons of their own:"],
   [23, "Read the manifests of a revision with one Git process. The queue looks up package directories in both revisions when a change touches a unit file."],
   [2, "Let the hourly row of the Apple archive keys pass on a sound tree. Its fixtures name a lockfile of their own to Cargo."],
+  [2, "Admit the example canvas app to the game workspace. The queue checks each change with the checker of `main`, and that checker refuses a member of the game workspace outside the folders it knows."],
 ]
 
 [[piece]]
