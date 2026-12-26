@@ -505,6 +505,24 @@ component App:
             .into(),
         );
         emit(
+            format!("footer-{development}"),
+            r#"component App:
+  state name = ""
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row testId="named":
+          input bind=name aria-label="Deck name" testId="field"
+        footer:
+          if name == "":
+            text "Enter a deck name"
+      section:
+        row testId="next":
+          text "Review settings"
+"#
+            .into(),
+        );
+        emit(
             format!("symbols-{development}"),
             r#"component App:
   state presses = 0

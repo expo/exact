@@ -796,6 +796,38 @@ async function paintedAt(tab, x, y) {
   return literal(above) !== literal(ink);
 }
 
+test('a footer that a condition shows leaves the field its focus, composition and undo', async () => {
+  const field = `document.querySelector(${literal(testId('field'))})`;
+  const read = () => page.evaluate(`(()=>{
+    const input=${field}, [section, next]=document.querySelector(${literal(list)}).children;
+    const box=e=>e.getBoundingClientRect(), card=box(section.querySelector(':scope>div'));
+    return [input===window.editor&&document.activeElement===input, input.value, input.selectionStart, input.selectionEnd,
+      section.querySelectorAll(':scope>footer').length, box(section).bottom>card.bottom, box(next).top-box(section).bottom, window.composition];
+  })()`);
+  const until = shown => fixtureReady(page, `footer shown: ${shown}`, `!!document.querySelector('footer')===${shown}`);
+  for (const development of modes) {
+    await navigate(page, `footer-${development}`);
+    await until(true);
+    await page.evaluate(`{window.editor=${field};window.composition=[];
+      for(const type of ['compositionstart','compositionend'])editor.addEventListener(type,()=>composition.push(type));editor.focus();}`);
+    expect(await read()).toEqual([true, '', 0, 0, 1, true, 24, []]);
+    await page.send('Input.imeSetComposition', { text: 'にほ', selectionStart: 2, selectionEnd: 2 });
+    await until(false);
+    expect(await read()).toEqual([true, 'にほ', 2, 2, 0, false, 24, ['compositionstart']]);
+    await page.send('Input.imeSetComposition', { text: 'にほん', selectionStart: 1, selectionEnd: 3 });
+    expect(await read()).toEqual([true, 'にほん', 1, 3, 0, false, 24, ['compositionstart']]);
+    await page.send('Input.insertText', { text: '日本' });
+    const composed = ['compositionstart', 'compositionend'];
+    expect(await read()).toEqual([true, '日本', 2, 2, 0, false, 24, composed]);
+    await page.evaluate("document.execCommand('selectAll');document.execCommand('delete')");
+    await until(true);
+    expect(await read()).toEqual([true, '', 0, 0, 1, true, 24, composed]);
+    await page.evaluate("document.execCommand('undo')");
+    await until(false);
+    expect((await read()).slice(0, 2)).toEqual([true, '日本']);
+  }
+}, 120000);
+
 test('percentage padding uses the row content edge', async () => {
   const errors = [];
   for (const development of modes) {
