@@ -54,7 +54,7 @@ impl LocalMcp {
                         deadline: None,
                         frame_timeout: FRAME_TIMEOUT,
                     };
-                    let cancelled = |wait| cancelled(&peer, &cancel, end, wait);
+                    let cancelled = |wait| input.cancelled(end, wait);
                     if cancelled(Duration::ZERO) {
                         continue;
                     }
@@ -191,20 +191,6 @@ pub(crate) fn ready(
     Ok(())
 }
 
-/// Wait for the end of a client's consent. A waiting client sends nothing, so
-/// readability means that it disconnected or did not wait for the answer.
-pub(crate) fn cancelled(
-    peer: &impl std::os::fd::AsFd,
-    cancel: &UnixStream,
-    end: Instant,
-    wait: Duration,
-) -> bool {
-    let now = Instant::now();
-    let until = now + wait.min(end.saturating_duration_since(now));
-    let result = ready(peer, PollFlags::IN, cancel, Some(until));
-    Instant::now() >= end || !result.is_err_and(|e| e.kind() == ErrorKind::TimedOut)
-}
-
 struct Channel<'a> {
     peer: &'a UnixStream,
     cancel: &'a UnixStream,
@@ -213,6 +199,15 @@ struct Channel<'a> {
 }
 
 impl Channel<'_> {
+    fn cancelled(&self, end: Instant, wait: Duration) -> bool {
+        let now = Instant::now();
+        let until = now + wait.min(end.saturating_duration_since(now));
+        // Before the grant the helper never sends data. Readability means
+        // it disconnected or the peer did not wait for the grant.
+        let result = ready(self.peer, PollFlags::IN, self.cancel, Some(until));
+        Instant::now() >= end || !result.is_err_and(|e| e.kind() == ErrorKind::TimedOut)
+    }
+
     fn grant(&self, end: Instant) -> io::Result<BufWriter<Self>> {
         self.peer.set_nonblocking(true)?;
         // The helper waits for this empty line before forwarding any client data.

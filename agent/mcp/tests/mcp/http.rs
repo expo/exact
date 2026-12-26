@@ -3,7 +3,7 @@
 use super::*;
 use exact_agent_mcp::LocalMcpHttp;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::Arc;
@@ -36,7 +36,9 @@ impl Local {
             drop(free);
             match LocalMcpHttp::bind(&app_json(port), &token, open.clone()) {
                 Ok(server) => {
-                    assert_eq!(server.url(), format!("http://localhost:{port}/mcp"));
+                    let six = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).is_ok();
+                    let host = if six { "localhost" } else { "127.0.0.1" };
+                    assert_eq!(server.url(), format!("http://{host}:{port}/mcp"));
                     return Self {
                         server: Some(server),
                         port,
@@ -398,7 +400,7 @@ fn seeded_http_refuses_oversized_and_ambiguous_requests() {
 fn seeded_http_clients_that_never_finish_do_not_block_others() {
     let mut local = Local::notes();
     let (host, bearer) = (local.host(), local.bearer());
-    let mut stalled: Vec<_> = (0..64)
+    let mut stalled: Vec<_> = (0..40)
         .map(|_| {
             let mut stream = local.connect();
             write!(stream, "POST /mcp HTTP/1.1\r\n{host}\r\n").unwrap();
@@ -427,6 +429,59 @@ fn seeded_http_clients_that_never_finish_do_not_block_others() {
 }
 
 #[test]
+fn seeded_http_answers_sixteen_calls_at_once() {
+    let local = Local::notes();
+    let session = local.initialize();
+    let body = call("ping", json!({})).to_string();
+    let mut held: Vec<_> = (0..16)
+        .map(|_| {
+            let mut stream = local.connect();
+            write!(
+                stream,
+                "POST /mcp HTTP/1.1\r\n{}\r\n{}\r\n{session}\r\nContent-Type: application/json\r\nExpect: 100-continue\r\nContent-Length: {}\r\n\r\n",
+                local.host(),
+                local.bearer(),
+                body.len()
+            )
+            .unwrap();
+            // The call has its place when the listener asks for the body.
+            stream.read_exact(&mut [0; 25]).unwrap();
+            stream
+        })
+        .collect();
+    let ping = || local.message(&[&session], &call("ping", json!({}))).status;
+    assert_eq!(ping(), 503);
+    assert_eq!(exchange(held.remove(0), &body).status, 200);
+    assert_eq!(ping(), 200);
+}
+
+#[test]
+fn seeded_http_ends_the_least_recently_used_of_sixteen_sessions() {
+    let local = Local::notes();
+    let ping = |session: &String| local.message(&[session], &call("ping", json!({}))).status;
+    let sessions: Vec<_> = (0..16).map(|_| local.initialize()).collect();
+    assert_eq!(ping(&sessions[0]), 200);
+    let last = local.initialize();
+    assert_eq!(ping(&sessions[1]), 404);
+    for open in [&sessions[0], &sessions[2], &last] {
+        assert_eq!(ping(open), 200);
+    }
+}
+
+#[test]
+fn seeded_http_names_the_address_it_holds_when_another_program_has_the_other() {
+    let Ok(other) = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)) else {
+        return;
+    };
+    let port = other.local_addr().unwrap().port();
+    let token = LocalMcpHttp::new_token().unwrap();
+    let server = LocalMcpHttp::bind(&app_json(port), &token, |_| Some(notes())).unwrap();
+    // `localhost` could take the token to the other program.
+    assert_eq!(server.url(), format!("http://127.0.0.1:{port}/mcp"));
+    TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+}
+
+#[test]
 fn seeded_http_consent_ends_with_the_client_or_the_store() {
     let (ended, ends) = channel();
     let (asked, ask) = channel();
@@ -448,7 +503,10 @@ fn seeded_http_consent_ends_with_the_client_or_the_store() {
         ask.recv_timeout(LIMIT).unwrap();
         client
     };
-    drop(start());
+    let client = start();
+    // Without a linger time, closing resets the connection.
+    rustix::net::sockopt::set_socket_linger(&client, Some(Duration::ZERO)).unwrap();
+    drop(client);
     assert!(ends.recv_timeout(LIMIT).unwrap(), "client disconnected");
     let _client = start();
     drop(local.server.take());
@@ -460,6 +518,23 @@ fn seeded_http_consent_ends_with_the_client_or_the_store() {
         (answer.status, answer.header("Mcp-Session-Id")),
         (403, None)
     );
+}
+
+#[test]
+fn seeded_http_answers_a_client_that_closed_its_sending_side() {
+    let local = Local::new(|cancelled| (!cancelled(Duration::from_millis(20))).then(notes));
+    let body = call("initialize", json!({})).to_string();
+    let mut client = local.connect();
+    write!(
+        client,
+        "POST /mcp HTTP/1.1\r\n{}\r\n{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        local.host(),
+        local.bearer(),
+        body.len()
+    )
+    .unwrap();
+    client.shutdown(Shutdown::Write).unwrap();
+    assert_eq!(exchange(client, "").status, 200);
 }
 
 #[test]

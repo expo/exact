@@ -219,7 +219,7 @@ let server = LocalMcpHttp::bind(include_str!("app.json"), &token, move |cancelle
 
 The function runs for each new client, one at a time. Return a new `McpSession`, or `None` to refuse. Call `cancelled(wait)` while you wait for an answer, and return `None` when it returns `true`. Dropping the handle closes the listener.
 
-Give the client `server.url()` and the token, which it sends as `Authorization: Bearer <token>`. Other accounts on the Mac can reach the port, so keep the token where they cannot read it, such as the Keychain. The listener refuses requests from web pages, requests without the token and messages over 65,536 bytes.
+Give the client the URL that `server.url()` returns, which can differ from the one in `app.json`, and the token, which it sends as `Authorization: Bearer <token>`. Other accounts on the Mac can reach the port, so keep the token where they cannot read it, such as the Keychain. The listener refuses requests from web pages, requests without the token and messages over 65,536 bytes.
 
 `store.rs` reaches `LocalMcpHttp` through the Rust library that `rust.module.package` names, which must depend on `exact-agent-mcp` and export it. App Sandbox blocks a listener unless the app is signed with `com.apple.security.network.server`.
 

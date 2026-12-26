@@ -3,16 +3,16 @@
 //! Any page in a browser and any account on the machine can reach a loopback port. A
 //! request must name the listener in `Host`, come from no other origin and carry the
 //! app's token before the listener reads its body or runs any of the app's code.
-use crate::local::{cancelled, ready, transient, CONSENT_TIMEOUT};
+use crate::local::{ready, transient, CONSENT_TIMEOUT};
 use crate::{
     jsonrpc_error, parse_rpc_frame, McpSession, OperationHost, RpcFrame, MAX_FRAME_BYTES,
     MCP_PROTOCOL_VERSION,
 };
 use rustix::event::{poll, PollFd, PollFlags};
-use rustix::io::Errno;
+use rustix::net::{self, sockopt, AddressFamily, SocketType};
 use serde_json::Value;
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddrV6, TcpListener, TcpStream};
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -26,6 +26,8 @@ const MAX_HEADERS: usize = 64;
 const MAX_WAITING: usize = 32;
 /// Requests with the token that are being answered.
 const MAX_ACTIVE: usize = 16;
+/// Connections that have a thread: the ones above, and those that gave way and are closing.
+const MAX_THREADS: usize = 64;
 /// Open sessions. The least recently used one gives way to the next.
 const MAX_SESSIONS: usize = 16;
 /// The time to send a whole request, and again to read a whole reply.
@@ -33,7 +35,8 @@ const TRANSFER_TIMEOUT: Duration = Duration::from_secs(10);
 /// The time to let a refused client finish sending, so that it can read the refusal.
 const LINGER: Duration = Duration::from_secs(2);
 
-/// A Streamable HTTP listener on 127.0.0.1 and ::1 for several clients at once.
+/// A Streamable HTTP listener on 127.0.0.1, and on ::1 where it is free, for several
+/// clients at once.
 /// Drop on the store worker to close it and end every session.
 pub struct LocalMcpHttp {
     url: String,
@@ -49,7 +52,8 @@ impl LocalMcpHttp {
     /// [`Self::new_token`], and show it or store it where other accounts cannot read it.
     ///
     /// `authorize` runs once for each client that initializes, one at a time, with the
-    /// same rules as [`crate::LocalMcp::bind`].
+    /// same rules as [`crate::LocalMcp::bind`]. Its `cancelled(wait)` wakes for a client
+    /// that resets its connection. One that only closes may still read the answer.
     pub fn bind<H: OperationHost + Send + 'static>(
         app_json: &str,
         token: &str,
@@ -81,6 +85,11 @@ impl LocalMcpHttp {
             ));
         }
         let listeners = listen(port)?;
+        // Another program may hold the ::1 that `localhost` can mean.
+        let url = match listeners.len() {
+            2 => url.to_owned(),
+            _ => format!("http://127.0.0.1:{port}{PATH}"),
+        };
         let (stop, cancel) = UnixStream::pair()?;
         let server = Server {
             hosts: ["localhost", "127.0.0.1", "[::1]"].map(|host| format!("{host}:{port}")),
@@ -94,7 +103,7 @@ impl LocalMcpHttp {
             .name("exact-mcp-http".into())
             .spawn(move || server.run(&listeners))?;
         Ok(Self {
-            url: url.to_owned(),
+            url,
             stop,
             worker: Some(worker),
         })
@@ -105,7 +114,8 @@ impl LocalMcpHttp {
         random_hex::<32>()
     }
 
-    /// The URL to give to clients with the token.
+    /// The URL to give to clients with the token. It names 127.0.0.1 instead of
+    /// `localhost` when the listener could not take ::1.
     pub fn url(&self) -> &str {
         &self.url
     }
@@ -120,31 +130,32 @@ impl Drop for LocalMcpHttp {
     }
 }
 
-/// Take both loopback addresses. `localhost` can mean either, so a client could send its
-/// token to another program that holds the one left free.
+/// Take the port on 127.0.0.1, and on ::1 unless the machine has none or another program
+/// holds the port there.
 fn listen(port: u16) -> io::Result<Vec<TcpListener>> {
-    let named = |e: io::Error| {
-        match e.kind() {
+    let four = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|e| match e.kind() {
         ErrorKind::AddrInUse => io::Error::new(
             ErrorKind::AddrInUse,
             format!("port {port} is in use. Reuse the open LocalMcpHttp handle, or choose another port in host.macos.mcpHttp"),
         ),
         _ => e,
-    }
-    };
-    let mut listeners = vec![TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(named)?];
-    match TcpListener::bind((Ipv6Addr::LOCALHOST, port)) {
-        Ok(listener) => listeners.push(listener),
-        // The machine has no IPv6.
-        Err(e)
-            if e.kind() == ErrorKind::AddrNotAvailable
-                || e.raw_os_error() == Some(Errno::AFNOSUPPORT.raw_os_error()) => {}
-        Err(e) => return Err(named(e)),
-    }
+    })?;
+    let mut listeners = vec![four];
+    listeners.extend(listen_v6(port));
     for listener in &listeners {
         listener.set_nonblocking(true)?;
     }
     Ok(listeners)
+}
+
+fn listen_v6(port: u16) -> io::Result<TcpListener> {
+    let fd = net::socket(AddressFamily::INET6, SocketType::STREAM, None)?;
+    rustix::io::ioctl_fioclex(&fd)?;
+    sockopt::set_ipv6_v6only(&fd, true)?;
+    sockopt::set_socket_reuseaddr(&fd, true)?;
+    net::bind(&fd, &SocketAddrV6::new(Ipv6Addr::LOCALHOST, port, 0, 0))?;
+    net::listen(&fd, 128)?;
+    Ok(fd.into())
 }
 
 fn random_hex<const N: usize>() -> io::Result<String> {
@@ -175,6 +186,7 @@ struct Peers {
     /// In order of arrival.
     waiting: Vec<Arc<TcpStream>>,
     active: usize,
+    threads: usize,
 }
 
 /// One connection's place in [`Peers`].
@@ -185,27 +197,32 @@ struct Place<'a> {
 }
 
 impl<'a> Place<'a> {
-    fn new(peers: &'a Mutex<Peers>, stream: TcpStream) -> Self {
-        let stream = Arc::new(stream);
+    /// Take a place, or refuse the connection here when every thread is taken.
+    fn new(peers: &'a Mutex<Peers>, stream: TcpStream) -> Option<Self> {
         let mut held = lock(peers);
+        if held.threads == MAX_THREADS {
+            // The new socket's empty buffer takes the whole reply without a wait.
+            let _ = stream.set_nonblocking(true);
+            let _ = (&stream).write(&busy().bytes());
+            return None;
+        }
+        held.threads += 1;
+        let stream = Arc::new(stream);
         if held.waiting.len() == MAX_WAITING {
             let _ = held.waiting.remove(0).shutdown(Shutdown::Both);
         }
         held.waiting.push(stream.clone());
-        Self {
+        Some(Self {
             peers,
             stream,
             active: false,
-        }
+        })
     }
 
     fn activate(&mut self) -> Result<(), Reply> {
         let mut held = lock(self.peers);
         if held.active == MAX_ACTIVE {
-            return Err(Reply::new(
-                "503 Service Unavailable",
-                "Too many calls are open.",
-            ));
+            return Err(busy());
         }
         let at = held
             .waiting
@@ -223,6 +240,7 @@ impl<'a> Place<'a> {
 impl Drop for Place<'_> {
     fn drop(&mut self) {
         let mut held = lock(self.peers);
+        held.threads -= 1;
         if self.active {
             held.active -= 1;
         } else {
@@ -298,7 +316,7 @@ impl Reply {
         self
     }
 
-    fn write(&self, peer: &mut Peer<'_>) -> io::Result<()> {
+    fn bytes(&self) -> Vec<u8> {
         let Self {
             status,
             headers,
@@ -318,8 +336,12 @@ impl Reply {
         let head = format!(
             "HTTP/1.1 {status}\r\n{kind}{length}{headers}Cache-Control: no-store\r\nConnection: close\r\n\r\n"
         );
-        peer.write_all((head + body).as_bytes())
+        (head + body).into_bytes()
     }
+}
+
+fn busy() -> Reply {
+    Reply::new("503 Service Unavailable", "Too many calls are open.")
 }
 
 impl From<io::Error> for Reply {
@@ -433,20 +455,26 @@ where
                 return;
             }
             for listener in listeners {
-                match listener.accept() {
-                    Ok((stream, _)) => {
-                        let place = Place::new(&self.peers, stream);
+                // The bound lets a steady stream of callers neither hold off the other
+                // address nor hide `cancel`.
+                for _ in 0..MAX_THREADS {
+                    let stream = match listener.accept() {
+                        Ok((stream, _)) => stream,
+                        Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                        Err(e) if transient(e.kind()) => continue,
+                        Err(e) => {
+                            // The process may be out of descriptors. Try again, but not at once.
+                            eprintln!("exact-mcp: accept failed: {e}");
+                            let until = Some(Instant::now() + Duration::from_secs(1));
+                            let _ = ready(&self.cancel, PollFlags::IN, &self.cancel, until);
+                            break;
+                        }
+                    };
+                    if let Some(place) = Place::new(&self.peers, stream) {
                         // Without a thread to answer it, the connection closes.
                         let _ = thread::Builder::new()
                             .name("exact-mcp-call".into())
                             .spawn_scoped(scope, move || self.serve(place));
-                    }
-                    Err(e) if transient(e.kind()) => {}
-                    Err(e) => {
-                        // The process may be out of descriptors. Try again, but not at once.
-                        eprintln!("exact-mcp: accept failed: {e}");
-                        let until = Some(Instant::now() + Duration::from_secs(1));
-                        let _ = ready(&self.cancel, PollFlags::IN, &self.cancel, until);
                     }
                 }
             }
@@ -467,7 +495,7 @@ where
         let refused = reply.is_err();
         let reply = reply.unwrap_or_else(|reply| reply);
         peer.end = Instant::now() + TRANSFER_TIMEOUT;
-        if reply.write(&mut peer).is_err() || !refused {
+        if peer.write_all(&reply.bytes()).is_err() || !refused {
             return;
         }
         // Closing with unread input resets the connection and can discard the refusal.
@@ -629,6 +657,23 @@ where
     }
 }
 
+/// Wait for the end of a client's consent. A client may close its sending side and still
+/// read the answer, so only a connection that is gone in both directions ends it.
+fn cancelled(stream: &TcpStream, cancel: &UnixStream, end: Instant, wait: Duration) -> bool {
+    let now = Instant::now();
+    let until = now + wait.min(end.saturating_duration_since(now));
+    let mut events = PollFlags::IN;
+    loop {
+        match ready(stream, events, cancel, Some(until)) {
+            // The end of the client's input stays readable. Stop asking for it. Linux
+            // still reports a reset then, and macOS shows it to the next call.
+            Ok(()) if stream.peer_addr().is_ok() => events = PollFlags::empty(),
+            Err(e) if e.kind() == ErrorKind::TimedOut => return Instant::now() >= end,
+            _ => return true,
+        }
+    }
+}
+
 /// A client starts a new session when it sees this status.
 fn ended() -> Reply {
     Reply::new(
@@ -662,4 +707,26 @@ fn seeded_partial_progress_does_not_extend_a_request() {
     assert_eq!(reply.status, "408 Request Timeout");
     drop((stream, listener));
     drip.join().unwrap();
+}
+
+#[test]
+fn seeded_a_connection_without_a_thread_left_is_refused_at_once() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let connect = || {
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        (client, listener.accept().unwrap().0)
+    };
+    let peers = Mutex::default();
+    let (_first, stream) = connect();
+    let place = || Place::new(&peers, stream.try_clone().unwrap());
+    let mut places: Vec<_> = (0..MAX_THREADS).map(|_| place().unwrap()).collect();
+    // Those that gave way still have a thread.
+    assert_eq!(lock(&peers).waiting.len(), MAX_WAITING);
+    let (mut client, stream) = connect();
+    assert!(Place::new(&peers, stream).is_none());
+    let mut status = [0; 12];
+    client.read_exact(&mut status).unwrap();
+    assert_eq!(&status, b"HTTP/1.1 503");
+    places.pop();
+    assert!(place().is_some());
 }
