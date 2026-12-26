@@ -277,6 +277,7 @@ extension SessionView {
     let changedRoots = routeRoots.update(self, snapshot, revision)
     refreshShownAuthority(session!, snapshot)
     if macosHasDialogs { syncAppDialogs(self, snapshot, revision) }
+    returnMacDisclosureFocus(self, snapshot)
 
     if let session, macosHasTestIdentifiers {
       collectTestIdentifiers(session, &identifierCursor, &testIdSlots, &testIds)
@@ -1125,6 +1126,7 @@ extension SessionView {
         bindDragLink(control, node, snapshot)
         bindSpringLink(control, node, snapshot)
         syncMacChoice(control, snapshot)
+        syncMacDisclosure(control, snapshot)
         if control.onPress == nil {
           control.onPress = { [weak self] in _ = self?.performAccessiblePress(id, mouse: $0) }
         }
