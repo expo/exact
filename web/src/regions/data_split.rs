@@ -15,7 +15,7 @@
 //! again by itself, and at once when the person uses the page or the browser is back online.
 use super::{below::Below, chunk, cold, data_arms::GROUP, Files};
 use crate::control::{ColdControls, Inert};
-use crate::control_emission::{optional, pick};
+use crate::control_emission::{choose, optional, pick};
 use crate::projection::props::artwork::{pressed, Pressed};
 use crate::route_loading::{holding, PANES};
 use crate::{census::Census, plan::Plan, resource};
@@ -93,8 +93,12 @@ fn runtime(
         )
     };
     let remove = "if(map?.type==='importmap')map.remove();r.exactLaunchScript?.remove();regionScript.remove();";
+    let (module, start, chosen) = match guards {
+        Some(true) => ("[{default:start}]", "start", "start"),
+        _ => ("", "regionLibrary.start", ""),
+    };
     let open = if guarded {
-        "door.run.next().value".to_owned()
+        format!("{start}(r{argument})")
     } else {
         format!("m.default(r{argument})")
     };
@@ -110,23 +114,20 @@ fn runtime(
         )
     });
     let wait = pick(cooperative, "async");
-    let (views, root) = if guarded {
+    let views = if guarded {
         let grouped = pick(
             !groups.is_empty(),
             ".flatMap(n=>[n,...Object.hasOwn(regionGroups,n)?regionGroups[n]:[]])",
         );
-        let (module, start) = match guards {
-            Some(true) => ("[m]", "m.default"),
-            _ => ("", "regionLibrary.start"),
-        };
         let views = GUARDED_START
             .replace("/*module*/", module)
             .replace("/*start*/", start)
             .replace("/*argument*/", argument)
-            .replace("/*groups*/", grouped);
-        (format!("{views}{wait}()"), "door.root")
+            .replace("/*groups*/", grouped)
+            .replace("/*chosen*/", pick(!chosen.is_empty(), ";return start"));
+        format!("{views}{wait}({chosen})")
     } else {
-        (format!("{wait}([m])"), "regionScript.parentElement")
+        format!("{wait}([m])")
     };
     // Keep the capture listener installed between tasks. Read the last draft
     // after the last yield, before activation can publish a new field value.
@@ -261,20 +262,20 @@ fn runtime(
         ),
         saved = saved,
         views = views,
-        root = root,
+        root = choose(guarded, "door.root", "regionScript.parentElement"),
     )
 }
 
-/// The start of a client shell with guards. The guards read the session, so the document knows no
-/// view that they allow. The session starts first and stops before it changes the page
-/// (`route_requests::opening_views`). The loader then fetches the views that the session names,
-/// asks again in case an answer changed while they loaded, and lets the start go on. A failed fetch
-/// keeps the started session at the door, for the boot's next try.
+/// The opening of a client shell with guards. The guards read the session, so the document knows no
+/// view that they allow. The loader calls the start only to ask which views the page will draw
+/// (`route_requests::opening_views`), and fetches them. The address or the session can change
+/// meanwhile, so it asks a new start until no view is missing. The start that then opens the page
+/// runs in the same task as the last answer. A refused address replaces the page, and its script
+/// with it, so the loader keeps the root.
 const GUARDED_START: &str = concat!(
-    "async(/*module*/)=>{door.root??=regionScript.parentElement;",
-    "if(!door.run){door.run=/*start*/(door.root/*argument*/);door.views=door.run.next().value}",
-    "for(let names;(names=door.views?.()/*groups*/.filter(n=>Object.hasOwn(regionPaths,n)&&!regionLoaded.has(n)))?.length;)",
-    "await Promise.all(names.map(regionModule))}).then(",
+    "async(/*module*/)=>{const r=door.root=regionScript.parentElement;",
+    "for(let names;(names=(/*start*/(r/*argument*/,true)??[])/*groups*/.filter(n=>Object.hasOwn(regionPaths,n)&&!regionLoaded.has(n))).length;)",
+    "await Promise.all(names.map(regionModule))/*chosen*/}).then(",
 );
 
 const YIELD_BOOT: &str = concat!(
@@ -471,7 +472,12 @@ fn shell_boot(
     };
     let roots: String = below
         .drawn_roots()
-        .map(|name| format!("names.push({});", resource::quote(name)))
+        .map(|name| {
+            format!(
+                "names.includes({0})||names.push({0});",
+                resource::quote(name)
+            )
+        })
         .collect();
     let start = start.map(resource::quote).unwrap_or_default();
     // Only the session can tell whether a guard allows the page.
@@ -698,7 +704,7 @@ pub(crate) fn split(
     } else {
         None
     };
-    let mut library = match shared {
+    let library = match shared {
         Some((library, split)) => {
             modules = split;
             let split = super::data_arms::split(&library, &modules, &mut views, plan, census)?;
@@ -723,12 +729,12 @@ pub(crate) fn split(
         }
         apart = modules.len() > 1;
         if guarded {
-            let shared = library.as_mut().filter(|_| !apart);
-            let paused = match shared {
-                Some(library) => pause(library, SHARED_START),
-                None => modules.values_mut().all(|start| pause(start, OWN_START)),
-            };
-            if !paused {
+            // A start that `share_start` left in the module of a view cannot run before the guards
+            // answer.
+            let shared = library
+                .as_ref()
+                .is_some_and(|l| l.starts_with(SHARED_START));
+            if !apart && !shared {
                 return Ok(outcome);
             }
         }
@@ -756,23 +762,24 @@ pub(crate) fn split(
         }
     }
     let early = crate::media::parts(media, false, sources);
-    let library = library
+    let mut library = library
         .as_deref()
         .map(|text| select_parts(text, moved, &early))
         .transpose()?;
+    if let Some(library) = library.as_mut().filter(|_| guarded && !apart) {
+        *library = ask_first(library)?.into();
+    }
     let mut region_files = Files::new();
     let mut templates = BTreeMap::new();
     for (route, module) in &mut modules {
         if let Some(view) = views.get(*route) {
             module.push_str(view);
         }
-        templates.insert(
-            *route,
-            chunk(
-                &mut region_files,
-                select_parts(module, moved, &early)?.into_owned(),
-            ),
-        );
+        let mut module = select_parts(module, moved, &early)?.into_owned();
+        if guarded && route.starts_with(START) {
+            module = ask_first(&module)?;
+        }
+        templates.insert(*route, chunk(&mut region_files, module));
     }
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for (name, view) in &views {
@@ -963,17 +970,57 @@ fn share_start(library: &mut String, modules: &mut BTreeMap<&str, String>) -> Re
 /// The names under which a client shell publishes the starts of its documents if they differ.
 const START: &str = "$start:";
 const SHARED_START: &str = "regionLibrary.start=function";
-const OWN_START: &str = "export default function";
 
-/// Lets the start that `script` opens with stop where its session names the first views. A start
-/// that `share_start` left in the module of a view cannot run before the guards answer.
-fn pause(script: &mut String, open: &str) -> bool {
-    let Some(start) = script.strip_prefix(open) else {
-        return false;
-    };
-    let start = start.replacen("regionPause(", "yield(", 1);
-    *script = format!("{open}*{start}");
-    true
+/// Moves what the start in `source` runs before its question (`route_requests::OPENING`) to after
+/// it, so that a start that is only asked attaches no listener, claims no request and changes no
+/// page. Declarations stay, and so do the loops and the `try` that fill them.
+fn ask_first(source: &str) -> Result<String, String> {
+    use oxc_ast::ast::{ExportDefaultDeclarationKind as Default, Expression, Statement};
+    use oxc_span::GetSpan;
+    let allocator = oxc_allocator::Allocator::default();
+    let parsed = oxc_parser::Parser::new(&allocator, source, oxc_span::SourceType::mjs()).parse();
+    let body = parsed
+        .program
+        .body
+        .iter()
+        .find_map(|statement| match statement {
+            Statement::ExportDefaultDeclaration(d) => match &d.declaration {
+                Default::FunctionDeclaration(f) => f.body.as_ref(),
+                _ => None,
+            },
+            Statement::ExpressionStatement(e) => match &e.expression {
+                Expression::AssignmentExpression(a) => match &a.right {
+                    Expression::FunctionExpression(f) => f.body.as_ref(),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        });
+    let (mut cuts, mut late) = (Vec::new(), String::new());
+    for statement in &body.ok_or("A guarded shell has no start")?.statements {
+        let span = statement.span();
+        let range = span.start as usize..span.end as usize;
+        let text = &source[range.clone()];
+        if text.starts_with(crate::routes::requests::OPENING) {
+            let points = [(range.end, late)];
+            return Ok(super::data_library::splice(
+                source,
+                0..source.len(),
+                &points,
+                &cuts,
+            ));
+        }
+        let stays = statement.is_declaration()
+            || statement.is_iteration_statement()
+            || matches!(statement, Statement::TryStatement(_));
+        if !stays {
+            late.push_str(text);
+            late.push_str(pick(!text.ends_with(';'), ";"));
+            cuts.push(range);
+        }
+    }
+    Err("The start of a guarded shell asks for no view".into())
 }
 
 #[cfg(test)]

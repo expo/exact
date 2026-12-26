@@ -608,11 +608,13 @@ fn ask_guards(hash: &str) -> String {
     format!("const top=routeTop(),part=top[5],hash={hash}.slice(1);if(!part)top[5]=hash;routeGuardEnforce();top[5]=part;")
 }
 
-/// Where the activation of a split client shell with guards waits for its first views
-/// (`data_split::GUARDED_START`). It hands the loader a function that names the routes the page will
-/// draw, from what the guards answer now, and leaves the router as it was. A page whose own guard
-/// waits for an answer draws none. The address can change while a view loads: `startup` reads it
-/// again at every start, and any other activation follows it here.
+/// The start of a split client shell with guards takes a third argument when it is only asked for
+/// the views to load (`data_split::GUARDED_START`).
+pub(crate) const OPENING: &str = "if(arguments[2])";
+
+/// Answers with the routes that the page will draw, from what the guards say now. A page whose own
+/// guard waits for an answer draws none. The start that is asked is dropped, so its router can keep
+/// what the guards did to it.
 pub(crate) fn opening_views(plan: &crate::plan::Plan, startup: bool) -> String {
     let ask = ask_guards("location.hash");
     let visits = if crate::regions::every_tab(plan) {
@@ -630,24 +632,8 @@ pub(crate) fn opening_views(plan: &crate::plan::Plan, startup: bool) -> String {
     } else {
         ("", "")
     };
-    let names = format!("{ask}{waits}return {visits}{allowed}.map(e=>e[1]);");
-    // A refusal can reset the router, which tells the other windows once the page is drawn.
-    let resets = crate::routes::operations(plan).reset;
-    let signals = resets && crate::routes::refusable_tabs(plan);
-    let keep = format!(
-        "const kept=nav{}{};",
-        pick(resets, ",sent=routeFenceNext"),
-        pick(signals, ",told=routeRefused")
-    );
-    let restore = format!(
-        "nav=kept;{}{}",
-        pick(resets, "routeFenceNext=sent;"),
-        pick(signals, "routeRefused=told;")
-    );
-    if startup {
-        return format!("regionPause(()=>{{{keep}try{{if(routeOpen())return[];{names}}}finally{{{restore}}}}});");
-    }
-    format!("let viewsAt=routeAddress();regionPause(()=>{{if(viewsAt!==(viewsAt=routeAddress())&&!published)nav=routeMove('go',nav,viewsAt,undefined,current().router);{keep}try{{{names}}}finally{{{restore}}}}});")
+    let open = pick(startup, "if(routeOpen())return[];");
+    format!("{OPENING}{{{open}{ask}{waits}return {visits}{allowed}.map(e=>e[1]);}}routeAfBc=routeAfOpenBc();turn.listen();")
 }
 
 /// Keeps a guarded page out of sight until its guard is asked. It keeps its layout, for the scroll

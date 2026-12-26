@@ -6,6 +6,8 @@
 // and the first page of every tab where all tabs show at once. A page with a document of its own
 // starts the same way. If its start differs, because it alone sends a request at once, the document
 // names that start as one more module.
+// The address and the session can change while a view loads. The page then opens as if they had been
+// so from the start, and a request that the document sent is still taken over.
 import assert from 'node:assert/strict';
 import {beforeAll, test} from 'bun:test';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -18,18 +20,20 @@ const view = name => `      if top(nav).name == "${name}":
         h1 "${name}" testId="title"
 ${Array.from({length: 24}, (_, row) => `        text "Screen ${name} row ${row}"`).join('\n')}
 `;
-const source = (test, read = '') => `type Who = { id: string }
+const source = (test, read = '', pages = names) => `type Who = { id: string }
 source whoami() -> Who:
   url "https://routes.example/who/me"
 routes nav:
   home "/" render=client
   verify "/verify" ?next: string = "" render=client
-${names.slice(2).map(name => `  ${name} "/${name}" render=client\n    when ${test} else redirect verify\n`).join('')}component App:
+${pages.slice(2).map(name => `  ${name} "/${name}" render=client\n    when ${test} else redirect verify\n`).join('')}component App:
   state session = "" persist
   state count = 0
 ${read}  action enter:
     session = "in"
     nav = push(nav, "/page3")
+  action leave:
+    session = ""
   action add:
     count = count + 1
   action visit(url: string):
@@ -38,9 +42,10 @@ ${read}  action enter:
     main navigationKey=top(nav).id.toString() navigate=visit:
       button count.toString() press=add testId="add"
       button "Enter" press=enter testId="enter"
+      button "Leave" press=leave testId="leave"
       link href="/page2" testId="open":
         text "Open"
-${names.map(view).join('')}`;
+${pages.map(view).join('')}`;
 
 const tabs = ['home', 'find', 'cart', 'account'];
 const screens = [...tabs, 'item', 'order', 'terms', 'about', 'verify'];
@@ -105,6 +110,8 @@ export function clientShellTests(engines, work, publish) {
       entries: site('entries', source('session == "in"'), {web_entries: ['/verify', '/page3']}),
       apart: site('apart', source('session == "in"',
         '  resource who = whoami() when top(nav).name == "page3" as shape Who else empty()\n'), {web_entries: ['/verify', '/page3']}),
+      sent: site('sent', source('session == "in"', '  resource who = whoami() as shape Who else empty()\n', names.slice(0, 10))
+        .replace('h1 "home"', 'text who.id testId="who"\n        h1 "home"')),
       asked: site('asked', source('who.id == "me"', '  resource who = whoami() as shape Who else empty()\n')),
     };
   });
@@ -223,6 +230,110 @@ export function clientShellTests(engines, work, publish) {
       await page.waitForFunction(() => Object.values(localStorage).some(value => value.includes('in')));
       held.resolve();
       await at('page2');
+    });
+
+    // Opens /page2 from /page3 in a signed-in session, reloads it, and runs `change` while its view
+    // is on the way. The view must not show unless `shows`.
+    const reloaded = (title, change, check, shows = false) => run(title, 'kept', async ({page, open, asked, errors, at, origin, module}) => {
+      await page.goto(origin);
+      await page.getByTestId('enter').click();
+      await at('page3');
+      await page.getByTestId('open').click();
+      await at('page2');
+      await page.addInitScript(() => {
+        new MutationObserver(() => { globalThis.seen = !!globalThis.seen || document.body?.textContent.includes('Screen page2'); })
+          .observe(document, {childList: true, subtree: true, characterData: true});
+        const listen = EventTarget.prototype.addEventListener;
+        globalThis.heard = [];
+        EventTarget.prototype.addEventListener = function(type, ...rest) {
+          heard.push(type);
+          return listen.call(this, type, ...rest);
+        };
+      });
+      const held = Promise.withResolvers(), waits = Promise.withResolvers();
+      await page.route(module('page2'), async route => {
+        waits.resolve();
+        await held.promise;
+        await route.fallback();
+      });
+      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+      asked.length = 0;
+      await page.reload({waitUntil: 'commit'});
+      await waits.promise;
+      await page.getByTestId('add').click();
+      await change({page, open, origin, module});
+      held.resolve();
+      await check({page, asked, at});
+      assert.equal(await page.evaluate(() => globalThis.seen), shows);
+      assert.deepEqual(errors, []);
+    });
+
+    reloaded('shows nothing of a page after a sign-out elsewhere while its view loads', async ({page, open, origin, module}) => {
+      // The sign-in view comes after the refused one.
+      await page.route(module('verify'), async route => {
+        await page.waitForTimeout(300);
+        await route.fallback();
+      });
+      const other = await open();
+      await other.page.goto(origin);
+      await other.at('home', '/');
+      await other.page.getByTestId('leave').click();
+      await other.page.waitForFunction(() => !Object.values(localStorage).some(value => value.includes('in')));
+    }, async ({asked, at}) => {
+      await at('verify', '/verify?next=%2Fpage2');
+      assert.deepEqual(asked, ['runtime', 'page2', 'verify']);
+    });
+
+    reloaded('opens the page that Back reaches while a view loads', async ({page}) => {
+      await page.evaluate(() => history.back());
+      await page.waitForURL('**/page3', {waitUntil: 'commit'});
+      // Only the document's script listens yet.
+      const session = ['storage', 'navigate', 'currententrychange', 'popstate', 'pagehide'];
+      assert.deepEqual(await page.evaluate(types => heard.filter(type => types.includes(type)), session), []);
+    }, async ({page, asked, at}) => {
+      await at('page3');
+      assert.deepEqual(asked, ['runtime', 'page2', 'page3']);
+      assert.equal(await page.getByTestId('add').textContent(), '1');
+    });
+
+    reloaded('drops the visits of a sign-in that ended elsewhere while a view loads', async ({page, open, origin}) => {
+      const runtime = readFileSync(join(sites.kept.out, sites.kept.regions.continuation), 'utf8');
+      const other = await open();
+      await other.page.goto(origin);
+      await other.page.evaluate(key => localStorage.setItem(key, JSON.stringify({g: String(Date.now()), n: 'other', u: '/'})),
+        runtime.match(/exact:af:[0-9a-f]+/)[0]);
+      await page.waitForFunction(() => Object.keys(localStorage).some(key => key.startsWith('exact:af:')));
+    }, async ({page, at}) => {
+      await at('page2');
+      const {stack} = await page.evaluate(() => (globalThis.navigation?.currentEntry.getState() ?? history.state).router);
+      assert.deepEqual(stack.map(visit => visit[1]), ['home', 'page2']);
+    }, true);
+
+    reloaded('refuses an address that the app does not know while a view loads', async ({page}) => {
+      await page.evaluate(() => history.pushState(null, '', '/nope'));
+    }, async ({page, asked}) => {
+      await page.getByText('"reason":"UnknownRoute"').waitFor();
+      assert.deepEqual(asked, ['runtime', 'page2']);
+    });
+
+    run('takes over the request that the document sent', 'sent', async ({page, errors, at, origin, module}) => {
+      const reads = [], held = Promise.withResolvers();
+      await page.route('https://routes.example/**', route => {
+        reads.push(route.request().url());
+        return route.fulfill({json: {id: 'me'}, headers: {'access-control-allow-origin': '*'}});
+      });
+      await page.route(module('home'), async route => {
+        await held.promise;
+        await route.fallback();
+      });
+      const sent = page.waitForRequest('https://routes.example/**');
+      await page.goto(origin, {waitUntil: 'commit'});
+      await sent;
+      held.resolve();
+      await at('home', '/');
+      await page.getByTestId('who').filter({hasText: 'me'}).waitFor();
+      assert.equal(reads.length, 1);
+      assert.deepEqual(errors, []);
     });
 
     for (const site of ['top', 'panel']) run(`fetches the view of a tab when it first shows it (${site})`, site, async ({page, asked, errors, at, origin}) => {
