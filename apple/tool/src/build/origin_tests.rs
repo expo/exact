@@ -1172,12 +1172,14 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             "  resource release = exactDelivery() as shape Build\n  view:",
         )
         .replace("    column:", "    column:\n      text release.version");
+    let tagged = ORIGIN.replace("    column:", "    column lang=\"ja\":");
     for (app, selects) in [
         (App::new("plain-origin", ORIGIN), &[][..]),
         (app, &["-localized"]),
         (App::new("weekly-origin", &weekly), &["-localized"]),
         (App::new("versioned-origin", &versioned), &["-version"]),
         (App::new("spaced-origin", &spaced(ORIGIN)), &["-spacing"]),
+        (App::new("tagged-origin", &tagged), &["-language"]),
         (App::new("cards", &cards), &["-list-selection"]),
         (
             App::new("spaced-cards", &spaced(&cards)),
@@ -1211,6 +1213,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             popover_anchor: false,
             background_layers: false,
             button_hints: false,
+            access_options: false,
             live_options: false,
         };
         let (_, origin) = origin_product::command(
@@ -1228,15 +1231,23 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             let dir = args.windows(2).find(|a| a[0] == "--target-dir").unwrap();
             // The name of the checkout can hold a suffix too.
             let dir = Path::new(&dir[1]).file_name().unwrap().to_str().unwrap();
-            for suffix in ["-localized", "-version", "-spacing", "-list-selection"] {
+            for suffix in [
+                "-localized",
+                "-language",
+                "-version",
+                "-spacing",
+                "-list-selection",
+            ] {
                 assert_eq!(dir.contains(suffix), selects.contains(&suffix), "{dir}");
             }
             let spacing = selects.contains(&"-spacing");
+            let language = selects.contains(&"-language");
             for (flag, set) in [
                 ("exact_localized", selects.contains(&"-localized")),
                 ("exact_bundle_version", selects.contains(&"-version")),
                 ("exact_no_system_spacing", !spacing),
-                ("exact_typography", spacing || bound),
+                ("exact_text_language", language),
+                ("exact_typography", spacing || bound || language),
                 ("exact_list_selection", bound),
                 ("exact_native", bound),
                 ("exact_vectors", bound),

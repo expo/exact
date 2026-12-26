@@ -18,11 +18,14 @@ pub(crate) struct Features {
     field_length: bool,
     field_decorations: bool,
     field_scheme: bool,
+    field_sizing: bool,
+    vertical_input: bool,
     caret: bool,
     disclosures: bool,
     keyboard: bool,
     keyboard_dismissal: bool,
     scroll_drags: bool,
+    snap_changes: bool,
     key_routes: bool,
     key_shortcuts: bool,
     tap_positions: bool,
@@ -127,14 +130,22 @@ impl Features {
         flags.extend(sizing_titles.then_some("--cfg=exact_sizing_titles"));
         let keyframes = link::plan_uses_entry_keyframes(plan);
         flags.extend(keyframes.then_some("--cfg=exact_android_keyframes"));
+        let drags = link::plan_uses_drag_timelines(plan);
+        flags.extend(drags.then_some("--cfg=exact_android_drag_timelines"));
         let live_options = exact_core_plan::select_mounts(plan).next().is_some();
         flags.extend(live_options.then_some("--cfg=exact_live_options"));
         let keyboard_dismissal = exact_core_plan::keyboard_dismissal(plan);
         flags.extend(keyboard_dismissal.then_some("--cfg=exact_keyboard_dismissal"));
         let scroll_drags = exact_core_plan::scroll_drags(plan);
         flags.extend(scroll_drags.then_some("--cfg=exact_scroll_drags"));
+        let snap_changes = exact_core_plan::snap_changes(plan);
+        flags.extend(snap_changes.then_some("--cfg=exact_snap_changes"));
         let key_routes = exact_core_plan::routes_keys(plan);
         flags.extend(key_routes.then_some("--cfg=exact_key_routes"));
+        let field_sizing = link::plan_uses_growing_textarea(plan);
+        flags.extend(field_sizing.then_some("--cfg=exact_field_sizing"));
+        let vertical_input = link::plan_uses_vertical_input(plan);
+        flags.extend(vertical_input.then_some("--cfg=exact_vertical_input"));
         Self {
             localized,
             stub_inputs: !crate::uses_single_line_inputs(plan),
@@ -143,9 +154,12 @@ impl Features {
             keyboard,
             keyboard_dismissal,
             scroll_drags,
+            snap_changes,
             key_routes,
             key_shortcuts: exact_core_plan::key_shortcuts(plan),
             field_scheme: scheme && keyboard,
+            field_sizing,
+            vertical_input,
             caret,
             disclosures: exact_core_plan::disclosures(plan),
             tap_positions: plan.uses_tap_positions() || plan.reads_mouse_record() || context,
@@ -249,6 +263,7 @@ impl Features {
             (self.scroll_clip, "scroll", "ScrollClip"),
             (self.scroll_snap, "scroll", "ScrollSnap"),
             (self.scroll_drags, "scroll", "ScrollDrags"),
+            (self.snap_changes, "scroll", "SnapChanges"),
             (self.pull_refresh, "scroll", "PullRefresh"),
             (self.rounded_clips, "scroll", "RoundedClips"),
             (self.child_order, "order", "ChildOrder"),
@@ -301,6 +316,8 @@ impl Features {
             (self.field_length, "fields", "FieldLength"),
             (self.field_decorations, "fields", "FieldDecorations"),
             (self.field_scheme, "fields", "FieldScheme"),
+            (self.field_sizing, "fields", "GrowingField"),
+            (self.vertical_input, "fields", "VerticalInput"),
             (self.caret, "fields", "Caret"),
             (self.disclosures, "fields", "Disclosure"),
         ] {

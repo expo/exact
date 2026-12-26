@@ -68,6 +68,12 @@ fn a_drag_takes_the_press_under_it() -> Result<()> {
 }
 
 #[test]
+#[ignore = "turns and grades a flashcard with real touches on an owned iOS simulator"]
+fn a_flashcard_ends_its_press_at_the_knee() -> Result<()> {
+    drag_test("gestures/flashcard", "flashcard", "testFlashcard")
+}
+
+#[test]
 #[ignore = "pinches across nested buttons with real touches on an owned iOS simulator"]
 fn a_photo_measures_both_touches_in_its_own_space() -> Result<()> {
     drag_test(
@@ -145,6 +151,17 @@ fn a_pager_beside_a_safe_area_rests_on_its_pages() -> Result<()> {
         "side-pager",
         ["testPagerRests", "testSeededPagerRestsBetweenPages"],
         &["the pager rests between two pages".to_owned()],
+    )
+}
+
+#[test]
+#[ignore = "turns an owned simulator on its side while its pagers rest"]
+fn a_pager_keeps_its_page_when_the_phone_turns() -> Result<()> {
+    let lost = |rail: &str| format!("{rail} on its side: its page is");
+    seeded_drag_test(
+        "turned-pager",
+        ["testPagerKeepsItsPage", "testSeededPagerLosesItsPage"],
+        &[lost("pager"), lost("cards"), lost("mirrored")],
     )
 }
 

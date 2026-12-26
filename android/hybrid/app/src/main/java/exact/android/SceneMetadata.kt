@@ -502,13 +502,19 @@ internal fun SceneState.queueScrollWrites(
     pending: LinkedHashMap<Int, ScrollOwner>?, root: Int, onWrite: (SceneNode) -> Unit = {},
 ): LinkedHashMap<Int, ScrollOwner>? {
     var reports = pending
+    if (SCROLL_SNAP) takeKeptStops(nodes) { canReplayScroll(it, root) }?.let { stops ->
+        reports = (reports ?: LinkedHashMap()).apply { putAll(stops) }
+    }
     for ((id, request) in scrollRequests ?: return reports) {
         if (!request.reportDue) continue
         val node = nodes[id] ?: continue
         if (node.generation != request.generation || !canReplayScroll(node, root)) continue
         request.reportDue = false
         // Placement reports authored vertical writes when it commits the mount.
-        if (LIST_PLACEMENT && !node.reportsScrollX && placements.owns(node)) continue
+        if (LIST_PLACEMENT && !node.reportsScrollX && placements.owns(node)) {
+            if (SNAP_CHANGES) onWrite(node)
+            continue
+        }
         if (reports == null) reports = LinkedHashMap()
         reports[id] = ScrollOwner(node, settled = true)
         onWrite(node)

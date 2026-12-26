@@ -564,13 +564,19 @@ fn system_gap(p: &Plan, computed: impl Fn(exact_plan::Code) -> bool) -> bool {
     })
 }
 
+/// Whether this is an `input` that wraps its value (LLP 1245.001 D4).
+pub fn vertical_input(plan: &Plan, node: &NodesRow) -> bool {
+    node_bindings(plan, node).any(|b| b.is_prop(PropId::TextAxis))
+}
+
 pub(super) fn editor_sizing(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> bool {
-    if !crate::native_tables::editor(plan, node, false) {
+    let textarea = crate::native_tables::editor(plan, node, false);
+    if !textarea && !vertical_input(plan, node) {
         return false;
     }
     let value = binding.direct_text(plan);
     if binding.id == StyleId::Resize as u16 {
-        return value == Some("none");
+        return textarea && value == Some("none");
     }
     match value {
         Some("fixed") => true,
@@ -919,6 +925,12 @@ pub fn scroll_drags(p: &Plan) -> bool {
     p.handlers
         .iter()
         .any(|h| matches!(h.event, Scrolldragstart | Scrolldragend))
+}
+
+/// Whether a scroller can snap and hears which element it came to rest on.
+pub fn snap_changes(p: &Plan) -> bool {
+    let event = exact_plan::EventKind::Scrollsnapchange;
+    p.handlers.iter().any(|h| h.event == event) && crate::native_tables::uses_scroll_snap(p)
 }
 
 /// Whether an `aria-keyshortcuts` can hold a string that `names` accepts. A computed one can be

@@ -48,6 +48,8 @@ pub mod headless;
 pub mod height;
 mod menus;
 mod mount;
+#[cfg(feature = "pointer-events")]
+mod mouse;
 #[cfg(feature = "pages")]
 pub mod pages;
 #[cfg(feature = "pointing")]
@@ -66,6 +68,8 @@ pub mod status;
 use stage::Aim;
 mod typing;
 
+#[cfg(feature = "pointer-events")]
+pub use mouse::{Button, DRAG};
 pub use pointer::TOUCH_SLOP;
 
 /// Committed form state and the increments used by the keyboard.
@@ -385,6 +389,8 @@ pub struct Host<
     across: HashMap<u32, f32>,
     #[cfg(feature = "pointing")]
     pointing: pointing::Pointing,
+    #[cfg(feature = "pointer-events")]
+    mouse: mouse::Mouse,
     #[cfg(feature = "follow-end")]
     follow: follow::Follow,
     typed: HashMap<u32, String>,
@@ -971,13 +977,17 @@ impl<
             return;
         };
         #[cfg(feature = "providers")]
-        if let Some(cmd) = self.calls.view_command(&call.source, args) {
+        if let Some(mut cmd) = self.calls.view_command(&call.source, args) {
             if self.view_commands.len() >= 32 {
                 return answer.give(Err("too many pending Linux view commands".into()));
             }
+            let unit = cmd.hold(answer);
             self.view_commands.push(cmd);
             self.stale = true;
-            return answer.give(Ok(Value::Unit));
+            if let Some(answer) = unit {
+                answer.give(Ok(Value::Unit));
+            }
+            return;
         }
         self.calls.call(&call.source, args, answer);
     }

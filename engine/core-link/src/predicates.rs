@@ -806,11 +806,18 @@ pub fn plan_uses_composition(p: &Plan) -> bool {
     plan_uses_composition_start(p) || plan_uses_composition_end(p) || p.reads_composing()
 }
 
-/// Whether `p` declares any `textarea` with literal `field-sizing="content"` (`LLP 1245.001`, `P9`).
+/// Whether `p` declares any editor with literal `field-sizing="content"` (`LLP 1245.001`, `P9`).
 pub fn plan_uses_growing_textarea(p: &Plan) -> bool {
     p.nodes
         .iter()
         .any(|node| exact_core_plan::Site::growing_textarea(p, &node))
+}
+
+/// Whether `p` declares any `input` that wraps its value (`LLP 1245.001` D4).
+pub fn plan_uses_vertical_input(p: &Plan) -> bool {
+    p.nodes
+        .iter()
+        .any(|node| exact_core_plan::vertical_input(p, &node))
 }
 
 /// Whether `p` declares any `NativeView` node (app-owned or package-owned custom view).

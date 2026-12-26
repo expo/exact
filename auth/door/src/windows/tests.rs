@@ -170,6 +170,7 @@ impl<'a> App<'a> {
                 let callback = authorize(url, self.pick);
                 self.door.authorized(work.ticket(), callback);
             }
+            SignInStep::Password => unreachable!("these worlds sign in through a browser"),
             SignInStep::Exchange { .. } => {
                 let reply = work.exchange_with(&Counted::new()).unwrap();
                 self.door.exchanged(work.ticket(), reply);

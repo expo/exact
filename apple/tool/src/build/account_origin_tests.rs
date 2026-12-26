@@ -252,6 +252,7 @@ fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
             archive: origin.archive,
             origin: &origin,
             button_hints: false,
+            access_options: false,
             press_detail: false,
             context_events: false,
             popover_side: false,
@@ -822,6 +823,7 @@ fn account_origin_refuses_client_id_newline_injection_and_bundled_ibc() {
         );
 
         let direct = contract::AuthManifest {
+            password: false,
             issuer: "https://id.example".into(),
             authorization_endpoint: "https://id.example/authorize".into(),
             token_endpoint: "https://id.example/token".into(),

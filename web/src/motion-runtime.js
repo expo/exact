@@ -102,7 +102,8 @@ function defaultController(views) {
       });
       const anim = el.animate(frames, { duration: op.duration, delay: op.delay || 0, fill: 'backwards' });
       active.set(key, anim);
-    },
+      /*drag{*/if (op.property === 'translate') el.$followed?.(anim);
+      /*}else{*//*}drag*/    },
     retire(id, property) { cancel(`${id}:${property}`); },
     destroy(id) {
       const prefix = `${id}:`;
@@ -816,7 +817,7 @@ function bindPhotoHandle(motion, node, handle, target, clip, owners, isCurrent) 
 
 /** Keep gesture programs attached to their mounted DOM elements. */
 export async function mountMotion(root, options = {}) {
-  const selector = '[data-exact-gesture]' /*order{*/ + ',[data-reorderfor]' /*}else{*//*}order*/ /*photo{*/ + ',[data-transformdragfor]' /*}else{*//*}photo*/;
+  const selector = '[data-exact-gesture]' /*order{*/ + ',[data-reorderfor]' /*}else{*//*}order*/ /*photo{*/ + ',[data-transformdragfor]' /*}else{*//*}photo*/ /*drag{*/ + ',[data-exact-scope]' /*}else{*//*}drag*/;
   const views = new Map(), records = new Map();
   const mo = await engine({views, viewId: el => records.get(el)?.id, ...options});
   /*photo{*/const owners = new WeakMap();/*}else{*//*}photo*/
@@ -900,13 +901,87 @@ export async function mountMotion(root, options = {}) {
     mo.observe(record.id, transformValues(el));
     mo.gesture(el, dsl /*release{*/, el.$trelease ? photoActions(el, record) : undefined/*}else{*//*}release*/);
   }
-  function sync() {
+  /*drag{*/const scopes = new Map(), drags = new Map(), moving = new Set(), springs = new WeakMap();
+  let frame = 0;
+  const read = (el, name) => getComputedStyle(el).getPropertyValue(name).trim();
+  // The nearest scope of a name exports its drag. Two drags there, or none, leave the name without one.
+  function resolveDrags() {
+    scopes.clear();
+    drags.clear();
+    for (const el of root.querySelectorAll('[data-exact-scope]')) {
+      const text = read(el, '--exact-scope');
+      scopes.set(el, {text, sources:new Map(text.split(' ').filter(Boolean).map(name => [name, []]))});
+    }
+    for (const el of records.keys()) {
+      const text = read(el, '--exact-drag'), [name, axis] = text.split(' ');
+      const drag = {text, axis, targets:[el]};
+      drags.set(el, drag);
+      el.$followed = null;
+      if (!name.startsWith('--')) continue;
+      drag.at = '--exact-at' + name;
+      // The compositor could show a spring ahead of its followers, so a frame callback seeks it.
+      el.$followed = spring => {
+        spring.pause();
+        springs.set(spring, document.timeline.currentTime);
+        follow(el);
+      };
+      for (let up = el.parentElement; up; up = up.parentElement) {
+        const sources = scopes.get(up)?.sources.get(name);
+        if (sources) { sources.push(el); break; }
+      }
+    }
+    for (const [el, {sources}] of scopes) for (const [name, from] of sources) {
+      if (from.length === 1) drags.get(from[0]).targets.push(el);
+      else el.style.setProperty('--exact-at' + name, 'initial');
+    }
+    for (const el of drags.keys()) follow(el);
+  }
+  function follow(el) {
+    moving.delete(el);
+    const drag = drags.get(el);
+    if (!drag?.at) return;
+    let moves = false;
+    for (const a of el.getAnimations()) {
+      const time = document.timeline.currentTime - springs.get(a);
+      if (time >= a.effect.getComputedTiming().endTime) a.finish();
+      else {
+        if (time >= 0) a.currentTime = time;
+        moves ||= time >= 0 || a.playState === 'running' && a.effect.getKeyframes().some(k => 'translate' in k);
+      }
+    }
+    const x = drag.axis === 'x';
+    const part = getComputedStyle(el).translate.match(/calc\([^)]*\)|\S+/g)?.[x ? 0 : 1] ?? '';
+    let at = 0;
+    for (const [, sign, n, unit] of part.matchAll(/([+-]?)\s*([\d.]+(?:e[+-]?\d+)?)(px|%)/g)) {
+      at += Number(sign + n) * (unit === '%' ? (x ? el.offsetWidth : el.offsetHeight) / 100 : 1);
+    }
+    for (const {style} of drag.targets) {
+      if (style.getPropertyValue(drag.at) !== String(at)) style.setProperty(drag.at, at);
+    }
+    // Only a spring or a transition moves the element without a write to its style.
+    if (moves) {
+      moving.add(el);
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        for (const el of [...moving]) follow(el);
+      });
+    }
+  }
+  // A view update can write the whole style, and with it remove the distance or change a name.
+  function styled(el) {
+    const scope = scopes.get(el), drag = drags.get(el);
+    if (drag && read(el, '--exact-drag') !== drag.text || scope && (read(el, '--exact-scope') !== scope.text ||
+        [...scope.sources.keys()].some(name => !el.style.getPropertyValue('--exact-at' + name)))) resolveDrags();
+    else if (drag) follow(el);
+  }
+  /*}else{*//*}drag*/function sync() {
     if (closed || !root?.querySelectorAll) return;
     const current = new Set(root.querySelectorAll(selector));
     for (const el of records.keys()) if (!current.has(el)) retire(el);
     for (const el of current) update(el);
     mo.flush();
-  }
+    /*drag{*/resolveDrags();
+    /*}else{*//*}drag*/  }
   function collect(node, query, into) {
     if (node.nodeType !== 1) return;
     if (query === '*' || node.matches(query)) into.add(node);
@@ -918,7 +993,8 @@ export async function mountMotion(root, options = {}) {
     for (const mutation of mutations) {
       /*surface{*/if (mutation.attributeName === 'style') {
         holdTouchAction(mutation.target);
-        continue;
+        /*drag{*/styled(mutation.target);
+        /*}else{*//*}drag*/continue;
       }
       /*}else{*//*}surface*/if (mutation.type === 'attributes') {
         if (records.has(mutation.target) || mutation.target.matches(selector)) touched.add(mutation.target);
@@ -933,7 +1009,8 @@ export async function mountMotion(root, options = {}) {
     for (const el of removed) if (records.has(el) && !root.contains(el)) retire(el);
     for (const el of touched) if (root.contains(el)) update(el);
     if (touched.size) mo.flush();
-  }
+    /*drag{*/if (touched.size || [...removed].some(el => drags.has(el) || scopes.has(el))) resolveDrags();
+    /*}else{*//*}drag*/}
   const observer = typeof MutationObserver === 'function' && root?.nodeType ? new MutationObserver(changed) : null;
   observer?.observe(root, {subtree:true, childList:true, attributes:true, attributeFilter:[/*surface{*/'style',/*}else{*//*}surface*//*order{*/'data-reorderfor',/*}else{*//*}order*/'data-exact-gesture','data-k' /*photo{*/, 'data-transformdragfor', 'id' /*}else{*//*}photo*/]});
   sync();
@@ -941,7 +1018,8 @@ export async function mountMotion(root, options = {}) {
     if (closed) return;
     closed = true;
     observer?.disconnect();
-    /*order{*/order?.();/*}else{*//*}order*/
+    /*drag{*/cancelAnimationFrame(frame);
+    /*}else{*//*}drag*/    /*order{*/order?.();/*}else{*//*}order*/
     for (const el of records.keys()) retire(el);
     mo.close();
   }};

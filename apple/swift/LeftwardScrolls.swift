@@ -50,11 +50,13 @@
         if old.x >= old.left && old.x <= old.right { x = max(now.left, min(now.right, x)) }
       }
       guard x != now.x else { continue }
-      scroll.contentOffset.x = x
+      joinLayout(host) { scroll.contentOffset.x = x }
       moved(id, scroll)
     }
   }
 }
+
+private func joinLayout(_: some UIView, _ change: () -> Void) { change() }
 
 @MainActor func scrollsLeft(_ host: SessionView, _ id: UInt32) -> Bool {
   (host.snapshot?.node(id)?.flags ?? 0) & SceneFlag.layoutRtl != 0

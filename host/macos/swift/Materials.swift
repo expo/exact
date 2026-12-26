@@ -234,7 +234,9 @@ func macHasMaterial(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       removeAppMaterialFromBox(box)
       group = NSGlassEffectContainerView(frame: box.bounds)
       group.autoresizingMask = [.width, .height]
-      group.contentView = box.makeContent()
+      let content = box.makeContent()
+      content.translatesAutoresizingMaskIntoConstraints = true
+      group.contentView = content
       box.addSubview(group, positioned: .below, relativeTo: box.subviews.first)
     }
     let spacing = CGFloat(row.group_spacing)

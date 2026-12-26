@@ -783,6 +783,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.hover-event")
                 }
+                #[cfg(not(exact_core_no_std))]
+                E::Pointerdown | E::Pointerup | E::Pointercancel
+                    if host == AdmissionHost::Gtk && !sites::range_input(p, &n) =>
+                {
+                    Some("handlers.pointer-target")
+                }
                 E::Drop => match node_bindings(p, &n).find(|b| b.is_prop(PropId::DropAccept)) {
                     None => Some("handlers.drop-target"),
                     // Only the web takes a list, or a type that the app did not name.
@@ -1223,13 +1229,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         a.count(ordinal("node", catalog::NODES, ty as u16), count, true);
     }
     a.count_str("nodes.arm", arm_nodes, true);
-    // The web's page takes the click and plays the cue itself. A portable engine presents no gesture.
+    // `PressClaim` decides about the press on iOS and macOS. The web's page takes the click and
+    // plays the cue itself. A portable engine presents no gesture.
     #[cfg(not(any(exact_core_product, exact_core_no_std)))]
     {
         use presentation::{cancels_presses, swipe_cue, swipe_haptic, CANCEL_PRESS, SWIPE_HAPTIC};
-        use AdmissionHost::{AppKit, Gtk, Portable, UIKit};
+        use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, UIKit};
         type Has = fn(&str) -> bool;
-        let press = (host != Portable).then_some((CANCEL_PRESS, cancels_presses as Has));
+        let press = matches!(host, Gtk | AndroidCanvas | AndroidHybrid)
+            .then_some((CANCEL_PRESS, cancels_presses as Has));
         let haptic = match host {
             UIKit => Some((SWIPE_HAPTIC, swipe_haptic as Has)),
             // A swipe plays no cue here, which is what `haptic=none` asks for.

@@ -619,7 +619,7 @@ internal fun OverScroller.releaseScroll(
     if (maximum <= minimum || (!coast && !SCROLL_SNAP)) return false
     val x = (node.scrollX * density).roundToInt()
     val y = (node.scrollY * density).roundToInt()
-    node.glideX = 0f
+    if (!SCROLL_SNAP) node.glideX = 0f
     var moves = false
     if (coast) {
         val limit = (maximum * density).roundToInt()
@@ -639,7 +639,8 @@ internal fun OverScroller.releaseScroll(
         across -> finalX / density
         else -> finalY / density
     }
-    val target = scene.keyboardMotion.settled { scene.snapTarget(node, across, projected) }
+    val target = scene.keyboardMotion.settled { scene.snapTarget(node, across, projected, velocity / density) }
+    node.glideX = 0f
     if (target == projected) return moves
     val delta = (target * density).roundToInt() - (if (across) x else y)
     if (delta == 0) {
@@ -661,10 +662,10 @@ internal const val SCROLL_ENDED = 255
 
 internal class CanvasScrollReports(
     private val scene: SceneState, private val onEnd: (SceneNode, String) -> Unit = { _, _ -> },
-    private val onScrollReport: (Int, Float) -> Unit,
+    private val snaps: SnapChanges? = null, private val onScrollReport: (Int, Float) -> Unit,
 ) {
     private val moved = ArrayList<ScrollOwner>(1)
-    val owesEnd get() = moved.isNotEmpty()
+    val owesEnd get() = moved.isNotEmpty() || SNAP_CHANGES && snaps?.owes == true
     private var deferred: ScrollOwner? = null
     private var pendingScrolls = if (LIST_REVEALS) LinkedHashMap<Int, ScrollOwner>() else null
     private var lastReported: ScrollOwner? = null
@@ -673,12 +674,16 @@ internal class CanvasScrollReports(
     private var writesQueuedAt = -1L
 
     /** Whether this movement is the first to owe a `scrollend`. A placed list reports its own. */
-    fun moved(node: SceneNode): Boolean = node.reportsScrollEnd &&
-        !(LIST_PLACEMENT && !node.reportsScrollX && scene.placements.owns(node)) &&
-        moved.none { it.matches(node) } && moved.add(ScrollOwner(node))
+    fun moved(node: SceneNode): Boolean {
+        if (SNAP_CHANGES) snaps?.moved(node)
+        return node.reportsScrollEnd &&
+            !(LIST_PLACEMENT && !node.reportsScrollX && scene.placements.owns(node)) &&
+            moved.none { it.matches(node) } && moved.add(ScrollOwner(node))
+    }
 
     /** The movement came to rest: `scrollend` runs once, however many frames it took. */
     fun end() {
+        if (SNAP_CHANGES) snaps?.rested()
         val rested = moved.mapNotNull { scene.nodes[it.id]?.takeIf(it::matches) }
         moved.clear()
         for (node in rested) {

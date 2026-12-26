@@ -43,6 +43,8 @@ component App:
         button press=note("B") testId="outer" width=320 height=40:
           box testId="inner" width=200 height=30 gesture="swipe(both)" swipeleft=note("L") swiperight=note("R"):
             text "In a button"
+        box testId="flashcard" width=320 height=40 gesture="swipe(both, knee=64, cancel-press=knee)" swipeleft=note("L") swiperight=note("R"):
+          button "Show answer" press=note("A") testId="show" width=320 height=40
         box width=20 height=gap
         button testId="stay" width=200 height=40 gesture="swipe(both, knee=64, commit=110)" swipeleft=note("L") swiperight=note("R") press=open translate=`${place}px 0px`:
           text "Stays"
