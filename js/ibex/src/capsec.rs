@@ -1228,6 +1228,14 @@ fn http_response_preserves_individual_set_cookies() {
         js_str(&vm, joined).as_deref(),
         Some(format!("{first}, {second}").as_str()),
     );
+    let without = crate::capsec_carriers::HttpResponse {
+        status: 200,
+        headers: Vec::new(),
+        body: Vec::new(),
+    };
+    let response = http_response_js(&mut vm, without).unwrap();
+    let cookies = get_prop_result(&mut vm, response, cookies_atom, None).unwrap();
+    assert_eq!(ArrayView::new(&vm, cookies).unwrap().len(), 0);
 }
 
 pub(crate) fn wrap_frozen_binding(
