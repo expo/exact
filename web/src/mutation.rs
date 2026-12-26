@@ -908,6 +908,7 @@ pub(crate) fn script(
         || std::mem::replace(&mut row_hooks.retire, "viewportRetire(node);".into()),
     );
     if offsets {
+        row_hooks.scroll_before_sample = platform;
         row_hooks
             .attrs
             .insert_str(0, "if(name==='scrollLeft'||name==='scrollTop')continue;");
