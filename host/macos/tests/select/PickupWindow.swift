@@ -51,6 +51,7 @@ extension ExactMacAppDelegate {
     }
     pick("o", 31)
     checkFruit("Apple", 1)
+    precondition(menu.items[0].accessibilityLabel() == "Green apple")
     host.routeSheets.applying = true
     // Keep the worker's label change in flight until after the native pick.
     var earlier: Revision?
@@ -169,6 +170,9 @@ extension ExactMacAppDelegate {
     precondition(host.performAccessiblePress(hours))
     guard popup.item(at: 2)?.title == "Park open", popup.item(at: 2)?.isEnabled == true else {
       fatalError("the menu did not follow the new hours")
+    }
+    guard menu.items[0].accessibilityLabel() == "Ripe apple" else {
+      fatalError("the menu kept the old name of an option")
     }
     guard control.selectValueFromScript("Museum") else { fatalError("museum still disabled") }
     check(4, "Museum")
