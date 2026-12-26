@@ -462,7 +462,7 @@ test "The count follows the list":
   expect sent observeDeck times == 2
 ```
 
-`expect sent` counts the calls that the provider gets, not the resources that read them. The `2` stands for the shared call and the one of `detail`, so the test fails if `detail` starts again. A resource that joins a running call takes its latest value and plays no events of its own. If the test gives two resources of one call different events, it fails and names both. To answer them differently, give them different arguments.
+`expect sent` counts the calls that the provider gets, not the resources that read them. The `2` stands for the shared call and the one of `detail`, so the test fails if `detail` starts again. A resource that joins a running call takes its latest value. If you wrote the only `answer events` for that resource, its list starts when it joins. If the test gives two resources of one call different events, it fails and names both. To answer them differently, give them different arguments.
 
 `exact verify` runs the schedules in your authored tests. Its generated walk leaves out stream events.
 

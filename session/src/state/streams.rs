@@ -17,6 +17,7 @@ enum Provider {
 
 #[derive(Clone)]
 pub(crate) struct Fixture {
+    resource: String,
     provider: Provider,
     events: Arc<[(u32, StreamEvent)]>,
     /// Whether the test gave these events, and whether a subscription has played them.
@@ -43,6 +44,7 @@ impl Table {
         }
         let mut add = |name: &str, provider| {
             let fixture = Fixture {
+                resource: name.to_owned(),
                 provider,
                 events: Arc::default(),
                 given: false,
@@ -264,19 +266,25 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         shared.into_iter().map(str::to_owned).collect()
     }
 
-    /// Refuse events that never play, because their resource joined a call that has others.
+    /// A resource that joins a call can bring its events. They answer a call that had none, and
+    /// are refused beside others.
     pub(super) fn check_joined(&mut self, table: &mut Table) {
+        let now = self.engine.read_engine().now_ms();
         let tickets: Vec<_> = self.streams.keys().copied().collect();
         for ticket in tickets {
             let readers = self.stream_readers(ticket);
             let stream = self.streams.get_mut(&ticket).expect("a listed stream");
-            for name in &readers {
-                let unplayed = (table.streams.get(name)).filter(|f| f.given && !f.played);
-                if !stream.readers.contains(name)
-                    && unplayed.is_some_and(|f| f.events != stream.fixture.events)
-                {
+            for name in readers.iter().filter(|name| !stream.readers.contains(name)) {
+                let Some(brought) = (table.streams.get_mut(name)).filter(|f| f.given && !f.played)
+                else {
+                    continue;
+                };
+                brought.played = true;
+                if !stream.fixture.given {
+                    (stream.fixture, stream.start, stream.next) = (brought.clone(), now, 0);
+                } else if brought.events != stream.fixture.events {
                     let source = &self.books.held[&ticket].1.url;
-                    table.two_answers(source, &stream.readers[0], name);
+                    table.two_answers(source, &stream.fixture.resource, name);
                 }
             }
             stream.readers = readers;
@@ -349,7 +357,6 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         let now = self.engine.read_engine().now_ms();
         let readers = self.stream_readers(ticket);
         let joined = self.engine.read_engine().joined_stream() == Some(ticket);
-        let endless = joined && self.starts_without_end(&readers[0], table);
         let stream = self.streams.get_mut(&ticket).unwrap();
         if stream.lost {
             let mut work = self.books.held[&ticket].1.clone();
@@ -363,9 +370,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Provider::Http(spec) => spec.on_end,
             Provider::Module(_) => None,
         };
-        let next = if endless {
-            Ok(TestStream::End(None, None))
-        } else if joined {
+        let next = if joined {
             Ok(TestStream::Join)
         } else {
             stream.take(end)

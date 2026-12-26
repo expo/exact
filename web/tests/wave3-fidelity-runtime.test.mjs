@@ -834,29 +834,41 @@ function sharedStreams(count, check = () => {}) {
     const row = resources[entry.resource];
     if (turn(() => { row.value = v; }) !== 'Accepted') throw Error('refused');
   };
-  const complete = (entry, reply) => log.push([entry.resource, reply.message ?? reply.body]);
-  const share = new Function('resources', 'turn', 'moduleSample', 'complete',
-    readFileSync(resolve(root, 'web/src/shared-streams.js'), 'utf8') + ';return moduleShare;')(resources, turn, moduleSample, complete);
-  const ask = resource => {
+  const complete = (entry, reply) => {
+    resources[entry.resource].active = null;
+    log.push([entry.resource, reply.message ?? reply.body]);
+  };
+  const [share, refreshes] = new Function('resources', 'turn', 'moduleSample', 'complete',
+    readFileSync(resolve(root, 'web/src/shared-streams.js'), 'utf8') +
+    ';return [moduleShare, rows => { moduleRefreshed = new Set(rows); }];')(resources, turn, moduleSample, complete);
+  // As the page does, make the request active, then retire the one it replaces, then send it.
+  const ask = (resource, refresh = false) => {
     const entry = {resource, request: {module: ['local/deck', 'pages'], args: [{search: ''}]}, controller: new AbortController()};
     entry.capability = entry;
+    refreshes(refresh ? [resource] : []);
+    leave(resource, entry);
     share(entry, (signal, take) => new Promise((end, fail) => calls.push({signal, take, end, fail})));
     return entry;
   };
-  for (let i = 0; i < count; i++) resources.push({value: null, decode: v => v});
-  return {resources, calls, log, ask, values: () => resources.map(row => row.value)};
+  const leave = (resource, next = null) => {
+    const old = resources[resource].active;
+    resources[resource].active = next;
+    old?.controller.abort();
+  };
+  for (let i = 0; i < count; i++) resources.push({value: null, active: null, decode: v => v});
+  return {resources, calls, log, ask, leave, values: () => resources.map(row => row.value)};
 }
 
 test('resources that join a shared stream together take its latest value in one turn', async () => {
-  const turns = [], {calls, ask, values} = sharedStreams(3, now => turns.push(now));
-  const first = ask(0);
+  const turns = [], {calls, ask, leave, values} = sharedStreams(3, now => turns.push(now));
+  ask(0);
   calls[0].take('two');
   ask(1);
   ask(2);
   await Promise.resolve();
   expect(values()).toEqual(['two', 'two', 'two']);
   expect(turns).toEqual([['two', null, null], ['two', 'two', 'two']]);
-  first.controller.abort();
+  leave(0);
   expect([calls.length, calls[0].signal.aborted]).toEqual([1, false]);
 });
 
@@ -882,11 +894,10 @@ test('a reader that cannot take a shared value fails alone, and one that no read
 
 test('a refresh replaces the shared call, whose late answers reach nobody', async () => {
   const {calls, log, ask, values} = sharedStreams(2);
-  const first = ask(0);
+  ask(0);
   ask(1);
   calls[0].take('old');
-  first.controller.abort();
-  ask(0);
+  ask(0, true);
   expect(calls.map(call => call.signal.aborted)).toEqual([true, false]);
   calls[0].fail(Error('late'));
   await Bun.sleep(0);
@@ -898,6 +909,46 @@ test('a refresh replaces the shared call, whose late answers reach nobody', asyn
   expect(log).toEqual([[1, 'gone'], [0, 'gone']]);
   ask(0);
   expect(calls.length).toBe(3);
+});
+
+test('a reader that closes and opens again before the next microtask keeps the shared call', async () => {
+  const {calls, ask, leave, values} = sharedStreams(2);
+  ask(0);
+  ask(1);
+  calls[0].take('old');
+  leave(0);
+  ask(0);
+  // Its request can also be replaced in one turn, as when its gate closes and opens within it.
+  ask(0);
+  await Promise.resolve();
+  expect([calls.length, calls[0].signal.aborted, values()]).toEqual([1, false, ['old', 'old']]);
+  calls[0].take('new');
+  expect(values()).toEqual(['new', 'new']);
+});
+
+test('a shared value reaches no reader that has left, and one without readers does nothing', async () => {
+  const {calls, log, resources, ask, leave, values} = sharedStreams(2, ([first]) => { if (first === 'bad') throw Error('bad'); });
+  ask(0);
+  ask(1);
+  calls[0].take('old');
+  // The page has a new request for the second, which has yet to be sent.
+  resources[1].active = {controller: new AbortController()};
+  calls[0].take('new');
+  expect(values()).toEqual(['new', 'old']);
+  leave(0);
+  leave(1);
+  calls[0].take('late');
+  expect([calls[0].signal.aborted, values(), log]).toEqual([true, ['new', 'old'], []]);
+  // The call ends too when its last reader joined it and could not take the value.
+  ask(1);
+  calls[1].take('bad');
+  ask(0);
+  leave(1);
+  await Promise.resolve();
+  expect([calls[1].signal.aborted, log]).toEqual([true, [[0, 'refused']]]);
+  calls[1].take('late');
+  ask(1);
+  expect([calls.length, values()]).toEqual([3, ['new', 'bad']]);
 });
 
 test('a resource that joins a shared call as it ends takes the error and no value after it', async () => {

@@ -846,6 +846,16 @@ fn shared_streams(plan: &Plan) -> Vec<String> {
     plan.modules.iter().filter(read).map(test).collect()
 }
 
+/// Keep the resources that a turn refreshes until it sends their requests. The gates empty
+/// `forced`, and a gate that opens again asks as a refresh does.
+pub(crate) fn note_refreshes(plan: &Plan, runtime: String) -> String {
+    if !plan.facts.modules.enabled() || shared_streams(plan).is_empty() {
+        return runtime;
+    }
+    let gates = crate::resource::sources::gate_call(&runtime);
+    runtime.replace(gates, &format!("moduleRefreshed=new Set(forced);{gates}"))
+}
+
 fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     let m = &plan.facts.modules;
     let routed = !plan.routes.is_empty() && census.embed.is_none() && census.fragment.is_none();

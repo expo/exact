@@ -192,3 +192,114 @@ test "Zero":
     let why = refusals(&dir.0, &format!("{steps}  expect no failures\n"));
     assert!(why.len() == 1 && why[0].contains("all"), "{why:?}");
 }
+
+#[test]
+fn one_answer_written_for_a_reader_that_joins_later_reaches_both() {
+    let dir = meter(TWO_READERS);
+    let mut script = String::new();
+    // The first reader opened the call before the test wrote its only answer.
+    for (first, second, leave, join) in [
+        ("page", "all", "hide", "show"),
+        ("all", "page", "right", "left"),
+    ] {
+        script.push_str(&format!(
+            r#"test "Answer {second}":
+  expect text "{first}" == "0 waiting"
+  tap "{leave}"
+  answer events "{second}" with [at 0 3, at 10 4]
+  tap "{join}"
+  expect text "page" == "3 current"
+  expect text "all" == "3 current"
+  clock +10
+  expect text "page" == "4 current"
+  expect text "all" == "4 current"
+"#
+        ));
+    }
+    run(&dir.0, &script, "2 tests, 0 failed");
+}
+
+#[test]
+fn a_value_that_every_reader_refuses_is_a_failure_as_for_one_reader() {
+    let app = |second: &str| {
+        meter(&format!(
+            r#"use samples from "local/meter"
+source near(size: number) -> string:
+  url "https://example.com/near/{{size}}"
+component Meter:
+  resource page = samples(sensor="left") as shape number else empty()
+{second}  resource next = near(1 / page) when current(page) as shape string else empty()
+  view:
+    column:
+      text `${{page}} ${{failed(page)}}` testId="page"
+      text next
+"#
+        ))
+    };
+    let script = r#"answer fetch "https://example.com/near/" with 200 "\"ok\""
+test "Zero":
+  answer events "page" with [at 0 2, at 1 0]
+  clock +1
+  expect text "page" == "2 true"
+  expect no failures
+"#;
+    let all = r#"  resource all = samples(sensor="left") as shape number else empty()
+  resource beside = near(1 / all) when current(all) as shape string else empty()
+"#;
+    for second in ["", all] {
+        let why = refusals(&app(second).0, script);
+        assert!(
+            why.len() == 1 && why[0].contains("commit refused"),
+            "{why:?}"
+        );
+    }
+}
+
+#[test]
+fn a_reader_that_joins_does_not_count_as_a_start() {
+    let dir = meter(TWO_READERS);
+    // Each round starts the detail again and joins the shared call. Together they pass the limit
+    // of 1000 starts at one time.
+    let rounds = "  tap \"hide\"\n  tap \"show\"\n".repeat(501);
+    let script = format!(
+        r#"test "Joins":
+  answer events "page" with [at 0 2]
+  answer events "detail" with [at 0 7]
+{rounds}  expect text "all" == "2 current"
+  expect sent samples times == 503
+"#
+    );
+    run(&dir.0, &script, "1 tests, 0 failed");
+}
+
+#[test]
+fn a_value_that_closes_and_opens_the_gate_of_a_reader_keeps_the_call() {
+    let dir = meter(
+        r#"use samples from "local/meter"
+component Meter:
+  resource page = samples(sensor="left") when all != 3 || pending(detail) as shape number else empty()
+  resource all = samples(sensor="left") as shape number else empty()
+  resource detail = samples(sensor=all == 3 ? "jay" : "wren") as shape number else empty()
+  view:
+    column:
+      text page testId="page"
+      text all testId="all"
+      text detail
+"#,
+    );
+    let script = r#"test "Closes and opens":
+  answer events "all" with [at 0 2, at 10 3, at 20 4]
+  answer events "detail" with [at 5 7]
+  clock +10
+  expect text "page" == "3"
+  expect text "all" == "3"
+  expect sent samples times == 3
+  clock +5
+  expect text "page" == "0"
+  clock +5
+  expect text "page" == "4"
+  expect text "all" == "4"
+  expect sent samples times == 4
+"#;
+    run(&dir.0, script, "1 tests, 0 failed");
+}

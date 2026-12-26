@@ -795,7 +795,7 @@ pub(crate) fn drops_answers(plan: &Plan) -> bool {
 }
 
 /// The call that asks what the turn needs.
-fn gate_call(runtime: &str) -> &'static str {
+pub(crate) fn gate_call(runtime: &str) -> &'static str {
     choose(
         runtime.contains("routeGates();"),
         "routeGates();",
