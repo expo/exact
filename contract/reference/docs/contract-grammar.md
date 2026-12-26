@@ -321,10 +321,30 @@ A child component can own a mutation in any of these places:
 - in a keyed `for` row, such as `Editor(id=id)` under
   `for id in ["one", "two"] key=id:`;
 - on a component with `key=`, such as `Editor(id=selected) key=selected`;
-- on a route screen that `outlet` draws.
+- on a route screen, drawn by `outlet` or by a `for` loop over `stack(nav)`;
+- in a tab panel.
 
-Each row, key, option arm or route visit has its own pending state, reply and
-failure.
+Each row, key, option arm, tab panel or route visit has its own pending state,
+reply and failure. A `then` or `on failed(e)` runs in the child that sent, so a
+link component can open the browser itself:
+
+```contract
+use openBrowser, BrowserResult from "@exact/in-app-browser"
+component App:
+  view:
+    column:
+      for page in ["privacy", "terms"] key=page:
+        ExternalLink(page=page)
+component ExternalLink(page: string):
+  mutation opened as shape BrowserResult
+  action open:
+    send opened = openBrowser(url=`https://example.com/${page}`)
+  view:
+    column:
+      button page press=open disabled=pending(opened)
+      if failed(opened):
+        text "This page did not open."
+```
 
 A child that also owns a data resource or a task has fewer places:
 
@@ -333,11 +353,6 @@ A child that also owns a data resource or a task has fewer places:
   `match` or second `for` around the loop or around the child in its row.
 - With a task, use the child only at a fixed place, under an `if` or in a
   `match` arm other than `some` and `none`.
-
-A component in a `for` loop over `stack(nav)` cannot own a mutation. Neither can
-a component in a tab panel outside the `outlet` screens when the root element
-has `navigationKey` or a route names its component. Declare the mutation in the
-root and pass the action that sends it as a prop.
 
 If the child unmounts during a send, the session keeps the accepted write
 until it finishes or the session ends. Unmounting clears the mutation's
