@@ -407,22 +407,25 @@ pub(crate) fn undo_button(plan: &Plan) -> bool {
     })
 }
 
+/// Whether an app reads the texts beside an element's name. Its other spoken names travel
+/// with the description.
 pub(crate) fn control_hints(plan: &Plan) -> bool {
     use exact_scene_images::Kind::{Button, Field, Image, NativeView, Pressable, Switch};
-    plan.nodes.iter().any(|n| {
-        if !has_prop(plan, &n, PropId::AccessibilityHint) {
-            return false;
-        }
-        match native_kind(plan, &n) {
-            Some(Button | Pressable | Field | Switch | Image) => true,
-            Some(NativeView) => false,
-            _ => {
-                has_prop(plan, &n, PropId::Href)
-                    || crate::admit::last_prop(plan, &n, PropId::AccessibilityRole)
-                        .is_some_and(|b| names_role(plan, b.expr, &["link", "img", "image"]))
+    exact_core_plan::access_options(plan)
+        || plan.nodes.iter().any(|n| {
+            if !has_prop(plan, &n, PropId::AccessibilityHint) {
+                return false;
             }
-        }
-    })
+            match native_kind(plan, &n) {
+                Some(Button | Pressable | Field | Switch | Image) => true,
+                Some(NativeView) => false,
+                _ => {
+                    has_prop(plan, &n, PropId::Href)
+                        || crate::admit::last_prop(plan, &n, PropId::AccessibilityRole)
+                            .is_some_and(|b| names_role(plan, b.expr, &["link", "img", "image"]))
+                }
+            }
+        })
 }
 
 pub fn shared_native_hints(plan: &Plan) -> bool {

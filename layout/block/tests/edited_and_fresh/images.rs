@@ -440,6 +440,32 @@ fn an_image_that_has_not_loaded_shrinks_where_its_width_is_a_percentage() {
     }
 }
 
+/// A resized column hands the inner column over at its content height, which is then definite.
+/// A stretched image takes its automatic minimum from that height, so the row is laid out again.
+#[test]
+fn a_resize_gives_an_image_the_minimum_of_a_height_that_becomes_definite() {
+    let image = |size, source| {
+        let mut s = style(Display::Block);
+        s.size = size;
+        s.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: true,
+        };
+        Node(s, source, vec![])
+    };
+    let page = |width| BoxStyle {
+        size: [px(width), px(400.)],
+        ..flex(FlexDirection::Column)
+    };
+    let half = image([LengthValue::Percent(0.5), px(75.)], UNLOADED);
+    let wide = image([px(130.), LengthValue::Auto], loaded(6, 3));
+    let row = node(flex(FlexDirection::Row), vec![half, wide]);
+    let mut inner = flex(FlexDirection::Column);
+    inner.align_items = AlignItems::FlexStart;
+    let root = node(page(220.), vec![node(inner, vec![row])]);
+    let edits = [500., 300.].map(|width| Edit::Style(0, page(width)));
+    assert_fresh(root, &edits);
+}
+
 /// A flex basis bounds the width that an image gives a row around it, also with a keyword as a
 /// limit of its height (CSS Flexbox 1 §9.9.3). The widths are those of Chromium.
 #[test]
@@ -482,28 +508,240 @@ fn a_flex_basis_bounds_the_width_of_an_image_with_a_height_limit() {
     }
 }
 
-/// A resized column hands the inner column over at its content height, which is then definite.
-/// A stretched image takes its automatic minimum from that height, so the row is laid out again.
+/// An image with a width in percent, or one to fill the row, gives the row around it its natural
+/// width, and another where the row stretches it. A box that gives the row a height then asks for
+/// that width again.
 #[test]
-fn a_resize_gives_an_image_the_minimum_of_a_height_that_becomes_definite() {
-    let image = |size, source| {
-        let mut s = style(Display::Block);
-        s.size = size;
+fn an_image_aligned_otherwise_gives_a_row_another_width() {
+    let image = |width, align| {
+        let mut s = sized(width, LengthValue::Auto);
+        s.max_size[0] = LengthValue::Percent(0.5);
+        s.align_self = align;
         s.leaf_sizing = LeafSizing::Replaced {
             ratio_from_host: true,
         };
-        Node(s, source, vec![])
+        s
     };
-    let page = |width| BoxStyle {
-        size: [px(width), px(400.)],
-        ..flex(FlexDirection::Column)
+    let mut column = flex(FlexDirection::Column);
+    column.align_items = AlignItems::Center;
+    let mut start = grid(Display::Grid, 0);
+    start.align_items = AlignItems::Center;
+    let stretch = LengthValue::Keyword(SizeKeyword::Stretch);
+    for around in [column, flex(FlexDirection::Row), start] {
+        for width in [LengthValue::Percent(0.5), stretch] {
+            let leaf = Node(image(width, AlignSelf::Auto), loaded(16, 8), vec![]);
+            let row = node(flex(FlexDirection::Row), vec![leaf]);
+            let row = node(
+                flex(FlexDirection::Row),
+                vec![node(around.clone(), vec![row])],
+            );
+            let [start, auto] =
+                [AlignSelf::FlexStart, AlignSelf::Auto].map(|a| Edit::Style(4, image(width, a)));
+            let edits = [
+                start,
+                auto,
+                Edit::Text(4, loaded(4, 3)),
+                Edit::Text(4, loaded(30, 15)),
+            ];
+            assert_fresh(node(style(Display::Block), vec![row]), &edits);
+        }
+    }
+}
+
+/// An image with both sizes given loads without a layout of the boxes around it, however many
+/// there are. A row that shrinks it is the exception: loaded, an image does not shrink below the
+/// width that its ratio gives its height (CSS Flexbox 1 §4.5), so the row is laid out again. The
+/// widths there are Chromium's.
+#[test]
+fn an_image_with_both_sizes_loads_without_a_layout_around_it() {
+    let charges = |around: &BoxStyle, count| {
+        let mut image = sized(px(40.), px(40.));
+        image.flex_shrink = 0.;
+        image.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: true,
+        };
+        let mut inside = vec![Node(image, UNLOADED, vec![])];
+        inside.extend((0..count).map(|_| text(style(Display::Block), 3)));
+        let tree = block(vec![node(around.clone(), inside)]);
+        let loads = [loaded(5, 4), loaded(2, 9), UNLOADED].map(|n| Edit::Text(2, n));
+        assert_fresh(tree, &loads)[0][1..].to_vec()
     };
-    let half = image([LengthValue::Percent(0.5), px(75.)], UNLOADED);
-    let wide = image([px(130.), LengthValue::Auto], loaded(6, 3));
-    let row = node(flex(FlexDirection::Row), vec![half, wide]);
-    let mut inner = flex(FlexDirection::Column);
-    inner.align_items = AlignItems::FlexStart;
-    let root = node(page(220.), vec![node(inner, vec![row])]);
-    let edits = [500., 300.].map(|width| Edit::Style(0, page(width)));
-    assert_fresh(root, &edits);
+    let row = flex(FlexDirection::Row);
+    for around in [
+        style(Display::Block),
+        grid(Display::Grid, 2),
+        flex(FlexDirection::Column),
+        row.clone(),
+    ] {
+        for align_items in [AlignItems::Stretch, AlignItems::Center] {
+            let around = BoxStyle {
+                align_items,
+                ..around.clone()
+            };
+            let few = charges(&around, 2);
+            assert!(few.iter().all(|&charge| charge < 10), "{few:?}");
+            assert_eq!(few, charges(&around, 20));
+        }
+    }
+
+    let mut image = sized(px(40.), px(40.));
+    image.leaf_sizing = LeafSizing::Replaced {
+        ratio_from_host: true,
+    };
+    let beside = node(
+        style(Display::Block),
+        vec![node(sized(px(600.), px(9.)), vec![])],
+    );
+    let row = BoxStyle {
+        size: [px(200.), LengthValue::Auto],
+        ..row
+    };
+    let tree = block(vec![node(row, vec![Node(image, UNLOADED, vec![]), beside])]);
+    let loads = [loaded(5, 4), loaded(3, 4)].map(|n| Edit::Text(2, n));
+    assert_fresh(tree.clone(), &loads);
+    let after = turns(&ConstraintSpace::default(), &tree, &loads, Lay::Edited).0;
+    let widths = [0, 1, 2].map(|turn| after[turn][2].2.width.to_f64());
+    assert_eq!(widths, [0., 40., 30.]);
+}
+
+/// An edit can let the height that a box is given set its content width: it stretches an image, by
+/// the image's own style or by its row's, wraps a column, or gives a box a ratio. The box stays as
+/// large as it is, and hides what happens in it, so that only its content width can tell.
+#[test]
+fn an_edit_that_lets_the_height_of_a_box_give_its_width_reaches_the_boxes_around_it() {
+    let start = |mut s: BoxStyle| {
+        s.align_items = AlignItems::FlexStart;
+        s
+    };
+    let image = |align_self| BoxStyle {
+        leaf_sizing: LeafSizing::Replaced {
+            ratio_from_host: true,
+        },
+        align_self,
+        ..style(Display::Block)
+    };
+    let shown = |align_self, source| Node(image(align_self), source, vec![]);
+    let tall = || vec![shown(AlignSelf::Auto, loaded(6, 9))];
+    let two = [loaded(6, 4), loaded(5, 7)].map(|source| shown(AlignSelf::Auto, source));
+    let mut wrapped = start(column());
+    wrapped.flex_wrap = FlexWrap::Wrap;
+    let mut shaped = style(Display::Block);
+    shaped.aspect_ratio = Some(AspectRatio::new(2., 1.));
+    let row = || flex(FlexDirection::Row);
+    let cases = [
+        (
+            shown(AlignSelf::FlexStart, loaded(6, 9)),
+            image(AlignSelf::Auto),
+        ),
+        (node(start(row()), tall()), row()),
+        (node(start(column()), tall()), row()),
+        (node(start(column()), two.into()), wrapped),
+        (
+            node(style(Display::Block), vec![text(style(Display::Block), 1)]),
+            shaped,
+        ),
+    ];
+    let hides = BoxStyle {
+        overflow: [Overflow::Hidden; 2],
+        ..row()
+    };
+    let widest = BoxStyle {
+        size: [
+            LengthValue::Keyword(SizeKeyword::MaxContent),
+            LengthValue::Auto,
+        ],
+        ..row()
+    };
+    let high = BoxStyle {
+        size: [LengthValue::Auto, px(40.)],
+        ..row()
+    };
+    for (inner, after) in cases {
+        let items = vec![shown(AlignSelf::FlexStart, loaded(1, 1)), inner];
+        let widest = node(widest.clone(), vec![node(hides.clone(), items)]);
+        let high = node(high.clone(), vec![widest]);
+        assert_fresh(
+            node(style(Display::Block), vec![high]),
+            &[Edit::Style(5, after)],
+        );
+    }
+}
+
+/// While the content width of a row is found, an image of `width: stretch` has none of its own: it
+/// follows the height of the row, as one of automatic width does. The width is Chromium's.
+#[test]
+fn a_stretched_image_follows_the_height_of_a_box_that_becomes_a_row() {
+    let image = BoxStyle {
+        leaf_sizing: LeafSizing::Replaced {
+            ratio_from_host: true,
+        },
+        size: [
+            LengthValue::Keyword(SizeKeyword::Stretch),
+            LengthValue::Auto,
+        ],
+        max_size: [LengthValue::Percent(0.5), LengthValue::Auto],
+        flex_shrink: 0.,
+        ..style(Display::Block)
+    };
+    let row = flex(FlexDirection::Row);
+    let high = BoxStyle {
+        size: [LengthValue::Auto, px(15.)],
+        ..column()
+    };
+    let grid = node(
+        grid(Display::Grid, 0),
+        vec![Node(image, loaded(4, 3), vec![])],
+    );
+    let tree = block(vec![node(high, vec![node(row.clone(), vec![grid])])]);
+    let edits = [Edit::Style(3, row)];
+    assert_fresh(tree.clone(), &edits);
+    let after = turns(&ConstraintSpace::default(), &tree, &edits, Lay::Edited).0;
+    assert_eq!(after[1][3].2.width.to_f64(), 20.);
+}
+
+/// The general solver answers for the width of the inner row once the image is stretched, where
+/// the fast path answered before. The row's own width at the height it is given next is another.
+/// At 20px it is Chromium's.
+#[test]
+fn a_row_with_an_image_that_was_stretched_follows_its_next_height() {
+    let image = |align_self| BoxStyle {
+        leaf_sizing: LeafSizing::Replaced {
+            ratio_from_host: true,
+        },
+        max_size: [LengthValue::Percent(1.), LengthValue::Auto],
+        align_self,
+        ..style(Display::Block)
+    };
+    let low = BoxStyle {
+        size: [LengthValue::Auto, px(15.)],
+        ..column()
+    };
+    let rigid = BoxStyle {
+        flex_shrink: 0.,
+        ..flex(FlexDirection::Row)
+    };
+    let start = BoxStyle {
+        align_items: AlignItems::FlexStart,
+        ..flex(FlexDirection::Row)
+    };
+    let square = Node(image(AlignSelf::FlexStart), loaded(6, 6), vec![]);
+    let inner = node(flex(FlexDirection::Row), vec![square]);
+    let tree = block(vec![node(low, vec![node(rigid.clone(), vec![inner])])]);
+    let heights: [fn(&mut BoxStyle); 3] = [
+        |s| s.max_size[1] = px(20.),
+        |s| s.size[1] = px(20.),
+        |s| s.min_size[1] = px(80.),
+    ];
+    for (n, limit) in heights.into_iter().enumerate() {
+        let mut limited = rigid.clone();
+        limit(&mut limited);
+        let edits = [
+            Edit::Style(3, start.clone()),
+            Edit::Style(4, image(AlignSelf::Stretch)),
+            Edit::Style(2, limited),
+        ];
+        assert_fresh(tree.clone(), &edits);
+        let after = turns(&ConstraintSpace::default(), &tree, &edits, Lay::Edited).0;
+        assert!(n == 2 || after[3][3].2.width == units(20));
+    }
 }

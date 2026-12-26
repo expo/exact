@@ -25,6 +25,7 @@ pub(crate) struct Features {
     keyboard: bool,
     keyboard_dismissal: bool,
     scroll_drags: bool,
+    snap_changes: bool,
     key_routes: bool,
     key_shortcuts: bool,
     tap_positions: bool,
@@ -137,6 +138,8 @@ impl Features {
         flags.extend(keyboard_dismissal.then_some("--cfg=exact_keyboard_dismissal"));
         let scroll_drags = exact_core_plan::scroll_drags(plan);
         flags.extend(scroll_drags.then_some("--cfg=exact_scroll_drags"));
+        let snap_changes = exact_core_plan::snap_changes(plan);
+        flags.extend(snap_changes.then_some("--cfg=exact_snap_changes"));
         let key_routes = exact_core_plan::routes_keys(plan);
         flags.extend(key_routes.then_some("--cfg=exact_key_routes"));
         let field_sizing = link::plan_uses_growing_textarea(plan);
@@ -151,6 +154,7 @@ impl Features {
             keyboard,
             keyboard_dismissal,
             scroll_drags,
+            snap_changes,
             key_routes,
             key_shortcuts: exact_core_plan::key_shortcuts(plan),
             field_scheme: scheme && keyboard,
@@ -259,6 +263,7 @@ impl Features {
             (self.scroll_clip, "scroll", "ScrollClip"),
             (self.scroll_snap, "scroll", "ScrollSnap"),
             (self.scroll_drags, "scroll", "ScrollDrags"),
+            (self.snap_changes, "scroll", "SnapChanges"),
             (self.pull_refresh, "scroll", "PullRefresh"),
             (self.rounded_clips, "scroll", "RoundedClips"),
             (self.child_order, "order", "ChildOrder"),

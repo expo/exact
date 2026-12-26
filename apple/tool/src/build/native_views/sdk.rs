@@ -3,8 +3,12 @@ use super::local::Build;
 use crate::strings;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+mod stage;
+pub(super) use stage::captures_source_location;
 
 pub(super) fn run(program: &str, args: &[String]) -> crate::Result<String> {
     crate::run_in(Path::new("."), program, args)
@@ -51,119 +55,9 @@ fn unique(map: &mut BTreeMap<String, PathBuf>, path: &Path, kind: &str) -> Resul
     Ok(())
 }
 
-// SwiftPM reports the root directory in packageKind. All other evaluated
-// fields, including deployment requirements, participate in the comparison.
-fn library_manifest(mut manifest: serde_json::Value, name: &str) -> Option<String> {
-    let empty = serde_json::Value::Array(Vec::new());
-    if !manifest["cLanguageStandard"].is_null() || !manifest["cxxLanguageStandard"].is_null() {
-        return None;
-    }
-    let [product] = manifest["products"].as_array()?.as_slice() else {
-        return None;
-    };
-    if product["name"] != name
-        || product.get("settings").is_some_and(|s| s != &empty)
-        || !matches!(
-            product["type"]["library"][0].as_str()?,
-            "automatic" | "static"
-        )
-    {
-        return None;
-    }
-    for target in manifest["targets"].as_array()? {
-        if !matches!(target["type"].as_str()?, "regular" | "test")
-            || target["resources"] != empty
-            || target["settings"] != empty
-            || target["exclude"] != empty
-            || target
-                .get("pluginUsages")
-                .is_some_and(|used| used != &empty)
-            || !target["publicHeadersPath"].is_null()
-            || !target["path"].is_null()
-            || !target["sources"].is_null()
-        {
-            return None;
-        }
-    }
-    manifest.as_object_mut()?.remove("packageKind");
-    Some(exact_apple_stamp::host_manifest::sha256_hex(
-        &serde_json::to_vec(&manifest).ok()?,
-    ))
-}
-
-/// The builder checks the graph out for each link, so the revisions in the lock name every
-/// source outside the library. A package at a path has no revision.
-fn pinned(dependencies: &serde_json::Value, lock: &Path) -> Option<()> {
-    let dependencies = dependencies.as_array()?;
-    return_if!(dependencies.is_empty() => Some(()));
-    let lock: serde_json::Value = serde_json::from_slice(&fs::read(lock).ok()?).ok()?;
-    let mut pins = lock["pins"].as_array()?.iter();
-    let known = dependencies
-        .iter()
-        .all(|dependency| dependency.get("sourceControl").is_some())
-        && pins.all(|pin| pin["state"]["revision"].is_string());
-    known.then_some(())
-}
-
 impl Graph {
     pub(super) fn has_packages(&self) -> bool {
         !self.packages.is_empty()
-    }
-
-    /// Only a library with pinned dependencies can move with the provider. Leave the
-    /// original graph intact when SwiftPM needs other inputs outside the snapshot.
-    pub(super) fn stage_library(
-        &mut self,
-        lock: &Path,
-        mut stage: impl FnMut(&Path, bool) -> crate::Result<PathBuf>,
-    ) -> Option<String> {
-        if self.packages.len() != 1 {
-            return None;
-        }
-        let package = self.packages.values_mut().next()?;
-        let scratch = tempfile::tempdir().ok()?;
-        let inspect = |dir: &Path| {
-            let output = crate::run_in(
-                dir,
-                "xcrun",
-                &strings(&[
-                    "swift",
-                    "package",
-                    "--scratch-path",
-                    scratch.path().to_str()?,
-                    "dump-package",
-                ]),
-            )
-            .ok()?;
-            let manifest: serde_json::Value = serde_json::from_str(&output).ok()?;
-            pinned(&manifest["dependencies"], lock)?;
-            library_manifest(manifest, dir.file_name()?.to_str()?)
-        };
-        let digest = inspect(package)?;
-        let manifest = package.join("Package.swift");
-        let copy = stage(&manifest, false).ok()?;
-        let root = copy.parent()?;
-        let mut pending = vec![package.clone()];
-        while let Some(dir) = pending.pop() {
-            for path in entries(&dir).ok()? {
-                if path.is_dir() {
-                    pending.push(path);
-                } else if path != manifest {
-                    if dir != *package && path.extension()? != "swift" {
-                        return None;
-                    }
-                    stage(&path, dir != *package).ok()?;
-                }
-            }
-        }
-
-        // A manifest can compute its inputs from its location. Check that
-        // SwiftPM evaluates the same package before and after staging.
-        if digest != inspect(root)? {
-            return None;
-        }
-        *package = root.to_owned();
-        Some(digest)
     }
 
     pub(super) fn select(&mut self, provider: &Path) -> Result<(), String> {
@@ -248,6 +142,15 @@ impl Graph {
                 path.file_stem().unwrap().to_string_lossy().into_owned(),
             ]);
         }
+        self.copy_bundles(bundle)
+    }
+
+    /// The names of the providers' resource bundles.
+    pub(super) fn bundle_names(&self) -> impl Iterator<Item = &OsStr> {
+        self.bundles.values().filter_map(|path| path.file_name())
+    }
+
+    pub(super) fn copy_bundles(&self, bundle: &Path) -> Result<(), String> {
         for source in self.bundles.values() {
             let target = bundle.join(source.file_name().unwrap());
             reject_if!(target.is_symlink() => "resource bundle destination is a symlink");
@@ -567,71 +470,6 @@ fn apply_setting(
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-#[test]
-fn seeded_simulator_library_needs_no_external_build_or_embedding_steps() {
-    use serde_json::json;
-    let manifest = json!({
-        "dependencies": [],
-        "products": [{"name":"MeterKit", "type":{"library":["automatic"]}}],
-        "targets": [{"type":"regular","resources":[],"settings":[],"exclude":[]}]
-    });
-    assert!(library_manifest(manifest.clone(), "MeterKit").is_some());
-    for (key, value) in [
-        ("cLanguageStandard", "c11"),
-        ("cxxLanguageStandard", "c++17"),
-    ] {
-        let mut changed = manifest.clone();
-        changed[key] = json!(value);
-        assert!(library_manifest(changed, "MeterKit").is_none(), "{key}");
-    }
-    assert!(library_manifest(manifest.clone(), "Other").is_none());
-    let mut configured = manifest.clone();
-    configured["products"][0]["settings"] = json!([{"tool":"swift"}]);
-    assert!(library_manifest(configured, "MeterKit").is_none());
-    let mut dynamic = manifest.clone();
-    dynamic["products"][0]["type"]["library"][0] = json!("dynamic");
-    assert!(library_manifest(dynamic, "MeterKit").is_none());
-    for (name, value) in [
-        ("type", json!("binary")),
-        ("type", json!("plugin")),
-        ("resources", json!([{"path":"Media"}])),
-        (
-            "settings",
-            json!([{"tool":"swift","kind":{"unsafeFlags":[]}}]),
-        ),
-        ("publicHeadersPath", json!("include")),
-        ("exclude", json!(["README.md"])),
-        ("path", json!("../Other")),
-        ("sources", json!([".hidden.swift"])),
-        ("settings", json!(null)),
-        ("pluginUsages", json!([{"plugin":["Generate","tools"]}])),
-    ] {
-        let mut changed = manifest.clone();
-        changed["targets"][0][name] = value;
-        assert!(library_manifest(changed, "MeterKit").is_none(), "{name}");
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn a_library_is_pinned_by_a_revision_for_each_git_package() {
-    use serde_json::json;
-    let dir = tempfile::tempdir().unwrap();
-    let lock = dir.path().join("Package.resolved");
-    let git = json!([{"sourceControl":[{"identity":"records"}]}]);
-    let local = json!([{"fileSystem":[{"identity":"other"}]}]);
-    assert!(pinned(&json!([]), &lock).is_some());
-    assert!(pinned(&git, &lock).is_none(), "no lock");
-    let revision = json!({"revision":"a1","version":"1.0.0"});
-    for (last, known) in [(&revision, true), (&json!({"version":"1.0.0"}), false)] {
-        let pins = json!({"pins":[{"state":revision},{"state":last}]});
-        fs::write(&lock, pins.to_string()).unwrap();
-        assert_eq!(pinned(&git, &lock).is_some(), known, "{last}");
-        assert!(pinned(&local, &lock).is_none());
-    }
 }
 
 #[cfg(test)]

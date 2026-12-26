@@ -97,9 +97,10 @@ class ExactCanvasView(
     internal val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val minFlingVel = ViewConfiguration.get(context).scaledMinimumFlingVelocity
     private val maxFlingVel = ViewConfiguration.get(context).scaledMaximumFlingVelocity
+    private val snaps = if (SNAP_CHANGES) snapChanges(scene, ::commitGesture) else null
     private val reports = CanvasScrollReports(scene, { node, range ->
         onGestureCommit(scene.revision, node.id, node.generation, SCROLL_ENDED, range)
-    }, onScrollReport)
+    }, snaps, onScrollReport)
     internal val gestures: GestureController = GestureController(
         this,
         scene,
@@ -226,6 +227,7 @@ class ExactCanvasView(
         }
         ripple.dropDeadTarget(scene, renderRootOverride)
         if (PRESS_FEEDBACK) press?.sceneUpdated()
+        if (SNAP_CHANGES) snaps?.noteStarts()
         if (PULL_REFRESH) scene.showRefreshing()
         if (KEY_SURFACES) syncKeys()
         invalidate()
@@ -237,6 +239,8 @@ class ExactCanvasView(
         if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
         if (ripple.targetId != 0) ripple.cancel()
         if (syncOverlays) onLocalScroll()
+        // Also a move along the axis that `scroll` does not report.
+        if (SNAP_CHANGES) snaps?.moved(node)
         ax.scrolled(node)
     }
 
@@ -292,6 +296,12 @@ class ExactCanvasView(
     internal var commitSafetyRunnable: Runnable? = null
     internal var commitSafetyToken: Long = 0L
 
+    /** A placed list sends its last offset and its `scrollend` together, so a snap change goes first. */
+    private fun restPlaced(held: Boolean = false) {
+        if (SNAP_CHANGES && !held && scene.nodes[activeScrollId]?.reportsScrollX == false) snaps?.rested()
+        scene.placements.rest(scene, activeScrollId, downHit)
+    }
+
     private fun stopForGesture() {
         if (SCROLL_SNAP && (!flinging || LIST_REVEALS && downHit?.landing != null)) scene.cancelSnapSettle()
         stopScroll(held = true)
@@ -300,7 +310,7 @@ class ExactCanvasView(
     /** A finger, a wheel or a written offset that stops the scroll holds its `scrollend` until that ends. */
     internal fun stopScroll(report: Boolean = true, held: Boolean = false) {
         if (flinging) return stopFling(report, held)
-        if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
+        if (LIST_PLACEMENT) restPlaced(held)
         if (wheeling) {
             removeCallbacks(wheelEnd)
             wheelEnd = null
@@ -327,7 +337,7 @@ class ExactCanvasView(
         }
         removeCallbacks(flingRunnable)
         reportVelocity(0f)
-        if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
+        if (LIST_PLACEMENT) restPlaced(held)
         downHit = null
         reports.flush(renderRootOverride)
         if (!held) reports.end()
@@ -404,7 +414,7 @@ class ExactCanvasView(
         scrolledLocally(node, syncOverlays)
         if (report) reports.offer(node, force = true)
         // Several jumps of one action end together, where the last one left the scroller.
-        if (report && reports.moved(node)) post { if (!isScrolling) reports.end() }
+        if (report && reports.moved(node) || SNAP_CHANGES && reports.owesEnd) post { if (!isScrolling) reports.end() }
         invalidate()
     }
 
@@ -444,7 +454,7 @@ class ExactCanvasView(
                 wheelEnd = Runnable {
                     wheelEnd = null
                     releaseScroll(owner = -1, index = -1)
-                    if (LIST_PLACEMENT && !flinging) scene.placements.rest(scene, activeScrollId, downHit)
+                    if (LIST_PLACEMENT && !flinging) restPlaced()
                     if (!flinging) reports.end()
                 }
             } else {
@@ -1299,7 +1309,7 @@ class ExactCanvasView(
         if (KEYBOARD_DISMISSAL) scene.keyboardDismissal.dragEnded(0f)
         if (SCROLL_DRAGS) drags?.ended()
         if (PULL_REFRESH) scene.cancelPull(this)
-        if (LIST_PLACEMENT && activeScrollAxis == SCROLL_AXIS_Y) scene.placements.rest(scene, activeScrollId, downHit)
+        if (LIST_PLACEMENT && activeScrollAxis == SCROLL_AXIS_Y) restPlaced()
         val captured = capturedScroll
         activeScrollAxis = SCROLL_AXIS_NONE
         edges.release()
@@ -1309,7 +1319,7 @@ class ExactCanvasView(
 
     private fun finishTouch() {
         if (LIST_PLACEMENT && !flinging && activeScrollAxis == SCROLL_AXIS_Y) {
-            scene.placements.rest(scene, activeScrollId, downHit)
+            restPlaced()
         }
         dragging = false
         // Keep the original mount identity through the last fling frame.

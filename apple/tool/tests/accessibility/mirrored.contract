@@ -16,12 +16,15 @@ component Controls(side: string):
   state level = 3
   state on = true
   state pick = "one"
+  state count = 5
   action slide(v: number):
     level = v
   action turn(checked: bool):
     on = checked
   action choose(v: string):
     pick = v
+  action tally(v: number):
+    count = v
   view:
     column gap=12 align-items="flex-start":
       input type="range" aria-label="Level" value=level min=0 max=10 input=slide width=200 testId=`${side}-slider`
@@ -30,5 +33,11 @@ component Controls(side: string):
       select aria-label="Pick" value=pick change=choose width=200 testId=`${side}-select`:
         option "One" value="one"
         option "Two" value="two"
-      image "symbol:forward-chevron" aria-label="Next" width=24 height=24 testId=`${side}-chevron`
-      text `${level}` testId=`${side}-level`
+      row gap=12:
+        image "symbol:forward-chevron" aria-label="Next" width=24 height=24 testId=`${side}-chevron`
+        button aria-label="Forward" press=choose("two") testId=`${side}-button-chevron`:
+          image "symbol:forward-chevron"
+        input type="range" appearance="-exact-stepper" aria-label="Count" value=count min=0 max=10 input=tally testId=`${side}-stepper`
+      row gap=12:
+        text `${level}` testId=`${side}-level`
+        text `${count}` testId=`${side}-count`

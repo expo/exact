@@ -1402,6 +1402,10 @@ mod scroll_end;
 #[path = "session/scroll_drag.rs"]
 mod scroll_drag;
 
+#[cfg(exact_native)]
+#[path = "session/snap_change.rs"]
+mod snap_change;
+
 #[cfg(all(exact_native, exact_dynamic_colours))]
 #[path = "session/swipe_toggle.rs"]
 mod swipe_toggle;

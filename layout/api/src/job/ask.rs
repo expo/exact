@@ -94,14 +94,12 @@ impl<T: LayoutTree> Asking<'_, T> {
                 let flex_measure_hit = kind == CacheKind::Measure
                     && q.solver == Solver::Flex
                     && self.has_builtin_solver(Solver::Flex);
+                let id = self.state.arena.intern_normalized_space(space);
                 let cached = (!self.state.caches.is_empty())
                     .then(|| self.state.caches.get(&q.node))
                     .flatten()
-                    .filter(|cache| cache.may_answer(epoch))
-                    .and_then(|cache| {
-                        Some((cache, self.state.arena.lookup_normalized_space(space)?))
-                    });
-                let id = if let Some((cache, id)) = cached {
+                    .filter(|cache| cache.may_answer(epoch));
+                if let Some(cache) = cached {
                     let find = |kind| Some((cache.lookup(q.solver, kind, (id, epoch))?, kind));
                     let hit = find(kind).or_else(|| {
                         let (hit, _) = find(CacheKind::Layout).filter(|_| flex_measure_hit)?;
@@ -120,16 +118,13 @@ impl<T: LayoutTree> Asking<'_, T> {
                                 None,
                             );
                         }
+                        self.state.arena.release_space(id);
                         self.state.arena.retain(frag_id);
                         work.answer = Some(Ok(answer));
                         work.answer_proof = Some(proof);
                         return Ok(());
                     }
-                    self.state.arena.retain_space(id);
-                    id
-                } else {
-                    self.state.arena.intern_normalized_space(space)
-                };
+                }
                 CacheInput::Box(kind, id, epoch)
             }
             QuestionKind::Intrinsic(i) => {
@@ -142,7 +137,29 @@ impl<T: LayoutTree> Asking<'_, T> {
                     self.tree.has_measured_leaf(q.node),
                 );
                 let cache = self.state.caches.get(&q.node);
-                if let Some(sizes) = cache.and_then(|cache| cache.widths(q.solver, i)) {
+                // Asked alone, the box may have to leave records this time.
+                let alone = work.record_observations && caller.is_none();
+                let own = work.record_observations
+                    && caller.as_ref().is_some_and(|caller| caller.node == q.node);
+                let found = (cache.and_then(|cache| cache.widths(q.solver, i)))
+                    .filter(|&(_, unrecorded)| !(unrecorded && alone));
+                // Widths that depend on a height are recorded without the height they had.
+                let found = found.or_else(|| {
+                    let height = self.tree.hints(q.node).intrinsic_depends_on_block != 0;
+                    if !work.record_observations || alone || height {
+                        return None;
+                    }
+                    let held = self.state.caches.observation(&q.node)?;
+                    Some((held.held_widths(q.solver, i)?, held.unrecorded_widths()))
+                });
+                let found = found.filter(|found| {
+                    let unrecorded = found.1;
+                    !own || self.note_own_widths(q.node, unrecorded) || !unrecorded
+                });
+                if own && found.is_none() {
+                    self.note_own_widths(q.node, false);
+                }
+                if let Some((sizes, unrecorded)) = found {
                     let answer = FrameAnswer::Intrinsic(sizes);
                     if work.record_observations && caller.is_some() {
                         let input = CacheInput::Intrinsic(*i);
@@ -154,6 +171,9 @@ impl<T: LayoutTree> Asking<'_, T> {
                             answer,
                             None,
                         );
+                        if unrecorded && !own {
+                            self.note_unrecorded_widths(q.node);
+                        }
                     }
                     work.answer = Some(Ok(answer));
                     return Ok(());
@@ -364,6 +384,8 @@ impl<T: LayoutTree> Asking<'_, T> {
         let records = core::mem::take(&mut work.cold_obs.records);
         let bookmarks = core::mem::take(&mut work.cold_obs.bookmarks);
         let kept = core::mem::take(&mut work.cold_obs.kept);
+        let measured = core::mem::take(&mut work.cold_obs.measured);
+        let any_measured = core::mem::take(&mut work.cold_obs.any_measured);
         self.state.any_handed_over = true;
         // A box can be answered without a pass of its own, and then takes this for its run.
         work.cold_obs.last_serial = 0;
@@ -392,6 +414,7 @@ impl<T: LayoutTree> Asking<'_, T> {
         let sink = &mut work.cold_obs;
         sink.pass_serial = core::mem::replace(&mut self.state.pass_serial, base);
         (sink.records, sink.bookmarks, sink.kept) = (records, bookmarks, kept);
+        (sink.measured, sink.any_measured) = (measured, any_measured);
         sink.last_serial = run;
         (work.stack, work.joins) = (stack, joins);
         answer
@@ -445,12 +468,19 @@ impl<T: LayoutTree> Asking<'_, T> {
                 work.answer_proof = Some(proof);
             }
             (FrameAnswer::Intrinsic(s), CacheInput::Intrinsic(k)) => {
-                self.state
-                    .caches
-                    .cache_for(&self.state.arena, node)
-                    .store_intrinsic(solver, k, s);
+                let unrecorded = work.record_observations && !self.tree.children(node).is_empty();
+                // A question for more than a height has no room for the mark.
+                if !unrecorded || k.stretch_fit == [None; 2] {
+                    let cache = self.state.caches.cache_for(&self.state.arena, node);
+                    cache.store_widths(solver, k, s, unrecorded);
+                }
                 if work.record_observations && !work.stack.is_empty() {
                     self.record_observation(caller, node, solver, input, answer, Some(0));
+                }
+                if unrecorded && caller.is_some_and(|caller| caller.node == node) {
+                    self.note_own_widths(node, true);
+                } else if unrecorded {
+                    self.note_unrecorded_widths(node);
                 }
                 work.answer = Some(Ok(answer));
             }
