@@ -950,6 +950,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             NativeEvent::Resize | NativeEvent::Intersect => {
                 self.observe(target, event_kind, request, value, writes)
             }
+            #[cfg(exact_atom_press)]
+            NativeEvent::AtomPress => {
+                let Some(id) = listener(event_kind) else {
+                    return Verdict::Dropped;
+                };
+                let reader = session.reader();
+                let row = reader.get(id);
+                let Some(event) = row.and_then(|r| carried::atoms::press(&r.properties, value))
+                else {
+                    return Verdict::Dropped;
+                };
+                self.deliver_action(id, event_kind, Some(event), writes)
+            }
             NativeEvent::Refresh | NativeEvent::ScrollDragStart => {
                 self.dispatch_scroll_action(target, event_kind, request, value, writes)
             }

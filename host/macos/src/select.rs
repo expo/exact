@@ -240,6 +240,7 @@ selection_flags! {
         orientationlock: false,
         field_decorations: false,
         inline_atoms: false from exact_core_plan::atom_faces(plan),
+        atom_press: false [shown] from exact_core_plan::atom_press(plan),
         clipboard_writer: false from exact_core_plan::clipboard_writer_required(plan),
         bar_menus: false,
         leading_titles: false,
