@@ -6,13 +6,15 @@
 //! shows another engine, every entry of the old view is refused and changes nothing, so a
 //! draft typed under one login never reaches another's engine. An entry that runs the engine
 //! asks the host to pump, which carries what it released, and forgets the turns it recorded.
-use crate::host::AccountOrigin;
+use crate::{host::AccountOrigin, windows::Shows};
 use exact_apple_session::identifiers::{self, Cursor, Receive};
-use exact_auth_door::AccountEngine as ViewEngine;
+#[cfg(any(exact_range_frames, not(exact_core_product)))]
+use exact_apple_session::{range_reader, ReadRange};
+use exact_auth_door::{AccountEngine as ViewEngine, Many};
 #[cfg(exact_native)]
 use exact_engine_api::ShownInputs;
 use exact_engine_api::{Engine, Event, Verdict, Viewport};
-use exact_scene::{Acknowledgement, Target};
+use exact_scene::{Acknowledgement, Revision, Target};
 use exact_secrets::LeasedBackend;
 use exact_store_api::StoreDirectory;
 use std::{
@@ -28,7 +30,9 @@ pub(crate) trait Shown {
     fn woke(&self);
 }
 
-impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> Shown for AccountOrigin<B, D> {
+impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Shown
+    for AccountOrigin<B, D, W>
+{
     fn engine_for(&mut self, mount: u64) -> Result<&mut ViewEngine, String> {
         AccountOrigin::engine_for(self, mount)
     }
@@ -57,8 +61,23 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountOrigin<B, D
     /// # Safety
     /// `origin` is live, and outlives every view made from it.
     pub unsafe fn view(origin: NonNull<Self>) -> *mut c_void {
-        let mount = origin.as_ref().mount();
-        let view = View {
+        View::of(origin, origin.as_ref().mount())
+    }
+}
+
+impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountOrigin<B, D, Many> {
+    /// [`AccountOrigin::view`] of the engine that window `id` shows now.
+    ///
+    /// # Safety
+    /// `origin` is live, and outlives every view made from it.
+    pub unsafe fn view_in(origin: NonNull<Self>, id: u64) -> *mut c_void {
+        View::of(origin, origin.as_ref().mount_in(id))
+    }
+}
+
+impl View {
+    fn of(origin: NonNull<dyn Shown>, mount: u64) -> *mut c_void {
+        let view = Self {
             origin,
             mount,
             error: String::new(),
@@ -67,9 +86,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountOrigin<B, D
         };
         Box::into_raw(Box::new(view)).cast()
     }
-}
 
-impl View {
     fn origin(&mut self) -> &mut dyn Shown {
         // SAFETY: the host frees every view before its origin, and calls each entry on the
         // pumping thread, so no other borrow of the origin is live during one.
@@ -91,6 +108,16 @@ impl View {
             self.origin().woke();
         }
         ran
+    }
+
+    /// The next revision. The scene of an account is the app's only one, so a location that the app
+    /// asked another window for opens here first.
+    fn take_revision(&mut self) -> Option<Revision> {
+        if self.call(|engine| Ok(engine.open_windows_here())) == Some(true) {
+            self.prune();
+            self.origin().woke();
+        }
+        self.call(Engine::take_revision).flatten()
     }
 
     /// Forget every turn the engine recorded: the host reads none back.
@@ -371,6 +398,15 @@ entry!(exact_account_view_scroll_quiet(v, node: u32, min: *mut f64, max: *mut f6
     };
     (*min, *max) = (lo, hi);
     true
+});
+
+#[cfg(any(exact_range_frames, not(exact_core_product)))]
+entry!(exact_account_view_read_ranges(v, host: *mut c_void, read: ReadRange, release: unsafe extern "C" fn(*mut c_void)) -> () {
+    let reader = range_reader(host, read, release);
+    let _ = v.call(|engine| {
+        engine.read_ranges(reader);
+        Ok(())
+    });
 });
 
 /// # Safety

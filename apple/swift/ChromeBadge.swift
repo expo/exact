@@ -98,10 +98,7 @@ private struct BarFace: Equatable {
 // without keeping the session, image view or controller alive.
 @MainActor
 private final class BarBadge {
-  private static let token = NSObject()
-  static func key() -> UnsafeRawPointer {
-    UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
-  }
+  static let key = unsafeBitCast(BarBadge.self, to: UnsafeRawPointer.self)
   let title: String?
   let image: UIImage?
   var face: BarFace
@@ -118,7 +115,7 @@ private final class BarBadge {
 @MainActor
 func projectChromeBadge(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) {
   guard item.customView == nil else { return }
-  let old = objc_getAssociatedObject(item, BarBadge.key()) as? BarBadge
+  let old = objc_getAssociatedObject(item, BarBadge.key) as? BarBadge
   let face = BarFace(host, id)
   if #available(iOS 26, *) {
     // The bar supplies the glass itself. A filled face without glass needs
@@ -132,7 +129,7 @@ func projectChromeBadge(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonIt
     if let old {
       item.image = old.image
       item.title = old.title
-      objc_setAssociatedObject(item, BarBadge.key(), nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      objc_setAssociatedObject(item, BarBadge.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
     return
   }
@@ -141,7 +138,7 @@ func projectChromeBadge(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonIt
     old.face = face
   } else {
     objc_setAssociatedObject(
-      item, BarBadge.key(), BarBadge(item, face), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      item, BarBadge.key, BarBadge(item, face), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
   item.title = nil
   item.image = face.render()

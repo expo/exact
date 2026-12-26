@@ -53,6 +53,8 @@ pub(crate) struct Selection {
     geometry: bool,
     range: bool,
     metrics: bool,
+    /// Whether an action reads the language around an element, or the page's.
+    pub(crate) lang: bool,
     /// Whether an action calls `elementFromPoint`, and `elementsFromPoint`.
     point: (bool, bool),
     popover: bool,
@@ -60,10 +62,14 @@ pub(crate) struct Selection {
     pub(crate) picture: bool,
     pub(crate) media_seek: bool,
     element_command: bool,
+    /// A `setSelectionRange` with `then=`.
+    selection_result: bool,
     pub(crate) fields: bool,
     pub(crate) field_command: Cell<bool>,
     pub(crate) block_moves: Cell<bool>,
     pub(crate) outbound: bool,
+    /// A mutation takes the outcome of a `share`.
+    share_send: bool,
     copy_text: bool,
     blur: bool,
     event_commands: bool,
@@ -91,6 +97,10 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
 }
 pub(crate) fn browser(plan: &Plan) -> bool {
     selected(plan).browser
+}
+/// Whether the request transport carries the script of `share`, for a mutation and for commands.
+pub(crate) fn sends_share(plan: &Plan) -> bool {
+    selected(plan).share_send
 }
 /// Whether a synchronous handler reaches an activation-requiring browser command
 /// (`openWindow` / `focus`). `showModal` requires no transient user activation under the
@@ -367,6 +377,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     Some(Stdlib::Frame | Stdlib::Measure) => seen.geometry = true,
                     Some(Stdlib::RangeFrame) => seen.range = true,
                     Some(Stdlib::ScrollMetrics) => seen.metrics = true,
+                    Some(Stdlib::LangOf) => seen.lang = true,
                     Some(Stdlib::ElementFromPoint) => seen.point.0 = true,
                     Some(Stdlib::ElementsFromPoint) => seen.point.1 = true,
                     Some(Stdlib::QuerySelectorAll) => seen.browser = true,
@@ -374,6 +385,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 }
             }
             if instruction.op != Opcode::Command {
+                seen.share_send |= crate::outbound::sent(plan, &instruction);
                 continue;
             }
             let name = plan.str(exact_plan::StrId(instruction.args[0] as u32));
@@ -402,6 +414,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.module_command |= name == "saveFile";
                     seen.element_command |=
                         matches!(name, "scrollBy" | "setSelectionRange" | "showPicker");
+                    seen.selection_result |= name.starts_with(exact_plan::SELECTION_THEN);
                     seen.picture |=
                         matches!(name, "requestPictureInPicture" | "exitPictureInPicture");
                     seen.media_seek |= name == "fastSeek";
@@ -439,6 +452,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             || seen.geometry
             || seen.range
             || seen.metrics
+            || seen.lang
             || seen.point != (false, false)
             || seen.popover
             || seen.element_command
@@ -452,10 +466,25 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             matches!(e, EventKind::Press | EventKind::Submit)
         });
         seen.activation_gated_handler =
-            reached(plan, sync_handler_codes).any(|name| needs_activation(plan, name));
+            (crate::active::walk(plan, sync_handler_codes).iter()).any(|op| gated(plan, op));
         seen
     })
 }
+/// The command after a `setSelectionRange` with `then=`: `run` is the body of the action, whose
+/// first parameters are the values that the call holds for it.
+pub(crate) fn selection_then(plan: &Plan, action: ActionsId, held: &[String], run: &str) -> String {
+    let names =
+        |range: std::ops::Range<usize>| crate::resource::comma(range.map(|i| format!("p{i}")));
+    let count = plan.action(action).params.len as usize;
+    let mode = crate::window_mode::argument(plan);
+    let after = format!("({})=>({mode})=>{{{run}}}", names(held.len()..count));
+    if held.is_empty() {
+        return format!("selectionThen({after});");
+    }
+    let bound = names(0..held.len());
+    format!("selectionThen((({bound})=>{after})({}));", held.join(","))
+}
+
 /// Whether the browser can refuse this command outside a press.
 pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
     !matches!(
@@ -470,7 +499,14 @@ pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
             | "exitFullscreen"
             | "blur"
             | "scrollIntoView"
-    ) && !(plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name))
+    ) && !name.starts_with(exact_plan::SELECTION_THEN)
+        && !(plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name))
+}
+/// Whether the browser can refuse this command, or this `share` for a mutation, outside a press.
+pub(crate) fn gated(plan: &Plan, op: &exact_plan::bytecode::Instruction) -> bool {
+    crate::outbound::sent(plan, op)
+        || op.op == Opcode::Command
+            && needs_activation(plan, plan.str(exact_plan::StrId(op.args[0] as u32)))
 }
 fn reached<'a>(plan: &'a Plan, codes: Vec<Code>) -> impl Iterator<Item = &'a str> {
     crate::active::walk(plan, codes)
@@ -1119,6 +1155,9 @@ pub(crate) fn wire(
             let metrics = include_str!("scroll-metrics.js");
             script.push_str(&crate::page_scroll::select(plan, "page", metrics));
         }
+        if selection.lang {
+            script.push_str(&crate::focus::language(covers));
+        }
         let (one, all) = selection.point;
         if one || all {
             let point = select_template(include_str!("element-from-point.js"), "one", one);
@@ -1132,6 +1171,11 @@ pub(crate) fn wire(
         );
         let command = crate::page_scroll::select(plan, "page", "function elementCommand([method,id,...args],key){focusById(id,key,node=>{/*page{*/if(method==='scrollBy'&&node.matches('$page')&&node.getClientRects().length)node=window;/*}else{*//*}page*/if(method==='showPicker'){if(node.type==='file')node.value='';node.showPicker?.()}else if(method==='scrollBy'||node.selectionStart!=null)node[method](...args)})}");
         script.push_if(selection.element_command, command.as_str());
+        if selection.selection_result {
+            script.push_str(&crate::events::compact_script(include_str!(
+                "selection-result.js"
+            )));
+        }
     }
     if popovers
         && plan
@@ -1140,7 +1184,7 @@ pub(crate) fn wire(
     {
         script.push_str(include_str!("popover-tab.js"));
     }
-    if selection.outbound {
+    if selection.outbound && !selection.share_send {
         script.push_str(&crate::outbound::script(plan));
     }
     if selection.copy_text {

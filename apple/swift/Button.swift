@@ -21,6 +21,14 @@ final class SceneButton: SceneButtonBase {
         if host.views[id] === self { host.reportButtonFace(id, self) }
       }
     }
+    // UIKit does not tell the image view the direction, so a chevron would point the wrong way.
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      guard symbolImage != nil, let view = imageView else { return }
+      if view.semanticContentAttribute != semanticContentAttribute {
+        view.semanticContentAttribute = semanticContentAttribute
+      }
+    }
   #endif
   var faceSignature: ButtonFaceSignature?
   override func tintColorDidChange() {
@@ -86,6 +94,9 @@ extension SessionView {
       let isSelected = button.isSelected
     #endif
     let isRtl = (node?.flags ?? 0) & SceneFlag.layoutRtl != 0
+    // UIKit places the caption, its image and its insets by the button's own direction.
+    let direction: UISemanticContentAttribute = isRtl ? .forceRightToLeft : .forceLeftToRight
+    if button.semanticContentAttribute != direction { button.semanticContentAttribute = direction }
     #if IMAGES
       let rawImage = button.symbolImage ?? button.image(for: .normal)
       let imageKey =
@@ -116,6 +127,7 @@ extension SessionView {
       applyButtonImage(
         &config, rawImage: rawImage, symbolTint: button.symbolTint,
         symbolConfig: button.symbolConfig, isGlassStyle: isGlassStyle)
+      showButtonSpinner(self, &config, button)
     #endif
     #if TEXT_STYLES
       applyButtonTitleTextStyle(
@@ -193,6 +205,9 @@ extension SessionView {
 ) -> (title: String, sharesInk: Bool, key: AnyHashable, show: ButtonSubtitleShow)? { nil }
 @MainActor @inline(__always) private func invalidateHatchFace<T: UIView>(_: T, _: UInt32) {}
 #if IMAGES
+  @MainActor @inline(__always) private func showButtonSpinner<T: UIView>(
+    _: T, _: inout UIButton.Configuration, _: SceneButton
+  ) {}
   @MainActor @inline(__always) private func buttonSymbolIdentityHook<T: UIView>(
     _: T, _: SceneButton
   ) -> (UInt32, UInt32, String)? { nil }

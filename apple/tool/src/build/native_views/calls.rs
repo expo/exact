@@ -15,7 +15,8 @@ void exact_app_modules_take(void *, void *, bool, void (*)(void *, uint64_t, uin
 bool exact_app_modules_live(void *, uint64_t);\n\
 const uint8_t *exact_app_modules_issuer(void *, uint64_t, size_t *);\n\
 bool exact_app_modules_publish(void *, uint64_t, const uint8_t *, size_t, bool *);\n\
-bool exact_app_modules_reply(void *, uint64_t, bool, const uint8_t *, size_t);\n";
+bool exact_app_modules_reply(void *, uint64_t, bool, const uint8_t *, size_t);\n\
+void exact_app_modules_elements(void *, const uint8_t *, size_t, void *, void (*)(void *, uint32_t));\n";
 
 fn record(schema: &ModuleSchema, fields: &[FieldDecl], depth: usize) -> Option<String> {
     let layout = fields
@@ -239,6 +240,7 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
     }
 }
 
+#[derive(Debug)]
 pub(super) struct Operation {
     pub(super) key: String,
     pub(super) module: String,
@@ -259,7 +261,13 @@ import struct ExactModules.CallContext
 }
 "#;
 
-pub(super) fn registry(entries: &[Operation], commands: &str, separate: bool, out: &mut String) {
+pub(super) fn registry(
+    entries: &[Operation],
+    commands: &str,
+    start: &str,
+    separate: bool,
+    out: &mut String,
+) {
     let mut operations = String::new();
     for Operation {
         key,
@@ -310,6 +318,9 @@ import Foundation
   default: return nil
   }}
 }}
+
+@MainActor {access}func startAppModules(_ start: @MainActor (ExactModule.Type) -> Void) {{
+{start}}}
 
 @MainActor {access}func {entry}, _ target: String, _ context: CallContext, _ bytes: Data, _ publish: @MainActor (Data) -> Bool{default}) async throws -> Data {{
   switch target {{

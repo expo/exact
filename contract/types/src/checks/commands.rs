@@ -176,6 +176,28 @@ pub(super) fn share_args(
     Ok(())
 }
 
+/// The parameter types of a `share` that a mutation sends, in the order of the plan
+/// (LLP 1069.003).
+pub(crate) fn share_send(
+    args: &[Expr],
+    scope: &Scope,
+    shapes: &Shapes,
+    result: &Ty,
+    span: Span,
+) -> Result<Vec<Ty>, TypeError> {
+    share_args(args, scope, shapes, span)?;
+    if *result != Ty::String {
+        return err(
+            "type-share-outcome",
+            "`share` answers `\"completed\"`, `\"cancelled\"` or `\"handoff\"`: declare `mutation outcome as shape string`",
+            span,
+        );
+    }
+    let text = || Ty::Option(Box::new(Ty::String));
+    let files = Ty::Option(Box::new(Ty::List(Box::new(Ty::String))));
+    Ok(vec![text(), text(), text(), files, text()])
+}
+
 /// `files=`: a list of strings; a literal list shares something, and each
 /// literal entry is an `app:/` path or an `"#id"` (LLP 1125 D12).
 fn share_files(value: &Expr, t: &Ty) -> Result<(), TypeError> {
@@ -183,7 +205,8 @@ fn share_files(value: &Expr, t: &Ty) -> Result<(), TypeError> {
         return err(
             "type-share-argument",
             format!(
-                "`files=` is a list of strings, `app:/` paths and `\"#id\"` entries, not `{t}`"
+                "`files=` is a list of strings, `app:/` paths and `\"#id\"` entries, not `{t}`{}",
+                crate::ids::mismatch_hint(&Ty::List(Box::new(Ty::String)), t)
             ),
             value.span(),
         );
@@ -272,6 +295,30 @@ pub(super) fn into_view_args(
     into_view_options(args, scope, shapes, USAGE)
 }
 
+/// `then=action` or `then=action(values)`. Lowering holds the action to its parameters.
+pub(crate) fn then_option(
+    id: &'static str,
+    value: &Expr,
+    at: Span,
+    scope: &Scope,
+    shapes: &Shapes,
+) -> Result<(), TypeError> {
+    match value {
+        Expr::Ident(..) => Ok(()),
+        Expr::Call(_, held, _) => {
+            for arg in held {
+                infer(arg, scope, shapes)?;
+            }
+            Ok(())
+        }
+        _ => err(
+            id,
+            "`then=` names an action, with the values to pass it: `then=finished(ticket)`",
+            at,
+        ),
+    }
+}
+
 /// The web's `ScrollIntoViewOptions` by name, literal values, each once.
 fn into_view_options(
     args: &[Expr],
@@ -308,23 +355,8 @@ fn into_view_options(
                 infer(value, scope, shapes)?;
                 continue;
             }
-            // Lowering holds the action to its parameters once the call names the real one.
             "then" => {
-                match value.as_ref() {
-                    Expr::Ident(..) => {}
-                    Expr::Call(_, held, _) => {
-                        for arg in held {
-                            infer(arg, scope, shapes)?;
-                        }
-                    }
-                    _ => {
-                        return err(
-                            "type-scroll-into-view",
-                            "`then=` names an action, with the values to pass it: `then=finished(ticket)`",
-                            *at,
-                        )
-                    }
-                }
+                then_option("type-scroll-into-view", value, *at, scope, shapes)?;
                 continue;
             }
             _ => {

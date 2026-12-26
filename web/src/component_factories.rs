@@ -281,17 +281,23 @@ fn emit_action_prop_arg(
     }
     let mut inner = checks + &call_body;
     if stops {
-        // A focus event goes on to an element around this one that reads `within`.
         let targets = plan.action_targets(vec![ua.target]);
-        let focus = plan.focus_paths().iter().any(|id| {
-            let heard = plan.action_targets(vec![plan.handler(*id).action]);
+        let runs = |handler: exact_plan::HandlersId| {
+            let heard = plan.action_targets(vec![plan.handler(handler).action]);
             targets.iter().any(|target| heard.contains(target))
-        });
-        let stop = choose(
-            focus,
-            "e?.key&&e.stopPropagation();",
-            "e?.stopPropagation();",
-        );
+        };
+        // A focus event goes on to an element around this one that reads `within`, and a press
+        // to each element around it.
+        let mut handlers = (0..plan.handlers.len() as u32).map(exact_plan::HandlersId);
+        let stop = if plan.focus_paths().iter().any(|id| runs(*id)) {
+            "e?.key&&e.stopPropagation();"
+        } else if handlers
+            .any(|id| crate::events::stop(plan.handler(id).event).is_empty() && runs(id))
+        {
+            "/r(down|up)$/.test(e?.type)||e?.stopPropagation();"
+        } else {
+            "e?.stopPropagation();"
+        };
         inner.insert_str(0, stop);
     }
     for (ci, val) in curried_vals.into_iter().enumerate().rev() {

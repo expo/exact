@@ -26,11 +26,15 @@ use list::forest::Payload;
 pub use list::WindowFeedback;
 pub(crate) use list::{WindowReader, Windows};
 pub use list::{PLACEMENT_PIXEL, PLACES};
+#[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+mod held;
 #[cfg(exact_localized)]
 mod locale;
 mod mount;
 #[cfg(any(not(exact_core_product), exact_reveal_results))]
 mod reveals;
+#[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+pub use held::OpenSwipe;
 mod root_font;
 mod selection;
 pub use selection::{direct, needs_session, plain_text_root};
@@ -137,11 +141,13 @@ struct State {
     #[cfg(exact_shared_derives)]
     shareable: exact_core_eval::Shareable,
     route_guards: Vec<guards::RouteGuardSpec>,
-    settled_guard_resources: BTreeSet<usize>,
+    settled: guards::Settled,
     open_modals: Vec<String>,
     commands: Vec<(String, Vec<Value>)>,
     #[cfg(any(not(exact_core_product), exact_reveal_results))]
     reveals: reveals::Waiting,
+    #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+    open_swipes: Vec<OpenSwipe>,
     dialog_host: Option<crate::AdmissionHost>,
     /// Whether an id can name a search field, which `close` ends like a dialog.
     names_search: Option<fn(&Plan, &str) -> bool>,
@@ -160,6 +166,8 @@ struct State {
     /// (e.g. `when account.state == "signed-in"`) hydrate immediately when their gate first opens
     /// (`LLP 1172.009` step 3). `None` when no kept image was supplied at boot (`P9`).
     kept_seed: Option<Box<exact_core_data::kept::KeptImage>>,
+    /// The first ticket whose answer may be kept. Earlier requests were sent before a `reset`.
+    kept_from: u64,
     #[cfg(not(exact_core_no_std))]
     action_hook: Option<alloc::rc::Rc<core::cell::RefCell<dyn hooks::ActionHook>>>,
     #[cfg(not(exact_core_no_std))]
@@ -167,7 +175,16 @@ struct State {
     #[cfg(not(exact_core_no_std))]
     pending_direct_slots: Vec<(SlotsId, Value)>,
     #[cfg(not(exact_core_no_std))]
-    geometry_frames: hooks::Geometry,
+    /// Held only once an action can measure: a page that measures nothing keeps a word.
+    action_geometry: Option<Box<hooks::Geometry>>,
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(exact_selection_events, not(exact_core_product))
+    ))]
+    selection_revision: u64,
+    /// What the plan's actions read from the last layout.
+    #[cfg(not(exact_core_no_std))]
+    layout_reads: LayoutReads,
     #[cfg(not(exact_core_no_std))]
     running_action: core::cell::Cell<Option<u32>>,
     #[cfg(not(exact_core_no_std))]
@@ -177,6 +194,11 @@ struct State {
 type MountedRoutes = Box<dyn core::borrow::BorrowMut<exact_core_eval::routes::Routes>>;
 
 impl State {
+    /// After a `reset` no screen starts with a kept answer, and none that is on its way is kept.
+    fn end_kept(&mut self) {
+        self.kept_seed = None;
+        self.kept_from = self.data.as_ref().map_or(0, |data| data.next_ticket());
+    }
     fn routes_mut(&mut self) -> Option<&mut exact_core_eval::routes::Routes> {
         Some(self.routes.as_mut()?.0.as_mut().borrow_mut())
     }
@@ -504,6 +526,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// sampled when the turn began.
     pub fn set_route(&mut self, value: Value, now: Option<f64>) -> Result<(), ActionError> {
         let slot = self.plan.router.ok_or(ActionError::MissingRouter)?;
+        self.write_slot(slot, value, now)
+    }
+
+    /// One turn that writes a slot for the host.
+    fn write_slot(
+        &mut self,
+        slot: SlotsId,
+        value: Value,
+        now: Option<f64>,
+    ) -> Result<(), ActionError> {
         self.sampled(now, ActionError::MissingRouter, |s| {
             s.settle(
                 &Context::default(),
@@ -698,7 +730,7 @@ impl MountedRegion {
 
 struct PreparedEffects {
     commands: Vec<(String, Vec<Value>)>,
-    /// For each reveal among the commands that names an action.
+    /// For each command that names an action for its result.
     #[cfg(any(not(exact_core_product), exact_reveal_results))]
     around: Vec<reveals::Around>,
     timer_updates: Vec<timers::TimerUpdate>,
@@ -780,7 +812,7 @@ fn install<const DATA: bool, const SELECT: u32>(
     let mut around = around.into_iter();
     for (name, args) in commands {
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
-        if name.starts_with(exact_plan::REVEAL_THEN) {
+        if exact_plan::command_result(&name).is_some() {
             let around = around.next().unwrap_or_default();
             let ticket = state.reveals.wait(&name, args, around);
             state
@@ -926,7 +958,10 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         if let Some(parts) = &mut self.siblings {
             parts.invalidate();
         }
-        self.state.geometry_frames.read(op, args, pc)
+        match &self.state.action_geometry {
+            Some(geometry) => geometry.read(op, args, pc),
+            None => hooks::Geometry::default().read(op, args, pc),
+        }
     }
     fn reads(&mut self) -> Option<&mut BTreeSet<usize>> {
         Some(&mut self.reads)
@@ -1046,7 +1081,7 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
             return Ok(());
         }
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
-        if plan.str(name).starts_with(exact_plan::REVEAL_THEN) {
+        if exact_plan::command_result(plan.str(name)).is_some() {
             self.turn.around.push(self.context.addresses().collect());
         }
         self.turn.commands.push((plan.str(name).to_owned(), args));
@@ -1215,6 +1250,8 @@ mod boot;
 use boot::launchable;
 #[cfg(not(exact_core_product))]
 pub use boot::DevelopmentLaunch;
+#[cfg(not(exact_core_no_std))]
+pub use boot::LayoutReads;
 pub use boot::{boot_linked, boot_product, boot_selected, Admitted};
 
 /// Each distinct refusal is journaled once per commit.

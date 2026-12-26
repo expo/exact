@@ -886,3 +886,57 @@ fn only_a_swipe_without_groups_requests_its_closed_offset() {
         assert_eq!(found, requests, "{trailing}");
     }
 }
+
+/// LLP 1263.004 D14: the scroll of the swipe hears it open and close, not the row inside it.
+#[test]
+fn a_rows_toggle_belongs_to_its_swipe() {
+    use exact_plan::{BindingKind, EventKind};
+    let source = |view: &str| {
+        format!(
+            "component App:\n  state shown = false\n  action go:\n    shown = false\n  action changed(e: ToggleEvent):\n    shown = e.newState == \"open\"\n  view:\n    {view}\n"
+        )
+    };
+    // Whether each element that hears `toggle` is the scroll of a swipe.
+    let hears = |view: &str| -> Vec<bool> {
+        let plan = contract::compile(&source(view)).unwrap_or_else(|e| panic!("{e}\n{view}"));
+        let nodes = plan.nodes.iter().filter(|n| {
+            let mut handlers = n.handlers.iter().map(|h| plan.handler(h).event);
+            handlers.any(|e| e == EventKind::Toggle)
+        });
+        let swipe = |n: exact_plan::NodesRow| {
+            let mut bindings = n.bindings.iter().map(|b| plan.binding(b));
+            bindings.any(|b| b.kind == BindingKind::Prop && b.id == PropId::SwipeContent as u16)
+        };
+        nodes.map(swipe).collect()
+    };
+    let row = "delete=go toggle=changed:\n          text \"Row\"";
+    for view in [
+        format!("list listStyle=\"inset-grouped\":\n      section:\n        row {row}"),
+        format!("list:\n        row {row}"),
+        format!("column:\n        column {row}"),
+    ] {
+        assert_eq!(hears(&view), [true], "{view}");
+    }
+    let group = |edge: &str| {
+        format!("scroll swipeContent=\"row\" swipeTrailing={edge} overflow-x=\"scroll\" overflow-y=\"hidden\" scroll-snap-type=\"x mandatory\" toggle=changed:\n        row id=\"row\" width=\"100%\" scroll-snap-align=\"start\":\n          text \"Row\"\n        button \"Go\" id=\"go\" press=go")
+    };
+    let actions = "SwipeActions(ids=[\"go\"], allowsFullSwipe=false)";
+    assert_eq!(hears(&group(actions)), [true]);
+
+    // These open and close by themselves, so their swipe hears nothing.
+    let details = "column:\n        details delete=go open=shown toggle=changed:\n          summary \"More\"\n          text \"Row\"";
+    assert!(hears(details).is_empty());
+    let popover = "column:\n        column id=\"menu\" popover=\"auto\" delete=go toggle=changed:\n          text \"Row\"";
+    assert_eq!(hears(popover), [false]);
+
+    for (view, says) in [
+        ("row toggle=changed:\n      text \"Row\"", "`delete=`"),
+        (&group("\"go\""), "SwipeActions(ids="),
+    ] {
+        let error = contract::compile(&source(view)).unwrap_err().to_string();
+        assert!(
+            error.contains("lower-handler-tag") && error.contains(says),
+            "{error}"
+        );
+    }
+}

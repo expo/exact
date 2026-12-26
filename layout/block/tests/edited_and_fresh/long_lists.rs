@@ -655,8 +655,8 @@ fn a_column_measured_first_lays_out_its_content_once() {
     assert!(given * 4 <= automatic * 5, "{given} {automatic}");
 }
 
-/// The fast path declines the innermost container for its styles. A resize tries the columns
-/// around it once, and the next resizes do not.
+/// The fast path declines the innermost container for its styles. A resize lays out the columns
+/// around it about as if it took that container too.
 #[test]
 fn resizes_do_not_try_again_the_boxes_around_one_declined_for_its_styles() {
     let words = |n| text(style(Display::Block), n);
@@ -706,9 +706,11 @@ fn resizes_do_not_try_again_the_boxes_around_one_declined_for_its_styles() {
     // A row also declines an item for the width of what is in it.
     let holder = node(row, vec![block(vec![of_words(rows)]), words(1)]);
     for innermost in declined.map(of_words).into_iter().chain([holder]) {
-        let [work, steps] = nested(innermost);
-        assert!(work[2] * 5 < work[1] * 4 && work[1] < steps[1], "{work:?}");
-        assert!(work[2] < taken[0][2] * 5 / 2, "{work:?} {taken:?}");
+        let [work, _] = nested(innermost);
+        // The first resize also asks for the width of the block in a row, and keeps it.
+        assert_eq!(work[2..5], work[3..]);
+        assert!(work[2] <= work[1], "{work:?}");
+        assert!(work[1] * 4 < taken[0][1] * 5, "{work:?} {taken:?}");
     }
 }
 
@@ -739,8 +741,8 @@ fn a_resize_in_height_after_one_in_width_patches_a_list() {
     assert!(work[3] * 2 < work[2], "{work:?}");
 }
 
-/// Every resize lays out the column twice, the second time as high as its neighbour. Its second
-/// layout only places it again, after which the next resize still leaves out the fast path.
+/// Every resize lays out the column twice, the second time as high as its neighbour, and leaves
+/// only the line in it to the general solver.
 #[test]
 fn a_column_placed_again_stays_declined_for_its_styles() {
     let words = |n| text(style(Display::Block), n);
@@ -767,8 +769,81 @@ fn a_column_placed_again_stays_declined_for_its_styles() {
         node(page(400.), vec![node(growing, inner), sibling]),
         &edits,
     );
-    assert!(
-        work[3..].iter().all(|&work_done| work_done < work[1]),
-        "{work:?}"
-    );
+    assert_eq!(work[1..11], work[2..]);
+    assert!(work[1] <= work[0], "{work:?}");
+}
+
+/// A float stands beside a text after it, though the box between them, or the one around the
+/// float, is no float.
+#[test]
+fn a_float_further_up_still_narrows_an_edited_text() {
+    let mut float = sized(px(10.), px(10.));
+    float.float = FloatSide::Right;
+    let float = || node(float.clone(), vec![]);
+    let row = |height| node(sized(LengthValue::Auto, px(height)), vec![]);
+    let mut higher = style(Display::Block);
+    higher.padding[2] = px(2.);
+    higher.leaf_sizing = LeafSizing::BlockText;
+    for (last, at) in [
+        (vec![float(), row(9.)], 16),
+        (vec![node(style(Display::Block), vec![float()])], 16),
+        (
+            vec![node(style(Display::Block), vec![float()]), row(9.)],
+            17,
+        ),
+    ] {
+        let mut rows = vec![row(0.); 13];
+        rows.extend(last);
+        rows.push(text(style(Display::Block), 9));
+        rows.push(row(5.));
+        let page = node(style(Display::Block), rows);
+        assert_fresh(page, &[Edit::Text(at, 7), Edit::Style(at, higher.clone())]);
+    }
+}
+
+/// A word wider than an item keeps the item at its own width, though the line is narrower.
+/// With shorter words the item shrinks to the line.
+#[test]
+fn an_edit_shrinks_an_item_that_a_long_word_held_wider_than_its_line() {
+    let mut narrow = flex(FlexDirection::Row);
+    (narrow.flex_wrap, narrow.size[0]) = (FlexWrap::Wrap, px(40.));
+    narrow.padding[1] = px(60.);
+    let mut items: Vec<_> = (0..20)
+        .map(|_| node(style(Display::Block), vec![]))
+        .collect();
+    let words = text(style(Display::Block), 1);
+    items[5] = node(sized(px(90.), LengthValue::Auto), vec![words]);
+    let [word, _] = wrapping_columns::UNBROKEN;
+    let edits = [2, word, 2, word, 1].map(|n| Edit::Text(8, n));
+    assert_fresh(block(vec![node(narrow, items)]), &edits);
+}
+
+/// A resize asks a block in a row for its content width, which reads all the boxes in it. The next
+/// resizes do not, until an edit in the block.
+#[test]
+fn resizes_ask_a_block_in_a_row_for_its_width_once() {
+    let words = |n| text(style(Display::Block), n);
+    let page = |width| BoxStyle {
+        size: [px(width), LengthValue::Auto],
+        ..flex(FlexDirection::Row)
+    };
+    let resize = |width| Edit::Style(0, page(width));
+    let work = |levels| {
+        let nest = (0..levels).fold(words(2), |inner, _| block(vec![inner, words(1)]));
+        let held = block(vec![words(1), nest]);
+        let edits = [
+            resize(99.),
+            resize(98.),
+            Edit::Text(2, 9),
+            resize(97.),
+            resize(96.),
+        ];
+        let [work, _] = assert_fresh(node(page(100.), vec![held, words(1)]), &edits);
+        work
+    };
+    let (few, many) = (work(5), work(15));
+    for first in [1, 4] {
+        let [asks, keeps] = [first, first + 1].map(|n| many[n] - few[n]);
+        assert!(keeps * 4 < asks * 3, "{few:?} {many:?}");
+    }
 }

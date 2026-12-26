@@ -43,6 +43,28 @@ extension ExactMacAppDelegate {
     window.layoutIfNeeded()
     let word = host.views[find("word")!] as! SceneTextField
     let other = host.views[find("other")!] as! SceneTextField
+    let note = (host.views[find("note")!] as! SceneTextAreaScroll).textArea
+
+    // "Edit Reading" has a button in the page. "Quote" and "Look Up" have only their menu items.
+    func node(_ name: String) -> ExactSceneNode { host.snapshot!.node(find(name)!)! }
+    for name in ["quote", "lookup"] {
+      check(node(name).width == 0 && node(name).height == 0, "\(name) has a box")
+    }
+    check(node("other").y == node("note").y + node("note").height + 8, "a gap for the button")
+    host.rebuildKeyViewLoopIfNeeded()
+    check(word.nextKeyView === host.views[find("ask")!], "Tab to the button in the page")
+    check(note.nextKeyView === other, "Tab past the menu item")
+    var names = [String]()
+    func visit(_ elements: [Any]) {
+      for case let element as NSAccessibilityProtocol in elements {
+        names += [element.accessibilityLabel(), element.accessibilityTitle()].compactMap { $0 }
+        visit(element.accessibilityChildren() ?? [])
+      }
+    }
+    visit(host.accessibilityChildren() ?? [])
+    check(names.contains("Edit Reading"), "elements \(names)")
+    check(!names.contains("Quote") && !names.contains("Look Up"), "elements \(names)")
+
     let first = NSRange(location: 0, length: 1)
     let second = NSRange(location: 2, length: 1)
     guard window.makeFirstResponder(word), let editor = word.activeEditor else {
@@ -96,17 +118,24 @@ extension ExactMacAppDelegate {
     press("lock")
     until("unlocked") { menu(editor).item(withTitle: "Edit Reading")?.isEnabled == true }
 
-    let note = (host.views[find("note")!] as! SceneTextAreaScroll).textArea
     check(window.makeFirstResponder(note), "focus the note")
     note.setSelectedRange(NSRange(location: 4, length: 3))
     until("note selection") { text("quoted") == "quoted 0 4:7" }
     let quote = menu(note)
     let titles = quote.items.map(\.title)
     guard titles.filter({ $0 == "Quote" }).count == 1, titles.contains("Format"),
-      !titles.contains("Edit Reading")
+      !titles.contains("Edit Reading"), !titles.contains("Hidden")
     else { fatalError("note menu \(titles)") }
     choose(quote.item(withTitle: "Quote")!)
     until("quoted") { text("quoted") == "quoted 1 4:7" && text("asked") == "asked 2 2:3" }
+    let chord = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: "Y", charactersIgnoringModifiers: "Y", isARepeat: false,
+      keyCode: 16)!
+    if !window.isKeyWindow { window.becomeKey() }
+    check(window.performKeyEquivalent(with: chord), "⇧⌘Y")
+    until("quoted by its shortcut") { text("quoted") == "quoted 2 4:7" }
 
     // A split selection, an editor that left the page and a disabled editor have no action.
     let stale = quote.item(withTitle: "Quote")!
@@ -127,7 +156,7 @@ extension ExactMacAppDelegate {
     choose(stale)
     settle()
     press("close")
-    until("enabled") { !disabled() && text("quoted") == "quoted 1 4:7" }
+    until("enabled") { !disabled() && text("quoted") == "quoted 2 4:7" }
 
     // The press commits this draft, and the app's handler answers by moving the selection.
     check(window.makeFirstResponder(other), "focus the draft")
@@ -136,9 +165,9 @@ extension ExactMacAppDelegate {
     choose(menu(editor).item(withTitle: "Look Up")!)
     until("moved selection") { other.activeEditor?.selectedRange() == first }
     settle()
-    until("no action on another selection") { text("quoted") == "quoted 1 4:7" }
+    until("no action on another selection") { text("quoted") == "quoted 2 4:7" }
     choose(menu(editor).item(withTitle: "Look Up")!)
-    until("looked up") { text("quoted") == "quoted 2 4:7" }
+    until("looked up") { text("quoted") == "quoted 3 4:7" }
 
     check(window.makeFirstResponder(note), "return to the note")
     note.setSelectedRange(NSRange(location: 0, length: 0))

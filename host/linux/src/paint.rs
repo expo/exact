@@ -39,6 +39,10 @@ mod pages;
 mod slider;
 #[cfg(feature = "toggles")]
 mod toggles;
+#[cfg(feature = "desktop-video")]
+mod video;
+#[cfg(feature = "desktop-video")]
+pub use video::VideoBox;
 mod words;
 use face::face;
 #[cfg(feature = "native-fields")]
@@ -113,11 +117,20 @@ pub(crate) fn scroll_limit(scene: &Snapshot, owner: &exact_scene::Node) -> f32 {
         .map_or(0., |(extent, _)| (extent.height - owner.height).max(0.))
 }
 
-#[cfg(feature = "pointing")]
 pub(crate) fn scroll_width(scene: &Snapshot, owner: &exact_scene::Node) -> f32 {
     scene
         .row::<exact_scene::ScrollExtent>(owner.node)
         .map_or(0., |(extent, _)| (extent.width - owner.width).max(0.))
+}
+
+/// Change a distance from the left edge of the content into one from its start, or back. Content
+/// that continues to the left starts at the right edge.
+pub(crate) fn from_start(owner: &exact_scene::Node, across: f32, most: f32) -> f32 {
+    if owner.flags & flag::LAYOUTRTL != 0 {
+        most - across
+    } else {
+        across
+    }
 }
 
 /// One painted frame, with what input is aimed at while it is shown.
@@ -144,6 +157,8 @@ pub struct Painted {
     pub covers: Option<fields::Covers>,
     #[cfg(feature = "pages")]
     pub pages: Vec<PageBox>,
+    #[cfg(feature = "desktop-video")]
+    pub video: Option<VideoBox>,
     /// The surface of the topmost dialog.
     #[cfg(feature = "dialogs")]
     pub card: Option<Rect>,
@@ -223,6 +238,8 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
     // A frame that paints only the exposed rows would miss the pages in the others.
     #[cfg(feature = "pages")]
     let eligible = eligible && painted.pages.is_empty();
+    #[cfg(feature = "desktop-video")]
+    let eligible = eligible && painted.video.is_none();
     if eligible && painted.rows.is_none() && painted.scrollers.len() == 1 {
         let port = painted.scrollers[0].node;
         let bounds = |n: &exact_scene::Node, _| extent::bounds(view, n);
@@ -509,6 +526,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         covers: None,
         #[cfg(feature = "pages")]
         pages: Vec::new(),
+        #[cfg(feature = "desktop-video")]
+        video: None,
         #[cfg(feature = "dialogs")]
         card: None,
         visited: 0,
@@ -587,6 +606,10 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             out.frame.fill(surface, SQUARE, Clip::to(surface), SCRIM);
             #[cfg(feature = "pages")]
             pages::retire(&mut out.pages);
+            #[cfg(feature = "desktop-video")]
+            if let Some(video) = &mut out.video {
+                video.covered = true;
+            }
             #[cfg(feature = "dialogs")]
             {
                 let own = palette.at(scene, view.companion, Some(id));
@@ -718,7 +741,7 @@ fn node<'scene, const HARDWARE: bool>(
         || (delegated
             && (menu
                 || matches!(kind, Kind::Canvas | Kind::Pressable)
-                || meta.is_some_and(|m| m.has_gesture || m.height_owner)));
+                || meta.is_some_and(|m| m.has_gesture || m.height_owner || m.motion.is_some())));
     // The corners of the node's own shape, and its padding edge if it has a border.
     let (mut radii, mut widths) = (SQUARE, [0; 4]);
     #[cfg(feature = "glass")]
@@ -800,8 +823,7 @@ fn node<'scene, const HARDWARE: bool>(
                 (iw, ih) = (w.into(), h.into());
             }
         }
-        let [x, y, w, h] = crate::frame::image_box(fit, rect.w, rect.h, iw, ih).map(|n| n as f32);
-        let dest = grid.rect(Rect::snap(rect.x as f32 + x, rect.y as f32 + y, w, h));
+        let dest = grid.rect(destination(rect, fit, iw, ih));
         let clip = grid.clip(from.clip);
         let tint = meta.and_then(|m| palette.tint(m.tint, m.tint_role));
         let shown = (mask.iter()).fold(clip.within(dest).rect, |r, (edge, _)| r.intersect(*edge));
@@ -832,19 +854,37 @@ fn node<'scene, const HARDWARE: bool>(
             (palette, label_ink()),
         );
     }
-    #[cfg(feature = "native-fields")]
+    #[cfg(any(feature = "native-fields", feature = "desktop-video"))]
     if alpha != 0
         && (source.is_some()
             || kind.drawn_by_role()
             || matches!(kind, Kind::Text | Kind::Svg)
-            || fill.is_some_and(fields::shows))
+            || fill.is_some_and(|p| shows(&palette.resolve(snapshot, id, *p))))
     {
         let drawn = rect.intersect(from.clip.rect);
+        #[cfg(feature = "native-fields")]
         if let Some(covers) = &mut out.covers {
             covers.add(drawn);
         }
         #[cfg(feature = "pages")]
         pages::cover(&mut out.pages, drawn);
+        #[cfg(feature = "desktop-video")]
+        if let Some(video) = &mut out.video {
+            video.cover(drawn);
+        }
+    }
+    #[cfg(feature = "desktop-video")]
+    if kind == Kind::Video && source.is_some() && alpha != 0 {
+        let (rect, radii) = inner(rect, radii, widths);
+        out.video = Some(VideoBox {
+            node: id,
+            rect,
+            clip: from.clip.within(rect),
+            radii,
+            alpha,
+            fit: meta.map_or(0, |m| m.object_fit),
+            covered: false,
+        });
     }
     #[cfg(feature = "pages")]
     if kind == Kind::WebView && alpha != 0 {
@@ -1040,12 +1080,12 @@ fn node<'scene, const HARDWARE: bool>(
                 .copied()
                 .unwrap_or(0.0)
                 .clamp(0.0, most);
-            #[cfg(feature = "pointing")]
             let wide = scroll_width(snapshot, &record);
             #[cfg(feature = "pointing")]
             let across = view.across.and_then(|all| all.get(&id));
-            #[cfg(feature = "pointing")]
-            let across = across.map_or(0., |x| x.clamp(0., wide));
+            #[cfg(not(feature = "pointing"))]
+            let across = None::<&f32>;
+            let across = from_start(&record, across.map_or(0., |x| x.clamp(0., wide)), wide);
             out.scrollers.push(Scroller {
                 node: id,
                 port: rect.intersect(from.clip.rect),
@@ -1060,10 +1100,10 @@ fn node<'scene, const HARDWARE: bool>(
                 // A native viewport moves its own backgrounds together with its children.
                 below.clip = Clip::to(Rect::default());
             } else {
+                below.origin.0 -= across.round();
                 below.origin.1 -= offset.round();
                 #[cfg(feature = "pointing")]
                 {
-                    below.origin.0 -= across.round();
                     below.edges = (Some(y), y + h + most - offset.round());
                 }
             }
@@ -1142,10 +1182,18 @@ fn node<'scene, const HARDWARE: bool>(
                 out.frame.fill(part, [(r, r); 4], clip, ink);
                 #[cfg(feature = "pages")]
                 pages::cover(&mut out.pages, bar.ink());
+                #[cfg(feature = "desktop-video")]
+                if let Some(video) = &mut out.video {
+                    video.cover(bar.ink());
+                }
             }
         }
     }
     if view.focus == Some(id) {
+        #[cfg(feature = "desktop-video")]
+        if let Some(video) = &mut out.video {
+            video.focus(rect);
+        }
         finish::<HARDWARE>(&mut out.frame, batch, native);
         let (rect, radii, clip) = (grid.rect(rect), grid.radii(radii), grid.clip(from.clip));
         if palette::REVERSED && kind.drawn_by_role() && kind != Kind::Range && !covered {
@@ -1154,6 +1202,19 @@ fn node<'scene, const HARDWARE: bool>(
             native.focus(&mut out.frame, rect, radii, clip, palette);
         }
     }
+}
+
+fn destination(rect: Rect, fit: u32, iw: f64, ih: f64) -> Rect {
+    let [x, y, w, h] = crate::frame::image_box(fit, rect.w, rect.h, iw, ih).map(|n| n as f32);
+    Rect::snap(rect.x as f32 + x, rect.y as f32 + y, w, h)
+}
+
+#[cfg(any(feature = "native-fields", feature = "desktop-video"))]
+/// Whether a box leaves pixels of its own.
+fn shows(paint: &Paint) -> bool {
+    paint.background_light & 255 != 0
+        || paint.background_dark & 255 != 0
+        || [paint.top, paint.right, paint.bottom, paint.left] != [0.; 4]
 }
 
 fn corners(paint: &Paint) -> Radii {

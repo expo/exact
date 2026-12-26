@@ -36,11 +36,13 @@ fn the_shared_host_restores_persisted_state() {
         "exact_composition",
         "exact_field_length",
         "exact_date_input",
+        "exact_color_input",
         "exact_file_input",
         "exact_file_cancel",
         "exact_interest",
         "exact_text_popover",
         "exact_geometry_observers",
+        "exact_advisory",
     ] {
         assert_eq!(
             flags.matches(&format!("'{flag}'")).count(),
@@ -48,7 +50,7 @@ fn the_shared_host_restores_persisted_state() {
             "{flag} in {flags}"
         );
     }
-    for ios in ["advisory", "key_routes", "section_reorder"] {
+    for ios in ["key_routes", "section_reorder"] {
         assert!(!flags.contains(&format!("exact_{ios}")), "{flags}");
     }
     assert!(!flags.contains("EXACT_CORE_LINKS"));
@@ -56,14 +58,91 @@ fn the_shared_host_restores_persisted_state() {
 
 #[test]
 fn seeded_a_dedicated_host_survives_an_edit_that_uses_another_feature() {
+    // The shared host does not keep the screen awake and has no text that wraps anywhere.
+    edits_keep_the_host("exact_wakelock", |app| app.archive_plan.wakelock = true);
+    edits_keep_the_host("tier2-text", |app| {
+        (app.tier2, app.archive_plan.tier2) = (true, true)
+    });
+}
+
+#[test]
+fn the_first_compile_of_a_dedicated_host_names_what_the_shared_host_lacks() {
+    let core = tempfile::tempdir().unwrap();
+    let report = serde_json::json!({"missing": ["core.tier2", "launch", "tier2"]});
+    let why = super::compatibility::first_compile(&report, core.path()).unwrap();
+    assert!(why.ends_with(": launch, tier2"), "{why}");
+    std::fs::create_dir(core.path().join("rust-core-dynamic")).unwrap();
+    assert!(super::compatibility::first_compile(&report, core.path()).is_none());
+}
+
+/// What an author is likely to add in an afternoon (LLP 1172.008.002 D1).
+#[test]
+fn the_shared_host_opens_an_app_with_app_ts_copied_text_and_sounds() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).unwrap();
+    std::fs::create_dir(dir.join("assets")).unwrap();
+    std::fs::copy(
+        super::root().join("semantics/corpus/actions/assets/tick.wav"),
+        dir.join("assets/chime.wav"),
+    )
+    .unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.trial","name":"Trial"},"grants":["clipboard.write"]}"#,
+    );
+    write("app.ts", "export const shout = (word: string) => word;");
+    write(
+        "app.contract",
+        "sound \"assets/chime.wav\"
+component App:
+  resource loud = shout(\"a\") as shape string else empty()
+  action go:
+    copyText(\"a\")
+    playSound(\"assets/chime.wav\")
+  view:
+    button `${loud}` press=go
+",
+    );
+    let app = super::compile_presented_app(dir, None, false).unwrap();
+    let config = MacosAppConfig::defaults_for("trial");
+    let (compatible, report) = super::compatibility::requirements(&app, &config, dir, false);
+    let needs: Vec<_> = report["required"].as_array().unwrap().iter().collect();
+    for need in ["core.ibex_carrier", "core.clipboard_writer", "core.sounds"] {
+        assert!(needs.iter().any(|name| *name == need), "{need}");
+    }
+    assert!(compatible, "{}", report["missing"]);
+    // Its worker and player find out from the bundle whether the app has code and sounds.
+    let (_, swift) = emit_links(&dynamic_dev_selection(&config.minimum_os));
+    assert!(swift.contains("macDeliveryIbc == nil { return true }"));
+    assert!(swift.contains("macDeliveryIbc == nil { return macEditsSettled(host) }"));
+    assert!(swift.contains("forResource: \"sounds\""));
+    let (_, release) = emit_links(&select_for_plan(&app.plan, &config, true));
+    assert!(!release.contains("macDeliveryIbc == nil") && !release.contains("\"sounds\""));
+}
+
+/// `exact build macos` then links the archive that `exact dev macos` has compiled.
+#[test]
+fn an_app_that_the_shared_host_can_open_has_the_archive_of_that_host() {
+    let config = MacosAppConfig::defaults_for("trial");
+    let host = dynamic_dev_selection(&config.minimum_os);
+    for view in ["text \"{n}\"", "input aria-label=\"Name\" value=\"\""] {
+        let mut app = select("", view);
+        assert!(app.widen(&config));
+        let recipe = |app| recipe_args(app, None).unwrap();
+        assert_eq!(recipe(&app), recipe(&host), "{view}");
+    }
+}
+
+fn edits_keep_the_host(needs: &str, add: impl Fn(&mut SelectedPlan)) {
+    let config = MacosAppConfig::defaults_for("trial");
     let build = |view: &str| {
         let mut app = select("", view);
-        // The app runs app.ts, which the shared host has no runtime for.
-        app.archive_plan.ibex_carrier = true;
+        add(&mut app);
         let narrow = recipe_args(&app, None).unwrap();
-        app.widen(crate::DEFAULT_MIN_OS);
+        assert!(app.widen(&config), "{needs} compiles for its plan");
         let recipe = recipe_args(&app, None).unwrap();
-        assert!(recipe.iter().any(|arg| arg.contains("ibex-carrier")));
+        assert!(recipe.iter().any(|arg| arg.contains(needs)));
         (narrow, (recipe, emit_links(&app)))
     };
     let (narrow, wide) = build("text \"{n}\"");
@@ -171,26 +250,84 @@ fn a_passkey_app_runs_in_development_without_its_entitlement() {
     assert!(product.signed && product.entitlements_path.is_none());
 }
 
+/// The widened host takes its links from no plan, so only a launch shows that they serve the text.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds and opens a development app with Xcode"]
+fn a_widened_host_opens_text_that_wraps_anywhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("wrap");
+    std::fs::create_dir(&app).unwrap();
+    let view = "text \"unbreakable\" overflow-wrap=\"anywhere\" width=40";
+    let source = format!("component App:\n  view:\n    {view}\n");
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    let product =
+        super::build_dev_generation_observing(&app, &dir.path().join("out"), Some(1), None)
+            .unwrap();
+    let report = dir.path().join("report.json");
+    let run = std::process::Command::new(&product.executable)
+        .args(["--exact-background", "--exact-exit-after-probe"])
+        .arg("--exact-probe")
+        .arg(&report)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "{stderr}");
+    assert!(std::fs::read_to_string(report)
+        .unwrap()
+        .contains("unbreakable"));
+}
+
+/// The text needs a host of its own, which `exact dev` compiles without the shared host's check.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_development_host_of_its_own_refuses_what_check_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("own");
+    std::fs::create_dir(&app).unwrap();
+    let source = "component App:\n  view:\n    column:\n      text \"unbreakable\" overflow-wrap=\"anywhere\"\n      view filter=\"hue-rotate(20deg)\"\n";
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    let refused =
+        super::build_dev_generation_observing(&app, &dir.path().join("out"), Some(1), None)
+            .unwrap_err()
+            .to_string();
+    assert!(refused.contains("style.filter"), "{refused}");
+}
+
 /// The shared host links more of the Swift than any app here, so no build of an app checks it.
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "typechecks all the Swift of the shared development host"]
 fn the_shared_host_typechecks() {
+    typechecks(&dynamic_dev_selection(crate::DEFAULT_MIN_OS));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "typechecks all the Swift of the development host with the full text engine"]
+fn the_host_of_an_app_with_the_full_text_engine_typechecks() {
+    let view = "text \"unbreakable\" overflow-wrap=\"anywhere\" width=40";
+    let mut host = select("", view);
+    assert!(host.tier2 && host.widen(&MacosAppConfig::defaults_for("trial")));
+    typechecks(&host);
+}
+
+#[cfg(target_os = "macos")]
+fn typechecks(host: &SelectedPlan) {
     let work = tempfile::tempdir().unwrap();
     let work = work.path();
-    let host = dynamic_dev_selection(crate::DEFAULT_MIN_OS);
-    super::write_host_headers(work, &host, emit_links(&host), true).unwrap();
+    super::write_host_headers(work, host, emit_links(host), true).unwrap();
     let sdk = super::strings(&["--sdk", "macosx", "--show-sdk-path"]);
     let sdk = super::sdk_tool("xcrun", &sdk).unwrap();
     let triple = super::swift_target_triple(crate::DEFAULT_MIN_OS);
     let mut args = super::swift_driver(&triple, &sdk);
-    args.extend(super::swift_imports(work));
-    args.extend(super::strings(&[
-        "-typecheck",
-        "-suppress-warnings",
-        "-D",
-        "CAPTURED_SHOWN",
+    super::clipboard::attach(work, &sdk, &triple, work, &mut args, None).unwrap();
+    args.extend(super::path_args([
+        super::root().join("apple/clipboard/ClipboardCommands.swift")
     ]));
-    args.extend(super::path_args(super::host_sources(&host, work, false)));
+    args.extend(super::swift_imports(work));
+    args.extend(super::strings(&["-typecheck", "-suppress-warnings"]));
+    args.extend(super::swift_defines(host));
+    args.extend(super::path_args(super::host_sources(host, work, true)));
     super::run_swift(&args, work).unwrap();
 }

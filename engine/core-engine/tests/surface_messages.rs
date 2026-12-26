@@ -193,6 +193,101 @@ fn taps_and_a_timer_share_one_fifo() {
     .unwrap();
 }
 
+fn node(engine: &mut CoreEngine, test_id: &str) -> u32 {
+    let test_id = test_id.into();
+    match engine.sync(Question::Find { test_id }) {
+        Ok(Answered::Node(Some(node))) => node,
+        found => panic!("no node: {found:?}"),
+    }
+}
+
+/// Each argument's name, type and value.
+fn args(engine: &CoreEngine, node: u32) -> Vec<(String, String, Vec<u8>)> {
+    let generation = engine.node_generation(node).unwrap();
+    assert_eq!(engine.surface_args(node, generation + 1), None);
+    let bytes = engine.surface_args(node, generation).unwrap();
+    let (mut fields, mut rest) = (vec![], &bytes[..]);
+    while let Some((length, tail)) = rest.split_first_chunk() {
+        let (field, tail) = tail.split_at(u32::from_le_bytes(*length) as usize);
+        fields.push(field.to_vec());
+        rest = tail;
+    }
+    let text = |bytes: &Vec<u8>| String::from_utf8(bytes.clone()).unwrap();
+    let rows = fields.chunks(3);
+    rows.map(|row| (text(&row[0]), text(&row[1]), row[2].clone()))
+        .collect()
+}
+
+#[test]
+fn a_surface_gets_the_arguments_of_its_own_canvas_after_each_turn() {
+    let source = r#"type Row = {
+  id: string,
+  level: number,
+}
+
+component App:
+  state level = 0.25
+  state rows: Row[] = [Row(id="own", level=0.25)]
+  action raise:
+    level = 0.75
+    rows = [Row(id="own", level=0.75)]
+  view:
+    column:
+      Gauge(level=level, side="alone")
+      for row in ["left", "right"] key=row:
+        canvas surface=meter(level=level, side=row, on=true) width=20 height=20 testId=row
+      for row in ["inner"] key=row:
+        Gauge(level=level, side=row)
+      for row in rows key=row.id:
+        canvas surface=meter(level=row.level, side=row.id, on=true) width=20 height=20 testId=row.id
+      button "Raise" press=raise testId="raise"
+
+component Gauge(level: number, side: string):
+  view:
+    canvas surface=meter(level=level, side=side, on=true) width=20 height=20 testId=side
+"#;
+    let mut engine = boot_plan(contract::compile(source).unwrap());
+    let sides = ["alone", "left", "right", "inner", "own"];
+    let nodes = sides.map(|test_id| node(&mut engine, test_id));
+    for level in [0.25f64, 0.75] {
+        for (node, side) in nodes.into_iter().zip(sides) {
+            let expected = [
+                ("level", "number", level.to_le_bytes().to_vec()),
+                ("side", "string", side.into()),
+                ("on", "boolean", vec![]),
+            ]
+            .map(|(name, kind, value)| (name.into(), kind.into(), value));
+            assert_eq!(args(&engine, node), expected);
+        }
+        tap(&mut engine, "raise");
+    }
+}
+
+#[test]
+fn touch_action_says_which_scrolls_a_canvas_leaves_to_the_page() {
+    let source = r#"component App:
+  view:
+    column:
+      canvas surface=meter() width=20 height=20 testId="all"
+      canvas surface=meter() width=20 height=20 touch-action="none" testId="none"
+      canvas surface=meter() width=20 height=20 touch-action="auto" testId="auto"
+      canvas surface=meter() width=20 height=20 touch-action="pan-x" testId="across"
+      canvas surface=meter() width=20 height=20 touch-action="pan-y" testId="down"
+"#;
+    let mut engine = boot_plan(contract::compile(source).unwrap());
+    for (test_id, pans) in [
+        ("all", None),
+        ("none", None),
+        ("auto", Some(3)),
+        ("across", Some(1)),
+        ("down", Some(2)),
+    ] {
+        let node = node(&mut engine, test_id);
+        let generation = engine.node_generation(node).unwrap();
+        assert_eq!(engine.surface_pans(node, generation), pans, "{test_id}");
+    }
+}
+
 #[test]
 fn chronobounce_post_message_drains_fifo_and_surface_updates_hud() {
     let mut engine = boot_contract("../../apps/chronobounce/app.contract");

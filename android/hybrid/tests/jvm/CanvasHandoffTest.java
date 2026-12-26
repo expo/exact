@@ -2,8 +2,6 @@ package exact.android;
 
 import android.content.Context;
 import android.content.res.AssetManager;
-import android.graphics.Canvas;
-import android.graphics.RenderNode;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -23,13 +21,14 @@ final class CanvasHandoffTest {
         public boolean halfway() { return halfway; }
     }
 
-    private final ScrollContext context = new ScrollContext();
+    final ScrollContext context = new ScrollContext();
     final SceneState scene = new SceneState();
     final SceneNode list = new SceneNode(3);
     final ExactCanvasView canvas;
     private final List<Float> reports = new ArrayList<>();
     private final List<Float> moves = new ArrayList<>();
     private final List<Integer> commits = new ArrayList<>();
+    private final List<String> rests = new ArrayList<>();
     private final List<String> presses = new ArrayList<>();
     private long time;
 
@@ -82,6 +81,7 @@ final class CanvasHandoffTest {
                 (rev, id, gen, kind, value) -> {
                     if (kind == 0) presses.add(value);
                     else commits.add(kind);
+                    if (kind == 255) rests.add(value);
                     return Unit.INSTANCE;
                 },
                 () -> { moves.add(list.getReportOffset()); return Unit.INSTANCE; });
@@ -474,6 +474,86 @@ final class CanvasHandoffTest {
         horizontalDrag(180);
         scrollFrame(false);
         expect(list.getScrollX() == 200, "second horizontal stop");
+    }
+
+    // The end of each movement carries the offset that says whether Delete shows.
+    private void rowSwipe() {
+        list.setContentHeight(700);
+        list.setContentWidth(496);
+        list.scrollFlags = 2 | 16;
+        enableSnap();
+        snapArea(4, 0, false);
+        snapArea(5, 400, false);
+        horizontalDrag(20);
+        scrollFrame(false);
+        expect(rests.equals(List.of("0.0/96.0")), "a short drag goes back " + rests);
+        horizontalDrag(80);
+        expect(rests.size() == 1, "said that Delete shows while it moved " + rests);
+        scrollFrame(false);
+        expect(rests.equals(List.of("0.0/96.0", "96.0/96.0")), "Delete shows " + rests);
+        sendAt(ACTION_DOWN, 7, 300, 300, -1, 0, 0, 0);
+        sendAt(ACTION_UP, 7, 300, 300, -1, 0, 0, 0);
+        expect(rests.size() == 2 && list.getScrollX() == 96, "a tap left the row as it was " + rests);
+        sendAt(ACTION_DOWN, 7, 200, 300, -1, 0, 0, 0);
+        sendAt(ACTION_MOVE, 7, 296, 300, -1, 0, 0, 0);
+        sendAt(ACTION_UP, 7, 296, 300, -1, 0, 0, 0);
+        scrollFrame(false);
+        expect(rests.equals(List.of("0.0/96.0", "96.0/96.0", "0.0/96.0")), "Delete is hidden " + rests);
+        horizontalDrag(80);
+        scrollFrame(false);
+        // The app closes a row that it keeps by writing the offset.
+        rests.clear();
+        write(list, 4, 0);
+        expect(rests.equals(List.of("0.0/96.0")), "a written offset owes one end " + rests);
+    }
+
+    private void write(SceneNode node, int axis, float offset) {
+        scene.setRevision(scene.getRevision() + 1);
+        var write = SceneMetadataKt.readScrollRequest(scene, node, axis, ByteBuffer.allocate(4).putFloat(offset).flip());
+        SceneMetadataKt.applyScrollBounds(node, null, write, false);
+        canvas.applyAuthoredScroll$main();
+        canvas.onSceneUpdated();
+    }
+
+    // An offset that the app writes while another scroller moves ends with that movement.
+    private void writeDuringScroll(boolean wheel) {
+        list.scrollFlags = 0;
+        var row = new SceneNode(5);
+        row.setParentId(3);
+        row.setKind(KIND_SCROLL);
+        row.setFlags(FLAG_SCROLLS);
+        row.setY(600);
+        row.setWidth(400);
+        row.setHeight(48);
+        row.setContentWidth(496);
+        row.setContentHeight(48);
+        row.scrollFlags = 2 | 16;
+        row.setScrollX(96);
+        list.setChildren(new int[]{5});
+        scene.getNodes().put(5, row);
+        if (wheel) wheel(-40);
+        else {
+            owner(ACTION_DOWN, 316);
+            owner(ACTION_MOVE, 260);
+        }
+        write(row, 4, 0);
+        expect(rests.isEmpty() && list.getScrollY() == 40, "said an end while the list moved " + rests);
+        if (wheel) canvas.stopScroll$main(true, false);
+        else canvas.cancelActiveInteractionForPredictiveBack$main();
+        expect(rests.equals(List.of("0.0/96.0")), "the stop lost the row's end " + rests);
+    }
+
+    private void writeStopsItsOwnScroll(boolean wheel) {
+        list.scrollFlags = 16;
+        VelocityTracker.yForTest.put(7, -1200f);
+        if (wheel) wheel(-40);
+        else {
+            drag();
+            owner(ACTION_UP, 260);
+            expect(canvas.frameForTest != null, "missing fling");
+        }
+        write(list, 8, 10);
+        expect(rests.equals(List.of("10.0/300.0")), "a written offset owes one end " + rests);
     }
 
     // A wheel run counts the stops from its own start, not from the start of an earlier drag.
@@ -1022,51 +1102,10 @@ final class CanvasHandoffTest {
     // The video host subscribes even when no native view is linked.
     static final class StylePlayback {
         public static void main(String[] args) {
-            new CanvasHandoffTest(false).fadeOverlay(KIND_VIDEO, true);
-            new CanvasHandoffTest(false).fadeOverlay(KIND_VIDEO, false);
+            new FadedHolesTest(new CanvasHandoffTest(false)).fadeOverlay(KIND_VIDEO, true);
+            new FadedHolesTest(new CanvasHandoffTest(false)).fadeOverlay(KIND_VIDEO, false);
             contact().mirroredRows();
             new CanvasHandoffTest(false).stylePlayback();
-        }
-    }
-
-    private void fadeOverlay(int kind, boolean ancestor) {
-        var box = scene.getNodes().get(1);
-        list.setKind(kind);
-        list.setFlags(0);
-        var fading = ancestor ? box : list;
-        var timing = new CanvasTiming(0, 1, 0.2f, 0, 0, 0, 0);
-        fading.setMotion$main(new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0, 0, null, 0, 1));
-        scene.getMotionIds$main().add(fading.getId());
-        SceneMetadataKt.rebuildGestureAncestors(scene);
-        if (kind == KIND_VIDEO) {
-            canvas.setVideoAncestorCheck(id -> id == 1);
-            canvas.setVideoVisibleCheck$main(id -> ExactVideoHost.Companion.projectVideoGeometry(
-                    scene, list, 0, canvas::gestureTransform$main) != null);
-            canvas.setVideoPreLayerPunch((c, node, w, h, d, vh, hidden, transform, punch) -> {
-                VideoGeometryKt.punchMediaDescendants(c, scene, node, w, h, d, vh, hidden,
-                        transform, canvas.getVideoAncestorCheck(), punch, 0);
-                return Unit.INSTANCE;
-            });
-        } else {
-            canvas.setNativeViewAncestorCheck$main(id -> id == 1 && fading.getOpacity() > 0);
-            canvas.setNativeViewPunchClipOut$main((c, id, d, w, h) ->
-                    fading.getOpacity() > 0 ? -1 : ExactCanvasView.PUNCH_SKIP_HIDDEN);
-            canvas.setNativeViewPreLayerPunch$main((c, node, w, h, d, vh, hidden, transform, punch) ->
-                    punch.invoke(c, list, list.getWidth(), list.getHeight()));
-        }
-        scene.setGesturesVersion(1);
-        canvas.syncGesturesFromScene$main();
-        var sample = canvas.gestureTransform$main(fading.getId());
-        // Fade out, reverse midway, then fade in from zero with a delay.
-        for (float[] frame : new float[][]{{0, 1}, {0, .5f}, {1, .5f}, {0, 0}, {1, 0}, {1, .5f}, {1, 1}}) {
-            fading.setOpacity(frame[0]);
-            sample.setOpacityOverride(frame[1]);
-            var draw = new android.graphics.Canvas();
-            canvas.draw(draw);
-            boolean open = draw.ops.stream().takeWhile(op -> !op.op.equals("saveLayerAlpha")).anyMatch(op -> op.isClear);
-            boolean closed = draw.ops.stream().noneMatch(op -> op.isClear);
-            expect(frame[0] == 0 ? closed : open,
-                    "overlay " + kind + " ancestor=" + ancestor + " target=" + frame[0] + " sample=" + frame[1] + draw.ops);
         }
     }
 
@@ -1115,7 +1154,7 @@ final class CanvasHandoffTest {
             host.bindings.put(4, binding);
 
             var timing = new CanvasTiming(0, 1, 0, 0, 0, 0, 0);
-            box.setMotion$main(new CanvasMotion(0, 0, 0, 120, 60, 3, timing, null, timing, 0, 0, 0, null, 0, 3));
+            box.setMotion$main(new CanvasMotion(0, 0, 0, 120, 60, 3, timing, null, timing, 0, 0, 0, null, 0, 3, null));
             scene.getMotionIds$main().add(1);
             scene.setGesturesVersion(1);
             Native.style = new double[]{0, 0, 1, 0, 1, Double.NaN, 0, 0, 1};
@@ -1205,7 +1244,7 @@ final class CanvasHandoffTest {
         expect(Native.received.equals(List.of("3:-1:1.0", "0:-1:0.0", "2:-1:5.0")), "missing initial style values");
         Native.received.clear();
         box.setOpacity(0);
-        box.setMotion$main(new CanvasMotion(0, 0, 0, 20, 10, 1, null, timing, timing, 50, 25, 0, timing, 375, 1));
+        box.setMotion$main(new CanvasMotion(0, 0, 0, 20, 10, 1, null, timing, timing, 50, 25, 0, timing, 375, 1, null));
         list.setKind(KIND_BOX);
         list.setFlags(0);
         list.setBgColor(0x40ff0000);
@@ -1263,113 +1302,11 @@ final class CanvasHandoffTest {
         expect(video.equals(List.of(120f)), "video missed the endpoint");
     }
 
-    /** The holes in the page, then in each recording, for a view in a faded row of a list on a faded page. */
-    private List<Long> holesOfFadedPage(boolean stretched, boolean still) {
-        var view = new SceneNode(4);
-        view.setKind(KIND_NATIVE_VIEW);
-        view.setParentId(5);
-        view.setWidth(100);
-        view.setHeight(40);
-        var row = new SceneNode(5);
-        row.setParentId(3);
-        row.setWidth(100);
-        row.setHeight(40);
-        row.setOpacity(0.5f);
-        row.setChildren(new int[]{4});
-        scene.getNodes().put(4, view);
-        scene.getNodes().put(5, row);
-        list.setChildren(new int[]{5});
-        scene.getNodes().get(1).setOpacity(0.5f);
-        canvas.setNativeViewAncestorCheck$main(id -> id == 1 || id == 3 || id == 5);
-        canvas.setNativeViewPunchClipOut$main((target, id, density, w, h) -> -1);
-        canvas.setNativeViewPreLayerPunch$main((target, node, w, h, density, height, lifted, transform, punch) -> {
-            punch.invoke(target, view, 100f, 40f);
-            return Unit.INSTANCE;
-        });
-        if (still) canvas.getEdges$main().setBehind(List.of(id -> id == 3));
-        drag();
-        context.edgeStretched = stretched;
-        var frame = new ArrayList<Canvas>();
-        frame.add(new Canvas() {
-            @Override public boolean isHardwareAccelerated() { return true; }
-            @Override public void drawRenderNode(RenderNode node) { frame.add(node.recorded); }
-        });
-        SdkLevel.at(31, () -> canvas.draw(frame.get(0)));
-        return frame.stream().map(c -> c.ops.stream().filter(op -> op.isClear).count()).toList();
-    }
-
-    private static void stretchedList() {
-        // One hole before the page's layer opens, one before the row's, and one for the view.
-        expectHoles(List.of(3L), new CanvasHandoffTest().holesOfFadedPage(false, false), "at rest");
-        expectHoles(List.of(0L, 1L), new CanvasHandoffTest().holesOfFadedPage(true, false), "stretched");
-        expectHoles(List.of(3L), new CanvasHandoffTest().holesOfFadedPage(true, true), "a list that stays still");
-    }
-
-    private static void expectHoles(List<Long> expected, List<Long> actual, String when) {
-        if (!expected.equals(actual)) throw new AssertionError(when + ": holes " + actual + ", expected " + expected);
-    }
-
     // Run this subset against the canvas built without list placement.
     static final class PlainFling {
         public static void main(String[] args) {
             CanvasContactTest.plain();
             for (var change : FlingChange.values()) new CanvasHandoffTest(false).flingWithReportInFlight(change);
-        }
-    }
-
-    // The ripple draws on a layer of its own, at the place of the press.
-    private void rippleWhileItsPanelMoves() {
-        try {
-            var field = ExactCanvasView.class.getDeclaredField("ripple");
-            field.setAccessible(true);
-            var ripple = (PressRipple) field.get(canvas);
-            var panel = scene.getNodes().get(1);
-            owner(ACTION_DOWN, 300);
-            panel.setLayoutSample$main(new double[]{0, 0, 400, 800});
-            canvas.layoutFrame$main();
-            expect(ripple.getTargetId() == 3, "a panel that grows below its button dropped the ripple");
-            panel.setLayoutSample$main(new double[]{0, 20, 400, 800});
-            canvas.layoutFrame$main();
-            expect(ripple.getTargetId() == 0, "the ripple stayed where the button was");
-        } catch (ReflectiveOperationException e) {
-            throw new AssertionError(e);
-        }
-    }
-
-    private void boundsInsideAMovingPanel() {
-        var panel = scene.getNodes().get(1);
-        panel.setBorderRight(1);
-        panel.setBorderBottom(1);
-        panel.setClipEnabled(true);
-        panel.setClipW(399);
-        panel.setClipH(699);
-        var button = new SceneNode(4);
-        button.setKind(KIND_BOX);
-        button.setParentId(1);
-        button.setFlags(FLAG_PRESSABLE);
-        button.setLabel("Close");
-        button.setX(10);
-        button.setY(40);
-        button.setWidth(200);
-        button.setHeight(40);
-        panel.setChildren(new int[]{4});
-        scene.getNodes().put(4, button);
-        panel.setLayoutSample$main(new double[]{0, 0, 120, 62});
-        canvas.layoutFrame$main();
-        var bounds = new android.graphics.Rect();
-        canvas.getAccessibilityNodeProvider().createAccessibilityNodeInfo(4).getBoundsInScreen(bounds);
-        expect(bounds.equals(new android.graphics.Rect(10, 40, 119, 61)), "bounds inside a moving panel " + bounds);
-    }
-
-    private static void rippleHostReportsItsFrames() {
-        for (boolean hardware : new boolean[]{true, false}) {
-            var view = new android.view.View(new Context());
-            view.hardwareForTest = hardware;
-            int[] queued = {0};
-            new ViewRippleHost(view).invalidate(() -> queued[0]++);
-            if (queued[0] != (hardware ? 0 : 1)) throw new AssertionError("only a software frame is taken as queued");
-            view.getViewTreeObserver().dispatchFrameCommitForTest();
-            if (queued[0] != 1) throw new AssertionError("a frame reports once that it is queued: " + queued[0]);
         }
     }
 
@@ -1409,17 +1346,19 @@ final class CanvasHandoffTest {
         sliders();
         selections();
         FrameDocumentTest.mount(new CanvasHandoffTest(false).canvas);
+        new FrameFitTest(new CanvasHandoffTest(false)).run();
+        FrameTabsTest.mount(new CanvasHandoffTest(false).canvas);
         new CanvasHandoffTest().sheetPress();
         var focused = new CanvasHandoffTest(false);
         focused.expect(!focused.canvas.getDefaultFocusHighlightEnabled(), "a focused canvas darkens the page");
         new CanvasHandoffTest().detachBreaksClickCount();
-        rippleHostReportsItsFrames();
-        new CanvasHandoffTest(false).rippleWhileItsPanelMoves();
-        new CanvasHandoffTest(false).boundsInsideAMovingPanel();
+        MovingPanelTest.rippleHostReportsItsFrames();
+        new MovingPanelTest(new CanvasHandoffTest(false)).rippleWhileItsPanelMoves();
+        new MovingPanelTest(new CanvasHandoffTest(false)).boundsInsideAMovingPanel();
         ScaledField.run();
-        new CanvasHandoffTest(false).fadeOverlay(KIND_NATIVE_VIEW, true);
-        new CanvasHandoffTest(false).fadeOverlay(KIND_NATIVE_VIEW, false);
-        stretchedList();
+        new FadedHolesTest(new CanvasHandoffTest(false)).fadeOverlay(KIND_NATIVE_VIEW, true);
+        new FadedHolesTest(new CanvasHandoffTest(false)).fadeOverlay(KIND_NATIVE_VIEW, false);
+        FadedHolesTest.stretchedList();
         for (var change : DragChange.values()) new CanvasHandoffTest().changedDuringDrag(change);
         for (boolean cancel : new boolean[]{false, true}) {
             new CanvasHandoffTest().fadeDuringDrag(false, cancel);
@@ -1459,6 +1398,11 @@ final class CanvasHandoffTest {
         new CanvasHandoffTest().snapAfterCancel();
         new CanvasHandoffTest().horizontalSnap();
         new CanvasHandoffTest(false).interruptedHorizontalSnap();
+        new CanvasHandoffTest(false).rowSwipe();
+        for (var wheel : List.of(false, true)) {
+            new CanvasHandoffTest(false).writeDuringScroll(wheel);
+            new CanvasHandoffTest(false).writeStopsItsOwnScroll(wheel);
+        }
         new CanvasHandoffTest(false).wheelAfterSnappedDrag();
         for (var action : Interruption.values()) new CanvasHandoffTest(false).interruptedSnap(action);
         new CanvasHandoffTest().sheetOverCoveredPage();

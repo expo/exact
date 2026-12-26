@@ -11,7 +11,7 @@ private final class MacWorldWake {
   init(_ view: MacWorldView) {
     let s = DispatchSource.makeUserDataAddSource(queue: .main)
     s.setEventHandler { [weak view] in
-      MainActor.assumeIsolated { view?.drainOutputs() }
+      MainActor.assumeIsolated { view?.drainWorldOutputs() }
     }
     s.resume()
     self.source = s
@@ -23,7 +23,7 @@ private final class MacWorldWake {
 }
 
 @MainActor
-final class MacWorldView: NSView, WorldGamepadHost {
+class MacWorldView: NSView, WorldGamepadHost {
   var surfaceName = ""
   var onRecord: ((String) -> Void)?
   var onRefusal: ((String) -> Void)?
@@ -188,7 +188,7 @@ final class MacWorldView: NSView, WorldGamepadHost {
       enableMacWorldSnapshot(mounted, offscreenProbe: Self.isOffscreenBackgroundProbe)
     }
     if let window { reportWindow(window) }
-    drainOutputs()
+    drainWorldOutputs()
   }
 
   private func reportWindow(_ window: NSWindow) {
@@ -399,7 +399,7 @@ final class MacWorldView: NSView, WorldGamepadHost {
     return (code, bit == 0 ? flags.contains(.capsLock) : flags.rawValue & bit != 0)
   }
 
-  func drainOutputs() {
+  func drainWorldOutputs() {
     guard let handle else { return }
     if gamepads.attachIfReady(self) {
       // The first focus notification may have preceded input readiness.

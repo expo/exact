@@ -14,12 +14,16 @@ mod gestures;
 mod ground_fills;
 #[path = "hints.rs"]
 mod hints;
+#[path = "motion.rs"]
+mod motion;
 #[path = "row_program.rs"]
 mod row_program;
 #[path = "schemes.rs"]
 mod schemes;
 #[path = "semantics.rs"]
 mod semantics;
+#[path = "sets.rs"]
+mod sets;
 
 #[test]
 fn seeded_modal_suspend_keeps_the_page_and_retires_the_dialog() {
@@ -74,6 +78,64 @@ fn seeded_button_owns_its_swatch_and_leaves_the_canvas_clear() {
     assert_eq!(swatch.background.unwrap().background_light, 0xff4f27ff);
     assert_eq!(base.frame.pixel(10, 10), base.frame.pixel(190, 10));
     assert_eq!(base.frame.pixels.len(), 1);
+}
+
+#[test]
+fn a_control_draws_its_caption_in_the_captions_language() {
+    let plan = contract::compile(
+        r#"component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column lang="ko":
+      button "骨" testId="plain" press=add
+      button testId="symbol" press=add lang="ja":
+        image "symbol:home"
+        text "骨"
+      button testId="own" appearance="none" press=add:
+        text "骨" lang="zh-Hans"
+"#,
+    )
+    .unwrap();
+    let mut host: Host = Host::boot(plan, "/", (), (), (300, 200)).unwrap();
+    host.frame().unwrap();
+    for whole in [false, true] {
+        let (_, controls, _) = project::<false>(
+            &mut Vec::new(),
+            &host.surface(),
+            None,
+            &Visits::default(),
+            false,
+            &HashMap::new(),
+            Pictures {
+                whole,
+                ..Default::default()
+            },
+            #[cfg(feature = "world-trial")]
+            &mut Receipt::default(),
+        )
+        .unwrap();
+        let drawn = |id: &str| {
+            let node = host.find(id).unwrap();
+            // The presenter composes a custom button's text apart from its box.
+            let shows = |c: &&Control| c.title == "骨";
+            let own = controls.iter().find(|c| c.target.node == node);
+            let text = host.snapshot().item(node).unwrap().children[0];
+            let control = own.filter(shows).unwrap_or_else(|| {
+                let text = controls.iter().find(|c| c.target.node == text);
+                text.filter(shows).unwrap()
+            });
+            let attributes = text::attrs(control);
+            attributes.attributes().into_iter().find_map(|a| {
+                let language = a.downcast_ref::<pango::AttrLanguage>()?.value();
+                Some(language.to_string())
+            })
+        };
+        for (id, tag) in [("plain", "ko"), ("symbol", "ja"), ("own", "zh-hans")] {
+            assert_eq!(drawn(id).as_deref(), Some(tag), "{id}, whole: {whole}");
+        }
+    }
 }
 
 #[test]

@@ -35,6 +35,7 @@ pub use capsec::{
 };
 pub use carrier::{IbexAppCarrier, IbexCarrierWorker, LocalCall, LocalRequest};
 mod clock;
+pub mod download;
 mod faults;
 mod host;
 mod runtime;
@@ -150,6 +151,33 @@ pub fn verify_ibc_bytes(bytes: &[u8]) -> Result<(), RuntimeFault> {
 /// The `net.fetch` grant lines a verified module carries for its HTTP capability.
 pub fn fetch_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
     verified_module(bytes).map(|module| module.fetch)
+}
+
+/// Whether the grants of a module let it send plain HTTP, to this device or to one on the local
+/// network (LLP 1133.036 D5). An address there needs a grant of its own, so one that gives only
+/// names or a scheme reaches neither.
+pub fn grants_plain_http(bytes: &[u8]) -> Result<bool, RuntimeFault> {
+    use exact_grants::{is_local_network, FetchTarget, Grant, GrantSet, Origin};
+    let grants = GrantSet::parse(&fetch_grants(bytes)?.join("\n"))
+        .map_err(|detail| RuntimeFault::InvalidBytecode { detail })?;
+    let plain = |origin: &Origin| {
+        let address = origin
+            .host
+            .trim_matches(['[', ']'])
+            .parse::<std::net::IpAddr>();
+        origin.scheme == "http" && address.is_ok() && is_local_network(&origin.host, true)
+    };
+    let sends = grants.iter().any(|grant| match grant {
+        Grant::Fetch(origin) => plain(origin),
+        Grant::FetchLocalNetwork { .. } => true,
+        Grant::FetchMethods { target, .. } => match target {
+            FetchTarget::Origin(origin) => plain(origin),
+            FetchTarget::LocalNetwork { .. } => true,
+            _ => false,
+        },
+        _ => false,
+    });
+    Ok(sends)
 }
 
 /// What a call may do through its capabilities: the `(mutation, source)` calls allowed to

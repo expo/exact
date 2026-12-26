@@ -273,18 +273,19 @@ import UIKit
     // UIKit can clamp the offset as soon as the document shrinks. Record
     // edge attachment against the old extent, before assigning contentSize.
     struct Position {
-      var offset: CGPoint
-      let leading: CGPoint
-      let size: CGSize
-      let height, frameY: CGFloat
-      let atBottom, sameCardsAtEnd: Bool
-      var top, bottom, left, right: Bool
+      var offset, leading: CGPoint
+      var trailing: CGFloat
+      var size: CGSize
+      var height, frameY: CGFloat
+      let atBottom: Bool
+      var top, bottom, left, right, sameCardsAtEnd: Bool
       @MainActor init(
         _ scroll: UIScrollView, sameChildren: Bool = false, destination: CGPoint? = nil
       ) {
         offset = destination ?? scroll.contentOffset
         let inset = scroll.adjustedContentInset
         leading = CGPoint(x: inset.left, y: inset.top)
+        trailing = inset.right
         size = scroll.contentSize
         height = scroll.bounds.height
         frameY = scroll.frame.minY
@@ -302,17 +303,10 @@ import UIKit
       // UIKit may already have moved both axes. Keep the original reading
       // on the untouched axis, including its attachment to an edge.
       init(horizontal x: Self, vertical y: Self) {
-        offset = CGPoint(x: x.offset.x, y: y.offset.y)
-        leading = CGPoint(x: x.leading.x, y: y.leading.y)
-        size = CGSize(width: x.size.width, height: y.size.height)
-        height = y.height
-        frameY = y.frameY
-        atBottom = y.atBottom
-        top = y.top
-        bottom = y.bottom
-        left = x.left
-        right = x.right
-        sameCardsAtEnd = x.sameCardsAtEnd
+        self = y
+        (offset.x, leading.x, trailing) = (x.offset.x, x.leading.x, x.trailing)
+        size.width = x.size.width
+        (left, right, sameCardsAtEnd) = (x.left, x.right, x.sameCardsAtEnd)
       }
     }
     struct Policy: Equatable {
@@ -1092,7 +1086,10 @@ import UIKit
         // Where padding moves the document, keep only UIKit’s movement
         // before the exchange. Elsewhere keep the distance from rest.
         let before = beforeExchange ?? after
-        offset.x += position.leading.x - (shift.x == 0 ? after.left : before.left)
+        offset.x +=
+          scrollsLeft(self, UInt32(clamping: scroll.tag))
+          ? after.right - position.trailing
+          : position.leading.x - (shift.x == 0 ? after.left : before.left)
         offset.y += position.leading.y - (shift.y == 0 ? after.top : before.top)
       }
       // Moving clearance into the document shifts every row. Keep the

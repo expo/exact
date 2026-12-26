@@ -60,6 +60,142 @@ export async function load(): Promise<string> {
     );
 }
 
+/// One run lists each reason that an `app.ts` for the web alone cannot run in a test, with
+/// its place, and ends with the run that takes it.
+#[cfg(unix)]
+#[test]
+fn a_web_only_typescript_app_lists_every_reason_and_the_browser_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| fs::write(tmp.path().join(path), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.near","name":"Near"},"modules":["app-sources"]}"#,
+    );
+    write(
+        "app.contract",
+        r#"type Said = { words: string }
+
+component App:
+  resource said = readSaid() as shape Said
+  view:
+    text said.words testId="said"
+"#,
+    );
+    let words = |empty: &str| {
+        write(
+            "words.ts",
+            &format!(
+                r#"function read(table: Record<string, string>, key: string): string {{
+  return key in table ? table[key] : {empty}
+}}
+export function words(key: string): string {{
+  return read(JSON.parse("{{}}"), key)
+}}
+"#
+            ),
+        );
+    };
+    words(r#""""#);
+    write(
+        "app.ts",
+        r#"import { words } from "./words.ts"
+
+export const grants = `net.fetch https://${location.host}`
+export function readSaid(): { words: string } {
+  return { words: words("hi") + new Function("return 1")() }
+}
+export async function shareFiles(files: File[]): Promise<void> {
+  await navigator.share({ files })
+}
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "one":
+  expect text "said" == "Hello1"
+
+test "two":
+  expect text "said" == "Hello1"
+"#,
+    );
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let run = || {
+        let result = exact_cli::run(&["test".into()], tmp.path());
+        let messages = result.findings.iter().map(|f| f.message.clone());
+        messages.collect::<Vec<_>>()
+    };
+    let said = run();
+    for reason in [
+        "app.ts:3:1: declare grants",
+        "shareFiles (app.ts:7)",
+        "`[<dynamic>]` in app at words.ts:2:",
+        "`new Function` in app at app.ts:5:",
+        "`navigator` in app at app.ts:8:",
+    ] {
+        assert!(said[0].contains(reason), "{reason}: {}", said[0]);
+        assert!(!said[1].contains("new Function"), "{}", said[1]);
+    }
+    let last = "The tests of this app need the browser run, `exact test web`";
+    assert!(
+        said[0].lines().last().unwrap().starts_with(last),
+        "{}",
+        said[0]
+    );
+
+    // A type error stops the web build too, so the browser run is no answer.
+    words("3");
+    let said = run();
+    assert!(said[0].contains("TS2322"), "{}", said[0]);
+    assert!(!said[0].contains("browser run"), "{}", said[0]);
+}
+
+/// The web and every other host take an import that ends in `.ts`.
+#[cfg(unix)]
+#[test]
+fn an_import_can_end_in_ts_on_every_host() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| fs::write(tmp.path().join(path), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.suffix","name":"Suffix"}}"#,
+    );
+    write(
+        "app.contract",
+        r#"component App:
+  resource said = words() as shape string
+  view:
+    text said testId="said"
+"#,
+    );
+    write("read.ts", "export const hello = (): string => \"Hello\"\n");
+    write(
+        "app.ts",
+        r#"import { hello } from "./read.ts"
+export function words(): string { return hello() }
+"#,
+    );
+    write(
+        "app.test.contract",
+        "test \"reads\":\n  expect text \"said\" == \"Hello\"\n",
+    );
+    let test = exact_cli::run(&["test".into()], tmp.path());
+    assert_eq!(test.result["tests"][0]["failures"], serde_json::json!([]));
+    for host in ["web", "ios", "android", "macos", "linux", "windows"] {
+        let check = exact_cli::run(&["check".into(), host.into()], tmp.path());
+        let refused = check
+            .findings
+            .iter()
+            .find(|f| f.message.contains("read.ts"));
+        assert!(refused.is_none(), "{host}: {refused:?}");
+        assert_eq!(check.verdict, Verdict::Pass, "{host}: {:?}", check.findings);
+    }
+}
+
 /// The TypeScript build keeps the `secret.keep` lines for a hostless test, and the store
 /// starts empty for each test (LLP 1172.009.000 D6).
 #[cfg(unix)]
@@ -296,6 +432,72 @@ export async function remind(): Promise<string> {
   answer call "scheduleLocal" with null
   tap "note"
   expect text "reminder" == "set"
+"#,
+    );
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let result = exact_cli::run(&["test".into()], tmp.path());
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+}
+
+#[test]
+fn a_test_answers_clipboard_calls_from_either_language() {
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| fs::write(tmp.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.copy","name":"Copy"},"packages":["@exact/clipboard"],"grants":["clipboard.write"]}"#,
+    );
+    write(
+        "app.ts",
+        r#"import { writeHtml, writePng, writeText } from "@exact/clipboard"
+export async function copy(): Promise<string> {
+  try {
+    await writeText({ text: "a" })
+    await writePng({ png: new Uint8Array([1]) })
+    return await writeHtml({ html: "<b>a</b>" })
+  } catch (error) {
+    return (error as { code?: string }).code ?? "no code"
+  }
+}
+"#,
+    );
+    write(
+        "app.contract",
+        r#"use { writeHtml, writeText } from "@exact/clipboard"
+component App:
+  mutation copied as shape string
+  mutation direct as shape string
+  action note:
+    send copied = copy()
+  action straight:
+    writeText(text="a")
+    send direct = writeHtml(html="<b>a</b>")
+  view:
+    column:
+      button "Copy" press=note testId="note"
+      button "Straight" press=straight testId="straight"
+      text (match copied { case some(c) => c, case none => "none" }) testId="copied"
+      text (match direct { case some(c) => c, case none => "none" }) testId="direct"
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "copied":
+  answer call "writeText" with null
+  answer call "writePng" with null
+  answer call "writeHtml" with "clean"
+  tap "note"
+  expect text "copied" == "clean"
+test "refused":
+  fail call "writeText" as error "PERMISSION_DENIED" times 1
+  tap "note"
+  expect text "copied" == "PERMISSION_DENIED"
+test "from Contract":
+  answer call "writeHtml" with "clean"
+  tap "straight"
+  expect text "direct" == "clean"
 "#,
     );
     if exact_js_ts_build::Tools::resolve().is_err() {
@@ -1027,49 +1229,114 @@ fn install_metro_map_with_a_live_route_only_on_web() {
 }
 
 #[test]
-fn inline_translation_preserves_the_sentence_and_refuses_other_hosts() {
-    let reader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../modules/packages/translation/tests/reader");
-    let app = tempfile::tempdir().unwrap();
-    for file in ["app.contract", "app.json", "app.test.contract"] {
-        fs::copy(reader.join(file), app.path().join(file)).unwrap();
-    }
-    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
-        let result = exact_cli::run(&["check".into(), host.into()], app.path());
-        if matches!(host, "ios" | "macos") {
-            assert_eq!(result.exit_code, 0, "{host}: {:?}", result.findings);
-            let inspect = exact_cli::run(
-                &["module".into(), "inspect".into(), host.into()],
-                app.path(),
-            );
-            let receipt: exact_module_schema::local::Release =
-                serde_json::from_value(inspect.result["surface"].clone()).unwrap();
-            assert_eq!(receipt.surface.entries.len(), 3);
-            assert!(receipt
-                .surface
-                .entries
-                .iter()
-                .all(|e| e.package_id == "@exact/translation"));
-            assert!(!receipt.delivery_capabilities().is_empty());
-        } else {
-            assert_ne!(result.exit_code, 0);
-            assert!(
-                result
-                    .findings
-                    .iter()
-                    .any(|f| f.message.contains("@exact/translation")
-                        && f.message.contains("show the original text")),
-                "{host}: {:?}",
-                result.findings
-            );
+fn install_readings_on_the_web_and_name_the_plain_text_elsewhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.reading","name":"Reading"}}"#,
+    )
+    .unwrap();
+    let install = ["module", "install", "reading-text"].map(String::from);
+    let out = exact_cli::run(&install, app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../modules/schema/src/local/install/reading-text/sentence.contract"),
+    )
+    .unwrap();
+    for host in ["web", "ios", "macos", "android", "linux", "windows"] {
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        if host == "web" {
+            assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+            continue;
         }
+        assert!(
+            out.findings.iter().any(|d| {
+                d.message.contains("contract-module-target-unsupported")
+                    && d.message.contains("local/reading-text")
+                    && d.message.contains("show the sentence in a `text`")
+            }),
+            "{host}: {:?}",
+            out.findings
+        );
     }
-    let result = exact_cli::run(&["test".into()], app.path());
-    assert_eq!(
-        result.exit_code, 0,
-        "{:?} {}",
-        result.findings, result.result
-    );
+
+    // The advice belongs to the installed package, on a host other than the web.
+    let advised = |host: &str| {
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        let missing = format!("needs a {host} implementation");
+        let mut said = out.findings.iter().map(|d| &d.message);
+        let said = said.find(|m| m.contains(&missing));
+        said.unwrap_or_else(|| panic!("{host}: {:?}", out.findings))
+            .contains("module install")
+    };
+    assert!(advised("android"));
+    let modules = app.join("modules");
+    fs::rename(
+        modules.join("reading-text/web"),
+        modules.join("reading-text/ios"),
+    )
+    .unwrap();
+    assert!(!advised("web"));
+    fs::rename(modules.join("reading-text"), modules.join("story")).unwrap();
+    for file in ["app.json", "app.contract"] {
+        let source = fs::read_to_string(app.join(file)).unwrap();
+        fs::write(
+            app.join(file),
+            source.replace("local/reading-text", "local/story"),
+        )
+        .unwrap();
+    }
+    assert!(!advised("android"));
+}
+
+#[test]
+fn apple_only_packages_run_their_readers_and_refuse_other_hosts() {
+    let packages = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/packages");
+    for (name, calls, instead) in [
+        ("translation", 3, "show the original text"),
+        ("dictionary", 2, "link to a dictionary page"),
+    ] {
+        let package = format!("@exact/{name}");
+        let app = tempfile::tempdir().unwrap();
+        for file in ["app.contract", "app.json", "app.test.contract"] {
+            let reader = packages.join(name).join("tests/reader");
+            fs::copy(reader.join(file), app.path().join(file)).unwrap();
+        }
+        for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+            let result = exact_cli::run(&["check".into(), host.into()], app.path());
+            if matches!(host, "ios" | "macos") {
+                assert_eq!(result.exit_code, 0, "{host}: {:?}", result.findings);
+                let inspect = exact_cli::run(
+                    &["module".into(), "inspect".into(), host.into()],
+                    app.path(),
+                );
+                let receipt: exact_module_schema::local::Release =
+                    serde_json::from_value(inspect.result["surface"].clone()).unwrap();
+                let entries = &receipt.surface.entries;
+                assert_eq!(entries.len(), calls);
+                assert!(entries.iter().all(|e| e.package_id == package));
+                assert!(!receipt.delivery_capabilities().is_empty());
+            } else {
+                assert_ne!(result.exit_code, 0);
+                assert!(
+                    result
+                        .findings
+                        .iter()
+                        .any(|f| f.message.contains(&package) && f.message.contains(instead)),
+                    "{host}: {:?}",
+                    result.findings
+                );
+            }
+        }
+        let result = exact_cli::run(&["test".into()], app.path());
+        assert_eq!(
+            result.exit_code, 0,
+            "{:?} {}",
+            result.findings, result.result
+        );
+    }
 }
 
 #[test]

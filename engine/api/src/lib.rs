@@ -1158,6 +1158,15 @@ pub struct WindowInsets {
     pub screen_reader: Option<bool>,
     /// Whether the window has the full screen. `None` retains the last report.
     pub fullscreen: Option<bool>,
+    /// The person's display settings, as the preference bits in `DISPLAY`.
+    /// `None` retains the last report.
+    pub display: Option<u32>,
+}
+
+impl WindowInsets {
+    /// Reduce Motion, Reduce Transparency, Increase Contrast, Differentiate
+    /// Without Color and Show Borders.
+    pub const DISPLAY: u32 = 0b111 | (0b11 << 19);
 }
 
 /// A native host reports all four insets with the viewport before opening the
@@ -1228,7 +1237,8 @@ pub trait KeptAnswers: Engine {
     /// `Refusal` (fix: call `open`).
     fn open_kept(&mut self, url: &str, kept: &[u8]) -> Result<String, Refusal>;
     /// The whole image to store in place of the last, once a committed turn since the last
-    /// take changed a kept answer; `None` otherwise. Never per frame.
+    /// take changed a kept answer; `None` otherwise. Never per frame. No bytes mean that nothing
+    /// is kept any more: the host stores them for every window, and an image only for the primary one.
     fn take_kept(&mut self) -> Option<Vec<u8>>;
 }
 

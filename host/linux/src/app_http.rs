@@ -4,6 +4,7 @@ use crate::app_files::{AppFiles, Sending};
 use exact_js_ibex::capsec_carriers::{
     CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport, PendingHop,
 };
+use exact_js_ibex::download::{self, StagedFile};
 use exact_js_ibex::upload::{self, AppFile};
 use std::{
     io::Read,
@@ -81,15 +82,20 @@ impl HttpTransport for Sender {
         self.files.open(path)
     }
 
+    fn file_replies(&self) -> Result<download::Read, &'static str> {
+        Ok(download::read)
+    }
+
+    fn stage_file(&self, path: &str) -> Result<Box<dyn StagedFile>, String> {
+        self.files.stage(path)
+    }
+
     fn send_hop(
         &self,
         req: &HttpRequest,
         ip: IpAddr,
         reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
     ) -> Result<HttpResponse<Box<dyn Read>>, CarrierError> {
-        if req.origin.scheme == "http" && !ip.is_loopback() {
-            return Err(CarrierError::Transport("Use HTTPS outside loopback".into()));
-        }
         let invalid = |e: ureq::http::Error| CarrierError::InvalidInput(e.to_string());
         let mut request = Request::builder().method(req.method.as_str()).uri(&req.url);
         for (name, value) in &req.headers {

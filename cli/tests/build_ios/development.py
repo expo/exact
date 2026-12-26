@@ -333,6 +333,33 @@ component App:
                 dev.grants(wide, {**required, key: value}, None, self.now)
         with self.assertRaisesRegex(dev.Refusal, dev.CONTAINERS):
             dev.grants(wide, {k: v for k, v in required.items() if k != dev.CONTAINERS}, None, self.now)
+        # iCloud Documents, beside CloudKit in another container.
+        books = "iCloud.org.example.books"
+        both = {**icloud, dev.SERVICES: ["CloudDocuments", "CloudKit"],
+                dev.CONTAINERS: [books, "iCloud.org.example.shared"], dev.UBIQUITY: [books]}
+        profile = {**profile, dev.CONTAINERS: both[dev.CONTAINERS], dev.UBIQUITY: [books]}
+        required = {**REQUIRED, **both}
+        result = dev.grants(dict(self.profile, Entitlements=profile), required, None, self.now)
+        self.assertEqual({key: result[key] for key in both}, both)
+        for key, value in ((dev.SERVICES, ["CloudKit"]), (dev.CONTAINERS, ["iCloud.org.example.shared"]),
+                           (dev.UBIQUITY, ["iCloud.org.example.shared"]), (dev.UBIQUITY, None)):
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(dev.Refusal, key) as refused:
+                dev.grants(dict(self.profile, Entitlements={**profile, key: value}), required, None, self.now)
+            self.assertIn("Turn on iCloud for the App ID", refused.exception.fix)
+            self.assertIn(books, refused.exception.fix)
+        shared = ["group.org.example.shared", "group.org.example.files"]
+        required = {**REQUIRED, dev.APP_GROUPS: shared}
+        for allowed, accepted in ((["group.other", *reversed(shared)], True), (shared[:1], False),
+                                  (["group.*"], False), (shared[0], False), (None, False)):
+            entitlements = {**self.profile["Entitlements"], dev.APP_GROUPS: allowed}
+            profile = dict(self.profile, Entitlements=entitlements)
+            with self.subTest(allowed=allowed):
+                if accepted:
+                    self.assertEqual(dev.grants(profile, required, None, self.now)[dev.APP_GROUPS], shared)
+                    continue
+                with self.assertRaisesRegex(dev.Refusal, dev.APP_GROUPS) as refused:
+                    dev.grants(profile, required, None, self.now)
+                self.assertIn(shared[1], refused.exception.fix)
         push = "aps-environment"
         required = {**REQUIRED, push: "development"}
         self.assertEqual(dev.grants(self.profile, required, None, self.now)[push], "development")
@@ -399,16 +426,22 @@ component App:
             return data
 
         with patch.object(dev, "run", local):
-            required = {**REQUIRED, HEALTH: True}
-            for allowed in (None, False, 1, True):
+            background = HEALTH + ".background-delivery"
+            required = {**REQUIRED, HEALTH: True, background: True}
+            for refused, allowed in ((HEALTH, None), (HEALTH, False), (HEALTH, 1), (background, None),
+                                     (background, 1), (None, True)):
                 profile = self.root / "health.mobileprovision"
-                with patch.dict(self.profile["Entitlements"], {} if allowed is None else {HEALTH: allowed}):
+                permits = {HEALTH: True, background: True}
+                if refused:
+                    permits[refused] = allowed
+                permits = {key: value for key, value in permits.items() if value is not None}
+                with patch.dict(self.profile["Entitlements"], permits):
                     profile.write_bytes(self.cms(plistlib.dumps(self.profile)))
                 # A missing purpose during linking must still precede a HealthKit refusal.
                 snapshot = dev.prepare(self.root / "new", self.root / "unsigned", profile,
                                        self.pin, required, PHONE.lower())
-                if allowed is not True:
-                    with self.assertRaisesRegex(dev.Refusal, HEALTH):
+                if refused:
+                    with self.assertRaisesRegex(dev.Refusal, refused + "$"):
                         dev.sign(self.root / "unlinked", [], snapshot)
             self.assertEqual(snapshot["entitlements"], {**required, dev.APP: PREFIX + "." + ID,
                              dev.TEAM: TEAM, GROUPS: [PREFIX + "." + ID]})

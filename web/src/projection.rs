@@ -54,6 +54,8 @@ pub(crate) struct Page {
     pub html: String,
     pub root_mode: String,
     pub host_head: String,
+    /// The script `past-page.js`, before anything that the document requests.
+    pub(crate) past_page: String,
     pub app_head: String,
     pub activation: String,
     pub activation_view: Option<std::ops::Range<usize>>,
@@ -225,13 +227,14 @@ pub(crate) fn project(
 pub(crate) fn project_plan<'p>(
     mut plan: Plan<'p>,
     runner: &'p DevStyleSnapshot,
-    sources: Option<(&'p contract::SourceMap, &Path)>,
+    sources: Option<(&'p contract::SourceMap, &'p Path)>,
     routes: &[(String, String)],
     census: &mut crate::census::Census,
     (live, turn_candidate): (bool, bool),
 ) -> Result<Page, Box<Diagnostic>> {
     let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(runner.plan());
     plan.idref_sources = sources.map(|(map, _)| map);
+    plan.places = plan.places.or(sources);
     plan.event_fields = sources.map(|(map, _)| map.event_fields());
     plan.expansions = plan
         .expansions
@@ -517,6 +520,7 @@ pub(crate) fn project_plan<'p>(
     }
     crate::tooltip::publish(plan, &mut page);
     let root = crate::embed_build::script_root(context.census.fragment.as_deref());
+    crate::css_sheet::speech(plan);
     if let Some(script) = crate::css_sheet::anchors(plan, &root) {
         if context.census.embed.is_none() {
             // The session adopts the page's boxes by their places, so it may not find a script there.

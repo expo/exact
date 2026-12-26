@@ -138,13 +138,15 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     if selected.worlds {
         header.push_str("#include \"exact_world.h\"\n");
         swift_sources!(header; selected.archive_plan.development => ["#include \"exact_world_snapshot.h\"\n"]);
+        swift_sources!(header; selected.surfaces => ["#include \"exact_world_surface.h\"\n"]);
         if let Some(captured) = selected.captured {
-            captured.emit_worlds(&mut header, &mut swift);
+            captured.emit_worlds(selected.surfaces, &mut header, &mut swift);
         } else {
             header.push_str(
                 "bool exact_session_set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n\
                  bool exact_session_take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n",
             );
+            swift_sources!(header; selected.surfaces => ["const uint8_t *exact_session_surface_args(void *, uint32_t, uint32_t, size_t *, uint32_t *);\n"]);
         }
     }
     if selected.archive_plan.tier2 {
@@ -272,7 +274,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     ]);
     swift_sources!(swift; selected.selection_actions => [
         include_str!("../swift/SelectionActions.swift")
-    ]);
+    ] else "@inline(__always) func macMenuOnly(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }\n");
     crate::links_desktop::emit_selection(selected, &mut swift);
     swift_sources!(swift; selected.growing_textarea => [include_str!("../swift/GrowingEditor.swift")]);
     emit_field_and_tier2_links(selected, &mut swift);
@@ -464,7 +466,7 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
 "#);
         if captured.shown && selected.native_hints {
             let key = optional(
-                (selected.editor_keys || selected.keyboard_navigation) && !selected.worker_engine,
+                selected.held_keys && !selected.worker_engine,
                 " || kind == 6",
             );
             let accept = optional(
@@ -1127,16 +1129,21 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
             "for row in revision.glyph_lines { set.insert(row.node) }";
         "makeMacGlyphTextView() -> NSView" => ["{ MacGlyphTextView(frame: .zero) }"], "SceneTextView(frame: .zero)";
         "isMacGlyphTextView(_ view: NSView) -> Bool" => ["{ view is MacGlyphTextView }"], "false";
-        "configureMacGlyphTextView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ pointerNone: Bool) -> Bool" => [r#"{
+        @MainActor "configureMacGlyphTextView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ pointerNone: Bool) -> Bool" => [r#"{
   guard let glyphView = view as? MacGlyphTextView else { return false }
   let ink = snapshot.textInk(id)
+  var inks: [ExglWire.Ink] = []
+  snapshot.visitGlyphTexts(id) { child, bytes in
+    if let (light, dark) = snapshot.textInk(child) { inks.add(bytes, light, dark) }
+  }
   glyphView.axHidden = snapshot.isAccessibilityHidden(id)
   nameMacText(glyphView, snapshot, id)
   glyphView.pointerEventsNone = pointerNone
   glyphView.apply(
     wire: snapshot.sideText(id, .glyphlines),
     lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil, host: host,
-    paint: snapshot.row(id, .paint))
+    paint: snapshot.row(id, .paint), inks: inks)
+  headMacText(glyphView, snapshot, id)
   glyphView.textMark.bind(id)
   glyphView.syncMacIdentifier(testId ?? "")
   return true
@@ -1343,6 +1350,12 @@ func configureMacVectorView(
         optional(selected.vector_metrics, r#"    case (4, let node?): vecView.setRadius(node, CGFloat(val.radius))
     case (5, let node?): vecView.setStrokeWidth(node, CGFloat(val.stroke_width))
     case (6, let node?): vecView.setStrokeOpacity(node, CGFloat(val.stroke_opacity))
+"#),
+        optional(selected.vector_dashes, r#"    case (7, let node?): vecView.setDashOffset(node, CGFloat(val.dash_offset))
+    case (8, let node?):
+      vecView.setDashes(node, row == nil ? "" : stringBytes {
+        exact_snapshot_side_text(snapshot.raw, SceneTable.vectorpaint.rawValue, UInt64(val.node), $0)
+      })
 "#),
         r#"    default: break
     }

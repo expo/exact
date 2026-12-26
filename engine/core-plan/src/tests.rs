@@ -2,6 +2,8 @@ use super::*;
 use exact_plan::{Code, Opcode, Stdlib, Value};
 use std::{collections::BTreeSet, path::Path};
 
+#[path = "admission_drawing_tests.rs"]
+mod admission_drawing_tests;
 #[path = "admission_tests.rs"]
 mod admission_tests;
 #[path = "code_pool_tests.rs"]
@@ -34,7 +36,6 @@ pub(crate) const DYNAMIC: Links = Links {
         | DISPLAY_TOGGLE
         | OPTIONAL_DISPLAY
         | NATIVE_BAR
-        | CENTERED_CAPTION
         | TABS
         | WINDOWS
         | SCROLL_ACTIONS
@@ -408,6 +409,7 @@ routes nav:
     item "/i/:id: uint" ?flag: bool = false & offset: int = 0 & sort: Sort = Top & q: string = "" Item window=reuse
       when ok else redirect home
     page "/p/:slug" render=build pages=["intro"] Page
+    cached "/cached/:slug" render=cached pages=["intro"] Page
   redirect "/old/:id: uint" -> item status=301
 component App
   state ok = true
@@ -523,6 +525,7 @@ component App:
   state busy = false
   action reload:
     busy = true
+    haptic("success")
   view:
     scroll refresh=reload refreshing=busy height=200:
       text "Feed"
@@ -587,8 +590,9 @@ component App:
         assert_eq!(popover.used.get(key), Some(&1), "{key}");
         keys.insert(key.into());
     }
-    let local_keys = admission_tests::local_drawing_rows();
+    let local_keys = admission_drawing_tests::local_drawing_rows();
     keys.extend(local_keys.map(String::from));
+    keys.insert("command.setMode".into());
     let mut positive = BTreeSet::new();
     let stale: Vec<_> = support::keys().filter(|key| !keys.contains(*key)).collect();
     assert!(stale.is_empty(), "stale support declarations {stale:?}");
@@ -637,7 +641,12 @@ component App:
             };
             classified.count(k.clone(), 1, supported);
         }
-        for key in ["style.r", "style.stroke_width", "style.stroke_opacity"] {
+        for key in [
+            "style.r",
+            "style.stroke_width",
+            "style.stroke_opacity",
+            "style.stroke_dashoffset",
+        ] {
             if cfg!(any(not(exact_core_product), exact_vectors)) {
                 assert!(matches!(lookup(key), Some(Lower::Paint(_))), "{key}");
             } else {
@@ -661,9 +670,7 @@ component App:
             expected.insert("prop.audiovisualBackgroundPlaybackPolicy".into());
         }
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
-        if (apple || host == AdmissionHost::AndroidCanvas)
-            && cfg!(any(not(exact_core_product), exact_vectors))
-        {
+        if cfg!(any(not(exact_core_product), exact_vectors)) {
             assert!(matches!(lookup("style.transform"), Some(Lower::Metadata)));
         } else {
             expected.remove("style.transform");
@@ -682,11 +689,15 @@ component App:
                 "style.background_image",
                 "style.field_sizing",
                 "style.layout_transition",
-                "style.rotate",
-                "style.rotate_axis",
             ] {
                 assert!(expected.remove(key), "{key}");
                 assert!(lookup(key).is_none(), "{key}");
+            }
+            // A GTK window turns a box, and the portable preview does not.
+            for key in ["style.rotate", "style.rotate_axis"] {
+                let turns = host == AdmissionHost::Gtk;
+                assert_eq!(lookup(key).is_some(), turns, "{key}");
+                assert!(turns || expected.remove(key), "{key}");
             }
         } else {
             assert!(matches!(
@@ -707,14 +718,22 @@ component App:
             Some(Lower::Style(StylePropId::CONTROL_SIZE))
         ));
         for key in ["style.cursor", "style.font_smoothing"] {
-            if host == AdmissionHost::AppKit {
+            // The table of an AppKit build draws both, whichever host asks.
+            if host == AdmissionHost::AppKit || cfg!(exact_host_appkit) {
                 assert!(matches!(lookup(key), Some(Lower::Paint(_))), "{key}");
             } else {
                 assert_eq!(lookup(key), Some(Lower::Metadata), "{key}");
             }
         }
-        if host != AdmissionHost::UIKit {
+        if host == AdmissionHost::AppKit {
+            assert!(matches!(
+                lookup("style.press_haptic"),
+                Some(Lower::Paint(_))
+            ));
+        } else if host != AdmissionHost::UIKit {
             assert_eq!(lookup("style.press_haptic"), Some(Lower::Metadata));
+        }
+        if host != AdmissionHost::UIKit {
             for key in ["style.filter", "style.text_shadow", "style.scroll_behavior"] {
                 // The Android canvas blurs images.
                 if host == AdmissionHost::AndroidCanvas && key == "style.filter" {
@@ -731,6 +750,7 @@ component App:
                     "style.timeline_scope",
                     "style.scroll_timeline_name",
                     "style.scroll_timeline_axis",
+                    "style.drag_timeline",
                 ] {
                     assert!(expected.remove(key), "{key}");
                     assert_eq!(lookup(key), None, "{key}");
@@ -753,19 +773,26 @@ component App:
         ) {
             assert!(expected.remove("style.caret_color"));
         }
-        if host == AdmissionHost::UIKit {
+        if matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) {
             assert!(expected.insert("prop.decorations".into()));
         }
         if apple || host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
         }
+        for key in ["stdlib.rangeFrame", "stdlib.scrollMetrics"] {
+            expected.remove(key);
+            assert_eq!(lookup(key).is_some(), apple, "{key}");
+            if apple {
+                expected.insert(key.into());
+            }
+        }
         if host != AdmissionHost::AppKit {
-            assert!(expected.remove("stdlib.rangeFrame"));
-            assert!(lookup("stdlib.rangeFrame").is_none());
             let reads = |key: &str| match host {
                 AdmissionHost::UIKit => true,
-                AdmissionHost::AndroidCanvas => key == "handlers.event.resize",
+                AdmissionHost::AndroidCanvas => {
+                    matches!(key, "handlers.event.resize" | "handlers.event.toggle")
+                }
                 _ => false,
             };
             for key in apple_keys.into_iter().filter(|key| !reads(key)) {
@@ -820,6 +847,8 @@ fn image_errors_require_a_provider_and_an_image_target() {
     let mut driver = images;
     driver.property_mask |= IMAGE_ERRORS;
     let iframe = contract::compile(&source.replace("image \"", "iframe src=\"")).unwrap();
+    let canvas = source.replace("image \"", "canvas surface=meter() aria-label=\"");
+    let canvas = contract::compile(&canvas).unwrap();
     for (host, links) in [
         (AdmissionHost::UIKit, DYNAMIC),
         (AdmissionHost::AppKit, DYNAMIC),
@@ -836,6 +865,14 @@ fn image_errors_require_a_provider_and_an_image_target() {
         assert_eq!(
             inspect(&iframe).missing.get("handlers.error-target"),
             Some(&1)
+        );
+        use AdmissionHost::{AppKit, Gtk, UIKit};
+        let surfaces = matches!(host, UIKit | AppKit | Gtk);
+        assert_eq!(
+            inspect(&canvas)
+                .missing
+                .contains_key("handlers.error-target"),
+            !surfaces
         );
     }
     for (host, links) in [

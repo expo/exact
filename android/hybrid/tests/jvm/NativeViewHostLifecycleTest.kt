@@ -174,11 +174,15 @@ internal object NativeViewHostLifecycleTest {
         NativeStretchTest.runAll()
         testToggleState()
         testElementActions()
+        testAccessSets()
+        testSpinbutton()
         testDisabledDynamicDescendantAndBypassProviderAccessibility()
         testOrdinaryDisabledHideCleanupInertAndFastExitAccessibility()
         testSvgAccessibleName()
         testCanvasAccessibilityVisibleIndexAndHoverOverflowAndLiftedReorder()
         testZeroHeightWrapperOcclusionScaleZeroAndPlainAppParity()
+        testNamedGroupIsOneStopWhileItsContentsAreSilent()
+        testElementNamedByItsContentsIsOneStop()
         testFadingParent500SiblingsLinearBackdropScalingAndFailLoudApi()
         testNestedOpacityPixelBlendingRoundedAxOcclusionViewportClipAndOverflowCull()
     }
@@ -549,30 +553,6 @@ internal object NativeViewHostLifecycleTest {
         host.onDestroy()
     }
 
-    private fun testSvgAccessibleName() {
-        val view = ExactCanvasView(Context()).apply { setSizeForTest(100, 100) }
-        val scene = SceneState().apply { roots = intArrayOf(1) }
-        val svg = addNode(scene, 1, kind = KIND_SVG)
-        val ax = CanvasAccessibility(view, scene, GestureController(), { _, _, _ -> }, { _, _ -> })
-        fun readImage(): AccessibilityNodeInfo? {
-            scene.revision++
-            return ax.createAccessibilityNodeInfo(svg.id)
-        }
-        svg.role = ROLE_IMAGE
-        for (name in listOf("Food", "Lunch")) {
-            svg.label = name
-            val info = requireNotNull(readImage()) { "Named SVG missing" }
-            requireEquals("android.widget.ImageView", info.className, "SVG class")
-            requireEquals(name, info.contentDescription, "SVG name")
-        }
-        svg.flags = FLAG_AX_HIDDEN
-        requireEquals(null, readImage(), "Hidden SVG")
-        svg.flags = 0
-        svg.label = ""
-        svg.role = ROLE_NONE
-        requireEquals(null, readImage(), "Decorative SVG")
-    }
-
     private fun testCanvasAccessibilityVisibleIndexAndHoverOverflowAndLiftedReorder() {
         val ctx = Context().apply { resources.displayMetrics.density = 1f }
         val am = ctx.getAccessibilityManagerForTest()
@@ -802,18 +782,33 @@ internal object NativeViewHostLifecycleTest {
         )
         apiHost.applyTail(encodeExnvTail(true, upserts = listOf(Triple(2, "test-box", "{}"))), deltaWhole = true)
         apiHost.sync(failClosed = true)
-        val sizes = mutableListOf<Pair<Float, Float>>()
-        apiHost.shared.onIntrinsicSize = { rev, id, gen, w, h ->
+        val sizes = mutableListOf<Triple<Float, Float, Float?>>()
+        apiHost.shared.onIntrinsicSize = { rev, id, gen, w, h, baseline ->
             check(rev == sApi.revision && id == 2 && gen == sApi.nodes[2]?.generation)
-            sizes.add(w to h)
+            sizes.add(Triple(w, h, baseline))
         }
         val sink = requireNotNull(mod.lastEvents)
         sink.intrinsicSize(100f, 50f)
         sink.intrinsicSize(100f, 50f)
+        sink.intrinsicSize(100f, 50f, 25.08f)
+        sink.intrinsicSize(100f, 50f, 25.08f)
+        sink.intrinsicSize(100f, 50f, 30.36f)
+        sink.intrinsicSize(100f, 50f)
+        for (edge in listOf(0f, 50f)) sink.intrinsicSize(100f, 50f, edge)
         requireTrue(runCatching { sink.intrinsicSize(Float.NaN, 50f) }.isFailure) { "invalid size" }
+        for (outside in listOf(Float.NaN, Float.POSITIVE_INFINITY, -1f, 50.5f)) {
+            requireTrue(runCatching { sink.intrinsicSize(100f, 50f, outside) }.isFailure) {
+                "a baseline outside the view: $outside"
+            }
+        }
         apiHost.onDestroy()
         sink.intrinsicSize(20f, 20f)
-        requireEquals(listOf(100f to 50f), sizes, "ignore duplicate sizes and retired mounts")
+        sink.intrinsicSize(100f, 50f, 12f)
+        requireEquals(
+            listOf(null, 25.08f, 30.36f, null, 0f, 50f).map { Triple(100f, 50f, it) },
+            sizes,
+            "report each new size or baseline once, and none from a retired mount",
+        )
     }
 
     private fun testTransparentNativeOverEarlierUnderlaysAndTranslucentSiblingGroups() {

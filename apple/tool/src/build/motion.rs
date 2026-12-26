@@ -60,12 +60,15 @@ pub(super) fn emit_effect_hooks(out: &mut String, hooks: &SwiftHooks) {
 "#];
         hooks.keyframe_shadows => ["@MainActor func keyframeShadows(_ view: SessionView, _ id: UInt32) -> [CALayer] { outerShadowLayers(view, id) }\n"];
         hooks.box_shadow => ["@MainActor @inline(__always) func outerShadowLayers(_ view: SessionView, _ id: UInt32) -> [CALayer] { BoxShadowHost.attached(to: view)?.outerLayers(for: id) ?? [] }\n"];
-        hooks.box_shadow && hooks.transform => ["@MainActor @inline(__always) func resizeOuterShadows(_ view: SessionView, _ id: UInt32, with face: CALayer) { BoxShadowHost.attached(to: view)?.resize(id, on: view, with: face) }\n\
+        hooks.box_shadow && hooks.transform => ["@MainActor @inline(__always) func resizeShadows(_ view: SessionView, _ id: UInt32, with face: CALayer) -> [CALayer] { BoxShadowHost.attached(to: view)?.resize(id, on: view, with: face) ?? [] }\n\
              @MainActor func stopShadowPaths(_ shadows: [CALayer]) { BoxShadowHost.stopPaths(shadows) }\n"];
         hooks.motion && hooks.gestures => [include_str!("../../../motion/GestureMotion.swift")];
         hooks.motion && !hooks.gestures => [
             "@inline(__always) func gestureMotionTarget(_: SessionView, _: UInt32) -> MotionRestTransform? { nil }\n",
             "@inline(__always) func gestureMotionPose(_: SessionView, _: UInt32) -> (transform: MotionRestTransform, alpha: CGFloat)? { nil }\n"
+        ];
+        hooks.gestures && !hooks.drag_timelines => [
+            "@inline(__always) func followDragTimeline(_: SessionView?, _: UInt64, _: CGPoint) {}\n"
         ];
         hooks.gestures && !hooks.motion => [
             "@inline(__always) func gestureMotionVisual(_: SessionView?, _: UInt64, _: ExactGestureBridge.Sample) -> (CATransform3D, CGFloat)? { nil }\n"

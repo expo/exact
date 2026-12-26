@@ -21,6 +21,14 @@ pub struct ImageNodeRow {
     pub observes_result: bool,
 }
 
+/// How a native button that its host draws places its symbol and its title.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CaptionAxis {
+    pub column: bool,
+    /// The distance between them, in points.
+    pub gap: f32,
+}
+
 /// Snapshot row for a mounted `Svg` / `SvgPart` node (`VectorPaint`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VectorNodeRow {
@@ -31,6 +39,8 @@ pub struct VectorNodeRow {
     pub stroke: (u32, u32, u32),
     #[cfg(exact_vectors)]
     pub metrics: [u32; 4],
+    #[cfg(feature = "shape-values")]
+    pub shape: exact_vector::shapes::ShapeValues,
 }
 
 type ImageRows = (Vec<ImageNodeRow>, Vec<VectorNodeRow>);
@@ -239,6 +249,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Accept an isolated height observation at the width of this frame (LLP 1253.002 D3).
+    /// The natural width stays that of an `iframe`, 300 px.
     pub fn webview_size(
         &mut self,
         session: u64,
@@ -268,7 +279,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return false;
         };
         if session
-            .set_intrinsic_size(slot, Some((width, height)))
+            .set_intrinsic_size(slot, Some((300., height)))
             .is_err()
         {
             return false;
@@ -428,6 +439,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     stroke: data.stroke,
                     #[cfg(exact_vectors)]
                     metrics: data.metrics.map(f32::to_bits),
+                    #[cfg(feature = "shape-values")]
+                    shape: crate::border::shape_values(&self.plan, kind, site, &row, paint, styles),
                 });
                 continue;
             }
@@ -788,6 +801,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (session, slot) = self.mounted_node(node)?;
         let layout = session.reader().get(slot)?.layout?;
         Some(layout.text.size(layout.font_size))
+    }
+
+    /// How the button `node` places its symbol and its title, as layout measured them.
+    pub fn caption_axis(&self, node: u32) -> Option<CaptionAxis> {
+        let (session, slot) = self.mounted_node(node)?;
+        let reader = session.style_reader();
+        let style = reader.computed_style(slot)?;
+        let (column, gap) = style.caption_axis();
+        Some(CaptionAxis {
+            column,
+            gap: crate::carried::spacing(gap).unwrap_or(0.),
+        })
     }
 
     /// Live generation of host node `node` in the current mounted session, if mounted.

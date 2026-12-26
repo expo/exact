@@ -1,24 +1,27 @@
 import AppKit
 
 @MainActor @discardableResult func postMacControlValue(
-  host: SessionView?, nodeId: UInt32, value: String, emitChange: Bool = true
+  host: SessionView?, nodeId: UInt32, value: String, emitInput: Bool = true,
+  emitChange: Bool = true
 ) -> Bool {
   guard let host, let session = host.session, let snapshot = host.snapshot,
     let node = snapshot.node(nodeId)
   else { return false }
   let target = ExactSceneTarget(
     revision: snapshot.header.revision, node: nodeId, generation: node.generation)
-  let input = postAppNativeEvent(
-    session, target, SceneNativeEvent.controlinput.rawValue, value, snapshot)
+  let input =
+    emitInput
+    && postAppNativeEvent(
+      session, target, SceneNativeEvent.controlinput.rawValue, value, snapshot)
   let change =
-    !emitChange
-    || postAppNativeEventWithRequest(
+    emitChange
+    && postAppNativeEventWithRequest(
       session, target, SceneNativeEvent.controlchange.rawValue,
       macTracksSelectPicks ? UInt64(node.kind) : 0, value, snapshot)
   // A slider that is still dragged has not been let go.
   if emitChange, input || change { activateNativeModules(host) }
   host.take()
-  return input && change
+  return input == emitInput && change == emitChange
 }
 
 extension Snapshot {
@@ -101,7 +104,8 @@ class MacFormView: NSView, MacFormControl {
     let row: ExactSceneFormControl? = snapshot.row(id, .formcontrol)
     let flags = row?.flags ?? 0
     if let range = self as? MacRangeControl {
-      return range.updateBounds(flags & 4 != 0 ? row : nil)
+      range.updateBounds(flags & 4 != 0 ? row : nil)
+      return speakMacRange(self, snapshot)
     }
     let checked = snapshot.formChecked(id, flags: flags)
     if let box = self as? SceneCheckboxView {
@@ -341,6 +345,7 @@ final class SceneRangeView: MacFormView, MacRangeControl {
     let event = NSApp.currentEvent?.type
     let commit = event == .leftMouseUp || event == .keyDown || event == nil
     send(String(slider.doubleValue), commit: commit)
+    speakMacRange(self, host?.snapshot)
   }
 }
 

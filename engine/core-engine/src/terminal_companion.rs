@@ -73,7 +73,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .update_terminal_surface(sample)
             .map_err(|e| format!("terminal surface update failed: {e:?}"))?;
         if changed {
-            self.view.status.changed(false);
+            self.publish_turn(false);
         }
         Ok(changed)
     }
@@ -246,11 +246,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             };
             let frame = reader.host_frame(row);
             let paint = reader.paint(site.declaration, row, [frame[2], frame[3]]);
+            let declaration = (&*self.plan, site.declaration);
+            if self.view.moves
+                && crate::terminal_motion::read(session, row.id, declaration, paint.as_ref())
+                    != prev.motion
+            {
+                return true;
+            }
             let control = self.view.sites.control(site);
             let colour = paint.as_ref().and_then(|p| p.placeholder);
             if preferences(row, control, colour) != prev.preferences
                 || carried::markdown_in(row.properties.carried().as_deref()) != prev.markup_markdown
                 || navigation(row) != prev.navigation
+                || widget(row) != prev.widget
                 || carried_str(row, PropId::HeadTitle) != prev.head_title
                 || carried_str(row, PropId::AccessibilityKeyShortcuts) != prev.aria_keyshortcuts
                 // Advisory titles are read on demand by command presenters.
@@ -311,7 +319,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     TextExport(..) => continue,
                     #[cfg(all(exact_native, any(exact_android_frames, exact_mac_frames)))]
                     Frame(..) => continue,
-                    #[cfg(any(not(exact_core_product), exact_audio_reports))]
+                    #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
                     SeekMedia(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_video_picture))]
                     FloatVideo(_) => continue,
@@ -635,6 +643,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.companion_event(node, EventKind::Hover, Some(Value::Bool(entered)))
     }
 
+    /// Runs the action of a canvas for a text that its surface sent, or for why it ended.
+    pub fn surface_event(
+        &mut self,
+        node: u32,
+        generation: u32,
+        ended: bool,
+        text: &str,
+    ) -> Result<(), String> {
+        if self.surface_name(node, generation).is_none() {
+            return Ok(());
+        }
+        let event = if ended {
+            EventKind::Error
+        } else {
+            EventKind::Message
+        };
+        self.companion_event(node, event, Some(Value::str(text)))
+    }
+
     pub(super) fn companion_event(
         &mut self,
         node: u32,
@@ -683,11 +710,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if self.session.is_none() {
             return;
         }
-        let routed = self.router_changed(changed) || self.requests_changed();
-        if routed {
-            self.reproject(self.window.split_geometry());
-        }
-        self.view.status.changed(routed);
+        self.publish_turn(self.router_changed(changed));
     }
 
     /// Drain only editor requests. Dialog effects still belong to the modal presenter.
@@ -885,6 +908,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         Some(paint.as_ref().and_then(|p| p.translate).unwrap_or_default());
                 }
             }
+            let moves = site_info.filter(|_| self.view.moves);
+            meta.motion = moves.and_then(|(_, site)| {
+                let declaration = (&*self.plan, site.declaration);
+                crate::terminal_motion::read(session, slot_id, declaration, paint.as_ref())
+            });
             meta.object_fit = paint.as_ref().map_or(0, |p| p.object_fit);
             meta.glass_tint = paint.as_ref().and_then(|p| p.glass_tint);
             (meta.tint, meta.tint_role) = tint(row, paint.as_ref(), meta.image_source.as_deref());

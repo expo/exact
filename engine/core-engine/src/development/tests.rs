@@ -233,9 +233,10 @@ fn preview_cannot_answer_a_url_request_or_present_a_share_sheet() {
 "#,
     );
     let refusal = CoreEngine::compiled(&app, 1).err().unwrap();
-    for key in ["command.openURL.reply", "command.share"] {
-        assert!(refusal.contains(key), "{refusal}");
+    for call in ["`openURL` (app.contract:3)", "`share` (app.contract:4)"] {
+        assert!(refusal.contains(call), "{refusal}");
     }
+    assert!(!refusal.contains("command."), "{refusal}");
 }
 
 #[test]

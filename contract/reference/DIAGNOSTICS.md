@@ -3282,8 +3282,9 @@ component App:
 ### `type-named-argument`
 
 ```text
+`source share` in `…` takes the place of the built-in `share` in the whole app: rename the source to send the built-in one, or pass the source's arguments in order, without names
 `…` is not a name of this file, and only a module's operation takes named arguments here. If a module of the app declares `…`, add it to the names of that module's `use` line, as in `use … from "local/name"`. A function of the app's own code takes its arguments in order, without names
-named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`; another call's arguments are positional
+named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`, `setSelectionRange`; another call's arguments are positional
 ```
 
 ### `type-not-a-record`
@@ -4291,7 +4292,7 @@ component A:
 ```
 
 ```text
-4:5 [type-set-selection-range] `setSelectionRange("id", start, end)` or `setSelectionRange("id", start, end, "backward")`: the node's `id`, the UTF-16 offsets, and optionally `forward`, `backward` or `none`
+4:5 [type-set-selection-range] `setSelectionRange("id", start, end)` or `setSelectionRange("id", start, end, "backward")`: the node's `id`, the UTF-16 offsets, and optionally `forward`, `backward` or `none`. `then=action` comes last
 ```
 
 ### `type-shape-recursive`
@@ -4339,6 +4340,22 @@ component A:
 
 ```text
 3:11 [type-share-argument] `share` takes named arguments: `share(title=…, text=…, url=…)`
+```
+
+### `type-share-outcome`
+
+```contract
+component A:
+  mutation shared as shape bool
+  action go:
+    send shared = share(url="https://example.com")
+  view:
+    button press=go:
+      text "a"
+```
+
+```text
+4:5 [type-share-outcome] `share` answers `"completed"`, `"cancelled"` or `"handoff"`: declare `mutation outcome as shape string`
 ```
 
 ### `type-sound-undeclared`
@@ -4578,7 +4595,7 @@ component A:
 ```
 
 ```text
-3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
+3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameMessage`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `Grapheme`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
 ```
 
 ### `type-unknown-action`
@@ -4599,7 +4616,7 @@ component A:
 ```
 
 ```text
-3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, openURL, openWindow, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, captureScreenshot, openDevTools, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
+3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, openURL, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, replyMessage, captureScreenshot, openDevTools, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
 ```
 
 ### `type-unknown-component`
@@ -4986,7 +5003,7 @@ component A:
 ### `analyze-handler-type`
 
 ```text
-`reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`
+`reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`. To move all the rows that the list's `bind` selects, take their keys as `string[]` in place of the string
 `…` supplies only numeric payload parameters
 ```
 
@@ -5745,6 +5762,7 @@ component Child:
 
 ```text
 This host cannot read splitCollapsed. Use empty= for the initial detail or a host bridge for the split state.
+`…` cannot hide a split's pane. Keep … for iOS and macOS.…
 ```
 
 ### `route-split-width`
@@ -5927,6 +5945,20 @@ alertdialog `…` cannot be presented as a native confirmation: …. Its rows ar
 alertdialog `…` has no action: give it a `button` with `press` and …, or make it an alert that tells, with explanatory `text` and its one closing `button`
 alertdialog has a second text field; a prompt asks one thing (one `input`, or one on each arm of an `if` or `match`)
 alertdialog has a text field inside `for`, which can repeat, and a prompt has one
+```
+
+### `lower-align-self-on-block`
+
+```contract
+component App:
+  view:
+    scroll flex=1:
+      column max-width=860 align-self="center":
+        text "Tools"
+```
+
+```text
+4:28 warning [lower-align-self-on-block] `align-self` does nothing here: the `scroll` around this box is `display: block`, as in CSS, and `align-self` places a child of a `row`, a `column` or a grid only. To center this box, write `margin-left="auto" margin-right="auto"` in place of `align-self`
 ```
 
 ### `lower-anatomy-control`
@@ -6680,6 +6712,13 @@ component Card:
 4:7 [lower-component-key] This call cannot keep a component frame for `key=`. Put the display in `for id in [selected] key=id:` and keep any task in the parent with `key=selected`.
 ```
 
+### `lower-count`
+
+```text
+Put `Count` directly in a `link` that is a row of a `list` with a grouped `listStyle`, after the title. Only `image "symbol:forward-chevron"` can follow it. Elsewhere write a `text`.
+`Count` works on web and Android. For this host write the number as a `text` in the `link`, inside `if unread > 0:`, and `image "symbol:forward-chevron" alt=""` after it.
+```
+
 ### `lower-count-plural`
 
 ```contract
@@ -6794,8 +6833,9 @@ component A:
 ### `lower-decoration-field`
 
 ```text
-`decorations` paints a plain `textarea`
-`decorations` paints a plain `textarea`; an `input` takes none, and a `markup="markdown"` field's paint is its Markdown editor's
+A field draws either `atoms` or `decorations`. Remove one
+`decorations` paints a plain `textarea` or an `input` whose `type` is `text`, `search`, `email`, `url` or `tel`. A `markup="markdown"` field's paint is its Markdown editor's
+`ios` paints `decorations` in a plain `textarea`, not in an `input`. Use a `textarea`, or remove `decorations` to keep the plain field. The web and Android paint both.
 ```
 
 ### `lower-decoration-style`
@@ -6865,6 +6905,19 @@ component App:
 
 ```text
 3:5 warning [lower-dialog-role] `role="dialog"` on a `box` names a dialog without making one: the box is drawn as written, with no Escape, no focus kept inside it (Tab reaches the page behind) and no iOS sheet. A modal you lay out (a form, an editor) is a sheet, a route with `navigationPresentation="modal"`: UIKit's sheet on iOS, closed by Escape on the web, the page under it inert. A confirmation of text and buttons is `dialog role="alertdialog"`, opened with `showModal(id)` (docs/recipes/navigation-stack.md)
+```
+
+### `lower-dialog-unnamed`
+
+```contract
+component App:
+  view:
+    dialog:
+      h2 "Settings"
+```
+
+```text
+3:5 warning [lower-dialog-unnamed] This dialog has no accessible name. A heading alone does not name the dialog. Give the heading id="dialog-title" and the dialog aria-labelledby="dialog-title", or set aria-label on the dialog
 ```
 
 ### `lower-dl-content`
@@ -7269,8 +7322,9 @@ component Composer:
 A `ListActionEvent` needs string keys. Use a string key or pass the row key to a button action explicitly.
 Omit `scrollLeft` on a swipe row with a `ListActionEvent`. Its action closes the row when it finishes.
 Use a `ListActionEvent` on a button in a keyed list row. Outside the row, pass the key explicitly to an action taking a string.
-`reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`
+`reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`. To move all the rows that the list's `bind` selects, take their keys as `string[]` in place of the string
 `…` cannot complete a `ListActionEvent`. Pass the row key to an explicit button, for example `press=archive(card.id)` with `action archive(id: string)`, and send `archiveCards([id])`.
+`…` moves one row at a time, so `reorderdrop=…` cannot take `string[]`. Take the key of the row, `action …(key: string, before: string?)`, or target iOS or macOS.
 `…` supplies only numeric payload parameters
 `…` takes `…` where `…`'s `…` carries `…`
 `…` takes a `ListActionEvent`. Write one terminal `send` directly at the end of this action. Give it its own mutation. Omit `queue`, `parallel`, local effects and other writes to that mutation, or use a synchronous confirmation action.
@@ -7410,7 +7464,7 @@ component A:
 ```
 
 ```text
-5:59 [lower-iframe-partition-message] an `iframe` with a `partition` has no `message`: a partitioned guest has no way to the app that a browser tab lacks
+5:59 [lower-iframe-partition-message] an `iframe` with a `partition` hears only the origins that the app trusts: name them, as in `messageOrigins="https://pay.example.com"`, or remove `message`
 ```
 
 ### `lower-iframe-partition-sandbox`
@@ -7449,6 +7503,18 @@ the image source "…" is neither a symbol nor a file, so nothing is drawn where
 image source `…` on native hosts: the SVG parser refuses this file: …. To fix it, correct the SVG or use a raster image
 image source `…` on native hosts: …. To fix it, rewrite the named construct as static SVG shapes or use a raster image; use inline SVG for animation
 image source `…` on native hosts: …. To fix it, …
+```
+
+### `lower-image-unnamed`
+
+```contract
+component App:
+  view:
+    image "/harbour.png"
+```
+
+```text
+3:5 warning [lower-image-unnamed] This image has no text alternative. Describe the image with `alt="…"` or mark it as decorative with `alt=""`
 ```
 
 ### `lower-input-type`
@@ -7563,8 +7629,36 @@ component App:
 
 ### `lower-layout-pan-cancel`
 
+```contract
+component App:
+  state x = 0
+  action moved(dx: number, dy: number):
+    x = x + dx
+  action back:
+    x = 0
+  view:
+    box pan=moved:
+      box pancancel=back
+```
+
 ```text
-`pancancel` needs a layout `pan` handler on the same element. Keep a gesture program on a separate element.
+9:11 [lower-layout-pan-cancel] `pancancel` needs a layout `pan` handler on the same element. Keep a gesture program on a separate element.
+```
+
+### `lower-layout-pan-start`
+
+```contract
+component App:
+  state x = 0
+  action moved(dx: number, dy: number):
+    x = x + dx
+  view:
+    box pan=moved:
+      box -exact-pan-start="inline-start 20px"
+```
+
+```text
+7:11 [lower-layout-pan-start] `-exact-pan-start` needs a layout `pan` handler on the same element. Keep a gesture program on a separate element.
 ```
 
 ### `lower-leaf-children`
@@ -7761,7 +7855,9 @@ component App:
 ### `lower-menu-placement`
 
 ```text
-`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone, `status` or `selection` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field
+`-exact-menu="icon"` lists a row on iOS only in an app without collections. Write `dock` to list it in the Dock of the Mac
+`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon` and `separator`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`
+a button with `-exact-menu="selection only"` has no box, so `display` has no effect. Remove it, and put the button inside `if` to take the action away
 ```
 
 ### `lower-menu-remove`
@@ -7821,7 +7917,7 @@ missing prop `…` on `…`
 ### `lower-named-argument`
 
 ```text
-named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`; another call's arguments are positional
+named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`, `setSelectionRange`; another call's arguments are positional
 ```
 
 ### `lower-native-attr`
@@ -7988,8 +8084,10 @@ Read the full message for this ID in the compiler output for your program.
 ### `lower-option-parent`
 
 ```text
-`option` belongs in a `select`
-a `select` holds `option`s, not `…`
+`…` belongs in a `select`
+a `select` holds `option`s and `optgroup`s, not `…`
+an `optgroup` holds `option`s, not `…`
+an `optgroup` holds no other `optgroup`: put both directly in the `select`
 ```
 
 ### `lower-pages-input`
@@ -8310,11 +8408,11 @@ component Row:
 ```contract
 component App:
   view:
-    box role="grid" aria-label="grid"
+    box role="listbox" aria-label="Fruits"
 ```
 
 ```text
-3:5 warning [lower-role-keys] Exact supplies no keys for `role="grid"`: the arrows do nothing. Give the group one Tab stop (a `tabindex=0` that follows the active member, or `aria-activedescendant` on the group) and write the keys in a `keydown` action.
+3:5 warning [lower-role-keys] Exact supplies no keys for `role="listbox"`: the arrows do nothing. Give the group one Tab stop (a `tabindex=0` that follows the active member, or `aria-activedescendant` on the group) and write the keys in a `keydown` action.
 ```
 
 ### `lower-root-region`
@@ -8403,6 +8501,36 @@ component A:
 
 ```text
 9:40 [lower-route-scroll] this route's `navigationScroll="list"` names no element: nothing in the route has `id="list"`, so no host finds its content scroller (on iOS the large title stays still and nothing scrolls under the bar). Give the route's scroller, a `scroll` or `list` right after its `header`, `id="list"`, or remove `navigationScroll` (docs/contract-for-agents.md, "Routes and web documents")
+```
+
+### `lower-row-above-tabs`
+
+```contract
+routes nav:
+  tab home "/"
+  tab more "/more"
+component App:
+  state offline = true
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main height="100%" navigationKey=`${top(nav).id}`:
+      column flex=1 navigationKey=`${top(nav).id}`:
+        text "Page"
+      if offline:
+        row padding=8:
+          text "No connection"
+      row role="tablist":
+        button role="tab" press=pick("home"):
+          image "symbol:home"
+          text "Home"
+        button role="tab" press=pick("more"):
+          image "symbol:list"
+          text "More"
+```
+
+```text
+13:9 warning [lower-row-above-tabs] iOS does not show this between the pages and the tab bar: its space stays empty, because the system's tab bar covers it. Add `navigationTabAccessory=true` here, and iOS 26 and later show it in a capsule above the tabs; or put it inside each page, or write `appearance="none"` on the tablist to draw your own bar
 ```
 
 ### `lower-row-delete-button`
@@ -8972,7 +9100,7 @@ component App:
 ```contract
 component A:
   view:
-    image "symbol:x" width="2em"
+    image "symbol:x" width="2em" alt="Close"
 ```
 
 ```text
@@ -8992,7 +9120,7 @@ symbol `sf/…` is blank on … too: write `symbol:…`, the role, which draws o
 ```contract
 component App:
   view:
-    image "symbol:add" -exact-tint-color="light-dark(#123456,#abcdef)"
+    image "symbol:add" -exact-tint-color="light-dark(#123456,#abcdef)" alt="Add"
 ```
 
 ```text
@@ -9489,7 +9617,9 @@ no `members "…"` line in `…` lists this text, so its members belong to no co
 ### `contract-module-argument`
 
 ```text
+Pass `at` for one time or `daily` for every day, not both.
 Pass `group` with `groupSummary`: a summary stands for the reminders of its group.
+Write `daily` as hours and minutes from "00:00" to "23:59", as in "08:30", not "…".
 `…` declares no word `…` for `…`; its words are …
 `…` has no option `…`; its options are …
 `…` is one of …, given `…`
@@ -9546,6 +9676,7 @@ Use `…` from `…` as a Contract resource. TypeScript can call only `async` an
 ### `contract-module-literal`
 
 ```text
+Write the service type as text, as in `type="_example._tcp"`. The protocol is `_tcp` or `_udp`.
 `…`'s `…` is written out, a list of literals: the permissions it asks are derived from it at bake
 `…`'s `…` is written out, a list of records of literals: the app's declarations are read from it at build
 `…`'s `…` names a function of the data module's `tools` by a string literal, `…="placeOrder"`
@@ -9602,11 +9733,13 @@ Read the full message for this ID in the compiler output for your program.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
 On …, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action.
 On …, `…` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action.
+Remove `…` from scheduleLocal on …, or make the call in a component file for iOS or macOS chosen with `by platform`. On … a reminder shows when the call runs.
 Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
 Remove tapUrl from scheduleLocal on …. Only Android and Linux open reminder paths.
 Remove … for `…` or choose a supported target. …
-Use openBrowser from … on … in a standalone app without ….
+Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
+Use … from … on … in a standalone app without ….
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
 `shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web only
@@ -9614,7 +9747,7 @@ Use openBrowser from … on … in a standalone app without ….
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` from `launch` in app.json for iOS.
 … cannot load `exact:secrets`. Remove the import from this target's entry.
-… does not draw app surfaces yet. Build this app for iOS or macOS, or leave the canvas out.
+… does not draw app surfaces yet. Build this app for iOS, macOS or Linux, or leave the canvas out.
 … is not supported on `…`: …
 ```
 
@@ -9969,8 +10102,18 @@ Use map-marker, map-polyline or map-polygon under map. An if or a for can hold t
 
 ### `bake-activities-field`
 
+```contract
+type Activities = {
+  pushToStartToken: string,
+}
+component A:
+  resource activities = exactActivities() as shape Activities
+  view:
+    text activities.pushToStartToken
+```
+
 ```text
-`…`: exactActivities.… needs activities: Activity[] or a bool fact; Activity fields are id, kind, state, activityState (string), token (option<string>)
+[bake-activities-field] `activities`: exactActivities.pushToStartToken needs activities: Activity[], pushToStartActivities: PushStart[], pushToStartToken: option<string> or a bool fact; Activity fields are id, kind, state, activityState (string), token (option<string>); PushStart fields are kind, generation, shape (string)
 ```
 
 ### `bake-binding-trap`
@@ -10208,7 +10351,7 @@ component A:
 ```
 
 ```text
-[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedTransparency, prefersContrast, prefersColorScheme, colorGamut, dynamicRange, displayMode, fullscreen, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, gpuTier, accessibilityTextSize, update
+[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedTransparency, prefersContrast, differentiateWithoutColor, showBorders, prefersColorScheme, colorGamut, dynamicRange, displayMode, fullscreen, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, gpuTier, accessibilityTextSize, update
 ```
 
 ### `bake-zero-size`
@@ -10333,6 +10476,7 @@ Remove duplicate ….
 
 ```text
 Add `… app:/tmp` to grants.
+Add `… …` to `grants` in app.json.
 Add `…` to grants.
 Add one of … to grants.
 ```
@@ -10404,6 +10548,7 @@ Write a nonempty usage description for `…`.
 ```text
 Add the required array entries.
 Choose one of … instead of ….
+Declare `…` in `worlds` or remove it from `multiTouchWorlds`.
 Remove `…`. `…` opens the system's picker, which gives the app only the contacts that a person chooses and needs no permission.
 Remove the excess object members.
 Set `…` to a ….
@@ -10426,6 +10571,18 @@ Write a value of type ….
 
 ```text
 `…` of `…` is called from data code alone: its answer would become a mutation's value in `state`; call it in `app.ts`, and send what the server answers
+```
+
+### `module-name-global`
+
+```text
+…nothing in scope declares `…`, so this reads the global `…` of the window or worker…. Declare or import the `…` you mean, or write `globalThis.…` for the global
+```
+
+### `module-name-undeclared`
+
+```text
+nothing in scope declares `…`, and a browser has no global `…`, so this throws a ReferenceError when it runs…. Declare or import it, or write `globalThis.…` if another script defines it
 ```
 
 ### `quick-actions-root`
@@ -10585,9 +10742,16 @@ Rebuild the plan for … to read exactPage().platform
 `…` cannot share files yet. Share them only where the `canShareFiles` field of `exactPage()` is true. It is false here, even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
 ```
 
+### `share-outcome-target`
+
+```text
+`…` cannot answer `send … = share(…)` yet. Only the web says how a share ended. ….
+```
+
 ### `style-undrawn`
 
 ```text
+`text-fit` is not drawn on web for a text that wraps: browsers shrink only a line that does not wrap, so they cut this text off at its own font size (…). iOS and macOS shrink it. For the web, choose a `font-size` that fits, or write `white-space="nowrap"` for one line
 `…` is not drawn on …: …. The node draws there as if it were unset (…). `contract vocab …` says what each host does
 ```
 
@@ -10678,7 +10842,7 @@ Read the full message for this ID in the compiler output for your program.
 ```text
 `AccentColor` is …:1 as a link's text on the page in …: below …:1, WCAG's ratio for text; the web and iOS draw a link in the accent, so … its … side or give the link a `color` (the first at line …)
 `AccentColor` is …:1 under a prominent button's white label in …: below …:1, a control label's ratio; UIKit keeps the label white on any tint, so leave the accent unsaid (the platform's blue) or deepen its … side (the first at line …)
-`…` on `…` is …:1 in… …: below …:1, WCAG's ratio for text…
+`…` on `…` is …:1 in… ……: below …:1, WCAG's ratio for text……
 ```
 
 ### `forma-cycle`
@@ -10708,6 +10872,24 @@ a cycle: …
 `…` is outside `…`'s range; a value out of range is refused, not clamped
 a colour dial has no range
 a … dial has a closed range: `in low..high`
+```
+
+### `forma-dial-runtime`
+
+```text
+`in …..…` does not end on a step of `…`, which changes while the app runs: from …, each step adds …
+`step=…`: the step of `…`, which changes while the app runs, is a number above 0
+`…` changes while the app runs, so its line needs a range and a step: `…: number = … in … step=… runtime`
+`…` changes while the app runs, which no host shows yet. Remove `runtime`
+`…` has `persist` without `runtime`: only a dial that changes while the app runs has a value to keep
+`…` has … values: a dial that changes while the app runs has at most …, so that the check looks at each; use a larger step
+`…` is a …: only a `number` dial can change while the app runs
+`…` mixes `…` in with `color-mix()`, which cannot follow a dial that changes while the app runs yet. Write `oklch(L C …)`
+`…` reads `…` and `…`. A token, and a token with its `pair`, can follow one run-time dial
+`…` reads `…`, which changes while the app runs. Only a colour can follow it
+`…` replaces a colour role and cannot follow `…` yet. Give the colour a name of its own, such as `accent.fill`
+`…` uses `…` in a form that the hosts do not compute. Write `oklch(L C …)`, with `calc(c0 + c1 * pow(max(0, cos((… - peak) * 1deg)), n))` for a chroma that depends on it
+`…`'s default `…` is not on a step: from …, each step adds …
 ```
 
 ### `forma-duplicate`
@@ -11889,6 +12071,12 @@ the watch shows one tab's routes; declare one `tab` in the watch entry's routes
 
 ```text
 `…` has no watch drawing; …
+```
+
+### `watch-unanswered`
+
+```text
+the watch app sends no requests and carries no `app.ts` or Rust crate, so nothing answers `…`; keep the value in a `state`, and name that state in `watch.sync` to send it from the iPhone
 ```
 
 ### `watch-undrawn`

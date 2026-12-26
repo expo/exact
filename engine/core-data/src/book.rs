@@ -399,7 +399,6 @@ book! {
     }
 
     /// The value went back to its placeholder, so the arguments it answered are not `current`.
-    #[cfg(not(exact_core_product))]
     fn forget_answer(&mut self, index: usize) {
         self.resources[index].held.answered = None;
     }
@@ -455,6 +454,11 @@ book! {
                 acc.cached = Some(value.clone());
             }
         }
+    }
+
+    /// The ticket of the next request.
+    fn next_ticket(&self) -> u64 {
+        self.next
     }
 
     /// The login can have changed. No other resource takes an answer to an earlier request.

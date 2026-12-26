@@ -165,6 +165,7 @@ pub fn simulator_link_fields(
     [
         ("associatedDomains", "associated_domains_unlinked"),
         ("keychainGroups", "keychain_groups_unlinked"),
+        ("appGroups", "app_groups_unlinked"),
     ]
     .into_iter()
     .filter(|(key, _)| manifest.json["host"]["ios"][key].get(0).is_some())
@@ -371,12 +372,8 @@ pub(crate) fn classify_and_compile(
                 if name == APPLE_SIGN_IN {
                     entitlements.enable_apple_sign_in();
                 } else {
-                    let container = if name == local::CLOUDKIT {
-                        local::icloud_container(&manifest.json)
-                            .map_err(|e| StampError::new("stamp.manifest-invalid", e))?
-                    } else {
-                        None
-                    };
+                    let container = local::icloud_container(&manifest.json, name)
+                        .map_err(|e| StampError::new("stamp.manifest-invalid", e))?;
                     let development = development || req.sdk == SdkTarget::Simulator;
                     entitlements.enable_device(name, container.as_deref(), development);
                 }
@@ -852,6 +849,7 @@ pub fn module_supplies(reason: &NativeReason, local: bool, app_code: bool) -> bo
         "surface_not_linked"
         | "associated_domains_unlinked"
         | "keychain_groups_unlinked"
+        | "app_groups_unlinked"
         | "clipboard_writer_unlinked"
         | "core_engine_unsupported" => true,
         _ => false,
@@ -924,6 +922,7 @@ fn classify_plan(
         ("list_placement_unlinked", unlinked_list_placement(plan)),
         ("list_selection_unlinked", unlinked_list_selection(plan)),
         ("split_reader_unlinked", unlinked_split_reader(plan)),
+        ("pane_choice_unlinked", unlinked_pane_choice(plan)),
         ("decorations_unlinked", unlinked_field_decorations(plan)),
         ("atom_faces_unlinked", unlinked_atom_faces(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),

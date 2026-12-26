@@ -255,6 +255,13 @@ internal class ExactDialogHost(
         return isUnderPopoversOnly(openOrder, nodeId) { specs[it]?.popover == true }
     }
 
+    /** Whether Escape presses a button in a dialog, or on the page for zero, rather than close what is in front. */
+    internal fun leavesEscape(nodeId: Int): Boolean =
+        isTopmostDialog(nodeId) || specs[topmostPresentedId()]?.closedby == 0
+
+    /** How far a dialog is in front of the page, which is zero. */
+    internal fun depth(nodeId: Int): Int = openOrder.indexOf(nodeId) + 1
+
     fun onActivityActiveChanged(active: Boolean) {
         activityActive = active
         notifySheetSurfaceActivity()
@@ -694,27 +701,38 @@ internal class ExactDialogHost(
         return PreservedRestore(parentDialogId, restoreField, restoreAx)
     }
 
+    /** The release of Back or Escape. */
+    private fun goBack(record: PresentedDialog, event: KeyEvent) {
+        if (event.action != KeyEvent.ACTION_UP || event.isCanceled || event.repeatCount != 0 ||
+            hostPaused || awaitingRecoverySync || presented[record.spec.node] !== record
+        ) return
+        if (!(TEXT_SELECTION && record.sheetCanvas?.let { scene.endSelection(it) } == true) &&
+            record.spec.closedby != 0 &&
+            record.predictiveBack?.phase != SheetPredictiveBackState.Phase.COMMITTING
+        ) {
+            dispatchDismissDialog(record.spec.node, record.spec.generation, light = !record.spec.routed)
+        }
+    }
+
     internal fun attachBackAndShowListeners(dialog: Dialog, record: PresentedDialog) {
+        var escaping = false
         dialog.setOnKeyListener { _, keyCode, event ->
-            if (keyCode == KeyEvent.KEYCODE_BACK) {
-                if (event.action == KeyEvent.ACTION_UP &&
-                    !event.isCanceled &&
-                    event.repeatCount == 0 &&
-                    !hostPaused &&
-                    !awaitingRecoverySync &&
-                    presented[record.spec.node] === record
-                ) {
-                    if (!(TEXT_SELECTION && record.sheetCanvas?.let { scene.endSelection(it) } == true) &&
-                        record.spec.closedby != 0 &&
-                        record.predictiveBack?.phase != SheetPredictiveBackState.Phase.COMMITTING
-                    ) {
-                        dispatchDismissDialog(record.spec.node, record.spec.generation, light = !record.spec.routed)
+            when {
+                keyCode == KeyEvent.KEYCODE_BACK -> goBack(record, event)
+                SHORTCUTS && scene.pressShortcut(dialog.window!!, event, this, onPress) -> {}
+                keyCode != KeyEvent.KEYCODE_ESCAPE -> return@setOnKeyListener false
+                else -> {
+                    // The focused view hears Escape first. The dialog closes only if that view left the press.
+                    val used = dialog.window!!.superDispatchKeyEvent(event)
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        if (event.repeatCount == 0) escaping = !used && event.hasNoModifiers()
+                    } else if (escaping) {
+                        escaping = false
+                        goBack(record, event)
                     }
                 }
-                true
-            } else {
-                false
             }
+            true
         }
         // Register API 33+ OnBackInvokedCallback inside OnShowListener (after Dialog.onStart) so
         // it sits LIFO-top over Android's default dialog back callback. API 34+ sheets and centered
@@ -725,6 +743,8 @@ internal class ExactDialogHost(
             }
             if (presented[record.spec.node] === record) {
                 notifyAllSurfaceActivity()
+                // Android spends the first arrow key on giving a window the focus.
+                if (SHORTCUTS && dialog.currentFocus == null) record.sheetCanvas?.requestFocus()
             }
         }
     }
@@ -1032,18 +1052,17 @@ internal class ExactDialogHost(
             win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             win.attributes = win.attributes.apply { configureSheet(Build.VERSION.SDK_INT) }
             win.applyEdgeToEdge(Color.TRANSPARENT)
-            // Three-button navigation can still tint the bar from the dialog theme.
-            @Suppress("DEPRECATION")
-            if (Build.VERSION.SDK_INT >= 35) win.navigationBarColor = Color.TRANSPARENT
             win.setDimAmount(DEFAULT_SHEET_DIM)
         }
-        record.sheetBackdrop?.setOnClickListener {
-            if (presented[record.spec.node] === record &&
+        // A press beside the sheet closes it. TalkBack passes the texts inside a clickable layout by.
+        record.sheetBackdrop?.setOnTouchListener { _, event ->
+            val closes = presented[record.spec.node] === record &&
                 record.spec.closedby == 2 &&
                 record.predictiveBack?.phase != SheetPredictiveBackState.Phase.COMMITTING
-            ) {
+            if (closes && event.actionMasked == MotionEvent.ACTION_UP) {
                 dispatchDismissDialog(record.spec.node, record.spec.generation)
             }
+            closes
         }
         attachBackAndShowListeners(dialog, record)
         dialog.setOnCancelListener {
@@ -1114,7 +1133,6 @@ internal class ExactDialogHost(
         publication: Boolean = true,
     ) {
         val backdrop = record.sheetBackdrop
-        backdrop?.isClickable = spec.closedby == 2
         val node = scene.nodes[spec.node]
         val card = record.sheetCard
         if (card != null && node != null) {

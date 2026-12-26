@@ -481,6 +481,48 @@ fn the_default_action_keeps_its_alert_style() {
 }
 
 #[test]
+fn a_styled_button_stays_an_action_of_its_alert() {
+    const STYLE: &str =
+        " padding=\"8px 14px\" border-radius=11 border-width=0 background-color=\"#e3ece8\"";
+    for (root, close) in [
+        ("dialog", "commandfor=\"ask\" command=\"close\""),
+        (
+            "column popover=\"auto\"",
+            "popovertarget=\"ask\" popovertargetaction=\"hide\"",
+        ),
+    ] {
+        for style in ["", STYLE] {
+            let mut host = presented(&format!(
+                r#"component App:
+  state deleted = false
+  action remove:
+    deleted = true
+  view:
+    column:
+      {root} id="ask" testId="ask" role="alertdialog" aria-label="Delete the note?":
+        text "This can't be undone." testId="message"
+        button "Delete" press=remove destructive=true {close} testId="delete"{style}
+        button "Cancel" {close} testId="cancel"{style}
+"#
+            ));
+            let ask = host.node("ask");
+            let row = |part: &exact_scene::DialogPart| (part.owner, part.part, part.style);
+            for (name, expected) in [("delete", (ask, 4, 2)), ("cancel", (ask, 4, 1))] {
+                let node = host.node(name);
+                let part = host.scene.row::<exact_scene::DialogPart>(node).unwrap().0;
+                assert_eq!(row(&part), expected, "{root}{style}");
+            }
+            // The words of a button are no part of the message.
+            for (part, _) in host.scene.rows::<exact_scene::DialogPart>().values() {
+                let text = host.scene.row::<exact_scene::Text>(part.node);
+                let word = text.is_some_and(|(_, s)| s == "Delete" || s == "Cancel");
+                assert!(part.part != 2 || !word, "{root}{style}");
+            }
+        }
+    }
+}
+
+#[test]
 fn close_on_a_popover_is_not_a_cancel_button() {
     let mut host = presented(
         r#"component App:
@@ -639,6 +681,122 @@ component Row(name: string, step: number):
         host.apply(&Op::Present);
     }
     assert_eq!(heard.len(), 7, "a remounted button is another node");
+}
+
+#[test]
+#[cfg(exact_invokers)]
+fn element_details_follow_the_list_of_their_row() {
+    use exact_scene::{state, AccessDetails, Authored};
+    let mut host = presented(
+        r#"component App:
+  state old = false
+  state years = [2026]
+  action more:
+    years = [2025, 2026]
+    old = true
+  action change:
+    years = [2026, 2024]
+  view:
+    column:
+      button "More" press=more testId="more"
+      button "Change" press=change testId="change"
+      for word in ["cat", "dog"] key=word:
+        column role="group" a11y-merge=true aria-details="history" testId=word:
+          text word
+          if word == "cat" || old:
+            dl id="history" testId=`list-${word}`:
+              dt testId=`seen-${word}`:
+                text "Seen"
+              dt testId=`read-${word}`:
+                text "Read"
+              dd testId=`times-${word}`:
+                text "Twice"
+              for year in years key=year:
+                row:
+                  dt testId=`${word}-${year}`:
+                    text `${year}`
+                  dd testId=`${word}-in-${year}`:
+                    text "Once"
+"#,
+    );
+    let check = |host: &mut Host, word: &str, years: &[u32]| {
+        let mut node = |name: String| host.node(&name);
+        let mut items = vec![format!(
+            "{},{}:{}",
+            node(format!("seen-{word}")),
+            node(format!("read-{word}")),
+            node(format!("times-{word}"))
+        )];
+        for year in years {
+            let (term, about) = (format!("{word}-{year}"), format!("{word}-in-{year}"));
+            items.push(format!("{}:{}", node(term), node(about)));
+        }
+        let (card, list) = (node(word.into()), node(format!("list-{word}")));
+        let (_, details) = host.scene.row::<AccessDetails>(card).unwrap();
+        assert_eq!(*details, items.join(" "), "{word}");
+        assert_eq!(host.scene.name(card).unwrap(), word);
+        let (list, _) = host.scene.row::<Authored>(list).unwrap();
+        assert_ne!(
+            list.state & state::HIDDEN,
+            0,
+            "a reader reaches the list as well"
+        );
+    };
+    check(&mut host, "cat", &[2026]);
+    let dog = host.node("dog");
+    assert!(host.scene.row::<AccessDetails>(dog).is_none());
+    host.apply(&Op::Press("more"));
+    host.apply(&Op::Present);
+    for word in ["cat", "dog"] {
+        check(&mut host, word, &[2025, 2026]);
+    }
+    host.apply(&Op::Press("change"));
+    host.apply(&Op::Present);
+    for word in ["cat", "dog"] {
+        check(&mut host, word, &[2026, 2024]);
+    }
+}
+
+#[test]
+#[cfg(exact_invokers)]
+fn a_merged_element_hides_only_the_list_that_it_offers() {
+    use exact_scene::{state, AccessDetails, Authored};
+    let mut host = presented(
+        r#"component App:
+  state away = false
+  action turn:
+    away = !away
+  view:
+    column role="group" a11y-merge=true aria-details="history" testId="card":
+      text "Cat"
+      button "Turn" press=turn testId="turn"
+      dl id="history" aria-hidden=away testId="list":
+        dt testId="term":
+          text "Seen"
+        dd testId="value":
+          text "Twice"
+      Note()
+component Note:
+  view:
+    dl id="history" testId="other":
+      dt:
+        text "Note"
+      dd:
+        text "Mine"
+"#,
+    );
+    for turn in 0..3 {
+        for (list, hidden) in [("list", true), ("other", false)] {
+            let node = host.node(list);
+            let state = host.scene.row::<Authored>(node).map_or(0, |(a, _)| a.state);
+            assert_eq!(state & state::HIDDEN != 0, hidden, "{list} {turn}");
+        }
+        host.apply(&Op::Press("turn"));
+        host.apply(&Op::Present);
+    }
+    let (card, term, value) = (host.node("card"), host.node("term"), host.node("value"));
+    let (_, details) = host.scene.row::<AccessDetails>(card).unwrap();
+    assert_eq!(*details, format!("{term}:{value}"));
 }
 
 #[test]

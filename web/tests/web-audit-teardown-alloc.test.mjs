@@ -104,7 +104,7 @@ function instantiateAuth({
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(fn);
     },
-    { randomUUID: () => 'tab-local-1', subtle: { digest: async () => new ArrayBuffer(32) } },
+    { subtle: { digest: async () => new ArrayBuffer(32) } },
     new URL('https://app.test/')
   );
 

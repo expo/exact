@@ -842,6 +842,42 @@ fn refuses_checkout_output_before_sdk_lookup_or_creation() {
     assert!(!link.join("new-output").exists());
 }
 
+/// A module can declare a stream that the app does not read, and Android generates both calls.
+#[test]
+fn a_latest_value_stream_is_shared_only_if_the_app_reads_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    fs::create_dir_all(app.join("modules/meter/android")).unwrap();
+    let declaration = "module:\n  read count() -> number\n  stream level: number latest-value\n  stream steps: number lossless(2)\n";
+    for (path, text) in [
+        (
+            "app.json",
+            r#"{"app":{"id":"example.meter","name":"Meter"},"packages":["local/meter"]}"#,
+        ),
+        ("modules/meter/module.contract", declaration),
+        ("modules/meter/android/Meter.kt", ""),
+    ] {
+        fs::write(app.join(path), text).unwrap();
+    }
+    for (call, shares) in [("count", false), ("steps", false), ("level", true)] {
+        let source = format!("use {call} from \"local/meter\"\ncomponent App:\n  resource value = {call}() as shape number\n  view:\n    text `${{value}}`\n");
+        fs::write(app.join("app.contract"), source).unwrap();
+        let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+        let file = tmp.path().join("app.plan");
+        fs::write(&file, plan.encode()).unwrap();
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_exact-android-tool"))
+            .arg("stage-native-views")
+            .args([&file, &app, &tmp.path().join(call)])
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(result.status.success(), "{error}");
+        let flag = format!("shared_streams={}", u8::from(shares));
+        let flags = String::from_utf8(result.stdout).unwrap();
+        assert!(flags.lines().any(|line| line == flag), "{call}: {flags}");
+    }
+}
+
 #[test]
 fn viewport_scheme_selection_matches_the_plan_and_the_packaged_bridge() {
     let tmp = tempfile::tempdir().unwrap();

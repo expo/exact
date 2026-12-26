@@ -8,6 +8,7 @@ macro_rules! paint_fields {
             Border(u8),
             Corner(u8),
             VectorMetric(u8),
+            StrokeDasharray,
         }
 
         impl PaintField {
@@ -16,6 +17,7 @@ macro_rules! paint_fields {
                 match self {
                     $(Self::$field => paint_fields!(@open $mode),)*
                     Self::Border(_) | Self::Corner(_) | Self::VectorMetric(_) => true,
+                    Self::StrokeDasharray => true,
                 }
             }
         }
@@ -34,6 +36,7 @@ macro_rules! paint_fields {
                 "rx" if VECTOR_METRICS => VectorMetric(7),
                 "ry" if VECTOR_METRICS => VectorMetric(8),
                 "stroke_dashoffset" if VECTOR_METRICS => VectorMetric(9),
+                "stroke_dasharray" if VECTOR_METRICS => StrokeDasharray,
                 "border_color_top" => Border(0),
                 "border_color_right" => Border(1),
                 "border_color_bottom" => Border(2),
@@ -89,6 +92,7 @@ paint_fields! {
     "timeline_scope" => TimelineScope(closed),
     "scroll_timeline_name" => ScrollTimelineName(closed),
     "scroll_timeline_axis" => ScrollTimelineAxis(closed),
+    "drag_timeline" => DragTimeline(closed),
     "scroll_edge_effect_hidden" => ScrollEdgeHidden(open),
     "cursor" => Cursor(open),
 }
@@ -101,6 +105,7 @@ impl PaintField {
                 | Self::AnimationRange
                 | Self::ScrollTimelineName
                 | Self::ScrollTimelineAxis
+                | Self::DragTimeline
                 | Self::TimelineScope
         )
     }

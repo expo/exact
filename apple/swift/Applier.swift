@@ -583,6 +583,7 @@ final class SessionView: UIView {
         #endif
         (session, committed) = (raw, true)
         attachWorkerHost(self, raw)
+        attachRangeReader(self, raw)
         runTier2BenchIfNeeded(raw)
         #if !VIEWPORT
           if openAtCreation { take() }
@@ -605,6 +606,7 @@ final class SessionView: UIView {
             try Self.requireSession(raw, installAppInputs(raw))
             session = raw
             committed = true
+            attachRangeReader(self, raw)
             #if !VIEWPORT
               take()
             #endif
@@ -681,6 +683,14 @@ final class SessionView: UIView {
       }
     #endif
     refreshImages()
+    #if NAVIGATION
+      // UIKit keeps a bar's old height at a new text size. The page would then lie under the taller
+      // bar of the next transition, and UIKit lays the two out against each other forever.
+      for nav in Array(navigation.values) + modals.navigation.values {
+        nav.navigationBar.setNeedsLayout()
+        nav.view.setNeedsLayout()
+      }
+    #endif
     #if NAV_CHROME
       refreshChromeBadges(self, nil, nil)
       if previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
@@ -1189,6 +1199,7 @@ private func prepareButtonMetrics(_: some UIView, _: UnsafeMutableRawPointer, _:
 private func refreshButtonMetrics(_: some UIView) {}
 private func refreshRowRasterTraits(_: some UIView) {}
 private func attachWorkerHost(_: some UIView, _: UnsafeMutableRawPointer) {}
+func attachRangeReader(_: some UIView, _: UnsafeMutableRawPointer) {}
 private func updateHapticWindow(_: some UIView) {}
 private func hasMeasuredDialog(_: some UIView) -> Bool { false }
 typealias SceneAckHandler = (CFRunLoopObserver?, CFRunLoopActivity) -> Void

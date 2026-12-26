@@ -24,6 +24,22 @@ pub struct Record {
     pub rows: Vec<Row>,
 }
 
+impl Record {
+    /// The shapes whose dashes are bound, or follow a bound outline or offset. Core Animation cuts
+    /// them as they change. The host cuts other dashes into their outline once.
+    pub(crate) fn live_dashes(&self) -> std::collections::BTreeSet<u16> {
+        let bound = self.rows.iter().filter_map(|row| match row.what {
+            Dynamic::Path(n) | Dynamic::Radius(n) | Dynamic::DashOffset(n) | Dynamic::Dashes(n) => Some(n),
+            _ => None,
+        });
+        let shape = |n: u16| self.nodes.get(usize::from(n))?.shape.as_ref();
+        let listed = |n| self.rows.iter().any(|row| row.what == Dynamic::Dashes(n));
+        bound
+            .filter(|&n| shape(n).is_some_and(|s| s.stroke != Paint::None && (!s.dashes.is_empty() || listed(n))))
+            .collect()
+    }
+}
+
 /// `preserveAspectRatio`'s alignment: `none`, or x and y each min, mid or max.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Align {
@@ -187,6 +203,8 @@ pub enum Dynamic {
     StrokeWidth(u16),
     StrokeOpacity(u16),
     DashOffset(u16),
+    /// A bound dash list. The record has none for the shape.
+    Dashes(u16),
 }
 
 impl Dynamic {
@@ -200,16 +218,20 @@ impl Dynamic {
             Self::StrokeWidth(_) => 5,
             Self::StrokeOpacity(_) => 6,
             Self::DashOffset(_) => 7,
+            Self::Dashes(_) => 8,
         }
     }
 
     /// The shape that a bound outline or stroke metric changes.
-    fn shape(self) -> Option<u16> {
+    pub fn shape(self) -> Option<u16> {
         match self {
             Self::Fill | Self::Stroke | Self::Color => None,
-            Self::Path(n) | Self::Radius(n) | Self::StrokeWidth(n) | Self::StrokeOpacity(n) | Self::DashOffset(n) => {
-                Some(n)
-            }
+            Self::Path(n)
+            | Self::Radius(n)
+            | Self::StrokeWidth(n)
+            | Self::StrokeOpacity(n)
+            | Self::DashOffset(n)
+            | Self::Dashes(n) => Some(n),
         }
     }
 }
@@ -316,14 +338,15 @@ pub struct Stop {
 /// node    := parent:u16 (0xffff none) kind:u8 (0 group 1 path 2 ellipse 3 rect)
 ///            bits:u8 [transform:6f32] [opacity:f32] shape?
 /// bits    := 1 transform | 2 opacity | 4 even-odd | 8 stroke | 16 dashes
-///            | 32 fill-opacity | 64 stroke-opacity
+///            | 32 fill-opacity | 64 stroke-opacity | 128 dashes that the host cuts as they change
 /// shape   := paint(fill) [fill-opacity:f32] [paint(stroke) width:f32 cap:u8 join:u8
 ///            miter:f32 [count:u8 dash:f32* offset:f32] [stroke-opacity:f32]] geometry
 /// paint   := 0 none | 1 current | 2 rgba:u32 | 3 light:u32 dark:u32 | 4 row:u16
 ///            | 5 role:u8 (with flag 32)
 /// path    := count:u16 verb:u8* point:2f32* (verbs 0 move 1 line 2 cubic 3 close)
 /// ellipse := 4f32; rect := 6f32
-/// row     := site:u32 what:u8 (0 fill 1 stroke 2 color 3 path 4 r 5 width 6 alpha) [shape target:u16]
+/// row     := site:u32 what:u8 (0 fill 1 stroke 2 color 3 path 4 r 5 width 6 alpha 7 dash offset
+///            8 dashes) [shape target:u16]
 /// ```
 pub fn encode(r: &Record) -> Vec<u8> {
     try_encode(r).expect("vector record exceeds binary wire limits")
@@ -375,7 +398,9 @@ fn encoded_capacity(r: &Record) -> Result<usize, String> {
             Geometry::Rect { .. } => 24,
         };
     }
-    Ok(cap + r.rows.iter().map(|row| 5 + usize::from(row.what.tag() >= 3) * 2).sum::<usize>())
+    // A bound dash list leaves the count and the offset of an empty one.
+    let row_len = |what: Dynamic| 5 + usize::from(what.tag() >= 3) * 2 + usize::from(what.tag() == 8) * 5;
+    Ok(cap + r.rows.iter().map(|row| row_len(row.what)).sum::<usize>())
 }
 
 #[inline]
@@ -444,13 +469,7 @@ pub(crate) fn try_encode_into(r: &Record, o: &mut Vec<u8>) -> Result<(), String>
         o.extend((label.len() as u16).to_le_bytes());
         o.extend(label.as_bytes());
     }
-    // The host cuts dashes that never move into the outline, and leaves these to Core Animation.
-    let moving: std::collections::BTreeSet<_> = r
-        .rows
-        .iter()
-        .filter(|row| matches!(row.what, Dynamic::DashOffset(_)))
-        .filter_map(|row| row.what.shape())
-        .collect();
+    let live = r.live_dashes();
     for (i, n) in r.nodes.iter().enumerate() {
         if n.parent == Some(u16::MAX) {
             return Err(
@@ -461,7 +480,8 @@ pub(crate) fn try_encode_into(r: &Record, o: &mut Vec<u8>) -> Result<(), String>
         let s = n.shape.as_ref();
         let kind = s.map_or(0, |shape| shape.geometry.wire_kind());
         let stroke = s.is_some_and(|s| s.stroke != Paint::None);
-        let dashed = stroke && s.is_some_and(|s| !s.dashes.is_empty());
+        let live = live.contains(&(i as u16));
+        let dashed = live || stroke && s.is_some_and(|s| !s.dashes.is_empty());
         let bits = n.transform.is_some() as u8
             | ((n.opacity != 1.0) as u8) << 1
             | (s.is_some_and(|s| s.even_odd) as u8) << 2
@@ -469,7 +489,7 @@ pub(crate) fn try_encode_into(r: &Record, o: &mut Vec<u8>) -> Result<(), String>
             | (dashed as u8) << 4
             | (s.is_some_and(|s| s.fill_opacity != 1.0) as u8) << 5
             | ((stroke && s.is_some_and(|s| s.stroke_opacity != 1.0)) as u8) << 6
-            | ((dashed && moving.contains(&(i as u16))) as u8) << 7;
+            | (live as u8) << 7;
         o.extend([kind, bits]);
         if let Some(t) = n.transform {
             push_f32s(o, &t);
@@ -487,7 +507,7 @@ pub(crate) fn try_encode_into(r: &Record, o: &mut Vec<u8>) -> Result<(), String>
             push_f32s(o, &[s.width]);
             o.extend([s.cap as u8, s.join as u8]);
             push_f32s(o, &[s.miter]);
-            if !s.dashes.is_empty() {
+            if dashed {
                 o.push(s.dashes.len() as u8);
                 push_f32s(o, &s.dashes);
                 push_f32s(o, &[s.dash_offset]);
@@ -565,6 +585,19 @@ pub(crate) fn append_motions(o: &mut Vec<u8>, motions: &[Motion]) -> Result<(), 
     Ok(())
 }
 
+/// Appends (shape, `pathLength`) and sets flag 128.
+pub(crate) fn append_path_lengths(o: &mut Vec<u8>, lengths: &[(u16, f32)]) -> Result<(), String> {
+    if !lengths.is_empty() {
+        o[0] |= 128;
+        o.extend(u16::try_from(lengths.len()).map_err(|_| "too many path lengths")?.to_le_bytes());
+        for (node, units) in lengths {
+            o.extend(node.to_le_bytes());
+            push_f32s(o, &[*units]);
+        }
+    }
+    Ok(())
+}
+
 /// Checked binary encoding; refuses any record that exceeds the wire format's integer limits.
 pub fn try_encode(r: &Record) -> Result<Vec<u8>, String> {
     let mut o = Vec::new();
@@ -623,6 +656,8 @@ pub fn estimate_path_length(g: &Geometry) -> f32 {
     }
 }
 
+const TOO_MANY_DASHES: &str = "stroke-dasharray exceeds maximum 1,000 computed dashes";
+
 fn check_dash_budget_parts(len: f32, count: usize, period: f32, bad: bool) -> Result<(), &'static str> {
     if count == 0 {
         Ok(())
@@ -633,9 +668,19 @@ fn check_dash_budget_parts(len: f32, count: usize, period: f32, bad: bool) -> Re
     } else if period < RUNTIME_MIN_DASH_PERIOD {
         Err("stroke-dasharray period is below minimum 0.25 user units")
     } else if !len.is_finite() || (len / period) * (count as f32) > RUNTIME_MAX_COMPUTED_DASHES as f32 {
-        Err("stroke-dasharray exceeds maximum 1,000 computed dashes")
+        Err(TOO_MANY_DASHES)
     } else {
         Ok(())
+    }
+}
+
+/// Counts the dashes along an outline of `path_length` dash units, whatever its length in user units.
+pub(crate) fn check_dash_count(path_length: f32, dashes: &[f32]) -> Result<(), &'static str> {
+    let count = path_length / dashes.iter().sum::<f32>() * dashes.len() as f32;
+    if count <= RUNTIME_MAX_COMPUTED_DASHES as f32 {
+        Ok(())
+    } else {
+        Err(TOO_MANY_DASHES)
     }
 }
 
@@ -648,12 +693,20 @@ pub fn check_dash_budget(g: &Geometry, dashes: &[f32]) -> Result<(), &'static st
 
 /// Validates a binary vector record against runtime security ceilings without panicking.
 pub fn validate_runtime_wire(bytes: &[u8]) -> Result<(), &'static str> {
-    parse_runtime::<false>(bytes).map(|_| ())
+    parse_runtime::<false, false>(bytes).map(|_| ())
 }
 
 /// Decodes and validates a binary vector record against runtime security ceilings without panicking.
 pub fn decode_runtime(bytes: &[u8]) -> Result<Record, &'static str> {
-    parse_runtime::<true>(bytes).map(|r| r.expect("record built"))
+    parse_runtime::<true, false>(bytes).map(|r| r.expect("record built").0)
+}
+
+/// A record with the `pathLength` of its shapes that follow state.
+type Baked = (Record, Vec<(u16, f32)>);
+
+/// Reads a record of an app's own catalogue, which can bind its shapes, under the same ceilings.
+pub(crate) fn decode_drawing(bytes: &[u8]) -> Result<Baked, &'static str> {
+    parse_runtime::<true, true>(bytes).map(|r| r.expect("record built"))
 }
 
 #[inline]
@@ -678,7 +731,7 @@ fn read_coords<const N: usize>(bytes: &[u8], at: &mut usize) -> Result<[f32; N],
     Ok(out)
 }
 
-fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'static str> {
+fn parse_runtime<const BUILD: bool, const SHAPES: bool>(bytes: &[u8]) -> Result<Option<Baked>, &'static str> {
     if bytes.len() > RUNTIME_MAX_WIRE_BYTES {
         return Err("vector wire exceeds 64 KiB budget");
     }
@@ -691,7 +744,7 @@ fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'st
         v.is_finite().then_some(v).ok_or("non-finite float")
     };
     let flags = u8r(&mut at)?;
-    let align = match (flags, u8r(&mut at)?) {
+    let align = match (if SHAPES { flags & !128 } else { flags }, u8r(&mut at)?) {
         (0..=7, 0) => Align::None,
         (0..=7, b @ 1..=9) => Align::Fit((b - 1) % 3, (b - 1) / 3),
         _ => return Err("unknown flags or alignment"),
@@ -720,6 +773,7 @@ fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'st
     // Each parent needs only its depth and one high bit to mark a shape.
     let mut meta = [0u8; RUNTIME_MAX_NODES];
     let mut nodes: Vec<Node> = Vec::with_capacity(usize::from(BUILD) * count.min((bytes.len() - at) / 4));
+    let mut moving = std::collections::BTreeSet::new();
     let mut total_segs = 0usize;
     for i in 0..count {
         let parent_raw = u16r(&mut at)?;
@@ -760,7 +814,7 @@ fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'st
                 if !(1.0..=RUNTIME_MAX_MITER_LIMIT).contains(&s.miter) {
                     return Err("miter limit out of [1, 10]");
                 }
-                if bits & 128 != 0 {
+                if bits & 128 != 0 && !SHAPES {
                     return Err("moving dashes need a baked record");
                 }
                 if bits & 16 != 0 {
@@ -822,7 +876,14 @@ fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'st
                 }
                 _ => return Err("unknown node kind"),
             };
-            check_dash_budget_parts(path_len, dash_count, dash_period, neg_dash)?;
+            if bits & 128 == 0 {
+                check_dash_budget_parts(path_len, dash_count, dash_period, neg_dash)?;
+            } else if neg_dash {
+                return Err("stroke-dasharray entry must be finite and non-negative");
+            } else {
+                // They are counted with the values of the shape.
+                moving.insert(i as u16);
+            }
             s.geometry = geometry;
             BUILD.then_some(s)
         } else {
@@ -839,14 +900,48 @@ fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'st
     for _ in 0..row_count {
         let site = u32r(&mut at)?;
         const ROWS: [Dynamic; 3] = [Dynamic::Fill, Dynamic::Stroke, Dynamic::Color];
-        let what = ROWS.get(usize::from(u8r(&mut at)?)).copied().ok_or("invalid runtime vector row")?;
+        const SHAPE_ROWS: [fn(u16) -> Dynamic; 6] = [
+            Dynamic::Path,
+            Dynamic::Radius,
+            Dynamic::StrokeWidth,
+            Dynamic::StrokeOpacity,
+            Dynamic::DashOffset,
+            Dynamic::Dashes,
+        ];
+        let tag = usize::from(u8r(&mut at)?);
+        let what = match (ROWS.get(tag), SHAPE_ROWS.get(tag.wrapping_sub(3))) {
+            (Some(what), _) => *what,
+            (None, Some(what)) if SHAPES => {
+                let n = u16r(&mut at)?;
+                if usize::from(n) >= count || meta[usize::from(n)] & 0x80 == 0 {
+                    return Err("a row for no shape");
+                }
+                what(n)
+            }
+            _ => return Err("invalid runtime vector row"),
+        };
         if BUILD {
             rows.push(Row { site, what });
         }
     }
-    (at == bytes.len())
-        .then(|| BUILD.then_some(Record { view_box, align, slice: flags & 2 != 0, label, nodes, rows }))
-        .ok_or("trailing bytes")
+    let mut path_lengths = Vec::new();
+    if flags & 128 != 0 {
+        for _ in 0..u16r(&mut at)? {
+            let (n, units) = (u16r(&mut at)?, f32r(&mut at)?);
+            if !rows.iter().any(|row: &Row| row.what.shape() == Some(n)) || units <= 0.0 {
+                return Err("a path length for no bound shape");
+            }
+            path_lengths.push((n, units));
+        }
+    }
+    if at != bytes.len() {
+        return Err("trailing bytes");
+    }
+    let record = Record { view_box, align, slice: flags & 2 != 0, label, nodes, rows };
+    if SHAPES && moving != record.live_dashes() {
+        return Err("moving dashes need a row of their shape");
+    }
+    Ok(BUILD.then_some((record, path_lengths)))
 }
 
 /// `o` starts with the flags of the record.

@@ -225,7 +225,8 @@ pub fn plan_uses_translate(p: &Plan) -> bool {
 }
 
 /// Whether `p` declares any tactile press-feedback style binding (`press_opacity`,
-/// `press_opacity_to`, `press_scale`, `press_background_color`) whose value is not statically a no-op.
+/// `press_opacity_to`, `press_scale`, `press_background_color`) whose value is not statically a
+/// no-op, on a control or on a child that a control names.
 pub fn plan_uses_press_feedback(p: &Plan) -> bool {
     press_feedback_bindings(p).next().is_some()
 }
@@ -262,7 +263,10 @@ pub fn press_feedback_bindings(p: &Plan) -> impl Iterator<Item = BindingsId> + '
                 _ => true,
             }
     });
-    active.map(|(index, _)| BindingsId(index as u32))
+    let named = exact_core_plan::pressed_rows(p).map(|(id, _)| id);
+    active
+        .map(|(index, _)| BindingsId(index as u32))
+        .chain(named)
 }
 
 /// Check both entry and exit animations for a potentially active binding.
@@ -272,6 +276,11 @@ pub fn plan_uses_animations(p: &Plan) -> bool {
 
 pub fn animation_bindings(p: &Plan) -> impl Iterator<Item = BindingsId> + '_ {
     active_bindings(p, &[StyleId::Animation, StyleId::ExitAnimation])
+}
+
+/// Whether an entry animation can play, so an Android host needs its player.
+pub fn plan_uses_entry_keyframes(p: &Plan) -> bool {
+    active_bindings(p, &[StyleId::Animation]).next().is_some()
 }
 
 pub(super) fn timeline(
@@ -284,13 +293,13 @@ pub(super) fn timeline(
     timeline::link();
     let mut patch = StyleProps::default();
     let id = super::set_binding_style(&mut patch, binding, value, p).ok()?;
-    let key = |name: &str| {
-        p.strings
-            .iter()
-            .flat_map(|s| s.split(','))
-            .position(|s| s.trim() == name)
+    let position = |found: &dyn Fn(&str) -> bool| {
+        let mut parts = p.strings.iter().flat_map(|s| s.split(','));
+        parts
+            .position(found)
             .and_then(|i| u32::try_from(i + 1).ok())
     };
+    let key = |name: &str| position(&|s| s.trim() == name);
     Some(match id {
         StyleId::AnimationTimeline => {
             let t = &patch.rare.animation_timeline;
@@ -310,6 +319,16 @@ pub(super) fn timeline(
         }
         StyleId::ScrollTimelineAxis => {
             Timeline::Horizontal(timeline::reads_x(patch.rare.scroll_timeline_axis))
+        }
+        StyleId::DragTimeline => {
+            let t = &patch.rare.drag_timeline;
+            let id = match &t.name {
+                // Without a consumer, the name stands only in front of its axis.
+                Some(n) => key(n)
+                    .or_else(|| position(&|s| s.split_ascii_whitespace().next() == Some(n)))?,
+                None => 0,
+            };
+            Timeline::Drag(id, t.axis == timeline::Axis::X)
         }
         StyleId::TimelineScope => Timeline::Scope(match &patch.rare.timeline_scope {
             TimelineScope::None => Box::new([]),

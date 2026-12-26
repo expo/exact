@@ -3,7 +3,7 @@ use crate::control_emission::{choose, optional, pick};
 use crate::diagnostic::{reject_if, Refused};
 use crate::events::Template;
 use crate::{plan::Plan, resource::quote};
-use exact_js_ts_build::{GrantedCapabilities, MapWriter};
+use exact_js_ts_build::{GrantExport, GrantedCapabilities, MapWriter};
 use exact_plan::{ResourcesRow, TypeKind, TypesId};
 use oxc_ast::{ast, AstKind};
 use oxc_span::{GetSpan, SourceType, Span};
@@ -211,10 +211,11 @@ pub(crate) fn prepare(
         if let Some(error) = parsed.diagnostics.first() {
             return Err(format!("{name} failed to parse: {error}").into());
         }
-        if modules.is_empty() {
-            exact_js_ts_build::app_grant_export(&parsed.program, &mut grants)
-                .map_err(|e| e.message)?;
-        }
+        let granted = match modules.is_empty() {
+            true => exact_js_ts_build::app_grant_export(&parsed.program, &mut grants)
+                .map_err(|e| e.located(&name, source))?,
+            false => None,
+        };
         let semantic = oxc_semantic::SemanticBuilder::new()
             .with_build_nodes(true)
             .build(&parsed.program)
@@ -244,15 +245,15 @@ pub(crate) fn prepare(
         };
         if !type_only {
             let mut positions = maps.as_ref().map(|_| MapWriter::default());
-            let module = transpile_and_admit(&semantic, grants, link, positions.as_mut()).map_err(
-                |reason| {
-                    if modules.is_empty() {
-                        reason
-                    } else {
-                        format!("{name}: {reason}")
-                    }
-                },
-            )?;
+            let module =
+                transpile_and_admit(&semantic, (grants, granted), link, positions.as_mut())
+                    .map_err(|reason| {
+                        if modules.is_empty() {
+                            reason
+                        } else {
+                            format!("{name}: {reason}")
+                        }
+                    })?;
             if let (Some(maps), Some(positions)) = (&mut maps, positions) {
                 maps.push(positions.finish(&name));
             }
@@ -532,7 +533,7 @@ fn check_object_pattern_purity(
 
 fn transpile_and_admit(
     semantic: &oxc_semantic::Semantic<'_>,
-    grants: GrantedCapabilities,
+    (grants, granted): (GrantedCapabilities, Option<GrantExport>),
     mut resolve_import: impl FnMut(&str, Vec<String>) -> Result<String, String>,
     positions: Option<&mut MapWriter>,
 ) -> Result<(String, BTreeSet<String>), String> {
@@ -603,7 +604,13 @@ fn transpile_and_admit(
                     }
                 }
                 ast::Declaration::VariableDeclaration(v) => {
-                    check_top_const_decls(v, &mut consts)?;
+                    let start = decl.span.start as usize;
+                    if granted.as_ref().is_some_and(|g| g.range.start == start) {
+                        // Its value has been read, so it is constant.
+                        consts.insert("grants".to_owned());
+                    } else {
+                        check_top_const_decls(v, &mut consts)?;
+                    }
                     for d in &v.declarations {
                         if let ast::BindingPattern::BindingIdentifier(id) = &d.id {
                             exports.insert(id.name.as_str().to_owned());
@@ -1057,6 +1064,14 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
     ))
 }
 
+/// Whether this is an operation of a package whose calls wait for a person.
+fn waits(plan: &Plan, name: &str) -> bool {
+    plan.module_named(name).is_some_and(|row| {
+        let extension = crate::modules::row_name(plan, row);
+        plan.facts.modules.waits(extension)
+    })
+}
+
 /// Emit the lazy ESM dispatcher for app exports and typed package operations.
 pub(crate) fn runtime(plan: &Plan) -> String {
     if !enabled(plan) {
@@ -1079,10 +1094,15 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     let mut providers = Vec::new();
     for name in &module.exports {
         if let Some(row) = plan.module_named(name) {
-            let extension = quote(plan.str(row.extension));
+            let extension = quote(crate::modules::row_name(plan, row));
             let operation = quote(plan.str(row.declared));
+            let (takes, args) = if waits(plan, name) {
+                ("a,signal", "[a],signal")
+            } else {
+                ("...a", "a")
+            };
             providers.push(format!(
-                "[{}]:(...a)=>$modHost.call({extension},{operation},a).then(answer)",
+                "[{}]:({takes})=>$modHost.call({extension},{operation},{args}).then(answer)",
                 quote(name)
             ));
         }
@@ -1313,6 +1333,18 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
                 let call = crate::test_hooks::source_call(plan, "appSource", "args", call, "entry");
                 runtime.patch(original, &call)?;
             }
+        }
+        let exports = &plan.facts.app_module.exports;
+        let waiting: Vec<_> = exports.iter().filter(|name| waits(plan, name)).collect();
+        if !waiting.is_empty() && runtime.contains("async function appMutationStart(") {
+            // A cancelled mutation ends the call, which closes the package's window.
+            runtime.patch(
+                "const call = module[appSource];",
+                &format!(
+                    "const run=module[appSource],\
+                     call={waiting:?}.includes(appSource)?options=>run(options,(entry.controller??=new AbortController()).signal):run;"
+                ),
+            )?;
         }
         if crate::resource::sources::keyed(plan) {
             runtime.after("function gates(){", "$appPending=[];")?;

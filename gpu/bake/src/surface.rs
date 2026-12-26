@@ -1,7 +1,7 @@
 //! The shaders of an app's surfaces, for the program that the build generates (LLP 1009).
 use crate::{GameTarget, ShaderRequest, bake_game, reflect_wgsl, rewrite::check_entry};
 use exact_gpu_device::Stages;
-use exact_gpu_manifest::{MetalMathMode, MetalTarget, binding_kind_compatible, sha256};
+use exact_gpu_manifest::{binding_kind_compatible, sha256};
 use exact_gpu_surface::{Bundle, Pipeline, Surface};
 use std::process::ExitCode;
 
@@ -9,16 +9,19 @@ use std::process::ExitCode;
 /// Cargo answers 101 for a crate that does not build.
 pub const REFUSED: u8 = 3;
 
-/// Writes the [`Bundle`] of `S`, which `app.json` calls `name` and which is in `krate`.
+/// The name and the type of each argument that one `canvas` passes.
+pub type Call<'a> = &'a [(&'a str, &'a str)];
+
+/// Writes the [`Bundle`] of `S`, which `app.json` calls `name` and which is in `krate`. Refuses
+/// it where one of the `calls` differs from what `S` declares.
 pub fn bake_surface<S: Surface>(
     name: &str,
     krate: &str,
-    target: MetalTarget,
+    target: impl TryInto<GameTarget, Error: std::fmt::Display>,
+    calls: &[Call<'_>],
 ) -> Result<Vec<u8>, String> {
-    if !S::ARGS.is_empty() {
-        return Err(format!(
-            "surface {name:?} cannot take arguments yet. Send the setting with postMessage."
-        ));
+    for call in calls {
+        exact_gpu_surface::check(name, S::ARGS, call.iter().copied()).map_err(|why| why.0)?;
     }
     let layouts: Vec<_> = S::PIPELINES.iter().map(Pipeline::vertices).collect();
     let mut keys = Vec::new();
@@ -70,7 +73,7 @@ pub fn bake_surface<S: Surface>(
             vertices,
         });
     }
-    let target = GameTarget::Metal(target, MetalMathMode::DefaultFast);
+    let target = target.try_into().map_err(|why| why.to_string())?;
     let manifest = bake_game(&[(name, requests)].into(), name, &target)?;
     let manifest = &manifest;
     Ok(Bundle { keys, manifest }.encode())

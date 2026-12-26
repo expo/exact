@@ -17,7 +17,11 @@ fn world_keys_name_modifiers_and_the_keypad() {
         "private let macKeyCodeTable",
         "\n@MainActor private func selectionTabOrigin",
     );
-    let keys = between(world, "  static func worldKey", "\n  func drainOutputs");
+    let keys = between(
+        world,
+        "  static func worldKey",
+        "\n  func drainWorldOutputs",
+    );
     // Keep each table and lookup private to its file so all variants compile together.
     let table = table.replace("func macKeyCodeToW3C", "private func macKeyCodeToW3C");
     let source = format!("import AppKit\n{table}\nenum MacWorldView {{\n{keys}}}\n");
@@ -48,7 +52,7 @@ fn world_keys_name_modifiers_and_the_keypad() {
         "  override func keyUp",
         "\n  private func postPointer",
     );
-    let send = between(world, "  func sendKeyEvent", "\n  func drainOutputs");
+    let send = between(world, "  func sendKeyEvent", "\n  func drainWorldOutputs");
     let session = &world[world.find("extension SessionView").unwrap()..];
     add(
         "MacWorldView",

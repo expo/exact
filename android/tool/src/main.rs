@@ -6,7 +6,7 @@ use exact_android_tool::{
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool ibex-links <bytecode>, exact-android-tool ibex-features <bytecode>, exact-android-tool gen-launch-exls <plan-file> <out-file>, exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir>, exact-android-tool build-rust-modules <plan-file> <app-dir> <cache-dir> <out-dir>, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery]";
+const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool ibex-links <bytecode>, exact-android-tool ibex-features <bytecode>, exact-android-tool gen-launch-exls <plan-file> <out-file>, exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir> [<bytecode>], exact-android-tool build-rust-modules <plan-file> <app-dir> <cache-dir> <out-dir>, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery]";
 
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -58,6 +58,7 @@ fn run() -> Result<()> {
                     );
                     println!("world_package={}", gen.spec.package);
                     println!("world_stem={}", gen.spec.stem);
+                    println!("world_multi_touch={}", u8::from(gen.spec.multi_touch));
                     println!("manifest={}", gen.manifest.display());
                 }
                 None => {
@@ -75,9 +76,11 @@ fn run() -> Result<()> {
                 .map_err(|e| format!("read {}: {e}", Path::new(file).display()))?;
             let requests = exact_js_ibex::fetch_grants(&ibc).map_err(|e| e.to_string())?;
             println!("app_http={}", u8::from(!requests.is_empty()));
-            // The TypeScript build keeps an `fs.read` line only for a bundle that sends a file.
-            let sends_files = requests.iter().any(|line| line.starts_with("fs.read "));
-            println!("app_upload={}", u8::from(sends_files));
+            // The TypeScript build keeps an `fs.read` line only for a bundle that sends a file, and
+            // an `fs.write` line only for one that saves a reply in a file.
+            let grants = |line: &str| requests.iter().any(|granted| granted.starts_with(line));
+            println!("app_upload={}", u8::from(grants("fs.read ")));
+            println!("app_download={}", u8::from(grants("fs.write ")));
         }
         [command, plan_file, out_file] if command == "gen-launch-exls" => {
             let plan = std::fs::read(plan_file)
@@ -98,9 +101,19 @@ fn run() -> Result<()> {
                 .map_err(|e| format!("write vectors {}: {e}", Path::new(out_file).display()))?;
             println!("vectors_bytes={}", baked.len());
         }
-        [command, plan_file, app_dir, out_dir] if command == "stage-native-views" => {
+        [command, plan_file, app_dir, out_dir, module @ ..]
+            if command == "stage-native-views" && module.len() <= 1 =>
+        {
             let plan = read_plan(Path::new(plan_file))?;
-            let (count, min_sdk) = stage_hybrid(&plan, Path::new(app_dir), Path::new(out_dir))?;
+            let module = module.first().map(|file| {
+                std::fs::read(file).map_err(|e| format!("read {}: {e}", Path::new(file).display()))
+            });
+            let (count, min_sdk) = stage_hybrid(
+                &plan,
+                Path::new(app_dir),
+                Path::new(out_dir),
+                module.transpose()?.as_deref(),
+            )?;
             println!("staged_native_views={count}");
             println!("min_sdk={min_sdk}");
             let flag = |name: &str, value: bool| println!("{name}={}", u8::from(value));
@@ -121,6 +134,7 @@ fn run() -> Result<()> {
             flag("text_root", host::is_fixed_text(&plan));
             flag("viewport_scheme", host::reads_viewport_scheme(&plan));
             flag("offset_wake", host::reads_utc_offset(&plan));
+            flag("shared_streams", exact_core_plan::shares_streams(&plan));
         }
         [command, plan_file, app_dir, cache, out_dir] if command == "build-rust-modules" => {
             let plan = read_plan(Path::new(plan_file))?;

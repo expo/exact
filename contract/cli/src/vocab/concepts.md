@@ -271,6 +271,8 @@ test "a course is picked"
 - In a test or a drive, `type` picks an option by its `value`; a tap does not open the menu.
 - An option whose `value` is `""` stands for none chosen ("None", "Choose…"). Two to five
   short options are a `choice` (a segmented control).
+- On the web, `optgroup label="Installed"` around some of the options puts them under a
+  heading in the menu, and its `disabled` disables them all. The other hosts refuse it.
 - A `select` is no wider than what holds it (an implied `max-width: 100%`), however long its
   options. Beside a label in a row it keeps its width until the row is full: let the row
   wrap (`flex-wrap="wrap"`), or give the select `min-width=0` to shrink with the row.
@@ -312,8 +314,10 @@ component App
                     image "symbol:forward-chevron"
         if e.name == "recipe"
           column navigationKey=`${e.id}` position="absolute" inset=0
-            header padding="8px 16px"
-              text e.params.name role="heading" aria-level=2
+            header display="flex" align-items="center" gap=8 padding="8px 16px"
+              button id="back" press=back aria-label="Back"
+                image "symbol:back"
+              text e.params.name role="heading" aria-level=2 flex=1
             text "Two eggs, a cup of flour, a cup of milk." padding=16 testId="recipe-body"
 ```
 
@@ -348,6 +352,9 @@ component App
   is the root's `navigationBack` runs your action and titles the button. Android, Linux and
   the web add no Back button and draw that control in the `header`, so write one there:
   `button id="back" press=back aria-label="Back"` with `image "symbol:back"`.
+  They draw the `header` as an ordinary box: `display="flex" align-items="center"` on it and
+  `flex=1` on the heading, or on a `column` around the heading and its subtitle, put its
+  parts in one row.
 - The Back button's title: exact3 leaves UIKit's default back button, which on iOS 26 and
   later is a bare chevron. For "‹ Settings", put a
   `button id="back" press=back` with `text "Settings"` (no `‹`: iOS draws it) in the pushed
@@ -728,6 +735,10 @@ edge reveals both buttons and waits for a choice. Omitting `allowsFullSwipe`
 also waits for a choice. A string such as `swipeTrailing="reset delete"`
 keeps its reveal-only behavior. VoiceOver offers each enabled button as a
 custom action on the content.
+
+On Android, `toggle=` on a row with `delete=` says when Delete opens and closes:
+`toggle=swiped(item)` with `action swiped(item: string, event: ToggleEvent)`, where
+`event.newState` is `"open"` or `"closed"`. The other hosts refuse it there.
 
 More: docs/recipes/list-rows.md (search, filter, the long-press menu)
 
@@ -1169,8 +1180,9 @@ names: UIStepper, NSStepper, -exact-stepper
 
 `appearance="-exact-stepper"` draws an `input type="range"` as `UIStepper` or
 `NSStepper`. Its value is a number from `min` to `max`. A press moves it by `step`,
-and holding a button repeats until the last step. VoiceOver reads the name and the
-value, and adjusts it. The control shows no number, so show it beside:
+and holding a button repeats until the last step. `input` runs for each step and
+`change` once, when the button is let go. VoiceOver reads the name and the value,
+and adjusts it. The control shows no number, so show it beside:
 
 ```contract
 component App:
@@ -1184,6 +1196,30 @@ component App:
 ```
 
 The web, Android, Linux and Windows refuse this `appearance`. Remove it there for a slider.
+
+## color-picker: the platform's own picker for a color
+names: color-well, colour-picker, UIColorWell, UIColorPickerViewController, NSColorWell, NSColorPanel
+
+`input type="color"` opens the picker of the browser, iOS or macOS. Its value is
+`#rrggbb` text without opacity. `input` runs for each color a person tries and
+`change` once, when the picker closes on another color:
+
+```contract
+component App:
+  state tint = "#336699"
+  state saved = "#336699"
+  action preview(value: string):
+    tint = value
+  action save(value: string):
+    saved = value
+  view:
+    column gap=12 padding=16 align-items="flex-start":
+      input type="color" value=tint input=preview change=save aria-label="Highlight color" testId="tint"
+      text "Highlighted text" background-color=tint
+```
+
+Android and Windows refuse it, and Linux shows a text field. Offer the colors as
+buttons or in a `select` there.
 
 ## gradients: CSS backgrounds and masks
 names: background-image, mask-image, repeating-linear-gradient
@@ -1496,11 +1532,12 @@ When Find Next owns ⌘G, Grade with `aria-keyshortcuts="Meta+G"` has no key
 equivalent. Earlier UIKit, iPhone and web keep the ordinary button and any
 supported shortcut.
 
-On Mac, the placement also accepts `dock` beside a menu id or alone. A `status` hint
-must stand alone (`lower-menu-status`, LLP 1133.025). iPad ignores these hints.
-Windows ignores `dock`. `status` puts the button in the notification area, and any
-menu adds the button to the window's menu bar, with `app` in File and `about` in Help
-(LLP 1271.005 D7, D8). Write `Mod` in the shortcut, because Windows keeps `Meta`.
+The placement also accepts `icon` beside a menu id or alone, for the menu of the app's
+icon (`icon-menu` below). A `status` hint must stand alone (`lower-menu-status`,
+LLP 1133.025), and iPad ignores it. On Windows `status` puts the button in the
+notification area, and any menu adds it to the window's menu bar, with `app` in File
+and `about` in Help (LLP 1271.005 D7, D8). Write `Mod` in the shortcut there, because
+Windows keeps `Meta`.
 The agent taps the button. On Mac a root
 `-exact-menu-remove="show-tab-bar autofill close-all"` removes selected
 standard items and their menu equivalents. The fixed ids are `close-all`, `autofill`, `show-tab-bar`, `show-all-tabs`, `enter-full-screen`,
@@ -1536,6 +1573,53 @@ component App
       text message
 ```
 
+## icon-menu: actions in the menu of the app's icon
+names: quick action, quick actions, Home Screen quick actions, UIApplicationShortcutItem, shortcutItems, performActionFor, 3D Touch, long press on the app icon, app shortcuts, Dock menu, applicationDockMenu, jump list
+
+`-exact-menu="icon"` lists a button or a link of the page in the menu of the app's icon: a long
+press on the Home Screen on iOS and iPadOS, and the menu of the Dock on macOS. `dock` is another
+spelling of `icon`. Linux lists the row in the application menu, where an app with collections can
+have only buttons. Windows, Android and the web show only the control in the page.
+
+```contract
+routes nav
+  home "/"
+  review "/review"
+
+component App
+  state decks = 0
+  derive due = 12 - decks
+  action follow(url: string)
+    nav = go(nav, url)
+  action addDeck
+    decks = decks + 1
+  view
+    main navigationKey=`${top(nav).id}` navigate=follow
+      if top(nav).name == "home"
+        link href="/review" -exact-menu="icon"
+          image "symbol:sf/clock"
+          text "Review"
+          text `${due} due`
+        button -exact-menu="icon" press=addDeck
+          text "New Deck"
+      text `Decks: ${decks}`
+```
+
+The first text is the row's title, unless the control has an `aria-label`, and on iOS the second
+text is its subtitle and an `image "symbol:sf/…"` its icon. The rows follow the page. iOS shows the
+first four, in document order, leaves out a `disabled` control and keeps the rows when the app
+ends. The Dock dims a `disabled` one.
+
+On iOS a link opens its `href`, as a URL would. A button runs its `press`. When its page is covered
+or the app has to start, the app opens the page first and presses the button once it is there. The
+title finds the button again, so put a count that changes in the second text. The press waits for a
+button that is not there yet until the app leaves the foreground. `exact check ios` refuses `icon`
+in an app with collections. Write `dock` there to list the row on the Mac.
+
+`host.ios.infoPlist` in app.json can list `UIApplicationShortcutItems`, which are there before the
+first launch. They come first, and one opens the path in its `UIApplicationShortcutItemUserInfo`
+under `url`.
+
 ## selection-menu: an app action beside Copy
 names: selection menu, edit menu, text selection menu, UIEditMenuInteraction, editMenuForTextIn
 
@@ -1544,6 +1628,12 @@ selected text. Write the button directly after its `input` or `textarea`, give t
 `id`, and name it with `aria-controls`. Several actions can follow one field. They come after the
 system's commands and Markdown's Format, in document order. The button also stays in the page, where
 the keyboard and assistive technology reach it.
+
+`-exact-menu="selection only"` shows the action in that menu alone. The page has no button and no
+gap for it, and Tab and VoiceOver do not find one there. VoiceOver reads the action in the menu.
+Give the button `aria-keyshortcuts` when a person with a hardware keyboard needs the action often,
+and put it inside `if` to take the action away. A Contract test taps it by its `testId`. Without
+`only`, a button that `display="none"` hides is not in the menu either.
 
 The menu offers the action while the field has one unbroken selection and no input method is
 composing. Choosing it runs `press` if the field still has the same text and selection. The handler
@@ -1586,7 +1676,7 @@ component App
   view
     column
       input id="word" bind=word aria-label="Word"
-      button "Edit Reading" aria-controls="word" -exact-menu="selection" press=ask
+      button "Edit Reading" aria-controls="word" -exact-menu="selection only" press=ask
       match asked
         some(range)
           input submit=submit aria-label=`Reading of ${range.start}–${range.end}`
@@ -1597,8 +1687,8 @@ component App
 Other hosts refuse the value with `lower-menu-placement`. A search field, a password field, a
 field with `multiple` and a field whose `type` is not a literal take no action. Put an ordinary button beside the field there.
 
-## text-range: replace the text that a late answer belongs to
-names: TextRange, commitTextRange, RangeResult, dictation, transcript, stale selection
+## text-range: replace the text that a late answer belongs to, and learn what a field selected
+names: TextRange, commitTextRange, RangeResult, dictation, transcript, stale selection, setSelectionRange then, selection result, same selection, marked text
 
 On iOS and macOS a `TextRange` is a selection that belongs to one text in one field. It has `start`
 and `end`, in UTF-16 offsets. Only the host makes one: `selectionchange=act` on a plain field, or
@@ -1642,6 +1732,38 @@ component App
 - Two records with the same text look alike to the field. Give each record a field of its own, so
   that the other record ends the range: `for card in [current] key=card.id`, with the field in it.
 - A password field gives no range. Other hosts refuse the type with `lower-text-range`.
+
+`selectionchange` runs only when a selection changes. On the web, iOS and macOS, `then=` on
+`setSelectionRange` runs an action once for each call, also when the field already had the range.
+The action takes the values you pass, then `outcome: string, start: number, end: number`.
+
+```contract
+component App
+  state draft = "A猫B"
+  state request = 0
+  state ready = false
+  action selected(ticket: number, outcome: string, start: number, end: number)
+    if ticket == request
+      ready = outcome == "selected" && start == 1 && end == 2
+  action selectWord
+    let next = request + 1
+    request = next
+    ready = false
+    focus("draft")
+    setSelectionRange("draft", 1, 2, then=selected(next))
+  view
+    column
+      textarea id="draft" bind=draft aria-label="Draft"
+      button "Select word" press=selectWord
+      button "Next" disabled=!ready
+```
+
+- `selected`: the field has the range from `start` to `end`, in UTF-16 offsets. An offset past the
+  text moves to its end, so compare them with the ones you asked for.
+- `composing`: an input method has marked text, and that text stays. Ask again in `compositionend`.
+- `unavailable`: the field is missing, hidden, disabled or behind a dialog, has no focus on iOS, or
+  its text or selection changed first. The offsets of a refusal are -1.
+- On the web, an action cannot name itself with `then=`.
 
 ## ::placeholder: a text field's placeholder colour
 names: placeholder, placeholder-color, -exact-placeholder-color, placeholderTextColor, ::before, ::after
@@ -1912,6 +2034,10 @@ component App:
       button "Share Link" press=shareLink
 ```
 
+On the web, `send outcome = share(url=link)` with `mutation outcome as shape string`
+gives the app `"handoff"` or `"cancelled"`, and `failed(outcome)` is true when the
+sheet did not open or its share failed. The other hosts refuse it.
+
 A browser can lack a share sheet. Show the button where the `canShare` field
 of `exactPage()` is true, and a `copyText` button elsewhere. When a host
 refuses a share, nothing opens and its log says why. Closing the sheet is
@@ -2004,9 +2130,10 @@ Contract has no camera tag. A camera is a view of a package.
 
 - For a live picture on iOS, macOS and the web, run `exact module install camera`. It adds
   `requestCamera()` and the view `camera-preview` as `local/camera`.
-- To read a QR code or barcode from the live picture on iOS and the web, list
-  `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`.
-- To read one on more hosts, copy `modules/camera` from
+- To read a QR code or barcode from the live picture on iOS, Android and the web, list
+  `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`. `facing="user"`
+  scans with the front camera.
+- To read one on macOS and Linux too, copy `modules/camera` from
   `apps/stocktake`. It works on iOS, macOS, Android, the web and Linux, and also needs the
   libraries that the README there names.
 - To read codes from the bytes of a picture on iOS and macOS, run
@@ -2351,7 +2478,7 @@ component NotFoundPage:
 
 More: web/AUTHORING.md (`docs/recipes/website.md`)
 
-## aria: describe a composite widget on the web
+## aria: describe a composite widget
 names: aria-multiselectable, aria-readonly, aria-posinset, aria-setsize, aria-rowcount, aria-colcount, aria-rowindex, aria-colindex, aria-roledescription
 
 Give an item its position and the full size even when only a few items are mounted.
@@ -2367,7 +2494,7 @@ component App:
 - `aria-multiselectable` and `aria-readonly` take `bool` or `bool?`. Use `readonly` on text, number, date and time inputs and on `textarea`. Checkboxes, switches and ranges take `aria-readonly`.
 - `aria-posinset`, `aria-rowindex` and `aria-colindex` start at 1. `aria-setsize`, `aria-rowcount` and `aria-colcount` start at 0 or take `-1` for an unknown total. All six take whole numbers up to 2147483647.
 - `aria-roledescription` takes a nonempty string on an element with a role, such as `role="region" aria-roledescription="carousel"`.
-- `none` omits the attribute. The web keeps `false`. Your app supplies the keys and actions. These attributes are silent on iOS, macOS and Android where the role is supported. Linux and Windows refuse them.
+- `none` omits the attribute. The web keeps `false`. Your app supplies the keys and actions. Android passes them to the screen reader, except `aria-readonly`. Linux passes them on, except the row and column numbers. They are silent on iOS and macOS where the role is supported. `exact check` warns about each silent one. Windows refuses them.
 
 ## aria-actions: offer a button's press on another element
 names: accessibilityActions, accessibilityCustomActions
@@ -2387,5 +2514,26 @@ component App:
 ```
 
 - The value is one or more literal ids, separated by spaces. Each belongs to a `button` with `press` in the same component and, in a `for`, in the same row.
-- Use it on a `text`, a `button`, a `link` or an element with a widget role.
+- Use it on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role.
 - VoiceOver on iOS and macOS and TalkBack on Android offer the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it. Linux and Windows refuse it.
+
+## aria-details: more to hear on demand
+names: accessibilityCustomContent
+
+Keep a row's name short and offer the rest when a screen reader's user asks.
+
+```contract
+component App:
+  view:
+    column role="group" a11y-merge=true aria-details="history":
+      text "Cat"
+      dl id="history":
+        dt:
+          text "Seen"
+        dd:
+          text "12 times"
+```
+
+- The value is one or more literal ids of `dl` elements in the same component and, in a `for`, in the same row.
+- Use it on a box with `role="group" a11y-merge=true`, a `text`, a `button`, a `link` or an element with a widget role. A list inside a merged box stays out of its name.
+- VoiceOver on iOS and macOS has each term and its description under More Content. The web writes the attribute. Android, Linux and Windows refuse it.

@@ -39,7 +39,7 @@ internal fun syncSceneImageDemands(
             while (pid != 0 && depth < MAX_SCENE_DEPTH) {
                 val p = scene.nodes[pid]
                 // A load handler can reveal a parent whose opacity starts at zero. A timed parent can still be fading.
-                if (p == null || p.isCovered || (!IMAGE_EVENTS && p.opacity <= 0f && p.motion?.opacityTiming == null)) {
+                if (p == null || p.isCovered || (!IMAGE_EVENTS && p.opacity <= 0f && p.motion?.fades != true)) {
                     hidden = true
                     break
                 }

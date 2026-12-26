@@ -159,6 +159,8 @@ pub(super) fn tint(
 pub struct SnapFacts {
     pub axes: (bool, bool, bool),
     pub align: [u8; 2],
+    /// Whether this container's inline axis starts at the right.
+    pub rtl: bool,
     pub margin: [i32; 4],
     pub padding: [i32; 4],
 }
@@ -178,6 +180,7 @@ pub(super) fn presentation<const SPARSE: bool>(
             margin: exact_core_plan::native_tables::scroll_edges(core, row.id, true),
             padding: exact_core_plan::native_tables::scroll_edges(core, row.id, false),
             align: [false, true].map(|y| scroll_snap_align_along(snap >> 4, y)),
+            rtl: style.direction == exact_core_plan::Direction::Rtl,
         });
     }
     meta.sticky = row
@@ -280,6 +283,9 @@ pub struct TerminalNodeMeta {
     pub pointer_ignored: bool,
     pub paragraph: Option<ParagraphFacts>,
     pub snap: Option<SnapFacts>,
+    pub motion: Option<Box<crate::MotionStyle>>,
+    /// The place of this element in an app's own list, tree or grid.
+    pub widget: Option<Box<carried::WidgetFacts>>,
 }
 
 /// A scene command and the chords this owner wins on one desktop.
@@ -487,6 +493,16 @@ pub(super) fn carried_bool(row: &TextNode, prop: PropId) -> bool {
     }
 }
 
+/// The authored facts. The engine writes those of a virtualized list's own rows, whose
+/// numbers a host reads with `widget_facts`.
+pub(super) fn widget(row: &TextNode) -> Option<Box<carried::WidgetFacts>> {
+    let set = row.properties.carried()?;
+    if set.get(PropId::ListItemKey as u16).is_some() {
+        return None;
+    }
+    carried::WidgetFacts::read(set.as_ref()).map(Box::new)
+}
+
 // List identity and accessibility ordinals belong to the scene. They do
 // not carry extra companion fields. Unknown columns take the full path.
 pub(super) fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> bool {
@@ -494,6 +510,7 @@ pub(super) fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> b
     let Some(set) = row.properties.carried() else {
         return false;
     };
+    meta.widget = widget(row);
     if set.rows().iter().all(|(id, _)| {
         matches!(
             PropId::from_wire(*id),

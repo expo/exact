@@ -7,7 +7,7 @@ import kotlin.math.roundToInt
 
 internal const val SCROLL_SNAP = true
 
-open class ScrollSnapHost : SelectHost() {
+open class ScrollSnapHost : PullRefreshHost() {
     private class Port(
         val axes: Int, val mandatory: Boolean, val top: Float, val right: Float, val bottom: Float, val left: Float,
     )
@@ -78,7 +78,8 @@ open class ScrollSnapHost : SelectHost() {
         if (settling && owner === dragOwner && across == dragAcross) {
             val at = if (across) scroller.currX else scroller.currY
             val end = if (across) scroller.finalX else scroller.finalY
-            if (at != end && at == (offset * density).roundToInt()) dragFrom = end / density
+            val moved = if (across) node.glideX else 0f
+            if (at != end && at == ((offset - moved) * density).roundToInt()) dragFrom = end / density + moved
         }
         settling = false
         dragOwner = owner

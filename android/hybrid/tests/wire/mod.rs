@@ -64,7 +64,15 @@ pub struct Node {
     pub context: Option<(bool, u32)>,
     /// The buttons whose presses the element offers.
     pub actions: Vec<u32>,
+    /// The position, the totals and the indexes in an app's own list, tree or grid, whether
+    /// people can select several items, and the name of the role.
+    pub set: Option<([i32; 6], u32, String)>,
+    pub shared_element: String,
+    /// The keys that press the button, each with its modifier bits.
+    pub chords: Vec<(u8, String)>,
     pub press: Option<(u8, [f32; 2], u32)>,
+    /// The control whose press the row shows, or zero for the node itself.
+    pub press_control: u32,
     pub backdrop: f32,
     pub solid: u32,
     pub radii: [f32; 4],
@@ -76,6 +84,7 @@ pub struct Node {
     pub text_align: u8,
     pub font_size: f32,
     pub letter_spacing: f32,
+    pub language: String,
     /// Whether a line that is too long keeps both of its ends.
     pub cuts_middle: bool,
     pub max_lines: u32,
@@ -89,8 +98,10 @@ pub struct Node {
     pub image_url: String,
     pub placeholder: String,
     pub picker: Option<(u8, i32, i32)>,
-    /// A select's chosen index, then the title, value and state of each option.
-    pub choices: Option<(i32, Vec<(String, String, bool)>)>,
+    /// Whether a time has a date, its bounds and its step.
+    pub time: Option<(bool, [i64; 2], i32)>,
+    /// A select's chosen index, then the row, title, value and state of each option.
+    pub choices: Option<(i32, Vec<(i64, String, String, bool)>)>,
     /// A slider's value, minimum, maximum and step.
     pub range: Option<[f32; 4]>,
     pub field_insets: [f32; 4],
@@ -134,9 +145,14 @@ pub struct Applied {
     pub video: Option<exact_android::video::VideoTail>,
     #[cfg(all(exact_native, exact_audio))]
     pub audio: Option<Vec<Audio>>,
+    /// The players that `fastSeek` moved, with the milliseconds.
+    pub seeks: Vec<(u32, u32)>,
 }
 
 /// The node table built from every delta applied in order.
+#[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+pub type SchemedRows = (Vec<u32>, Vec<(u32, bool, String)>);
+
 #[derive(Clone, Debug, Default)]
 pub struct Mirror {
     pub revision: u64,
@@ -149,7 +165,10 @@ pub struct Mirror {
     pub gradients: Option<gradients::GradientTail>,
     /// The removals and the rows of the last `ATOM` tail: node, dark scheme and runs with pills.
     #[cfg(all(exact_native, exact_inline_atoms))]
-    pub atoms: Option<(Vec<u32>, Vec<(u32, bool, String)>)>,
+    pub atoms: Option<SchemedRows>,
+    /// The removals and the rows of the last `DECO` tail: node, dark scheme and painted ranges.
+    #[cfg(all(exact_native, exact_field_decorations))]
+    pub decorations: Option<SchemedRows>,
     #[cfg(all(exact_native, exact_android_placement))]
     pub placements: HashMap<u32, [u32; 5]>,
     #[cfg(all(exact_native, exact_dialogs))]
@@ -206,6 +225,18 @@ impl Reader<'_> {
         let n = self.u32() as usize;
         String::from_utf8(self.take(n).to_vec()).expect("utf-8 string on the wire")
     }
+    #[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+    fn schemed_rows(&mut self, magic: &[u8; 4]) -> Option<SchemedRows> {
+        if !self.bytes[self.at..].starts_with(magic) {
+            return None;
+        }
+        self.u32();
+        let removals = self.ids();
+        let rows = (0..self.u32())
+            .map(|_| (self.u32(), self.u8() != 0, self.string()))
+            .collect();
+        Some((removals, rows))
+    }
 }
 
 /// Decode a single Kotlin operation and return its ticket and activation.
@@ -258,6 +289,7 @@ impl Mirror {
                 video: None,
                 #[cfg(all(exact_native, exact_audio))]
                 audio: None,
+                seeks: Vec::new(),
             };
         }
         let whole = frame_kind != 0;
@@ -344,7 +376,7 @@ impl Mirror {
                 node.font_size = r.f32();
                 r.take(2 + 4);
                 let alignment = r.u8();
-                node.text_align = alignment & 0x3f;
+                node.text_align = alignment & 0x1f;
                 node.cuts_middle = alignment & 0x40 != 0;
                 node.text_flags = r.u8();
                 node.has_text_color = (node.text_flags & 16) != 0;
@@ -357,6 +389,11 @@ impl Mirror {
                     u32::from(node.text_flags & 0x40 != 0)
                 };
                 node.letter_spacing = if alignment & 0x80 != 0 { r.f32() } else { 0. };
+                node.language = if alignment & 0x20 != 0 {
+                    r.string()
+                } else {
+                    String::new()
+                };
             }
             if mask & MASK_CLIP != 0 {
                 let on = r.u8() != 0;
@@ -421,7 +458,9 @@ impl Mirror {
                     has_hints = r.u8();
                     context
                 });
-                node.press = (has_hints & 0xf0 == 0x10).then(|| {
+                let named = has_hints & 0xf0 == 0x30;
+                node.press_control = if named { r.u32() } else { 0 };
+                node.press = (named || has_hints & 0xf0 == 0x10).then(|| {
                     let flags = has_hints & 0x0f;
                     let press = (flags, [r.f32(), r.f32()], r.u32());
                     has_hints = r.u8();
@@ -432,12 +471,29 @@ impl Mirror {
                     node.actions = r.ids();
                     has_hints = r.u8();
                 }
+                node.set = (has_hints == 0x28).then(|| {
+                    let numbers = std::array::from_fn(|_| r.u32() as i32);
+                    let set = (numbers, r.u32(), r.string());
+                    has_hints = r.u8();
+                    set
+                });
+                node.shared_element = String::new();
+                if has_hints == 0x26 {
+                    node.shared_element = r.string();
+                    has_hints = r.u8();
+                }
+                node.chords = Vec::new();
+                if has_hints == 0x27 {
+                    node.chords = (0..r.u8()).map(|_| (r.u8(), r.string())).collect();
+                    has_hints = r.u8();
+                }
                 let has_limit = matches!(has_hints, 9 | 11 | 13 | 14);
                 node.max_length = has_limit.then(|| r.u32());
                 if has_limit {
                     has_hints -= 8;
                 }
                 node.picker = None;
+                node.time = None;
                 node.choices = None;
                 node.range = None;
                 node.field_dark = false;
@@ -455,10 +511,15 @@ impl Mirror {
                         node.picker = Some((has_hints, r.u32() as i32, r.u32() as i32));
                         None
                     }
+                    12 => {
+                        let dated = r.u8() != 0;
+                        node.time = Some((dated, [r.u64() as i64, r.u64() as i64], r.u32() as i32));
+                        None
+                    }
                     8 => {
                         let chosen = r.u32() as i32;
                         let options = (0..r.u32())
-                            .map(|_| (r.string(), r.string(), r.u8() != 0))
+                            .map(|_| (r.u64() as i64, r.string(), r.string(), r.u8() != 0))
                             .collect();
                         node.choices = Some((chosen, options));
                         None
@@ -504,6 +565,9 @@ impl Mirror {
                 }
                 if timing & (64 | 256) != 0 {
                     r.take(4);
+                }
+                if timing & 128 != 0 {
+                    let _ = r.string();
                 }
             }
         }
@@ -664,6 +728,13 @@ impl Mirror {
                 assert_eq!(r.at, end, "the EXAU list has the length it names");
                 list
             });
+        let mut seeks = Vec::new();
+        if bytes[r.at..].starts_with(b"KSXE") {
+            let _ = r.u32();
+            let count = r.u32();
+            assert!(count > 0, "the EXSK tail has a move");
+            seeks.extend((0..count).map(|_| (r.u32(), r.u32())));
+        }
         if r.at + 4 <= bytes.len()
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == VECTOR_TAIL_MAGIC
         {
@@ -722,15 +793,11 @@ impl Mirror {
         }
         #[cfg(all(exact_native, exact_inline_atoms))]
         {
-            self.atoms = None;
-            if bytes[r.at..].starts_with(b"ATOM") {
-                r.u32();
-                let removals = (0..r.u32()).map(|_| r.u32()).collect();
-                let rows = (0..r.u32())
-                    .map(|_| (r.u32(), r.u8() != 0, r.string()))
-                    .collect();
-                self.atoms = Some((removals, rows));
-            }
+            self.atoms = r.schemed_rows(b"ATOM");
+        }
+        #[cfg(all(exact_native, exact_field_decorations))]
+        {
+            self.decorations = r.schemed_rows(b"DECO");
         }
         #[cfg(all(exact_native, exact_dialogs))]
         if r.at + 4 <= bytes.len()
@@ -789,6 +856,7 @@ impl Mirror {
             video,
             #[cfg(all(exact_native, exact_audio))]
             audio,
+            seeks,
         }
     }
 

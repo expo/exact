@@ -74,6 +74,8 @@ pub(super) struct Targets<'a> {
     ids: BTreeMap<String, (Span, bool)>,
     slots: &'a Slots,
     copies: u8,
+    /// Whether the app declares its own `langOf`.
+    own_lang_of: bool,
 }
 
 impl Rewriter<'_> {
@@ -121,6 +123,24 @@ impl Rewriter<'_> {
     }
 }
 
+impl Rewriter<'_> {
+    /// `langOf` gives away no id, so it takes a private one.
+    pub(super) fn reads_private_target(
+        &mut self,
+        call: &str,
+        args: &[Expr],
+    ) -> Result<bool, SyntaxError> {
+        let standard = |targets: &Targets| call == "langOf" && !targets.own_lang_of;
+        if !self.targets.as_ref().is_some_and(standard) || self.local(call) {
+            return Ok(false);
+        }
+        match args {
+            [id] => self.private_target(id, false),
+            _ => Ok(false),
+        }
+    }
+}
+
 pub(super) fn path(root: bool, at: Span, suffix: String) -> Expr {
     if root {
         Expr::Str(format!("_exact_local{suffix}"), at)
@@ -145,11 +165,13 @@ pub(crate) fn expand(file: &mut File, whole: bool) -> R {
 /// Resolve each `localId`. Returns the components that declare one.
 fn private_ids(file: &mut File, whole: bool) -> Result<BTreeSet<String>, SyntaxError> {
     let mut needed = BTreeSet::new();
-    if file.fns.iter().any(|f| f.name == "localId")
-        || file.shapes.iter().any(|s| s.name == "localId")
-    {
+    let declared = |name: &str| {
+        file.fns.iter().any(|f| f.name == name) || file.shapes.iter().any(|s| s.name == name)
+    };
+    if declared("localId") {
         return Ok(needed);
     }
+    let own_lang_of = declared("langOf");
     let slots = std::cell::OnceCell::new();
     for i in 0..file.components.len() {
         let c = &mut file.components[i];
@@ -186,6 +208,7 @@ fn private_ids(file: &mut File, whole: bool) -> Result<BTreeSet<String>, SyntaxE
             ids,
             slots: slots.get_or_init(|| slot_counts(file)),
             copies: 1,
+            own_lang_of,
         });
         let c = &mut file.components[i];
         // The loader has spliced these names into the declarations already.
@@ -493,5 +516,5 @@ pub(crate) fn qualify_fill(nodes: &mut [Node], site: usize, keys: &[Expr]) {
 }
 
 pub(super) fn escape(span: Span) -> SyntaxError {
-    error(span, "A localId is private. Use it only as an element's id and the argument of focus in this component. Pass a public ID to another component.")
+    error(span, "A localId is private. Use it only as an element's id and the argument of focus or langOf in this component. Pass a public ID to another component.")
 }

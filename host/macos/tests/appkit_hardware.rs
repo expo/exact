@@ -286,6 +286,29 @@ fn appkit_reports_the_system_scheme_under_window_overrides() {
     ]);
 }
 
+#[test]
+fn appkit_reports_each_display_setting_that_the_app_reads() {
+    check_viewport(&[
+        include_str!("../swift/WindowInsets.swift"),
+        include_str!("../swift/SystemScheme.swift"),
+        include_str!("../swift/DisplayPreferences.swift"),
+        include_str!("DisplayPreferences.swift"),
+    ]);
+}
+
+#[test]
+fn show_borders_calls_back_while_somebody_observes_it() {
+    let source = [
+        include_str!("../swift/ShowBorders.swift"),
+        include_str!("ShowBorders.swift"),
+    ]
+    .join("\n");
+    let status = Command::new("xcrun")
+        .args(["swift", "-e", &source])
+        .status();
+    assert!(status.unwrap().success());
+}
+
 fn check_viewport(parts: &[&str]) -> String {
     let shared = concat!(
         include_str!("../swift/PageZoom.swift"),
@@ -422,10 +445,8 @@ fn build_window_fixture(
     fs::write(&entry, format!("{fixture}\n{exercise}")).unwrap();
     let mut compile = Command::new("xcrun");
     compile.args(["--sdk", "macosx", "swiftc"]);
-    if selected.captured.is_some_and(|c| c.shown) {
-        compile.args(["-D", "CAPTURED_SHOWN"]);
-    }
     compile
+        .args(exact_macos::select::swift_defines(&selected))
         .args([
             "-parse-as-library",
             "-swift-version",
@@ -482,6 +503,12 @@ fn build_window_fixture(
         links = root.join("Links.swift");
         fs::write(&links, source).unwrap();
     }
+    if let Some((right, wrong)) = buttons::faces::seed(name) {
+        let source = fs::read_to_string(&links).unwrap();
+        assert!(source.contains(right), "{name} seeds nothing");
+        links = root.join("Links.swift");
+        fs::write(&links, source.replace(right, wrong)).unwrap();
+    }
     if name == "TextExport" {
         links = export::isolated_panel(&links, &root);
     }
@@ -499,6 +526,19 @@ fn build_window_fixture(
             );
         links = root.join("Links.swift");
         fs::write(&links, held).unwrap();
+    }
+    if name == "Panes" {
+        // The checks fill the worker's queue for the split.
+        let source = fs::read_to_string(&links).unwrap();
+        let binding = "private let macSetSplitWidth = ";
+        assert!(source.contains(binding) && selected.worker_engine);
+        let held = "@MainActor var macSplitQueueFull = false
+@MainActor private func macSetSplitWidth(
+  _ session: UnsafeMutableRawPointer, _ route: UInt32, _ width: UInt32
+) -> Int32 { macSplitQueueFull ? -2 : macSendSplitWidth(session, route, width) }
+private let macSendSplitWidth = ";
+        links = root.join("Links.swift");
+        fs::write(&links, source.replace(binding, held)).unwrap();
     }
     if name == "ListHeaders" {
         let source = fs::read_to_string(&links).unwrap();
@@ -555,6 +595,8 @@ fn build_window_fixture(
         ),
         (selected.archive_plan.images, "Images"),
         (selected.tier2, "GlyphText"),
+        (selected.definitions, "Definitions"),
+        (selected.definitions && selected.tier2, "GlyphDefinitions"),
         (selected.character_ranges, "CharacterRange"),
         (selected.vectors, "Vectors"),
         (selected.custom_fonts, "Fonts"),
@@ -575,7 +617,7 @@ fn build_window_fixture(
         compile.arg(ws.join("apple/native-views/AppWorker.swift"));
     }
     if selected.tier2 {
-        for file in ["GlyphLayout", "GlyphCharacter"] {
+        for file in ["GlyphLayout", "GlyphInks", "GlyphCharacter"] {
             compile.arg(ws.join(format!("apple/selection/{file}.swift")));
         }
         compile.arg(work.join("ExglWire.swift"));
@@ -618,6 +660,7 @@ fn build_window_fixture(
         "ListFileDrop" | "Paste" | "PasteDirect" => Some("-lLocalReader"),
         "Activation" => Some("-lLocalAsker"),
         "Streams" => Some("-lLocalDeck"),
+        "Definitions" => Some("-lExactDictionary"),
         _ => None,
     } {
         compile
@@ -654,6 +697,9 @@ fn build_window_fixture(
     if selected.vectors || selected.template_icons {
         compile.arg(ws.join("apple/vectors/swift/VectorRecord.swift"));
     }
+    if selected.vector_dashes {
+        compile.arg(ws.join("apple/vectors/swift/VectorDashes.swift"));
+    }
     let core = if selected.tier2 {
         "rust-core-tier2"
     } else {
@@ -672,17 +718,25 @@ fn build_window_fixture(
     home
 }
 
+fn launch_window<'a>(
+    root: &Path,
+    name: &str,
+    args: impl IntoIterator<Item = &'a str>,
+) -> std::process::Output {
+    let executable = root.join(format!("{name}.app/Contents/MacOS/{name}"));
+    Command::new(executable)
+        .args(args)
+        .current_dir(root)
+        .env("HOME", root)
+        .env("CFFIXED_USER_HOME", root)
+        .env("TMPDIR", root)
+        .output()
+        .unwrap()
+}
+
 fn run_window<'a>(home: &tempfile::TempDir, name: &str, args: impl IntoIterator<Item = &'a str>) {
     let root = home.path().canonicalize().unwrap();
-    let executable = root.join(format!("{name}.app/Contents/MacOS/{name}"));
-    let result = Command::new(executable)
-        .args(args)
-        .current_dir(&root)
-        .env("HOME", &root)
-        .env("CFFIXED_USER_HOME", &root)
-        .env("TMPDIR", &root)
-        .output()
-        .unwrap();
+    let result = launch_window(&root, name, args);
     let stderr = String::from_utf8_lossy(&result.stderr);
     if name == "ListProtocol" && result.status.success() {
         assert!(stderr.contains("CommitRefused"), "{stderr}");
@@ -749,6 +803,7 @@ mod floor;
 mod geometry;
 mod images;
 mod pages;
+mod panes;
 mod paste;
 mod reorder;
 mod slices;

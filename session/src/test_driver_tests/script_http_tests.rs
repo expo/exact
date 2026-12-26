@@ -5,6 +5,7 @@ use crate::cli::{AppBuilder, TypeScriptInput};
 pub(super) const HTTP: AppBuilder = AppBuilder {
     typescript: compile,
     rust: |_, _| Ok(None),
+    web: |_| false,
 };
 
 /// Bind the import as the TypeScript build does. `grants.txt` stands for the app's grants.
@@ -494,7 +495,7 @@ fn no_request_reaches_a_granted_listener() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
-    for host in ["127.0.0.1", "localhost"] {
+    for host in ["127.0.0.1", "localhost", "speaker.local"] {
         let url = format!("http://{host}:{port}/");
         let grants = format!(
             "net.fetch http://{host}:{port}\nnet.fetch local-network development\n\

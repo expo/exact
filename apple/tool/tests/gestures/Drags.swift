@@ -234,6 +234,57 @@ final class Observe: XCTestCase {
     }
   }
 
+  func testRightToLeftReachesItsEnd() { rightToLeft([]) }
+
+  /// Content that reads from right to left starts at the right edge and continues to the left.
+  private func rightToLeft(_ arguments: [String]) {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launchArguments = arguments
+    app.launch()
+    defer { app.terminate() }
+    XCTAssertTrue(app.scrollViews["plain"].waitForExistence(timeout: 10))
+    /// The distance of a card from the edge of its scroller where reading starts, or ends.
+    func gap(_ rail: String, _ card: Int, atEnd: Bool = false) -> CGFloat {
+      let (port, card) = (app.scrollViews[rail].frame, app.staticTexts["\(rail) \(card)"].frame)
+      return atEnd ? card.minX - port.minX : port.maxX - card.maxX
+    }
+    func offset(_ rail: String) -> Double {
+      let named = NSPredicate(format: "label BEGINSWITH %@", "\(rail):")
+      return numbers(app.staticTexts.matching(named).firstMatch.label).last ?? .nan
+    }
+    func rests(_ what: String, _ rail: String, _ card: Int, atEnd: Bool = false) {
+      let there = NSPredicate { _, _ in abs(gap(rail, card, atEnd: atEnd)) < 1 }
+      let arrival = XCTNSPredicateExpectation(predicate: there, object: nil)
+      XCTAssertEqual(
+        XCTWaiter.wait(for: [arrival], timeout: 4), .completed,
+        "\(rail) \(what): card \(card) is \(gap(rail, card, atEnd: atEnd)) from its place")
+    }
+    func swipe(_ rail: String, until card: Int) {
+      for _ in 0..<12 where abs(gap(rail, card, atEnd: true)) >= 1 {
+        app.scrollViews[rail].swipeRight(velocity: .fast)
+      }
+      rests("at its end", rail, card, atEnd: true)
+    }
+    for (rail, travel) in [("plain", 840.0), ("snapped", 2640), ("pager", 3240)] {
+      rests("at its start", rail, 0)
+      XCTAssertEqual(offset(rail), 0, "\(rail) at its start")
+      swipe(rail, until: 9)
+      XCTAssertEqual(offset(rail), -travel, accuracy: 1, "\(rail) at its end")
+    }
+    rests("with scrollLeft", "placed", 2)
+    rests("with scroll-start", "ended", 9, atEnd: true)
+    // More cards leave the reader where they are.
+    app.buttons["More"].tap()
+    XCTAssertTrue(app.staticTexts["plain 14"].waitForExistence(timeout: 5))
+    rests("after more cards", "plain", 9, atEnd: true)
+    swipe("plain", until: 14)
+    // Two cards fit, so nothing scrolls. More cards then continue to the left again.
+    for button in ["Fewer", "More"] {
+      app.buttons[button].tap()
+      rests("after \(button)", "plain", 0)
+    }
+  }
+
   func testPagerRests() throws { pager([]) }
   func testSeededPagerRestsBetweenPages() throws { pager(["--applier-seed", "pager-takes-sides"]) }
 
@@ -513,6 +564,37 @@ final class Observe: XCTestCase {
     }
   }
 
+  func testOneKey() {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    func expect(_ value: String) {
+      XCTAssertTrue(app.staticTexts[value].waitForExistence(timeout: 4), value)
+    }
+    let (a, b, c) = (app.buttons["A"], app.buttons["B"], app.buttons["C"])
+    expect("To [-]")
+    let edge = a.frame.minX
+    a.tap()
+    expect("To [A]")
+    b.tap()
+    expect("To [B]")
+    XCTAssertTrue(b.isSelected && !a.isSelected && !c.isSelected)
+    XCTAssertEqual(a.frame.minX, edge, accuracy: 0.5, "a single selection has no circles")
+    b.tap()
+    app.buttons["Insert"].tap()
+    XCTAssertTrue(app.buttons["new"].waitForExistence(timeout: 4))
+    expect("To [B]")
+    XCTAssertTrue(b.isSelected && !app.buttons["new"].isSelected)
+    app.buttons["Drop"].tap()
+    expect("To [-]")
+    c.tap()
+    expect("To [C]")
+    app.buttons["Clear"].tap()
+    expect("To [-]")
+    XCTAssertFalse(c.isSelected)
+    expect("Opened [-]")
+  }
+
   // The row under the list is red, down to its lower edge.
   func testDockedField() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
@@ -545,6 +627,53 @@ final class Observe: XCTestCase {
         "the field left the keyboard at \(held.y): \(color)")
     }
     XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+  }
+
+  // The card is blue on white. Its own mark is white and shows a swipe right. The mark below it is
+  // black and shows a swipe left.
+  func testDragTimeline() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let card = app.descendants(matching: .any)["Card"].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 10))
+    let rest = card.frame
+    let start = CGPoint(x: rest.midX, y: rest.minY + 20)
+    for finger in [0.0, 24, 44, 60, -40] {
+      var picture: XCUIScreenshot?
+      let taken = DispatchSemaphore(value: 0)
+      DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
+        picture = XCUIScreen.main.screenshot()
+        taken.signal()
+      }
+      let held = CGPoint(x: start.x + finger, y: start.y)
+      // Lifting where the drag began grades nothing.
+      try touches([[(start, 0), (held, 0.5), (held, 3), (start, 3.5), (start, 3.8)]])
+      XCTAssertEqual(taken.wait(timeout: .now() + 5), .success)
+      let shot = try XCTUnwrap(picture)
+      func red(_ x: Double, _ y: Double) throws -> Double {
+        Double(try pixel(CGPoint(x: x, y: y), of: shot)[0]) / 255
+      }
+      // The gesture keeps the first points of a drag for itself, so read where the card is.
+      let edge = try stride(from: rest.minX - 80, to: rest.maxX, by: 1.0 / 3).first {
+        try red($0, start.y) < 0.5
+      }
+      let moved = try XCTUnwrap(edge) - rest.minX
+      XCTAssertTrue(abs(moved) <= abs(finger) + 1, "the card is at \(moved)")
+      XCTAssertEqual(finger != 0, abs(moved) > 8, "the card is at \(moved)")
+      let good = try red(rest.minX + 100 + moved, rest.minY + 80)
+      let again = 1 - (try red(rest.minX - 90, rest.minY + 210))
+      XCTAssertEqual(good, min(max(moved / 64, 0), 1), accuracy: 0.03, "right at \(moved)")
+      XCTAssertEqual(again, min(max(-moved / 64, 0), 1), accuracy: 0.03, "left at \(moved)")
+      print("UIKIT FIELD drag timeline moved=\(moved) right=\(good) left=\(again)")
+      XCTAssertTrue(app.staticTexts["Graded none"].exists, "a drag that came back graded the card")
+    }
+    let shot = XCUIScreen.main.screenshot()
+    let mark = try pixel(CGPoint(x: rest.minX + 100, y: rest.minY + 80), of: shot)
+    XCTAssertLessThan(mark[0], 8, "the mark stayed after the drag")
+    let end = CGPoint(x: start.x + 110, y: start.y)
+    try touches([[(start, 0), (end, 0.4), (end, 0.6)]])
+    XCTAssertTrue(app.staticTexts["Graded Good"].waitForExistence(timeout: 5))
   }
 
   private func pixel(_ point: CGPoint, of picture: XCUIScreenshot) throws -> [UInt8] {

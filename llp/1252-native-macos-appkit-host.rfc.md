@@ -25,12 +25,14 @@
 | `1252/opacity-keyframes` | D3 keeps a fade continuous through a safe-area change, rotates and scales about the view centre while translating and removes the interactive view before its exit finishes. | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
 | `1252/layout-motion` | D3 moves retained cards with a native spring. Reversing during scale preserves their presented edges. Safe-area changes place the grid immediately. | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
 | `1252/transition` | D3 keeps the scaled corner fixed on presented frames, reverses from the displayed pose, runs independent translation, opacity and background color clocks, and stops at the model values on `none`. | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
+| `1252/height-and-turn` | D3 shows a box that moves, turns and grows on three clocks at the pose that Core Animation gives each clock alone, carries what stands below it, and turns back from the displayed pose. | `cargo test -p exact-macos --test appkit_hardware mail::dialog::flip_transitions -- --ignored` | holds |
 | `1252/collection-sides` | A change to the safe sides of a covering window changes column count while preserving the vertical reading position, zero horizontal travel and the cover’s drawing and hit area (D3). | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
 | `1252/navigation-scroll` | A named primary scroll view keeps its first row and indicator clear of window chrome once. Its resting position reports zero (D3). | `cargo test -p exact-macos --test navigation_insets appkit_navigation_scroll_keeps_native_range_and_indicator_clearance` | holds |
 | `1252/sheet-scroll-clearance` | A nested sheet keeps the same visible row and clears its indicator once as its top inset grows from zero. Both session owners preserve the scene revision (D3). | `cargo test -p exact-macos --test appkit_hardware mail::list_navigation_on_ -- --ignored --test-threads=1` | holds |
 | `1252/sheet-pointer` | D3 keeps primary pointer events and pan in the receiving AppKit pane and invalidates a covered row before release. | `cargo test -p exact-macos --test appkit_hardware mail::list_navigation_on_ -- --ignored --test-threads=1` | holds |
 | `1252/pointer-leaves` | D3 sends hover, pointer and wheel events to a drawing, and hover to a picture, a text and a box that draws nothing. Each wheel event arrives once. Inside hovered boxes they enter after the boxes and leave before them. A drawing inside a button leaves it the click. | `cargo test -p exact-macos --test appkit_hardware mail::leaves -- --ignored --test-threads=1` | holds |
 | `1252/header-search` | D3 keeps a visible sidebar’s native search field as the detail toolbar changes. | `cargo test -p exact-macos --test appkit_hardware mail::header_search_on_ -- --ignored --test-threads=1` | holds |
+| `1252/header-segments` | D3 shows the tab list of a header as one toolbar control that keeps its selection across Back and its focus as other items change. | `cargo test -p exact-macos --test appkit_hardware mail::title_segments -- --ignored` | holds |
 | `1252/header-back` | D3 displays each header once, restores inline actions and preserves Back validation and reading position. | `cargo test -p exact-macos --test appkit_hardware mail::list_navigation_on_ -- --ignored --test-threads=1` | holds |
 | `1252/fullscreen-dialog` | D3 restores focus after a native dialog releases its presenting window in a build without route sheets. | `cargo test -p exact-macos --test appkit_hardware mail::fullscreen_dialog_on_main -- --ignored --exact` | holds |
 | `1252/appkit-safe-area` | A cover window reports the content view’s safe area when the toolbar changes at fixed size (D3). | `cargo test -p exact-macos --test appkit_hardware appkit_reports_title_and_toolbar_bands_at_fixed_size` | holds |
@@ -82,6 +84,7 @@ Bringing up a fast, native macOS AppKit host requires solving three concrete pre
    - Keeps `apple/swift/` completely untouched (`apple/ratchets.toml` `applier_lines = 8500` / `swift_lines = 13500`, `apple/tests/source_contract.rs` `<= 568` `#if`s, `<= 53` flags, `240` `seed_patches.json` anchors, and iOS `apps/hello` `apple/ledger.toml` all remain at `+0 B`).
    - Adding `"host/macos"` to root `Cargo.toml` and updating `scene/images/generator/build.rs` triggers a one-time iOS resident cache-key roll (because `apple/tool/src/build/prebuilt.rs:465-468,639` hashes root `Cargo.toml`, `Cargo.lock`, and dependency roots); every subsequent edit inside `host/macos/` leaves the iOS resident and prebuilt catalogue keys completely untouched.
 2. **One shared Core-product archive selector (`P11`):**
+   - Declare archive inputs that only the UIKit builder sets in `UIKitFeatures`. Match every shared field in the Mac selector so an added field requires a host reuse decision (LLP 1273.000).
    - The scene generator supplies native property names, style groups and typography fields with the native headers. The Apple build tool uses these lists and the generated kernel identifiers and layout mask to select links independently for each plan.
    - Include the Swift side-table text reader in `Links.swift` for native hints, Tier-2 text or images. The plain text archive omits its C entry point.
    - A field with a `submit` handler selects native input support on both
@@ -113,8 +116,8 @@ when no override is set. An explicit selection takes precedence over the default
 The iOS readiness check and the Mac development snapshot follow the same rule.
 A plan without navigation chrome has no dependency on the covered-header scene table.
 The engine with native properties takes the header of a page with a `navigationKey` out
-of the page. A button, a link or a search field in that header therefore selects the
-toolbar too. A page at the root of the app has no outlet, and its route entry has no
+of the page. A button, a link, a search field or a tab list in that header therefore
+selects the toolbar too. A page at the root of the app has no outlet, and its route entry has no
 node, so the toolbar takes the page from the rows of its own buttons.
 `header_buttons_show_without_navigation_chrome` presses such buttons in a window and its
 sheet.
@@ -199,6 +202,10 @@ It checks the private directory and the peer's account and waits up to
 30 seconds for consent, including any interruptions. The client can still
 receive the last reply if stdin closes, a read from stdin fails or the
 client writes after the app stops reading.
+
+`host.macos.mcpHttp` lets the store open an
+[HTTP listener](1213.002-progressive-stdio-mcp-operation-bridge.rfc.md#local-clients-over-http)
+at the URL it names. The build requires a store and adds nothing to the app.
 Check with `cargo test -p exact-macos --lib mcp_relay`. This covers
 ordinary Mac apps. A team-signed App Sandbox build remains unverified.
 
@@ -676,8 +683,12 @@ name. When a draft turns Close into Cancel, put one button in each arm
 of an `if`. In a header that is not the navigation bar, the buttons are
 drawn on the page, and one without a title would be empty. So the role
 needs the same proof as `requires="navigation-bar"`, in an app that
-declares `routes`. Other hosts have no system words for a toolbar button
-and refuse the role by name.
+declares `routes`. Other hosts have no system words for a toolbar button.
+There the button is an ordinary one with its own title, or with the
+words of `-exact-fallback-title`. A role with neither is refused by
+name. The fallback is an attribute of its own because a title would
+replace UIKit’s symbol. It never reaches the Apple plan, and an
+`aria-label` never becomes a visible title.
 
 #### Search in a native header
 
@@ -686,6 +697,21 @@ When a header has a search field, use the field’s own scene identity and gener
 Keep the search control with the toolbar’s chosen search, including a search from the leading column. Name a scope selector with its accessible label. A search button shows its pressed state with a symbol or a title. When the editor owns the pressed control, leave composition open. An ordinary button or command still finishes composition, even when it retains focus.
 
 The scene accepts the field through its own header cover. Keep that exception local to the installed item. A disabled field, inert ancestor, blocking modal or detached editor cannot use it. Reuse the single-line field’s composition and draft handling. A covered input has no second editor in the document.
+
+#### The tab list in a native header
+
+A header's first `role="tablist"` becomes one `NSSegmentedControl` in the middle of the
+toolbar (LLP 1172.007 E7). The engine publishes each tab as an item of the bar that
+names its list, so a segment has the tab's label, tooltip, disabled state and input
+target. A tab without text shows its symbol. The accessible name of a segment is the
+tab's own. Another button in the list becomes a segment too, because the page no longer
+shows it. The host sets the selection from the published `aria-selected` alone. A press
+that the app declines leaves it in place.
+
+Keep the control in the toolbar while other items change, so that it keeps the keyboard
+focus. The arrow keys pass over disabled tabs. The overflow menu lists the same tabs. The
+control is one accessibility group and takes the list's label, or the page's heading when
+the list has none. A tab list in the body of the page stays in the page.
 
 #### The subtitle in a native header
 
@@ -1131,6 +1157,19 @@ pivot, the placed centre also moves. On reversal take the displayed
 position and subtract the offset the new keyframe sample supplies. Once
 a keyframe ends without a fill, only the ordinary transition contributes.
 Translations add. Resizing a view during a scale track can still move its centre.
+
+A transition list that names `rotate`, or `height` with `scale`, plays one
+sampled `transform` track. Each keyframe scales the box, then turns it about
+the centre that it has at its size in that frame, so both presentation layers
+show the same order. The angle, the pair of factors and the size keep their
+own clocks, and each clock can be a spring. A change adds what its last clock
+has left to go. A translation adds to the track.
+
+A `height` transition places the new layout at once and plays the way to it.
+The views that the same revision moves beside the box, and each enclosing
+view that it resizes, run on the clock of the box, up to the first enclosing
+view that keeps its size. A view whose layer holds a drawn picture takes its
+new height at once, because the picture would stretch.
 
 The collection window reverses a 350 ms transition about the bottom-right
 corner after 70 ms with a running, held or finished scale track. The
@@ -1810,6 +1849,20 @@ A read of `exactViewport().screenReader` selects the window preference report,
 so an account collection refuses it like any other viewport read.
 Sample `NSWorkspace.isVoiceOverEnabled` before opening and observe changes at
 a fixed size. Geometry reports preserve the last known value.
+
+The same report carries the display settings: Reduce Motion, Reduce
+Transparency, Increase Contrast and Differentiate Without Color from
+`NSWorkspace`, and Show Borders from `AccessibilitySettings` on macOS 26.1 and
+later. Report only the settings that the app reads. The first four share one
+notification, so one observer serves them. An app that reads none links no
+observer. Their values are independent: a change of one keeps the others, the
+colour scheme and the screen reader. Check them with
+`appkit_reports_each_display_setting_that_the_app_reads`.
+
+While Show Borders is on, give each card of grouped rows an outline in a layer
+of its own. A card of one row has no separator to extend, and an outline must
+not move a row or repeat a separator. Check cards of one and several rows with
+`grouped_card_lines_follow_visible_rows_and_author_edges`.
 
 When VoiceOver runs, compare visible text in live regions after each accepted
 revision. A new region establishes a baseline, except that an alert inserted

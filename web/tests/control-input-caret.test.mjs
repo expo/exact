@@ -215,8 +215,9 @@ function makeStyledEditor(maxLength, value) {
   const unbound = /\/\*beforeinput\{\*\/[^]*?\/\*\}else\{\*\/([^]*?)\/\*\}beforeinput\*\//g;
   const sources = ['editor.js', 'styled_editor.js']
     .map((f) => readFileSync(resolve(root, 'web/src', f), 'utf8').replace(unbound, '$1'));
-  const { styledEditor, replaceEditor } = new Function('document', 'r', 'InputEvent', 'liveReader',
-    `${sources.join('\n')}\nreturn {styledEditor, replaceEditor};`)(document, { addEventListener() {} }, Event, undefined);
+  const Observer = class { observe() {} takeRecords() { return []; } };
+  const { styledEditor, replaceEditor } = new Function('document', 'r', 'InputEvent', 'MutationObserver', 'liveReader',
+    `${sources.join('\n')}\nreturn {styledEditor, replaceEditor};`)(document, { addEventListener() {} }, Event, Observer, undefined);
   const field = styledEditor();
   field.focus = () => { document.activeElement = field; };
   field.value = value;

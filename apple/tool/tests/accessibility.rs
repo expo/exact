@@ -81,6 +81,26 @@ fn a_button_keeps_the_width_of_the_longest_title_it_names() -> Result<()> {
 }
 
 #[test]
+#[ignore = "holds a row on a simulator and looks at the children that it names"]
+fn a_held_row_shows_the_press_of_the_children_it_names() -> Result<()> {
+    let out = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let source = root().join("apple/tool/tests/accessibility/child-press.contract");
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "child-press", &source)?;
+    let mut device =
+        Simulator::named_for_automation(&format!("child-press-{}", std::process::id()))?;
+    inline_observer::install(&device.id, &product.bundle)?;
+    let observe =
+        include_str!("accessibility/ChildPress.swift").replace("child-press", &product.identifier);
+    inline_observer::observe(&device.id, out.path(), &observe, "ChildPress")?;
+    device.delete()
+}
+
+#[test]
 #[ignore = "compares stacked buttons with UIKit's own on a simulator"]
 fn a_native_button_that_stacks_two_texts_shows_uikits_subtitle() -> Result<()> {
     let out = tempfile::tempdir().map_err(|e| e.to_string())?;
@@ -222,6 +242,36 @@ fn a_page_hears_the_release_of_the_key_it_heard() -> Result<()> {
 }
 
 #[test]
+#[ignore = "pinches and drags a canvas that Rust draws through XCTest"]
+fn a_surface_hears_fingers_and_reads_as_one_element() -> Result<()> {
+    let app = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let meter = root().join("apps/surface-meter");
+    let manifest = format!(
+        "[package]\nname = \"surface-access\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+         [lib]\npath = \"lib.rs\"\n[dependencies]\nmeter-view = {{ path = {meter:?} }}\n"
+    );
+    let config = r#"{ "app": { "id": "org.example.surface.access", "name": "Surface" }, "surfaces": { "meter": "meter_view::Meter" } }"#;
+    for (name, text) in [
+        ("lib.rs", ""),
+        ("Cargo.toml", &manifest),
+        ("app.json", config),
+        (
+            "app.contract",
+            include_str!("accessibility/surface.contract"),
+        ),
+    ] {
+        fs::write(app.path().join(name), text).map_err(|error| error.to_string())?;
+    }
+    observe_controls(
+        "surface-access",
+        app.path().join("app.contract").to_str().unwrap(),
+        true,
+        include_str!("accessibility/Surface.swift"),
+        "Surface",
+    )
+}
+
+#[test]
 #[ignore = "presses the corners of a rounded UIKit button through XCTest"]
 fn a_rounded_clip_shapes_where_a_button_is_pressed() -> Result<()> {
     observe_controls(
@@ -230,6 +280,18 @@ fn a_rounded_clip_shapes_where_a_button_is_pressed() -> Result<()> {
         false,
         include_str!("accessibility/HitShape.swift"),
         "HitShape",
+    )
+}
+
+#[test]
+#[ignore = "reads and taps UIKit buttons that show a spinner or have a hit slop through XCTest"]
+fn a_native_button_shows_a_spinner_and_takes_taps_in_its_slop() -> Result<()> {
+    observe_controls(
+        "button-states",
+        "apple/tool/tests/accessibility/button-states.contract",
+        false,
+        include_str!("accessibility/ButtonStates.swift"),
+        "ButtonStates",
     )
 }
 
@@ -371,6 +433,14 @@ fn inline_controls_follow_their_words_across_reflow() -> Result<()> {
                 r#"Message offers ["Unpin"] at step 2"#,
                 r#"Move a offers ["Move down"] at step 2"#,
                 "actions [[], []] at step 2"
+            ])
+        );
+        let stale = read("keeps-first-spoken")?;
+        assert_eq!(
+            stale["failures"],
+            serde_json::json!([
+                r#"the card reads 猫, Cat with ["Seen: 12 times"] at step 1"#,
+                "the box reads <Say cat> at step 1"
             ])
         );
         let observe = include_str!("accessibility/InlineSnapshot.swift")

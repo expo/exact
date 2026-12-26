@@ -473,10 +473,24 @@ fn padding_stands_beside_the_text_of_an_inline_element() -> Result<()> {
 }
 
 #[test]
+#[ignore = "draws shrunk paragraphs on the iOS simulator"]
+fn a_text_that_wraps_is_drawn_at_the_largest_size_that_fits() -> Result<()> {
+    let source = include_str!("fields/fitting.contract");
+    run_checks("fitting-text", "fitting", source, &[]).map(drop)
+}
+
+#[test]
 #[ignore = "touches a selectable paragraph without a command on the iOS simulator"]
 fn a_paragraph_of_elements_takes_the_touches_that_select_it() -> Result<()> {
     let source = include_str!("fields/selected-runs.contract");
     run_checks("selected-runs", "selected-runs", source, &[]).map(drop)
+}
+
+#[test]
+#[ignore = "measures ranges of fields and a scroller on the iOS simulator"]
+fn fields_and_scrollers_answer_where_they_are() -> Result<()> {
+    let source = include_str!("fields/measured.contract");
+    run_checks("measured", "measured", source, &[]).map(drop)
 }
 
 #[test]

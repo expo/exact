@@ -934,8 +934,14 @@ component App:
     };
     let package = r#","packages":["@exact/barcode-scanner"]"#;
     let grant = r#","grants":["media.camera"]"#;
-    manifest(&format!("{package}{grant}"));
     app.write("app.contract", source);
+    manifest(&format!("{package}{grant}"));
+    let errors = contract::preflight(&app.0, Some("android")).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code, "manifest-android-permission-missing");
+    let purpose = r#","permissions":{"android.permission.CAMERA":"Scan a ticket."}"#;
+    manifest(&format!("{package}{grant}{purpose}"));
+    contract::preflight(&app.0, Some("android")).unwrap();
     diagnostics(&build(), 0);
     let file = app.0.join("out.plan");
     let mut plan = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
@@ -943,11 +949,11 @@ component App:
         contract::reached_module_slices(&plan),
         [("@exact/barcode-scanner".into(), "core".into())]
     );
-    for target in ["ios", "web"] {
+    for target in ["ios", "android", "web"] {
         contract::check_plan_target(&plan, target, None, &file).unwrap();
         contract::preflight(&app.0, Some(target)).unwrap();
     }
-    for target in ["android", "macos", "linux", "windows", "tvos"] {
+    for target in ["macos", "linux", "windows", "tvos"] {
         let errors = contract::preflight(&app.0, Some(target)).unwrap_err();
         assert_eq!(errors.len(), 1, "{target}: {errors:?}");
         assert_eq!(errors[0].code, "contract-module-target-unsupported");
@@ -969,12 +975,45 @@ component App:
         !refused.status.success() && String::from_utf8_lossy(&refused.stdout).contains("code_128"),
         "{refused:?}"
     );
+    app.write(
+        "app.contract",
+        &source.replace("torch=true", r#"facing="left""#),
+    );
+    let refused = build();
+    assert!(
+        !refused.status.success()
+            && String::from_utf8_lossy(&refused.stdout).contains("environment"),
+        "{refused:?}"
+    );
     app.write("app.contract", source);
-    manifest(package);
+    manifest(&format!("{package}{purpose}"));
     let errors = contract::preflight(&app.0, Some("ios")).unwrap_err();
     assert!(
         errors.iter().any(|e| e.remedy.contains("media.camera")),
         "{errors:?}"
+    );
+
+    // The list of formats alone asks for no camera.
+    let names = r#"use getSupportedFormats, BarcodeFormat from "@exact/barcode-scanner"
+fn reads(formats: BarcodeFormat[], wanted: BarcodeFormat) -> bool = formats.some(f => f == wanted)
+component App:
+  resource formats = getSupportedFormats() as shape BarcodeFormat[]
+  view:
+    text (reads(formats, "qr_code") ? "QR codes" : "No QR codes")
+"#;
+    app.write("app.contract", names);
+    diagnostics(&build(), 0);
+    let plan = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(
+        contract::reached_module_slices(&plan),
+        [("@exact/barcode-scanner".into(), "formats".into())]
+    );
+    for target in ["ios", "android", "web"] {
+        contract::preflight(&app.0, Some(target)).unwrap();
+    }
+    assert_eq!(
+        contract::preflight(&app.0, Some("macos")).unwrap_err()[0].code,
+        "contract-module-target-unsupported"
     );
 
     manifest("");

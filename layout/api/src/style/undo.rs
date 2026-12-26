@@ -176,6 +176,9 @@ fn self_only_style_change(
                 != (new_s.align_content == AlignContent::Normal))
         || (old_s.display != Display::Block && !old_s.display.is_flex_or_grid())
         || !old_s.same_outer(new_s, false)
+        // A flex container's parent goes by whether its row gap reads its height. The number of
+        // lengths that do does not show it: grid rows count too, and have no effect here.
+        || old_s.gap[1].reads_basis(calc) != new_s.gap[1].reads_basis(calc)
     {
         return false;
     }
@@ -1219,9 +1222,7 @@ impl SimpleTree {
                         && (s.size[0].is_auto_or_intrinsic()
                             || s.size[0].reads_basis(calc)
                             || s.has_intrinsic_bounds(0)
-                            || s.flex_basis != LengthValue::Auto
-                            // The least width that a row shrinks it to follows its height.
-                            || s.flex_shrink != 0. && s.automatic_content_minimum(0))
+                            || s.flex_basis != LengthValue::Auto)
                         && (s.size[1] == LengthValue::Auto || deps.reads_basis(1, false))
                     || (matches!(s.display, Display::Flex | Display::InlineFlex)
                         && s.flex_direction.is_column()

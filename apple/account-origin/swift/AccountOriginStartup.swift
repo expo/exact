@@ -96,6 +96,7 @@ final class AccountOriginStartup: UIViewController, UIWindowSceneDelegate {
     let area = view.safeAreaLayoutGuide.layoutFrame
     let shown = SessionView(frame: area, identity: 1, openAtCreation: false)
     shown.session = session
+    attachRangeReader(shown, session)
     shown.font = bodyFont
     view.addSubview(shown)
     return shown

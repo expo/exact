@@ -866,6 +866,38 @@ component App:
 }
 
 #[test]
+fn the_level_of_a_playing_sound_needs_no_grant_and_names_its_hosts() {
+    let app = App::new();
+    app.manifest(&json!({
+        "app": {"id": "example.voice", "name": "Voice"},
+        "packages": ["@exact/media"]
+    }));
+    app.write(
+        "app.contract",
+        r#"use playbackLevel from "@exact/media"
+component App:
+  resource level = playbackLevel(id="note") as shape number
+  view:
+    audio "note.mp3" id="note" autoplay=true
+      text `Level ${level}`
+"#,
+    );
+    for host in ["web", "ios"] {
+        contract::preflight(&app.0, Some(host)).unwrap();
+    }
+    for host in ["macos", "android", "linux", "windows", "tvos"] {
+        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
+        assert_eq!(errors.len(), 1, "{host}: {errors:?}");
+        let remedy = &errors[0].remedy;
+        assert!(remedy.contains(host), "{remedy}");
+        assert!(
+            remedy.ends_with("Use playbackLevel only in a web or iOS app."),
+            "{remedy}"
+        );
+    }
+}
+
+#[test]
 fn network_changes_need_no_grant_and_name_supported_hosts() {
     let app = App::new();
     app.write(
@@ -903,6 +935,93 @@ component App:
                 .iter()
                 .any(|e| e.remedy.contains("networkChanges") && e.remedy.contains("web")),
             "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn a_search_names_a_service_type_that_the_app_grants() {
+    let app = App::new();
+    let page = |ty: &str| {
+        app.write(
+            "app.contract",
+            &format!(
+                r#"use nearbyServices, NearbyServices from "@exact/local-network"
+component App:
+  state kind = "_speaker._tcp"
+  action other:
+    kind = "_light._udp"
+  resource nearby = nearbyServices(type={ty}) as shape NearbyServices
+  view:
+    button nearby.status press=other
+"#
+            ),
+        )
+    };
+    let manifest = json!({
+        "app": {"id": "example.speakers", "name": "Speakers"},
+        "packages": ["@exact/local-network"],
+        "grants": ["net.dns-sd _speaker._tcp"],
+        "apple": {"permissions": {"NSLocalNetworkUsageDescription": "Finds your speakers."}},
+        "permissions": {"android.permission.CHANGE_WIFI_MULTICAST_STATE": "Finds your speakers."}
+    });
+    page(r#""_speaker._tcp""#);
+    app.manifest(&manifest);
+    let refusal = |host, code: &str| {
+        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
+        assert!(errors.iter().all(|e| e.code == code), "{errors:?}");
+        errors
+            .into_iter()
+            .map(|e| e.remedy)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let compile = || {
+        contract::compile_path_ported_for_target(&app.0.join("app.contract"), "android").map(drop)
+    };
+    for host in ["ios", "macos", "android"] {
+        contract::preflight(&app.0, Some(host)).unwrap();
+    }
+    for (host, words) in [
+        ("web", "A page cannot search the local network"),
+        ("linux", "the device's address"),
+        ("windows", "the device's address"),
+        ("tvos", "the device's address"),
+    ] {
+        let remedy = refusal(host, "contract-module-target-unsupported");
+        assert!(remedy.contains(words), "{remedy}");
+    }
+
+    let mut silent = manifest.clone();
+    silent["apple"] = json!({});
+    silent["permissions"] = json!({});
+    app.manifest(&silent);
+    refusal("ios", "manifest-usage-description-missing");
+    refusal("android", "manifest-android-permission-missing");
+
+    let mut other = manifest.clone();
+    for grants in [
+        json!([]),
+        json!(["net.dns-sd _light._udp", "net.dns-sd speaker"]),
+    ] {
+        other["grants"] = grants;
+        app.manifest(&other);
+        let error = &compile().unwrap_err()[0];
+        assert_eq!(error.id, "manifest-grant-missing");
+        assert!(
+            error.message.contains("`net.dns-sd _speaker._tcp`"),
+            "{}",
+            error.message
+        );
+    }
+    app.manifest(&manifest);
+    compile().unwrap();
+    for ty in ["kind", r#""speaker""#, r#""_speaker._tcp.""#] {
+        page(ty);
+        assert_eq!(
+            compile().unwrap_err()[0].id,
+            "contract-module-literal",
+            "{ty}"
         );
     }
 }
@@ -973,7 +1092,7 @@ component App:
 }
 
 #[test]
-fn app_surfaces_are_drawn_on_ios_and_macos_alone() {
+fn app_surfaces_are_drawn_on_ios_macos_and_linux_alone() {
     let app = App::new();
     app.write(
         "app.contract",
@@ -983,17 +1102,16 @@ fn app_surfaces_are_drawn_on_ios_and_macos_alone() {
         "app": {"id": "example.meter", "name": "Meter"},
         "surfaces": {"meter": "meter_view::Meter"}
     }));
-    for host in ["ios", "macos"] {
+    for host in ["ios", "macos", "linux"] {
         contract::preflight(&app.0, Some(host)).unwrap();
     }
     for (host, name) in [
         ("android", "Android"),
         ("web", "The web"),
-        ("linux", "Linux"),
         ("windows", "Windows"),
     ] {
         let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
-        let expected = format!("{name} does not draw app surfaces yet. Build this app for iOS or macOS, or leave the canvas out.");
+        let expected = format!("{name} does not draw app surfaces yet. Build this app for iOS, macOS or Linux, or leave the canvas out.");
         assert!(
             errors
                 .iter()

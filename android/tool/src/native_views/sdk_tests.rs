@@ -559,10 +559,11 @@ assert "example/first/R$string.class" in entries and "example/third/R$layout.cla
         root.join("app.contract"),
         r#"use scheduleLocal from "@exact/notifications"
 component App:
+  resource volume = ask("speaker") as shape string else empty()
   action remind:
     scheduleLocal(id="a", title="Look", channelId="alarms")
   view:
-    button "Remind" press=remind
+    button volume press=remind
 "#,
     )
     .unwrap();
@@ -578,6 +579,15 @@ component App:
         sound.is_some_and(|entry| entry.starts_with("0:")),
         "{files}"
     );
+
+    // So does the network security configuration of an app that may send plain HTTP.
+    let module = super::network::tests::module(&["net.fetch local-network"]);
+    let sending = tmp.path().join("sending");
+    super::stage_hybrid(&plan, &root, &sending, Some(&module)).unwrap();
+    let files = fs::read_to_string(sending.join("ExactResources.json")).unwrap();
+    assert!(files.contains(super::network::FILE), "{files}");
+    let manifest = fs::read_to_string(sending.join("AndroidManifest.xml")).unwrap();
+    assert!(manifest.contains("@xml/exact_network"), "{manifest}");
 }
 
 #[test]
@@ -1051,12 +1061,19 @@ fn seeded_the_build_creates_the_service_of_a_module() {
     let (tmp, plan) = resource_app();
     let root = tmp.path().join("app");
     let package = crate::hybrid_verify::normalize_package("dev.exact.sdk").unwrap();
-    declare_service(&root, RECORDER, RECORDER);
+    let service = RECORDER.replace("location|", "location|specialUse|")
+        + r#"<property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keeps the user's &quot;ride&quot; &amp; map"/>"#;
+    declare_service(&root, &service, &service);
     let out = tmp.path().join("stage");
     stage_android_native_views(&plan, &root, &out).unwrap();
     let tree = linked_manifest(&out, &package);
     assert!(
-        tree.contains("foregroundServiceType(0x01010599)=0x0000000a"),
+        tree.contains("foregroundServiceType(0x01010599)=0x4000000a"),
+        "{tree}"
+    );
+    assert_eq!(tree.matches("E: property ").count(), 1, "{tree}");
+    assert!(
+        tree.contains(r#"value(0x01010024)="Keeps the user's "ride" & map""#),
         "{tree}"
     );
     let source = fs::read_to_string(out.join("release.kt")).unwrap();

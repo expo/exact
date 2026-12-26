@@ -116,7 +116,12 @@ const SLICES: &[(&str, &str, Android)] = &[
     (
         "@exact/notifications",
         "events",
-        Refused("Remove pushEvents() on Android"),
+        Refused("Remove pushEvents(), setAppBadge() and clearAppBadge() on Android"),
+    ),
+    (
+        "@exact/notifications",
+        "badge",
+        Refused("Android has no call that sets the number on an icon"),
     ),
     (
         "@exact/background",
@@ -153,6 +158,11 @@ const SLICES: &[(&str, &str, Android)] = &[
         Served("ExactMediaCamera.kt", &["android.permission.CAMERA"]),
     ),
     ("@exact/media", "video", Refused("only in an iOS app.")),
+    (
+        "@exact/media",
+        "playback",
+        Refused("only in a web or iOS app."),
+    ),
     ("@exact/photos", "picker", Served("ExactPhotos.kt", &[])),
     (
         "@exact/photos",

@@ -12,10 +12,6 @@ use crate::{
 use exact_plan::{Opcode, TypeKind};
 type Checked<T> = Result<T, String>;
 
-// Plain HTTP on a LAN lacks randomUUID. Route and request IDs are opaque strings.
-pub(crate) const PREVIEW_ID: &str =
-    "(crypto.randomUUID?.()??crypto.getRandomValues(new Uint32Array(4)).join('-'))";
-
 const COLD_TRANSPORT_MIN_VIEW_ROWS: usize = 1200;
 pub(crate) const BIND_STYLE: &str =
     "if(name==='style'){hostBindStyle(node,row.attrs['data-site'],value);continue;}";
@@ -509,6 +505,7 @@ pub(crate) fn script(
         misfit: crate::resource::sources::misfit(plan),
         account: crate::admission::auth::declared(plan),
         modules: !plan.modules.is_empty(),
+        shares: crate::commands::sends_share(plan),
         timeouts: plan.has_timeouts(),
     };
     if transport.mutations {
@@ -564,9 +561,6 @@ pub(crate) fn script(
             template.after("function turn(body){", "const p=paths;try{paths={};")?;
             template.after("return verdict;/*}delivery*/", "}finally{paths=p}")?;
         }
-        if development && !crate::admission::auth::declared(plan) {
-            template.patch("crypto.randomUUID()", PREVIEW_ID)?;
-        }
         let template = crate::admission::auth::reply_fields(plan, &template)?;
         let template = reply_recovery(&template, reply_source, reply_cause)?;
         let template = crate::resource::request_mount(&template, plan)?;
@@ -579,7 +573,7 @@ pub(crate) fn script(
             (instances && instance_slots.snapshot(plan)).then_some(&instance_slots),
         )?;
         let template = plan.facts.replies.transport(plan, template, launch)?;
-        let runtime = transaction_with_requests(
+        let mut runtime = transaction_with_requests(
             &template,
             local,
             launch,
@@ -593,6 +587,9 @@ pub(crate) fn script(
                 .as_deref()
                 .map(|runtime| (runtime, crate::viewport_list::enabled(plan))),
         )?;
+        if transport.shares {
+            runtime.push_str(&crate::outbound::script(plan));
+        }
         crate::admission::auth::runtime(plan, census.web_auth.as_ref(), runtime)?
     };
     let runtime = crate::bindings::cache_turn(plan, &runtime, instances, data_module)?;
@@ -646,7 +643,8 @@ pub(crate) fn script(
         && !module_url
         && !census.split_regions
         && !shapes.selected()
-        && page.drag_style.is_empty();
+        && page.drag_style.is_empty()
+        && !crate::projection::nodes::shows_several(plan);
     page.boot.early_actions = page.cold.actions();
     page.boot.queued = page.cold.queued;
     // Deferred activation can open a different history entry before adoption.
@@ -791,6 +789,7 @@ pub(crate) fn script(
     js.push_str(&crate::media::runtime(plan, page.cold));
     js.push_str(crate::wall_time::elements(plan));
     crate::live_replies::emit(plan, &callbacks, &mut js);
+    crate::decorations::emit(plan, &mut js);
     // Timers and stream callbacks can be the only callers of a field command.
     let commands = crate::commands::selected(plan);
     if commands.fields {

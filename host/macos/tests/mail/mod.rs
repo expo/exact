@@ -7,6 +7,7 @@ mod disclosure;
 mod double_click;
 mod file_drop;
 mod interrupted;
+mod kept;
 mod leaves;
 mod live;
 mod load;
@@ -467,6 +468,19 @@ fn search_fixture(mark: &str) -> String {
 }
 
 #[test]
+#[ignore = "chooses the title segments of a page in a toolbar"]
+fn title_segments() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "TitleSegments",
+            include_str!("title-segments.contract"),
+            include_str!("TitleSegmentsWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "moves an inspector between the detail split and a sheet"]
 fn inspector_on_main() {
     exercise_inspector(false);
@@ -520,6 +534,17 @@ fn nested_sheet_chain() {
             include_str!("SheetChain.swift"),
         );
     }
+}
+
+#[test]
+#[ignore = "moves a mounted page between the window and a sheet as it asks"]
+fn a_mounted_page_changes_its_presentation() {
+    exercise_list_fixture(
+        false,
+        "SheetRequest",
+        include_str!("../../../../apple/tool/tests/sheet_request/app.contract"),
+        include_str!("SheetRequest.swift"),
+    );
 }
 
 #[test]
@@ -837,6 +862,19 @@ fn section_headers_on_main() {
 }
 
 #[test]
+#[ignore = "sends the keys of a table to two lists in an offscreen AppKit window"]
+fn a_focused_list_answers_the_keys_of_a_table() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Table",
+            include_str!("list-keys.contract"),
+            include_str!("ListKeysWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "swipes cards in a scrolling page to their Delete in an offscreen AppKit window"]
 fn cards_swipe_to_delete_on_appkit() {
     exercise_list_fixture(
@@ -996,7 +1034,10 @@ pub(super) fn exercise_list_fixture(
         &name,
         &format!("private let expectsWorker = {worker}\n{fixture}"),
         // A background window draws its dialogs inside itself.
-        matches!(case, "Protocol" | "VideoPicture" | "DoubleClick"),
+        matches!(
+            case,
+            "Protocol" | "VideoPicture" | "DoubleClick" | "TitleSegments"
+        ),
     )
 }
 

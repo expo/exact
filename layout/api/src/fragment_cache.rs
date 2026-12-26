@@ -506,7 +506,7 @@ impl NodeCache {
         let same = |e: &&CacheEntry| {
             e.epoch == info.epoch
                 && e.space_and_solver.get() >> 28 == solver as u32 + 1
-                && store.space(e.space(&self.arena)).answers(space, info)
+                && store.space_answers(e.space(&self.arena), space, info)
         };
         let find = |entries: &[Option<CacheEntry>]| {
             let found = entries.iter().flatten().find(same);

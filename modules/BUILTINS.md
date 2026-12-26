@@ -24,12 +24,12 @@ nothing.
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
 | `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
 | [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | Yes | Yes | Yes | Yes | Yes |
-| `haptic` | Yes | Yes | Yes | Accepted | Accepted | No |
+| `haptic` | Yes | Yes | Yes | Yes | Accepted | No |
 | `wakelock` attribute | No | Yes | Yes | Yes | No | No |
 | `orientationlock` attribute | No | Yes | No | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No | No |
 | `audio` element | Yes | Standalone only | Yes | No | No | No |
-| Live activities | No | Accepted | Accepted | Accepted | Yes | Accepted, but `exactActivities` is refused |
+| Live activities | No | [Push-to-start token](#start-an-activity-by-push-on-ios) | Accepted | Accepted | Yes | Accepted, but `exactActivities` is refused |
 | Account sign-in | Yes | Yes | Yes | One window (unverified) | Yes | No |
 
 ## Read the time, the screen and the page
@@ -66,9 +66,11 @@ component App:
   other hosts' builds. In an attribute or a derive, a build has only its
   host's value of `page.platform == "web" ? a : b`.
 
-  Write only that comparison, with `==` or `!=`. A longer condition such as
-  `page.platform == "web" && wide` keeps the content in every build. Put
-  `if wide:` inside the platform `if` instead.
+  Write the comparison with `==` or `!=`. To add a condition with `&&`, put
+  the comparison first, as in `if page.platform == "web" && wide:`. The other
+  hosts' builds then leave the content out. With `wide` first, every build
+  keeps it. To name two hosts, join two comparisons with `||`, as in
+  `page.platform == "ios" || page.platform == "macos"`.
 
   `exact test`, `exact open` and `exact verify` answer `"web"` on every
   machine. [`exact test --target ios`](../docs/site/pages/testing.md#run-the-tests-as-another-platform)
@@ -109,9 +111,11 @@ browser that does not report week data gives 7.
 | `safeAreaTop`, `safeAreaRight`, `safeAreaBottom`, `safeAreaLeft` | `number` | Web, iOS, Android, macOS | 0 |
 | `keyboardHeight` | `number` | Web, iOS, Android | 0 |
 | `prefersColorScheme` | `string` | Web, iOS, macOS | `"light"` |
-| `prefersReducedMotion` | `bool` | Web, iOS, Android | `false` |
-| `prefersReducedTransparency` | `bool` | Web, iOS | `false` |
-| `prefersContrast` | `string` | Web, iOS | `"no-preference"` |
+| `prefersReducedMotion` | `bool` | Web, iOS, macOS, Android, Linux | `false` |
+| `prefersReducedTransparency` | `bool` | Web, iOS, macOS | `false` |
+| `prefersContrast` | `string` | Web, iOS, macOS | `"no-preference"` |
+| `differentiateWithoutColor` | `bool` | iOS, macOS | `false` |
+| `showBorders` | `bool` | iOS 26.1 and macOS 26.1 or later | `false` |
 | `screenReader` | `string` | iOS and macOS (`"on"` or `"off"`) | `"unknown"` |
 | `accessibilityTextSize` | `bool` | iOS | `false` |
 | `arrangementAvailable` | `bool` | iOS 27.1 or later | `false` |
@@ -119,8 +123,8 @@ browser that does not report week data gives 7.
 | `horizontalViewportSegments`, `verticalViewportSegments` | `number` | Web, iOS, Android | 1 |
 | `segments` | list of `x`, `y`, `width` and `height` | Web, iOS, Android | Empty |
 | `devicePixelRatio` | `number?` | Web | `none` |
-| `displayMode` | `string` | Web, macOS and Windows (`"fullscreen"` or `"browser"`) | `"standalone"` on iOS, `"browser"` on Android and Linux |
-| `fullscreen` | `bool` | Web, macOS, Windows | `false` |
+| `displayMode` | `string` | Web, macOS, Linux and Windows (`"fullscreen"` or `"browser"`) | `"standalone"` on iOS, `"browser"` on Android |
+| `fullscreen` | `bool` | Web, macOS, Linux, Windows | `false` |
 | `pointer` | `string` | Web | `"fine"` |
 | `hover` | `string` | Web | `"hover"` |
 | `anyPointer` | `string[]` | Web | `["coarse"]` on iOS and Android, `["fine"]` elsewhere |
@@ -447,6 +451,10 @@ component App:
 completes. Add the `clipboard.write` grant to `app.json`. The app does not
 need to list `@exact/clipboard`.
 
+On the web, `copyText` in a
+[`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the
+text of the copy in progress.
+
 ```json
 {
   "app": { "id": "com.example.notes", "name": "Notes" },
@@ -509,7 +517,11 @@ component App:
   open a tab or window.
 - On Android, it opens as a separate task. macOS and Linux open a window.
 - On iOS, an iPad app built with the standalone `core` host opens a second
-  scene. Any other iOS app opens the route in the current window. See
+  scene, unless it has an [account
+  collection](../docs/site/pages/sign-in.md#keep-records-per-account). An
+  app with an account collection, an app that `exact build ios` stamps onto
+  a prebuilt host, and any app on an iPhone open the route in the current
+  window. See
   [Build the app](../docs/site/pages/platforms/ios.md#build-the-app).
 
 ## Save a file
@@ -559,6 +571,9 @@ On the web, the command calls `navigator.vibrate` if the browser has it.
 Selection and impacts request one pulse, success and warning request two,
 and error requests three. The browser and device decide whether to
 vibrate.
+
+On macOS, the command plays one of three trackpad patterns, on a Mac that has
+a haptic trackpad.
 
 On Android, the command plays the closest system effect. It needs no
 permission and follows the phone's touch feedback setting.
@@ -719,9 +734,9 @@ Playback resumes on return.
 To follow the sound, take the position from `timeupdate`. It fires about
 four times a second while the sound plays, and once after a move and at a
 pause. `durationchange` gives the length. Both are in seconds. On the
-web and in a standalone iOS app, `fastSeek` moves an `audio` or a `video`
-each time it runs and leaves a paused one paused. A standalone Mac app
-moves a `video` with it:
+web, on Android and in a standalone iOS app, `fastSeek` moves an `audio`
+or a `video` each time it runs and leaves a paused one paused. A
+standalone Mac app moves a `video` with it:
 
 ```contract
 component App:
@@ -752,10 +767,14 @@ player.
 
 On Android, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume`,
 `playbackRate` and `metadata`, and handle the same events. `exact check`
-refuses `currentTime` there. Playback pauses while another page covers the
-element, and `pause` does not fire. A modal sheet leaves it playing, and an
-`audio` in a `dialog` plays only while the dialog is open.
+refuses `currentTime` there. Call `fastSeek` instead, also before the
+sound has loaded. Playback pauses while another page covers the element,
+and `pause` does not fire. A modal sheet leaves it playing, and an `audio`
+in a `dialog` plays only while the dialog is open.
 A bundled file must be `.mp3`, `.m4a`, `.aac`, `.wav`, `.flac` or `.ogg`.
+
+On the web, a level bar or a mouth can
+[follow how loud the sound is](PACKAGES.md#show-the-level-of-a-playing-sound).
 
 ### Keep listening in the background
 
@@ -830,6 +849,102 @@ an activity with `startActivity`, `updateActivity` and `endActivity`, and
 read the running activities with `exactActivities()`. Linux shows each
 local (non-push) activity in a desktop window. The [Caltrain
 example](../apps/caltrain/app.contract) uses all four.
+
+### Start an activity by push on iOS
+
+A server can ask iOS to start a Live Activity while the app is closed. It
+needs the app's push-to-start token and the names of what it starts. Add
+`"push": true` to the entry in `live_activities`, and read both with
+`exactActivities()`.
+
+An iOS build does not contain what draws an activity yet, so an activity
+that a push starts shows nothing, and `linked` is `false`. Use the token to
+prepare your server.
+
+```contract
+type PushStart = {
+  kind: string,
+  generation: string,
+  shape: string,
+}
+
+type Activities = {
+  linked: bool,
+  frequentPushesEnabled: bool,
+  pushToStartToken: string?,
+  pushToStartActivities: PushStart[],
+}
+
+source savePushStart(token: string, activities: PushStart[]) -> bool:
+  url "https://api.example.com/push-starts"
+  method "POST"
+  body json
+
+component App:
+  resource activities = exactActivities() as shape Activities
+  mutation saved as shape bool
+  derive token = activities.pushToStartToken ?? ""
+  action save:
+    send saved = savePushStart(token, activities.pushToStartActivities)
+  task register when token != "" key=token:
+    after(1, save)
+  view:
+    text (token == "" ? "No token yet" : "The server has the token")
+```
+
+- `pushToStartToken` is a hex string. iOS 17.2 or later gives it, up to a
+  minute or more after the first launch, and the app reads each new one while
+  it runs. It is absent before that and while Live Activities are off for the
+  app. The task of the example runs again for each new token, so the server
+  always has the last one.
+- `pushToStartActivities` has one item for each entry with `"push": true`.
+  `shape` changes when a field of the entry's `state` type changes, and
+  `generation` when anything that the activity draws changes.
+- `frequentPushesEnabled` tells whether the person allows frequent updates.
+  iOS asks for them only with `"frequent": true` in the entry.
+- The build signs the `aps-environment` entitlement. A development build
+  takes pushes from the sandbox server of APNs.
+
+The server sends [a push of type
+`liveactivity`](https://developer.apple.com/documentation/activitykit/starting-and-updating-live-activities-with-activitykit-push-notifications)
+to the token, with the topic `<bundle id>.push-type.liveactivity`. Copy an
+item of `pushToStartActivities` into `attributes`. `state` holds every field
+of the state type, with `null` for an absent one:
+
+```json
+{
+  "aps": {
+    "timestamp": 1767052800,
+    "event": "start",
+    "attributes-type": "ExactActivityAttributes",
+    "attributes": {
+      "kind": "fast",
+      "generation": "<generation>",
+      "shape": "<shape>"
+    },
+    "content-state": {
+      "shape": "<shape>",
+      "state": { "endsAt": 1767110400000, "note": null }
+    },
+    "alert": { "title": "Fast started", "body": "16 hours to go" }
+  }
+}
+```
+
+On macOS, Android and Linux, and in an iOS app that declares an origin
+collection, the token is absent and the list is empty. Linux refuses an app
+that also calls a URL source, and Windows refuses `exactActivities()`.
+`exact dev` does not read the token, and a prebuilt host pack refuses an app
+with `live_activities`: run `exact build ios`. In `exact test`, give each field that
+the app declares except `linked`:
+
+```contract-test
+answer fetch "https://api.example.com/push-starts" with 200 true
+test "The server gets the token"
+  answer source "exactActivities" with {"frequentPushesEnabled": true, "pushToStartToken": "a1", "pushToStartActivities": [{"kind": "fast", "generation": "g", "shape": "s"}]}
+  clock +10
+  expect fetch "https://api.example.com/push-starts" method POST times == 1
+```
 
 ## Read a game world
 

@@ -42,7 +42,7 @@ impl CapturedInputs {
             || super::sharing::uses_share(plan)
             || crate::selection::alerts(plan)
             || crate::selection::hrefs(plan)
-            || ["Field", "Range", "Stepper", "Switch"]
+            || ["Color", "Field", "Range", "Stepper", "Switch"]
                 .iter()
                 .any(|kind| crate::selection::native(plan, kind))
             || crate::selection::date_picker(plan, false, false)
@@ -56,8 +56,14 @@ impl CapturedInputs {
         (clock || shown || scroll || companion).then_some(Self { clock, shown })
     }
 
-    pub fn emit_worlds(self, header: &mut String, swift: &mut String) {
+    pub fn emit_worlds(self, surfaces: bool, header: &mut String, swift: &mut String) {
         let prefix = self.prefix();
+        if surfaces {
+            *header += &format!(
+                "const uint8_t *{prefix}surface_args(void *, uint32_t, uint32_t, size_t *, uint32_t *);\n"
+            );
+            *swift += &format!("let exact_session_surface_args = {prefix}surface_args\n");
+        }
         *header += &format!(
             "bool {prefix}set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n             bool {prefix}take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n"
         );
@@ -69,6 +75,13 @@ impl CapturedInputs {
     pub fn session_prefix(captured: Option<Self>, worker: bool) -> &'static str {
         let direct = captured.map_or("exact_session_", Self::prefix);
         super::swift(worker, "exact_worker_", direct)
+    }
+
+    /// The call for a dragged divider, and for a list that the person hides or shows.
+    pub fn emit_split_width(self, header: &mut String, swift: &mut String) {
+        let symbol = format!("{}set_split_width", Self::session_prefix(Some(self), false));
+        *header += &format!("int32_t {symbol}(void *, uint32_t, uint32_t);\n");
+        *swift += &format!("let exact_session_set_split_width = {symbol}\n");
     }
 
     pub fn emit_identifiers(self, header: &mut String, swift: &mut String, worker: bool) {
@@ -311,10 +324,11 @@ impl super::swift_hooks::SwiftHooks {
         let search_insets = self.search_field && self.padded_fields;
         let resize = self.resizable_split();
         sources.swift(
-            self.window_host && (self.owner.inspector || resize),
+            self.window_host && (self.owner.inspector || resize || self.hides_panes()),
             "panes/Inspector",
         );
         sources.swift(resize, "panes/SplitResize");
+        sources.swift(self.hides_panes(), "panes/PaneChoice");
         sources.swift(self.header_search, "search/HeaderSearch");
         sources.swift(self.header_search, "search/SearchFont");
         let controls = self.owner.search_controls || self.owner.reloadable;

@@ -20,7 +20,9 @@
 -keep class exact.android.ProgressKt
 -keep class exact.android.TogglesKt
 -keep class exact.android.SliderKt
+-keep class exact.android.SpinbuttonKt
 -keep class exact.android.ExactPickerHost
+-keep class exact.android.TimePickerKt
 -keep class exact.android.SelectHost
 -keep class exact.android.ExactActivity {
     public *;
@@ -77,6 +79,9 @@
 -keep class exact.android.PlacementNative {
     public static native <methods>;
 }
+-keep class exact.android.KeyframesNative {
+    public static native <methods>;
+}
 -keep class exact.android.LayoutNative {
     public static native <methods>;
 }
@@ -105,6 +110,7 @@
 -dontwarn android.net.http.**
 -dontwarn kotlin.**
 -dontwarn org.jetbrains.**
+-dontwarn org.jspecify.annotations.**
 -dontobfuscate
 -keep class dev.exact.shell.ExactWorldSurface {
     private static native <methods>;
@@ -135,6 +141,9 @@
 }
 -keep class exact.android.app.ExactModuleRelease_*
 -keep class exact.local.*.RustProvider {
+    native <methods>;
+}
+-keep class exact.local.*.RustStream {
     native <methods>;
 }
 -keep class exact.android.NativeMeasurement {

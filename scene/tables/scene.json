@@ -970,6 +970,34 @@
       "prop": "accessibilityDefaultFocus",
       "uikit": "",
       "source": "The element a new window suggests to VoiceOver first (LLP 1172.015 E3)."
+    },
+    {
+      "name": "critical",
+      "prop": "severity",
+      "word": "critical",
+      "uikit": "",
+      "source": "An alert about an unexpected loss of data, which AppKit shows with the caution symbol (LLP 1258.001)."
+    },
+    {
+      "name": "speakNormal",
+      "prop": "accessibilitySpeakAs",
+      "word": "normal",
+      "uikit": "",
+      "source": "speak-as=\"normal\": a part of a text that is read as usual inside one that is not (LLP 1172.015 E3)."
+    },
+    {
+      "name": "spellOut",
+      "prop": "accessibilitySpeakAs",
+      "word": "spell-out",
+      "uikit": "",
+      "source": "speak-as=\"spell-out\": a text that is read letter by letter (LLP 1172.015 E3)."
+    },
+    {
+      "name": "literalPunctuation",
+      "prop": "accessibilitySpeakAs",
+      "word": "literal-punctuation",
+      "uikit": "",
+      "source": "speak-as=\"literal-punctuation\": a text whose punctuation is read aloud (LLP 1172.015 E3)."
     }
   ],
   "relations": [
@@ -1112,6 +1140,27 @@
         "uikit",
         "painted"
       ]
+    },
+    {
+      "name": "Color",
+      "from": [
+        "TextInput:Color"
+      ],
+      "role": "none",
+      "drawn_by_role": true,
+      "flags": [
+        "pressable",
+        "focusable"
+      ],
+      "tier": {
+        "uikit": "View",
+        "painted": "View",
+        "android": "Nothing"
+      },
+      "presented": [
+        "uikit"
+      ],
+      "uikit_catalogue": "native"
     },
     {
       "name": "Field",
@@ -1516,7 +1565,7 @@
       "uikit_refusal": {
         "key": "host.ios.unpresented-iframe",
         "description": "an `iframe`",
-        "guidance": "Use Contract content or an app-owned widget. For hosted pages, see “Build a widget” in `modules/AUTHORING.md`."
+        "guidance": "Use Contract content or an app-owned widget. For hosted pages, see “Build a widget” in `modules/AUTHORING.md`. To keep the `iframe` on other platforms, move it to a component file that you import `by platform`, and add an `.ios.contract` file without it."
       },
       "uikit_catalogue": "native"
     },
@@ -2464,8 +2513,8 @@
         [
           "editor_events",
           "u32",
-          [0, 7],
-          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1) or a paste (bit 2), independently."
+          [0, 15],
+          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently."
         ],
         [
           "content_sizing",
@@ -3112,7 +3161,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge, bit 9 pressed search button, bit 10 scope selector, bit 11 search control, bit 12 default header action, bits 13 and 14 system role (1 close, 2 cancel, 3 confirm), bit 15 search scopes that wait for the first character, bit 16 search field stacked below the title; results is the controlled direct child of the route or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
+        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge, bit 9 pressed search button or selected title segment, bit 10 scope selector, bit 11 search control, bit 12 default header action, bits 13 and 14 system role (1 close, 2 cancel, 3 confirm), bit 15 search scopes that wait for the first character, bit 16 search field stacked below the title, bit 17 title segment (a tab of the header's tab list); results is the controlled direct child of the route, the tab list of a segment or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
       }
     },
     {
@@ -3418,7 +3467,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 selected, bit 1 disabled, bit 2 search role (UISearchTab), bit 3 untitled (aria-label supplies the name). The spec carries title, icon and badge in order, each prefixed by its UTF-8 byte count and a colon."
+        "flags": "bit 0 selected, bit 1 disabled, bit 2 search role (UISearchTab), bit 3 untitled (aria-label supplies the name), bit 4 inert, by itself or through an ancestor. The spec carries title, icon and badge in order, each prefixed by its UTF-8 byte count and a colon."
       }
     },
     {
@@ -3953,7 +4002,7 @@
       "name": "AdvisoryTitle",
       "rows": "advisory_titles",
       "standalone": "advisory",
-      "source": "UIKit builds with control hints publish aria-description on buttons (including projected tabs), pressables, links, switches, text fields and images. Other native builds publish title.",
+      "source": "UIKit builds with control hints publish aria-description on buttons (including projected tabs), pressables, links, switches, text fields and images. AppKit builds with descriptions publish title, then a NUL and aria-description. Other native builds publish title.",
       "feature": "native",
       "presented": true,
       "key": [
@@ -4341,7 +4390,7 @@
           "u32",
           [
             0,
-            15
+            65535
           ]
         ]
       ],
@@ -4351,7 +4400,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "flags": "bit 0 has_opacity (multiply), bit 1 opacity_absolute (press_opacity_to), bit 2 has_scale, bit 3 has_bg"
+        "flags": "bit 0 has_opacity (multiply), bit 1 opacity_absolute (press_opacity_to), bit 2 has_scale, bit 3 has_bg, from bit 4 the number of nodes above this one up to the control whose press this is (0 is the node itself). For such a control the scale replaces the node's own"
       }
     },
     {
@@ -5121,6 +5170,52 @@
       }
     },
     {
+      "name": "AccessDetails",
+      "rows": "access_details",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "items",
+          "str"
+        ]
+      ],
+      "raises": {
+        "uikit": "Nothing",
+        "appkit": "Nothing",
+        "painted": "Nothing",
+        "android": "Nothing"
+      },
+      "rules": {
+        "items": "The terms and descriptions of the lists that assistive technology offers on this element, as `term,term:description` with node numbers, separated by spaces (LLP 1114.008)."
+      }
+    },
+    {
+      "name": "AccessSet",
+      "rows": "access_sets",
+      "feature": "access_sets",
+      "presented": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["position", "u32", "`aria-posinset`. In this record 0 is a number the author did not write."],
+        ["size", "u32", "`aria-setsize`. In this record 0xffffffff is a total the author does not know, and 0xfffffffe one the author did not write."],
+        ["rows", "u32", "`aria-rowcount`."],
+        ["columns", "u32", "`aria-colcount`."],
+        ["row", "u32", "`aria-rowindex`."],
+        ["column", "u32", "`aria-colindex`."],
+        ["multiselectable", "u32", "`aria-multiselectable`: 1 for `false` and 2 for `true`."],
+        ["role", "str", "`aria-roledescription`."]
+      ]
+    },
+    {
       "name": "ColourRoles",
       "rows": "colour_roles",
       "sparse_extension": true,
@@ -5279,6 +5374,17 @@
           "str"
         ]
       ]
+    },
+    {
+      "name": "TextLanguage",
+      "rows": "text_languages",
+      "feature": "text_language",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["tag", "str", "The BCP 47 tag that the text inherits from the nearest `lang`."]
+      ]
     }
   ],
   "uikit_styles": {
@@ -5318,7 +5424,8 @@
       "cursor",
       "content_visibility",
       "contain_intrinsic_height",
-      "direction"
+      "direction",
+      "mode"
     ],
     "heading": [
       "line_height",
@@ -5931,9 +6038,10 @@
   "shortcuts_version_bit": 262144,
   "advisory_version_bit": 524288,
   "field_decorations_version_bit": 2097152,
+  "access_sets_version_bit": 4194304,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 334,
-  "admission_version": 335,
+  "native_version": 342,
+  "admission_version": 343,
   "field_traits": {
     "content": [
       [
@@ -6222,7 +6330,8 @@
     "textReplacement",
     "enterKeyHint",
     "inputMode",
-    "accessibilityActions"
+    "accessibilityActions",
+    "accessibilityDetails"
   ],
   "field_sources": {
     "placeholder": "https://developer.apple.com/documentation/uikit/uitextfield/placeholder",
@@ -6478,6 +6587,14 @@
     [
       "range-commit",
       63
+    ],
+    [
+      "composition-start",
+      64
+    ],
+    [
+      "scroll-drag-end",
+      65
     ]
   ],
   "geometry_events": [
@@ -6547,6 +6664,7 @@
     "press_background_color": "press_feedback",
     "timeline_scope": "keyframe_anim",
     "scroll_timeline_name": "keyframe_anim",
+    "drag_timeline": "keyframe_anim",
     "scroll_timeline_axis": "keyframe_anim",
     "animation_timeline": "keyframe_anim",
     "animation_range": "keyframe_anim",
@@ -6671,8 +6789,8 @@
   },
   "vector_version": 338,
   "typography_vector_version": 339,
-  "native_vector_version": 340,
-  "admission_vector_version": 341,
+  "native_vector_version": 344,
+  "admission_vector_version": 345,
   "vector_kinds": [
     {
       "name": "Svg",

@@ -4,10 +4,12 @@ mod account;
 use crate::Result;
 use exact_module_schema::codegen::{declared_ids, id_type, kotlin_id};
 use exact_module_schema::{local, BundleContribution, ModuleSchema, Target, TypeRef};
+use exact_pkg_clipboard as clipboard;
 use exact_pkg_contacts as contacts;
 use exact_pkg_device as device;
 use exact_pkg_in_app_browser as browser;
 use exact_pkg_local_auth as local_auth;
+use exact_pkg_local_network as local_network;
 use exact_pkg_location as location;
 use exact_pkg_notifications as notifications;
 use exact_pkg_passkeys as passkeys;
@@ -296,12 +298,17 @@ fn granted(
     root: &Path,
 ) -> Result<(ModuleSchema, Option<String>)> {
     let mut schema = match local::provider_interface(id) {
+        clipboard::PACKAGE_ID => local::clipboard_provider(plan, id, clipboard::schema()),
         contacts::PACKAGE_ID => local::contacts_provider(plan, id, contacts::schema()),
         device::PACKAGE_ID => local::device_provider(plan, id, device::schema()),
         local_auth::PACKAGE_ID => local::local_auth_provider(plan, id, local_auth::schema()),
+        local_network::PACKAGE_ID => {
+            local::local_network_provider(plan, id, local_network::schema())
+        }
         location::PACKAGE_ID => local::location_provider(plan, id, location::schema()),
         notifications::PACKAGE_ID => local::reminder_provider(plan, id, notifications::schema()),
         passkeys::PACKAGE_ID => local::passkeys_provider(plan, id, passkeys::schema()),
+        scanner::ID => local::scanner::linked(plan),
         _ => local::recording_schema(plan, id, exact_pkg_media::schema(), Target::Android),
     }?;
     let config = crate::hybrid_verify::app_config(root)?;
@@ -312,7 +319,7 @@ fn granted(
     });
     for grant in schema.slices.iter().flat_map(|slice| &slice.grants) {
         if let exact_module_schema::GrantSpec::Capability { name } = grant {
-            reject_if!(!config["grants"].as_array().is_some_and(|v| v.iter().any(|g| g == name)) =>
+            reject_if!(!local::approves(&config, name) =>
                 "Add {name} to app.json grants for {id}");
         }
     }
@@ -352,12 +359,15 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     };
     for id in packages.into_values().filter(|id| id.starts_with("local/")) {
         if let local::media::PACKAGE_ID
+        | clipboard::PACKAGE_ID
         | contacts::PACKAGE_ID
         | device::PACKAGE_ID
         | local_auth::PACKAGE_ID
+        | local_network::PACKAGE_ID
         | location::PACKAGE_ID
         | notifications::PACKAGE_ID
-        | passkeys::PACKAGE_ID = local::provider_interface(id)
+        | passkeys::PACKAGE_ID
+        | scanner::ID = local::provider_interface(id)
         {
             granted(plan, id, &root)?;
             continue;
@@ -383,11 +393,17 @@ pub fn stage_android_native_views(
     app: &Path,
     out: &Path,
 ) -> Result<usize> {
-    stage_hybrid(plan, app, out).map(|(count, _)| count)
+    stage_hybrid(plan, app, out, None).map(|(count, _)| count)
 }
 
 /// Return the API used to admit providers so the remaining build steps use the same minimum.
-pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(usize, u32)> {
+/// `module` is the bytecode of `app.ts`, unless the APK permits all plain HTTP.
+pub fn stage_hybrid(
+    plan: &exact_plan::Plan,
+    app: &Path,
+    out: &Path,
+    module: Option<&[u8]>,
+) -> Result<(usize, u32)> {
     let config = crate::hybrid_verify::app_config(app)?;
     let world = crate::world_table::parse_worlds_value(&config)?;
     let min_sdk = crate::hybrid_verify::minimum_sdk(&config, world.is_some())?;
@@ -407,8 +423,12 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     let has_local = packages.values().any(|id| id.starts_with("local/"));
     let has_account = plan.account_call().is_some();
     let folds = needs_window_extensions(plan);
-    let needs_activity = orientation.is_some() || open_url.is_some() || folds;
-    if !has_account && !has_views && !has_local && routes.is_empty() && !needs_activity {
+    let tabs = webkit::used(plan);
+    // An app that calls nothing in its `app.ts` ships without the bytecode.
+    let module = module.filter(|_| exact_core_plan::has_app_sources(plan));
+    let plain_http = network::sends(module)?;
+    let needs_activity = orientation.is_some() || open_url.is_some() || folds || plain_http;
+    if !has_account && !has_views && !has_local && routes.is_empty() && !needs_activity && !tabs {
         return Ok((0, min_sdk));
     }
     let root = app.canonicalize().map_err(|e| e.to_string())?;
@@ -429,6 +449,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
         String::new()
     };
     let mut custom_tabs = false;
+    let mut scanned = false;
     let pushes = push::used(plan);
     let mut prompts = String::new();
     let mut permissions = BTreeSet::new();
@@ -568,6 +589,11 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             custom_tabs = true;
             sources += 1;
             (schema, browser::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if local::provider_interface(id) == clipboard::PACKAGE_ID {
+            let (schema, _) = granted(plan, id, &root)?;
+            write(dir, "ReadText.kt", clipboard::ANDROID_SOURCE)?;
+            sources += 1;
+            (schema, clipboard::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == contacts::PACKAGE_ID {
             let (schema, _) = granted(plan, id, &root)?;
             write(dir, "Contacts.kt", contacts::ANDROID_SOURCE)?;
@@ -580,6 +606,13 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             write(dir, "LocalAuth.kt", local_auth::ANDROID_SOURCE)?;
             sources += 1;
             (schema, local_auth::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if local::provider_interface(id) == local_network::PACKAGE_ID {
+            let (schema, permission) = permitted(plan, id, &root)?;
+            // The permission is granted at install, so no call asks for it.
+            permissions.insert(permission);
+            write(dir, "LocalNetwork.kt", local_network::ANDROID_SOURCE)?;
+            sources += 1;
+            (schema, local_network::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == location::PACKAGE_ID {
             let (schema, permission) = permitted(plan, id, &root)?;
             write(dir, "Location.kt", location::ANDROID_SOURCE)?;
@@ -591,6 +624,19 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             sources += 1;
             let (schema, _) = granted(plan, id, &root)?;
             (schema, passkeys::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if id == local::SCANNER_PROVIDER {
+            // The view and the calls are two extensions of the package.
+            if std::mem::replace(&mut scanned, true) {
+                continue;
+            }
+            // The view asks for the camera itself.
+            let (schema, permission) = granted(plan, id, &root)?;
+            permissions.extend(permission);
+            for (name, source) in scanner::sources(&schema) {
+                write(dir, name, source)?;
+                sources += 1;
+            }
+            (schema, scanner::KOTLIN_PACKAGE.into(), Vec::new())
         } else {
             if ext != id {
                 bail!("invalid local Android binding for {id}");
@@ -651,6 +697,10 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
         let source = if let Some(library) = library {
             write(dir, "RustModule.kt", library::KOTLIN)?;
             sources += 1;
+            if library.has_streams() {
+                write(dir, "RustStream.kt", library::STREAM_KOTLIN)?;
+                sources += 1;
+            }
             Some(library.kotlin())
         } else {
             bindings(&schema, &pkg, None)?
@@ -665,6 +715,12 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     if pushes {
         // After the app's modules, so that none of them uses what only this package approves.
         push::link(&mut libraries, dir, min_sdk)?;
+    }
+    if tabs {
+        webkit::link(&mut libraries, dir, min_sdk)?;
+    }
+    if scanner::used(plan) {
+        scanner::link(&mut libraries, dir, min_sdk)?;
     }
     let playback =
         exact_core_link::android_background_playback(plan, config["audio_session"].as_str())?;
@@ -686,7 +742,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             format!(", AutoCloseable {{\n{held}    override fun close() {{ {closes} }}\n")
         };
         if !prompts.is_empty() {
-            prompts = format!("    override fun prompts(packageId: String, operation: String): Set<String>? = when (\"$packageId/$operation\") {{\n{prompts}        else -> null\n    }}\n");
+            prompts = format!("    override fun prompts(packageId: String, operation: String, slot: ExactPromptSlot) {{\n        slot.allow(when (\"$packageId/$operation\") {{\n{prompts}        else -> return\n        }})\n    }}\n");
         }
         write(dir, "calls.kt", &format!("{API}class GeneratedLocalCalls : ExactOperationEntry{header}\n{account}{prompts}    override fun presentation(packageId: String, operation: String): Set<String>? = when (\"$packageId/$operation\") {{\n{presentations}        else -> null\n    }}\n    override suspend fun invoke(context: ExactModuleContext, packageId: String, operation: String, arguments: ByteArray, command: ExactCommand): ByteArray = when (packageId) {{\n{calls}        else -> error(\"Unknown local package\")\n    }}\n}}\n"))?;
     }
@@ -738,7 +794,11 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
         fs::create_dir(dir.join("url")).map_err(|e| e.to_string())?;
         write(dir, "url/OpenUrlGrants.kt", &grants)?;
     }
-    let manifest = protocol::stage(dir, manifest, &routes, document, pushes)?;
+    let mut manifest = protocol::stage(dir, manifest, &routes, document, pushes)?;
+    if plain_http {
+        manifest = network::stage(&dir.join(channels::RESOURCES), &manifest)?;
+    }
+    channels::pack(dir)?;
     write(dir, "AndroidManifest.xml", &manifest)?;
     if let Some(release) = push::record(&root, plan)? {
         let linked = libraries.resources.link(dir, &release, package.is_some())?;
@@ -888,9 +948,12 @@ mod channels;
 mod gradle;
 mod libraries;
 pub(crate) mod library;
+pub(crate) mod network;
 pub(crate) mod protocol;
 pub(crate) mod push;
 pub(crate) mod resources;
+mod scanner;
+mod webkit;
 
 #[cfg(test)]
 mod sdk_tests;

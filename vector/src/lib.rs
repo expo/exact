@@ -1,6 +1,7 @@
 //! Build-time vector catalogue. Hosts receive bounded records.
 pub mod lower;
 pub mod record;
+pub mod shapes;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Catalogue {
@@ -10,7 +11,19 @@ pub enum Catalogue {
     Uikit,
 }
 
-/// GTK needs a literal name and fixed geometry.
+impl Catalogue {
+    /// Whether the host gives a drawn shape new geometry and stroke values while the app runs.
+    fn binds_shapes(self) -> bool {
+        self != Self::Android
+    }
+
+    /// Whether the host cuts the dashes of a literal shape into its outline.
+    fn cuts_dashes(self) -> bool {
+        matches!(self, Self::Appkit | Self::Uikit)
+    }
+}
+
+/// The drawings of the GTK and Windows hosts.
 pub fn bake(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
     bake_catalogue(plan, Catalogue::Desktop)
 }
@@ -41,8 +54,14 @@ pub fn uikit_system_colors(plan: &exact_plan::Plan) -> std::collections::BTreeSe
 /// Whether [`bake_uikit`] writes a drawing that Core Animation moves.
 pub fn uikit_moves(plan: &exact_plan::Plan) -> bool {
     let (records, _) = lower::lower_catalogue_inner::<false>(plan, None, Catalogue::Uikit);
-    let live = |r: &lower::Lowered| r.record.rows.iter().any(|row| matches!(row.what, record::Dynamic::DashOffset(_)));
-    records.iter().any(|r| !r.motions.is_empty() || live(r)) || lower::keeps_flat_outlines(plan)
+    records.iter().any(|r| !r.motions.is_empty() || !r.record.live_dashes().is_empty())
+        || lower::keeps_flat_outlines(plan)
+}
+
+/// Whether a drawing on an Apple host has dashes that follow a bound outline or offset.
+pub fn has_live_dashes(plan: &exact_plan::Plan) -> bool {
+    let (records, _) = lower::lower_catalogue_inner::<false>(plan, None, Catalogue::Uikit);
+    records.iter().any(|r| !r.record.live_dashes().is_empty())
 }
 
 /// App-owned catalogue: entry count, then (site, byte count, bytes).
@@ -73,6 +92,7 @@ fn bake_catalogue(plan: &exact_plan::Plan, catalogue: Catalogue) -> Result<Vec<u
             .and_then(|()| record::append_clips(&mut scratch, &r.clips))
             .and_then(|()| record::append_gradients(&mut scratch, &r.gradients))
             .and_then(|()| record::append_motions(&mut scratch, &r.motions))
+            .and_then(|()| record::append_path_lengths(&mut scratch, &r.path_lengths))
             .map_err(|error| format!("svg plan node {}: {error}", r.site))?;
         bytes.extend_from_slice(&r.site.to_le_bytes());
         let hash = buckets.hasher().hash_one(&scratch);

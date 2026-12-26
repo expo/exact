@@ -861,4 +861,76 @@ component App:
         session.take_and_acknowledge_delta().unwrap();
         assert_eq!(tab(&session, me), ("Account", true));
     }
+
+    #[test]
+    fn a_tab_says_that_it_or_its_bar_is_inert() {
+        let plan = contract::compile(
+            r##"
+routes nav:
+  tab home "/"
+  tab me "/me"
+component App:
+  state off = "none"
+  action turn(what: string):
+    off = what
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%" display="flex" flex-direction="column":
+      column flex=1 min-height=0 position="relative":
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for e in t.stack key=e.id:
+              column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0:
+                button press=turn("tab"):
+                  text "One"
+                button press=turn("bar"):
+                  text "All"
+                button press=turn("none"):
+                  text "None"
+      column inert=(off == "bar"):
+        row role="tablist" height=50:
+          button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home"):
+            image "symbol:home"
+            text "Home"
+          button role="tab" inert=(off == "tab") aria-controls="panel-me" aria-selected=(nav.tab == "me") press=pick("me"):
+            image "symbol:person"
+            text "Me"
+"##,
+        )
+        .unwrap();
+        let mut session = Session::boot(
+            &plan.encode(),
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        session.take_and_acknowledge_delta().unwrap();
+        let bar = portable_tab_bar(&session).expect("tab bar projects");
+        let tabs = session.snapshot().item(bar.node).unwrap().children.clone();
+        let inert = |session: &Session| {
+            tabs.iter()
+                .map(|&id| {
+                    let (item, _) = session
+                        .snapshot()
+                        .row::<exact_scene::TabBarItem>(id)
+                        .unwrap();
+                    item.flags & (1 << 4) != 0
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(inert(&session), [false, false]);
+        for (button, want) in [
+            ("One", [false, true]),
+            ("All", [true, true]),
+            ("None", [false, false]),
+        ] {
+            let (id, generation) = find_by_text(&session, button);
+            assert!(session.press(session.snapshot().header.revision, id, generation, 10));
+            session.take_and_acknowledge_delta().unwrap();
+            assert_eq!(inert(&session), want, "{button}");
+        }
+    }
 }

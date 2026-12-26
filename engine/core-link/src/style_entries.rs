@@ -79,6 +79,8 @@ pub(super) fn style_entries<const EMIT: bool>(
     let mut photo = false;
     let mut scale_origin = false;
     let mut root_paint = false;
+    #[cfg(exact_theme_modes)]
+    let mut inks = BTreeSet::new();
     // A declaration that can name a text style: the product links the styles' reader.
     let mut named = false;
     let mut lengths = false;
@@ -86,7 +88,16 @@ pub(super) fn style_entries<const EMIT: bool>(
     // A product whose plan has a guard that calls reads each binding's alternatives, and
     // bakes them, by the links that admit the call.
     let guarded = choices & exact_core_plan::GUARD_CALLS != 0;
+    let pressed = exact_core_plan::pressed_rows(p).filter(|_| host.plays_press());
+    let pressed: std::collections::BTreeMap<_, _> = pressed.collect();
+    if !pressed.is_empty() {
+        selection |= paint::PRESSED_CHILDREN;
+    }
     'bindings: for (index, b) in p.bindings.iter().enumerate() {
+        let b = pressed
+            .get(&exact_plan::BindingsId(index as u32))
+            .copied()
+            .unwrap_or(b);
         if exact_core_plan::bound_overflow(p, &b)
             && !used_overflows.get(index).copied().unwrap_or(false)
         {
@@ -95,6 +106,9 @@ pub(super) fn style_entries<const EMIT: bool>(
         if b.kind != exact_plan::BindingKind::Style {
             photo |= b.id == exact_kernel_style::PropId::TransformDragFor as u16;
             styled |= b.id == exact_kernel_style::PropId::FontShorthand as u16;
+            if exact_core_plan::typography_style(&b) {
+                (styled, typography) = (true, true);
+            }
             continue;
         }
         if exact_core_plan::typography_style(&b) {
@@ -151,7 +165,7 @@ pub(super) fn style_entries<const EMIT: bool>(
             math_sources.push(source);
             Some(math_sources.len() as u32)
         };
-        let mut render_decl = |d: Declaration| -> Option<String> {
+        let mut render_one = |d: Declaration| -> Option<String> {
             body |= matches!(d, Declaration::Set(StyleValue::Rem(_)));
             let expr = match d {
                 Declaration::Set(StyleValue::Direction(d)) => format!("Set(Direction(Dir::{d:?}))"),
@@ -265,6 +279,8 @@ pub(super) fn style_entries<const EMIT: bool>(
                     if id == StyleId::TextShadow { "text" } else { "new" }, s.layers()
                 ),
                 Declaration::Palette(p) => format!("Palette(vec!{p:?}.into())"),
+                #[cfg(any(not(exact_core_product), exact_vectors))]
+                Declaration::Dashes(d) => format!("Dashes({d:?}.into())"),
                 Declaration::Transition(list) => format!(
                     "{{ use exact_core_plan::presentation::{{CssList, TransitionTiming}}; Transition(CssList(std::borrow::Cow::Borrowed(&{:?}))) }}", list.0
                 ),
@@ -276,16 +292,33 @@ pub(super) fn style_entries<const EMIT: bool>(
                     };
                     format!("Timeline(exact_core_plan::paint::Timeline::{expr})")
                 }
-                Declaration::KeyframeAnims(a) if host == AdmissionHost::AndroidCanvas => {
-                    format!("EmptyAnim({})", a.is_exit())
+                // Android keeps no picture of a box that has left.
+                Declaration::KeyframeAnims(a)
+                    if host == AdmissionHost::AndroidCanvas && a.is_exit() =>
+                {
+                    "EmptyAnim(true)".into()
                 }
                 Declaration::KeyframeAnims(a) => style::paint_values::render_anim_list(&a),
                 Declaration::EmptyAnim(is_exit) => format!("EmptyAnim({is_exit})"),
                 Declaration::PlaceholderColour(pair) => format!("PlaceholderColour({pair:?})"),
                 Declaration::MalformedHeight => "MalformedHeight".into(),
                 Declaration::Invalid(s) => format!("Invalid({s:?}.into())"),
+                #[cfg(exact_theme_modes)]
+                Declaration::Moded(_) => unreachable!("a mode has one declaration"),
             };
             Some(expr)
+        };
+        let mut render_decl = |d: Declaration| {
+            #[cfg(exact_theme_modes)]
+            if let Declaration::Moded(moded) = d {
+                let values = Vec::from(moded.values).into_iter().map(&mut render_one);
+                let values = values.collect::<Option<Vec<_>>>()?.join(", ");
+                let by = moded.by;
+                return Some(format!(
+                    "exact_core_plan::modes::Moded::declare(&{by:?}, vec![{values}])"
+                ));
+            }
+            render_one(d)
         };
         if id == StyleId::PositionArea
             && !(host == AdmissionHost::AppKit
@@ -321,6 +354,17 @@ pub(super) fn style_entries<const EMIT: bool>(
         let paint = field.is_some() || id == StyleId::PlaceholderColor;
         let mut emit = |v: &Value, d: Declaration, column: Option<StyleColumn>| -> Option<()> {
             let math = native::math_source(&d);
+            #[cfg(exact_theme_modes)]
+            let modes = match &d {
+                Declaration::Moded(_) => style::modes::guard(p, &b, v),
+                Declaration::Set(StyleValue::ModeColor(row, _)) => {
+                    inks.insert(*row);
+                    style::modes::guard(p, &b, v)
+                }
+                _ => String::new(),
+            };
+            #[cfg(not(exact_theme_modes))]
+            let modes = String::new();
             let expr = render_decl(d)?;
             let (rows, inputs, pattern) = if let Some(col) = column {
                 let not = if b.written { "" } else { "!" };
@@ -330,7 +374,9 @@ pub(super) fn style_entries<const EMIT: bool>(
                 let pattern = format!("{} if b.written == {}", b.id, b.written);
                 (&mut arms, &mut theme_inputs, pattern)
             };
+            *inputs |= !modes.is_empty();
             for (alias, guard) in style::guards(p, &b, v, inputs)? {
+                let guard = guard + &modes;
                 let entry = format!("{pattern} && {guard} => Some({expr}),");
                 let key = match (&math, column) {
                     (None, _) => &entry,
@@ -503,6 +549,12 @@ pub(super) fn style_entries<const EMIT: bool>(
                     {
                         table_choices.insert(binding);
                     }
+                    if id == StyleId::Mode {
+                        open_values.insert(format!(
+                            "if b.id == {} {{ return Some(Set(exact_core_plan::modes::pin(p, v.as_str()?))); }}",
+                            b.id
+                        ));
+                    }
                     let lengths = style::open_lengths(p, &b, index, parse_fn);
                     for (v, d) in lengths.fixed {
                         if operand
@@ -571,6 +623,22 @@ pub(super) fn style_entries<const EMIT: bool>(
     }
     if !EMIT {
         return Some((String::new(), false));
+    }
+    #[cfg(exact_theme_modes)]
+    for ink in inks {
+        use exact_core_plan::modes::{slice, INK};
+        let row = &p.theme[usize::from(ink) - 1];
+        for tuple in 0..row.slices.len as usize {
+            let text = slice(p, row, tuple);
+            let Declaration::Set(value) = parse_fn(p, &INK, &Value::str(text))? else {
+                return None;
+            };
+            let entry = format!(
+                "{} if b.written == true && v.as_str() == Some({text:?}) => Some(Set({value:?})),",
+                INK.id
+            );
+            arms.insert((true, entry));
+        }
     }
     if !styled {
         return None;

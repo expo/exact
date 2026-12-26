@@ -180,11 +180,8 @@ fn settled(plan: &Plan, codes: Vec<Code>, moving: &BTreeSet<u32>) -> bool {
 pub(crate) fn late_presses(plan: &Plan) -> [String; 3] {
     let modules = &plan.facts.modules;
     let needs = |i: &Instruction| match i.op {
-        Opcode::Command => {
-            crate::commands::needs_activation(plan, plan.str(StrId(i.args[0] as u32)))
-        }
-        Opcode::Send => modules.needs_press(plan, plan.str(StrId(i.args[1] as u32))),
-        _ => false,
+        Opcode::Send if modules.needs_press(plan, plan.str(StrId(i.args[1] as u32))) => true,
+        _ => crate::commands::gated(plan, i),
     };
     let sites = |event, late| {
         let sites = plan.nodes.iter().enumerate().filter(move |(_, node)| {
@@ -676,6 +673,27 @@ component App:
         let queued = projected(COPY, true);
         assert!(queued.contains("const q=r._log=[];"));
         assert!(queued != projected(COPY, false));
+    }
+
+    #[test]
+    fn the_buttons_share_one_table_of_component_arguments() {
+        let mut source = String::from(
+            r#"component App:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    column:
+"#,
+        );
+        for i in 0..20 {
+            source += &format!("      button \"Add {i}\" press=add\n      Label(value=`${{n}}`)\n");
+        }
+        source += "component Label(value: string):\n  view:\n    text value\n";
+        let compiled = contract::compile_inline(&source).unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        assert_eq!(super::sort(&plan).kept.len(), 20);
+        assert_eq!(plan.facts.publication_work.argument_tables.get(), 1);
     }
 
     #[test]

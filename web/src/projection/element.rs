@@ -240,6 +240,7 @@ pub(super) fn open(
         enabled && kind == 1 && reader && node.props.str(PropId::Type) == Some("range");
     page.cold.mounted_reader |= text_reader;
     page.cold.reader |= enabled && text_reader;
+    page.cold.starts |= handles(exact_plan::EventKind::Compositionstart);
     let control_press = plan.router.is_some() && kind == 1;
     let records_press =
         enabled && (tag == "button" || control_press) && handles(exact_plan::EventKind::Press);
@@ -420,16 +421,13 @@ pub(super) fn open(
         (NodeType::TextInput, _) => Some("textbox"),
         (NodeType::Pressable, _) => Some(if pressable { "button" } else { "link" }),
         (NodeType::Control, "progress") => Some("progressbar"),
-        (NodeType::Control, "select") => Some(nodes::SELECT_ROLE),
+        (NodeType::Control, "select") => Some(nodes::select_role(plan, site.0 as usize)),
         (NodeType::Control, _) => Some("button"),
         _ => None,
     };
     let inline_symbol = node.node_type == NodeType::Image && tag == "svg";
     let decorative =
         inline_symbol && props::artwork::symbol_control(plan, site).initial(runner, node);
-    if node.node_type == NodeType::Image {
-        census.record_image(site.0 as usize, decorative);
-    }
     let mut symbol = None;
     let mut region_link = None;
     let mut img_src_at = None;
@@ -508,6 +506,7 @@ pub(super) fn open(
                             census.embed.is_some(),
                             covered,
                             list,
+                            &split::cold_collapsed(runner, &node),
                             attrs,
                         );
                     split::append_cold_modal_attrs(plan, runner, site.0 as usize, &node, id, attrs);
@@ -786,7 +785,7 @@ pub(super) fn open(
             *live,
         ));
     }
-    if tag == "select" {
+    if tag == "select" && !nodes::several(plan, site.0 as usize) {
         let chosen = runner.select_chosen(node.id).map(|choice| choice.view);
         page.selected_options.extend(chosen);
         page.html.push_str(&format!(

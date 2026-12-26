@@ -1,14 +1,16 @@
-//! A level meter: one green bar, as wide as the level that the app sends.
+//! A level meter: one green bar, as wide as the level that the canvas passes. A pinch zooms in.
 #![forbid(unsafe_code)]
 
 use exact_gpu_surface::*;
 
 pub struct Meter {
     level: f32,
+    zoom: f32,
     bar: Option<VertexBuffer>,
 }
 
 impl Surface for Meter {
+    const ARGS: &'static [Arg] = &[Arg::number("level")];
     const PIPELINES: &'static [Pipeline] = &[Pipeline {
         wgsl: wgsl!("bar.wgsl"),
         vertex: "corner",
@@ -19,9 +21,11 @@ impl Surface for Meter {
         blend: Blend::Over,
     }];
 
-    fn new(_cx: &mut Cx) -> Result<Self, Refusal> {
+    fn new(cx: &mut Cx) -> Result<Self, Refusal> {
+        cx.publish("{\"zoom\":1}")?;
         Ok(Self {
             level: 0.0,
+            zoom: 1.0,
             bar: None,
         })
     }
@@ -31,15 +35,21 @@ impl Surface for Meter {
         Ok(())
     }
 
+    fn args(&mut self, args: &Args, cx: &mut Cx) -> Result<(), Refusal> {
+        self.level = args.number("level")? as f32;
+        cx.describe(format!("{:.0} percent", self.level * 100.0));
+        Ok(())
+    }
+
     fn input(&mut self, input: Input<'_>, cx: &mut Cx) {
         match input {
-            Input::Message(level) => {
-                if let Some(level) = level.parse::<f32>().ok().filter(|l| l.is_finite()) {
-                    self.level = level.clamp(0.0, 1.0);
-                }
-            }
             Input::Pointer(p) if p.phase == Phase::Down => {
-                let _ = cx.publish(format!("{{\"tapped\":{}}}", self.level));
+                // A tap that finds the queue full is not worth waiting for.
+                let _ = cx.send("tap");
+            }
+            Input::Pinch(p) => {
+                self.zoom = (self.zoom * p.scale).clamp(1.0, 8.0);
+                let _ = cx.publish(format!("{{\"zoom\":{:.1}}}", self.zoom));
             }
             _ => {}
         }
@@ -49,7 +59,7 @@ impl Surface for Meter {
         let bar = self.bar.ok_or("device runs before draw")?;
         // The corners in clip space, then the colour.
         let mut one = Vec::with_capacity(20);
-        for edge in [-1.0, -1.0, self.level * 2.0 - 1.0, 1.0] {
+        for edge in [-1.0, -1.0, self.level * self.zoom * 2.0 - 1.0, 1.0] {
             one.extend(edge.to_le_bytes());
         }
         one.extend([40, 180, 90, 255]);
@@ -68,11 +78,20 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    #[test]
-    fn a_message_moves_the_bar_once() {
-        let mut stage = Stage::<Meter>::new().unwrap();
+    fn stage(level: f64) -> Stage<Meter> {
+        let mut stage = Stage::new().unwrap();
+        stage.args(&level_args(level)).unwrap();
         stage.run(Duration::from_secs(1)).unwrap();
-        stage.input(Input::Message("0.75"));
+        stage
+    }
+    fn level_args(level: f64) -> Args {
+        Args::default().with_number("level", level)
+    }
+
+    #[test]
+    fn a_new_level_moves_the_bar_once() {
+        let mut stage = stage(0.25);
+        stage.args(&level_args(0.75)).unwrap();
         stage.run(Duration::from_secs(60)).unwrap();
         let frames = stage.frames();
         assert_eq!(frames.len(), 2);
@@ -80,12 +99,21 @@ mod tests {
     }
 
     #[test]
-    fn a_tap_publishes_the_level() {
-        let mut stage = Stage::<Meter>::new().unwrap();
-        stage.input(Input::Message("0.25"));
-        stage.input(Input::Message("NaN"));
-        let (phase, at) = (Phase::Down, [1.0; 2]);
-        stage.input(Input::Pointer(Pointer { phase, at }));
-        assert_eq!(stage.record().unwrap(), "{\"tapped\":0.25}");
+    fn a_pinch_zooms_and_the_reader_hears_the_level() {
+        let mut stage = stage(0.25);
+        for phase in [Phase::Down, Phase::Move, Phase::Up] {
+            let (at, scale) = ([1.0; 2], 1.5);
+            stage.input(Input::Pinch(Pinch { at, scale, phase }));
+        }
+        assert_eq!(stage.record().as_deref(), Some("{\"zoom\":3.4}"));
+        assert_eq!(stage.description().as_deref(), Some("25 percent"));
+    }
+
+    #[test]
+    fn a_tap_reaches_the_app() {
+        let mut stage = stage(0.25);
+        stage.input(Input::Pointer(Pointer::new(Phase::Down, [1.0; 2])));
+        assert_eq!(stage.message().as_deref(), Some("tap"));
+        assert_eq!(stage.message(), None);
     }
 }

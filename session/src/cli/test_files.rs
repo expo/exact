@@ -155,8 +155,8 @@ impl Builds {
             }
         } else {
             if let Some(platform) = self.platform {
-                let root = test_driver::entry(&file.app);
-                let left_out = contract::undeclared_host(root.parent().unwrap_or(&root), platform);
+                let entry = test_driver::entry(&file.app);
+                let left_out = contract::undeclared_host(&entry, platform);
                 findings.extend(left_out.map(|why| Diagnostic {
                     severity: exact_diag::Severity::Warning,
                     lost: None,
@@ -301,6 +301,7 @@ pub(super) fn run_tests(
         return outcome(rows, text, findings);
     }
     let (mut rows, mut lines, mut findings) = (Vec::new(), Vec::new(), Vec::new());
+    let several = platforms.len() > 1;
     for platform in platforms {
         let (mut ran, text, found) = run_on(request, build, web, Some(platform));
         for row in &mut ran {
@@ -312,6 +313,9 @@ pub(super) fn run_tests(
             finding.message = format!("{platform}: {}", finding.message);
             finding
         }));
+    }
+    if several {
+        lose_only_its_tests(&rows, &mut findings);
     }
     outcome(rows, lines.join("\n"), findings)
 }
@@ -348,6 +352,7 @@ fn run_on(
     let mut rows = Vec::new();
     let mut findings = Vec::new();
     let mut all = Count::default();
+    let mut told = BTreeSet::new();
     let mut lines = Vec::new();
     for (name, file) in files {
         let ran = file.and_then(|file| {
@@ -362,6 +367,7 @@ fn run_on(
                 platform,
                 build,
                 ran,
+                &mut told,
                 &mut rows,
                 &mut findings,
             ))
@@ -370,25 +376,35 @@ fn run_on(
         count.iter().for_each(|count| all.add(count));
         lines.push((name, count));
     }
-    if lines.len() > 1 && !rows.is_empty() {
-        let nothing = |finding: &&mut Diagnostic| finding.lost.as_deref() == Some("Nothing ran.");
-        for finding in findings.iter_mut().filter(nothing) {
-            finding.lost = Some("Its tests did not run.".into());
-        }
+    if lines.len() > 1 {
+        lose_only_its_tests(&rows, &mut findings);
     }
     (rows, summary(&lines, &all), findings)
 }
 
+/// A refusal says that nothing ran, but another file or platform did.
+fn lose_only_its_tests(rows: &[Value], findings: &mut [Diagnostic]) {
+    if rows.iter().all(|row| row.get("unknown").is_some()) {
+        return;
+    }
+    let nothing = |finding: &&mut Diagnostic| finding.lost.as_deref() == Some("Nothing ran.");
+    for finding in findings.iter_mut().filter(nothing) {
+        finding.lost = Some("Its tests did not run.".into());
+    }
+}
+
 /// The sum, after one line for each file when there are several.
 fn summary(lines: &[(PathBuf, Option<Count>)], all: &Count) -> String {
-    if lines.len() == 1 {
-        return all.summary();
+    let said = |count: &Option<Count>| {
+        let count = count.as_ref().map(Count::summary);
+        count.unwrap_or_else(|| "did not run".into())
+    };
+    if let [(_, count)] = lines {
+        return said(count);
     }
     let mut text = String::new();
     for (name, count) in lines {
-        let count = count.as_ref().map(Count::summary);
-        let count = count.as_deref().unwrap_or("did not run");
-        text.push_str(&format!("{}: {count}\n", name.display()));
+        text.push_str(&format!("{}: {}\n", name.display(), said(count)));
     }
     text.push_str(&all.summary());
     match lines.iter().filter(|(_, count)| count.is_none()).count() {
@@ -403,6 +419,7 @@ fn report(
     platform: Option<&'static str>,
     hostless: Option<&(Carrying, SuitePlan<'static>)>,
     browser: Option<Vec<Ran>>,
+    told: &mut BTreeSet<(PathBuf, String)>,
     rows: &mut Vec<Value>,
     findings: &mut Vec<Diagnostic>,
 ) -> Count {
@@ -415,6 +432,7 @@ fn report(
         let explain = |id, why: &str| explained(id, format!("{}: {why}", test.name));
         let mut inputs = Vec::new();
         let (mut result, mut said) = (TestResult::default(), vec![]);
+        let mut repeated = None;
         if let Some(rows) = &mut browser {
             (result, inputs) = rows.next().expect("one browser result per test");
             if let Some((span, why)) = &mut result.unknown {
@@ -432,7 +450,14 @@ fn report(
             };
             match cases.authored(test) {
                 Ok(ran) => (result, said) = ran,
-                Err(failure) => result.failures.push(failure),
+                Err(failure) => {
+                    // An app that cannot start fails every test for the same list of reasons.
+                    if let Some((first, _)) = failure.1.split_once('\n') {
+                        let again = !told.insert((file.app.clone(), failure.1.clone()));
+                        repeated = again.then(|| format!("{first}\nThe rest is the same as in the first test that says this."));
+                    }
+                    result.failures.push(failure);
+                }
             }
         }
         let mut asides = said.clone();
@@ -460,7 +485,7 @@ fn report(
         let end = result.checkpoint.as_deref().filter(|_| !inputs.is_empty());
         let trace = |checkpoint| format!("{} -> checkpoint {checkpoint}", inputs.join("; "));
         for (index, (span, why)) in result.failures.iter().enumerate() {
-            let mut finding = explain(ids::VERIFY_FALSE, why);
+            let mut finding = explain(ids::VERIFY_FALSE, repeated.as_ref().unwrap_or(why));
             finding.range = range(*span);
             if let Some(checkpoint) = end {
                 finding = finding.lost("The test failed.");
@@ -638,5 +663,36 @@ mod tests {
             out.text
         );
         assert!(out.text.contains("Card.contract: 1 tests, 0 failed\n"));
+    }
+
+    /// Every test of an app that cannot start fails for one list of reasons.
+    #[test]
+    fn the_files_of_an_app_that_cannot_start_print_its_reasons_once() {
+        let build = AppBuilder {
+            typescript: |_| Err("first reason\nsecond reason".into()),
+            rust: |_, _| Ok(None),
+            web: |_| false,
+        };
+        let app = "component App\n  resource said = words() as shape string\n  view\n    text said testId=\"title\"\n";
+        let dir = folder(&[
+            ("app.contract", app),
+            // An import makes the app need the build.
+            (
+                "app.ts",
+                "import { said } from \"./said\"\nexport function words() { return said }\n",
+            ),
+            ("said.ts", "export const said = \"\"\n"),
+            ("app.json", r#"{"app":{"id":"test.said","name":"Said"}}"#),
+            ("a.test.contract", TWO),
+            ("b.test.contract", GOOD),
+        ]);
+        let named = ["a.test.contract", "b.test.contract"];
+        let out = run_tests(&request(dir.path(), &named), Some(build), None);
+        let whole = |text: &str| text.contains("second reason");
+        let told: Vec<_> = out.findings.iter().map(|f| whole(&f.message)).collect();
+        assert_eq!(told, [true, false, false], "{:?}", out.findings);
+        for row in out.result["tests"].as_array().unwrap() {
+            assert!(whole(&row["failures"].to_string()), "{row}");
+        }
     }
 }

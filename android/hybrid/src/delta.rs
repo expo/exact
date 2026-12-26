@@ -48,11 +48,9 @@ fn sent_state(n: &Node) -> (u32, bool) {
 
 impl Session {
     fn scroll_feedback(&self, id: u32) -> (f32, f32, bool) {
-        if let Some((lo, hi)) = self.quiet_interval(id) {
-            return (lo, hi, false);
-        }
         let across = self.engine().reports_scroll_x(id);
-        (f32::INFINITY, f32::NEG_INFINITY, across)
+        let (lo, hi) = (self.quiet_interval(id)).unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
+        (lo, hi, across)
     }
 
     pub(crate) fn encode_delta_with_ids(
@@ -190,9 +188,11 @@ impl Session {
             {
                 *entry |= MASK_TEXT_STYLE;
             }
-            // Each calendar button caption combines the ISO value and current bounds.
+            // The record of a date or time button combines the ISO value and current bounds.
             #[cfg(all(exact_native, exact_date_input))]
-            if _item.node.kind == Kind::Date as u32 && bit & (MASK_TEXT_STR | MASK_META_STR) != 0 {
+            if bit & (MASK_TEXT_STR | MASK_META_STR) != 0
+                && crate::fields::date_or_time(snapshot, id).is_some()
+            {
                 *entry |= MASK_META_STR | MASK_TEXT_STR;
             }
             #[cfg(all(exact_native, exact_select_control))]
@@ -260,7 +260,11 @@ impl Session {
                     }
                 }
             }
-            #[cfg(any(exact_keyboard_dismissal, not(target_os = "android")))]
+            #[cfg(any(
+                exact_keyboard_dismissal,
+                exact_scroll_drags,
+                not(target_os = "android")
+            ))]
             for row in &rev.scroll_extents {
                 add_mask(row.node, MASK_GEOM);
             }
@@ -305,6 +309,8 @@ impl Session {
                 mark_rows!(snapareas, MASK_GEOM);
             }
             mark_rows!(roles, MASK_GEOM);
+            #[cfg(all(exact_native, any(exact_pull_refresh, not(target_os = "android"))))]
+            mark_rows!(refreshes, MASK_GEOM | MASK_TEXT_STYLE);
             #[cfg(exact_native)]
             if crate::core_engine::TABS {
                 #[cfg(feature = "material-tabs")]
@@ -329,6 +335,11 @@ impl Session {
             mark_rows!(fonts, MASK_TEXT_STYLE);
             mark_rows!(headings, MASK_TEXT_STYLE);
             mark_rows!(typography, MASK_TEXT_STYLE);
+            #[cfg(any(
+                exact_text_language,
+                not(any(target_os = "android", exact_no_scene_colours))
+            ))]
+            mark_rows!(text_languages, MASK_TEXT_STYLE);
             #[cfg(exact_native)]
             mark_rows!(effects, MASK_TEXT_STYLE);
             #[cfg(exact_native)]
@@ -437,7 +448,7 @@ impl Session {
             mark_rows!(images, MASK_META_STR | MASK_TEXT_STYLE);
             #[cfg(all(exact_native, exact_date_input))]
             for row in &rev.form_controls {
-                if crate::fields::is_date(snapshot, row.node) {
+                if crate::fields::date_or_time(snapshot, row.node).is_some() {
                     add_mask(row.node, MASK_META_STR);
                 }
             }
@@ -455,6 +466,10 @@ impl Session {
             mark_rows!(labels, MASK_META_STR);
             #[cfg(all(exact_native, any(exact_access_actions, not(target_os = "android"))))]
             mark_rows!(access_actions, MASK_META_STR);
+            #[cfg(exact_access_sets)]
+            mark_rows!(access_sets, MASK_META_STR);
+            #[cfg(all(exact_native, any(exact_android_shortcuts, not(target_os = "android"))))]
+            mark_rows!(shortcuts, MASK_META_STR);
             #[cfg(all(exact_native, exact_android_frames))]
             mark_rows!(webview_sources, MASK_META_STR);
             #[cfg(exact_native)]
@@ -480,10 +495,16 @@ impl Session {
                     #[cfg(exact_native)]
                     Some(Table::ScrollPosition) => MASK_GEOM,
                     Some(Table::ScrollExtent) if self.prev_quiet.contains_key(&id) => {
-                        #[cfg(any(exact_keyboard_dismissal, not(target_os = "android")))]
+                        #[cfg(any(
+                            exact_keyboard_dismissal,
+                            exact_scroll_drags,
+                            not(target_os = "android")
+                        ))]
                         add_mask(id, MASK_GEOM);
                         MASK_SCROLL
                     }
+                    #[cfg(all(exact_native, any(exact_pull_refresh, not(target_os = "android"))))]
+                    Some(Table::Refresh) => MASK_GEOM | MASK_TEXT_STYLE,
                     #[cfg(exact_native)]
                     Some(Table::SnapPort | Table::SnapArea) if crate::core_engine::SNAP => {
                         MASK_GEOM
@@ -517,10 +538,22 @@ impl Session {
                         any(exact_access_actions, not(target_os = "android"))
                     ))]
                     Some(Table::AccessActions) => MASK_META_STR,
+                    #[cfg(exact_access_sets)]
+                    Some(Table::AccessSet) => MASK_META_STR,
+                    #[cfg(all(
+                        exact_native,
+                        any(exact_android_shortcuts, not(target_os = "android"))
+                    ))]
+                    Some(Table::Shortcut) => MASK_META_STR,
                     Some(Table::Paint) => MASK_PAINT,
                     Some(Table::TextColour | Table::Font | Table::Heading | Table::TextStyle) => {
                         MASK_TEXT_STYLE
                     }
+                    #[cfg(any(
+                        exact_text_language,
+                        not(any(target_os = "android", exact_no_scene_colours))
+                    ))]
+                    Some(Table::TextLanguage) => MASK_TEXT_STYLE,
                     #[cfg(exact_native)]
                     Some(Table::Effect) => MASK_TEXT_STYLE,
                     #[cfg(exact_native)]
@@ -996,12 +1029,16 @@ impl Session {
                 }
                 let has_text_color = u8::from(text_color_opt.is_some());
 
+                let language = text_language(&self.snapshot, id);
+                if !language.is_empty() {
+                    text_align |= 0x20;
+                }
                 push_u32(&mut buf, text_color_opt.unwrap_or(0));
                 push_f32(&mut buf, font_size);
                 push_u16(&mut buf, font_weight);
                 push_f32(&mut buf, line_height);
                 // The alignment byte also has the place of the ellipsis, and announces an optional
-                // spacing after the line limit.
+                // spacing after the line limit. Bit 5 announces a language after the spacing.
                 buf.push(text_align | (u8::from(spacing != 0.) << 7));
                 // Bits 2 and 3 carry underline and line-through.
                 buf.push(text_flags | (has_text_color << 4));
@@ -1013,6 +1050,9 @@ impl Session {
                 }
                 if spacing != 0. {
                     push_f32(&mut buf, spacing);
+                }
+                if !language.is_empty() {
+                    push_str(&mut buf, language);
                 }
             }
 
@@ -1134,7 +1174,15 @@ impl Session {
                 }
                 #[cfg(all(exact_native, any(feature = "press", not(target_os = "android"))))]
                 if let Some((press, _)) = self.snapshot.row::<exact_scene::PressFeedback>(id) {
-                    buf.push(0x10 | press.flags as u8);
+                    use exact_scene::motion::press_flag::UP_SHIFT;
+                    let up = press.flags >> UP_SHIFT;
+                    let above = |id: &u32| self.snapshot.parent(*id);
+                    let control = std::iter::successors(Some(id), above).nth(up as usize);
+                    let kind = if up == 0 { 0x10 } else { 0x30 };
+                    buf.push(kind | press.flags as u8 & 0x0f);
+                    if up > 0 {
+                        push_u32(&mut buf, control.unwrap_or(0));
+                    }
                     push_floats(&mut buf, [press.opacity, press.scale]);
                     push_u32(&mut buf, rgba_to_argb(shade(press.bg_light, press.bg_dark)));
                 }
@@ -1143,6 +1191,31 @@ impl Session {
                     buf.push(0x23);
                     let buttons = buttons.split(' ').flat_map(str::parse).collect::<Vec<_>>();
                     push_ids(&mut buf, &buttons);
+                }
+                #[cfg(exact_access_sets)]
+                if let Some((set, role)) = self.snapshot.row::<exact_scene::AccessSet>(id) {
+                    buf.push(0x28);
+                    for value in [
+                        set.position,
+                        set.size,
+                        set.rows,
+                        set.columns,
+                        set.row,
+                        set.column,
+                        set.multiselectable,
+                    ] {
+                        push_u32(&mut buf, value);
+                    }
+                    push_str(&mut buf, role);
+                }
+                #[cfg(all(exact_native, any(exact_shared_elements, not(target_os = "android"))))]
+                if let Some(name) = self.engine.shared_element(id).filter(|n| !n.is_empty()) {
+                    buf.push(0x26);
+                    push_str(&mut buf, &name);
+                }
+                #[cfg(all(exact_native, any(exact_android_shortcuts, not(target_os = "android"))))]
+                if let Some((_, chords)) = self.snapshot.row::<exact_scene::Shortcut>(id) {
+                    crate::shortcuts::encode(&mut buf, chords);
                 }
                 crate::fields::encode_field_hints(
                     &mut buf,
@@ -1246,6 +1319,8 @@ impl Session {
         );
         #[cfg(all(exact_native, exact_audio))]
         self.encode_audio_tail(&mut buf, whole);
+        #[cfg(exact_media_seek)]
+        self.encode_seeks(&mut buf);
         #[cfg(all(exact_native, exact_android_frames))]
         self.encode_frames(&mut buf, node_entries);
         #[cfg(exact_vectors)]
@@ -1270,8 +1345,20 @@ impl Session {
         );
         #[cfg(all(exact_native, exact_gradients))]
         self.encode_gradient_tail(&mut buf, whole, _rev, node_entries, ignore_colour_scope);
-        #[cfg(all(exact_native, exact_inline_atoms))]
-        self.encode_atom_tail(&mut buf, whole, _rev, node_entries, ignore_colour_scope);
+        #[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+        {
+            let changes = crate::schemed_rows::Changes {
+                whole,
+                rev: _rev,
+                nodes: node_entries,
+                dark: self.dark,
+                ignore_colour_scope,
+            };
+            #[cfg(exact_inline_atoms)]
+            self.encode_atom_tail(&mut buf, &changes);
+            #[cfg(exact_field_decorations)]
+            self.encode_decoration_tail(&mut buf, &changes);
+        }
         #[cfg(all(exact_native, exact_backdrop_blur))]
         self.encode_backdrop_tail(&mut buf, whole);
         #[cfg(all(exact_native, exact_dialogs))]
@@ -1416,6 +1503,24 @@ pub(crate) fn push_str(buf: &mut Vec<u8>, s: &str) {
     let bytes = s.as_bytes();
     push_u32(buf, bytes.len() as u32);
     buf.extend_from_slice(bytes);
+}
+
+#[cfg(any(
+    exact_text_language,
+    not(any(target_os = "android", exact_no_scene_colours))
+))]
+fn text_language(snapshot: &Snapshot, id: u32) -> &str {
+    snapshot
+        .row::<exact_scene::TextLanguage>(id)
+        .map_or("", |(_, tag)| tag)
+}
+
+#[cfg(not(any(
+    exact_text_language,
+    not(any(target_os = "android", exact_no_scene_colours))
+)))]
+fn text_language(_: &Snapshot, _: u32) -> &str {
+    ""
 }
 
 #[cfg(any(exact_android_child_order, not(target_os = "android")))]

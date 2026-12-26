@@ -77,14 +77,15 @@ Linux and Windows refuse `target` and `window` on a link, so use `openWindow` in
 | Linux | Opens a window |
 
 - On an iPad, a link goes to the root's `navigate` action first, so `window="new"` opens in place. Call `openWindow` from a button to get a second scene.
-- An iOS app with account sign-in opens every route in place.
+- An iPad app with an [account collection](sign-in.md#keep-records-per-account) has one window, because only one at a time can hold the rows of an account. Its links and `openWindow` calls open in place, and `exact check ios` warns about it once.
+- On macOS, `exact check macos` refuses an account collection in an app that can open a second window.
 - `close()` closes the window it is called in. On an iPhone it does nothing, and the web refuses it.
 
 ## Share state between windows
 
-Each window has its own `nav`, state and tasks. A saved collection can have readers in several windows.
+Each window has its own `nav`, state and tasks. A [saved collection](data.md#read-records) works in one window only.
 
-On macOS, changing a root `persist` setting updates the other windows. Web tabs share settings unless you scope them to a window. On iPad and Android, a scene or activity reads saved settings when it opens. An already open one can still show the old value.
+Changing a root `persist` setting updates the app's other windows. In an iOS or macOS app with a saved collection, a window reads the setting only when it opens. Web tabs do the same unless you scope the setting to a window.
 
 On the Mac, `exactPage().name` is the window's name: `main` for the first window, the link's `target` for a named one, and empty for the rest. It is empty on iOS. On the web it is the tab's [`window.name`](https://developer.mozilla.org/en-US/docs/Web/API/Window/name), which is empty in a tab that the reader opened.
 
@@ -145,7 +146,7 @@ component App:
 - `me` names the window. It needs `time.seed` because two windows can ask at the same instant. The seed is a random number that is new in each window.
 - `confirm` clears `unsent` only if the text is still the one that was sent.
 
-This works on macOS and in web tabs, where a change reaches the other windows at once. On an iPad and Android, a window that is already open does not see the change. Linux refuses `exactTime()` in an app that sends requests.
+A change reaches the other windows at once. Linux refuses `exactTime()` in an app that sends requests.
 
 A request that was slow or lost can still arrive late, for example when the keeper closes while it sends. If that matters, send a number that grows with each edit and let the server ignore a lower one. [Send text as a person types](data.md#send-text-as-a-person-types) covers several texts, failures and closed screens. To combine the two, add `keeps` to the conditions of its tasks.
 
@@ -155,7 +156,7 @@ A link with `aria-keyshortcuts="Meta+,"` becomes the **Settings** item in the ap
 
 ## Show the window full screen
 
-On the web and in a Mac or Windows app, `requestFullscreen()` shows the page or the window full screen, and `exitFullscreen()` takes it back. This button and the F key do both. A browser hears the key once `app.json` has [`"web_shortcuts": {}`](interactions.md#keyboard):
+On the web and in a Mac, Linux or Windows app, `requestFullscreen()` shows the page or the window full screen, and `exitFullscreen()` takes it back. This button and the F key do both. A browser hears the key once `app.json` has [`"web_shortcuts": {}`](interactions.md#keyboard):
 
 ```contract
 type Window = { fullscreen: bool }
@@ -171,12 +172,13 @@ component App:
     button (view.fullscreen ? "Leave full screen" : "Full screen") aria-keyshortcuts="F" press=toggle
 ```
 
-`fullscreen` changes once the system has made the change, and also when the person presses Escape in a browser or on Windows, or uses the green button on a Mac. If the request is refused, it stays `false`.
+`fullscreen` changes once the system has made the change, and also when the person presses Escape in a browser, on Linux or on Windows, or uses the green button on a Mac. If the request is refused, it stays `false`.
 
 - **Web:** call `requestFullscreen()` directly from a press or a key. A browser refuses it a few seconds after the last press, so do not wait for a timer or a reply. While one [element](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web) has the screen, `fullscreen` is `true` as well. It stays `false` when the person puts the browser itself in full screen. Safari on iPhone refuses the request for a page.
 - **macOS:** the window moves to its own Space. A hidden or minimized window and Settings stay as they are.
 - **Windows:** the window covers its display without its frame and its menu bar. The app does not hear the Escape that leaves full screen. A window that closes in full screen opens at its earlier size and place. A hidden or minimized window stays as it is, and so does one that [covers every display](platforms/windows.md#cover-every-display).
-- **iOS, Android and Linux:** `exact check` refuses both commands. An iOS or Android app already fills the screen.
+- **Linux:** the window covers its display without its title bar and its menu bar, whose shortcuts still work. The app does not hear the Escape that leaves full screen. `fullscreen` is also `true` when the person or the desktop made the window full screen, and Escape then goes to the app. An app with a collection or an account can use both commands but cannot read `exactViewport()`. A game, an app with live activities and an app with live signed updates have neither command.
+- **iOS and Android:** `exact check` refuses both commands. The app already fills the screen.
 
 ## Window size and relaunch
 

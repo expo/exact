@@ -44,6 +44,7 @@ component App:
       text `${formatNumber(count * 1249, "compact")} ${formatNumber(count * 1249.5, "decimal", 1)}`
       text `${formatNumber(count / 8, "percent")} ${formatNumber(count * 3, "currency", "USD")}`
       text `${formatNumber(count * 4200000, "file")} ${formatDuration(count * 3660000, "short")}`
+      text `${relativeTime(count * 300000)} ${relativeTime(-count * 5400000, "minutes")}`
       text `${formatDate(at, 0, "medium")} ${formatDate(at, 0, "full")} ${formatTime(at, 0, "short")}`
       text `${formatDate(day, 0, "month-year")} ${formatDateRange(day, "2026-09-09", "medium")}`
       text `${formatDay(at, at + count * 86400000, 0, "day")} ${calendarAdd(day, count, "days") ?? ""}`

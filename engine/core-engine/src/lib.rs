@@ -79,7 +79,7 @@ pub mod ibex_carrier;
 #[cfg(not(exact_core_no_std))]
 mod image_sizes;
 #[cfg(not(exact_core_no_std))]
-pub use image_sizes::{ImageNodeRow, VectorNodeRow};
+pub use image_sizes::{CaptionAxis, ImageNodeRow, VectorNodeRow};
 #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
 pub mod drag;
 #[cfg(any(exact_native, all(feature = "form-controls", not(exact_core_no_std))))]
@@ -144,6 +144,8 @@ mod reveal_results;
     any(not(exact_core_product), exact_shared_settings)
 ))]
 mod shared_settings;
+#[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+mod swipe_toggles;
 #[cfg(any(exact_native, not(exact_core_no_std)))]
 mod transfer;
 #[cfg(all(feature = "development", not(exact_core_no_std)))]
@@ -185,9 +187,13 @@ pub use submit::ExternalHrefOutcome;
 #[cfg(not(exact_core_no_std))]
 mod terminal_companion;
 #[cfg(not(exact_core_no_std))]
+pub use carried::WidgetFacts;
+#[cfg(not(exact_core_no_std))]
 pub mod terminal_height;
 #[cfg(not(exact_core_no_std))]
 pub mod terminal_menus;
+#[cfg(not(exact_core_no_std))]
+mod terminal_motion;
 #[cfg(not(exact_core_no_std))]
 mod terminal_reload;
 #[cfg(not(exact_core_no_std))]
@@ -199,6 +205,8 @@ pub use terminal_companion::{
 };
 #[cfg(all(feature = "desktop-audio", not(exact_core_no_std)))]
 pub use terminal_companion::{AudioEvent, AudioTrack};
+#[cfg(not(exact_core_no_std))]
+pub use terminal_motion::MotionStyle;
 
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use exact_core::layout_seam::{Constraints, LayoutRefusalKey, LayoutRetirement, SessionInputs};
@@ -514,6 +522,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let window = make_window(used);
         let reply_epoch = (DATA && exact_core_plan::uses_data(plan, used)).then_some(epoch.clone());
         let sites = publication::Sites::new(shared.clone(), used, links)?;
+        let view = PublicationState::new(scene, generation, sites, used);
         let log = TurnLog {
             #[cfg(any(exact_native, exact_engine_development))]
             passwords: match input::fields::typed(SELECT) && used.contains_key("prop.type") {
@@ -548,7 +557,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             timing: ClockState::default(),
             #[cfg(feature = "ssr")]
             reply_failure: None,
-            view: PublicationState::new(scene, generation, sites),
+            view,
             kept: None,
             #[cfg(any(exact_wakelock, feature = "development"))]
             wake: wake::Holders::of(plan),
@@ -613,18 +622,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    /// A widget can publish its natural size only for its accepted mount.
+    /// A widget can publish its natural size, and with it the first baseline of its text from its
+    /// top, only for its accepted mount. A size without a baseline clears the last one.
     /// Hosts must also check their instance token before forwarding a callback.
     #[cfg(exact_native)]
     pub fn set_native_intrinsic(
         &mut self,
         target: exact_scene::Target,
         size: (f32, f32),
+        baseline: Option<f32>,
     ) -> Verdict {
         if self.view.status.in_flight() {
             return Verdict::Dropped;
         }
-        self.apply_native_size(target, Some(size))
+        self.apply_native_size(target, Some(size), baseline)
     }
 
     /// Set the display grid before opening this session. Sibling scenes inherit it.
@@ -908,6 +919,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // A product without a router holds no entry, so it has none to replace.
         self.view.entries = entries;
         if ROUTES {
+            session.pane_requests_projected();
             self.view.covered.clear();
             #[cfg(exact_native)]
             self.view.covered_headers.clear();
@@ -1088,14 +1100,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-        let origin = if !cfg!(exact_host_appkit)
-            && queued.captured
-            && queued.order == clock_arm::PostedOrder::Arrival
-            && !self.plan.modules.is_empty()
-        {
-            self.person_behind(input)
-        } else {
-            None
+        let origin = {
+            // AppKit itself says whether a person is behind a call. It needs only the element.
+            let person = cfg!(exact_host_appkit)
+                || queued.captured && queued.order == clock_arm::PostedOrder::Arrival;
+            (person && !self.plan.modules.is_empty())
+                .then(|| self.person_behind(input))
+                .flatten()
         };
         #[cfg(all(exact_native, feature = "app-modules", exact_names_issuers))]
         let issuer = self.issuing_action(input);
@@ -1374,6 +1385,8 @@ mod kept_answers_tests;
 mod kept_tests;
 #[cfg(all(test, exact_live_reads))]
 mod live_read_tests;
+#[cfg(test)]
+mod measured_tests;
 #[cfg(test)]
 mod routing_tests;
 #[cfg(all(test, exact_native))]

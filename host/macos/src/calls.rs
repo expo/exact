@@ -108,8 +108,12 @@ void exact_mac_calls_close(void *);
         @MainActor "takeDroppedMacPresses(_ host: SessionView, posting: Bool) -> Int" =>
             "Int(host.session.map { exact_worker_take_dropped_presses($0, posting) } ?? 0)", "0";
     }
+    // A development host has the worker, and the app that it opens can have no app.ts.
+    let optional = archive.development && archive.ibex_carrier && !store;
     swift_sources!(swift; calls => [r#"@MainActor func macLocalTurnsSettled(_ host: SessionView) -> Bool {
-  guard let worker = host.callsStorage as? MacCalls else { return false }
+"#,
+        if optional { "  if (NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc == nil { return macEditsSettled(host) }\n" } else { "" },
+        r#"  guard let worker = host.callsStorage as? MacCalls else { return false }
   return macEditsSettled(host) && exact_mac_calls_idle(worker.raw)
 }
 "#] else "@MainActor @inline(__always) func macLocalTurnsSettled(_ host: SessionView) -> Bool { macEditsSettled(host) }\n");
@@ -159,13 +163,28 @@ void exact_mac_calls_close(void *);
     }
     if archive.app_http {
         header.push_str(exact_apple_tool::build::APP_HTTP_HEADER);
-        if archive.app_upload {
-            header.push_str(exact_apple_tool::build::APP_UPLOAD_HEADER);
+        use exact_apple_tool::build as tool;
+        for (linked, declared, stub) in [
+            (
+                archive.app_upload,
+                tool::APP_UPLOAD_HEADER,
+                tool::APP_UPLOAD_STUB,
+            ),
+            (
+                archive.app_download,
+                tool::APP_DOWNLOAD_HEADER,
+                tool::APP_DOWNLOAD_STUB,
+            ),
+        ] {
+            match linked {
+                true => header.push_str(declared),
+                false => swift.push_str(stub),
+            }
+        }
+        if archive.app_upload || archive.app_download {
             swift.push_str(
-                "func uploadFiles() -> ExactAppFiles { ExactAppFiles(home: NSHomeDirectory(), mac: (Bundle.main.bundleIdentifier ?? \"\", NSTemporaryDirectory())) }\n",
+                "func requestFiles() -> ExactAppFiles { ExactAppFiles(home: NSHomeDirectory(), mac: (Bundle.main.bundleIdentifier ?? \"\", NSTemporaryDirectory())) }\n",
             );
-        } else {
-            swift.push_str(exact_apple_tool::build::APP_UPLOAD_STUB);
         }
     } else {
         swift.push_str(exact_apple_tool::build::APP_HTTP_STUB);
@@ -178,6 +197,7 @@ void exact_mac_calls_close(void *);
         true => [r#"func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool {
   if host.callsStorage is MacCalls { return true }
 "#];
+        optional => ["  if (NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc == nil { return true }\n"];
         archive.ibex_carrier => [r#"  guard let bytes = (NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc else {
     host.presentRefusal("Missing app.ibc. Rebuild the app with app.ts.")
     return false

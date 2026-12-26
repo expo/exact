@@ -196,7 +196,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::Shown { input, .. } => return self.secure(input),
             #[cfg(exact_native)]
             Event::Native {
-                kind: E::ControlChange | E::MarkedInput | E::CompositionEnd,
+                kind: E::ControlChange | E::MarkedInput | E::CompositionStart | E::CompositionEnd,
                 request,
                 ..
             } if *request & 1 != 0 => return true,
@@ -210,6 +210,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     | E::RangeReplacement
                     | E::Paste
                     | E::MarkedInput
+                    | E::CompositionStart
                     | E::CompositionEnd,
                 ..
             } => target.node,
@@ -280,6 +281,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     mask: self.is_secure_slot(session, id, site).then_some(MASKED),
                 }),
                 Some((Kind::Progress | Kind::Select, _)) => Some(TextQuery::Field { mask: None }),
+                Some((Kind::Color, _)) if exact_core_plan::COLOR_WELLS => {
+                    Some(TextQuery::Field { mask: None })
+                }
                 #[cfg(any(not(exact_core_product), exact_date_input))]
                 Some((Kind::Date | Kind::Time | Kind::DateTimeLocal, _)) => {
                     Some(TextQuery::Field { mask: None })
@@ -301,6 +305,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let item = scene.item(t.node)?;
         let current = (1..=scene.header.revision).contains(&t.revision);
         (current && item.node.generation == t.generation).then_some(item)
+    }
+
+    /// An app that hears a composition start hears its end, even if it disabled the field.
+    #[cfg(exact_native)]
+    fn ends_composition(&self, target: Target, kind: exact_scene::NativeEvent) -> bool {
+        cfg!(any(not(exact_core_product), exact_composition))
+            && kind == exact_scene::NativeEvent::CompositionEnd
+            && self.live_native_slot(target, false).is_some_and(|id| {
+                let session = self.session.as_ref().expect("mounted target");
+                session.handler(id, EventKind::Compositionstart).is_some()
+            })
     }
 
     /// The owner of a held key hears its release also when a sheet covers it or it is disabled.
@@ -329,7 +344,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         use exact_scene::NativeEvent as E;
         // Finishing a drag or hover needs the original mount, even under a modal.
         let finish = match kind {
-            E::DragEnd | E::LocalLeave | E::HoverLeave => native_kind(kind),
+            E::DragEnd | E::LocalLeave | E::HoverLeave | E::ScrollDragEnd => native_kind(kind),
             // Sound goes on behind a modal.
             #[cfg(any(not(exact_core_product), exact_audio_reports))]
             E::Play | E::Pause | E::Ended | E::MediaError | E::TimeUpdate | E::DurationChange => {
@@ -368,6 +383,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     | E::Toggle
                     | E::RequestClose
                     | E::MarkedInput
+                    | E::CompositionStart
                     | E::CompositionEnd
             ) || cfg!(exact_selection_events)
                 && matches!(kind, E::SelectionChange | E::RangeReplacement);
@@ -377,13 +393,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let refused = &self.receiver.refused;
             // A view reports on its own, so another page over it does not stop the report.
             // A search can also close after its field was disabled.
-            (node.flags & exact_scene::flag::DISABLED == 0 || kind == E::Toggle)
+            (node.flags & exact_scene::flag::DISABLED == 0
+                || kind == E::Toggle
+                || self.ends_composition(target, kind))
                 && (node.kind != Kind::NativeView as u32
                     || refused.binary_search(&target.revision).is_err())
                 && (!scene.inert(t.node)
                     || chrome && scene.accepts_target(t)
                     || matches!(kind, E::Load | E::Message)
                         && matches!(Kind::of(node.kind), Some(Kind::NativeView | Kind::WebView))
+                        && !scene.authored_inert(t.node)
+                    || cfg!(any(not(exact_core_product), exact_apple_world))
+                        && matches!(kind, E::ImageError | E::Message)
+                        && node.kind == Kind::Canvas as u32
                         && !scene.authored_inert(t.node))
         })?;
         if let Some(handler) = finish {
@@ -611,15 +633,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         }
                         self.authored_kind(id, kind)
                     };
-                    if self.locked_field(id) {
+                    // In HTML, `readonly` does not apply to a colour.
+                    if !matches!(site, Some((Kind::Color, _))) && self.locked_field(id) {
                         return Verdict::Dropped;
                     }
                     if paste {
                         return Verdict::AppRefused;
                     }
-                    #[cfg(any(not(exact_core_product), exact_date_input))]
-                    if let Some((k @ (Kind::Date | Kind::Time | Kind::DateTimeLocal), _)) = site {
-                        return self.dispatch_date_or_time_text(
+                    #[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
+                    if let Some((k, _)) = site.filter(|(kind, _)| controls::settles_text(*kind)) {
+                        return self.dispatch_settled_text(
                             id,
                             k,
                             text,
@@ -712,10 +735,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                     (EventKind::Press, None)
                 };
-                #[cfg(exact_selection_events)]
-                if matches!(event, Event::Text { .. }) {
-                    self.session.as_mut().unwrap().forget_selection_frame();
-                }
                 self.deliver_action(id, kind, payload, writes)
             }
             #[cfg(exact_engine_development)]
@@ -805,7 +824,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             {
                 session.shown_target(&self.view.numbers, target.node, target.generation)
             } else {
-                self.live_native_slot(target, true)
+                self.live_native_slot(target, !self.ends_composition(target, kind))
             };
             slot.filter(|&id| session.handler(id, event).is_some())
         };
@@ -866,8 +885,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let Some(id) = id else {
                     return Verdict::Dropped;
                 };
-                #[cfg(exact_selection_events)]
-                self.session.as_mut().unwrap().forget_selection_frame();
                 #[cfg(exact_mac_focus)]
                 if self.view.sites.focus_bubbles {
                     if let Err(verdict) = self.observe_focus(id, check) {
@@ -935,7 +952,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Verdict::Dropped;
                 };
                 // Field Return goes through submit_field. A native view
-                // supplies its own Submit. Only images can signal an image error.
+                // supplies its own Submit. Only an image and an app's surface can fail.
                 let (node, image) = match self.view.sites.site(session.core(), id) {
                     Some((k, n)) => (Some(k), n.node_type == NodeType::Image as u8),
                     None => (None, false),
@@ -952,7 +969,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 {
                     return Verdict::Dropped;
                 }
-                if (kind == NativeEvent::ImageError && !image)
+                let surface = cfg!(any(not(exact_core_product), exact_apple_world))
+                    && node == Some(Kind::Canvas);
+                if (kind == NativeEvent::ImageError && !image && !surface)
                     || node == Some(Kind::Field)
                     || (kind == NativeEvent::Submit && node != Some(Kind::NativeView))
                 {
@@ -963,6 +982,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 let payload = match event_kind {
                     EventKind::Message => Some(Value::str(value)),
+                    EventKind::Error if surface => Some(Value::str(value)),
                     EventKind::Error => Some(Value::str("error")),
                     _ => None,
                 };
@@ -1009,8 +1029,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             NativeEvent::Refresh | NativeEvent::ScrollDragStart => {
                 self.dispatch_scroll_action(target, event_kind, request, value, writes)
             }
+            #[cfg(exact_scroll_drags)]
+            NativeEvent::ScrollDragEnd => {
+                self.dispatch_scroll_drag_end(target, request, value, writes)
+            }
             #[cfg(any(not(exact_core_product), exact_composition))]
-            NativeEvent::MarkedInput | NativeEvent::CompositionEnd => {
+            NativeEvent::MarkedInput
+            | NativeEvent::CompositionStart
+            | NativeEvent::CompositionEnd => {
                 let Some(id) = listener(event_kind) else {
                     return Verdict::Dropped;
                 };
@@ -1020,14 +1046,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 ) {
                     return Verdict::Dropped;
                 }
-                if event_kind == EventKind::Compositionend {
-                    return self.composition_end(id, request, value, writes);
+                if kind != NativeEvent::MarkedInput {
+                    return self.composition(id, event_kind, request, value, writes);
                 }
                 if self.locked_field(id) {
                     return Verdict::Dropped;
                 }
-                #[cfg(exact_selection_events)]
-                self.session.as_mut().unwrap().forget_selection_frame();
                 let sample = self.prepare_input();
                 let result =
                     self.session
@@ -1059,6 +1083,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if kind != NativeEvent::Contextmenu && self.locked_control(id) {
                     return Verdict::Dropped;
                 }
+                #[cfg(all(exact_list_selection, not(exact_core_no_std)))]
+                if let (true, NativeEvent::ControlChange, Ok(key)) =
+                    (cfg!(exact_host_appkit), kind, value.parse())
+                {
+                    if let Some(verdict) = self.move_list_selection(id, key, writes) {
+                        return verdict;
+                    }
+                }
+                let session = self.session.as_ref().expect("mounted target");
                 if session.handler(id, event_kind).is_none() {
                     #[cfg(exact_list_selection)]
                     if let (NativeEvent::ControlChange, Ok(selected)) = (kind, value.parse()) {
@@ -1124,7 +1157,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 };
                 value.clear();
                 // A veto belongs to the entire key route, including capture handlers.
-                #[cfg(exact_host_appkit)]
+                #[cfg(any(exact_host_appkit, all(exact_android_canvas, exact_key_routes)))]
                 let prior = self.session.as_mut().unwrap().drain_commands();
                 let deliver = |engine: &mut Self| {
                     #[cfg(any(exact_host_appkit, exact_key_routes))]
@@ -1137,19 +1170,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     engine.deliver_key(id, EventKind::Key, event, writes)
                 };
                 let verdict = deliver(self);
-                #[cfg(exact_host_appkit)]
+                #[cfg(any(exact_host_appkit, all(exact_android_canvas, exact_key_routes)))]
                 {
                     let session = self.session.as_mut().unwrap();
                     let allowed = session.drain_named_commands("preventDefault").is_empty();
                     if request == 0 {
-                        // Direct windows read the decision before returning to AppKit.
+                        // The host reads the decision before it does what the platform does with the key.
                         self.view.native_decision = NativeDecision::new(
                             request,
                             target.node,
                             target.generation,
                             u32::from(allowed),
                         );
-                    } else if !allowed {
+                    }
+                    #[cfg(exact_host_appkit)]
+                    if request != 0 && !allowed {
                         self.window.prevented_key = Some(request);
                     }
                     session.restore_commands(prior);

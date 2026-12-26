@@ -66,6 +66,7 @@ pub(super) fn hooks(
     }
     // A split's page and route files share one patcher, so any route can need it.
     row_hooks.holds_leaving = crate::leaving::holds_state(cap_plan);
+    row_hooks.option_groups = exact_core_plan::option_groups(cap_plan).next().is_some();
     let range_retire = optional(
         crate::viewport_list::enabled(plan) && !row_hooks.retire.is_empty(),
         || std::mem::replace(&mut row_hooks.retire, "viewportRetire(node);".into()),
@@ -98,6 +99,11 @@ pub(super) fn hooks(
     }
     // The first patch adopts these rows, so it gives each recorded press its action.
     row_hooks.record += &optional(cold_patch, || page.cold.bind_action(plan, shaped));
+    // The field's control has written the text that the ranges belong to.
+    row_hooks.record.push_if(
+        crate::decorations::used(plan),
+        "if(row.decorations)syncDecorations(node,row);",
+    );
     if drawing {
         row_hooks
             .record
@@ -156,8 +162,10 @@ pub(super) fn hooks(
     row_hooks.settle_cancelled_input = !routed;
     row_hooks.artwork = crate::projection::nodes::split_artwork(plan);
     row_hooks.layout_pan = events::layout_pan(plan);
+    row_hooks.pan_start = events::pan_start(plan);
     row_hooks.fieldset = plan.session_fieldset(census);
     row_hooks.source_selection = events::selects_source(plan);
+    row_hooks.choices = events::chooses_several(plan);
     row_hooks.field_press = events::presses_field(plan);
     row_hooks.root_capture = events::root_capture(plan);
     row_hooks.bound_dialog = contract::binds_dialog(plan);
@@ -170,6 +178,7 @@ pub(super) fn hooks(
     row_hooks.primary = plan.names_primary();
     row_hooks.paste_outside = events::pastes_outside(plan);
     row_hooks.drag_record = events::drag_record(plan);
+    row_hooks.drop_tokens = events::drops::DropTokens::of(plan);
     row_hooks.hover_record = events::hover_record(plan);
     row_hooks.paste_html = exact_core_plan::paste_html_required(plan);
     row_hooks.route_blur = route_blur;

@@ -253,6 +253,43 @@ component App:
 }
 
 #[test]
+fn a_number_on_the_icon_needs_a_host_that_can_set_one() {
+    let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
+    let source = r#"use setAppBadge, clearAppBadge from "@exact/notifications"
+component App:
+  action show:
+    setAppBadge(count=3)
+  action clear:
+    clearAppBadge()
+  view:
+    row:
+      button "Show" press=show
+      button "Clear" press=clear
+"#;
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    for host in ["ios", "macos", "web"] {
+        contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
+    }
+    for (host, why) in [
+        ("android", "a launcher counts the notifications"),
+        ("linux", "setAppBadge() and clearAppBadge()"),
+        ("windows", "windows"),
+    ] {
+        let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
+        assert!(errors[0].message.contains(why), "{host}: {errors:?}");
+    }
+    let refused = |source: &str| {
+        let compiled = contract::compile_path_source_mapped(path, source);
+        compiled.err().expect("a refusal").message
+    };
+    let negative = refused(&source.replace("count=3", "count=-1"));
+    assert!(negative.contains("count"), "{negative}");
+    let unnamed = refused(source.split_once('\n').unwrap().1);
+    let fix = "`use setAppBadge from \"@exact/notifications\"`";
+    assert!(unnamed.contains(fix), "{unnamed}");
+}
+
+#[test]
 fn routed_reminders_require_a_host_that_delivers_clicks() {
     let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
     let source = r#"use scheduleLocal as post from "@exact/notifications"
@@ -269,6 +306,39 @@ component App:
     for host in ["ios", "macos", "web"] {
         let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
         assert!(errors[0].message.contains("tapUrl"), "{errors:?}");
+    }
+}
+
+#[test]
+fn reminders_at_a_set_time_need_an_apple_host() {
+    let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
+    for (option, value) in [("at", "due"), ("daily", "time")] {
+        let source = format!(
+            r#"use scheduleLocal as post from "@exact/notifications"
+component App:
+  state due = 1800000000000
+  state time = "08:30"
+  action remind:
+    post(id="one", title="Review", {option}={value})
+  view:
+    button "Remind" press=remind
+"#
+        );
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        for host in ["ios", "macos"] {
+            contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
+        }
+        for host in ["android", "linux", "web"] {
+            let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
+            let expected = format!("Remove `{option}` from scheduleLocal on {host}, or");
+            assert!(errors[0].message.starts_with(&expected), "{errors:?}");
+        }
+        let errors = contract::check_plan_target(&plan, "windows", Some(&map), path).unwrap_err();
+        let message = &errors[0].message;
+        assert!(
+            message.contains("windows") && !message.contains("call runs"),
+            "{errors:?}"
+        );
     }
 }
 
@@ -419,7 +489,7 @@ fn backdrop_requires_a_dialog_and_a_host_that_paints_it() {
     background-color="light-dark(#00000066, #00000099)"
 component App:
   view:
-    dialog class=Editor:
+    dialog class=Editor aria-label="Editor":
       input aria-label="Draft"
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
@@ -679,17 +749,15 @@ component App:
     button "Clear" press=clear
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
-    for host in ["android", "linux"] {
+    for host in ["ios", "macos", "android", "linux"] {
         contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
     }
-    for host in ["ios", "macos", "web"] {
-        let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
-        assert!(errors[0].message.contains("cancelLocal"), "{errors:?}");
-    }
+    let errors = contract::check_plan_target(&plan, "web", Some(&map), path).unwrap_err();
+    assert!(errors[0].message.contains("cancelLocal"), "{errors:?}");
 }
 
 #[test]
-fn only_web_and_ios_stack_the_two_texts_of_a_native_button() {
+fn only_web_and_apple_hosts_stack_the_two_texts_of_a_native_button() {
     let path = std::path::Path::new("grade.contract");
     let check = |button: &str| {
         let source = format!(
@@ -707,7 +775,7 @@ fn only_web_and_ios_stack_the_two_texts_of_a_native_button() {
         });
         (exact_core_plan::button_subtitles(&plan), refusals)
     };
-    let stacks = (true, [0, 0, 1, 1, 1, 1]);
+    let stacks = (true, [0, 0, 0, 1, 1, 1]);
     for button in [
         "    button press=grade flex-direction=\"column\":\n      text \"Good\"\n      text next\n",
         "    button press=grade flex-direction=(next == \"\" ? \"row\" : \"column\"):\n      text \"Good\"\n      if next != \"\":\n        text next\n",
@@ -721,6 +789,25 @@ fn only_web_and_ios_stack_the_two_texts_of_a_native_button() {
         "    button press=grade appearance=\"none\" flex-direction=\"column\":\n      text \"Good\"\n      text next\n",
     ] {
         assert_eq!(check(button), (false, [0; 6]), "{button}");
+    }
+    // What the hosts would stack in another way is no native button's face.
+    for (direction, second, refused) in [
+        (
+            "(next == \"\" ? \"column\" : \"column-reverse\")",
+            "",
+            "`flex-direction` is `row` or `column`",
+        ),
+        (
+            "\"column\"",
+            " display=\"none\"",
+            "`text` takes no `display`",
+        ),
+    ] {
+        let source = format!(
+            "component App:\n  state next = \"10 minutes\"\n  action grade:\n    next = \"\"\n  view:\n    button press=grade buttonStyle=\"bordered\" flex-direction={direction}:\n      text \"Good\"\n      text next{second}\n"
+        );
+        let error = contract::compile(&source).unwrap_err().to_string();
+        assert!(error.contains(refused), "{error}");
     }
     let menu = "    column:\n      button \"More\" popovertarget=\"more\"\n      column id=\"more\" popover=\"auto\" role=\"menu\":\n        button press=grade flex-direction=\"column\":\n          text \"Good\"\n          text next\n";
     assert_eq!(

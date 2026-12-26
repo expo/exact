@@ -857,7 +857,7 @@ pub struct Entitlements {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     apple_sign_in: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    aps_environment: Option<String>,
+    pub aps_environment: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keychain_access_groups: Vec<String>,
     #[serde(
@@ -893,6 +893,19 @@ fn keychain_groups(
         .collect()
 }
 
+fn declared_app_groups(manifest: &contract::Manifest) -> impl Iterator<Item = &str> {
+    strings(&manifest.json["host"]["ios"]["appGroups"])
+}
+
+/// The group that `share_target` delivers through comes first.
+fn app_groups(manifest: &contract::Manifest, identifier: &str) -> Vec<String> {
+    let share = (manifest.json.get("share_target")).map(|_| share_group(identifier));
+    let declared = declared_app_groups(manifest)
+        .filter(|group| share.as_deref() != Some(*group))
+        .map(str::to_owned);
+    share.iter().cloned().chain(declared).collect()
+}
+
 pub fn share_group(identifier: &str) -> String {
     format!("group.{identifier}.share")
 }
@@ -916,11 +929,7 @@ impl Entitlements {
                 &application_identifier,
                 local_modules || account_origin,
             ),
-            application_groups: if manifest.json.get("share_target").is_some() {
-                vec![share_group(identifier)]
-            } else {
-                Vec::new()
-            },
+            application_groups: app_groups(manifest, identifier),
             application_identifier,
             team: "$(TeamIdentifier)".into(),
             get_task_allow: device && development,
@@ -939,7 +948,8 @@ impl Entitlements {
     }
 
     pub fn widget_extension(&self, manifest: &contract::Manifest) -> Self {
-        self.extension(manifest, "widgets", Vec::new())
+        let groups = declared_app_groups(manifest).map(str::to_owned);
+        self.extension(manifest, "widgets", groups.collect())
     }
 
     /// The watch app keeps its state in its own container.
@@ -998,11 +1008,18 @@ impl Entitlements {
     }
 
     /// Request what a device grant signs. `development` is the kind of signature.
+    /// Two iCloud grants share a list, which then holds the values of both.
     pub fn enable_device(&mut self, name: &str, container: Option<&str>, development: bool) {
         let id = &self.application_identifier;
         let id = id.strip_prefix(APP_PREFIX).unwrap_or(id);
-        self.devices
-            .extend(ios_entitlements(name, id, container, development));
+        for (key, value) in ios_entitlements(name, id, container, development) {
+            let signed = self.devices.entry(key).or_insert_with(|| value.clone());
+            if let (Value::Array(all), Value::Array(more)) = (signed, value) {
+                all.extend(more);
+                all.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+                all.dedup();
+            }
+        }
     }
 
     pub fn enable_apple_sign_in(&mut self) {
@@ -1282,7 +1299,8 @@ fn apple_category(raw: &str) -> Option<String> {
 pub struct BackgroundTaskSpec {
     pub id: String,
     pub handler: String,
-    pub slot_identifier: String,
+    /// None for a task of kind `module`, which the app's own module runs.
+    pub slot_identifier: Option<String>,
     pub processing: bool,
     pub requires_network: bool,
     pub requires_external_power: bool,
@@ -1301,10 +1319,13 @@ pub struct IosBackgroundSlot {
 pub fn ios_background_slots(tasks: &[BackgroundTaskSpec]) -> Vec<IosBackgroundSlot> {
     let mut slots = BTreeMap::new();
     for task in tasks {
+        let Some(identifier) = &task.slot_identifier else {
+            continue;
+        };
         slots
-            .entry(task.slot_identifier.clone())
+            .entry(identifier.clone())
             .or_insert_with(|| IosBackgroundSlot {
-                identifier: task.slot_identifier.clone(),
+                identifier: identifier.clone(),
                 processing: task.processing,
                 requires_network: task.requires_network,
                 requires_external_power: task.requires_external_power,
@@ -1348,6 +1369,7 @@ pub fn physical_slot_suffix(
 enum RawBackgroundKind {
     Refresh,
     Processing,
+    Module,
 }
 
 #[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -1435,10 +1457,14 @@ pub fn background_tasks_from_manifest(
                 "background_tasks[{idx}] sets requiresExternalPower on a refresh task; use kind \"processing\""
             )));
         }
-        let slot_identifier = format!(
-            "{bundle_id}.{}",
-            physical_slot_suffix(processing, requires_network, requires_external_power)
-        );
+        let module = task.kind == RawBackgroundKind::Module;
+        if module && entry.get("constraints").is_some() {
+            return Err(invalid(format!(
+                "background_tasks[{idx}].constraints: remove them. A module runs a task of kind \"module\", not the system"
+            )));
+        }
+        let suffix = physical_slot_suffix(processing, requires_network, requires_external_power);
+        let slot_identifier = (!module).then(|| format!("{bundle_id}.{suffix}"));
         let spec = BackgroundTaskSpec {
             id: task.id,
             handler: task.handler,

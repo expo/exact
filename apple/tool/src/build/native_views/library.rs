@@ -83,6 +83,7 @@ extern "C" fn cancel(worker: &Worker, ticket: u64) {
 extern "C" fn close(_: Box<Worker>) {}
 "#;
 
+#[derive(Debug)]
 pub(super) struct Library {
     provider: Provider,
     api: String,
@@ -103,7 +104,7 @@ impl Library {
     ) -> Result<Self, String> {
         Ok(Self {
             provider: Provider::new(directory, inputs)?,
-            api: codegen::generate_rust_provider(schema).map_err(|error| {
+            api: codegen::generate_rust_provider(schema, host).map_err(|error| {
                 let folder = host.as_str();
                 format!("{error}. To keep the declaration, add a Swift provider in {folder}/")
             })?,

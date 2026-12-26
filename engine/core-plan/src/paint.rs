@@ -86,7 +86,7 @@ pub use shadows::{ShadowColour, ShadowLayer, ShadowList};
 #[path = "motion.rs"]
 mod motion;
 #[cfg(not(exact_core_no_std))]
-pub use motion::parse_keyframe_animation;
+pub use motion::{named_animations, parse_keyframe_animation};
 pub use motion::{
     press_opacity_active, press_scale_active, AnimEasing, AnimEntry, AnimList, AnimStop, Timeline,
     TimelineInputs,
@@ -153,6 +153,9 @@ impl PaintInputs<'_> {
 /// The linked declaration owns the storage, shared by repeated mounts.
 pub type Palette = alloc::sync::Arc<[[u32; 3]]>;
 
+/// The lengths of a dash list as text, one space apart, which the scene carries as it is.
+pub type Dashes = alloc::sync::Arc<str>;
+
 #[path = "paint/concentric.rs"]
 mod concentric;
 pub use concentric::{Concentric, Corners, Declared, Following};
@@ -194,6 +197,9 @@ pub struct PaintInputs<'a> {
     /// Radius, stroke width, stroke opacity, cx, cy, x, y, rx, ry and dash offset, in field order.
     #[cfg(any(not(exact_core_product), exact_vectors))]
     pub vector_metrics: [f32; 10],
+    /// A computed `stroke-dasharray`. The vector catalogue has a literal one.
+    #[cfg(any(not(exact_core_product), exact_vectors))]
+    pub dashes: Option<Dashes>,
     pub translate: Option<[f32; 2]>,
     pub translate_percent: Option<[f32; 2]>,
     pub translate_z: Option<f32>,
@@ -217,6 +223,9 @@ pub struct PaintInputs<'a> {
     pub press_opacity_to: Option<f32>,
     pub press_scale: Option<f32>,
     pub press_background_color: Option<[u32; 2]>,
+    /// The declaration of the control around the node whose press these rows show, where that is
+    /// not the node itself. `press_scale` then replaces the node's scale.
+    pub press_owner: Option<u32>,
     /// Enter and exit tracks borrow the selected operation, including dynamic choices.
     pub animations: [&'a [AnimEntry]; 2],
     pub timeline: TimelineInputs<'a>,
@@ -556,9 +565,14 @@ enum Op {
     Shadows(ShadowList),
     Gradient(Option<Gradient>),
     Palette(Palette),
+    #[cfg(any(not(exact_core_product), exact_vectors))]
+    Dashes(Dashes),
     Anims(AnimList),
     Timeline(Timeline),
     ClearAnims(bool),
+    /// The operation of each mode, with each distinct one once.
+    #[cfg(exact_theme_modes)]
+    Moded(Box<[u8]>, Box<[Op]>),
     #[cfg(not(exact_core_no_std))]
     Transition(crate::presentation::CssList),
     #[cfg(not(exact_core_product))]
@@ -664,6 +678,8 @@ impl Op {
                 })
             }
             Declaration::Palette(p) => Some(Self::Palette(p)),
+            #[cfg(any(not(exact_core_product), exact_vectors))]
+            Declaration::Dashes(d) => Some(Self::Dashes(d)),
             Declaration::Gradient(g) => Some(Self::Gradient(g)),
             Declaration::Shadows(s) => Some(Self::Shadows(s)),
             #[cfg(not(exact_core_no_std))]
@@ -672,6 +688,11 @@ impl Op {
             Declaration::KeyframeAnims(a) => Some(Self::Anims(a)),
             Declaration::EmptyAnim(is_exit) => Some(Self::ClearAnims(is_exit)),
             Declaration::EmptyShadow | Declaration::Clear => Some(Self::Empty),
+            #[cfg(exact_theme_modes)]
+            Declaration::Moded(moded) => {
+                let ops = Vec::from(moded.values).into_iter().map(Self::from);
+                Some(Self::Moded(moded.by, ops.collect::<Option<_>>()?))
+            }
             Declaration::PlaceholderColour(value) => Some(Self::Scalar(Scalar {
                 apply: |out, pair, _, _| out.placeholder = Some(pair),
                 detail: [0; 2],
@@ -826,6 +847,8 @@ pub const FIXED: PaintUnit = fixed_with::<0>();
 pub const BOUND: PaintUnit = bound_with::<0>();
 /// Local to the paint selection. Only a product with this match reads its arms at mount.
 pub const OPTIONAL_SCHEME: u32 = 1;
+/// Local to the paint selection. Only a product with a [`crate::pressed_look`] reads one at mount.
+pub const PRESSED_CHILDREN: u32 = 2;
 /// [`FIXED`] for a plan that declares the rows with no unit `ROWS` names
 /// ([`crate::unread_rows`]): the walk passes each by.
 pub const fn fixed_with<const ROWS: u32>() -> PaintUnit {
@@ -902,6 +925,8 @@ fn parse_literal_op(rows: &PaintRows, p: &Plan, b: &BindingsRow, v: &Value) -> O
         .as_str()
         .and_then(|s| crate::theme::entry(p, s))
         .filter(|row| row.kind != 2);
+    #[cfg(exact_theme_modes)]
+    let token = token.filter(|row| !crate::modes::follows(row));
     let resolved = token.map(|row| Value::str(p.str(row.value)));
     let value = resolved.as_ref().unwrap_or(v);
     rows.metric
@@ -1021,9 +1046,20 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             }
             _ => unreachable!("fixed paint contains only literals"),
         };
+        #[cfg(exact_theme_modes)]
+        let op = match op {
+            Op::Moded(by, ops) => {
+                let layout = basis.row.layout.as_ref();
+                let mode = layout.map_or(basis.core.modes().window, |layout| layout.mode);
+                ops.get(usize::from(*by.get(usize::from(mode))?))?
+            }
+            op => op,
+        };
         match op {
             Op::Scalar(op) | Op::RootScalar(op) => (op.apply)(&mut out, op.value, op.detail, basis),
             Op::Palette(p) => out.symbol_palette = Some(p.clone()),
+            #[cfg(any(not(exact_core_product), exact_vectors))]
+            Op::Dashes(d) => out.dashes = Some(d.clone()),
             Op::Gradient(g) => out.gradient = g.clone(),
             Op::Shadows(s) => (s.read)(s, &mut out),
             #[cfg(not(exact_core_no_std))]
@@ -1033,6 +1069,8 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             Op::ClearAnims(exit) => out.animations[usize::from(*exit)] = &[],
             #[cfg(not(exact_core_product))]
             Op::InvalidFilter => return None,
+            #[cfg(exact_theme_modes)]
+            Op::Moded(..) => return None,
             Op::Empty => {}
         }
     }
@@ -1086,11 +1124,19 @@ fn prepare_node<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
     i: u32,
 ) -> u64 {
     let node = p.node(NodesId(i));
-    if node.bindings.is_empty() {
+    let linked = cfg!(any(not(exact_core_product), exact_core_dynamic));
+    let pressed = (linked || ROWS & PRESSED_CHILDREN != 0)
+        .then(|| crate::pressed_look(p, NodesId(i)))
+        .flatten()
+        .and_then(|look| Some((look, p.look_owner()(look)?)));
+    if node.bindings.is_empty() && pressed.is_none() {
         return 1;
     }
+    let look = pressed.iter().flat_map(|(look, _)| look.bindings.iter());
+    let look = look.filter_map(|id| crate::pressed_row(p.binding(id)));
+    let rows_of_node = node_bindings(p, &node).chain(look);
     let winners = &mut cache.winners;
-    for b in node_bindings(p, &node).filter(|&b| is_paint_style::<ROWS>(b)) {
+    for b in rows_of_node.filter(|&b| is_paint_style::<ROWS>(b)) {
         let key = binding_key(&b);
         // A fixed transition list supersedes earlier choices in the declaration's policy.
         if b.id == crate::vocab::StyleId::Transition as u16
@@ -1135,6 +1181,14 @@ fn prepare_node<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
                 Err(at) => winners.insert(at, (b.id, source)),
             }
         }
+    }
+    if let Some((_, owner)) = pressed {
+        let op = Op::Scalar(Scalar {
+            apply: |out, [owner, _], _, _| out.press_owner = Some(owner),
+            value: [owner.0, 0],
+            detail: [0; 2],
+        });
+        winners.extend(rows.ops.push(op).map(|at| (u16::MAX, Source::Fixed(at))));
     }
     winners.retain(|(_, s)| match s {
         Source::Fixed(i) => !matches!(rows.ops.get(*i), Some(Op::Empty | Op::ClearAnims(_))),
@@ -1235,6 +1289,20 @@ impl<'a> Reader<'a> {
         exact_core_regions::template::occurrences(path)
             .last()?
             .strip_prefix("s:")
+    }
+
+    /// See [`crate::lists::lifts_selection`].
+    #[cfg(exact_list_selection)]
+    pub fn lifts_selection(&self, declaration: u32) -> bool {
+        let list = exact_plan::NodesId(declaration);
+        crate::lists::lifts_selection(self.plan, &self.plan.node(list))
+    }
+
+    /// See [`crate::lists::drops_several`].
+    #[cfg(exact_list_selection)]
+    pub fn drops_several(&self, declaration: u32) -> bool {
+        let list = exact_plan::NodesId(declaration);
+        crate::lists::drops_several(self.plan, &self.plan.node(list))
     }
 
     pub fn list_total_count(&self, id: SlotId) -> Option<u32> {

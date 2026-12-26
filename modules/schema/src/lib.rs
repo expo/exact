@@ -141,6 +141,18 @@ pub enum StreamContract {
     },
 }
 
+impl StreamContract {
+    /// How many values can wait for the page, and whether a sender waits when they do. Otherwise
+    /// the oldest one gives way.
+    pub fn limit(&self) -> (u32, bool) {
+        match *self {
+            Self::LatestValue { .. } => (1, false),
+            Self::Lossless { capacity } => (capacity, true),
+            Self::LossTolerant { capacity } => (capacity, false),
+        }
+    }
+}
+
 const fn default_latest_window_ms() -> u32 {
     16
 }
@@ -947,8 +959,7 @@ impl ModuleSchema {
                 });
             }
             if op.read_only
-                && (self.kind != ModuleKind::AppLocal
-                    || op.result == TypeRef::Unit
+                && (op.result == TypeRef::Unit
                     || op.requires_user_activation
                     || op.requires_foreground
                     || op.durable.is_some())
@@ -956,7 +967,7 @@ impl ModuleSchema {
                 errors.push(SchemaError {
                     code: "module.schema.read",
                     path: format!("operations.{}", op.name),
-                    message: "a read must be a repeatable local call with a non-unit result".into(),
+                    message: "a read must be a repeatable call with a non-unit result".into(),
                     fix: "return a value or declare an async or present operation".into(),
                 });
             }

@@ -1,6 +1,7 @@
 //! Apple timings are resolved once per plan and gated per mounted row. Rotation, scale,
 //! opacity and dimensions come from the mounted row, including in keyed lists.
 pub use crate::paint::rotates;
+pub use crate::swipes::*;
 pub use crate::translate::UIKIT_GROUPED_ROW_INSET;
 
 pub mod literals;
@@ -291,12 +292,24 @@ pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Decla
 
 /// Whether a list that the binding can choose names a value of a drawing.
 pub(crate) fn names_svg(plan: &Plan, binding: &BindingsRow) -> bool {
+    names(plan, binding, Property::is_svg)
+}
+
+/// Whether a box animates its `height`.
+pub fn uses_height_transition(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_style(StyleId::Transition) && names(plan, &b, |p| matches!(p, Property::Height))
+    })
+}
+
+fn names(plan: &Plan, binding: &BindingsRow, wanted: impl Fn(Property) -> bool) -> bool {
     let mut named = false;
     crate::binding_closed_values(plan, binding, |value| {
         let list = Transitions::parse(transition_text(&value)?).ok()?;
-        let svg =
-            |t: &Transition| matches!(t.property, TransitionProperty::Property(p) if p.is_svg());
-        named |= list.0.iter().any(svg);
+        named |= list
+            .0
+            .iter()
+            .any(|t| matches!(t.property, TransitionProperty::Property(p) if wanted(p)));
         Some(())
     });
     named
@@ -479,6 +492,11 @@ fn angles<const SELECT: u32>(plan: &Plan, b: &BindingsRow, planar: bool) -> Opti
     Some(if moves { Angles::Moving } else { Angles::Still })
 }
 
+/// Whether every angle a binding can give turns the box about the axis that points at the reader.
+pub fn turns_flat(plan: &Plan, b: &BindingsRow) -> bool {
+    angles::<ROTATION_GUARDS>(plan, b, true).is_some()
+}
+
 pub fn carries(plan: &Plan, binding: &BindingsRow) -> bool {
     binding.kind == BindingKind::Style
         && (binding.id == StyleId::Scale as u16
@@ -557,7 +575,8 @@ pub(crate) fn android_motion_refusal(
     }
 }
 
-/// AppKit plays box geometry, planar transforms, opacity and background color on native layers.
+/// AppKit plays box geometry, height, planar transforms, opacity and background color on native
+/// layers.
 pub(crate) fn transition_supported(
     plan: &Plan,
     binding: &BindingsRow,
@@ -571,12 +590,7 @@ pub(crate) fn transition_supported(
         policy.style(plan, binding, None)
     };
     valid.is_some()
-        && (host != AdmissionHost::AppKit
-            || (policy.transitions & !(128 | 64 | 16 | 0b111) == 0
-                // A turn's keyframes sample a curve, so they cannot follow a spring. They replace
-                // the whole transform, and with it a scale or translation on another clock.
-                && (policy.transitions & 128 == 0
-                    || policy.transitions & 0b101 == 0 && policy.rotate.curve != 5)))
+        && (host != AdmissionHost::AppKit || policy.transitions & !(128 | 64 | 16 | 0b1111) == 0)
 }
 
 pub fn drag(plan: &Plan, handle: NodesId, photo: bool) -> Option<(NodesId, u32)> {
@@ -659,31 +673,6 @@ pub fn grouped_row(b: &BindingsRow) -> bool {
     !b.written && b.is_prop(PropId::GroupedRowSeparator)
 }
 
-/// The policy word of the Delete that `delete=` gives a card.
-const CARD_DELETE: &str = "delete";
-
-/// Whether `b` is a group that its author wrote with `SwipeActions`.
-pub fn authored_swipe_group(plan: &Plan, b: &BindingsRow) -> bool {
-    let policy = |b| Some(BindingsRow::direct_text(b, plan)?.split_once(' ')?.0);
-    swipe_group(plan, b).is_some() && policy(b) != Some(CARD_DELETE)
-}
-
-pub fn swipe_group(plan: &Plan, b: &BindingsRow) -> Option<u32> {
-    if b.written || !(b.is_prop(PropId::SwipeLeading) || b.is_prop(PropId::SwipeTrailing)) {
-        return None;
-    }
-    // Lowering orders the buttons around the content. A list row's generated Delete
-    // has a single id without a policy and keeps its own release rule.
-    let (policy, ids) = b.direct_text(plan)?.split_once(' ')?;
-    let full = matches!(policy, "full" | CARD_DELETE);
-    let edge = if b.is_prop(PropId::SwipeLeading) {
-        ((ids.split_whitespace().count() as u32) << 11) | (u32::from(full) << 9)
-    } else {
-        u32::from(full) << 10
-    };
-    Some(256 | edge)
-}
-
 /// Whether `b` can say no more than that root tabs may be a sidebar. A host without one draws the
 /// row where it is written.
 pub fn optional_sidebar(plan: &Plan, b: &BindingsRow) -> bool {
@@ -691,12 +680,6 @@ pub fn optional_sidebar(plan: &Plan, b: &BindingsRow) -> bool {
         && crate::literal_values(plan, b).is_some_and(|all| {
             (all.iter()).all(|v| matches!(v.as_str(), Some("" | "sidebar-adaptable")))
         })
-}
-
-pub fn has_swipe_groups(plan: &Plan) -> bool {
-    plan.bindings
-        .iter()
-        .any(|b| swipe_group(plan, &b).is_some())
 }
 
 fn generated_delete(plan: &Plan, b: &BindingsRow) -> bool {
@@ -898,6 +881,12 @@ fn gesture_owner<const PRESENCE: bool>(plan: &Plan, node: &NodesRow) -> Option<D
 const GESTURE: &str = "exact-gesture";
 const MARKDOWN_LINKS: &str = "markdown-links";
 
+/// Whether an `iframe` takes the height of its document, with `frame-sizing="content-height"`.
+pub fn fits_document(plan: &Plan, node: &NodesRow) -> bool {
+    let sizing = dataset_key::<false>(plan, node, "exact-frame-sizing", Some("content-height"));
+    sizing == Some(DatasetKey::Present)
+}
+
 pub fn uses_paragraph_links(plan: &Plan, host: AdmissionHost) -> bool {
     plan.nodes.iter().enumerate().any(|(i, node)| {
         crate::selectable_text::<{ u32::MAX }>(plan, NodesId(i as u32), host)
@@ -968,11 +957,63 @@ pub fn cancels_presses(text: &str) -> bool {
         .any(|rest| rest.trim_start().starts_with('='))
 }
 
+/// The code of a computed dataset after its gesture key.
+#[cfg(not(exact_core_product))]
+fn gesture_code<'a>(
+    p: &'a Plan,
+    b: &BindingsRow,
+) -> impl Iterator<Item = exact_plan::bytecode::Instruction> + 'a {
+    exact_plan::bytecode::instructions_of(p.read_code_at(b.expr).0)
+        .flatten()
+        .skip_while(|i| i.op != Opcode::Str || p.str(StrId(i.args[0] as u32)) != GESTURE)
+        .skip(1)
+}
+
+/// The gesture in a computed dataset. One string, before the next key or the end of the record,
+/// is the whole gesture.
+#[cfg(not(exact_core_product))]
+fn whole_gesture<'a>(p: &'a Plan, b: &BindingsRow) -> Option<&'a str> {
+    let mut code = gesture_code(p, b);
+    let first = code.next().filter(|i| i.op == Opcode::Str)?;
+    code.next()
+        .is_some_and(|i| matches!(i.op, Opcode::Str | Opcode::NativeProps))
+        .then(|| p.str(StrId(first.args[0] as u32)))
+}
+
+/// Whether the gesture of an element can move it along the x axis, or else the y axis. A gesture
+/// that reads a value can.
+#[cfg(not(exact_core_product))]
+pub fn may_drag_along(p: &Plan, node: &NodesRow, x: bool) -> bool {
+    use exact_motion::gesture::{parse_gesture_dsl, GestureClause, GestureProgram, InputChannel};
+    let spec = node_bindings(p, node)
+        .filter(|b| b.is_prop(PropId::Dataset))
+        .find_map(|b| match crate::native_tables::literal_string(p, b.expr) {
+            Some(json) => gesture_spec(json),
+            None => whole_gesture(p, &b).map(str::to_owned),
+        });
+    may_have_gesture(p, node)
+        && spec
+            .and_then(|spec| parse_gesture_dsl(&spec).ok())
+            .is_none_or(|dsl| {
+                dsl.clauses.iter().any(|clause| match clause {
+                    GestureClause::Program(GestureProgram::Single(program)) => {
+                        program.property == Property::Translate
+                            && match program.channel {
+                                InputChannel::PanX => x,
+                                InputChannel::PanY => !x,
+                                _ => true,
+                            }
+                    }
+                    GestureClause::Program(GestureProgram::TransformPair(_)) => true,
+                    GestureClause::Recognizer { .. } => false,
+                })
+            })
+}
+
 /// Report the site of each gesture with `cancel-press`, or `None` when a gesture that reads a
 /// value can take the option from text elsewhere in the plan.
 #[cfg(not(exact_core_product))]
 pub(crate) fn cancel_press_sites(p: &Plan, mut report: impl FnMut(Option<crate::AdmissionSite>)) {
-    use exact_plan::bytecode::{instructions_of, Instruction};
     if !p.strings.iter().any(cancels_presses) {
         return;
     }
@@ -989,26 +1030,12 @@ pub(crate) fn cancel_press_sites(p: &Plan, mut report: impl FnMut(Option<crate::
             if let Some(json) = crate::native_tables::literal_string(p, b.expr) {
                 return gesture_spec(json).is_some_and(|spec| cancels_presses(&spec));
             }
-            let text = |i: &Instruction| p.str(StrId(i.args[0] as u32));
-            let mut value = instructions_of(p.read_code_at(b.expr).0)
-                .flatten()
-                .skip_while(|i| i.op != Opcode::Str || text(i) != GESTURE)
-                .skip(1)
-                .peekable();
-            // One string, before the next key or the end of the record, is the whole gesture.
-            if let Some(first) = value.next_if(|i| i.op == Opcode::Str) {
-                if cancels_presses(text(&first)) {
-                    return true;
-                }
-                if value
-                    .peek()
-                    .is_some_and(|i| matches!(i.op, Opcode::Str | Opcode::NativeProps))
-                {
-                    return false;
-                }
+            if let Some(spec) = whole_gesture(p, &b) {
+                return cancels_presses(spec);
             }
             reads = true;
-            value.any(|i| i.op == Opcode::Str && cancels_presses(text(&i)))
+            gesture_code(p, &b)
+                .any(|i| i.op == Opcode::Str && cancels_presses(p.str(StrId(i.args[0] as u32))))
         });
         if let Some(id) = held {
             named = true;

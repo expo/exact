@@ -52,6 +52,7 @@ mod control;
 #[path = "control/emission.rs"]
 mod control_emission;
 pub(crate) mod css_sheet;
+mod decorations;
 mod delivery;
 pub(crate) mod derive;
 pub(crate) mod diagnostic;
@@ -377,7 +378,8 @@ fn prepare_inner(
     );
     let comparing = timed();
     let standalone = options.fragment.is_none() && census.embed.is_none();
-    census.offline &= standalone && manifest.pointer("/host/web/offline") == Some(&true.into());
+    let offline = offline::declared(&manifest).filter(|_| standalone);
+    census.offline &= offline.is_some();
     // The page around a fragment or an embedded module owns the fit.
     let document_fit =
         (manifest["web_viewport_fit"].as_str()).filter(|_| standalone && !census.outer_fit);
@@ -463,6 +465,7 @@ fn prepare_inner(
     let mut plan = plan::Plan::new(&compiled);
     plan.event_fields = Some(map.event_fields());
     plan.expansions = Some(&expansions);
+    plan.places = Some((map, app));
     readers.check_baked(&plan, &mut replies, map, app)?;
     plan.facts.replies = replies;
     plan.locations = Some(&locations);
@@ -476,6 +479,11 @@ fn prepare_inner(
     routes::codec::read_options(&mut plan, manifest)
         .map_err(input_error("Check web route options in app.json"))?;
     plan.facts.route_options.embedded = census.embed.is_some();
+    if census.embed.is_none() && census.fragment.is_none() && routes::declared(&plan).reset {
+        let key = route_window::app_id_hash(&plan, census.app_id.as_deref());
+        let script = concat!("<script>", include_str!("past-page.js"), "</script>");
+        plan.facts.route_options.fresh = Some(script.replace("/*app.key*/", &key));
+    }
     if standalone {
         plan.facts.route_options.sheets = map.declared_modals().iter().cloned().collect();
     }
@@ -594,16 +602,20 @@ fn prepare_inner(
     inputs.extend(external_inputs);
     let literal_mode =
         !options.development && options.fragment.is_none() && window_mode::bare(&plan).is_some();
-    let turn_candidate = resource::has_live_style(&plan) || standalone && head::changing(&plan);
     let previews = preview::Previews::admit(&plan, manifest, map, app, standalone)?;
-    let drag = height_drag::admit(&plan, map, app, snapshot.is_some())?;
+    let runtime = resource::Runtime {
+        drag: height_drag::admit(&plan, map, app, snapshot.is_some())?,
+        literal_mode,
+        standalone,
+    };
+    let turn_candidate = runtime.turn_candidate(&plan);
     admission::admit(
         &plan,
         manifest,
         map,
         app,
         snapshot.is_some(),
-        turn_candidate || drag,
+        turn_candidate || runtime.drag,
         census,
     )?;
     page_scroll::admit(&plan, census, standalone, snapshot.is_some());
@@ -611,7 +623,7 @@ fn prepare_inner(
         previews.document_head(&census.frame_sizing, options.development, &mut assets);
     let control_mode_css = std::mem::take(&mut census.mode_css);
     let control_paired_paint = census.paired_paint;
-    let base_live = (drag || resource::live(&plan, snapshot.is_some())) && !literal_mode;
+    let base_live = runtime.page_live(&plan, snapshot.is_some());
     grouped::admit(&plan, map, app, census, &grouped_pointer);
     route_scroll::admit(&plan, census);
     let viewport_meta =
@@ -738,13 +750,17 @@ fn prepare_inner(
         let (routes, table, shells) = routes::documents(&plan, exact_paths, map.wrote_notfound())?;
         (routes, Some(table), shells)
     } else {
+        // The server finds these pages by their files and needs the table for redirects alone.
+        let redirects: Vec<_> = routes::redirect_rows(&plan).collect();
+        let table = (!redirects.is_empty() && snapshot.is_none())
+            .then(|| serde_json::to_vec(&redirects).unwrap());
         (
             routes::literal_documents(&plan, map.wrote_notfound())?,
-            None,
+            table,
             Default::default(),
         )
     };
-    if let Some(table) = &mut route_table {
+    if let Some(table) = route_table.as_mut().filter(|_| routed) {
         head::populate_cold_urls(&plan, manifest, &mut routes, &shells, table)
             .map_err(|(code, why, fix)| refusal(code, why, fix))?;
     }
@@ -910,8 +926,7 @@ fn prepare_inner(
         client_shell,
         cache_session,
         routed,
-        drag,
-        literal_mode,
+        runtime,
         base_live,
         turn_candidate,
         development_view,
@@ -1125,7 +1140,6 @@ fn prepare_inner(
         admission::admit_static(&plan, map, app, census)?;
         head::settle_hidden(&plan, census);
     }
-    admission::images(&plan, map, app, census);
     if standalone && !census.image_requests.is_empty() {
         assets::image_paths::check(&plan, routed, &files, census);
     }
@@ -1149,7 +1163,9 @@ fn prepare_inner(
     if let Some(canonical) = delivery_canonical {
         delivery::attach_prepared(canonical, &mut files);
     }
-    offline::finish(&mut files, &collected.fingerprints);
+    let (except, modules) = (offline.unwrap_or_default(), &plan.facts.modules);
+    offline::finish(&mut files, &collected.fingerprints, &except, app, modules)
+        .map_err(input_error("Correct the list in app.json"))?;
     let files = files;
     // Include generated sidecars and assets in the final overlap check.
     let names = files

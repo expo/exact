@@ -24,6 +24,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Some(reader.get(id)?.properties)
     }
 
+    /// The attributes of [`WidgetFacts`] on a node. The engine writes the position and the
+    /// size on the row that it wraps around each item of a virtualized list.
+    #[cfg(not(exact_core_no_std))]
+    pub fn widget_facts(&self, node: u32) -> Option<WidgetFacts> {
+        WidgetFacts::read(self.properties(node)?.carried()?.as_ref())
+    }
+
+    /// The name that ties a mounted node to its place in another layout (LLP 1013.000).
+    pub fn shared_element(&self, node: u32) -> Option<String> {
+        owned_text(&self.properties(node)?, PropId::SharedElement)
+    }
+
     /// The carried columns of the node a host numbers `node`: each property ordinal and
     /// its value written as the kernel's property value of that kind is.
     #[doc(hidden)]
@@ -51,12 +63,67 @@ pub(super) fn column_text(set: &dyn Set, key: PropId) -> Option<&Text> {
 }
 
 /// The finite number that a property holds.
-#[cfg(any(test, not(exact_core_product), exact_native, feature = "form-controls"))]
+#[cfg(any(
+    test,
+    not(exact_core_product),
+    not(exact_core_no_std),
+    exact_native,
+    feature = "form-controls"
+))]
 fn number(set: &dyn Set, key: PropId) -> Option<f64> {
     match set.get(key as u16)? {
         Value::Int(n) => Some(*n as f64),
         Value::Float(bits) => Some(f64::from_bits(*bits)).filter(|n| n.is_finite()),
         _ => None,
+    }
+}
+
+/// What the `aria-` attributes of an app's own list, tree or grid say about one element
+/// (LLP 1172.015 E2). A place is 0 where the author wrote none. A total can be 0, and is -1
+/// where the author does not know it.
+#[cfg(any(exact_access_sets, not(exact_core_no_std)))]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WidgetFacts {
+    pub position: i32,
+    pub size: Option<i32>,
+    pub rows: Option<i32>,
+    pub columns: Option<i32>,
+    pub row: i32,
+    pub column: i32,
+    pub multiselectable: Option<bool>,
+    pub read_only: Option<bool>,
+    pub role_description: Option<String>,
+}
+
+#[cfg(any(exact_access_sets, not(exact_core_no_std)))]
+impl WidgetFacts {
+    /// None when the element has none of the attributes.
+    pub(super) fn read(set: &dyn Set) -> Option<Self> {
+        let total = |key| number(set, key).map(|n| n as i32);
+        let place = |key| total(key).unwrap_or(0);
+        let flag = |key| match set.get(key as u16)? {
+            Value::Bool(on) => Some(*on),
+            Value::Str(text) => text.with_str(|word| match word {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => None,
+            }),
+            _ => None,
+        };
+        let facts = Self {
+            position: place(PropId::AccessibilityPosInSet),
+            size: total(PropId::AccessibilitySetSize),
+            rows: total(PropId::AccessibilityRowCount),
+            columns: total(PropId::AccessibilityColCount),
+            row: place(PropId::AccessibilityRowIndex),
+            column: place(PropId::AccessibilityColIndex),
+            multiselectable: flag(PropId::AccessibilityMultiSelectable),
+            read_only: flag(PropId::AccessibilityReadOnly),
+            role_description: column_text(set, PropId::AccessibilityRoleDescription)
+                .and_then(|text| text.try_string().ok())
+                .filter(|text| !text.trim().is_empty()),
+        };
+        (facts != Self::default()).then_some(facts)
     }
 }
 
@@ -420,11 +487,9 @@ pub(super) fn button_face_row(
             face.inset_bottom,
             face.inset_left,
         ] = insets;
-        let (axis, prop) = match s.flex_direction {
-            FlexDirection::Column | FlexDirection::ColumnReverse => (0, P::ROW_GAP),
-            _ => (1, P::COLUMN_GAP),
-        };
-        if let Some(val) = spacing(s.gap[axis]).filter(|_| s.written(P::GAP) || s.written(prop)) {
+        let (column, gap) = s.caption_axis();
+        let prop = if column { P::ROW_GAP } else { P::COLUMN_GAP };
+        if let Some(val) = spacing(gap).filter(|_| s.written(P::GAP) || s.written(prop)) {
             face.image_padding = val;
             face.flags |= 1 << 4;
         }
@@ -842,10 +907,11 @@ pub(super) fn press_feedback_row(
         flags |= press_flag::HAS_OPACITY;
         opacity = mul.clamp(0.0, 1.0);
     }
-    if let Some(s) = paint
-        .press_scale
-        .filter(|v| exact_core_plan::paint::press_scale_active(*v))
-    {
+    // A child's scale replaces its own, so 1 can be a change.
+    if let Some(s) = paint.press_scale.filter(|v| {
+        exact_core_plan::paint::press_scale_active(*v)
+            || paint.press_owner.is_some() && v.is_finite()
+    }) {
         flags |= press_flag::HAS_SCALE;
         scale = s;
     }
@@ -882,6 +948,7 @@ pub(super) fn keyframe_anim_row(
             WireTimeline {
                 source: t.source,
                 horizontal: t.horizontal,
+                drag: t.drag,
                 scope: t.scope.to_vec(),
                 consumer: t.consumer,
                 range,
@@ -1274,8 +1341,32 @@ mod cursor_tests;
 #[cfg(all(test, exact_native))]
 mod material_tests;
 
-#[cfg(exact_advisory)]
-pub(super) fn control_hint(
+/// The title of an element. AppKit also takes the description, which follows it after a NUL.
+#[cfg(any(
+    all(exact_native, not(exact_advisory)),
+    all(exact_advisory, exact_host_appkit)
+))]
+pub(super) fn advisory(
+    _: exact_scene::Kind,
+    _: u32,
+    set: Option<&dyn Set>,
+) -> Result<Option<String>, exact_core::CoreFault> {
+    let text = |id| -> Result<_, exact_core::CoreFault> {
+        let text = set.and_then(|s| column_text(s, id));
+        let text = text.map(|t| t.try_string()).transpose()?;
+        Ok(text.filter(|t| !t.is_empty()))
+    };
+    let title = text(PropId::Title)?;
+    #[cfg(exact_advisory)]
+    if let Some(hint) = text(PropId::AccessibilityHint)? {
+        return Ok(Some(title.unwrap_or_default() + "\0" + &hint));
+    }
+    Ok(title)
+}
+
+/// The description of an element. UIKit shows no title.
+#[cfg(all(exact_advisory, not(exact_host_appkit)))]
+pub(super) fn advisory(
     kind: exact_scene::Kind,
     role: u32,
     set: Option<&dyn Set>,
@@ -1302,6 +1393,7 @@ pub(super) fn display_fields(
     let mut fields = row.display_fields(
         kind == Kind::Text,
         matches!(kind, Kind::Field | Kind::Select)
+            || (exact_core_plan::COLOR_WELLS && kind == Kind::Color)
             || (cfg!(all(
                 exact_native,
                 any(not(exact_core_product), exact_date_input)
@@ -1329,6 +1421,11 @@ pub(super) fn display_fields(
             if let Some(accept) = column_text(set.as_ref(), PropId::Accept) {
                 fields.text = Some(accept.try_string()?);
             }
+        }
+        // AppKit keeps a folder under the input's `id`, which follows the accept list after a NUL.
+        #[cfg(exact_host_appkit)]
+        if let Some(id) = (row.properties.owned(StringProperty::Id)?).filter(|id| !id.is_empty()) {
+            fields.text = Some(fields.text.take().unwrap_or_default() + "\0" + &id);
         }
     }
     // The label row of an option carries its value. An accessible name follows it after a NUL.

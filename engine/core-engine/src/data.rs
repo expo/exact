@@ -28,6 +28,19 @@ impl Capability {
     }
 }
 
+/// The text of a committed clipboard command.
+pub(crate) fn clipboard_text<'a>(
+    plan: &exact_plan::Plan,
+    name: &str,
+    args: &'a [exact_plan::Value],
+) -> Option<&'a str> {
+    match (plan.module_named(name), args) {
+        (None, [value]) => value.as_str(),
+        (Some(_), [exact_plan::Value::Record(fields)]) if fields.len() == 1 => fields[0].as_str(),
+        _ => None,
+    }
+}
+
 /// Products without sources link no delivery, release or replay handlers: `DATA` gates each.
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
@@ -278,7 +291,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .update_host_facts(next.clone())
                 .map_err(|_| "host facts refused; check the observing resources")?;
             if changed {
-                self.view.status.changed(false);
+                self.publish_turn(false);
             }
         }
         self.host.facts = Some(Box::new(next));
@@ -359,7 +372,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let changed = if let Some(session) = self.session.as_mut() {
             let changed = session.set_window_page(page)?;
             if changed {
-                self.view.status.changed(false);
+                self.publish_turn(false);
             }
             changed
         } else {
@@ -405,14 +418,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let plan = &self.plan;
             let copy = |name: &str| exact_core_plan::clipboard_command(plan, name);
             for (name, args) in session.drain_matching_commands(copy) {
-                let text = match (plan.module_named(&name), args.as_slice()) {
-                    (None, [value]) => value.as_str(),
-                    (Some(_), [exact_plan::Value::Record(fields)]) if fields.len() == 1 => {
-                        fields[0].as_str()
-                    }
-                    _ => None,
-                };
-                if let Some(text) = text {
+                if let Some(text) = clipboard_text(plan, &name, &args) {
                     write(text);
                 }
             }
@@ -447,6 +453,69 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Drains queued `postMessage(text, target)` commands in FIFO order (`LLP 1221.000` D4.3).
     pub fn take_surface_messages(&mut self) -> Vec<crate::SurfaceMessage> {
         core::mem::take(&mut self.window.surface_messages)
+    }
+
+    /// The arguments that a mounted canvas passes its surface now: for each its name, its type
+    /// and its value, each a little-endian `u32` length and that many bytes.
+    #[cfg(not(exact_core_no_std))]
+    pub fn surface_args(&self, node: u32, generation: u32) -> Option<Vec<u8>> {
+        let session = self.session.as_ref()?;
+        let slot = session.shown_target(&self.view.numbers, node, generation)?;
+        let surfaces = self.plan.surfaces.iter();
+        let surfaces = surfaces.map(|s| self.plan.str(s.name).to_owned()).collect();
+        let shown = session.evaluate_canvas_surfaces(&[slot], &surfaces);
+        let (.., names, values) = shown.into_iter().find(|(canvas, ..)| *canvas == slot)?;
+        let mut out = Vec::new();
+        for (name, value) in names.iter().zip(&values) {
+            let number;
+            let (kind, value): (&str, &[u8]) = match value {
+                Value::Number(n) => {
+                    number = n.to_le_bytes();
+                    ("number", &number)
+                }
+                Value::Bool(_) => ("boolean", &[]),
+                Value::Option(_) => ("value that may be absent", &[]),
+                Value::List(_) => ("list", &[]),
+                Value::Record(_) => ("record", &[]),
+                value => match value.as_str() {
+                    Some(text) => ("string", text.as_bytes()),
+                    None => ("unit", &[]),
+                },
+            };
+            for field in [name.as_bytes(), kind.as_bytes(), value] {
+                out.extend((field.len() as u32).to_le_bytes());
+                out.extend(field);
+            }
+        }
+        Some(out)
+    }
+
+    /// The name that a mounted canvas gives its surface.
+    #[cfg(not(exact_core_no_std))]
+    pub fn surface_name(&self, node: u32, generation: u32) -> Option<&str> {
+        let session = self.session.as_ref()?;
+        let slot = session.shown_target(&self.view.numbers, node, generation)?;
+        let surface = self.plan.node(session.node_site(slot)?).surface?;
+        Some(self.plan.str(self.plan.surface(surface).name))
+    }
+
+    /// The directions of a scroll that `touch-action` leaves to the page when it starts on a
+    /// mounted canvas: 1 for left and right, plus 2 for up and down.
+    #[cfg(not(exact_core_no_std))]
+    pub fn surface_pans(&self, node: u32, generation: u32) -> Option<u32> {
+        let session = self.session.as_ref()?;
+        let slot = session.shown_target(&self.view.numbers, node, generation)?;
+        let bindings = self.plan.node(session.node_site(slot)?).bindings;
+        let action = bindings.iter().map(|id| self.plan.binding(id)).find(|b| {
+            b.kind == exact_plan::BindingKind::Style
+                && b.id == exact_core_plan::vocab::StyleId::TouchAction as u16
+        })?;
+        match exact_core_plan::literal_value(&self.plan, &action)?.as_str()? {
+            "auto" => Some(3),
+            "pan-x" => Some(1),
+            "pan-y" => Some(2),
+            _ => None,
+        }
     }
 
     /// Pops the oldest queued `postMessage(text, target)` command in FIFO order.
@@ -1012,6 +1081,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let asked_for_kept = resource
             .filter(|&i| http && kept::kept_declared(&self.plan, i))
             .and_then(|i| session.resource_asked(i).map(|a| (i, a.to_vec())));
+        let refused = asked_for_kept.is_some()
+            && matches!(&reply, Some(Reply::Response { status, .. }) if matches!(status, 401 | 403));
         let mut resolved_from_304 = None;
         let answer = match (http, reply) {
             (true, Some(Reply::Response { status, body, .. })) if (200..300).contains(&status) => {
@@ -1038,7 +1109,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             (failure.http_reason)(&self.plan, row, &body)
                         });
                     let message = format!("{source}: HTTP {status} from {origin}");
-                    Err(WorkFailure::new("error", &message, &reason))
+                    let mut failure = WorkFailure::new("error", &message, &reason);
+                    failure.1 = refused;
+                    Err(failure)
                 }
             }
             (true, Some(Reply::Failed { kind, message })) => {
@@ -1164,19 +1237,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else if http && committed.is_some() {
             session.heard(target, exact_core_plan::Heard::Answer(false, None));
         }
-        if let (Some(answer), Some((i, args))) = (committed, asked_for_kept) {
-            if forbids_keep {
+        if let Some((i, args)) = asked_for_kept {
+            if refused || forbids_keep && committed.is_some() {
                 // A no-store or Vary: * reply also scrubs any stale disk entry (LLP 1240.004 D2).
                 if let Some(store) = &mut self.kept {
                     store.dirty |= store.image.remove_resource(&self.plan, i);
                 }
-            } else if let Some(key) = resolved_from_304 {
+                if refused {
+                    session.drop_kept(i);
+                }
+            } else if let Some(key) = resolved_from_304.filter(|_| committed.is_some()) {
                 if let Some(store) = &mut self.kept {
                     store.dirty |= store
                         .image
                         .update_validators(&self.plan, i, key, &resp_headers);
                 }
-            } else {
+            } else if let Some(answer) = committed.filter(|_| session.keeps(cap.record)) {
                 let account = self
                     .kept
                     .as_ref()

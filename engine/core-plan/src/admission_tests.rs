@@ -1,7 +1,7 @@
 use super::*;
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
-use exact_plan::{BindingKind, BindingsId, BindingsRow, NodesId, TypeKind};
+use exact_plan::{BindingKind, BindingsId, BindingsRow, EventKind, NodesId, TypeKind};
 use exact_schema::{NodeType, PropId, StyleId};
 
 #[test]
@@ -702,6 +702,36 @@ fn android_takes_a_cards_delete_and_no_authored_swipe_group() {
     }
 }
 
+/// LLP 1263.004 D14: only Android reports a row's swipe, and it reports nothing else as `toggle`.
+#[test]
+fn a_swipes_toggle_is_named_on_each_host_that_does_not_report_it() {
+    use AdmissionHost::*;
+    let row = "column delete=go toggle=changed:\n        text \"Card\"";
+    let popover = "column id=\"menu\" popover=\"auto\" toggle=changed:\n        text \"Menu\"";
+    for (view, host, refused) in [
+        (row, AndroidCanvas, None),
+        (row, UIKit, Some("handlers.swipe-toggle")),
+        (row, AppKit, Some("handlers.swipe-toggle")),
+        (row, Gtk, Some("handlers.event.toggle")),
+        (popover, AndroidCanvas, Some("handlers.toggle-target")),
+        (popover, UIKit, Some("handlers.toggle-target")),
+        (popover, Gtk, Some("handlers.event.toggle")),
+    ] {
+        let source = format!(
+            "component App:\n  state shown = false\n  action go:\n    shown = false\n  action changed(e: ToggleEvent):\n    shown = e.newState == \"open\"\n  view:\n    column width=390 height=600:\n      {view}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(presentation::has_swipe_toggles(&plan), view == row);
+        let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+        let named = report.missing.keys().filter(|k| k.contains("toggle"));
+        assert_eq!(
+            named.map(String::as_str).collect::<Vec<_>>(),
+            refused.into_iter().collect::<Vec<_>>(),
+            "{view}"
+        );
+    }
+}
+
 #[test]
 fn android_open_url_and_share_need_the_command_drain() {
     let compile = |command: &str| {
@@ -738,7 +768,7 @@ fn android_open_url_and_share_need_the_command_drain() {
 }
 
 #[test]
-fn native_hosts_refuse_to_scroll_the_page_and_to_read_a_scroller() {
+fn only_apple_hosts_scroll_a_box_and_read_scrollers_and_ranges() {
     let missing = |host, line: &str| {
         let plan = contract::compile(&format!(
             "component App:\n  state read = false\n  action go:\n    {line}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n"
@@ -757,14 +787,15 @@ fn native_hosts_refuse_to_scroll_the_page_and_to_read_a_scroller() {
     ] {
         let page = missing(host, "scrollBy(0, 200)");
         assert!(page.contains_key("command.scrollBy.page"), "{page:?}");
-        let read = missing(host, "read = scrollMetrics(\"feed\") == none");
-        assert!(
-            read.keys().any(|key| key.contains("scrollMetrics")),
-            "{read:?}"
-        );
-        let boxed = missing(host, "scrollBy(\"feed\", 0, 200)");
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
-        assert_eq!(boxed.contains_key("command.scrollBy"), !apple, "{boxed:?}");
+        for (key, call) in [
+            ("command.scrollBy", "scrollBy(\"feed\", 0, 200)"),
+            ("stdlib.scrollMetrics", "let m = scrollMetrics(\"feed\")"),
+            ("stdlib.rangeFrame", "let r = rangeFrame(\"feed\", 0, 1)"),
+        ] {
+            let missing = missing(host, call);
+            assert_eq!(missing.contains_key(key), !apple, "{missing:?}");
+        }
     }
 }
 
@@ -1069,6 +1100,39 @@ component App
 
 #[cfg(exact_native)]
 #[test]
+fn a_native_drop_target_takes_one_type_of_the_app() {
+    for (accepted, gap) in [
+        ("x-exact/card", None),
+        ("x-exact/card, x-exact/note", Some(&1)),
+        ("x-exact/card ", Some(&1)),
+        ("X-Exact/card", Some(&1)),
+        ("files", Some(&1)),
+        ("image/*, .csv", Some(&1)),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state got = false
+  action take:
+    got = true
+  view:
+    column dropAccept="{accepted}" drop=take:
+      text `${{got}}`
+"#
+        ))
+        .unwrap();
+        for host in [
+            AdmissionHost::UIKit,
+            AdmissionHost::AppKit,
+            AdmissionHost::AndroidCanvas,
+        ] {
+            let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
+            assert_eq!(missing.get("value.prop.dropAccept"), gap, "{accepted}");
+        }
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
 fn a_canvas_asks_for_a_text_keyboard_or_none_and_a_view_for_no_keyboard() {
     let missing = |tag, mode| {
         let plan = contract::compile(&format!(
@@ -1294,46 +1358,6 @@ fn android_controls_cannot_present_motion_on_an_overlay() {
     }
 }
 
-#[cfg(any(not(exact_core_product), exact_vectors))]
-#[test]
-fn vector_hosts_admit_literal_transforms_only_on_svg_groups_and_shapes() {
-    let plan = contract::compile(
-        r#"component App:
-  state matrix = "scale(2)"
-  view:
-    svg width=24 height=24 transform="scale(2)":
-      g transform="scale(2) rotate(45 12 12)":
-        path transform="skewX(20) matrix(1 0 0 -1 0 24)" d="M0 0L4 4"
-        rect width=2 height=2 transform=matrix
-"#,
-    )
-    .unwrap();
-    for host in [
-        AdmissionHost::UIKit,
-        AdmissionHost::AppKit,
-        AdmissionHost::AndroidCanvas,
-    ] {
-        for controls in [0, CONTROLS] {
-            let mut sites = Vec::new();
-            let mut links = DYNAMIC;
-            links.property_mask |= controls;
-            let report = links
-                .admit_on(host, &plan, |site, key| {
-                    if let (AdmissionSite::NodeBinding(node, _), "value.style.transform") =
-                        (site, key)
-                    {
-                        sites.push(node.0);
-                    }
-                })
-                .unwrap();
-            assert_eq!(report.used["style.transform"], 4);
-            assert!(!report.missing.contains_key("style.transform"));
-            assert_eq!(report.missing["value.style.transform"], 2);
-            assert_eq!(sites, [0, 3]);
-        }
-    }
-}
-
 #[test]
 fn page_target_needs_a_declared_platform_and_a_matching_provider() {
     let source = r#"type Facts = { platform: string }
@@ -1402,115 +1426,78 @@ component App:
     );
 }
 
-/// The keys that only UIKit admits: local clips and masks, then gradients.
-pub(super) fn local_drawing_rows() -> [&'static str; 10] {
-    let keys = [
-        "node.SvgClipPath",
-        "style.clip_path",
-        "style.svg_mask",
-        "node.SvgMask",
-        "node.SvgLinearGradient",
-        "node.SvgRadialGradient",
-        "node.SvgStop",
-        "style.stop_color",
-        "style.stop_opacity",
-        "node.SvgDefs",
-    ];
+#[test]
+fn an_android_host_links_the_key_route_for_a_tab_stop_that_hears_keys() {
+    // The key route, and the canvas that opens the software keyboard.
+    for (body, links) in [
+        ("canvas tabindex=0 keydown=hear", (true, false)),
+        (
+            "canvas tabindex=0 keydown=hear inputmode=\"text\"",
+            (true, true),
+        ),
+        ("view tabindex=0 keydown=hear", (true, false)),
+        ("view keydown=hear", (false, false)),
+        ("canvas tabindex=0", (false, false)),
+        (
+            "input keydown=hear tabindex=0 inputmode=\"text\" aria-label=\"A\"",
+            (false, false),
+        ),
+    ] {
+        let plan = |stop: &str| {
+            contract::compile(&format!(
+            "component App:\n  state last = \"\"\n  action hear(k: string):\n    last = k{stop}\n  view:\n    column:\n      {body}\n"
+        ))
+        .unwrap()
+        };
+        let quiet = plan("");
+        assert_eq!(
+            (
+                routes_keys(&quiet),
+                canvas_keyboard(&quiet, &[EventKind::Key])
+            ),
+            links,
+            "{body}"
+        );
+        // The route carries `stopPropagation()` for any key.
+        let stops = plan("\n    stopPropagation()");
+        assert_eq!(
+            (
+                routes_keys(&stops),
+                canvas_keyboard(&stops, &[EventKind::Key])
+            ),
+            (true, links.1),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn routes_render_cached_is_admitted_on_native_hosts() {
     let plan = contract::compile(
-        r##"component App:
-  view:
-    svg width=12 height=12:
-      defs:
-        clipPath id="c":
-          circle r=2
-      g clip-path="url(#c)"
-      mask id="m":
-        rect width=4 height=4 fill="#fff"
-      circle r=2 mask="url(#m)"
-      linearGradient id="l"
-      radialGradient id="r":
-        stop stop-color="red" stop-opacity=0.5
-"##,
+        r#"routes nav
+  home "/" render=cached Home
+component App
+  view
+    main navigationKey=`${top(nav).id}`
+      outlet
+component Home
+  view
+    text "Home"
+"#,
     )
     .unwrap();
-    let report = DYNAMIC
-        .admit_on(AdmissionHost::UIKit, &plan, |_, _| {})
-        .unwrap();
-    let absent = [
-        cfg!(all(exact_core_product, not(exact_vector_clips))),
-        cfg!(all(exact_core_product, not(exact_vector_gradients))),
-    ];
-    for (i, key) in keys.into_iter().enumerate() {
-        let absent = match i {
-            0..4 => absent[0],
-            4..9 => absent[1],
-            _ => absent[0] && absent[1],
-        };
-        assert_eq!(report.used[key], 1);
-        assert_eq!(report.missing.contains_key(key), absent, "{key}");
-    }
-    keys
-}
-
-#[cfg(any(not(exact_core_product), exact_vectors))]
-#[test]
-fn the_units_of_a_literal_dash_offset_are_the_catalogues() {
-    for offset in ["2", "\"2\"", "\"2px\"", "\"10pt\"", "\"-1mm\""] {
-        let source = format!("component App:\n  view:\n    svg width=9 height=9:\n      circle r=4 stroke=\"red\" stroke-dasharray=4 stroke-dashoffset={offset}\n");
-        for host in [
-            AdmissionHost::UIKit,
-            AdmissionHost::AppKit,
-            AdmissionHost::AndroidCanvas,
-        ] {
-            let plan = contract::compile(&source).unwrap();
-            let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
-            assert!(missing.is_empty(), "{offset}: {missing:?}");
-        }
-    }
-}
-
-#[cfg(any(not(exact_core_product), exact_vector_gradients))]
-#[test]
-fn a_gradient_is_literal_and_paints_only_a_uikit_drawing() {
-    let source = r##"component App:
-  state hot = false
-  view:
-    column:
-      svg width=12 height=12 fill="url(#g)":
-        circle r=2 stroke="url(#g)"
-        radialGradient id="g" cx="50%" cy="50%" r="50%":
-          stop stop-color="red" stop-opacity=0.5
-"##;
-    let missing = |source: &str, host| {
-        let mut keys = DYNAMIC
-            .admit_on(host, &contract::compile(source).unwrap(), |_, _| {})
-            .unwrap()
-            .missing;
-        keys.retain(|key, _| key.starts_with("value."));
-        keys.into_keys().collect::<Vec<_>>()
-    };
-    assert!(missing(source, AdmissionHost::UIKit).is_empty());
-    for host in [AdmissionHost::AppKit, AdmissionHost::AndroidCanvas] {
-        assert_eq!(
-            missing(source, host),
-            ["value.style.fill", "value.style.stroke"]
-        );
-    }
-    for (from, to, key) in [
-        ("circle r=2", "circle r=\"50%\"", "value.style.r"),
-        ("circle r=2", "circle r=2 cx=\"50%\"", "value.style.cx"),
-        ("circle r=2", "circle r=2 cy=\"50%\"", "value.style.cy"),
-        (
-            "\"red\"",
-            "(hot ? \"red\" : \"blue\")",
-            "value.style.stop_color",
-        ),
-        ("=0.5", "=(hot ? 1 : 0)", "value.style.stop_opacity"),
+    for host in [
+        AdmissionHost::Portable,
+        AdmissionHost::UIKit,
+        AdmissionHost::AppKit,
+        AdmissionHost::AndroidCanvas,
     ] {
-        assert_eq!(
-            missing(&source.replace(from, to), AdmissionHost::UIKit),
-            [key],
-            "{to}"
+        let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+        assert!(
+            !report.missing.contains_key("routes.render.cached"),
+            "unexpected refusal on host: {:?}",
+            report.missing
         );
+        assert_eq!(report.used.get("routes.render.cached"), Some(&1));
     }
 }

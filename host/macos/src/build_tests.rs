@@ -249,7 +249,7 @@ component App:
   action send:
     draft = ""
   action receive(e: DragEvent):
-    draft = e.files.join(",")
+    draft = e.files.map(f => f.name).join(",")
   view:
     column dropAccept="x-exact/file" drop=receive:
       audio "assets/song.mp3" controls=true
@@ -364,6 +364,38 @@ fn smoothed_text_typechecks_without_a_field() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn buttons_in_the_designs_accent_typecheck_without_an_accent_color() {
+    let dir = tempfile::tempdir().unwrap();
+    let forma = "forma tint\n\ntheme\n  AccentColor = light-dark(#0b6b3a, #7fe0a8)\n";
+    fs::write(dir.path().join("app.forma"), forma).unwrap();
+    for style in ["filled", "prominent-glass"] {
+        let source =
+            format!("component App:\n  view:\n    button \"Go\" buttonStyle=\"{style}\"\n");
+        fs::write(dir.path().join("app.contract"), source).unwrap();
+        let app = super::compile_presented_app(dir.path(), None, false).unwrap();
+        let mut config = super::MacosAppConfig::defaults_for("Tint");
+        let selected = app.select(&mut config, true);
+        assert!(selected.button_tint && !selected.scene_admission, "{style}");
+        typecheck_host(&config, selected);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn moving_dashes_typecheck_and_reach_the_view() {
+    let config = super::MacosAppConfig::defaults_for("Strokes");
+    let source = include_str!("../../../vector/tests/dashes/app.contract");
+    let plan = contract::compile(source).unwrap();
+    let selected = super::select_for_plan(&plan, &config, true);
+    let (_, links) = super::emit_links(&selected);
+    for call in ["vecView.setDashOffset(node, ", "vecView.setDashes(node, "] {
+        assert!(links.contains(call), "{call}");
+    }
+    typecheck_host(&config, selected);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn image_events_links_typecheck_with_host_sources() {
     let (config, selected) = image_events_release();
     typecheck_host(&config, selected);
@@ -417,10 +449,8 @@ fn typecheck_host(config: &super::MacosAppConfig, selected: super::SelectedPlan)
         ])
         .arg(super::swift_target_triple(&config.minimum_os))
         .args(super::swift_imports(&work))
+        .args(super::swift_defines(&selected))
         .args(super::host_sources(&selected, &work, false));
-    if selected.captured.is_some_and(|c| c.shown) {
-        compile.args(["-D", "CAPTURED_SHOWN"]);
-    }
     let output = compile.output().unwrap();
     assert!(
         output.status.success(),
@@ -866,9 +896,14 @@ fn compiled_plan_and_app_bindings_decide_reuse() {
     let (compatible, report) = requirements(&app, &config, dir, false);
     assert!(compatible, "{report}");
     assert!(requirements(&app, &config, dir, true).1["missing"] == serde_json::json!(["worlds"]));
-    for file in ["app.ts", "delivery.json"] {
-        fs::write(dir.join(file), "").unwrap();
-        assert!(!requirements(&app, &config, dir, false).0);
+    let actor = r#"{"app":{"id":"org.example.hello","name":"Hello"},"dataActor":{"scope":"session-reset","sources":["notes"]}}"#;
+    for (file, text, binding) in [
+        ("delivery.json", "", "delivery"),
+        ("app.json", actor, "data_actor"),
+    ] {
+        fs::write(dir.join(file), text).unwrap();
+        let (_, report) = requirements(&app, &config, dir, false);
+        assert_eq!(report["missing"], serde_json::json!([binding]));
         fs::remove_file(dir.join(file)).unwrap();
     }
     config.store = true;
@@ -963,16 +998,17 @@ fn missing_native_features_prevent_reuse() {
     assert!(host.video);
     assert!(host.dialog_commands);
     assert!(host.field_selection);
-    assert!(!host.archive_plan.delivery_check);
+    assert_eq!(host.archive_plan.uikit, Default::default());
     assert!(host.archive_plan.appkit_host);
     assert!(host.capabilities().contains("core.bound_path"));
     assert!(host.capabilities().contains("core.select_control"));
     assert!(host.capabilities().contains("vector_metrics"));
+    assert!(host.capabilities().contains("vector_dashes"));
     let mut app = host.clone();
     app.dialog_commands = false;
     assert!(app.capabilities().is_subset(&host.capabilities()));
     app.prepare_editor = true;
-    app.archive_plan.clipboard_writer = true;
+    app.archive_plan.wakelock = true;
     app.archive_plan.mac_table = true;
     let missing = app
         .capabilities()
@@ -981,8 +1017,11 @@ fn missing_native_features_prevent_reuse() {
         .collect::<Vec<_>>();
     assert_eq!(
         missing,
-        ["core.clipboard_writer", "core.mac_table", "prepare_editor"]
+        ["core.mac_table", "core.wakelock", "prepare_editor"]
     );
+    assert!(app.widen(&crate::MacosAppConfig::defaults_for("trial")));
+    assert_eq!(app.archive_plan.uikit, Default::default());
+    assert!(app.capabilities().contains("core.mac_table"));
     app.reader_navigations.push(1);
     assert!(app.capabilities().contains("reader"));
 }
@@ -1277,7 +1316,7 @@ module:
 component App:
   mutation result as shape Inspection
   action receive(EVENT):
-    let path = match PATHS.at(0) { case some(f) => f, case none => "" }
+    let path = match FILES.at(0) { case some(f) => f.path, case none => "" }
     if path != "":
       send result = inspect(path=path)
   view:
@@ -1285,19 +1324,14 @@ component App:
 "#;
     let drop = "view dropAccept=\"x-exact/file\" drop=receive:\n      text \"Inspect\"";
     let input = "input type=\"file\" change=receive aria-label=\"Inspect\"";
-    for (event, paths, view, scope) in [
+    for (event, files, view, scope) in [
         ("event: DragEvent", "event.files", drop, "app:/data"),
         ("event: DragEvent", "event.files", drop, "app:/tmp"),
-        (
-            "files: Picked[]",
-            "files.map(f => f.path)",
-            input,
-            "app:/tmp",
-        ),
+        ("files: Picked[]", "files", input, "app:/tmp"),
     ] {
         let source = source
             .replace("EVENT", event)
-            .replace("PATHS", paths)
+            .replace("FILES", files)
             .replace("VIEW", view);
         fs::write(app.join("app.contract"), source).unwrap();
         let manifest = serde_json::json!({

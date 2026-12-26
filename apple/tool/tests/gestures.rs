@@ -16,6 +16,12 @@ fn list_selection_tracks_keys_across_recycling() -> Result<()> {
 }
 
 #[test]
+#[ignore = "selects one row at a time with real touches on an owned iOS simulator"]
+fn one_optional_key_selects_one_row() -> Result<()> {
+    drag_test("gestures/one-key", "one-key", "testOneKey")
+}
+
+#[test]
 #[ignore = "reverses and completes keyboard dismissal with real touches on the iOS simulator"]
 fn textarea_dismisses_the_keyboard_on_short_and_long_notes() -> Result<()> {
     drag_test("s2_textarea", "textarea-dismissal", "testTextAreaDismissal")
@@ -25,6 +31,16 @@ fn textarea_dismisses_the_keyboard_on_short_and_long_notes() -> Result<()> {
 #[ignore = "holds the keyboard part way down with real touches on an owned iOS simulator"]
 fn a_field_below_a_list_stays_on_the_keyboard_under_the_finger() -> Result<()> {
     drag_test("gestures/docked-field", "docked-field", "testDockedField")
+}
+
+#[test]
+#[ignore = "holds a swiped card part way with real touches on an owned simulator"]
+fn an_indicator_fades_under_the_finger_that_swipes_a_card() -> Result<()> {
+    drag_test(
+        "gestures/drag-timeline",
+        "drag-timeline",
+        "testDragTimeline",
+    )
 }
 
 #[test]
@@ -132,6 +148,16 @@ fn a_pager_beside_a_safe_area_rests_on_its_pages() -> Result<()> {
     )
 }
 
+#[test]
+#[ignore = "scrolls right-to-left rails to their ends with real touches on an owned simulator"]
+fn a_right_to_left_rail_reaches_its_last_card() -> Result<()> {
+    drag_test(
+        "gestures/right-to-left",
+        "right-to-left",
+        "testRightToLeftReachesItsEnd",
+    )
+}
+
 /// Runs the first test on the product and the second one, with its seed, on a development build.
 /// The second must fail with each of `refusals`.
 fn seeded_drag_test(app: &str, tests: [&str; 2], refusals: &[String]) -> Result<()> {
@@ -220,7 +246,13 @@ fn apple_gestures_commit_and_two_way_sync_in_uikit() -> Result<()> {
         )?);
     }
 
-    for name in ["spring-links", "map-overlay", "hold-press", "delete-rows"] {
+    for name in [
+        "spring-links",
+        "map-overlay",
+        "hold-press",
+        "delete-rows",
+        "lift-selection",
+    ] {
         let mut source = fixture.join(name).join("app.contract");
         let photo = include_bytes!("list/row_recycle/assets/card.png");
         if name == "spring-links" {

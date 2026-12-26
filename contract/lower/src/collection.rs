@@ -3,7 +3,7 @@
 //! carousel (LLP 1070 H2).
 use super::scroll_bounds::{flex_bounds, is_keyword, limits_height};
 use super::{err, tags, values::numeric_literal, LowerError, Lowerer};
-use contract_syntax::{Attr, Expr, Node, Span, TemplatePart};
+use contract_syntax::{Attr, Expr, IdCarrier, Node, Span, TemplatePart};
 use contract_types::{Scope, Ty};
 use exact_kernel_style::style::{
     calc, metrics::Column, relative, scale, theme, Dimension, StyleValue,
@@ -338,7 +338,7 @@ fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<(String, Expr, 
             return None;
         };
         let content = match (name, positional.as_slice()) {
-            ("text", [_]) => true,
+            ("text" | "strong", [_]) => true,
             ("image", [Expr::Str(s, _)]) => s == "symbol:reorder",
             ("image" | "text", _) => false,
             (_, args) => args.is_empty(),
@@ -357,7 +357,7 @@ fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<(String, Expr, 
         let Some((_, [title])) = part(node, "header", &[]) else {
             return false;
         };
-        text(title)
+        text(title) || matches!(part(title, "strong", &[]), Some((_, [])))
     }
     let size = |attrs: &[Attr], name| match literal(attrs, name)?.value {
         Expr::Number(n, _) if n.is_finite() => Some(n),
@@ -367,8 +367,8 @@ fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<(String, Expr, 
     if id.trim().is_empty()
         || size(attrs, "height")? < 44.
         || !matches!(
-            literal(attrs, "listStyle").and_then(string),
-            Some("grouped" | "inset-grouped")
+            crate::grouped::style("list", attrs),
+            Ok(Some("grouped" | "inset-grouped"))
         )
         || attrs.iter().any(|a| {
             a.written
@@ -931,11 +931,17 @@ impl Lowerer<'_> {
         };
         let shapes = &self.types.shapes;
         let kind = |t: &Ty| match t {
-            Ty::String | Ty::Enum(_) => Some("string"),
-            Ty::Number => Some("number"),
+            Ty::String | Ty::Enum(_) | Ty::Id(_, IdCarrier::String) => Some("string"),
+            Ty::Number | Ty::Id(_, IdCarrier::Number) => Some("number"),
             Ty::Bool => Some("bool"),
             _ => None,
         };
+        fn items(t: &Ty) -> Option<&Ty> {
+            match t {
+                Ty::List(item) | Ty::BoundedList(item, _) => Some(item),
+                _ => None,
+            }
+        }
         let bound = contract_types::infer(&keep.value, scope, shapes);
         let kept = match &bound {
             Ok(Ty::List(item) | Ty::BoundedList(item, _)) => match item.as_ref() {
@@ -953,15 +959,16 @@ impl Lowerer<'_> {
         let key_ty = inner.probe(key, shapes).ok();
         let keyed = key_ty.as_ref().and_then(kind);
         if keep.name == "bind" {
-            let keys = match &bound {
-                Ok(Ty::Option(t)) => Some(t.as_ref()),
-                Ok(t) => Some(t),
+            let key = match &bound {
+                Ok(Ty::Option(one)) if kind(one).is_some() => Some(one.as_ref()),
+                Ok(Ty::Option(many)) => items(many),
+                Ok(many) => items(many),
                 _ => None,
             };
-            let Some(Ty::List(item) | Ty::BoundedList(item, _)) = keys else {
+            let Some(item) = key else {
                 return err(
                     "lower-attr-type",
-                    "List `bind` needs a list of row keys or an optional list of row keys.",
+                    "List `bind` needs a list of row keys, an optional list of row keys, or an optional row key to select one row at a time.",
                     keep.span,
                 );
             };
@@ -972,7 +979,7 @@ impl Lowerer<'_> {
             {
                 return err(
                     "lower-attr-type",
-                    "Use the row's key type for the items in the list bound by `bind`.",
+                    "Use the row's key type for the keys in the state bound by `bind`.",
                     keep.span,
                 );
             }

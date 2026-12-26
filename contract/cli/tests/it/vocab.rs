@@ -494,9 +494,15 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("text-transform", "input", "text-transform=\"uppercase\""),
         ("selectionchange", "view", "selectionchange=done"),
         ("beforeinput", "view", "beforeinput=done"),
+        ("compositionstart", "view", "compositionstart=got"),
         ("compositionend", "view", "compositionend=got"),
         ("name", "view", "name=\"station\""),
         ("markup", "view", "markup=\"markdown\""),
+        (
+            "-exact-fallback-title",
+            "view",
+            r#"-exact-fallback-title="Close""#,
+        ),
         (
             "-exact-lift-shape",
             "view",
@@ -533,6 +539,11 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("rowspan", "view", "rowspan=2"),
         ("scope", "view", "scope=\"col\""),
         ("partition", "view", "partition=\"persist:work\""),
+        (
+            "messageOrigins",
+            "view",
+            r#"messageOrigins="https://pay.example.com""#,
+        ),
         ("zoom", "view", "zoom=1.5"),
         ("currententrychange", "view", "currententrychange=done"),
         ("navigatesuccess", "view", "navigatesuccess=done"),
@@ -714,7 +725,7 @@ fn no_name_prints_the_card_and_all_prints_every_table() {
         "persist",
         "negative `min` adds ± to `inputmode=\"decimal\"`",
         "symbol roles: back close",
-        "idioms (vocab <name>)",
+        "idioms (vocab)",
     ] {
         assert!(card.contains(want), "{want} missing:\n{card}");
     }
@@ -766,7 +777,7 @@ fn every_content_part_ends_with_one_working_call() {
         .filter_map(|l| l.strip_prefix("component "))
         .map(|name| name.trim_end_matches(':').trim_end_matches('{').trim())
         .collect();
-    assert_eq!(parts.len(), 9, "{parts:?}");
+    assert_eq!(parts.len(), 10, "{parts:?}");
     let dir = std::env::temp_dir().join(format!("exact-parts-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("app.contract");
@@ -816,9 +827,15 @@ fn every_content_part_ends_with_one_working_call() {
                 );
             }
         }
+        // `Count` goes in a link's row.
+        let place = if *part == "Count" {
+            "list listStyle=\"inset-grouped\"\n        section\n          link href=\"/\"\n            text \"Notes\"\n            "
+        } else {
+            ""
+        };
         // `press=toggle` and `press=pick(…)` name the author's own actions.
         let app = format!(
-            "use {part} from \"exact:content\"\n\ncomponent App\n  state running = false\n  state picked = \"\"\n  action toggle\n    running = !running\n  action pick(a: string)\n    picked = a\n  view\n    column\n      {call}\n"
+            "use {part} from \"exact:content\"\n\ncomponent App\n  state running = false\n  state picked = \"\"\n  action toggle\n    running = !running\n  action pick(a: string)\n    picked = a\n  view\n    column\n      {place}{call}\n"
         );
         std::fs::write(&path, &app).unwrap();
         let (compiled, warnings) = contract::compile_path_all_warned(&path, false);
@@ -909,6 +926,7 @@ fn the_grammars_words_each_answer_in_under_a_kilobyte() {
         "mutation",
         "stepper",
         "native-stepper",
+        "color-picker",
         "notfound",
         "members",
     ] {

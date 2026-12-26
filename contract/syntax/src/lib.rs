@@ -81,7 +81,7 @@ pub use parser::{
     is_launch, is_reserved, parse, parse_source, parse_source_all, parse_source_partial,
     parse_source_partial_raw, same_launch, Partial, SyntaxError,
 };
-pub use platform_arms::select_platform;
+pub use platform_arms::{platform_view, select_platform};
 pub use sequence::Sequence;
 pub use share::share_calls;
 pub use spans::VisitSpans;
@@ -198,6 +198,10 @@ pub const HOST_COMMANDS: &[&str] = &[
     "haptic",
     "openURL",
     "openWindow",
+    // `showPane("library")`, `hidePane("library")`: the list of a declared
+    // split, as its `minPane` and `maxPane` name it.
+    "showPane",
+    "hidePane",
     "load",
     // The browser reports entry and exit on the requested element through
     // `fullscreenchange`, including when the user leaves with Escape.
@@ -225,6 +229,8 @@ pub const HOST_COMMANDS: &[&str] = &[
     "navigate",
     "traverseHistory",
     "stopLoading",
+    // `replyMessage(e.id, text)` answers the document that sent the `FrameMessage` `e`.
+    "replyMessage",
     // @ref LLP 1020.002 D7 — WebDriver BiDi's `browsingContext.captureScreenshot`:
     // a picture of the frame's guest into an `app:/` file, answered by `capture=`.
     "captureScreenshot",
@@ -388,7 +394,8 @@ pub fn typed_event<'a>(event: &'a str, control: Option<&str>) -> &'a str {
     match event {
         "selectionchange" if ast::edits_text(control) => "fieldselection",
         "press" if control == Some("selection") => "selectionpress",
-        "navigate" if control == Some("iframe") => "framenavigate",
+        "navigate" if matches!(control, Some("iframe" | "iframe origins")) => "framenavigate",
+        "message" if control == Some("iframe origins") => "framemessage",
         "load" if control == Some("image") => "imageload",
         _ => event,
     }

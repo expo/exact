@@ -59,7 +59,7 @@ const val FIT_NONE = 3
 const val FIT_SCALE_DOWN = 4
 internal const val FIT_MASK = 7
 
-class SceneNode(var id: Int) : AtomNode() {
+class SceneNode(var id: Int) : AccessSetNode() {
     var generation: Int = 0
     var kind: Int = KIND_BOX
     var role: Int = 0
@@ -154,6 +154,10 @@ class SceneNode(var id: Int) : AtomNode() {
 
     // Platform-owned scroll state for scrollable containers.
     var scrollX: Float = 0f
+    var leftward = false
+    var travelX = 0f
+    /** How far the offset moved with the content since the scroller of the view started. */
+    var glideX = 0f
     var scrollY: Float = 0f
 
     // Cached HWUI display list for list rows and static panels.
@@ -204,10 +208,16 @@ class SceneNode(var id: Int) : AtomNode() {
     val canScrollX: Boolean get() = isScrollable && maxScrollX > 0.5f
     val canScrollY: Boolean get() = isScrollable && maxScrollY > 0.5f
 
+    fun resetScroll() {
+        scrollX = 0f; scrollY = 0f
+        leftward = false; travelX = 0f; glideX = 0f
+    }
+
     fun reset(newId: Int) {
         inputToken = null
         if (NATIVE_CONTROLS) nativeControl = false
         if (CONTEXT_MENUS) clearContext()
+        if (ACCESS_SETS) forgetAccessSet()
         layoutSample = null
         id = newId
         generation = 0; kind = KIND_BOX; role = 0; flags = 0; parentId = 0
@@ -217,6 +227,7 @@ class SceneNode(var id: Int) : AtomNode() {
         borderColorTop = 0; borderColorRight = 0; borderColorBottom = 0; borderColorLeft = 0
         radiusTL = 0f; radiusTR = 0f; radiusBR = 0f; radiusBL = 0f
         letterSpacing = 0f
+        if (TEXT_LANGUAGE) language = ""
         textColor = 0; fontSize = 0f; fontWeight = 400; fontFamily = 0; textFlags = 0; maxLines = 0; lineHeight = 0f
         textAlign = 0; opacity = 1f; objectFit = FIT_FILL
         clipEnabled = false; clipX = 0f; clipY = 0f; clipW = 0f; clipH = 0f
@@ -231,7 +242,7 @@ class SceneNode(var id: Int) : AtomNode() {
         gestureStyleMask = 0; gestureAuthoredTx = 0f; gestureAuthoredTy = 0f
         gestureAuthoredScale = 1f; gestureAuthoredRot = 0f; gestureAuthoredOpacity = 1f; gestureAuthoredHeight = 0f
         isReorderHandle = false; reorderHandleDisabled = false; reorderRowNode = 0; reorderListNode = 0
-        scrollX = 0f; scrollY = 0f; renderDirty = true
+        resetScroll(); renderDirty = true
         cachedLayout = null; cachedLayoutWidthPx = -1; singleLineState = 0; singleLineWidthPx = 0f
         cachedShader = null; cachedShaderBmp = null; cachedShaderW = -1f; cachedShaderH = -1f; cachedShaderFit = -1
     }
@@ -268,7 +279,7 @@ internal fun accessibilityClassNameOf(node: SceneNode): String = when (node.role
     ROLE_RADIO, ROLE_MENUITEM_RADIO -> "android.widget.RadioButton"
     ROLE_SLIDER -> "android.widget.SeekBar"
     ROLE_PROGRESSBAR -> "android.widget.ProgressBar"
-    ROLE_COMBOBOX, ROLE_SPINBUTTON -> "android.widget.Spinner"
+    ROLE_COMBOBOX, ROLE_SPINBUTTON -> if (SPINBUTTONS && node.hearsArrows) "android.widget.SeekBar" else "android.widget.Spinner"
     ROLE_TAB -> "android.widget.TabWidget"
     ROLE_LIST, ROLE_LISTBOX, ROLE_MENU -> "android.widget.ListView"
     ROLE_IMAGE -> "android.widget.ImageView"
@@ -382,11 +393,13 @@ internal fun SceneState.takeAutofocus(live: Set<Int>): Int? {
     }
 }
 
-internal class SavedScroll(
-    val gen: Int,
-    val x: Float,
-    val y: Float,
-)
+internal class SavedScroll(node: SceneNode) {
+    val gen = node.generation
+    val x = node.scrollX
+    val y = node.scrollY
+    val leftward = node.leftward
+    val travelX = node.travelX
+}
 
 // Only nodes with an authored position need a record. The requested value
 // stays independent of the clamped offset and any subsequent user swipe.
@@ -445,10 +458,22 @@ internal fun SceneNode.applyScrollBounds(saved: SavedScroll?, request: ScrollReq
     if (saved != null && saved.gen == generation) {
         scrollX = saved.x
         scrollY = saved.y
+        leftward = saved.leftward
+        travelX = saved.travelX
     }
     val beforeX = scrollX
     val beforeY = scrollY
-    if (request?.writeX == true) scrollX = checkNotNull(request.left)
+    // Content that continues to the left starts at its right end. An offset counts from the left
+    // edge, so keep the distance from that end.
+    val turned = flags and FLAG_LAYOUT_RTL != 0
+    if (turned != leftward || (turned && travelX != maxScrollX)) {
+        val distance = if (leftward) travelX - scrollX else scrollX
+        scrollX = if (turned) maxScrollX - distance else distance
+        glideX += scrollX - beforeX
+        leftward = turned
+    }
+    travelX = maxScrollX
+    if (request?.writeX == true) scrollX = checkNotNull(request.left) + if (turned) maxScrollX else 0f
     if (request?.writeY == true) scrollY = checkNotNull(request.top)
     scrollX = scrollX.coerceIn(0f, maxScrollX)
     if (!deferY || request?.writeY == true) scrollY = scrollY.coerceIn(0f, maxScrollY)
@@ -473,7 +498,7 @@ internal class ScrollOwner(node: SceneNode, val throughFade: Boolean = false, va
 // A distant write can leave all mounted rows outside the viewport. Queue
 // the owner so a reveal in this publication can still change its offset.
 internal fun SceneState.queueScrollWrites(
-    pending: LinkedHashMap<Int, ScrollOwner>?, root: Int,
+    pending: LinkedHashMap<Int, ScrollOwner>?, root: Int, onWrite: (SceneNode) -> Unit = {},
 ): LinkedHashMap<Int, ScrollOwner>? {
     var reports = pending
     for ((id, request) in scrollRequests ?: return reports) {
@@ -485,6 +510,7 @@ internal fun SceneState.queueScrollWrites(
         if (LIST_PLACEMENT && !node.reportsScrollX && placements.owns(node)) continue
         if (reports == null) reports = LinkedHashMap()
         reports[id] = ScrollOwner(node, settled = true)
+        onWrite(node)
     }
     return reports
 }
@@ -499,7 +525,7 @@ internal inline fun SceneState.walkScrollChain(
     var aboveModal = false
     while (true) {
         if (node.isCovered || ++depth > nodes.size || (node === start && node.inert)) return false
-        if (!captured && (node.opacity <= 0f || (node.inert && !aboveModal))) return false
+        if (!captured && (node.unseen || (node.inert && !aboveModal))) return false
         if (node.isDialogRoot && node.id != root) return false
         visit(node)
         if (root != 0 && node.id == root) return true

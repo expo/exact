@@ -6,7 +6,7 @@ use exact_plan::{Opcode, Plan, Stdlib, StrId};
 use exact_schema::{NodeType, PropId, StyleId};
 
 /// The styles that this host draws and the bitmap painter does not.
-const DRAWN: [StyleId; 20] = {
+const DRAWN: [StyleId; 21] = {
     use StyleId::*;
     [
         Translate,
@@ -31,6 +31,7 @@ const DRAWN: [StyleId; 20] = {
         UserSelect,
         PointerEvents,
         ColorScheme,
+        Mode,
     ]
 };
 
@@ -138,6 +139,7 @@ pub(super) fn admit(plan: &Plan) -> Result<(), String> {
         Opcode::Call => match Stdlib::from_wire(ins.args[0] as u8)? {
             Stdlib::Frame => Some("frame"),
             Stdlib::Measure => Some("measure"),
+            Stdlib::LangOf => Some("langOf"),
             _ => None,
         },
         _ => None,

@@ -63,8 +63,9 @@ component Note(id: string):
 ```
 
 - A guard also covers the routes indented under its route.
-- A sign-out clears what the root holds about the person and calls `reset` in the same action. The browser's Back then opens none of the last person's screens.
+- A sign-out clears what the root holds about the person and calls `reset` in the same action. The browser's Back then opens none of the last person's screens. `reset` also deletes every answer that `keep` stored, and public content is stored again when it next loads. On iOS, macOS and Android it does so from any window, also without a connection.
 - A guard chooses the screen and protects no data. The server must still check who asks before it answers.
+- If the guard reads a resource with `keep`, the last answer opens the guarded screen at the next launch and in a new window when the server cannot be reached. An answer 401 or 403 from the server deletes it, and the guard refuses. `reset` deletes it too. A state of the app, such as `locked`, does not: it starts at its declared value in the next window, which then opens the screen. Let the server or a sign-out with `reset` end the access.
 - Keep what a person types [where the next person cannot see it](forms.md).
 
 ## Configure sign-in
@@ -269,15 +270,15 @@ separately.
 
 ### Use another secret in a header
 
-On iOS, a request can use a second header such as `header "X-Device-Key" "{secret:device.key}"`. Declare `secret.keep device.key` in the app's data module. If you put the grant only in `app.json`, the compiler reports `app-auth-source-secret`. The grant lets the host read the secret. The value must already be in the Keychain when the request leaves.
+On iOS and macOS, a request can use a second header such as `header "X-Device-Key" "{secret:device.key}"`. Declare `secret.keep device.key` in the app's data module. If you put the grant only in `app.json`, the compiler reports `app-auth-source-secret`. The grant lets the host read the secret. The value must already be in the Keychain when the request leaves.
 
-In `app.ts`, export the grants as a single string literal, with one grant per line.
+On iOS, export the grants in `app.ts` as one plain string literal or one template without `${…}`, with one grant per line. The compiler also reports `app-auth-source-secret` if you build the value with `+`, `join` or a constant, or if it has a `clock` or `crypto.random` line.
 
 ```ts app.ts
 export const grants = "secret.keep device.key";
 ```
 
-If the app has no `app.ts` and uses a Rust data crate (`data/Cargo.toml`), return the literal from `grants()` in `data/src/lib.rs`.
+On macOS (which refuses `app.ts` in an account collection), or on iOS without `app.ts`, use a Rust data crate (`data/Cargo.toml`) and return the literal from `grants()` in `data/src/lib.rs`.
 
 ```rust data/src/lib.rs
 pub fn grants() -> &'static str {

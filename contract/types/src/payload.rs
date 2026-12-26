@@ -67,6 +67,7 @@ handlers! {
     // `preventDefault()` keeps it open.
     "beforeunload",
     "beforeinput",
+    "compositionstart",
     "compositionend",
     // `MIDIInput`'s event (LLP 1125 D8), heard as `beforeunload` is: by every
     // mounted element that declares it; it may hand its action a
@@ -75,9 +76,8 @@ handlers! {
     // DOM's `wheel`: a wheel's or a trackpad's scroll, and a pinch as a Control-held wheel;
     // it may hand its action a `WheelEvent`.
     "wheel",
-    // DOM's `drop` of files from outside: each a `doc:` handle in the `DragEvent` its action
-    // may take. `dragenter` and `dragleave` bracket a file drag over the node, with the same
-    // record.
+    // DOM's `drop` of files from outside: each a `Picked` in the `DragEvent` its action may
+    // take. `dragenter` and `dragleave` bracket a file drag over the node, with the same record.
     "drop",
     "dragenter",
     "dragover",
@@ -195,6 +195,7 @@ pub fn handler_payload(attr: &str) -> Option<&'static str> {
     match attr {
         "change"
         | "input"
+        | "compositionstart"
         | "compositionend"
         | "keydown"
         | "key"
@@ -237,6 +238,14 @@ impl Ty {
     pub fn list_action(params: &[Self]) -> bool {
         matches!(params, [Self::Record(name)] if name == "ListActionEvent")
     }
+
+    /// What `reorderdrop` supplies: the key of one row, or those of all the rows that move, and
+    /// the key of the row in front of which they land.
+    pub fn reorder_drop(params: &[Self]) -> bool {
+        let string = |ty: &Self| *ty == Self::String;
+        matches!(params, [item, Self::Option(before)] if string(before)
+            && (string(item) || matches!(item, Self::List(key) if string(key))))
+    }
 }
 
 /// Whether an action whose parameters are `params` (its bound arguments
@@ -277,11 +286,20 @@ fn payload(event: &str, control: Option<&str>) -> Vec<(&'static str, &'static st
         ("change" | "input", Some("range")) => one("value", "number", "the range's new `value`"),
         ("change" | "input", Some("file")) => one("files", "Picked[]", "the picked `files`"),
         ("change" | "input", Some("select")) => one("value", "string", "the select's new `value`"),
+        ("change", Some("select multiple")) => {
+            one("values", "string[]", "the chosen options' values")
+        }
+        ("compositionstart", _) => one(
+            "value",
+            "string",
+            "the field’s value before the composition",
+        ),
         ("compositionend", _) => one("value", "string", "the field’s settled value"),
         ("change" | "input", _) => one("value", "string", "the field's new `value`"),
         ("keydown" | "key" | "keycapture" | "keyup", _) => {
             one("key", "string", "the key's name, `key`")
         }
+        ("message", Some("iframe origins")) => Vec::new(),
         ("message", _) => one("data", "string", "the message's `data`"),
         ("error", _) => one("message", "string", "the error's `message`"),
         ("pictureinpictureerror", _) => one(
@@ -299,7 +317,7 @@ fn payload(event: &str, control: Option<&str>) -> Vec<(&'static str, &'static st
             "whether the element is now full screen",
         ),
         ("select", _) => one("selection", "MarkdownSelection", "the editor's `selection`"),
-        ("navigate", Some("iframe")) => Vec::new(),
+        ("navigate", Some("iframe" | "iframe origins")) => Vec::new(),
         ("navigate", _) => one("location", "string", "the location"),
         ("scroll", _) => numbers(&["scrollLeft", "scrollTop"]),
         ("resize", _) => numbers(&["width", "height"]),
@@ -439,7 +457,7 @@ pub fn handler_arity_message(
             declaration += &format!(", or {} for the selected range", declare(&declared));
         }
     }
-    if event == "navigate" && control != Some("iframe") {
+    if contract_syntax::typed_event(event, control) == "navigate" {
         return format!(
             "`navigate={name}` passes no arguments of its own, then the location (string) when the action takes one; declare {} or {}",
             declare(&[]),

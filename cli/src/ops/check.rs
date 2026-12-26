@@ -275,6 +275,15 @@ pub(super) fn for_hosts(
         }
     }
     if out.findings.len() > common {
+        // The refusal of one host stands for the warning that the others give about the same element.
+        let own = out.findings.split_off(common);
+        let refused = |d: &Diagnostic| {
+            let error = exact_diag::Severity::Error;
+            own.iter()
+                .any(|o| o.severity == error && o.range == d.range)
+        };
+        (out.findings).retain(|d| !(undescribed(d) && refused(d)));
+        out.findings.extend(own);
         if common == 0 {
             out.text.clear();
         }
@@ -340,6 +349,30 @@ pub(super) fn build_grant_warning(request: &Request) -> Option<Diagnostic> {
         .find(|d| d.error.id == "grant-stateless-fetch")?;
     let range = Range::in_text("app.ts", &source, export.range.start, export.range.end);
     Some(compiler_diagnostic(ids::CHECK_WARNING, &warning.error).range(range))
+}
+
+/// The images and dialogs that a build for a host other than the web only warns about, unless
+/// that build runs the full target check.
+pub(super) fn build_name_warnings(request: &Request) -> Vec<Diagnostic> {
+    let checks = request.host == Some("android")
+        || (request.host == Some("ios") && request.flag("release"))
+        || request.string("store-input").is_some()
+        || request.string("expect").is_some();
+    if checks || matches!(request.host, None | Some("web")) {
+        return Vec::new();
+    }
+    let mut check = request.clone();
+    check.host = None;
+    check.flags.insert("strict", false);
+    let (mut out, _) = check_source(&check, "app.contract", false, None);
+    out.findings.retain(undescribed);
+    out.findings
+}
+
+/// Whether the compiler warns here about an image or a dialog that nothing describes.
+fn undescribed(d: &Diagnostic) -> bool {
+    let id = d.actual.as_deref().unwrap_or_default();
+    contract_lower::undescribed(id.trim_matches(['[', ']'])).is_some()
 }
 
 fn compiler_diagnostic(id: Id, err: &contract::CompileError) -> Diagnostic {
@@ -426,8 +459,11 @@ fn check_report(
     let admission_plan = host.and_then(|host| {
         // A named target checks grants again after selecting the account product.
         // Keep the original error unless admission supplies a more specific refusal.
+        // The web publisher reports an image or dialog that nothing describes with its own fix.
         let blocks_admission = |d: &contract::CheckDiagnostic| {
-            !d.error.is_warning() && d.error.id != "app-auth-source-secret"
+            !d.error.is_warning()
+                && d.error.id != "app-auth-source-secret"
+                && contract_lower::undescribed(&d.error.id).is_none()
         };
         if !report.ok && (preview || report.diagnostics.iter().any(blocks_admission)) {
             unchecked = request.host;
@@ -437,6 +473,8 @@ fn check_report(
         session.set_contract_overlay(&path, report.files[&report.file].as_str());
         if host == "web" {
             target_findings = exact_static_web::check_session(&path, session);
+            // The web refuses what the compile for no host only warns about.
+            (report.diagnostics).retain(|d| contract_lower::undescribed(&d.error.id).is_none());
             if !report.ok && target_findings.iter().any(is_error) {
                 report.diagnostics.retain(|d| d.error.is_warning());
             }
@@ -675,6 +713,18 @@ fn check_report(
                 findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual(key));
             }
         }
+        let instead = match host {
+            "web" | "android" => None,
+            "ios" => Some("A world on iOS receives two fingers: name it in `apple.twoFingerWorlds` instead."),
+            _ => Some("A world there receives one pointer, which its game reads with `pointers()`: remove this key."),
+        };
+        if let Some(instead) =
+            instead.filter(|_| settings.is_some_and(|m| m["multiTouchWorlds"].get(0).is_some()))
+        {
+            let message =
+                format!("`multiTouchWorlds` in app.json is not supported on {host}. {instead}");
+            findings.push(Diagnostic::new(ids::CHECK_FINDING, message).actual("multiTouchWorlds"));
+        }
         let watch = map
             .admitted_manifest()
             .filter(|_| host == "ios" && request.flags.get("release") != Some(&true))
@@ -811,6 +861,8 @@ fn check_report(
                             .map(|_| exact_core_link::ANDROID_FILTER_REPAIR.into())
                     }
                     (_, "android", "prop.navigationDetent") => Some(ANDROID_DETENT.into()),
+                    // The repair for every other host follows.
+                    (_, "android", "value.style.fit") => None,
                     _ => exact_macos::format_refusal_guidance(k).1,
                 },
                 &mut findings,
@@ -1021,6 +1073,13 @@ fn check_report(
             if host == "ios" && !is_origin {
                 warned.extend(ios::development_styles(&plan, false));
                 sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
+            }
+            let account = (host == "ios" && is_origin)
+                .then(|| exact_apple_tool::build::one_account_window(&plan));
+            if let Some(message) = account.flatten() {
+                let mut warning = Diagnostic::new(ids::CHECK_WARNING, message);
+                warning.range = exact_apple_tool::build::collection_declaration_range(map);
+                findings.push(warning);
             }
             let warned = contract::by_message(warned).into_iter();
             for (sites, message) in warned.chain(sources.map(|why| ([].into(), why))) {

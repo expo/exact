@@ -21,6 +21,7 @@ mod clock;
 mod container;
 mod contrast;
 mod counts;
+pub(crate) mod described;
 pub(crate) mod first_page;
 mod fixed_beside;
 mod geometry;
@@ -34,7 +35,7 @@ mod nested_header;
 mod parts;
 mod plain_field;
 mod required_header;
-mod roles;
+pub(crate) mod roles;
 mod root_replace;
 mod routeless_header;
 mod rows;
@@ -53,7 +54,7 @@ mod transform_drag;
 mod unheard_failure;
 pub(crate) mod visits;
 mod width;
-pub(crate) use width::horizontal_flex;
+pub(crate) use width::{horizontal_flex, rows};
 
 /// At most this many warnings from one compile, and then a line that counts the rest. A blank
 /// SF Symbol's uses, `forma-unreachable` and colours that stay one scheme follow, each site
@@ -66,19 +67,31 @@ pub const MAX_WARNINGS: usize = 20;
 pub(crate) fn refusals_view(
     file: &contract_syntax::File,
     expanded: &contract_syntax::Expanded,
-) -> Vec<LowerError> {
-    let mut refused = names::refusals(file, expanded);
+    platform: Option<&str>,
+) -> (Vec<LowerError>, Vec<described::Finding>) {
+    let (mut refused, described) = names::refusals(file, expanded);
     refused.extend(required_header::refusals(&expanded.root.view, file));
-    refused
+    refused.extend(crate::grouped::count::refusals(expanded, file, platform));
+    (refused, described)
 }
 
 /// Every warning the checked file earns on `platform`, in source order of its checks.
 pub fn warnings(checked: &Checked<'_>, platform: Option<&'static str>) -> Vec<LowerError> {
     let cx = crate::cx::LowerCx {
         shortcut_platform: platform,
+        named_host: platform,
         ..Default::default()
     };
     with_text_styles(&cx, checked, &TextStyles::new(), Vec::new())
+}
+
+/// An element's attributes over the rows of its class.
+pub(crate) fn class_rows(
+    attrs: &[contract_syntax::Attr],
+    styles: &[contract_syntax::StyleDecl],
+) -> Vec<contract_syntax::Attr> {
+    let rows = width::rows(attrs, styles).unwrap_or_default();
+    rows.into_iter().cloned().collect()
 }
 
 pub(crate) use text_styles::TextStyles;
@@ -90,8 +103,11 @@ pub(crate) fn with_text_styles(
     mut out: Vec<LowerError>,
 ) -> Vec<LowerError> {
     let root = &checked.expanded.root;
-    let controlled = roles::controlled(checked);
-    routeless_header::check(checked, &mut out);
+    let controlled = roles::controlled(&root.view);
+    let ios = crate::icons::concerns_ios(cx);
+    if ios {
+        routeless_header::check(checked, &mut out);
+    }
     // Track the navigation root (the outermost `navigationKey`) and its `navigationBack`.
     crate::menu_rows::notes(&root.view, &mut out);
     crate::symbols::tints(&root.view, checked.file, lowered, &mut out);
@@ -100,9 +116,6 @@ pub(crate) fn with_text_styles(
     let (mut seen, mut platform) = (BTreeSet::new(), Vec::new());
     let mut symbols = crate::symbols::Seen::new();
     let mut transform_drag = false;
-    let shipped = crate::icons::shipped(cx);
-    // `fixed_beside` is about the bar that iOS draws. An app without a manifest can ship there.
-    let ios = shipped.is_empty() || shipped.iter().any(|t| t.name == "ios");
     while let Some((node, in_root, back)) = stack.pop() {
         match node {
             Node::Element {
@@ -144,16 +157,17 @@ pub(crate) fn with_text_styles(
                 let route = in_root && keyed && !has(attrs, "navigationBack");
                 // A route that says it has no bar (LLP 1115.000 D5.2) draws its header as written.
                 let no_bar = literal(attrs, "navigationBar") == Some("none");
-                if route && !no_bar {
+                if ios && route && !no_bar {
                     let styles = &checked.file.styles;
                     header_bar::route_header(children, &[], styles, &mut out);
                     nested_header::nested_header(children, &mut out);
-                    if ios {
-                        fixed_beside::fixed_beside((tag, attrs), children, styles, &mut out);
-                    }
+                    fixed_beside::fixed_beside((tag, attrs), children, styles, &mut out);
                 }
-                if let (true, Some(name)) = (route, back) {
+                if let (true, Some(name)) = (ios && route, back) {
                     drawn_back(attrs, children, name, &mut out);
+                }
+                if ios && fresh {
+                    tabs::above_tabs(children, &checked.file.styles, &mut out);
                 }
                 if literal(attrs, "role") == Some("tablist") {
                     tabs::single_tab(node, &mut out);
@@ -247,6 +261,7 @@ pub(crate) fn with_text_styles(
     out.extend(platform);
     crate::control_roles::unreachable(cx, &root.view, &checked.file.styles, &mut out);
     crate::style_hosts::undrawn(cx, &root.view, &checked.file.styles, &mut out);
+    crate::style_hosts::wrapped_text_fit(cx, &root.view, &checked.file.styles, &mut out);
     one_scheme(
         root,
         &checked.file.styles,

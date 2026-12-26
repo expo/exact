@@ -160,6 +160,7 @@ component App:
     manifest["grants"] = serde_json::json!([
         "device.health-read",
         "device.health-write",
+        "device.health-background",
         "device.photos-add",
         // No module requires it, so its container is not read.
         "device.cloudkit purpose.sync"
@@ -174,6 +175,10 @@ component App:
         ("device.health-read", true),
         ("device.health-write", true),
         ("device.health-read\n  requires device.health-write", true),
+        (
+            "device.health-read\n  requires device.health-background",
+            true,
+        ),
         ("device.photos-add", false),
     ] {
         fs::write(
@@ -193,6 +198,11 @@ component App:
         assert_eq!(
             product["signing_inputs"]["entitlements"].get(key),
             health.then_some(&serde_json::Value::Bool(true))
+        );
+        assert_eq!(
+            xml.contains(&format!("<key>{key}.background-delivery</key><true/>")),
+            required.ends_with("background"),
+            "{required}"
         );
     }
     manifest["grants"] = serde_json::json!(["device.cloudkit iCloud.org.example.shared"]);
@@ -214,6 +224,35 @@ component App:
         ("container-environment", "Development".into()),
     ] {
         assert_eq!(signed[format!("com.apple.developer.icloud-{key}")], value);
+    }
+    // A second grant adds to the lists that both sign.
+    manifest["grants"] = serde_json::json!([
+        "device.cloudkit iCloud.org.example.shared",
+        "device.icloud-documents iCloud.org.example.books"
+    ]);
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  requires device.cloudkit\n  requires device.icloud-documents\n  async read() -> string\n",
+    )
+    .unwrap();
+    let product: serde_json::Value =
+        serde_json::from_slice(&fs::read(run().unwrap().product_path).unwrap()).unwrap();
+    let signed = &product["signing_inputs"]["entitlements"];
+    let (books, shared) = ("iCloud.org.example.books", "iCloud.org.example.shared");
+    for (key, value) in [
+        (
+            "icloud-services",
+            serde_json::json!(["CloudDocuments", "CloudKit"]),
+        ),
+        (
+            "icloud-container-identifiers",
+            serde_json::json!([books, shared]),
+        ),
+        ("icloud-container-environment", "Development".into()),
+        ("ubiquity-container-identifiers", serde_json::json!([books])),
+    ] {
+        assert_eq!(signed[format!("com.apple.developer.{key}")], value);
     }
     fs::create_dir(app.path().join("worlds")).unwrap();
     let ipa = fs::read(&path).unwrap();
@@ -389,6 +428,63 @@ fn seeded_shared_keychain_groups_keep_each_bundles_default_first() {
                 assert_eq!(target.keychain_access_groups, expected);
             }
         }
+    }
+}
+
+#[test]
+fn seeded_app_groups_reach_the_app_and_its_extensions() {
+    use exact_apple_stamp::plist::Entitlements;
+    use serde_json::json;
+
+    let app = TempDir::new().unwrap();
+    let id = "org.example.store";
+    let manifest = |host: &str, groups| json!({"app":{"id":id,"name":"Test"},"host":{(host):{"appGroups":groups}}});
+    let shared = "group.org.example.shared";
+    for groups in [
+        json!(shared),
+        json!(["org.example.shared"]),
+        json!(["group."]),
+        json!(["group.*"]),
+        json!([shared, shared]),
+    ] {
+        write_hello_app(app.path(), manifest("ios", groups));
+        let error = contract::Manifest::read(app.path()).unwrap_err();
+        assert!(error.contains("/host/ios/appGroups"), "{error}");
+    }
+    for host in [
+        "android", "macos", "linux", "windows", "tvos", "watchos", "web",
+    ] {
+        write_hello_app(app.path(), manifest(host, json!([shared])));
+        let error = contract::Manifest::read(app.path()).unwrap_err();
+        assert!(
+            error.contains(&format!("/host/{host}/appGroups"))
+                && error.contains("host.ios.appGroups"),
+            "{error}"
+        );
+    }
+    let entitlement = "com.apple.security.application-groups";
+    let inbox = format!("group.{id}.share");
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let plain = development_plan(app.path(), sdk, manifest("ios", json!([])));
+        assert!(plain.stampable && !plain.entitlements.contains(entitlement));
+        let plan = development_plan(app.path(), sdk, manifest("ios", json!([shared])));
+        assert!(plan.entitlements.contains(&format!(
+            "<key>{entitlement}</key><array><string>{shared}</string></array>"
+        )));
+        // A Simulator template cannot gain the entitlement sections.
+        assert_eq!(plan.stampable, sdk == SdkTarget::Device);
+        assert_eq!(plan.module_link, sdk == SdkTarget::Simulator);
+
+        let mut source = contract::Manifest::read(app.path()).unwrap();
+        source.json["share_target"] = json!({"action":"/"});
+        source.json["host"]["ios"]["appGroups"] = json!([shared, inbox]);
+        let grants = Entitlements::new(&source, id, sdk, true, false, false);
+        assert_eq!(grants.application_groups, [inbox.as_str(), shared]);
+        let share = grants.share_extension(&source);
+        assert_eq!(share.application_groups, grants.application_groups);
+        let widget = grants.widget_extension(&source);
+        assert_eq!(widget.application_groups, [shared, inbox.as_str()]);
+        assert!(grants.watch_app(&source).application_groups.is_empty());
     }
 }
 

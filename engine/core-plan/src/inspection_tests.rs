@@ -37,12 +37,10 @@ fn inspection_keeps_solver_caption_and_binding_refusals_in_wire_order() {
     assert_eq!(
         report.missing,
         [
-            ("layout.button-text-direction", 2),
             ("layout.solver.flex", 1),
             ("layout.solver.grid", 1),
             ("style-binding.computed", 1),
             ("style-binding.control-inheritance", 1),
-            ("value.style.press_haptic", 1),
         ]
         .into_iter()
         .map(|(key, n)| (key.to_owned(), n))
@@ -52,10 +50,6 @@ fn inspection_keeps_solver_caption_and_binding_refusals_in_wire_order() {
         .map(|i| (Binding(BindingsId(i)), "style-binding.implied".to_owned()))
         .into();
     expected.extend([
-        (
-            NodeBinding(NodesId(2), BindingsId(9)),
-            "value.style.press_haptic".to_owned(),
-        ),
         (
             NodeBinding(NodesId(4), BindingsId(12)),
             "style-binding.computed".to_owned(),
@@ -121,7 +115,6 @@ fn repeated_caption_styles_keep_the_same_verdict_across_binding_pages() {
             })
             .unwrap();
         assert!(report.missing.is_empty(), "{:?}", report.missing);
-        assert_eq!(report.used["layout.button-text-direction"], 2);
         (report.used, sites)
     };
     // The same declarations can be referenced on either side of a page boundary.
@@ -229,6 +222,58 @@ fn repeated_boxes_replay_gaps_and_distinguish_nested_images() {
         Some(&133),
         "all 130 distinct text literals plus button caption and 2 arm texts must be counted"
     );
+}
+
+/// Every host admits a button under a fixed direction. Android also reads the direction that a
+/// native button has now.
+#[test]
+fn only_android_admits_a_native_button_under_a_computed_direction() {
+    use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, Portable, UIKit};
+    let compile = |direction: &str, control: &str| {
+        let source = format!(
+            "component App:\n  state on = true\n  view:\n    view direction={direction}:\n      {control}\n"
+        );
+        contract::compile(&source).unwrap()
+    };
+    let (fixed, computed) = (r#""rtl""#, r#"(on ? "rtl" : "ltr")"#);
+    let (button, field) = (r#"button "Next""#, r#"input value="" aria-label="Name""#);
+    // `with style` puts the direction on the button and on its caption.
+    let own = compile(
+        fixed,
+        &format!("with style(direction={computed}):\n        {button}"),
+    );
+    // Contract takes only a literal `appearance`, so make a computed one from that direction.
+    let mut own_appearance = own.clone();
+    let is_computed = |row: &exact_plan::BindingsRow| {
+        row.is_style(vocab::StyleId::Direction) && row.direct_text(&own).is_none()
+    };
+    for row in own_appearance.bindings.to_mut().iter_mut() {
+        if is_computed(row) {
+            row.id = vocab::StyleId::Appearance as u16;
+        }
+    }
+    let inheritance = "style-binding.control-inheritance";
+    let refused = |host, plan: &Plan| {
+        let missing = DYNAMIC.admit_on(host, plan, |_, _| {}).unwrap().missing;
+        if missing.contains_key(inheritance) {
+            return true;
+        }
+        assert!(missing.is_empty(), "{missing:?}");
+        false
+    };
+    for host in [AndroidCanvas, AndroidHybrid] {
+        for direction in [fixed, computed] {
+            assert!(!refused(host, &compile(direction, button)));
+        }
+        assert!(refused(host, &compile(computed, field)));
+        assert!(!refused(host, &own));
+        assert!(refused(host, &own_appearance));
+    }
+    for host in [UIKit, AppKit, Gtk, Portable] {
+        assert!(!refused(host, &compile(fixed, button)));
+        assert!(refused(host, &compile(computed, button)));
+        assert!(refused(host, &own));
+    }
 }
 
 #[test]

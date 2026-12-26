@@ -30,5 +30,4 @@ function routeCommit(){publishing++;try{/*commit-blur{*//*}else{*/if(publishing>
   traversing='install';
   /*document-scroll{*/routePagesLeft=new WeakSet(routePages());
   /*}else{*//*}document-scroll*/patch(r,prepared);
-}/*}else{*//*}continuation*//*tabs{*//*document-scroll{*/
-if(tabChanged&&now.length>1)routePagesLeft=null;/*}else{*//*}document-scroll*//*}else{*//*}tabs*/
+}/*}else{*//*}continuation*/

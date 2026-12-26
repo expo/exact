@@ -29,6 +29,8 @@ mod tests;
 #[cfg(feature = "vulkan")]
 mod vulkan;
 #[cfg(feature = "vulkan")]
+pub use game::Spirv;
+#[cfg(feature = "vulkan")]
 pub use vulkan::{SpirvValidator, bake_vulkan};
 
 // The translator's HLSL back end is built for Windows targets only, where the compiler and
@@ -38,8 +40,11 @@ mod dxil;
 #[cfg(target_os = "windows")]
 pub use dxil::{DxilCompiler, bake_dxil, translate_dxil};
 
+mod platform;
+pub use platform::{PlatformShader, ShaderPlatform, bake_platform};
+
 mod surface;
-pub use surface::{REFUSED, bake_surface, write_surfaces};
+pub use surface::{Call, REFUSED, bake_surface, write_surfaces};
 
 mod game;
 pub use game::{GameShaderLedger, GameTarget, ShaderRequest, bake_game};

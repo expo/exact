@@ -204,8 +204,9 @@ test('wheel actions preserve units and only a mounted, zoomed editor asks before
 const picture = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 /** Publishes the app for release and for development, and checks the page of each.
- * In Chromium the check must refuse the release page with each seeded fault. */
-async function published(contract, check, implementation, seeds = [], {module = 'modules/web/index.mjs', init, grants = []} = {}) {
+ * In Chromium the check must refuse the release page with each seeded fault.
+ * `host` is a page that embeds the release build. */
+async function published(contract, check, implementation, seeds = [], {module = 'modules/web/index.mjs', init, grants = [], host} = {}) {
   const app = mkdtempSync(join(tmpdir(), 'exact-field-events-'));
   let owned;
   try {
@@ -220,7 +221,7 @@ async function published(contract, check, implementation, seeds = [], {module = 
     writeFileSync(join(app, 'app.contract'), contract);
     writeFileSync(join(app, 'a.pdf'), 'x');
     owned = await suiteBrowser(engine);
-    const sites = await Promise.all([[], ['--dev']].map(async flags => {
+    const sites = await Promise.all((host ? [['--embed']] : [[], ['--dev']]).map(async flags => {
       const site = join(app, `site${flags}`);
       const build = Bun.spawn([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, ...flags],
         {stdout: 'pipe', stderr: 'pipe'});
@@ -229,6 +230,7 @@ async function published(contract, check, implementation, seeds = [], {module = 
       return site;
     }));
     // The pages share one clipboard, so they take turns.
+    const entry = host ? '/index.js' : '/index.html';
     const visit = async (site, seed) => {
       const context = await owned.newContext(
         engine === 'chromium' ? {permissions: ['clipboard-read', 'clipboard-write']} : {});
@@ -238,9 +240,11 @@ async function published(contract, check, implementation, seeds = [], {module = 
       if (init) await page.addInitScript(init);
       await page.route('https://app.test/**', route => {
         const {pathname} = new URL(route.request().url());
-        const path = join(site, pathname === '/' ? 'index.html' : pathname);
-        if (!seed || pathname !== '/') return route.fulfill({path});
-        return route.fulfill({contentType: 'text/html', body: replaceOnce(readFileSync(path, 'utf8'), ...seed)});
+        if (host && pathname === '/') return route.fulfill({contentType: 'text/html', body: host});
+        const name = pathname === '/' ? '/index.html' : pathname, path = join(site, name);
+        if (!seed || name !== entry) return route.fulfill({path});
+        const contentType = host ? 'text/javascript' : 'text/html';
+        return route.fulfill({contentType, body: replaceOnce(readFileSync(path, 'utf8'), ...seed)});
       });
       try {
         await page.goto('https://app.test/');
@@ -250,7 +254,7 @@ async function published(contract, check, implementation, seeds = [], {module = 
     };
     for (const site of sites) await visit(site);
     for (const seed of engine === 'chromium' ? seeds : []) {
-      expect(readFileSync(join(sites[0], 'index.html'), 'utf8').split(seed[0]), seed[0]).toHaveLength(2);
+      expect(readFileSync(join(sites[0], entry), 'utf8').split(seed[0]), seed[0]).toHaveLength(2);
       expect(await visit(sites[0], seed).then(() => 'accepted', () => 'refused'), seed[0]).toBe('refused');
     }
   } finally {
@@ -302,7 +306,9 @@ test('paste reaches the action before the field, and files stay out of the field
       const clipboardData = new DataTransfer();
       for (const name of names) clipboardData.items.add(new File(['x'], name));
       for (const type in data) clipboardData.setData(type, data[type]);
-      const event = new ClipboardEvent('paste', {clipboardData, bubbles: true, cancelable: true});
+      // Firefox ignores `clipboardData` in the constructor. In a real paste it gives the files.
+      const event = new ClipboardEvent('paste', {bubbles: true, cancelable: true});
+      Object.defineProperty(event, 'clipboardData', {value: clipboardData});
       node.dispatchEvent(event);
       return event.defaultPrevented;
     }, [names, data]);
@@ -361,7 +367,7 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
     log = log + "-" + zone
     over = false
   action receive(zone: string, e: DragEvent):
-    log = log + "!" + zone + e.files.join(",")
+    log = log + "!" + zone + e.files.map(f => f.path + " " + f.type + " " + f.size.toString()).join(",")
   action clear:
     log = ""
   view:
@@ -417,7 +423,7 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
     await drag('dragOver', 'edge', 5, 5);
     await drag('dragOver', 'child', 5, 5);
     await drag('drop', 'child', 5, 5);
-    await logged(String.raw`\+outer\+inner@\S+F0-outer!innerpicked:a\.pdf`);
+    await logged(String.raw`\+outer\+inner@\S+F0-outer!innerpicked:a\.pdf application/pdf \d+`);
     const text = {items: [{mimeType: 'text/plain', data: 'words'}], files: []};
     await drag('dragEnter', 'child', 5, 5, text);
     await drag('dragOver', 'inner', 12, 150, text);
@@ -431,6 +437,165 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
     ['drops ? path : []', 'path'],
     ["if (!e.dataTransfer?.types.includes('Files')) return;", ''],
   ]);
+}, 60000);
+
+const named = `export const implementation = () => ({
+  pickFiles: files => Array.from(files, f => ({path: 'picked:' + f.name, name: f.name, type: f.type, size: f.size, width: 7})),
+});`;
+
+test('a drop target takes what its list names, and the page keeps the other files', async () => {
+  await published(`fn told(files: Picked[]) -> string = files.map(f => f.path + "|" + f.name + "|" + f.type + "|" + f.size.toString() + "|" + (f.width ?? 0).toString() + "|" + (f.height ?? 0).toString()).join(",")
+
+component App:
+  state log = ""
+  action note(what: string):
+    log = log + what + ";"
+  action picked(files: Picked[]):
+    log = log + told(files)
+  action got(zone: string, e: DragEvent):
+    log = log + "!" + zone + " " + told(e.files) + e.items.map(i => i.index.toString() + i.type + "=" + i.data).join(",")
+  action clear:
+    log = ""
+  view:
+    column gap=8:
+      column testId="outer" padding=12 dropAccept=" Image/*, .CSV" dragenter=note("+outer") dragleave=note("-outer") drop=got("outer"):
+        text "Pictures and tables" testId="edge"
+        column testId="inner" dropAccept="application/pdf" dragenter=note("+inner") dragleave=note("-inner") drop=got("inner"):
+          text "Documents"
+      column testId="words" dropAccept="text/plain, text/uri-list" dragenter=note("+words") dragleave=note("-words") drop=got("words"):
+        text "Words"
+        input aria-label="Name"
+        column testId="any" drop=got("any"):
+          text "Any file"
+      column testId="both" dropAccept="text/plain,.txt" drop=got("both"):
+        text "Words and files"
+      text "Beside" testId="beside"
+      input type="file" aria-label="Upload" change=picked
+      text log testId="log"
+      button "Clear" press=clear
+`, async page => {
+    const png = ['a.PNG', 'image/png'], csv = ['a.CSV', ''], pdf = ['a.pdf', 'application/pdf'], txt = ['a.txt', 'text/plain'];
+    // Whether the page takes the drag, and what the cursor says.
+    const drag = (type, target, files, texts = {}) => page.locator(target).evaluate((node, [type, files, texts]) => {
+      const dataTransfer = new DataTransfer();
+      for (const [name, type] of files) dataTransfer.items.add(new File(['abc'], name, {type}));
+      for (const [type, text] of Object.entries(texts)) dataTransfer.setData(type, text);
+      // A made transfer keeps no effect that a page sets.
+      Object.defineProperty(dataTransfer, 'dropEffect', {value: 'copy', writable: true});
+      const event = new DragEvent(type, {bubbles: true, cancelable: true, composed: true, dataTransfer});
+      node.dispatchEvent(event);
+      return [event.defaultPrevented, dataTransfer.dropEffect];
+    }, [type, files, texts]);
+    const id = name => `[data-testid=${name}]`;
+    const heard = async (target, ...offer) => {
+      const [, over] = [await drag('dragenter', target, ...offer), await drag('dragover', target, ...offer)];
+      const drop = await drag('drop', target, ...offer);
+      await page.waitForTimeout(30);
+      const log = await page.getByTestId('log').textContent();
+      await page.getByRole('button', {name: 'Clear'}).click();
+      return [over.join(), drop.join(), log];
+    };
+    const taken = 'true,copy', refused = 'true,none', left = 'false,copy';
+    const record = (name, type) => `picked:${name}|${name}|${type}|3|7|0`;
+    expect(await heard(id('edge'), [png])).toEqual([taken, taken, `+outer;!outer ${record(...png)}`]);
+    expect(await heard(id('edge'), [png, csv])).toEqual(
+      [taken, taken, `+outer;!outer ${record(...png)},${record(...csv)}`]);
+    // The browser tells no name during a drag, so an ending can only be checked at the drop.
+    expect(await heard(id('edge'), [png, pdf])).toEqual([taken, refused, '+outer;-outer;']);
+    // Nor does it know the type of every file.
+    expect(await heard(id('inner'), [['notes', '']])).toEqual([taken, refused, '+outer;+inner;-inner;-outer;']);
+    expect(await heard(id('inner'), [pdf, png])).toEqual([refused, refused, '']);
+    // The nearest target decides, and its refusal does not reach the one around it.
+    expect(await heard(id('inner'), [png])).toEqual([refused, refused, '']);
+    expect(await heard(id('inner'), [pdf])).toEqual([taken, taken, `+outer;+inner;-outer;!inner ${record(...pdf)}`]);
+    // A target around it hears nothing of a drag that it does not take itself.
+    expect(await heard(id('any'), [pdf])).toEqual([taken, taken, `!any ${record(...pdf)}`]);
+    const link = {'text/plain': 'Exact', 'text/uri-list': 'https://exact.example/'};
+    expect(await heard(id('words'), [], link)).toEqual(
+      [taken, taken, '+words;!words 0text/plain=Exact,1text/uri-list=https://exact.example/']);
+    expect(await heard(id('words'), [txt])).toEqual([refused, refused, '']);
+    expect(await heard(id('both'), [txt])).toEqual([taken, taken, `!both ${record(...txt)}`]);
+    expect(await heard(id('both'), [], {'text/plain': 'Exact'})).toEqual([taken, taken, '!both 0text/plain=Exact']);
+    expect(await heard(id('edge'), [], {'text/plain': 'Exact'})).toEqual([left, left, '']);
+    // A field keeps text, and the browser puts the file into the file input.
+    expect(await heard('[aria-label=Name]', [], {'text/plain': 'Exact'})).toEqual([left, left, '']);
+    expect(await heard('[aria-label=Name]', [txt])).toEqual([refused, refused, '']);
+    expect(await heard('[aria-label=Upload]', [png])).toEqual([left, left, '']);
+    expect(await heard(id('beside'), [png])).toEqual([refused, refused, '']);
+    expect(await heard('html', [png])).toEqual([refused, refused, '']);
+    expect(await heard('html', [], {'text/plain': 'Exact'})).toEqual([left, left, '']);
+    await page.getByLabel('Upload').setInputFiles({name: png[0], mimeType: png[1], buffer: Buffer.from('abc')});
+    await page.getByTestId('log').filter({hasText: 'picked:'}).waitFor();
+    expect(await page.getByTestId('log').textContent()).toBe(record(...png));
+  }, named, [
+    ['drops ??= fits;', 'drops ||= fits;'],
+    ['if (fits) path.push(n);', 'path.push(n);'],
+    ['if (taker && !dropFits(e, taker)) taker = null;', ''],
+    ['(e._drop??=n)===n&&', ''],
+    [' || !drop && !type', ''],
+    ["(e.target.closest ? e.target : e.target.parentElement).closest('input,textarea,[contenteditable]') ? [] :", ''],
+    ['.filter(token => !dropTexts.includes(token))', ''],
+    ["e.composedPath()[0].closest?.('input[type=file]')", 'false'],
+    ["e.dataTransfer.dropEffect = 'none';", ''],
+  ]);
+}, 60000);
+
+test('an embedded app leaves the files that are dropped outside it to its page', async () => {
+  await published(`component App:
+  state got = false
+  action take:
+    got = true
+  view:
+    column:
+      column testId="zone" drop=take:
+        text "Zone"
+      text (got ? "Taken" : "Empty") testId="beside"
+`, async page => {
+    const cancelled = selector => page.locator(selector).evaluate(node => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(['abc'], 'a.png', {type: 'image/png'}));
+      const event = new DragEvent('drop', {bubbles: true, cancelable: true, composed: true, dataTransfer});
+      node.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    await page.getByText('Empty').waitFor();
+    expect(await cancelled('[data-testid=beside]')).toBe(true);
+    expect(await cancelled('#page')).toBe(false);
+    expect(await cancelled('[data-testid=zone]')).toBe(true);
+    await page.getByText('Taken').waitFor();
+  }, null, [['(r === document.body ? window : r)', 'window']], {host: `<p id=page>Page</p><div id=app></div>
+    <script type=module>import {mount} from "/index.js"; mount(document.getElementById("app"), {});</script>`});
+}, 60000);
+
+test('a file dropped where no target takes it leaves the page open', async () => {
+  await published(`component App:
+  state log = "none"
+  action got(e: DragEvent):
+    log = e.files.map(f => f.name).join(",")
+  view:
+    column gap=8:
+      column testId="tables" height=60 dropAccept=".csv" drop=got:
+        text "Tables"
+      text "Beside" testId="beside"
+      text log testId="log"
+`, async (page, app) => {
+    const client = await page.context().newCDPSession(page);
+    const drop = async (id, name) => {
+      const {x, y} = await page.getByTestId(id).boundingBox();
+      writeFileSync(join(app, name), 'x');
+      const data = {items: [], files: [join(app, name)], dragOperationsMask: 1};
+      for (const type of ['dragEnter', 'dragOver', 'drop'])
+        await client.send('Input.dispatchDragEvent', {type, x: x + 5, y: y + 5, data});
+      await page.waitForTimeout(100);
+    };
+    for (const [id, name] of [['beside', 'a.png'], ['tables', 'a.png'], ['beside', 'a.csv']]) {
+      await drop(id, name);
+      expect([page.context().pages().length, page.url(), await page.getByTestId('log').textContent()])
+        .toEqual([1, 'https://app.test/', 'none']);
+    }
+    await drop('tables', 'a.csv');
+    await page.getByText('a.csv').waitFor();
+  }, named, [["for (const type of ['dragover', 'drop']) ", 'for (const type of []) ']]);
 }, 60000);
 
 test('a drop that the app cannot take leaves its target', async () => {
@@ -552,7 +717,7 @@ component App:
     tagged = value
   action before(e: InputEvent):
     seen = e.inputType + "|" + (match e.data { case some(d) => d, case none => "none" }) + "|" + e.value + "|" + e.selectionStart.toString()
-    if e.inputType == "historyUndo" || e.inputType == "historyRedo" || e.data == some("#") || e.data == some("no") || e.inputType == "deleteByCut" && e.value == "keep":
+    if e.inputType == "historyUndo" || e.inputType == "historyRedo" || e.data == some("#") || e.data == some("no") || e.inputType == "deleteByCut" && e.value == "keep" || e.data == some("x") && e.value == "- [ ] keep":
       preventDefault()
   view:
     column:
@@ -568,6 +733,22 @@ component App:
       document.querySelector(`[aria-label=${label}]`).value === value
       && document.querySelector('[data-testid=seen]').textContent === seen, [label, value, seen]);
     await page.getByRole('button', {name: 'Open'}).click();
+    // A press on the box of a task is an edit that the editor makes by itself.
+    const notes = page.getByRole('textbox', {name: 'Notes'});
+    await notes.focus();
+    for (const [text, left] of [['- [ ] keep', '- [ ] keep'], ['- [ ] go', '- [x] go']]) {
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.insertText(text);
+      await notes.locator('[data-exact-marker]').click();
+      await shows('Notes', left, `insertReplacementText|x|${text}|${text.length}`);
+    }
+    // The limit counts as it is after the action.
+    await notes.evaluate(node => node.addEventListener('beforeinput', () => node.setAttribute('maxlength', 3), {once: true}));
+    await notes.locator('[data-exact-marker]').click();
+    await shows('Notes', '- [x] go', 'insertReplacementText| |- [x] go|8');
+    await notes.evaluate(node => node.removeAttribute('maxlength'));
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('Backspace');
     for (const label of ['Plain', 'Notes']) {
       const field = page.getByRole('textbox', {name: label});
       // The editor of Notes answers its own Undo, Redo and paste.
@@ -613,6 +794,8 @@ component App:
     ['stopPropagation(){}}),true);', 'stopPropagation(){}}));'],
     ["if(type==='insertFromPaste'&&!propose(type,data))return;", ''],
     ["propose('deleteByCut')&&", ''],
+    ['if(!propose(type,data)||!runs.includes(run))return;', ''],
+    ['if(closed()||overLimit(text))return false;', 'if(closed()||!box&&overLimit(text))return false;'],
     ["propose(k==='z'&&!e.shiftKey?'historyUndo':'historyRedo')", "history(k==='z'&&!e.shiftKey)"],
   ]);
 }, 60000);
@@ -795,7 +978,8 @@ test('a focused grid copies its own text and takes a paste, and its fields keep 
       node.focus();
       const clipboardData = new DataTransfer();
       clipboardData.items.add(new File(['x'], 'a.csv'));
-      const event = new ClipboardEvent('paste', {clipboardData, bubbles: true, cancelable: true});
+      const event = new ClipboardEvent('paste', {bubbles: true, cancelable: true});
+      Object.defineProperty(event, 'clipboardData', {value: clipboardData});
       document.body.dispatchEvent(event);
       return event.defaultPrevented;
     });
@@ -806,16 +990,21 @@ test('a focused grid copies its own text and takes a paste, and its fields keep 
     await press('a');
     await press('c');
     expect(await clipboard()).toBe('draft');
-    await page.keyboard.press('End');
+    // On a Mac, `End` does not move the caret in WebKit.
+    await page.keyboard.press('ArrowRight');
     await press('c');
     await press('v');
     await page.waitForFunction(() => document.querySelector('[aria-label=Cell]').value === 'draftdraft');
     expect(await seen()).toBe('grid||picked:a.csv');
-    await page.getByLabel('Own').focus();
+    // WebKit selects the text of a field at its first focus.
+    const caret = async field => {
+      await field.focus();
+      await field.evaluate(node => node.setSelectionRange(1, 1));
+    };
+    await caret(page.getByLabel('Own'));
     await press('c');
     await saw('field copied');
-    await page.getByLabel('Fixed').focus();
-    await page.getByLabel('Fixed').evaluate(node => node.setSelectionRange(1, 1));
+    await caret(page.getByLabel('Fixed'));
     await put('late');
     await press('v');
     await saw('grid|late|');
@@ -865,4 +1054,172 @@ test('a focused grid copies its own text and takes a paste, and its fields keep 
     ['if (!n.readOnly && ', 'if ('],
     ["r._copying.clipboardData.setData('text/plain',text)", 'null'],
   ], {grants: ['clipboard.write']});
+}, 60000);
+
+test('a press is told to each element that hears it, and only a drag takes the pointer', async () => {
+  await published(`component App:
+  state log = ""
+  state left = 0
+  action pressed(name: string):
+    log = log + name + "+ "
+  action lifted(name: string, e: PointerEvent):
+    log = log + name + (e.buttons == 0 ? "- " : "? ")
+    left = e.clientX - e.offsetX
+  action note(name: string):
+    log = log + name + " "
+  action stopped:
+    log = log + "stop "
+    stopPropagation()
+  action pressStopped:
+    log = log + "quiet "
+    stopPropagation()
+  action moved(name: string, e: PointerEvent):
+    if e.buttons == 1:
+      log = log + name + "~ "
+  action slid(dx: number, dy: number):
+    log = log + "pan "
+  view:
+    column width=600:
+      column width=400 height=520 margin-left=50 pointerdown=pressed("page") pointerup=lifted("page"):
+        text "Title" height=40
+        text "Some words to select" height=40 testId="words"
+        button "Save" height=40 press=note("save")
+        column width=200 height=40 pointerup=note("around") testId="around":
+          view width=100 height=40 pointerup=stopped testId="stop"
+        column height=40 pointerup=note("outside"):
+          column height=40 pointerdown=pressed("shut") pointerup=stopped:
+            view height=40 pointerup=note("inside") testId="inside"
+        view height=40 margin-left=20 pointerdown=pressed("tip") pointerup=lifted("tip") testId="tip"
+        view height=40 pointerdown=pressStopped testId="quiet"
+        column height=80 pan=slid pointerup=note("group"):
+          view height=40 pointerdown=pressed("held") pointerup=lifted("held") testId="held"
+          button "Drag" height=40 pointerdown=pressed("drag") pointermove=moved("drag") pointerup=lifted("drag") press=note("click")
+        column pointerdown=pressed("wrap") pointermove=moved("wrap") pointerup=lifted("wrap"):
+          column height=40 pointerdown=pressed("grab") pointermove=moved("grab") pointerup=lifted("grab"):
+            view width=100 height=40 pointermove=moved("inner") testId="inner"
+        view height=40 pointermove=moved("over") pointerup=note("over") testId="over"
+      text log testId="log"
+      text left.toString() testId="left"
+`, async page => {
+    const at = async (target, dx = 0) => {
+      const box = await target.boundingBox();
+      return [box.x + 30 + dx, box.y + 20];
+    };
+    let before = '';
+    const heard = async (words, message) => {
+      const wanted = before + words;
+      await page.waitForFunction(([log]) => document.querySelector('[data-testid=log]').textContent.trim() === log.trim(), [wanted])
+        .catch(async () => expect((await page.getByTestId('log').textContent()).slice(before.length), message).toBe(words));
+      before = wanted;
+    };
+    const down = async (target, dx) => { await page.mouse.move(...await at(target, dx)); await page.mouse.down(); };
+    const move = async (target, dx) => page.mouse.move(...await at(target, dx));
+    const id = name => page.getByTestId(name), button = name => page.getByRole('button', {name});
+
+    const words = await id('words').evaluate(node => {
+      const range = document.createRange(), text = node.firstChild;
+      range.setStart(text, 5);
+      range.setEnd(text, 10);
+      const {left, right, top, height} = range.getBoundingClientRect();
+      return {left, right, y: top + height / 2};
+    });
+    // Firefox numbers the mouse 0, the others 1.
+    await page.evaluate(() => addEventListener('pointerdown', event => { globalThis.pressed = event.pointerId; }, true));
+    await page.mouse.move(words.left, words.y);
+    await page.mouse.down();
+    for (const x of [10, 20, 30]) await page.mouse.move(words.left + x, words.y);
+    await page.mouse.move(words.right, words.y);
+    expect(await id('words').evaluate(node => node.parentElement.hasPointerCapture(pressed))).toBe(false);
+    await page.mouse.up();
+    expect(await page.evaluate(() => getSelection().toString())).toBe('words');
+    await heard('page+ page- ', 'a selection');
+    await page.evaluate(() => getSelection().removeAllRanges());
+
+    await down(button('Save'));
+    await move(button('Save'), 5);
+    await page.mouse.up();
+    await heard('page+ page- save ', 'a press that moves');
+
+    await down(id('around'), 100);
+    await page.mouse.up();
+    await heard('page+ page- around ', 'a listener for the lift alone');
+
+    await down(id('tip'));
+    await page.mouse.up();
+    await heard('tip+ page+ tip- page- ', 'a pair in a pair');
+    expect(await id('left').textContent()).toBe(String(await id('words').evaluate(node => node.getBoundingClientRect().x)));
+
+    await down(id('words'));
+    await move(id('stop'));
+    await page.mouse.up();
+    await heard('page+ page- stop ', 'a lift that another element stops');
+
+    await down(id('inside'));
+    await page.mouse.up();
+    await heard('shut+ page+ stop page- inside ', 'a pair that stops its lift');
+
+    await down(id('words'));
+    await move(id('words'), 450);
+    await page.mouse.up();
+    await heard('page+ page- ', 'a lift outside');
+
+    await down(id('quiet'));
+    await page.mouse.up();
+    await heard('quiet ', 'a press that is stopped');
+
+    await down(id('words'));
+    await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointercancel', {pointerId: pressed, bubbles: true})));
+    await heard('page+ page- ', 'a cancelled press');
+    await page.mouse.up();
+
+    await down(id('held'));
+    await move(id('held'), 5);
+    await page.mouse.up();
+    await heard('held+ page+ pan held- page- group ', 'a pair in a pan');
+
+    await down(button('Drag'));
+    await move(button('Drag'), 3);
+    await page.mouse.up();
+    await heard('drag+ page+ drag~ drag- page- group click ', 'a press that does not drag');
+
+    await down(button('Drag'));
+    await move(button('Drag'), 5);
+    await move(id('over'));
+    await page.mouse.up();
+    await heard('drag+ page+ drag~ drag~ drag- page- ', 'a drag');
+
+    await down(id('inner'));
+    await move(id('inner'), 3);
+    await move(id('inner'), 10);
+    await page.mouse.up();
+    await heard('grab+ wrap+ page+ inner~ grab~ grab- wrap- page- ', 'a drag over an element that hears moves');
+
+    const [x, y] = await at(id('over'), 100);
+    await page.mouse.move(x, y - 21);
+    await page.mouse.down();
+    await page.mouse.move(x, y - 19);
+    await page.mouse.up();
+    await heard('grab+ wrap+ page+ over~ grab- wrap- page- over ', 'a move to another element before the drag');
+
+    await down(id('inner'), -29);
+    await move(id('inner'), -32);
+    await page.mouse.up();
+    await heard('grab+ wrap+ page+ grab~ grab- wrap- page- ', 'a move outside before the drag');
+    await move(id('words'));
+  }, undefined, [
+    // A pair that takes the pointer as a drag does.
+    ['||!handlers.pointermove||', '||'],
+    // A press that only the node's own lift ends.
+    ["window.addEventListener(type,lift,{capture:true,...options})", 'node.addEventListener(type,lift,options)'],
+    // A stop that takes effect at the window.
+    ['e.stopPropagation=()=>{handlers.stopped=e;};', ''],
+    // A drag that leaves the press to itself, and one that shares its lift.
+    ['for(let p=node.parentElement;p&&!e.cancelBubble', 'for(let p=null;p&&!e.cancelBubble'],
+    ['if(draggedNode===node)handlers.stopped=e;', ''],
+    // A drag that an element inside can keep from starting.
+    ['if(!draggedNode&&moved(e)){', 'if(!draggedNode&&moved(e)&&outside(e)){'],
+    // An element that is not dragged yet and hears a move that another one took.
+    ['if(draggedNode===node&&outside(e))', 'if(outside(e))'],
+    ['||e.cancelBubble||!outside(e)', '||!outside(e)'],
+  ]);
 }, 60000);

@@ -4,6 +4,7 @@
 plan_answers \
     --has-accent-color \
     --has-access-actions \
+    --has-access-sets \
     --has-app-sources \
     --has-atom-faces \
     --has-atom-press \
@@ -19,15 +20,17 @@ plan_answers \
     --has-clock \
     --has-color-scheme \
     --has-colour-roles \
-    --has-composition-end \
+    --has-composition \
     --has-context-menus \
     --has-date-picker \
     --has-dialogs \
     --has-disclosures \
     --has-field-commands \
+    --has-field-decorations \
     --has-field-sizing \
     --has-font-typography \
     --has-fonts \
+    --has-frame-tabs \
     --has-frames \
     --has-gradients \
     --has-haptic-commands \
@@ -40,13 +43,19 @@ plan_answers \
     --has-images \
     --has-inline-controls \
     --has-invokers \
+    --has-key-routes \
+    --has-key-shortcuts \
     --has-keyboard-dismissal \
+    --has-keyframes \
     --has-layout-motion \
     --has-link-role \
     --has-list-placement \
     --has-list-reveals \
+    --has-live-options \
     --has-markdown \
     --has-media-artwork \
+    --has-media-seek \
+    --has-own-spinbutton \
     --has-page \
     --has-pan \
     --has-paragraphs \
@@ -56,6 +65,7 @@ plan_answers \
     --has-press-detail \
     --has-press-feedback \
     --has-progress \
+    --has-pull-refresh \
     --has-reduced-motion \
     --has-resize \
     --has-root-settings \
@@ -64,17 +74,23 @@ plan_answers \
     --has-route-zoom \
     --has-routes \
     --has-scene-overflow \
+    --has-scroll-drags \
     --has-scroll-snap \
     --has-select \
     --has-set-scheme \
     --has-share \
+    --has-shared-elements \
+    --has-shared-settings \
     --has-sizing-titles \
     --has-slider \
     "--has-sounds=$app_dir/app.json" \
     --has-status-bar-style \
+    --has-swipe-toggles \
     --has-text-box \
     --has-text-decoration \
+    --has-text-language \
     --has-text-selection \
+    --has-time-picker \
     --has-toggles \
     --has-transforms \
     --has-vectors \
@@ -89,6 +105,7 @@ plan_answers \
 read -r \
     has_accent_color \
     has_access_actions \
+    has_access_sets \
     has_ibc \
     has_atoms \
     has_atom_press \
@@ -110,9 +127,11 @@ read -r \
     has_dialogs \
     has_disclosures \
     has_field_commands \
+    has_field_decorations \
     has_field_sizing \
     has_font_typography \
     has_fonts \
+    has_frame_tabs \
     has_frames \
     has_gradients \
     has_haptics \
@@ -125,13 +144,19 @@ read -r \
     has_images \
     has_inline_controls \
     has_invokers \
+    has_key_routes \
+    has_key_shortcuts \
     has_keyboard_dismissal \
+    has_keyframes \
     has_layout_motion \
     has_link_role \
     has_placement \
     has_list_reveals \
+    has_live_options \
     has_markdown \
     has_media_artwork \
+    has_media_seek \
+    has_own_spinbutton \
     has_page \
     has_pan \
     has_paragraphs \
@@ -141,6 +166,7 @@ read -r \
     has_press_detail \
     has_press \
     has_progress \
+    has_pull_refresh \
     has_reduced_motion \
     has_resize \
     has_root_settings \
@@ -149,17 +175,23 @@ read -r \
     has_route_zoom \
     has_routes \
     has_scene_overflow \
+    has_scroll_drags \
     has_scroll_snap \
     has_select \
     has_set_scheme \
     has_share \
+    has_shared_elements \
+    has_shared_settings \
     has_sizing_titles \
     has_slider \
     sound_session \
     has_status_bar \
+    has_swipe_toggles \
     has_text_box \
     has_text_decoration \
+    has_text_language \
     has_text_selection \
+    has_time_picker \
     has_toggles \
     has_transforms \
     has_vectors \
@@ -170,3 +202,5 @@ read -r \
     has_wall_clock \
     material_sp \
     has_tier2 < "$stage/plan-flags"
+# The paragraph's measurer takes the language of a plain text too.
+if [ "$has_text_language" = 1 ]; then has_paragraphs=1; fi

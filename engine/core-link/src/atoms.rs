@@ -1,6 +1,9 @@
 //! Compile each `atom` declaration once: a product reads what its pills measure and paint
 //! without a CSS parser (LLP 1045.000 D3, D4).
-use super::{decorations::pair, style};
+use super::{
+    decorations::{decode, pair},
+    style,
+};
 use exact_core_plan::{node_bindings, AtomLength, AtomPaint, AtomRoom, BindingKey};
 use exact_kernel_style::{
     generated::{NodeType, PropId},
@@ -115,7 +118,7 @@ pub(super) const OPENED: exact_core_plan::AtomLink = exact_core_plan::AtomLink {
     paint: |plan, styles, name| {
         let _profiles = style::bind_profiles(plan);
         let _theme = style::theme_batch::bind(plan);
-        paint(plan, name, &StyleTable::decode(styles).ok()?).ok()
+        paint(plan, name, &decode(plan, "atom", styles).ok()?).ok()
     },
     colour: |plan, text| {
         style::theme_pairs(plan)
@@ -145,7 +148,7 @@ pub(super) fn field(plan: &Plan) -> Result<String, String> {
     let (mut rooms, mut paints) = (BTreeSet::new(), BTreeSet::new());
     for (kinds, styles) in tables {
         let rows: Vec<Value> = serde_json::from_str(kinds).map_err(|e| format!("atoms: {e}"))?;
-        let table = StyleTable::decode(styles).map_err(|e| format!("atoms: {e}"))?;
+        let table = decode(plan, "atom", styles)?;
         for row in &rows {
             let name = row["name"].as_str().ok_or("atoms: a kind has no name")?;
             let room = room(row);

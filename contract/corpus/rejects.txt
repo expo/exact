@@ -1091,6 +1091,16 @@ component A
   view
     text (page.focused ? "yes" : "no")
 ---
+== bake-activities-field
+# LLP 1126.001 WP9: a push-to-start token can be absent.
+type Activities = {
+  pushToStartToken: string,
+}
+component A
+  resource activities = exactActivities() as shape Activities
+  view
+    text activities.pushToStartToken
+---
 == lower-scheme-color
 # LLP 1069.000 D1: a colour branches on the system's scheme; `light-dark()` does it.
 type M = {
@@ -1416,6 +1426,16 @@ component Child
   state m = 0
   action go
     cb()
+  view
+    button press=go
+      text "a"
+---
+== type-share-outcome
+# `share` answers a word (LLP 1069.003).
+component A
+  mutation shared as shape bool
+  action go
+    send shared = share(url="https://example.com")
   view
     button press=go
       text "a"
@@ -1871,6 +1891,12 @@ component A:
   view:
     scroll id="feed" height=80:
       text over ? "short" : "long"
+---
+== type-geometry-outside-action
+component A:
+  view:
+    column lang="ja" id="quote":
+      text langOf("quote")
 ---
 == type-geometry-outside-action
 component A:
@@ -2377,7 +2403,7 @@ component A
     iframe "https://example.com" partition="persist:work" sandbox="allow-scripts"
 ---
 == lower-iframe-partition-message
-# LLP 1020.002 D1: a partitioned guest has no message bridge.
+# LLP 1020.002 D4: a partitioned guest reaches the app only from an origin it trusts.
 component A
   action got(data: string)
     let x = data
@@ -5010,6 +5036,34 @@ component A:
   view:
     select bind=deck aria-label="Deck":
       option "Inbox"
+---
+== lower-layout-pan-cancel
+component App:
+  state x = 0
+  action moved(dx: number, dy: number):
+    x = x + dx
+  action back:
+    x = 0
+  view:
+    box pan=moved:
+      box pancancel=back
+---
+== lower-layout-pan-start
+component App:
+  state x = 0
+  action moved(dx: number, dy: number):
+    x = x + dx
+  view:
+    box pan=moved:
+      box -exact-pan-start="inline-start 20px"
+---
+== lower-attr-value
+component App:
+  state x = 0
+  action moved(dx: number, dy: number):
+    x = x + dx
+  view:
+    box pan=moved -exact-pan-start="inline-start 5%"
 ---
 == lower-hit-slop
 component App:
