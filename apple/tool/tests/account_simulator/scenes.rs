@@ -46,9 +46,8 @@ fn windowed(port: u16, held: u16) -> build::Product {
 fn request(server: &TcpListener) -> TcpStream {
     server.set_nonblocking(true).unwrap();
     let (mut stream, _) = server.accept().expect("the app sent its request");
-    stream.set_nonblocking(false).unwrap();
-    let limit = Some(std::time::Duration::from_secs(10));
-    stream.set_read_timeout(limit).unwrap();
+    // Its bytes are here. The app may have closed the connection since, when it signed out.
+    stream.set_nonblocking(true).unwrap();
     let mut head = Vec::new();
     while !head.ends_with(b"\r\n\r\n") {
         let mut byte = [0];
