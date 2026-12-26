@@ -767,6 +767,19 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             _ => (flags, (0, 0)),
         };
+        // Android gives keys to an element with `tabindex`, not to every button and link.
+        #[cfg(all(exact_native, exact_android_canvas, exact_key_routes))]
+        let flags = {
+            use exact_scene::flag::{DISABLED, FIELDKEY, FOCUSABLE};
+            let own = carried_ref.and(self.columns).map_or(0, |columns| {
+                (columns.flags)(&row.properties, 0, [FOCUSABLE, DISABLED])
+            });
+            if own & FOCUSABLE == 0 {
+                flags & !FIELDKEY
+            } else {
+                flags
+            }
+        };
         #[cfg(exact_native)]
         let flags = if flags & exact_scene::flag::EDITABLE != 0
             || cfg!(exact_mac_focus) && flags & exact_scene::flag::FOCUSABLE != 0

@@ -1363,6 +1363,45 @@ component App:
 }
 
 #[test]
+fn an_android_host_links_the_key_route_for_a_tab_stop_that_hears_keys() {
+    // The key route, and the canvas that opens the software keyboard.
+    for (body, links) in [
+        ("canvas tabindex=0 keydown=hear", (true, false)),
+        (
+            "canvas tabindex=0 keydown=hear inputmode=\"text\"",
+            (true, true),
+        ),
+        ("view tabindex=0 keydown=hear", (true, false)),
+        ("view keydown=hear", (false, false)),
+        ("canvas tabindex=0", (false, false)),
+        (
+            "input keydown=hear tabindex=0 inputmode=\"text\" aria-label=\"A\"",
+            (false, false),
+        ),
+    ] {
+        let plan = |stop: &str| {
+            contract::compile(&format!(
+            "component App:\n  state last = \"\"\n  action hear(k: string):\n    last = k{stop}\n  view:\n    column:\n      {body}\n"
+        ))
+        .unwrap()
+        };
+        let quiet = plan("");
+        assert_eq!(
+            (routes_keys(&quiet), canvas_keyboard(&quiet)),
+            links,
+            "{body}"
+        );
+        // The route carries `stopPropagation()` for any key.
+        let stops = plan("\n    stopPropagation()");
+        assert_eq!(
+            (routes_keys(&stops), canvas_keyboard(&stops)),
+            (true, links.1),
+            "{body}"
+        );
+    }
+}
+
+#[test]
 fn routes_render_cached_is_admitted_on_native_hosts() {
     let plan = contract::compile(
         r#"routes nav

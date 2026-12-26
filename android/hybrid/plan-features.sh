@@ -41,6 +41,7 @@ plan_answers \
     --has-images \
     --has-inline-controls \
     --has-invokers \
+    --has-key-routes \
     --has-keyboard-dismissal \
     --has-layout-motion \
     --has-link-role \
@@ -128,6 +129,7 @@ read -r \
     has_images \
     has_inline_controls \
     has_invokers \
+    has_key_routes \
     has_keyboard_dismissal \
     has_layout_motion \
     has_link_role \

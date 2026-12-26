@@ -267,6 +267,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         &mut gestures,
     );
     gestures.push(root.join("android/hybrid/tests/jvm/KeyboardDismissalTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/KeySurfaceTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasHandoffTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasContactTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PressFeedbackTest.java"));
@@ -544,6 +545,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/ProgressStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/TogglesStubKt.class")).unwrap();
+    fs::remove_file(stub_classes.join("exact/android/KeySurfaceStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/SliderStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/MaterialBackdropStubKt.class")).unwrap();
     for class in ["PlacementStubKt", "PlacementStub", "PlacementNative"] {
@@ -612,6 +614,8 @@ object PlainStubParityTest {
                 "prepareRings",
                 "trackRing",
                 "TogglesStubKt",
+                "KeySurfaceStubKt",
+                "takesKeys",
                 "isToggle",
                 "pressToggle",
                 "trackToggle",
@@ -671,6 +675,10 @@ object PlainStubParityTest {
             "ProgressKt.class",
             "ToggleOwner.class",
             "ToggleHit.class",
+            "KeyCanvas.class",
+            "KeyFocus.class",
+            "KeyHit.class",
+            "KeyNative.class",
             "SliderOwner.class",
             "SelectionOwner.class",
         ] {
@@ -1107,6 +1115,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_video_classes.join("exact/android/ProgressStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/PlayerReportsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/TogglesStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/KeySurfaceStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SliderStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneCommandsKt.class")).unwrap();

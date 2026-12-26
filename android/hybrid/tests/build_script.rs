@@ -974,6 +974,11 @@ echo "$f"
             "keyboard/KeyboardDismissal.kt",
         ),
         (
+            "KeySurfaceStub.kt",
+            "has_key_routes",
+            "keyboard/KeySurface.kt",
+        ),
+        (
             "DisclosureStub.kt",
             "has_disclosures",
             "fields/Disclosure.kt",

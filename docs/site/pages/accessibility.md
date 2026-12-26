@@ -192,7 +192,7 @@ The hosts move the screen reader themselves when a screen changes:
 - **Linux:** closing a dialog returns focus to the control that opened it.
 - **Web:** the browser handles dialogs and popovers.
 
-`tabindex` works on the web and macOS. On iOS it lets a `canvas` or a box with a `keydown` handler take the focus, and it can make a separator with one adjustable. A [spinbutton](#build-a-stepper) needs it on iOS, macOS and Android. Linux and Windows refuse it.
+`tabindex` works on the web and macOS. On iOS and Android it lets a `canvas` or a box with a `keydown` handler take the focus. On iOS it can also make a separator with one adjustable. A [spinbutton](#build-a-stepper) needs it on iOS, macOS and Android. Linux and Windows refuse it.
 
 `inert` turns off a part of the page:
 
@@ -288,7 +288,7 @@ component App:
 
 This app passes `exact check` on the web, iOS, macOS and Android.
 
-- VoiceOver and TalkBack read "Boxes, 2 boxes". Swiping up or down on iOS and Android, and increasing or decreasing the value on macOS, sends `ArrowUp` or `ArrowDown` to the `keydown` action. On the web, iOS and macOS, a keyboard sends the same keys once the count has focus.
+- VoiceOver and TalkBack read "Boxes, 2 boxes". Swiping up or down on iOS and Android, and increasing or decreasing the value on macOS, sends `ArrowUp` or `ArrowDown` to the `keydown` action. A keyboard sends the same keys once the count has focus. On Android, a tap on the count gives it the focus.
 - iOS, macOS and Android need `tabindex` and `keydown` on the element, and no `press`. iOS and macOS refuse any other spinbutton. Without `aria-valuetext`, all three read `aria-valuenow`.
 - With both `aria-valuemin` and `aria-valuemax`, TalkBack sends no key past either end. Leave one of them out if your value starts again at the other end.
 - VoiceOver and TalkBack do not enter a spinbutton. Put its buttons beside it, not inside.

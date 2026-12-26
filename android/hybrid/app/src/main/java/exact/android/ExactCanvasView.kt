@@ -29,7 +29,7 @@ class ExactCanvasView(
     private val onGestureCommit: (Long, Int, Int, Int, String) -> Unit,
     // Sync native overlays after local scrolling or a change in glass coverage.
     private val onLocalScroll: () -> Unit,
-) : ControlCanvas(context) {
+) : KeyCanvas(context) {
     internal val density = resources.displayMetrics.density
     @JvmField internal val symbols = ExactSymbolRenderer()
     internal fun releaseSettlement(id: Int, wireKind: Int) =
@@ -223,6 +223,7 @@ class ExactCanvasView(
         }
         ripple.dropDeadTarget(scene, renderRootOverride)
         if (PRESS_FEEDBACK) press?.sceneUpdated()
+        if (KEY_SURFACES) syncKeys()
         invalidate()
         ax.onSceneUpdated()
         reports.sendPending(renderRootOverride, capturedScroll, movingScroll)
@@ -1079,6 +1080,8 @@ class ExactCanvasView(
                     !(CONTEXT_MENUS && hits.contextId != 0) &&
                     !(nativeViewsEnabled && hits.hitAny && hasVisibleNativeViewAt?.invoke(event.x, event.y) == true)
                 ) {
+                    // The game behind the page gets the touch, so its canvas takes the keys now.
+                    if (KEY_SURFACES) focusKeys(hits.keysId)
                     releaseVelocityTracker()
                     return false
                 }
@@ -1172,6 +1175,9 @@ class ExactCanvasView(
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                if (KEY_SURFACES && !dragging &&
+                    !exceededTouchSlop(abs(x - downX), abs(y - downY), touchSlop.toFloat())
+                ) downHit?.let { focusKeys(it.keysId) }
                 val video = if (EXACT_VIDEO_CONTROLS_ENABLED) downHit?.videoTap else null
                 if (draggingScroll) {
                     releaseScroll(owner, index)

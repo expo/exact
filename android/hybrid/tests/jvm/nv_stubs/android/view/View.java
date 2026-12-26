@@ -232,6 +232,23 @@ public class View {
     public boolean canScrollVertically(int direction) { return false; }
     public boolean canScrollHorizontally(int direction) { return false; }
     public void clearFocus() { clearFocusCount++; }
+    private boolean focused;
+    public boolean isFocused() { return focused; }
+    public void setFocusedForTest(boolean value) {
+        if (focused == value) return;
+        focused = value;
+        onFocusChanged(value, 0, null);
+    }
+    public boolean requestFocus() {
+        setFocusedForTest(true);
+        return true;
+    }
+    public View findFocus() { return focused ? this : null; }
+    protected void onFocusChanged(boolean gained, int direction, Rect from) {}
+    public boolean windowFocusForTest = true;
+    public boolean hasWindowFocus() { return windowFocusForTest; }
+    public void onWindowFocusChanged(boolean value) { windowFocusForTest = value; }
+    public boolean onCheckIsTextEditor() { return false; }
     public boolean post(Runnable r) {
         if (r != null) r.run();
         return true;

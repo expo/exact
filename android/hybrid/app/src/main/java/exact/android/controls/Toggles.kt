@@ -138,7 +138,7 @@ internal fun Canvas.drawToggle(scene: SceneState, node: SceneNode, w: Float, h: 
 
 internal val SceneNode.isToggleLabel get() = kind == KIND_BOX && flags and FLAG_TOGGLE_LABEL != 0
 
-internal open class ToggleHit : CanvasHitState() {
+internal open class ToggleHit : KeyHit() {
     /** The first node that the touch met. */
     var first = 0
 
