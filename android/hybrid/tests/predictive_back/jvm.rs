@@ -1043,7 +1043,7 @@ for f in "$java_dir"/*.kt; do
         LayoutPanStub.kt|ChildOrderStub.kt|ExactSymbolStub.kt|ImageStoreStub.kt|ImageEventsStub.kt|ImageSizesStub.kt|\
         Tier2HostStub.kt|DeadlineWakeStub.kt|ExactVideoHostStub.kt|ExactFontRegistryStub.kt|\
         ExactDialogHostStub.kt|ExactPredictiveBackStub.kt|LayoutMotionStub.kt|RouteZoomStub.kt|\
-        SharedElementsStub.kt)
+        SharedElementsStub.kt|MotionTransactionStub.kt)
             continue
             ;;
     esac
@@ -1054,6 +1054,7 @@ full_sources+=(
     "$java_dir/layout/LayoutMotion.kt"
     "$java_dir/motion/RouteZoom.kt"
     "$java_dir/motion/SharedElements.kt"
+    "$java_dir/motion/MotionTransaction.kt"
     "$java_dir/clock/DeadlineWake.kt"
     "$java_dir/media/MediaSource.kt"
     "$java_dir/order/ChildOrder.kt"

@@ -41,6 +41,21 @@ pub(super) fn encode_motion(
             keys.insert(id);
         }
     }
+    #[cfg(any(test, exact_android_drag_timelines))]
+    let followers = {
+        let moved = super::timelines::may_change(patch);
+        let found = if moved || super::timelines::any_follows(snapshot, &keys) {
+            super::timelines::followers(snapshot)
+        } else {
+            Default::default()
+        };
+        if KEYFRAMES && moved {
+            keys.extend(found.keys());
+        }
+        found
+    };
+    #[cfg(not(any(test, exact_android_drag_timelines)))]
+    let followers = std::collections::BTreeMap::<u32, String>::new();
     keys.retain(|id| snapshot.item(*id).is_some());
     if keys.is_empty() {
         return;
@@ -118,7 +133,7 @@ pub(super) fn encode_motion(
             push_floats(buf, [if t.axis_z < 0. { -t.angle } else { t.angle }]);
         }
         if let Some((_, wire)) = keyframes {
-            push_str(buf, wire);
+            push_str(buf, followers.get(&id).unwrap_or(wire));
         }
     }
 }

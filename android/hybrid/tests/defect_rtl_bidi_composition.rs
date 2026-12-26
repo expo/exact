@@ -8,6 +8,8 @@
 //! out-of-band seeded `ExactFieldHost.kt` APK that leaks mid-batch commits and clobbers BiDi
 //! selection.
 
+mod device;
+use device::{adb, pick_available_device, repo_root, InstalledApk, TempStage};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -497,105 +499,6 @@ class BidiProbeInstrumentation : Instrumentation() {
     }
 }
 "##;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("canonical repo root")
-}
-
-fn adb(serial: &str, args: &[&str]) -> (bool, String, String) {
-    let out = Command::new("adb")
-        .arg("-s")
-        .arg(serial)
-        .args(args)
-        .output()
-        .expect("invoke adb");
-    (
-        out.status.success(),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
-}
-
-fn pick_available_device() -> String {
-    if let Ok(serial) = std::env::var("EXACT_ANDROID_SERIAL") {
-        let trimmed = serial.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_owned();
-        }
-    }
-    let out = Command::new("adb")
-        .arg("devices")
-        .output()
-        .expect("run adb devices");
-    assert!(
-        out.status.success(),
-        "adb devices failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let mut online: Vec<String> = Vec::new();
-    for line in stdout.lines().skip(1) {
-        let mut parts = line.split_whitespace();
-        if let (Some(serial), Some("device")) = (parts.next(), parts.next()) {
-            online.push(serial.to_owned());
-        }
-    }
-    if online.is_empty() {
-        eprintln!(
-            "Android emulator unavailable (exit 77): no online device in `adb devices`:\n{stdout}"
-        );
-        std::process::exit(77);
-    }
-    for serial in &online {
-        let (ok, dump, _) = adb(serial, &["shell", "dumpsys", "accessibility"]);
-        if ok && !dump.contains("Ui Automation[") {
-            return serial.clone();
-        }
-    }
-    eprintln!(
-        "Android emulator unavailable (exit 77): every online device ({online:?}) holds a foreign UiAutomation connection"
-    );
-    std::process::exit(77);
-}
-
-struct TempStage(PathBuf);
-
-impl TempStage {
-    fn new(prefix: &str) -> Self {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("{prefix}-{}-{nanos}", std::process::id()));
-        fs::create_dir_all(&dir).expect("create temp stage dir");
-        Self(dir)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempStage {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-struct InstalledApk {
-    serial: String,
-    pkg: String,
-}
-
-impl Drop for InstalledApk {
-    fn drop(&mut self) {
-        let _ = adb(&self.serial, &["shell", "am", "force-stop", &self.pkg]);
-        let _ = adb(&self.serial, &["uninstall", &self.pkg]);
-    }
-}
 
 fn resolve_android_sdk() -> PathBuf {
     if let Some(sdk) =
@@ -1125,8 +1028,9 @@ fn android_rtl_bidi_composition_and_selection_witnesses() {
     let sdk = resolve_android_sdk();
     let stage = TempStage::new("exact-android-bidi-defect");
     let _cleanup = InstalledApk {
-        serial: serial.clone(),
-        pkg: PKG.to_owned(),
+        serial: &serial,
+        pkg: PKG,
+        dump: None,
     };
 
     // 1. Build real shipping ARM64 release APK via android/hybrid/build.sh (passing verify-hybrid)

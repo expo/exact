@@ -14,7 +14,7 @@ internal const val EXACT_FIELD_SIZING_ENABLED: Boolean = true
 internal const val CONTENT_SIZING_BIT: Int = 1 shl 19
 
 internal val SceneNode.growsWithContent: Boolean
-    get() = isFieldMultiline && ((fieldHints?.traits ?: 0) and CONTENT_SIZING_BIT) != 0
+    get() = ((fieldHints?.traits ?: 0) and CONTENT_SIZING_BIT) != 0
 
 /**
  * Scroll-enablement and clamped vertical scroll-offset decision for a content-sized `EditText`
@@ -293,6 +293,7 @@ internal fun syncGrowingField(
             growing.setLineSpacing(0f, 1f)
             growing.isVerticalScrollBarEnabled = node.isFieldMultiline
             growing.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            growing.scrollTo(0, 0)
         }
         return
     }

@@ -134,7 +134,7 @@ impl Session {
                 wire_flags |= crate::FLAG_REFRESH;
             }
         }
-        if super::max_zoom(&self.snapshot, id).is_some() {
+        if super::sparse::max_zoom(&self.snapshot, id).is_some() {
             wire_flags |= crate::FLAG_SCROLL_ZOOM;
         }
         #[cfg(all(exact_native, any(exact_android_selection, not(target_os = "android"))))]
@@ -309,9 +309,14 @@ impl Session {
             exact_list_reveals,
             exact_field_commands,
             exact_android_frames,
-            exact_media_seek
+            exact_media_seek,
+            exact_motion_transaction
         ))]
         if !self.host_commands.is_empty() {
+            return false;
+        }
+        #[cfg(exact_motion_transaction)]
+        if self.still {
             return false;
         }
         #[cfg(all(exact_native, exact_android_placement))]

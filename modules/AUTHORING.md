@@ -78,8 +78,10 @@ prevents linking.
 
 The installed CLI uses the simulator SDK pinned by the toolchain.
 If you built the CLI from source, keep Git and the Exact checkout available.
-Each invocation prepares the SDK from that checkout, including `--once`.
-Keep `exact dev ios` open to share that work across saves.
+The first run prepares the SDK from that checkout, also with `--once`. Later
+runs [reuse it](../docs/site/pages/platforms/ios.md#run-the-app-in-the-simulator)
+until Exact's source files, its revision, Xcode, Rust, the CLI or a build
+environment variable changes.
 
 Use lowercase words separated by hyphens for the slug.
 Keep the directory under the app root, or [link to a shared
@@ -1357,7 +1359,8 @@ log on Android, under the tag `Exact`. That log does not have the panic’s
 line. To log it, set a panic hook in the provider. After a panic, the
 module’s later calls in that session fail too. Save files under
 `context.data_dir()`, which belongs to this module of this app. Create the
-directory first.
+directory first. On Windows, `context.app_window()` is the app’s window, for
+[a dialog that needs an owner](https://exact.expo.dev/docs/platforms/windows#open-a-dialog-over-the-apps-window).
 
 Arguments and results are those of a Linux operation, as in
 `type Page = { rows: Row[], best: Row? }`. A result has no enums.
@@ -1372,9 +1375,9 @@ under `context.data_dir()` and pass its name. On iOS and macOS, a module whose
 operations use `bytes` needs a provider in Swift. Linux and Windows refuse such
 a module, because `app.ts` cannot call a module there.
 
-A provider in Rust can [send a stream](#send-a-stream-from-rust) on Android. On
-other hosts, streams need a provider in the host’s own folder, if that host has
-them. So do views, published values and `present` operations on every host.
+A provider in Rust can [send a stream](#send-a-stream-from-rust) on Android and
+Windows. On iOS and macOS, streams need Swift. Views, published values and
+`present` operations need a provider in the host’s own folder on every host.
 
 The build needs [Rust](https://rustup.rs) and the target
 `aarch64-apple-ios`, `aarch64-apple-ios-sim` for the simulator,
@@ -1459,10 +1462,9 @@ version of the library or raise the app minimum and rebuild.
 
 ### Send a stream from Rust
 
-On Android, a provider in `rust/` can keep one connection open and send what
-arrives to the page. On iOS and macOS, write the stream in Swift. On Windows,
-the same Rust works in `windows/lib.rs`, without other crates. Linux has no
-streams. The check names a stream that a host refuses.
+On Android and Windows, a provider in `rust/` can keep one connection open and
+send what arrives to the page. On iOS and macOS, write the stream in Swift.
+Linux has no streams. The check names a stream that a host refuses.
 
 Declare the stream in `modules/room/module.contract`, with what happens when
 messages arrive faster than the page takes them:
@@ -1482,8 +1484,8 @@ module:
 
 In `modules/room/rust/lib.rs`, the function of a stream takes a `Sender`. Return
 soon, because the module’s other calls wait for it, and send the values from a
-thread. This provider reads lines from a server on your computer, which the
-device reaches after `adb reverse tcp:7000 tcp:7000`.
+thread. This provider reads lines from a server on your computer. An Android
+device reaches it after `adb reverse tcp:7000 tcp:7000`.
 
 ```rust
 use super::api::{Context, Message, MessagesArgs, Operations, PostArgs, Sender};
@@ -3234,6 +3236,94 @@ component NotFound:
     text "Not found"
 ```
 
+### Open a SwiftUI Settings scene on macOS
+
+An app with Contract windows can keep its SwiftUI `Settings` scene and the
+model behind it. The first command registers the scene in an
+[NSHostingSceneRepresentation](https://developer.apple.com/documentation/swiftui/nshostingscenerepresentation),
+so no launch part is needed. The type needs macOS 26.
+
+```json app.json
+{
+  "app": { "id": "org.example.notes", "name": "Notes" },
+  "host": { "macos": { "minimumOS": "26.0" } },
+  "packages": ["local/settings"]
+}
+```
+
+```text modules/settings/module.contract
+module:
+  async openSettings() -> bool
+```
+
+The button with `Meta+,` is the **Settings…** item in the app menu. Every
+window that shows it sends the same command.
+
+```contract app.contract
+use openSettings from "local/settings"
+
+routes nav:
+  home "/"
+  notfound
+
+component App:
+  mutation opened as shape bool
+  action settings:
+    send opened = openSettings()
+  action another:
+    openWindow(path("home"), reuse=false)
+  view:
+    column padding=24 gap=12:
+      button "Settings" press=settings aria-keyshortcuts="Meta+," testId="settings"
+      button "New window" press=another testId="another"
+      if failed(opened):
+        text "Settings could not open." role="alert"
+```
+
+The model and the scene are static, so all windows share them. The scene is
+added once per process, and later commands bring the same window forward.
+
+```swift modules/settings/macos/Settings.swift
+import AppKit
+import ExactAppModules
+import ExactModules
+import SwiftUI
+
+@MainActor @Observable
+final class ReviewSettings {
+  static let shared = ReviewSettings()
+  var newCards = 20
+}
+
+private struct ReviewPane: View {
+  @Bindable var settings: ReviewSettings
+
+  var body: some View {
+    Form {
+      Stepper("New cards a day: \(settings.newCards)", value: $settings.newCards, in: 0...100)
+    }
+    .padding()
+  }
+}
+
+final class SettingsModule: ExactModule {
+  private static let scene = {
+    let scene = NSHostingSceneRepresentation {
+      Settings { ReviewPane(settings: .shared) }
+    }
+    NSApplication.shared.addSceneRepresentation(scene)
+    return scene
+  }()
+
+  func openSettings(
+    context: CallContext, args: LocalSettings_OpenSettingsArgs
+  ) async throws -> Bool {
+    Self.scene.environment.openSettings()
+    return true
+  }
+}
+```
+
 ### Tell the system which rows are selected
 
 On iOS and macOS, a list with `bind` keeps the keys of selected rows after
@@ -4182,14 +4272,16 @@ export async function keepNights(): Promise<boolean> {
 [SleepProbe](../apple/tool/tests/fixtures/sleep-probe/) is the whole app. Its
 `read` returns the samples of the last day as JSON.
 
-- Declare the handler in Contract as an [iOS background
-  task](../contract/reference/APP-JSON.md#background-tasks-on-ios), for
-  example `resource kept = keepNights() as shape bool`. That line also runs
-  it when the app opens.
+- Declare the handler in Contract as an iOS background task, as
+  `contract/reference/APP-JSON.md` describes under "Background tasks on
+  iOS". For example, `resource kept = keepNights() as shape bool`. That
+  line also runs it when the app opens.
 - `runBackgroundTask` returns `true` when the handler completed its task.
-  One handler runs at a time and a second call waits. After 30 seconds, or
-  when iOS ends the app's time, pending calls are cancelled and the result is
-  `false`.
+  If the handler returns `false` or a string other than `"done"`, Exact does
+  not retry and `runBackgroundTask` returns `false` so the module can run the
+  task again. One handler runs at a time and a second call waits. After 30
+  seconds, or when iOS ends the app's time, pending calls are cancelled and
+  the result is `false`.
 - The handler has no access to the app's state. It can await the `async`
   operations of `local/*` packages, but not `fetch`. They run on a new instance
   of the module, so keep what both need outside it, such as in `UserDefaults`,

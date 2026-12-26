@@ -128,6 +128,17 @@ final class UIAccessibility {
       write()
       precondition(!endRevealActive(scroll) && frame() == 0, "overrode a later scroll")
     }
+    // A page that a dialog covers has come to rest.
+    let page = scroll.superview!
+    for leave in [{ scroll.isHidden = true }, { scroll.removeFromSuperview() }] {
+      reveal()
+      for _ in 0..<4 { frame() }
+      leave()
+      host.flushReports()
+      precondition(host.ends == [Double(scroll.contentOffset.y)], "never came to rest")
+      scroll.isHidden = false
+      page.addSubview(scroll)
+    }
     reveal()
     for _ in 0..<4 { frame() }
     scene.gone = true

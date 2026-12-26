@@ -320,6 +320,24 @@ fn status_place_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> 
     errors
 }
 
+/// The iOS and web tools name these with their own keys.
+fn drag_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    if target != "android" {
+        return Vec::new();
+    }
+    let refusals = crate::drags::refusals(plan).into_iter();
+    refusals
+        .map(|r| {
+            let site = map.and_then(|m| m.sites.nodes.get(r.node.0 as usize));
+            CompileError::from(contract_lower::LowerError {
+                id: "lower-attr-value",
+                span: site.map_or(Span::default(), |site| site.span),
+                message: format!("{}. {}", r.message, r.hint),
+            })
+        })
+        .collect()
+}
+
 fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
     let remedy = if target == "ios" {
         "Use a plain `dialog` without `role=\"alertdialog\"` and add `switch` to the checkbox."
@@ -528,6 +546,7 @@ pub(crate) fn check_saved_host_support(
     target_result: Result<(), Vec<CompileError>>,
 ) -> Result<(), Vec<CompileError>> {
     let mut errors = image_refusals(plan, target, None);
+    errors.extend(crate::dials::refusals(plan, target, None));
     errors.extend(writing_mode_refusals(plan, target, None));
     errors.extend(column_refusals(plan, target, None));
     errors.extend(pressed_child_refusal(plan, target, None));
@@ -538,6 +557,7 @@ pub(crate) fn check_saved_host_support(
     errors.extend(value_refusals(plan, target, None));
     errors.extend(group_drop_refusals(plan, target, None));
     errors.extend(status_place_refusals(plan, target, None));
+    errors.extend(drag_refusals(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
@@ -693,6 +713,7 @@ impl SourceMap {
         let (full, map) = self.unpruned().map_or((plan, self), |(p, m)| (p, m));
         let sites = &map.sites;
         let mut errors = image_refusals(full, target, Some(map));
+        errors.extend(crate::dials::refusals(full, target, Some(map)));
         errors.extend(crate::module_targets::reminder_refusal(full, target));
         errors.extend(writing_mode_refusals(full, target, Some(map)));
         errors.extend(column_refusals(full, target, Some(map)));
@@ -704,6 +725,7 @@ impl SourceMap {
         errors.extend(value_refusals(full, target, Some(map)));
         errors.extend(group_drop_refusals(full, target, Some(map)));
         errors.extend(status_place_refusals(full, target, Some(map)));
+        errors.extend(drag_refusals(full, target, Some(map)));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
@@ -757,6 +779,12 @@ impl SourceMap {
         if let Some(error) = sites
             .text_language
             .and_then(|span| crate::module_targets::text_language_refusal(target, span))
+        {
+            errors.push(error);
+        }
+        if let Some(error) = sites
+            .scroll_clip_margin
+            .and_then(|span| crate::module_targets::scroll_clip_margin_refusal(target, span))
         {
             errors.push(error);
         }
@@ -837,6 +865,15 @@ impl SourceMap {
                 "lower-attr-tag",
                 span,
                 format!("`{target}` cannot limit where a `pan` starts. Remove `-exact-pan-start`{instead}, or target web."),
+            ));
+        }
+        // The other hosts refuse every `pan`.
+        let switches = matches!(target, "ios" | "macos" | "android");
+        if let Some(span) = sites.pan_switch.filter(|_| switches) {
+            errors.push(refusal(
+                "lower-attr-tag",
+                span,
+                format!("`{target}` cannot turn a `pan` off with a condition. Name one action in `pan=`, and draw the content in a box without `pan` while the pan is off, or target web."),
             ));
         }
         let apple_atoms = sites.apple_atoms.filter(|_| target == "android");

@@ -39,6 +39,8 @@ mod forms;
 mod reminders;
 #[cfg(feature = "facts")]
 pub use facts::run_facts;
+#[cfg(all(test, feature = "origin"))]
+mod close_tests;
 mod gesture;
 mod ground;
 mod heif;
@@ -500,7 +502,7 @@ impl WindowState {
                 workspace.observe(&c, &native.widget);
             }
             #[cfg(feature = "commands")]
-            if let (Some(select), Some(choices)) = (&native.select, &c.choices) {
+            if let (Some(forms::Kept::Select(select)), Some(choices)) = (&native.kept, &c.choices) {
                 select.update(choices.clone(), frame.receipt.id, &c.name);
             }
             #[cfg(feature = "transfers")]
@@ -1260,7 +1262,15 @@ async fn session(
             _,
         )) = &event
         {
-            tray::ask(&window, state.tray.as_ref(), *ask);
+            tray::ask(state.tray.as_ref(), *ask);
+            continue;
+        }
+        if matches!(&event, Either::Right((Some(Ok(frame)), _)) if frame.closes) {
+            #[cfg(feature = "tray")]
+            if let Some(tray) = &state.tray {
+                tray.release();
+            }
+            window.close();
             continue;
         }
         #[cfg(feature = "surfaces")]

@@ -8,7 +8,7 @@ import java.nio.ByteBuffer
 import kotlin.math.ceil
 
 internal const val SCROLL_ZOOM = false
-typealias ZoomNode = AccessSetNode
+typealias ZoomNode = ScrollClipNode
 typealias ScrollZoomHost = PullRefreshHost
 
 internal inline val SceneNode.extentX: Float get() = contentWidth

@@ -198,6 +198,8 @@ fn commands_go_to_the_document_that_the_same_action_shows() {
     postMessage("two", "page")
     postMessage("lost", absent)
     reload("page", ignoreCache=true)
+    openFind("page")
+    openFind(absent)
     postMessage("three", "page")
   action close
     shown = false
@@ -236,8 +238,77 @@ fn commands_go_to_the_document_that_the_same_action_shows() {
     let page = page.unwrap();
     let post = |text: &str| HostCommand::Frame(page, FrameCommand::Post(text.into()));
     let reload = HostCommand::Frame(page, FrameCommand::Reload);
-    assert_eq!(commands, [post("one"), post("two"), reload, post("three")]);
+    let find = HostCommand::Frame(page, FrameCommand::Find);
+    assert_eq!(
+        commands,
+        [post("one"), post("two"), reload, find, post("three")]
+    );
     assert_eq!(press(1), (vec![], None));
+}
+
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn a_document_opens_at_a_place_and_reports_the_next() {
+    use exact_engine_api::ShownInputs;
+    use exact_scene::{NativeEvent, ScrollPosition};
+    let plan = contract::compile(
+        r#"component App
+  state left = 0
+  state top = 120
+  action moved(x: number, y: number)
+    left = x
+    top = y
+  view
+    column
+      iframe "data:text/html,Hello" sandbox="" scrollLeft=left scrollTop=top scroll=moved height=300
+      iframe "data:text/html,Hello" sandbox="" height=300
+      text `${left} ${top}`
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 12, host(VIEWPORT)).unwrap();
+    let mut scene = Snapshot::default();
+    engine.open("/").unwrap();
+    let shown = received(&mut engine, &mut scene);
+    assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+    let row = scene.item(scene.tables().roots[0]).unwrap();
+    let (page, plain, label) = (row.children[0], row.children[1], row.children[2]);
+    let place = |scene: &Snapshot, node| scene.row::<ScrollPosition>(node).map(|(row, _)| *row);
+    assert_eq!(
+        place(&scene, page),
+        Some(ScrollPosition::new(page, 3, 0., 120.))
+    );
+    assert_eq!(place(&scene, plain), None);
+    for (node, value, verdict) in [
+        (page, "0.5 640.25", Verdict::Accepted),
+        (page, "640", Verdict::Dropped),
+        (page, "NaN 1", Verdict::Dropped),
+        (page, "", Verdict::Dropped),
+        (plain, "0 10", Verdict::Dropped),
+        (label, "0 10", Verdict::Dropped),
+    ] {
+        let generation = scene.item(node).unwrap().node.generation;
+        let target = exact_scene::Target::new(scene.header.revision, node, generation);
+        let event = Event::Native {
+            target,
+            kind: NativeEvent::DocumentScroll,
+            request: 0,
+            value: value.into(),
+        };
+        let identity = engine.shown_identity();
+        let queued = engine.post_shown(identity, target.revision, generation, event);
+        assert_eq!(queued, Verdict::Queued);
+        assert_eq!(engine.run(), verdict, "{value}");
+        if verdict == Verdict::Accepted {
+            let shown = received(&mut engine, &mut scene);
+            assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+        }
+    }
+    assert_eq!(scene.row::<Text>(label).unwrap().1, "0.5 640.25");
+    assert_eq!(
+        place(&scene, page),
+        Some(ScrollPosition::new(page, 3, 0.5, 640.25))
+    );
 }
 
 #[cfg(all(exact_native, exact_host_appkit))]

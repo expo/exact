@@ -73,8 +73,8 @@ fn steps(source: &str) -> Vec<(&'static str, Mirror, Vec<u8>)> {
     let mut now = 0;
     [
         "start", "card-2", "back", "card-2", "back", "card-1", "back", "card-2", "again", "back",
-        "back", "card-0", "back", "still", "flip", "flip", "back", "open", "box", "box", "back",
-        "card-3", "back",
+        "back", "card-2", "back", "card-2", "back", "card-0", "back", "still", "flip", "flip",
+        "back", "open", "box", "box", "back", "card-3", "back",
     ]
     .into_iter()
     .map(|step| {

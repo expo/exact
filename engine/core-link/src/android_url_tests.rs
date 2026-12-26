@@ -60,6 +60,7 @@ fn android_canvas_links_select_commands_and_refuse_open_url_and_share_without_th
         r#"traverseHistory("tab", -1)"#,
         r#"stopLoading("tab")"#,
         r#"fastSeek("clip", 2)"#,
+        r#"motion(transition="none")"#,
     ] {
         assert!(drain(&emit(command).unwrap()), "{command}");
     }

@@ -1,8 +1,8 @@
 import UIKit
 
 @MainActor var shownInSheet = true
-@MainActor func sheetEntry(_ host: SessionView, _ id: UInt32) -> ExactSceneEntry? {
-  shownInSheet ? ExactSceneEntry(visit: 2, node: id, outlet: 1, column: 0) : nil
+@MainActor func groundEntry(_ host: SessionView, _ id: UInt32) -> ExactSceneEntry? {
+  ExactSceneEntry(visit: 2, node: id, outlet: 1, column: 0, modal_group: shownInSheet ? 1 : 0)
 }
 
 // The harness links Chrome without the rest of the text presenter.
@@ -251,6 +251,21 @@ extension ChromeBarItemsMain {
     check(
       faces(.black).allSatisfy { $0?.backgroundColor != .black },
       "a page outside a sheet coloured its bar")
+    check(
+      faces(.black).allSatisfy { white($0) == nil },
+      "an opaque bar outside a sheet has the system's title")
+    if #available(iOS 26, *) {
+      // UIKit draws a large title over the page and not over the bar.
+      snap.chromes[20]?.title_mode = 1
+      _ = faces(.red)
+      check(white(faces(.black)[2]) == 1, "a dark page must have a light large title")
+      snap.chromes[20]?.title_mode = 0
+    }
+    snap.chromes[20]?.mode = own.mode
+    _ = faces(.red)
+    let pushed = faces(.black)
+    check(
+      onPage.allSatisfy { white(pushed[$0]) == 1 }, "a dark pushed page must have a light title")
     shownInSheet = true
     snap.chromes[20] = own
     _ = faces(paper ?? .clear, .unspecified)

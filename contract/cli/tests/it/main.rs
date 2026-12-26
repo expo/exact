@@ -52,6 +52,7 @@ mod disabled_look;
 mod disclosure;
 mod docs;
 mod document;
+mod drag_timelines;
 mod enum_prop_literals;
 #[path = "../support/core_runner.rs"]
 pub(crate) mod exact_runner;
@@ -172,6 +173,7 @@ mod routeless_header;
 mod row_lookup;
 mod rust_shapes;
 mod scope_review;
+mod scroll_clip_margin;
 mod scroll_grows;
 mod scroll_zoom;
 mod sdk_root;

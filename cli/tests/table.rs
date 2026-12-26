@@ -34,6 +34,8 @@ mod recipes;
 mod reference;
 #[path = "table/replies.rs"]
 mod replies;
+#[path = "table/run_time_dial.rs"]
+mod run_time_dial;
 #[path = "table/signing.rs"]
 mod signing;
 #[path = "table/states.rs"]
@@ -870,6 +872,49 @@ fn ios_check_locates_paint_without_a_product_reader() {
         r##"accent-color=(ink == "" ? "#146428" : "#ac3085")"##,
     );
     assert_eq!(check(&finite).exit_code, 0);
+}
+
+#[test]
+fn a_host_that_cannot_skip_transitions_names_the_command_and_what_works_there() {
+    let source = r#"component App:
+  state picked = false
+  action restore:
+    motion(transition="none")
+    picked = true
+  view:
+    column:
+      button "Restore" press=restore
+      box width=48 height=48 scale=(picked ? 1.2 : 1) transition="scale 200ms ease"
+"#;
+    let check = |host| {
+        run(
+            &format!("exact check {host} app.contract"),
+            &[
+                ("app.contract", source.as_bytes()),
+                (
+                    "app.json",
+                    br#"{"app":{"id":"com.example.restore","name":"Restore"}}"#,
+                ),
+            ],
+        )
+        .0
+    };
+    for host in ["web", "android"] {
+        let out = check(host);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    for (host, works) in [
+        ("ios", "bind `transition` to a state"),
+        ("macos", "bind `transition` to a state"),
+        ("linux", "bind `transition` to a state"),
+        ("windows", "each change already shows at once"),
+    ] {
+        let findings = format!("{:?}", check(host).findings);
+        assert!(
+            findings.contains("motion") && findings.contains(works),
+            "{host}: {findings}"
+        );
+    }
 }
 
 #[test]

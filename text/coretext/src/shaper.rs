@@ -896,6 +896,13 @@ impl Shaper for CoreTextShaper {
             version: core_foundation_version().to_string(),
         })
     }
+    fn language(&mut self, tag: &str) -> Lang {
+        if tag.is_empty() {
+            Lang::default()
+        } else {
+            self.fonts.lang(tag)
+        }
+    }
     fn capabilities(&self) -> ShaperCapabilities {
         // Core Text shapes a line's range in context and emits fail-closed
         // per-face safe break and concatenation bits certified from the

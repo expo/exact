@@ -349,7 +349,8 @@ pub(crate) fn project_plan<'p>(
     if crate::resource::sources::platforms(plan) {
         page.viewport_reads = Some(painted_viewport_reads(plan, runner));
     }
-    let literal_mode = if !live && census.fragment.is_none() {
+    // `innerHTML` runs no script beside a button.
+    let literal_mode = if !live && census.fragment.is_none() && census.embed.is_none() {
         crate::window_mode::bare(plan)
     } else {
         None
@@ -485,12 +486,16 @@ pub(crate) fn project_plan<'p>(
     let pressed = optional(page.cold.queued, || {
         crate::control::large_presses::pressed(plan)
     });
+    let chosen = optional(page.cold.picks.is_some(), || {
+        crate::control::large_presses::chosen(plan)
+    });
     crate::control::cold_doors(
         &mut page.html,
         page.cold,
         &page.media,
         &page.cold_unread,
         &pressed,
+        &chosen,
         active,
         page.activation_module,
         crate::control::retain_focus(plan),

@@ -856,6 +856,43 @@ fn button_titles_keep_uikits_distance_at_every_text_size() {
 }
 
 #[test]
+fn a_button_is_as_high_as_the_lines_of_its_title() {
+    use exact_core::style_ir::{Display, FlexDirection};
+    let mut column = ComputedStyle::default();
+    (column.display, column.flex_direction) = (Display::Flex, FlexDirection::Column);
+    let size = |room: i32| {
+        let mut driver = crate::inspectable_driver();
+        driver.set_native_button_sizing(true);
+        let [root, button, caption] = [0, 1, 2].map(SlotId::initial);
+        let style = ComputedStyle::default();
+        let space = Some(Constraints::new(room * 64, 6400 * 64));
+        driver.begin();
+        for (id, parent, kind, style, space) in [
+            (root, None, LayoutKind::Container, &column, space),
+            (button, Some(root), LayoutKind::Button, &style, space),
+            (caption, Some(button), LayoutKind::Text, &style, None),
+        ] {
+            driver
+                .mount(id, parent, kind, style, "Show item counts", space)
+                .unwrap();
+        }
+        driver
+            .flush_sync(&TextSource::default(), &mut |_| Ok(()))
+            .unwrap();
+        while !driver.commit() {}
+        driver.settle();
+        let node = driver.nodes.find(&crate::slot_key(button)).unwrap();
+        [node.size.width.raw() / 64, node.size.height.raw() / 64]
+    };
+    // Sixteen letters of 8 points and 12 points on each side.
+    let [width, height] = size(152);
+    assert_eq!([width, height], [152, size(6400)[1]]);
+    let [narrow, lines] = size(151);
+    assert_eq!(narrow, 151);
+    assert!(lines > height, "{lines} for two lines, {height} for one");
+}
+
+#[test]
 fn text_replacements_save_only_the_old_label_until_another_property_changes() {
     let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
     registry.register_measured_leaves();

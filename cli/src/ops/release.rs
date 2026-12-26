@@ -961,7 +961,17 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
         return Outcome::refused(envelope.findings);
     }
     result["bundle"] = json!(options.out.display().to_string());
-    for key in ["route_loading", "largest_page"] {
+    // A server needs the policies, statuses and workers beside the artifacts.
+    for key in [
+        "route_loading",
+        "largest_page",
+        "statuses",
+        "regions",
+        "head_policies",
+        "reader_policies",
+        "reader_worker",
+        "local_workers",
+    ] {
         if let Some(value) = envelope.result.get(key) {
             result[key] = value.clone();
         }

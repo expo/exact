@@ -73,7 +73,9 @@
   },
   "host-count-nightly": {
     "total": 178647,
-    "grow": [],
+    "grow": [
+      {"bytes": 351, "for": "A page can set its render scale (351 bytes), a moving draw range is planned without reading its indices again (140), and a ready mount sends and receives named messages (95). Other changes since the record take 235 off."}
+    ],
     "tierAllowance": {"bytes": 12288, "for": "the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
   },
   "host-count-stable": {

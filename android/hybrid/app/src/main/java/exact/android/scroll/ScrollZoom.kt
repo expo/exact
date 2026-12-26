@@ -77,7 +77,7 @@ internal class Zoom(val generation: Int) {
     }
 }
 
-open class ZoomNode : AccessSetNode() {
+open class ZoomNode : ScrollClipNode() {
     internal var zoom: Zoom? = null
 }
 

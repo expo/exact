@@ -80,7 +80,7 @@ Row in `cli/tables/operations.toml` (raising `budget.verbs` from 41 to 42, raisi
   - `rebuilds` counts completed builds. A successful `--once` reports one.
   - `simulator`: `{ "udid": string, "name": string, "runtime": string }` or `null`
   - `interactive`: boolean
-- The installed toolchain prepares `Use::WebBuild` for the web preview, including interactive `exact dev ios`. The iOS one-shot build skips that preparation. Neither path requires a browser.
+- The installed toolchain prepares `Use::WebBuild` for the web preview of `exact dev` and `exact dev web`. `exact dev ios` and `exact dev macos` skip that preparation. No path requires a browser.
 - **Crate dependency (`cli/Cargo.toml`):** Add workspace dependency `exact-apple-tool = { path = "../apple/tool" }` so `cli/src/ops/dev/` calls `exact_apple_tool::interactive` and `Resident` directly without adding any third-party crate. Pure simulator selection compiles cross-platform; macOS-only `xcrun simctl` / `open` execution refuses cleanly on non-macOS hosts.
 - **Interactive TTY controls and signal-safe cleanup (`#[cfg(unix)]`):**
   - Enabled only when stdin and stdout are terminals, `--no-interactive`, `--once`, and `--json` are absent, and `CI` is unset.
@@ -90,7 +90,7 @@ Row in `cli/tables/operations.toml` (raising `budget.verbs` from 41 to 42, raisi
     - Zero-byte reads from `min 0 time 1` are treated as poll timeouts, not EOF.
     - Terminal restoration also runs in a panic-safe wrapper before `cli/src/lib.rs:271`'s panic hook calls `process::exit` (without introducing global mutable state that violates P12, e.g., catching unwind around the interactive loop body so the local guard's `Drop` always executes before unwinding out to `main`). `SIGKILL` cannot be intercepted by any process.
   - Keybindings (all prompts/status printed to stderr):
-    - `w`: open the served web URL in the system browser (`open` on macOS, `xdg-open` on Linux).
+    - `w`: start the web server if none runs, and open its URL in the system browser (`open` on macOS, `xdg-open` on Linux).
     - `i`: build/stamp, install, raise Simulator, and launch on the selected human iOS Simulator; activates automatic iOS reload on source edits.
     - `I` (`Shift+I`): temporarily restore canonical terminal mode, run the interactive iOS Simulator picker, persist selection in `.exact/simulator`, re-enter raw mode, and launch.
     - `r`: rebuild the web bundle and reload browser clients (and re-stamp/relaunch iOS if active).
@@ -118,7 +118,7 @@ Add a dedicated interactive simulator module in `exact-apple-tool`, keeping `app
        - Else if `.exact/simulator` names one of the booted candidates, select it.
        - Else return `Selection::Ambiguous(booted)`: on a TTY, `exact dev` opens the interactive picker; non-interactive callers receive `dev.refused` listing each booted simulator and `--sim <udid|name>`.
      - If 0 iPhones are booted: prefer the UDID remembered in `.exact/simulator` if still eligible, else the newest iOS runtime's `iPhone-*-Pro` model, else the newest available iPhone.
-- `exact dev ios` selects the device before it builds the web preview, so a refusal comes at once.
+- `exact dev ios` selects the device before it builds the app, so a refusal comes at once.
 - Interactive launches save the device selected by `--sim`, `EXACT_SIM` or the picker. Write `<udid>\n` to `<app>/.exact/simulator` atomically by renaming a temporary file.
 - **Lifecycle, window raising, and launch:**
   - Boot shut-down simulator via `simctl boot <udid>` + `simctl bootstatus <udid> -b`.
@@ -154,6 +154,7 @@ Add a dedicated interactive simulator module in `exact-apple-tool`, keeping `app
     - The prebuilt host lacks the split presenter (LLP 1212.000 D2). For a plan with split routes, warn on standard error and give the standalone `core` build command. Include `--once` and the first edit that adds a split. Keep later reloads quiet until the app drops all splits and adds one again. Reading `splitCollapsed` still requires a standalone build. A compact window on a host with a split presenter needs no warning.
     - The interactive host links the URLSession transport (LLP 1162.000) and the in-process `app.ts` carrier of a standalone build. Every app without a canvas or its own Swift uses this host, so adding the first HTTP source or `app.ts` to an app only stamps it again. Each stamp compiles `app.ts` to `app.ibc` in the bundle. A source answered only by the app's Rust data crate stops the launch, because this host cannot link the crate. App Transport Security applies: a loopback server can use plain HTTP, and other plain HTTP needs `host.ios.appTransportSecurity`.
     - The simulator module SDK sends HTTP requests through the same URLSession transport. A pack without `module_readers` refuses HTTP sources on a module link and recommends updating the pack. The SDK also links the `app.ts` carrier. Each build compiles `app.ts` to `app.ibc` in the bundle before it compares the link inputs, so an edit to `app.ts` alone reuses the executable. A pack without `module_app_code` refuses `app.ts` on a module link and recommends updating the pack. The Canvas engine runs no `app.ts`, and preflight points such an app to a standalone build. No iOS build sends requests from a canvas app. Name the first HTTP source without its URL and offer to remove the canvas or the source.
+    - The interactive host links the sound player (LLP 1096 D8). A stamp writes the declared files and the audio session beside the plan, where the player reads them. The simulator module SDK has no player and refuses declared sounds.
     - The interactive host keeps root `persist` state in the app's preferences (LLP 1172.009 E4), so an edit does not sign a person out.
     - A deterministic session's host links no transport and no carrier. Its client answers both over the socket. `prebuilt::Recipe` keeps the two hosts under separate cache keys, so the first `exact dev ios` and the first `exact open ios` each build one.
     - Warm Core cache hits stamp without recompiling Exact's Rust or Swift. The first run after editing `App.swift` or Swift host sources rebuilds the resident cache once (or surfaces the publisher error when `cache:apple-resident` is declared absent); `ResidentKind::Canvas` compiles a per-app binary per `prebuilt.rs:851-879`.
