@@ -198,6 +198,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/TogglesTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SliderTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/TextSelectionTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/ContextPressTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GlyphBackgroundTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/BackdropBlurTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
@@ -536,6 +537,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("StatusBarStubKt.class")).unwrap();
     fs::remove_file(android.join("BorderPatternStubKt.class")).unwrap();
     fs::remove_file(android.join("BoxShadowStubKt.class")).unwrap();
+    fs::remove_file(android.join("ImageBlurStubKt.class")).unwrap();
     fs::remove_file(android.join("HitSlopStubKt.class")).unwrap();
     fs::remove_file(android.join("PressFeedbackStubKt.class")).unwrap();
     fs::remove_file(android.join("CaretStubKt.class")).unwrap();
@@ -551,6 +553,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("ShareStubKt.class")).unwrap();
     fs::remove_file(android.join("AppSchemeStubKt.class")).unwrap();
     fs::remove_file(android.join("PressDetailStubKt.class")).unwrap();
+    fs::remove_file(android.join("ContextPressStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactExternalLinkStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactGradientsStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
@@ -593,6 +596,7 @@ object PlainStubParityTest {
                 "trackToggle",
                 "SliderStubKt",
                 "TextSelectionStubKt",
+                "ContextPressStubKt",
                 "startActionMode",
                 "setOnKeyListener",
                 "setSystemGestureExclusionRects",
@@ -600,6 +604,7 @@ object PlainStubParityTest {
                 "StatusBarStubKt",
                 "BorderPatternStubKt",
                 "BoxShadowStubKt",
+                "ImageBlurStubKt",
                 "HitSlopStubKt",
                 "PressFeedbackStubKt",
                 "FieldCommandsStubKt",
@@ -665,9 +670,13 @@ object PlainStubParityTest {
             "ShadowHost.class",
             "BorderHost.class",
             "BorderStroke.class",
+            "ImageBlurHost.class",
             "HitSlopHost.class",
             "PressHost.class",
             "PressFeedback.class",
+            "ContextNode.class",
+            "ContextOwner.class",
+            "ContextHold.class",
             "ChildOrder.class",
             "MaterialBackdrop.class",
             "LinkRole.class",
@@ -834,6 +843,7 @@ object PlainStubParityTest {
     image_kt.retain(|p| !p.ends_with("ExactWallClockStub.kt"));
     image_kt.push(java.join("clock/ExactWallClock.kt"));
     image_kt.push(java.join("images/ImageSizes.kt"));
+    image_kt.push(java.join("images/ImageShrink.kt"));
     image_kt.push(java.join("images/ImageStore.kt"));
     image_kt.push(java.join("images/stubs/ImageDataStub.kt"));
     image_kt.push(java.join("images/ImageDiskCache.kt"));

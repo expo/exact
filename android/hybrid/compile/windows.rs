@@ -40,8 +40,10 @@ pub(crate) struct Features {
     toggles: bool,
     slider: bool,
     text_selection: bool,
+    context: bool,
     border_patterns: bool,
     box_shadows: bool,
+    image_blur: bool,
     hit_slop: bool,
     press: bool,
     tier2: bool,
@@ -97,6 +99,8 @@ impl Features {
         flags.extend(caret.then_some("--cfg=exact_caret_color"));
         let text_selection = exact_core_plan::uses_text_selection(plan);
         flags.extend(text_selection.then_some("--cfg=exact_android_selection"));
+        let context = link::plan_uses_context_menus(plan);
+        flags.extend(context.then_some("--cfg=exact_context_events"));
         let sizing_titles = exact_core_plan::sizing_titles(plan);
         flags.extend(sizing_titles.then_some("--cfg=exact_sizing_titles"));
         let keyboard_dismissal = exact_core_plan::keyboard_dismissal(plan);
@@ -109,7 +113,7 @@ impl Features {
             keyboard_dismissal,
             field_scheme: scheme && keyboard,
             caret,
-            tap_positions: plan.uses_tap_positions() || plan.reads_mouse_record(),
+            tap_positions: plan.uses_tap_positions() || plan.reads_mouse_record() || context,
             images,
             image_sizes,
             image_data: images && contract::uses_image_data(plan),
@@ -125,8 +129,10 @@ impl Features {
             toggles: exact_core_plan::needs_toggle(plan),
             slider: exact_core_plan::needs_slider(plan),
             text_selection,
+            context,
             border_patterns: link::plan_uses_border_patterns(plan),
             box_shadows: link::plan_uses_box_shadow(plan),
+            image_blur: link::plan_uses_foreground_blur(plan),
             hit_slop: link::plan_uses_hit_slop(plan),
             press: link::plan_uses_press_feedback(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
@@ -195,8 +201,10 @@ impl Features {
             (self.select, "pickers", "SelectMenu"),
             (self.border_patterns, "paint", "BorderPattern"),
             (self.box_shadows, "paint", "BoxShadow"),
+            (self.image_blur, "paint", "ImageBlur"),
             (self.hit_slop, "geometry", "HitSlop"),
             (self.press, "press", "PressFeedback"),
+            (self.context, "press", "ContextPress"),
             (self.gradients, "gradients", "ExactGradients"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
             (self.progress, "controls", "Progress"),
@@ -212,6 +220,7 @@ impl Features {
             (self.images, "images", "AppFiles"),
             (self.images, "images", "AppImages"),
             (self.images, "images", "ImageDiskCache"),
+            (self.images, "images", "ImageShrink"),
             (self.images, "images", "ImageStore"),
             (self.image_data, "images", "ImageData"),
             (self.images && self.image_sizes, "images", "ImageSizes"),
@@ -470,6 +479,7 @@ pub(crate) fn compile_rust(
                     .then_some("--features=border-patterns"),
             )
             .args(features.box_shadows.then_some("--features=box-shadows"))
+            .args(features.image_blur.then_some("--features=image-blur"))
             .args(features.hit_slop.then_some("--features=hit-slop"))
             .args(features.press.then_some("--features=press"))
             .args(["--target", RUST_TARGET])

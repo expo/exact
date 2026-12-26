@@ -119,6 +119,53 @@ fn a_table_holds_a_column_to_the_width_of_its_cells() {
     }
 }
 
+/// A percentage margin counts as nothing while the content width of a wrapping column is found, and
+/// a negative one then makes the column lower. Where the column is laid out again at that height, as
+/// in a box of a given height, its two items need a line each: 82px, as in Chromium. Firefox keeps
+/// the 80px of one line. Both do for a margin in px.
+#[test]
+fn a_negative_percentage_margin_breaks_a_wrapping_column() {
+    let once = [110., 80., 54., -6.];
+    for (margin, given, [x, width, height, y]) in [
+        (LengthValue::Percent(-0.1), true, [109., 82., 54., -6.1875]),
+        (LengthValue::Percent(-0.1), false, once),
+        (px(-8.), true, once),
+        (LengthValue::Percent(0.1), true, [110., 80., 70., 10.]),
+    ] {
+        let sized = |display, size| BoxStyle {
+            size,
+            ..style(display)
+        };
+        let mut item = sized(Display::Block, [LengthValue::Auto, px(60.)]);
+        item.min_size[0] = px(80.);
+        item.margin[0] = margin;
+        let mut low = style(Display::Block);
+        low.border = LayoutSides {
+            top: units(1),
+            right: units(1),
+            bottom: units(1),
+            left: units(1),
+        };
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        let mut wrapping = column.clone();
+        (wrapping.flex_wrap, wrapping.align_self) = (FlexWrap::Wrap, AlignSelf::Center);
+        let mut root = column.clone();
+        root.size = [px(300.), if given { px(400.) } else { LengthValue::Auto }];
+        let wrapping = node(wrapping, vec![node(low, vec![]), node(item, vec![])]);
+        assert_boxes(
+            node(root, vec![node(column, vec![wrapping])]),
+            &[
+                [0., 0., 300., if given { 400. } else { height }],
+                [0., 0., 300., height],
+                [x, 0., width, height],
+                [0., 0., width, 2.],
+                [0., y, width, 60.],
+            ],
+        );
+    }
+}
+
 /// A line of text shrinks from 200 by 16 to half of its wrapping column, 100 by 8. That makes the
 /// column 24px high, and one that cannot shrink is measured again at this height, with the text at
 /// its own size: it breaks into two lines. Chromium does the same (`text-fit: shrink`).

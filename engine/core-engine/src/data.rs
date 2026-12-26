@@ -411,6 +411,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// Whether an action has called `preventDefault()` since the last call.
+    #[cfg(any(exact_context_events, not(exact_core_no_std)))]
+    pub fn take_prevented(&mut self) -> bool {
+        let session = self.session.as_mut();
+        session.is_some_and(|session| !session.drain_named_commands("preventDefault").is_empty())
+    }
+
     /// Deliver committed cues in action order as indices into [`exact_plan::HAPTIC_KINDS`].
     pub fn take_haptics(&mut self, mut emit: impl FnMut(u8)) {
         let Some(session) = self.session.as_mut() else {

@@ -193,9 +193,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
     /// Refuse `showModal` / `close` commands whose target is absent or not a dialog/popover.
+    /// `close` can also name a search field.
     pub fn select_dialog_commands(&mut self, links: &crate::Links) {
         if let Some(state) = self.state.as_mut() {
             state.dialog_host = Some(links.admission_host());
+            #[cfg(not(exact_core_no_std))] // A text root has no field.
+            {
+                state.names_search = Some(crate::queries::names_search);
+            }
         }
     }
     /// Whether the last turn or its mutation continuations reset the router (LLP 1212.000 D4).
