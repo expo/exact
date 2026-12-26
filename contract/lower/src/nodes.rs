@@ -2,6 +2,7 @@
 
 use super::*;
 
+use crate::button_spinner::is_progress;
 use crate::class::omitted_style_rows;
 use crate::state_looks::StateLooks;
 
@@ -86,6 +87,18 @@ impl Lowerer<'_> {
         let attrs = omitted.as_ref().unwrap_or(attrs);
         let named = self.split_named(attrs, *instance);
         let attrs = named.own.as_ref().unwrap_or(attrs);
+        let (bar_attrs, bar_children) = self
+            .bar_words(
+                (tag, parent_tag),
+                attrs,
+                children,
+                scope,
+                (*span, *instance),
+            )?
+            .unzip();
+        let attrs = bar_attrs.as_ref().unwrap_or(attrs);
+        let written_children = children;
+        let children = bar_children.as_ref().unwrap_or(children);
         // Two layout refusals the compiler can make without measuring
         // (LLP 1017 P1c; the measured ones are bake's). Conservative:
         // only the case nothing on the path can bound is refused.
@@ -463,6 +476,13 @@ impl Lowerer<'_> {
         let face = self.control_children(tag, control, children, *span)?;
         let authored_children = children;
         let children: &[Node] = face.as_deref().unwrap_or(authored_children.as_slice());
+        if let (Some("button"), Some(sites)) = (control, &mut self.sites) {
+            // The children of a browser's button still hold the element, which it shows.
+            if face.is_some() && !Node::walk(children).any(is_progress) {
+                let spinner = Node::walk(authored_children).find(|n| is_progress(n));
+                sites.button_spinner = sites.button_spinner.or(spinner.map(Node::span));
+            }
+        }
         controls::check_nesting(tag, parent_tag, *span)?;
         // As written: the refusal of a `class` names it, not the rows it expands to.
         controls::check_optgroup(tag, attrs, *span)?;
@@ -1066,15 +1086,16 @@ impl Lowerer<'_> {
             );
         }
         // The web draws a hit slop as a pseudo-element, which an element the browser replaces
-        // cannot have.
-        if matches!(
+        // cannot have. HTML's `button` can.
+        let replaced = matches!(
             t.node_type,
             NodeType::Image
                 | NodeType::TextInput
                 | NodeType::Control
                 | NodeType::Video
                 | NodeType::WebView
-        ) {
+        );
+        if replaced && !native_button {
             if let Some(a) = expanded
                 .iter()
                 .find(|a| a.name.starts_with("-exact-hit-slop"))
@@ -1268,8 +1289,10 @@ impl Lowerer<'_> {
             crate::tables::implied_bodies(tag, authored_children, *span, *instance)
         {
             std::borrow::Cow::Owned(bodies)
+        } else if let Some(children) = bar_children {
+            std::borrow::Cow::Owned(children)
         } else {
-            std::borrow::Cow::Borrowed(authored_children.as_slice())
+            std::borrow::Cow::Borrowed(written_children.as_slice())
         };
         let is_button = native_button || t.node_type == NodeType::Pressable;
         let (menu_parent, button_context) =

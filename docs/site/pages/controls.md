@@ -100,6 +100,28 @@ component App:
 
 iOS shows the second line as the button's [subtitle](https://developer.apple.com/documentation/uikit/uibutton/configuration-swift.struct/subtitle), in UIKit's font for it, and VoiceOver reads one button, "Good 10 minutes". A `font-size`, `font-weight` or `color` on that `text` wins. UIKit starts both lines at the leading edge, and `text-align="center"` on the button centres them as the web does. macOS writes the second line in the size of AppKit's [footnote style](https://developer.apple.com/documentation/appkit/nsfont/textstyle-swift.struct/footnote) and centres both lines unless the button has a `text-align`. VoiceOver, and a style on that `text`, work as on iOS. Without the column, iOS and macOS show both texts as one title. The other hosts cannot stack them, and `exact check` refuses the column there (`lower-button-style-attr`): write one `text`, or a custom button.
 
+On the web, iOS and macOS, a `progress` in a native button shows that the button is at work:
+
+```contract
+component App:
+  state saving = false
+  action save:
+    saving = true
+  view:
+    button press=save buttonStyle="bordered-prominent" disabled=saving:
+      if saving:
+        progress aria-label="Saving"
+      else:
+        image "symbol:checkmark"
+      text "Save"
+```
+
+- iOS shows [UIKit's own spinner](https://developer.apple.com/documentation/uikit/uibutton/configuration-swift.struct/showsactivityindicator) in the place of the symbol, and macOS a small `NSProgressIndicator`. The title stays, and the button is still one element with the system's disabled look.
+- VoiceOver reads the title and then the `aria-label`. Without an `aria-label`, the system says that the button is in progress. In a browser, the words become part of the button's name.
+- A native button holds one `progress` or one `image`. The `progress` takes only an `aria-label` and a `testId`, and a button without a title needs an `aria-label` of its own.
+- In a navigation bar or a toolbar, the spinner stands alone, as a symbol does there, and the title names the button.
+- Android, Linux and Windows refuse it. Put the `progress` beside the button there.
+
 A button whose title changes can keep one width: see [Keep a button as wide as its longest title](styles.md#keep-a-button-as-wide-as-its-longest-title).
 
 Linux refuses `buttonStyle`. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
@@ -506,7 +528,7 @@ An `option` always needs text, because that is what the menu shows. Its `aria-la
 
 On Android, a `label` can wrap a text field, a `textarea`, a checkbox, a switch or a slider. Put `aria-label` directly on any other control.
 
-A `placeholder` is not a name, and neither is a symbol's own name, so a button that holds only `image "symbol:add"` needs an `aria-label`. A control with `aria-hidden` needs none. Neither does a button directly in a route's `header` with `-exact-button-role="close"`, `"cancel"` or `"confirm"`, because [iOS and macOS name it](navigation.md#close-cancel-and-done-with-the-systems-words). The other hosts refuse that attribute, so leave it out there and give the button a title. [`lower-control-unnamed`](../../@main/diag/REFERENCE.md#lower-control-unnamed) reports a control that nothing names, and [`lower-control-image-unnamed`](../../@main/diag/REFERENCE.md#lower-control-image-unnamed) a control that shows only an image.
+A `placeholder` is not a name, and neither is a symbol's own name, so a button that holds only `image "symbol:add"` needs an `aria-label`. A control with `aria-hidden` needs none. Neither does a button directly in a route's `header` with `-exact-button-role="close"`, `"cancel"` or `"confirm"`, because [iOS and macOS name it](navigation.md#close-cancel-and-done-with-the-systems-words). The other hosts need a title there, or an `-exact-fallback-title`. [`lower-control-unnamed`](../../@main/diag/REFERENCE.md#lower-control-unnamed) reports a control that nothing names, and [`lower-control-image-unnamed`](../../@main/diag/REFERENCE.md#lower-control-image-unnamed) a control that shows only an image.
 
 Linux and Windows refuse `aria-labelledby`, so name a control with `aria-label` in an app that ships on either host. Both also refuse `aria-description`, `aria-current`, `aria-required`, `aria-disabled`, `aria-valuetext` and `aria-activedescendant`. Both accept `aria-describedby`, which describes a control with the text of the elements whose `id`s it lists. On Linux, that works on a button, link, checkbox, switch, slider or text field. [Accessibility and screen readers](accessibility.md#states) shows which states each host reads out.
 

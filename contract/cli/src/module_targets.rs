@@ -208,12 +208,18 @@ pub(crate) struct AppleOnly {
     message: &'static str,
 }
 
-pub(crate) const APPLE_ONLY: [AppleOnly; 6] = [
+pub(crate) const APPLE_ONLY: [AppleOnly; 7] = [
     AppleOnly {
         web: false,
         used: exact_core_plan::button_role,
         site: |sites| sites.button_role,
-        message: "has no system toolbar buttons. Remove `-exact-button-role` and give the button a title",
+        message: "has no system toolbar buttons. Name the words to show there, such as `-exact-fallback-title=\"Done\"`",
+    },
+    AppleOnly {
+        web: false,
+        used: exact_core_plan::button_spinner,
+        site: |sites| sites.button_spinner,
+        message: "cannot show a `progress` in a native button. Put it beside the button",
     },
     AppleOnly {
         web: false,

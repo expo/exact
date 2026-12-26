@@ -227,6 +227,7 @@ pub(super) fn attr_json(name: &str, a: &AttrTarget) -> Value {
             doc["type"] = "\"value-row\" | \"navigation-bar\"".into();
             doc["note"] = REQUIRES.into();
         }
+        AttrTarget::FallbackTitle => doc["type"] = "string".into(),
         AttrTarget::MediaMetadata => {
             doc["type"] = METADATA.into();
             doc["props"] = json!(["mediaTitle", "mediaArtist", "mediaAlbum", "mediaArtwork"]);

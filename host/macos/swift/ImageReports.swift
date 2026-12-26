@@ -4,7 +4,7 @@ func macSymbolWeight(_ snapshot: Snapshot, _ id: UInt32) -> NSFont.Weight {
   return weight == 0 ? .regular : macTextWeight(weight)
 }
 
-func configureMacButtonSymbol(
+@MainActor func configureMacButtonSymbol(
   _ view: MacButtonFace, _ id: UInt32?, leading: Bool, _ snapshot: Snapshot, _ host: SessionView
 ) {
   let cell = view.cell
@@ -12,6 +12,7 @@ func configureMacButtonSymbol(
   let hadImage = cell.image != nil
   if id != nil || hadImage { view.invalidateDisplay() }
   guard let id, let node = snapshot.node(id) else {
+    _ = macButtonSpinner(view, "")
     cell.image = nil
     cell.imagePosition = .noImage
     if hadImage { view.fitBezel() }
@@ -31,10 +32,12 @@ func configureMacButtonSymbol(
   } else if let tint {
     config = config.applying(.init(paletteColors: [tint]))
   }
+  let spinner = macButtonSpinner(view, source)
+  defer { placeMacButtonSpinner(view) }
   cell.image =
     source.isEmpty
     ? nil
-    : macTemplateIcon(source, points, tint: tint)
+    : spinner ?? macTemplateIcon(source, points, tint: tint)
       ?? NSImage(systemSymbolName: source, accessibilityDescription: nil)?
       .withSymbolConfiguration(config)
   if cell.image == nil {

@@ -732,6 +732,7 @@ fn kind(a: &AttrTarget) -> &'static str {
         AttrTarget::Surface => "surface",
         AttrTarget::MediaMetadata | AttrTarget::DataTransfer => "record",
         AttrTarget::RequiredLayout => "check",
+        AttrTarget::FallbackTitle => "prop",
     }
 }
 
@@ -1019,6 +1020,7 @@ fn attr_detail(name: &str, a: &AttrTarget) -> Vec<String> {
         AttrTarget::Surface => vec!["a canvas's surface binding: surface=name(args)".into()],
         AttrTarget::DataTransfer => vec![format!("record {TRANSFER}")],
         AttrTarget::RequiredLayout => vec![format!("check {REQUIRES}")],
+        AttrTarget::FallbackTitle => vec!["string".into()],
         AttrTarget::MediaMetadata => vec![
             format!("record {METADATA}"),
             "props mediaTitle, mediaArtist, mediaAlbum, mediaArtwork, its fields".into(),
@@ -1096,6 +1098,7 @@ fn listing() -> String {
             AttrTarget::InvertedBoolProp(p) => format!("bool (inverse of {})", p.name()),
             AttrTarget::DataTransfer => TRANSFER.into(),
             AttrTarget::RequiredLayout => REQUIRES.into(),
+            AttrTarget::FallbackTitle => "string".into(),
             AttrTarget::MediaMetadata => METADATA.into(),
             _ => "surface=name(args), on `canvas`".into(),
         };
