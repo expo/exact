@@ -1231,8 +1231,22 @@ component App:
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     let published = std::fs::read_to_string(req.out.join("index.html")).unwrap();
     assert!(published.contains("No measurement") && published.contains("No controller"));
-    let (_dir, bad) = fixture(&source.replace("top: number", "top: string"));
-    assert_ne!(build(&bad).verdict, Verdict::Pass);
+    // A field that nothing fills is refused, also when no expression reads the resource.
+    let unread = source.replace(
+        "match port.scroll { case some(x)",
+        "match owner.entries { case some(x)",
+    );
+    let mut variants = vec![source.replace("top: number", "top: string")];
+    for source in [source, &unread] {
+        variants.push(source.replace("Edges }\n", "Edges, openSwipe: Edges? }\n"));
+    }
+    for source in variants {
+        let (_dir, bad) = fixture(&source);
+        let result = build(&bad);
+        assert_ne!(result.verdict, Verdict::Pass, "{source}");
+        let findings = format!("{:?}", result.findings);
+        assert!(findings.contains("resources.geometry-fields"), "{findings}");
+    }
 }
 
 #[test]

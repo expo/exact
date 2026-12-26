@@ -6,8 +6,14 @@ Give an app tabs that each keep their own stack, or draw your own tab bar over t
 
 **Targets** Web, iOS, Android, macOS, Linux
 
-[The tabs starter](../patterns/tabs/app.contract) (`contract vocab tabs`) gives tabs with separate stacks. iPhone and iPad draw a native tab bar. The Mac draws a segmented
-control when the buttons have no styles of their own. The web draws the row as you write it.
+[The tabs starter](../patterns/tabs/app.contract) (`contract vocab tabs`) gives tabs with separate stacks. iPhone and iPad draw a native tab bar. The web draws the row as you write it.
+
+The Mac also draws the starter's row as written, because its tabs have
+symbols. A tab row in the page becomes a segmented control there only
+when it has at least two tabs, each tab holds only text, one is
+selected and no gap separates them. The row and its buttons must also
+have no background, border or `appearance="none"`, and the buttons no
+key or hover action.
 
 On iPhone with iOS 26 or later, set `tab-bar-minimize="on-scroll-down"` on
 the root `row role="tablist"` to shrink the native bar as the user scrolls

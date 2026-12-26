@@ -54,7 +54,7 @@ delivery_assets() {
         printf 'fonts=%s\ntier2-text=%s\n' "$has_fonts" "$has_tier2"
         # The least API and the module count follow from the module sources.
         grep -v -e '^min_sdk=' -e '^staged_native_views=' -e '^text_root=' \
-            -e '^viewport_scheme=' "$stage/providers.meta"
+            -e '^viewport_scheme=' -e '^shared_streams=' "$stage/providers.meta"
     } > "$stage/delivery.facts"
     host_tool exact-android-tool stage-delivery "$app_dir" "$stage" \
         "$stage/delivery.facts" "$nv_stage/src"

@@ -661,7 +661,8 @@ fn link_product<const EMIT: bool>(
         plan::SCROLL_ACTIONS,
         p.handlers
             .iter()
-            .any(|h| matches!(h.event, Scroll | Scrollend | Scrolldragstart)),
+            .any(|h| matches!(h.event, Scroll | Scrollend | Scrolldragstart))
+            || plan::presentation::has_swipe_toggles(p),
     );
     select(plan::DELIVERED, delivers);
     select(plan::PAINT_ORDER, plan::needs_paint_order(used));

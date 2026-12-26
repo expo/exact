@@ -162,8 +162,13 @@ pub(crate) fn sized_by_call(c: &Component, attrs: &[Attr]) -> bool {
 }
 
 /// Refuses a `scroll` that nothing bounds and that a parent stacks, so it
-/// would grow with its content and never scroll.
-pub(crate) fn check(attrs: &[Attr], parents: Parents, span: Span) -> Result<(), LowerError> {
+/// would grow with its content and never scroll. `named` says that it has the word `document`.
+pub(crate) fn check(
+    attrs: &[Attr],
+    named: bool,
+    parents: Parents,
+    span: Span,
+) -> Result<(), LowerError> {
     let clips_y = attrs
         .iter()
         .any(|a| a.name == "overflow-y" && matches!(&a.value, Expr::Str(v, _) if v == "hidden"));
@@ -178,11 +183,14 @@ pub(crate) fn check(attrs: &[Attr], parents: Parents, span: Span) -> Result<(), 
     {
         return Ok(());
     }
-    err(
-        "lower-scroll-unbounded",
-        "`scroll` grows with its content here. Give it a height limit such as `max-height=400` or use `flex=1` in a bounded column",
-        span,
-    )
+    let page = named
+        || (attrs.iter()).any(|a| a.name == "document" && !matches!(a.value, Expr::Bool(false, _)));
+    let message = if page {
+        "`scroll` grows with its content here. Give it the height of the window, `height=\"100dvh\"`, or use `flex=1` in a bounded column. On the web the page still grows with its content, and the window scrolls it"
+    } else {
+        "`scroll` grows with its content here. Give it a height limit such as `max-height=400` or use `flex=1` in a bounded column"
+    };
+    err("lower-scroll-unbounded", message, span)
 }
 
 /// Whether a box lays its in-flow children out top to bottom, as far as its
