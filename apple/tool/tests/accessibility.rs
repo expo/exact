@@ -195,6 +195,18 @@ fn scrolling_a_label_cancels_its_press() -> Result<()> {
 }
 
 #[test]
+#[ignore = "opens the menu of a UIKit select through XCTest"]
+fn the_options_of_a_select_say_their_accessible_names() -> Result<()> {
+    observe_controls(
+        "select-options",
+        "apple/tool/tests/accessibility/select-options.contract",
+        false,
+        include_str!("accessibility/SelectOptions.swift"),
+        "SelectOptions",
+    )
+}
+
+#[test]
 #[ignore = "drags a UIKit radio group and reads its buttons through XCTest"]
 fn radio_segments_follow_their_buttons_across_rotation_and_remount() -> Result<()> {
     observe_controls(
