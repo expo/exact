@@ -160,13 +160,13 @@ than the beta still needs that reason answered.
 
 ## Recorded beta waivers (2026-12-04, amended 2026-12-23)
 
-- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back camera in its page and receive the codes in the picture on iOS, with the web, Android and macOS to follow. Decoding a still image, and the text and face detectors of `@exact/vision`, stay out.
+- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back camera in its page and receive the codes in the picture on iOS and the web, with Android and macOS to follow. Decoding a still image, and the text and face detectors of `@exact/vision`, stay out.
 
 - **`@exact/translation`** (LLP 1172.008.000 §3.7, owner waiver 2026-12-23). Sentence cards can read language availability, request a download on a press and translate with installed languages on iOS and macOS 26 or later.
 
 - **`@exact/passkeys`** (LLP 1133.011, requested 2026-12-25). An app can register a passkey, sign in with it and derive a secret on iOS, macOS, Android 14 and the web. Conditional sign-in, security keys on Apple's systems, `largeBlob` and earlier Android stay out.
 
-- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit and on the web with MapLibre GL JS. The owner also released bottom camera padding for MapKit and both web maps.
+- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit and on the web with MapLibre GL JS. Markers can show pictures of the app and give way to each other. MapKit offers its map types. The owner also released bottom camera padding for MapKit and both web maps.
 
 - **Web workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
   granted a narrow beta waiver on 2026-12-19 pending owner ratification.
@@ -190,7 +190,9 @@ than the beta still needs that reason answered.
 - **Declared HTTP refusal codes** (LLP 1172.000 E16). The panel granted
   this beta waiver and renewed it on 2026-12-20, pending owner ratification.
   A source can name one fallback field after `reason`. An `api` can set the
-  default. Nested paths and automatic field selection remain deferred.
+  default. The owner waiver of 2026-12-23 for requested improvements covers
+  a JSON Pointer to a nested field. Automatic field selection remains
+  deferred.
 
 - **Local iPhone development signing** (LLP 1242 D3, LLP 1246 §3).
   The panel granted this beta waiver on 2026-12-19, pending owner
