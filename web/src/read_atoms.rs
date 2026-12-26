@@ -5,9 +5,11 @@
 use exact_markdown::{AtomPiece, AtomRole, Range};
 
 /// The attributes of a label, without its text. `press` is the range of the atom when the text
-/// handles `atompress`: the action receives them from `data-exact-atom-press`. Other labels are words of the text, with no control to focus.
+/// handles `atompress`: the action receives them from `data-exact-atom-press`. A label with
+/// `role="none"`, and every label of another text, is words of the text: nothing presses it.
 pub fn attributes(atom: &AtomPiece, press: Option<Range>) -> Vec<(&'static str, String)> {
     let mut out = vec![("data-exact-atom", atom.kind.clone())];
+    let press = press.filter(|_| atom.role != AtomRole::None);
     let role = match (press.is_some(), atom.role) {
         (true, AtomRole::Button) => "button",
         (true, AtomRole::Link) => "link",

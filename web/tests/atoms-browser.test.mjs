@@ -415,7 +415,7 @@ const PRESSED=`  state open = ""
     open = [e.kind, e.source, e.href, e.start.toString(), e.end.toString(), e.shiftKey.toString()].join("|")
 `;
 
-async function textPage(source,run,{app={},dev=false,head='',path=''}={}){
+async function textPage(source,run,{app={},dev=false,head='',path='',touch=false}={}){
   const dir=mkdtempSync(join(tmpdir(),'exact-atom-text-')),out=join(dir,'site');
   let browser,server;
   try{
@@ -431,7 +431,7 @@ async function textPage(source,run,{app={},dev=false,head='',path=''}={}){
         new Response(null,{status:404});
     }});
     browser=await suiteBrowser();
-    const page=await browser.newPage(),errors=[];
+    const page=await browser.newPage({hasTouch:touch}),errors=[];
     page.setDefaultTimeout(4000);
     page.on('pageerror',error=>errors.push(error.message));
     page.on('console',said=>{if(said.type()==='warning')errors.push(said.text())});
@@ -499,9 +499,6 @@ ${editor?'      textarea aria-label="Draft" markup="markdown" value="x"':''}
   await page.keyboard.press('Tab');
   await page.keyboard.press('Space');
   await opened('person|[Bo](ref:3)|ref:3|');
-  // A label with no role is not in the tab order. A pointer still presses it.
-  await text.getByText('Cy',{exact:true}).click();
-  await opened('mention|@cy||');
   // The presses stayed in the text. A click between the labels reaches the row.
   expect(await page.evaluate(()=>rows)).toEqual(['Tab',' ','Tab']);
   await text.getByText('about').click();
@@ -539,6 +536,34 @@ test('each route of an app draws its atoms and sends their presses',()=>textPage
   await page.keyboard.press('Enter');
   await opened('person|[Bo](ref:2)|ref:2|4|15|false');
 },{head:'routes nav:\n  tab home "/" render=build:\n    detail "/detail" render=build\n  notfound render=build\n\n'}),30000);
+
+for(const live of [false,true])test('a press on a label with no role goes to what is around it, live='+live,()=>textPage(`
+  state said = "${live?'':'Hi @cy and [Ann](ref:1)'}"
+  state rows = 0
+  action load:
+    said = "Hi @cy and [Ann](ref:1)"
+  action row:
+    rows = rows + 1
+  view:
+    column:
+      box role="button" aria-label="Message" press=row:
+        text ${live?'said':'"Hi @cy and [Ann](ref:1)"'} markup="markdown" atoms="person mention" atomFaces=[${look('@cy',{label:'Cy'})}] atompress=show testId="said"
+      text open testId="open"
+      text rows testId="rows"
+      button "Load" press=load
+`,async(page,opened)=>{
+  if(live)await page.getByText('Load').click();
+  const label=page.getByTestId('said').locator('[data-exact-atom=mention]'),rows=page.getByTestId('rows');
+  await label.click();
+  await rows.filter({hasText:'1'}).waitFor();
+  await label.tap();
+  await rows.filter({hasText:'2'}).waitFor();
+  expect(await page.getByTestId('open').textContent()).toBe('');
+  // The other label takes its press.
+  await page.getByRole('button',{name:'Ann',exact:true}).tap();
+  await opened('person|[Ann](ref:1)');
+  expect(await rows.textContent()).toBe('2');
+},{touch:true,app:live?{web_live_markdown:true}:{}}),15000);
 
 test('labels without atompress are words of the text',()=>textPage(`
   view:
