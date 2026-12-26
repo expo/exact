@@ -82,6 +82,7 @@ Bringing up a fast, native macOS AppKit host requires solving three concrete pre
    - Keeps `apple/swift/` completely untouched (`apple/ratchets.toml` `applier_lines = 8500` / `swift_lines = 13500`, `apple/tests/source_contract.rs` `<= 568` `#if`s, `<= 53` flags, `240` `seed_patches.json` anchors, and iOS `apps/hello` `apple/ledger.toml` all remain at `+0 B`).
    - Adding `"host/macos"` to root `Cargo.toml` and updating `scene/images/generator/build.rs` triggers a one-time iOS resident cache-key roll (because `apple/tool/src/build/prebuilt.rs:465-468,639` hashes root `Cargo.toml`, `Cargo.lock`, and dependency roots); every subsequent edit inside `host/macos/` leaves the iOS resident and prebuilt catalogue keys completely untouched.
 2. **One shared Core-product archive selector (`P11`):**
+   - Declare archive inputs that only the UIKit builder sets in `UIKitFeatures`. Match every shared field in the Mac selector so an added field requires a host reuse decision (LLP 1273.000).
    - The scene generator supplies native property names, style groups and typography fields with the native headers. The Apple build tool uses these lists and the generated kernel identifiers and layout mask to select links independently for each plan.
    - Include the Swift side-table text reader in `Links.swift` for native hints, Tier-2 text or images. The plain text archive omits its C entry point.
    - A field with a `submit` handler selects native input support on both

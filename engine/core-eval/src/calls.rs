@@ -199,6 +199,7 @@ roster! {
         FormatNumber => format_number,
         FormatDay => format_day,
         FormatDuration => format_duration,
+        RelativeTime => relative_time,
     }
     Top => top, Push => push, Go => go, Select => select, Stack => stack, Open => open,
     Back => back, SearchParam => search_param, Replace => replace, Reset => reset,
@@ -374,6 +375,9 @@ impl Args<'_> {
     }
     fn format_duration(&self) -> Result<Value, Trap> {
         self.localized_format(Stdlib::FormatDuration)
+    }
+    fn relative_time(&self) -> Result<Value, Trap> {
+        self.localized_format(Stdlib::RelativeTime)
     }
     fn format_time(&self) -> Result<Value, Trap> {
         self.localized_format(Stdlib::FormatTime)

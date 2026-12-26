@@ -89,6 +89,7 @@ const RANGES: usize = FIELD_COUNT + exact_plan::DATE_STYLES.len();
 const FULL: usize = RANGES + 1;
 const FILE_SIZES: usize = FULL + 1;
 const DURATIONS: usize = FILE_SIZES + 1;
+const RELATIVE_TIMES: usize = DURATIONS + 1;
 type Digits<'a> = [&'a str; 10];
 type Symbols<'a> = (&'a str, &'a str, &'a str);
 
@@ -349,6 +350,13 @@ pub(super) fn formatting(
 /// `formatDuration` from the record `data`. Only a product that calls it links this.
 pub(super) fn format_duration(args: &[Value], data: &str) -> Option<Value> {
     with_words(data, DURATIONS, |words| super::format_duration(args, words))?
+}
+
+/// `relativeTime` from the record `data`. Only a product that calls it links this.
+pub(super) fn relative_time(args: &[Value], data: &str) -> Option<Value> {
+    with_words(data, RELATIVE_TIMES, |words| {
+        super::relative_time(args, words)
+    })?
 }
 
 /// Call `write` with the unit forms in one field of the record and the record's digits and sign.

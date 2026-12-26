@@ -199,6 +199,8 @@ component Notes:
         text "Deleted" role="status"
 ```
 
+Other platforms show their own alert. Styles on the `dialog` and its buttons change nothing there, so you can keep them for the web. A person can always close it: when an `if` hides every button, the alert gets the system's OK, or a tap beside it closes it.
+
 Leave `press` off the Cancel button. A Cancel with a `press` counts as another action, and a dialog without a cancel is no longer an alert. On iOS it becomes a menu, and a tap beside the menu closes it.
 
 To do something when the person cancels, use the dialog's `close` event. It runs after every way to close the dialog, including the other buttons. Set a state in their actions so that the `close` action can tell them apart, as in [Confirm before removing a row](#confirm-before-removing-a-row).
@@ -679,6 +681,8 @@ component Feed:
           text i.title
 ```
 
+In a native app, a row of a virtualized list whose outermost element has no horizontal padding gets the inset of a system list row, 16 points on each side. The web adds none. To get the same rows everywhere, write the padding on the row's outermost element, where `padding=0` makes a row as wide as the list, or write `listStyle="none"` on the list.
+
 On the web, a list can also scroll sideways. Give it a `height` in points and `display="flex" flex-direction="row"`. The page holds every row, and the browser lays out only those in and near the visible area. `estimated-item-width` is the width of a row that it has not laid out yet. Choose a value close to the real width: the browser does not hold the place while it measures rows. With a wrong estimate, a jump to a row far ahead can end beside that row, and rows shift when someone scrolls back over them. iOS, macOS, Android, Linux and Windows refuse such a list.
 
 ```contract
@@ -725,7 +729,7 @@ On macOS the list selects as a system table does. A click on a row gives the lis
 | Command-A, Edit > Select All | Selects every row |
 | Home, End, Page Up, Page Down | Scrolls and selects nothing |
 
-Disabled rows are left out. The row that an arrow key reaches scrolls into view. A selection longer than the bound of the state, such as `string[100]`, changes nothing. A text field that has the focus keeps its own keys. An app's `keydown` action hears the arrow keys and the four keys that scroll before the list answers them. If your action handles such a key itself, call `preventDefault()` in it.
+Disabled rows are left out. The row that an arrow key reaches scrolls into view. A selection longer than the bound of the state, such as `string[100]`, changes nothing. A text field that has the focus keeps its own keys. An app's `keydown` action hears the arrow keys and the four keys that scroll before the list answers them. If your action handles such a key itself, call `preventDefault()` in it. Command-A is a command of the Edit menu and does not reach `keydown`.
 
 To select one row at a time, such as the destination of a move, bind an optional key instead of a list. A click, a tap or an arrow key replaces the key, and `none` clears it. A key that names no row selects nothing. A removed row clears the state. The rows have no circles on iOS, and a tap on the selected row keeps it. Show the selection in the row's own style:
 
@@ -741,7 +745,7 @@ component Move:
       button "Move" disabled=(destination == none)
 ```
 
-In both forms a tap or a click on a row selects it and does not run its `press`. With an optional list this holds only while the list is `some`. While it is `none`, the arrow keys and Command-A do nothing. The web, Android, Linux and Windows refuse `bind` on a list.
+In both forms a tap or a click on a row selects it and does not run its `press`. With an optional list this holds only while the list is `some`. While it is `none`, Tab passes the list by on macOS, and the arrow keys and Command-A leave its rows alone. The web, Android, Linux and Windows refuse `bind` on a list.
 
 A grouped list, such as a settings screen, is a `list` with a `listStyle` of `"inset-grouped"`, `"grouped"` or `"plain"`, and a `section` for each group. `delete` on a row is its swipe to delete.
 

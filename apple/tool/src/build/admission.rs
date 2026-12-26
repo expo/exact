@@ -160,7 +160,7 @@ pub(super) fn admit(
             ));
         }
         let check = ["exact", "check", "ios", &source.to_string_lossy()];
-        (own.config.bar_menus, own.packages) = crate::admit::check_product(
+        (own.config.uikit.bar_menus, own.packages) = crate::admit::check_product(
             &compiled, app_dir, has_canvas, has_world, refusals, &check,
         )?;
         if origin.as_ref().is_some_and(|o| o.account_files) {

@@ -45,6 +45,7 @@ fn example(f: Stdlib) -> Option<&'static str> {
         "formatDate" => r#"formatDate(n, 0, "medium")"#,
         "formatDateRange" => r#"formatDateRange(body, body, "medium")"#,
         "formatDuration" => r#"formatDuration(n, "short")"#,
+        "relativeTime" => "relativeTime(n)",
         "formatNumber" => r#"formatNumber(n, "decimal")"#,
         "replaceAll" => r#"body.replaceAll("t", "s")"#,
         "toLowerCase" => "body.toLowerCase()",

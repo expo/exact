@@ -27,15 +27,17 @@ impl Plan {
     /// as a child. `None` where the look counts past the elements that are there, which no plan of
     /// the compiler does and decoding does not refuse.
     pub fn look_owners(&self) -> Vec<Option<NodesId>> {
+        self.looks.iter().map(self.look_owner()).collect()
+    }
+
+    /// The same for one look at a time.
+    pub fn look_owner(&self) -> impl Fn(&LooksRow) -> Option<NodesId> + '_ {
         let uses = self.component_use_frames.iter().filter_map(|frame| {
             let site = self.component_use(frame.use_id);
             Some((frame.slot_arm?.0, (site.parent, site.arm)))
         });
         let uses: BTreeMap<u32, Place> = uses.collect();
-        let owner = |look: &LooksRow| {
-            (0..look.up()).try_fold(look.node, |id, _| self.node_above(id, &uses))
-        };
-        self.looks.iter().map(owner).collect()
+        move |look| (0..look.up()).try_fold(look.node, |id, _| self.node_above(id, &uses))
     }
 
     /// The nearest node that is written around `id`: through the arms of regions, and from what

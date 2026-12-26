@@ -17,6 +17,11 @@ use exact_scene::Role;
 use exact_schema::{ControlKind, NodeType, PropId, StyleId, StyleMask};
 include!("../../link_table.rs");
 
+/// A signed update may supply a computed delay absent from the bundled app.
+pub fn timer_delays(plan: &Plan, any_expression: bool) -> bool {
+    plan.has_timer_delays() || any_expression
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RequestFlag(pub(crate) bool);
 impl RequestFlag {
@@ -98,8 +103,8 @@ fn scan_required_links(units: &impl exact_plan::units::Units, origin: bool) -> R
                 }
                 Opcode::Call => match Stdlib::from_wire(args[0] as u8) {
                     Some(
-                        FormatDate | FormatDateRange | FormatDuration | FormatNumber | ToFixed
-                        | FormatDecimal | FormatDay,
+                        FormatDate | FormatDateRange | FormatDuration | RelativeTime | FormatNumber
+                        | ToFixed | FormatDecimal | FormatDay,
                     ) => format = true,
                     Some(
                         Frame | Measure | RangeFrame | ElementFromPoint | ElementsFromPoint

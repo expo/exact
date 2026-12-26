@@ -68,6 +68,8 @@ struct Interface {
     push_line: Option<u32>,
 }
 
+#[path = "../../packages/dictionary/src/schema.rs"]
+pub mod dictionary;
 #[path = "../../packages/maps/src/schema.rs"]
 pub mod maps;
 #[path = "../../packages/barcode-scanner/src/schema.rs"]
@@ -916,6 +918,7 @@ pub fn provider_interface(id: &str) -> &str {
             | device::PACKAGE_ID
             | local_auth::PACKAGE_ID
             | location::PACKAGE_ID
+            | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
             | scanner::PACKAGE_ID
             | translation::PACKAGE_ID),
@@ -940,6 +943,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | device::PACKAGE_ID
             | local_auth::PACKAGE_ID
             | location::PACKAGE_ID
+            | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
             | scanner::PACKAGE_ID
             | translation::PACKAGE_ID => Some((name, id)),
@@ -989,7 +993,9 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             }
             (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
             (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "web"),
-            (translation::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos"),
+            (dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
+                matches!(target, "ios" | "macos")
+            }
             (NOTIFICATIONS, "local", SCHEDULE) => {
                 matches!(target, "ios" | "macos" | "android" | "linux")
             }
@@ -1001,6 +1007,29 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             m.package.insert_str(0, "local/");
         }
     }
+}
+
+/// Completes the interface of a toolchain package that only the Apple hosts provide.
+fn apple_only(schema: &mut ModuleSchema, (binding, min_os): (&str, Option<&str>), elsewhere: &str) {
+    schema.kind = ModuleKind::FirstParty;
+    schema.version = env!("CARGO_PKG_VERSION").into();
+    let provider = &mut schema.providers[0];
+    provider.default_for_targets = vec![Target::Ios, Target::Macos];
+    provider.targets = Target::ALL
+        .into_iter()
+        .map(|target| {
+            let supported = provider.default_for_targets.contains(&target);
+            TargetSupport {
+                target,
+                supported,
+                min_os: min_os.filter(|_| supported).map(str::to_owned),
+                binding: supported.then(|| binding.into()),
+                refusal_reason: (!supported).then(|| elsewhere.into()),
+                predicates: vec![],
+                receipt_class: ReceiptClass::Unattended,
+            }
+        })
+        .collect();
 }
 
 pub fn browser_provider(
@@ -1042,6 +1071,16 @@ pub fn device_provider(
         schema,
         &[(device::CORE, device::CALLS)],
         include_bytes!("../../registry/declarations/device.json"),
+    )
+}
+
+pub fn dictionary_provider(plan: &exact_plan::Plan, id: &str) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        dictionary::schema(),
+        &[(dictionary::CORE, dictionary::CALLS)],
+        include_bytes!("../../registry/declarations/dictionary.json"),
     )
 }
 

@@ -1124,6 +1124,7 @@ case	roster	"firstGraphemes"	differs	line 2: core Some("outcome ok"), reference 
 case	roster	"formatDateRange"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
 case	roster	"formatDuration"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
 case	roster	"timestampAt"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
+case	roster	"relativeTime"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
 case	roster	"canonicalLocale"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
 case	generated/state	"state-0"	equal
 case	generated/state	"state-1"	equal

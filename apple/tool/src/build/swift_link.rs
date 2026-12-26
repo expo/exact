@@ -483,7 +483,7 @@ pub(super) fn select_opt_in_hosts(
     }
     hooks.refresh =
         host(link::plan_uses_refresh(plan), "pull-to-refresh")? || (!canvas && dynamic_core);
-    hooks.remote_tab_icons = !canvas && (resident || own.config.remote_tab_icons);
+    hooks.remote_tab_icons = !canvas && (resident || own.config.uikit.remote_tab_icons);
     let tabs = hooks.remote_tab_icons || link::plan_uses_native_tab_bar(plan);
     hooks.native_tab_bar = host(tabs, "native UITabBarController")? || (!canvas && dynamic_core);
     hooks.app_fonts = exact_apple_stamp::plist::collect_bundled_fonts(app_dir, plan);
@@ -900,8 +900,8 @@ pub(super) fn compile_and_link(
             ctx.triple,
             development,
             [
-                ctx.shared_host || ctx.own.config.vector_clips,
-                ctx.shared_host || ctx.own.config.vector_gradients,
+                ctx.shared_host || ctx.own.config.uikit.vector_clips,
+                ctx.shared_host || ctx.own.config.uikit.vector_gradients,
                 ctx.shared_host || hooks.vector_motion,
             ],
             &hooks.vector_colours,
@@ -945,7 +945,7 @@ pub(super) fn compile_and_link(
     } else if per_app {
         let transport = sources.iter().any(|p| p.ends_with("TransportHost.swift"));
         let counted = ctx.probe.is_some_and(|p| p.name == "counted");
-        let lifecycle = ctx.own.config.wakelock || ctx.own.config.orientationlock;
+        let lifecycle = ctx.own.config.wakelock || ctx.own.config.uikit.orientationlock;
         args.extend(swift_defines(host_defines(&hooks, &ctx.flags)));
         args.extend(swift_defines([
             (ctx.piece == "image_reports", "IMAGE_REPORTS"),

@@ -593,7 +593,7 @@ fn only_a_fixed_literal_uses_the_text_session() {
         (&boxes, false, false, "transport"),
     ] {
         let mut selected = Selected::for_build(&BuildAction::Link, development);
-        selected.config.delivery_check = updates;
+        selected.config.uikit.delivery_check = updates;
         let piece = selected.base_session(plan);
         let (_, registry) = register(
             &mut selected,
@@ -633,9 +633,9 @@ fn a_store_build_of_a_fixed_text_compiles_the_text_session() {
     let selections: [(&str, &str, fn(&mut Selected)); 7] = [
         ("text", literal, |_| {}),
         ("box", boxes, |_| {}),
-        ("updates", literal, |s| s.config.delivery_check = true),
+        ("updates", literal, |s| s.config.uikit.delivery_check = true),
         ("world", literal, |s| s.set_worlds(true)),
-        ("watch", literal, |s| s.config.watch_state = true),
+        ("watch", literal, |s| s.config.uikit.watch_state = true),
         ("background", literal, |s| s.background_tasks = true),
         ("observed", literal, |s| s.observed = true),
     ];
@@ -796,7 +796,7 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
         ),
     ] {
         let mut host = Selected::of(&action);
-        host.config.sheet_return = host.module_host;
+        host.config.uikit.sheet_return = host.module_host;
         host.config.app_http = host.module_host;
         host.config.app_upload = host.module_host;
         for piece in ["session", "inputs"] {
@@ -808,7 +808,7 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
             );
             assert_eq!(
                 args.iter().any(|arg| arg.contains("exact_sheet_return")),
-                host.config.sheet_return,
+                host.config.uikit.sheet_return,
                 "{piece}"
             );
             assert_eq!(
@@ -924,8 +924,11 @@ fn a_fixed_release_omits_the_markdown_and_the_section_rows_it_lacks() {
     };
     assert_eq!(omits(&|_| {}), [true, true]);
     assert_eq!(omits(&|plan| plan.markdown_runs = true), [false, true]);
-    assert_eq!(omits(&|plan| plan.section_rows = true), [true, false]);
-    assert_eq!(omits(&|plan| plan.delivery_check = true), [false, false]);
+    assert_eq!(omits(&|plan| plan.uikit.section_rows = true), [true, false]);
+    assert_eq!(
+        omits(&|plan| plan.uikit.delivery_check = true),
+        [false, false]
+    );
     assert_eq!(omits(&|plan| plan.development = true), [false, false]);
     assert_eq!(omits(&|plan| plan.appkit_host = true), [false, false]);
 }
@@ -1167,8 +1170,8 @@ fn only_a_drawing_with_clips_or_gradients_selects_their_readers() {
             .select_app_providers(&plan, &serde_json::Value::Null, true)
             .unwrap();
         assert_eq!(exact_apple_stamp::vectors::needed(&plan), draws);
-        assert_eq!(selected.config.vector_clips, clips);
-        assert_eq!(selected.config.vector_gradients, gradients);
+        assert_eq!(selected.config.uikit.vector_clips, clips);
+        assert_eq!(selected.config.uikit.vector_gradients, gradients);
         let catalogue = if draws { "rust-vectors" } else { "rust" };
         let product = selected.ios_plan(false, (catalogue, "aarch64-apple-ios", "inputs"), false);
         let args = core_archive_recipe("out", &product, Some("links.rs")).unwrap();
@@ -1251,7 +1254,7 @@ fn only_a_button_that_stacks_two_texts_selects_the_layout_of_a_subtitle() {
         ))
         .unwrap();
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
-        own.config.button_subtitles = exact_core_plan::button_subtitles(&app);
+        own.config.uikit.button_subtitles = exact_core_plan::button_subtitles(&app);
         let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
         let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
         assert_eq!(

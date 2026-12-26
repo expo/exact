@@ -555,6 +555,8 @@ fn build_window_fixture(
         ),
         (selected.archive_plan.images, "Images"),
         (selected.tier2, "GlyphText"),
+        (selected.definitions, "Definitions"),
+        (selected.definitions && selected.tier2, "GlyphDefinitions"),
         (selected.character_ranges, "CharacterRange"),
         (selected.vectors, "Vectors"),
         (selected.custom_fonts, "Fonts"),
@@ -618,6 +620,7 @@ fn build_window_fixture(
         "ListFileDrop" | "Paste" | "PasteDirect" => Some("-lLocalReader"),
         "Activation" => Some("-lLocalAsker"),
         "Streams" => Some("-lLocalDeck"),
+        "Definitions" => Some("-lExactDictionary"),
         _ => None,
     } {
         compile
