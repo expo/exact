@@ -1098,6 +1098,7 @@ grow = [
   [6, "Name the app.json setting that keeps an app with a module from running."],
   [38, "Info.plist keys of an app, with the ones Exact writes itself refused by name"],
   [6, "Divide the check of an app for the prebuilt iOS host by topic. `apple/stamp/src/classify.rs` held 1,481 of the 1,500 lines that a file may have."],
+  [122, "Write the iOS preview archive on Linux as on macOS. `exact build ios --profile app-drop --unsigned` was refused on Linux, because `ditto` made the IPA."],
 ]
 
 [[piece]]
