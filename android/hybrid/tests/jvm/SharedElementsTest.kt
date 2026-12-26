@@ -130,7 +130,8 @@ object SharedElementsTest {
         same(true, named("tagged").animatingLayout, "to the element that has its name now")
         frame(1.0)
         change("flip")
-        same(listOf("0 250 200 50 0 ff0000ff"), air(), "and back to the one that stayed")
+        val back = listOf("0 200 50 50 0 ff0000ff", "0 250 200 50 0 ff0000ff")
+        same(back, air().sorted(), "back to the one that stayed, and to a box without a field")
         change("back")
 
         // On one screen a box takes the place of another.
