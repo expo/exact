@@ -1411,7 +1411,7 @@ for (const [direction, sign] of [['ltr', 1], ['rtl', -1]])
   state guess = 120
   action more:
     count = count + 50
-    guess = 200
+    guess = 84
   view:
     column width=390:
       list height=100 virtualized=true display="flex" flex-direction="row" align-items="flex-start" gap=8 estimated-item-width=guess testId="list":
@@ -1435,9 +1435,10 @@ for (const [direction, sign] of [['ltr', 1], ['rtl', -1]])
       expect(await list.evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
       await card(0).focus();
       await page.keyboard.press('Enter');
-      await settled({0: 80, 1: 300, 150: 200, 249: 200});
+      await settled({0: 80, 1: 300, 150: 84, 249: 84});
       await card(150).focus();
-      await settled({0: 80, 1: 300, 150: 80, 249: 200});
+      // Chromium also measures rows beside the view. After that the focused row stays where it is.
+      await settled({0: 80, 1: 300, 145: 80, 150: 80, 155: 80, 249: 84});
       expect(await list.evaluate(node => {
         const seen = node.getBoundingClientRect(), box = document.activeElement.getBoundingClientRect();
         return document.activeElement.textContent === 'Card 150' && box.left >= seen.left && box.right <= seen.right;
