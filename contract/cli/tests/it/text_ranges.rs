@@ -27,6 +27,9 @@ const APP: &str = r#"component App:
       button "Save" press=save("せい")
 "#;
 
+const MENU: &str = r#"      button "Edit Reading" aria-controls="word" -exact-menu="selection" press=edit
+"#;
+
 /// The first refusal for `host`, as its id, its line and its text.
 fn refused(source: &str, host: &str) -> (String, u32, String) {
     let dir = std::env::temp_dir().join(format!("exact3-ranges-{}", std::process::id()));
@@ -48,9 +51,7 @@ fn a_selection_and_a_selection_action_give_a_range_that_a_commit_takes_back() {
     for host in ["ios", "macos"] {
         assert_eq!(refused(APP, host).2, "");
     }
-    let button = r#"      button "Edit Reading" aria-controls="word" -exact-menu="selection" press=edit
-"#;
-    let field = APP.replace(button, "");
+    let field = APP.replace(MENU, "");
     assert_ne!(field, APP);
     for host in ["web", "android", "linux", "windows"] {
         let (id, line, message) = refused(&field, host);
@@ -115,13 +116,7 @@ fn a_range_comes_only_from_the_host_and_goes_only_to_a_commit() {
             field,
             r#"textarea id="word" value=word aria-label="Word" input=remember"#,
             23,
-            "InputEvent",
-        ),
-        (
-            field,
-            r#"input id="word" type="password" value=word aria-label="Word" selectionchange=remember"#,
-            23,
-            "A password field",
+            "declared `TextRange`",
         ),
     ] {
         let source = APP.replacen(from, to, 1);
@@ -136,6 +131,12 @@ fn a_range_comes_only_from_the_host_and_goes_only_to_a_commit() {
     let (_, line, message) = refused(&(other + "type Answer = { status: string }\n"), "ios");
     assert_eq!(line, 18, "{message}");
     assert!(message.contains("answers a `RangeResult`"), "{message}");
+    let secret =
+        r#"input id="word" type="password" value=word aria-label="Word" selectionchange=remember"#;
+    let secret = APP.replace(field, secret).replace(MENU, "");
+    let (_, line, message) = refused(&secret, "ios");
+    assert_eq!(line, 23, "{message}");
+    assert!(message.contains("A password field"), "{message}");
     // Any other parameter of a selection action is told which types it can have.
     let other = APP.replace("edit(range: TextRange)", "edit(range: string)");
     let other = other.replace("range.start < range.end ? some(range) : none", "none");

@@ -59,4 +59,4 @@ component App:
       text `tick ${ticks}` testId="ticks"
 component Word(card: Card, keep: action(TextRange)):
   view:
-    input id="word" value=card.word selectionchange=keep aria-label="Word" testId="word" width=240 height=40
+    input id="word" value=card.word selectionchange=keep aria-label="Word" testId="word" padding=6 width=240 height=40
