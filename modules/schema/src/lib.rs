@@ -414,9 +414,27 @@ pub struct ViewCommandDecl {
     pub name: String,
     #[serde(default)]
     pub args: Vec<FieldDecl>,
+    /// What the view answers its caller. Only a `once` command can answer, because a replay has
+    /// no caller.
+    #[serde(default = "unit", skip_serializing_if = "is_unit")]
+    pub result: TypeRef,
     pub replay: ViewReplayPolicy,
     #[serde(default)]
     pub doc: String,
+}
+
+impl ViewCommandDecl {
+    pub fn answers(&self) -> bool {
+        !is_unit(&self.result)
+    }
+}
+
+const fn unit() -> TypeRef {
+    TypeRef::Unit
+}
+
+fn is_unit(ty: &TypeRef) -> bool {
+    *ty == TypeRef::Unit
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1225,6 +1243,16 @@ impl ModuleSchema {
                     |field| format!("views.{}.commands.{}.args.{field}", v.name, cmd.name),
                     errors,
                 );
+                let result = || format!("views.{}.commands.{}.result", v.name, cmd.name);
+                validate_type_ref(&cmd.result, type_names, &result, errors);
+                if cmd.answers() && cmd.replay != ViewReplayPolicy::Once {
+                    errors.push(SchemaError {
+                        code: "module.schema.view-command-answer",
+                        path: result(),
+                        message: "a view command that answers its caller cannot run again".into(),
+                        fix: "declare it `once`".into(),
+                    });
+                }
             }
             let mut eseen = BTreeSet::new();
             for ev in &v.events {
