@@ -291,7 +291,7 @@ pub(super) fn link_and_finalize(
     let plist = ctx
         .own
         .named(exact_apple_stamp::plist::render_info_plist(&opts));
-    if !entitlements.application_groups.is_empty() {
+    if ctx.manifest.json.get("share_target").is_some() {
         share_target::package(ctx, &opts, &entitlements)?;
     }
     watch::package(ctx, &opts)?;

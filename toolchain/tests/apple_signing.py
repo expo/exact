@@ -92,6 +92,61 @@ class AppleSigning:
                         else:
                             self.assertEqual(release.profile_grants(profile, request), expected)
 
+    def test_store_app_groups(self):
+        root, meta, _, _ = self.unsigned_archive()
+        config = json.loads((self.app / "app.json").read_bytes())
+        shared, files = "group.org.example.shared", "group.org.example.files"
+        identity = {"application-identifier": "T.dev.exact.shop", "get-task-allow": False,
+                    "com.apple.developer.team-identifier": "T"}
+        profile = dict(TeamIdentifier=["T"], UUID="U", DeveloperCertificates=[b"leaf"],
+                       ExpirationDate=release.datetime.datetime(2099, 1, 1))
+
+        def approve(groups):
+            config["host"] = {"ios": {"appGroups": groups}}
+            (self.app / "app.json").write_bytes(release.encode(config))
+            meta["source"] = release.source_id(self.app)
+            return self.preview(root, meta)
+
+        for wrong in (shared, ["org.example.shared"], ["group.*"], [shared, shared], [1]):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "host.ios.appGroups"):
+                approve(wrong)
+        self.assertNotIn("app_groups", approve([]))
+        request = approve([shared, files])
+
+        def run(tool, mode, option, *args, **kwargs):
+            if option == "--entitlements":
+                return plistlib.dumps(signed)
+            if option.startswith("--extract-certificates="):
+                Path(option.split("=", 1)[1] + "0").write_bytes(b"leaf")
+
+        with patch.dict(release.os.environ, dict(EXACT_APPLE_TEAM="T", EXACT_APPLE_PROFILE="U",
+                                                 EXACT_STORE_CERT_SHA256=release.digest(b"leaf"))), \
+             patch.object(release, "run", side_effect=run), \
+             patch.object(release, "check_distribution_leaf"), \
+             patch.object(release, "read_profile", return_value=profile):
+            for allowed in (None, [], [shared], shared + files):
+                profile["Entitlements"] = {**identity, release.APP_GROUPS: allowed}
+                with self.subTest(allowed=allowed), self.assertRaisesRegex(ValueError, "host.ios.appGroups"):
+                    release.profile_grants(profile, request)
+            other = "group.org.example.other"
+            profile["Entitlements"] = {**identity, release.APP_GROUPS: [other, files, shared]}
+            expected = {**identity, release.APP_GROUPS: [shared, files]}
+            self.assertEqual(release.profile_grants(profile, request), expected)
+            # Only an imported app may carry a group that app.json does not name.
+            for product, groups, accepted in (
+                    ("ios", [shared, files], True), ("ios", [shared, files, other], False),
+                    ("ios", [shared], False), ("ios-archive", [other, shared, files], True),
+                    ("ios-archive", [shared], False), ("ios-archive", None, False)):
+                signed = dict(identity)
+                if groups is not None:
+                    signed[release.APP_GROUPS] = groups
+                with self.subTest(product=product, groups=groups):
+                    if accepted:
+                        release.distribution(self.root, {**request, "product": product})
+                    else:
+                        with self.assertRaisesRegex(ValueError, "appGroups|unexpected entitlement"):
+                            release.distribution(self.root, {**request, "product": product})
+
     def test_a_passkey_app_is_signed_for_its_domain(self):
         root, meta, app, _ = self.unsigned_archive()
         config = json.loads((self.app / "app.json").read_bytes())
