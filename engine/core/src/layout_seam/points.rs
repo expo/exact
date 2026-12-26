@@ -46,6 +46,7 @@ pub struct TextRunSpan<'a> {
     pub color_rgba: u32,
     /// Optional decoration bitmask (`1` = underline, `2` = line-through).
     pub decorations: u8,
+    pub language: crate::style_ir::Language,
 }
 
 /// Owned styled run stored on a multi-run Tier-1 measured leaf (LLP 1186.005 D1).
@@ -64,6 +65,7 @@ pub struct OwnedTextRun {
     pub color_rgba: u32,
     /// Optional decoration bitmask (`1` = underline, `2` = line-through).
     pub decorations: u8,
+    pub language: crate::style_ir::Language,
     /// Points before and after the text, which the padding of the elements around it adds.
     #[cfg(exact_run_room)]
     pub room: [f32; 2],
@@ -169,6 +171,7 @@ impl PlatformText {
                 letter_spacing: r.letter_spacing,
                 color_rgba: r.color_rgba,
                 decorations: r.decorations,
+                language: r.language,
             }
         }
         let (mut inline, mut heap) = ([TextRunSpan::default(); 8], Vec::new());

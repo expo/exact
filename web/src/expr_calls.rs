@@ -88,7 +88,12 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::Trim => Lowered("{0}.trim()"),
         F::ToLowerCase => Lowered("{0}.toLowerCase()"),
         F::ToUpperCase => Lowered("{0}.toUpperCase()"),
+        F::Normalize => Lowered("{0}.normalize({1})"),
+        F::Graphemes => Lowered("$segments({0})"),
+        F::IsIdeographic => Lowered("/\\p{Ideographic}/u.test({0})"),
+        F::FoldAccents => Lowered("$foldAccents({0})"),
         F::FirstGraphemes => Lowered("$graphemes({0},{1})"),
+        F::CanonicalLocale => Lowered("$locale({0})"),
         F::EncodeURIComponent => Lowered("encodeURIComponent({0})"),
         F::Join => Lowered("{0}.join({1})"),
         F::Concat => Lowered("{0}.concat({1})"),
@@ -122,6 +127,7 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::FormatDate => Lowered("$date({0},{1},{2})"),
         F::FormatDateRange => Lowered("$dateRange({0},{1},{2})"),
         F::FormatDuration => Lowered("$duration({0},{1},{2})"),
+        F::RelativeTime => Lowered("$relativeTime({0},{1})"),
         F::FormatDay => Lowered("$day({0},{1},{2},{3})"),
         F::FormatNumber => Lowered("$decimal({0})"),
         F::CalendarAdd => Lowered("$calendarAdd({0},{1},{2})"),
@@ -129,7 +135,7 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::FormatDecimal => Lowered("$units({0},{1})"),
         F::T => Lowered("$t({0},{1},{2})"),
         F::PerformanceNow => Elsewhere("the elapsed time sampled once for an admitted timer action"),
-        F::Frame | F::Measure | F::RangeFrame | F::ScrollMetrics => Refused(GEOMETRY),
+        F::Frame | F::Measure | F::RangeFrame | F::ScrollMetrics | F::LangOf => Refused(GEOMETRY),
         F::ElementFromPoint | F::ElementsFromPoint => Elsewhere("the elements under a point, read in an action"),
         F::QuerySelectorAll => Elsewhere("a mounted data selector scoped to the action root"),
         F::SharedFiles => Refused("a received share's files, which the web host does not receive"),
@@ -158,21 +164,21 @@ pub(crate) const fn check(function: Stdlib) -> CallCheck {
     }
     match function {
         SortBy | ToFixed | FormatNumber | FormatDecimal | Map | Filter | Frame | RangeFrame
-        | Measure | ElementFromPoint | ElementsFromPoint | QuerySelectorAll | ScrollMetrics => {
-            Refuses
-        }
+        | Measure | ElementFromPoint | ElementsFromPoint | QuerySelectorAll | ScrollMetrics
+        | LangOf => Refuses,
         // Route verbs return the previous value and report a declined move
         // through the router, separately from the expression evaluator.
         Open | Push | Replace | Back | Select | Go | Reset | SharedFiles | PerformanceNow
         | FormatShortcut | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack
         | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate | FormatDateRange
-        | FormatDuration | StartsWith | EndsWith | ParseNumber | Ceil | Round | CalendarDiff
-        | CalendarAdd | UtcOffsetAt | TimestampAt | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2
-        | Exp | Log | Pow | FirstGraphemes | Fragment => Total,
+        | FormatDuration | RelativeTime | StartsWith | EndsWith | ParseNumber | Ceil | Round
+        | CalendarDiff | CalendarAdd | UtcOffsetAt | TimestampAt | FormatDay | Sin | Cos | Sqrt
+        | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes | CanonicalLocale | IsIdeographic
+        | Fragment => Total,
         // Handled by `stdlib_checks_string_extent` / `stdlib_list_stepped` above.
-        Join | Concat | Flat | Sum | Split | Range | Slice | Includes | IndexOf
+        Join | Concat | Flat | Sum | Split | Graphemes | Range | Slice | Includes | IndexOf
         | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase
-        | ToUpperCase | T => {
+        | ToUpperCase | Normalize | FoldAccents | T => {
             unreachable!()
         }
     }

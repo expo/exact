@@ -21,7 +21,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
 pub use exact_module_schema::local::media::{
-    AUDIO, LEVEL, MUTE_VIDEO, PACKAGE_ID, START, START_VIDEO, STOP, STOP_VIDEO, VIDEO,
+    AUDIO, LEVEL, MUTE_VIDEO, PACKAGE_ID, PLAYBACK, PLAYBACK_LEVEL, START, START_VIDEO, STOP,
+    STOP_VIDEO, VIDEO,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,9 +159,10 @@ impl CaptureSession {
 pub fn schema() -> ModuleSchema {
     let video_hint =
         format!("Use {START_VIDEO}, {MUTE_VIDEO} and {STOP_VIDEO} only in an iOS app.");
-    let no_capture =
-        "No camera or microphone capture on this host. Record on iOS or take photos on the web."
-            .to_owned();
+    let playback_hint = format!("Use {PLAYBACK_LEVEL} only in a web app.");
+    let no_capture = format!(
+        "No camera or microphone capture on this host. Record on iOS or take photos on the web. {playback_hint}"
+    );
     let mut schema = ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,
@@ -246,6 +248,16 @@ pub fn schema() -> ModuleSchema {
                 ],
                 required_config_keys: vec![],
                 doc: "Live camera viewfinder and still photos.".into(),
+            },
+            SliceDecl {
+                name: PLAYBACK.into(),
+                link_unit: "exact_pkg_media_playback".into(),
+                shared_rust_core: None,
+                host_services: vec![],
+                grants: vec![],
+                contributions: vec![],
+                required_config_keys: vec![],
+                doc: "The level of a playing `audio` (no microphone and no grant).".into(),
             },
         ],
         providers: vec![ProviderDecl {
@@ -427,6 +439,25 @@ pub fn schema() -> ModuleSchema {
                 }],
                 doc: "Zero-blocking raw PCM ring tap with explicit Gap records on overrun.".into(),
             },
+            StreamDecl {
+                name: PLAYBACK_LEVEL.into(),
+                slice: PLAYBACK.into(),
+                args: vec![FieldDecl {
+                    name: "id".into(),
+                    ty: TypeRef::String {
+                        max_bytes: Some(1024),
+                    },
+                    optional: false,
+                    doc: "The `id` of an `audio`.".into(),
+                }],
+                item: TypeRef::Float {
+                    min: Some(0.0),
+                    max: Some(1.0),
+                },
+                contract: StreamContract::LatestValue { window_ms: 60 },
+                grants: vec![],
+                doc: "Linear peak amplitude of a playing `audio`, zero while it is silent.".into(),
+            },
         ],
         views: vec![ViewDecl {
             name: "Viewfinder".into(),
@@ -500,13 +531,26 @@ pub fn schema() -> ModuleSchema {
         schema.operations.push(op);
     }
     for target in &mut schema.providers[0].targets {
-        if target.supported && target.target != Target::Ios {
-            target.predicates.push(SupportPredicate {
-                field: SLICE_PREDICATE.into(),
-                allowed_values: vec![AUDIO.into(), "camera".into()],
-            });
-            target.refusal_reason = Some(video_hint.clone());
+        if !target.supported {
+            continue;
         }
+        let mut served = vec![AUDIO.into(), "camera".into()];
+        let mut hints = vec![];
+        if target.target == Target::Ios {
+            served.push(VIDEO.into());
+        } else {
+            hints.push(video_hint.as_str());
+        }
+        if target.target == Target::Web {
+            served.push(PLAYBACK.into());
+        } else {
+            hints.push(&playback_hint);
+        }
+        target.predicates.push(SupportPredicate {
+            field: SLICE_PREDICATE.into(),
+            allowed_values: served,
+        });
+        target.refusal_reason = Some(hints.join(" "));
     }
     schema.slices.push(video);
     schema

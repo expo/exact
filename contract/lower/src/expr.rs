@@ -20,8 +20,8 @@ pub(crate) struct LocalScope<'a> {
 
 struct ValueScope<'a>(&'a Scope, &'a mut u16, bool);
 
-/// The action that a reveal names with `then=`, and the values to pass it before the result.
-pub fn reveal_then(args: &[Expr]) -> Option<(&str, &[Expr], Span)> {
+/// The action that a command names with `then=`, and the values to pass it before the result.
+pub fn command_then(args: &[Expr]) -> Option<(&str, &[Expr], Span)> {
     args.iter().find_map(|a| match a {
         Expr::NamedArg(n, callee, at) if n == "then" => {
             let (action, held) = crate::components_frames::split_action_arg(callee)?;
@@ -41,6 +41,10 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
             _ => None,
         })
     };
+    if name == "setSelectionRange" {
+        let positional = |a: &&Expr| !matches!(a, Expr::NamedArg(..));
+        return args.iter().filter(positional).map(Some).collect();
+    }
     // @ref LLP 1070.000 §1: the list, the key, then the options in a fixed
     // order, `none` where the author left the web's default: six, the
     // runner's own. An element's  is four, the id and the
@@ -253,7 +257,7 @@ fn emit(
         Expr::NamedArg(_, _, span) => {
             return err(
                 "lower-named-argument",
-                "named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`; another call's arguments are positional",
+                "named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`, `setSelectionRange`; another call's arguments are positional",
                 *span,
             )
         }
@@ -916,8 +920,7 @@ fn compile_call(
     if f.platform() {
         let platform = match l.cx.shortcut_platform {
             Some("web") if !l.cx.hostless => None,
-            // No browser reports a keyboard, so `Mod` is Control as on one that is not Apple's.
-            Some("web") | None if l.cx.hostless => Some("linux"),
+            Some("web") | None if l.cx.hostless => Some(crate::HOSTLESS_KEYBOARD),
             host => Some(host.unwrap_or(exact_plan::page::HOST_PLATFORM)),
         };
         match platform {
@@ -925,15 +928,23 @@ fn compile_call(
             None => asm.load_resource(l.keyboard()?).field(0),
         };
     }
+    if f.paged() {
+        l.push_page_language(asm)?;
+    }
     if f.localized() {
         if let (Stdlib::FormatDate, Some(Expr::Str(style, _))) = (f, args.get(2)) {
             l.format_fields.select(style);
         }
         l.format_fields.ranges |= f == Stdlib::FormatDateRange;
         l.format_fields.durations |= f == Stdlib::FormatDuration;
+        l.format_fields.relative_times |= f == Stdlib::RelativeTime;
         l.format_fields.file_sizes |= f == Stdlib::FormatNumber
             && matches!(args.get(1), Some(Expr::Str(style, _)) if style == "file");
         l.push_format_locale(asm)?;
+    }
+    if f == Stdlib::Graphemes {
+        // The plan's check of the call reads this row.
+        l.ty_id(&Ty::from_roster(f.returns()))?;
     }
     asm.call(f);
     while *locals > base {

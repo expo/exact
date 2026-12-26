@@ -1309,6 +1309,12 @@ fn contacts_through_generated_calls() {
 
 #[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn clipboard_through_generated_calls() {
+    run_generated_calls("clipboard", "paste", "exact.android.ReadTextTestKt");
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn reminders_through_generated_calls() {
     run_generated_calls("notifications", "ring", "exact.android.ReminderTestKt");
 }

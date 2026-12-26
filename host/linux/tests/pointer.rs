@@ -838,6 +838,46 @@ fn seeded_click_uses_the_centered_dialog() {
     assert_eq!(text(&host, "log"), "5 6");
 }
 
+fn right_to_left_rail(snap: &str) -> Host {
+    let source = format!(
+        r#"component App
+  view
+    column direction="rtl" width=320
+      scroll display="flex" flex-direction="row" width=160 height=50 overflow-x="auto" overflow-y="hidden" scroll-snap-type="{snap}"
+        for i in range(4) key=i
+          button `Card ${{i}}` appearance="none" width=100 height=50 flex-shrink=0 scroll-snap-align="start" testId=`card-${{i}}`
+"#
+    );
+    support::boot(&source, (320, 200))
+}
+
+#[test]
+fn a_right_to_left_rail_starts_at_its_right_edge() {
+    let host = right_to_left_rail("none");
+    // The port ends at 320, and its content continues to the left.
+    assert_eq!(shown(&host, "card-0").x, 220);
+    assert_eq!(shown(&host, "card-1").x, 120);
+}
+
+#[cfg(feature = "pointing")]
+#[test]
+fn a_right_to_left_rail_scrolls_to_its_last_card() {
+    use exact_linux::bars::Axis;
+    let mut host = right_to_left_rail("none");
+    host.wheel_turn(240., 20., Axis::Across, -45.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(shown(&host, "card-0").x, 265);
+    host.wheel_turn(240., 20., Axis::Across, -900.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(shown(&host, "card-3").x, 160);
+
+    // A card rests with its right edge at the right of the port.
+    let mut host = right_to_left_rail("x mandatory");
+    host.wheel_turn(240., 20., Axis::Across, -120.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(shown(&host, "card-1").x, 220);
+}
+
 #[cfg(feature = "pointing")]
 #[test]
 fn seeded_click_after_scrolling_sideways() {

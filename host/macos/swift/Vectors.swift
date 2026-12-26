@@ -60,11 +60,12 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
   // The view can receive new geometry while its layers are absent.
   private struct BoundShape {
     var wire: String?, radius: CGFloat?, strokeWidth: CGFloat?, strokeOpacity: CGFloat?,
-      path: CGPath?
+      dashOffset: CGFloat?, dashes: String?, path: CGPath?
   }
   private static let noActions: NSDictionary = [
     "transform": NSNull(), "sublayerTransform": NSNull(),
     "fillColor": NSNull(), "strokeColor": NSNull(), "path": NSNull(), "lineWidth": NSNull(),
+    "lineDashPattern": NSNull(), "lineDashPhase": NSNull(), "hidden": NSNull(),
   ]
 
   private var store: MacVectorStore?
@@ -123,12 +124,58 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
     }
   }
 
-  private func setOutline(_ node: Int, _ path: CGPath) {
-    bindings[node, default: BoundShape()].path = path
-    if !shapeLayers.isEmpty { (shapeLayers[node] as? CAShapeLayer)?.path = path }
+  private func shapeLayer(_ node: Int) -> CAShapeLayer? {
+    shapeLayers.isEmpty ? nil : shapeLayers[node] as? CAShapeLayer
   }
 
+  private func setOutline(_ node: Int, _ path: CGPath) {
+    bindings[node, default: BoundShape()].path = path
+    guard let layer = shapeLayer(node) else { return }
+    layer.path = path
+    #if VECTOR_DASHES
+      if let baked = bakedNode(node) { dash(node, baked, layer) }
+    #endif
+  }
+
+  #if VECTOR_DASHES
+    private func bakedNode(_ node: Int) -> VectorNode? { store?.records[site]?.record.nodes[node] }
+
+    /// The shape with the values that its bindings have now.
+    private func boundShape(_ node: Int, _ baked: VectorShape) -> VectorShape {
+      let bound = bindings[node]
+      var s = baked
+      s.width = bound?.strokeWidth ?? s.width
+      s.dashOffset = bound?.dashOffset ?? s.dashOffset
+      if let list = bound?.dashes { s.setDashes(list) }
+      return s
+    }
+
+    /// Cuts the dashes of a shape along the outline that it has now.
+    private func dash(_ node: Int, _ baked: VectorNode, _ layer: CAShapeLayer) {
+      guard let s = baked.shape, baked.dashed else { return }
+      layer.dash(boundShape(node, s), along: bindings[node]?.path ?? s.path)
+    }
+
+    func setDashOffset(_ node: Int, _ offset: CGFloat) {
+      guard bindings[node]?.dashOffset != offset, let shape = bakedNode(node)?.shape else { return }
+      bindings[node, default: BoundShape()].dashOffset = offset
+      guard let layer = shapeLayer(node) else { return }
+      layer.lineDashPhase = boundShape(node, shape).phase(offset) * layer.dashUnit
+    }
+
+    /// Set the dash list after the outline in the text of a scene row.
+    func setDashes(_ node: Int, _ text: String) {
+      let list = outlineAndDashes(text).1
+      guard bindings[node]?.dashes != list, let shape = bakedNode(node)?.shape else { return }
+      bindings[node, default: BoundShape()].dashes = list
+      shapeLayer(node)?.setDashes(boundShape(node, shape))
+    }
+  #endif
+
   func setPath(_ node: Int, _ wire: String) {
+    #if VECTOR_DASHES
+      let wire = bindings[node]?.dashes == nil ? wire : outlineAndDashes(wire).0
+    #endif
     guard bindings[node]?.wire != wire else { return }
     bindings[node, default: BoundShape()].wire = wire
     guard let data = Data(base64Encoded: wire), let decoded = try? VectorRecord.decodeRuntime(data),
@@ -155,7 +202,12 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
     let width = value >= 0 && value <= runtimeMaxStrokeWidth ? value : 0
     guard bindings[node]?.strokeWidth != width else { return }
     bindings[node, default: BoundShape()].strokeWidth = width
-    if !shapeLayers.isEmpty { (shapeLayers[node] as? CAShapeLayer)?.lineWidth = width }
+    #if VECTOR_DASHES
+      let scale = bakedNode(node)?.dashed == true ? dashScale : 1
+      shapeLayer(node)?.lineWidth = width * scale
+    #else
+      shapeLayer(node)?.lineWidth = width
+    #endif
   }
 
   func setStrokeOpacity(_ node: Int, _ value: CGFloat) {
@@ -178,14 +230,19 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
           shape.lineWidth = bound?.strokeWidth ?? s.width
           shape.lineCap = s.cap == .round ? .round : (s.cap == .square ? .square : .butt)
           shape.lineJoin = s.join == .round ? .round : (s.join == .bevel ? .bevel : .miter)
-          (shape.miterLimit, shape.lineDashPhase) = (s.miter, s.dashOffset)
-          shape.lineDashPattern =
-            s.dashes.isEmpty ? nil : s.dashes.map { NSNumber(value: Double($0)) }
+          shape.miterLimit = s.miter
+          #if VECTOR_DASHES
+            dash(index, node, shape)
+          #endif
           shape.setValue(Self.noActions, forKey: #keyPath(CALayer.actions))
           return shape
         } ?? CALayer()
       (l.anchorPoint, l.opacity) = (.zero, node.opacity)
-      if let t = node.transform { l.setAffineTransform(t) }
+      #if VECTOR_DASHES
+        l.setAffineTransform(node.dashed ? node.reduced : node.transform ?? .identity)
+      #else
+        if let t = node.transform { l.setAffineTransform(t) }
+      #endif
       (node.parent.map { shapeLayers[$0] } ?? root).addSublayer(l)
       shapeLayers.append(l)
     }

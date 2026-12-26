@@ -190,7 +190,7 @@ fn finder_drop_only_releases_the_ordered_files_on_drop() {
 component App:
   state value = "unset"
   action show(e: DragEvent):
-    value = `${e.types.join(",")}/${e.items.length}/${e.files.join(",")}`
+    value = `${e.types.join(",")}/${e.items.length}/${e.files.map(f => `${f.path} ${f.name} ${f.type} ${f.size}`).join(",")}`
   view:
     column:
       view dropAccept="x-exact/file" dragover=show drop=show testId="area":
@@ -219,7 +219,7 @@ component App:
         (
             LocalDrop,
             paths.as_str(),
-            &format!("Files/0/{base}/0,{base}/1"),
+            &format!("Files/0/{base}/0 a\nb text/plain 1,{base}/1 b text/plain 2"),
         ),
     ] {
         let revision = h.scene.header.revision;

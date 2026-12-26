@@ -368,6 +368,8 @@ fn fold_env_selection_omits_hello_and_selects_fold_regions_1245() {
 
     for (name, ty, selected) in [
         ("pointer", "string", false),
+        ("differentiateWithoutColor", "bool", true),
+        ("showBorders", "bool", true),
         ("prefersReducedMotion", "bool", true),
         ("prefersReducedTransparency", "bool", true),
         ("prefersContrast", "string", true),
@@ -384,6 +386,57 @@ fn fold_env_selection_omits_hello_and_selects_fold_regions_1245() {
             "{name}"
         );
         assert_eq!(crate::selection::fold_env(&plan), selected, "{name}");
+        // Only a reader links the setting and its notification.
+        let color = crate::selection::color_differentiation(&plan);
+        assert_eq!(color, name == "differentiateWithoutColor", "{name}");
+        let borders = crate::selection::show_borders(&plan);
+        assert_eq!(borders, name == "showBorders", "{name}");
+    }
+}
+
+/// The stand-in of a linked setting is made unavailable, so a sampler that still calls it is refused.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_linked_display_setting_takes_the_place_of_its_stand_in() {
+    let root = crate::root();
+    let sampler = root.join("apple/swift/ViewportPreferences.swift");
+    let sampler = std::fs::read_to_string(sampler).unwrap();
+    let view =
+        "import UIKit\nfinal class SessionView: UIView { func scheduleViewportUpdate() {} }\n";
+    let settings = [
+        ("colorDifferentiation", "ColorDifferentiation"),
+        ("visibleBorders", "VisibleBorders"),
+    ];
+    for linked in 0..4 {
+        let dir = tempfile::tempdir().unwrap();
+        let mut source = sampler.clone();
+        let mut files = vec![
+            dir.path().join("Sampler.swift"),
+            dir.path().join("View.swift"),
+        ];
+        for (bit, (name, file)) in settings.iter().enumerate() {
+            if linked & (1 << bit) != 0 {
+                let stand_in = format!("@inline(__always) private func {name}<");
+                assert!(source.contains(&stand_in), "{name}");
+                let refused = format!("@available(*, unavailable) {stand_in}");
+                source = source.replace(&stand_in, &refused);
+                files.push(root.join(format!("apple/swift/{file}.swift")));
+            }
+        }
+        std::fs::write(&files[0], source).unwrap();
+        std::fs::write(&files[1], view).unwrap();
+        let out = std::process::Command::new("xcrun")
+            .args(["--sdk", "iphonesimulator", "swiftc", "-typecheck"])
+            .args(["-target", "arm64-apple-ios16.0-simulator", "-swift-version"])
+            .arg("5")
+            .args(&files)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "linked={linked}:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }
 

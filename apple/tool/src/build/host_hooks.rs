@@ -12,6 +12,7 @@ impl SwiftHooks {
             );
         }
         swift_sources! { out;
+            self.surfaces => ["@MainActor @inline(__always) func isSpokenSurface(_ view: SessionView, _ child: UIView) -> Bool { child is SurfaceView && child.isAccessibilityElement }\n"];
             self.moving_mounts => [include_str!("../../../swift/MovingMounts.swift")];
             self.ordered_materials => [include_str!("../../../glass/MaterialMounts.swift")];
             self.recycled_glass_groups => [include_str!("../../../glass/GroupMounts.swift")];
@@ -28,6 +29,18 @@ impl SwiftHooks {
                 swift(self.field, swift(self.menu_commands && self.window_host,
                     "KeyboardHost.firstResponder(in: host.window ?? host.modals.presentedWindow ?? host) as? UITextInput",
                     "KeyboardHost.firstResponder(in: host.window ?? host) as? UITextInput"), "nil"),
+                " }\n"
+            ];
+            self.icon_rows || self.icon_items => [include_str!("../../../quick-actions/Launch.swift")];
+            self.icon_items && !self.icon_rows => ["@MainActor private func holdIconRow(_: ScreenController, _: UIApplicationShortcutItem) {}\n@MainActor private func pressIconRow(_: ScreenController, _: UIApplicationShortcutItem) -> Bool { false }\n"];
+            self.icon_rows => [
+                include_str!("../../../quick-actions/IconMenu.swift"),
+                "@MainActor private func iconRowSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> String? { ",
+                swift(self.images, "(scene.row(id, .imagesource) as ExactSceneImageSource?)?.kind == 2 ? host.currentImageSource(scene, id) : nil", "nil"),
+                " }\n@MainActor private func iconRowLink(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> String? { ",
+                swift(self.hrefs, "(scene.row(id, .href) as ExactSceneHref?)?.external == 0 ? scene.hrefValue(id) : nil", "nil"),
+                " }\n@MainActor private func iconRowPage(_ host: SessionView, _ id: UInt32) -> Bool { ",
+                swift(self.window_host, "host.entryByNode[id] != nil", "false"),
                 " }\n"
             ];
             self.uses_menu_interactions() => ["@MainActor func hasMenuInteraction(_ view: UIView) -> Bool { view.interactions.contains { $0 is UIContextMenuInteraction || $0 is UIEditMenuInteraction } }\n"]
@@ -269,7 +282,11 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.app_http && !self.app_upload,
             crate::build::APP_UPLOAD_STUB,
         );
-        out.when(self.app_upload, "func uploadFiles() -> ExactAppFiles { ExactAppFiles(home: NSHomeDirectory(), mac: nil) }\n");
+        out.when(
+            self.app_http && !self.app_download,
+            crate::build::APP_DOWNLOAD_STUB,
+        );
+        out.when(self.app_upload || self.app_download, "func requestFiles() -> ExactAppFiles { ExactAppFiles(home: NSHomeDirectory(), mac: nil) }\n");
         out.when(self.ibex_carrier,
             "func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) { IbexCarrierHost.attach(screen.prepareIbexCarrier() as? IbexCarrierHost, to: view) }\n\
              func closeIbexCarrierHost(_ view: SessionView) { IbexCarrierHost.detach(from: view) }\n",

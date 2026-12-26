@@ -1,6 +1,6 @@
 //! A linked presenter accepts only its own app and provider inputs (LLP 1231.000 D29).
 use super::*;
-use exact_module_schema::local::{provider_interface, NOTIFICATIONS};
+use exact_module_schema::local::{clipboard, provider_interface, NOTIFICATIONS};
 
 pub fn reminders(plan: &Plan) -> bool {
     plan.modules
@@ -81,6 +81,10 @@ impl ReminderLinks {
     }
 
     pub fn check(&self, plan: &Plan, remote_images: bool) -> Result<(), String> {
+        let uses = |other: &dyn Fn(&str) -> bool| {
+            let mut modules = plan.modules.iter();
+            modules.any(|m| other(provider_interface(plan.str(m.package))))
+        };
         let omit = if exact_core_plan::clipboard_writer_required(plan) {
             "copyText and clipboard writes"
         } else if reads_page(plan) {
@@ -92,12 +96,11 @@ impl ReminderLinks {
         {
             "commands such as openWindow, checkbox, select, title and aria-keyshortcuts"
         } else if !plan.views.is_empty()
-            || plan
-                .modules
-                .iter()
-                .any(|m| provider_interface(plan.str(m.package)) != NOTIFICATIONS)
+            || uses(&|package| !matches!(package, NOTIFICATIONS | clipboard::PACKAGE_ID))
         {
             "other native modules and views"
+        } else if self.features.len() > 1 && uses(&|package| package == clipboard::PACKAGE_ID) {
+            "readText from an app with collections or app.ts"
         } else {
             return Ok(());
         };

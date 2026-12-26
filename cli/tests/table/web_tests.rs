@@ -1,5 +1,7 @@
 use super::{examples, run, Scratch};
 
+#[path = "web_tests/function_requests.rs"]
+mod function_requests;
 #[path = "web_tests/gestures.rs"]
 mod gestures;
 #[path = "web_tests/replies.rs"]
@@ -41,7 +43,8 @@ fn fullscreen_commands_and_changes_name_their_supported_hosts() {
             out.findings
         );
         for name in ["requestFullscreen", "exitFullscreen", "fullscreenchange"] {
-            let supported = host == "web" || host == "macos" && name == "exitFullscreen";
+            let window = matches!(host, "linux" | "macos") && name == "exitFullscreen";
+            let supported = host == "web" || window;
             let refusal = out.findings.iter().find(|f| f.message.contains(name));
             assert_eq!(
                 refusal.is_none(),
@@ -78,12 +81,12 @@ component App:
     ];
     for host in ["ios", "android", "linux", "windows", "macos", "web"] {
         let (out, _) = run(&format!("exact check {host}"), files);
-        let supported = matches!(host, "macos" | "web" | "windows");
+        let supported = !matches!(host, "ios" | "android");
         assert_eq!(out.exit_code == 0, supported, "{host}: {:?}", out.findings);
         for name in ["requestFullscreen", "exitFullscreen"] {
             let mut messages = out.findings.iter().map(|f| &f.message);
-            let refused =
-                messages.any(|m| m.contains(name) && m.contains("Only the web, macOS and Windows"));
+            let refused = messages
+                .any(|m| m.contains(name) && m.contains("Only the web, macOS, Linux and Windows"));
             assert_eq!(refused, !supported, "{host}: {name} {:?}", out.findings);
         }
     }
@@ -804,6 +807,51 @@ test "light":
     assert_eq!(out.findings.len(), 1, "{out:?}");
     assert_eq!(out.findings[0].range.as_ref().unwrap().line, 17);
     assert!(out.findings[0].message.contains("crop pixel"), "{out:?}");
+}
+
+#[test]
+#[ignore = "launches a browser"]
+fn a_web_test_opens_for_a_finger_or_a_mouse() {
+    let app = br#"type Screen = { pointer: enum<"fine","coarse","none">, hover: string }
+component App:
+  resource screen = exactViewport() as shape Screen
+  state taps = 0
+  action press:
+    taps = taps + 1
+  view:
+    column:
+      text `${screen.pointer} ${screen.hover}` testId="screen"
+      button `Taps ${taps}` press=press height=(screen.pointer == "coarse" ? 48 : 20) testId="go"
+"#;
+    let suite = r#"test "finger":
+  prefer pointer coarse
+  expect text "screen" == "coarse none"
+  expect layout "go" height == 48
+  tap "go"
+  reload
+  tap "go"
+  expect text "go" == "Taps 1"
+  expect text "screen" == "coarse none"
+  expect text "screen" == "fine hover" // wrong
+test "mouse":
+  prefer pointer fine
+  expect text "screen" == "fine hover"
+  expect layout "go" height == 20
+  expect layout "go" height == 48 // wrong
+test "no preference":
+  expect text "screen" == "fine hover"
+  expect text "screen" == "coarse none" // wrong
+"#;
+    let files: super::Files = &[
+        ("app.json", MANIFEST.as_bytes()),
+        ("app.contract", app),
+        ("app.test.contract", suite.as_bytes()),
+    ];
+    let (out, _) = run("exact test web", files);
+    let lines: Vec<_> = (out.findings.iter())
+        .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
+        .collect();
+    assert_eq!(lines, wrong_lines(suite), "{:#?}", out.findings);
 }
 
 #[test]

@@ -187,12 +187,16 @@ pub struct Sites {
     pub system_spacing: Option<Span>,
     /// First Markdown field with a block handle.
     pub block_handles: Option<Span>,
+    /// First layout pan that starts only near one side of its box.
+    pub pan_start: Option<Span>,
     /// Explicit iframe sizing declarations, including the default `auto`.
     pub frame_sizing: std::collections::BTreeSet<Span>,
     /// First tooltip invoker for host admission.
     pub interest: Option<Span>,
     /// First `aria-actions`, for host admission.
     pub access_actions: Option<Span>,
+    /// First `lang`, for host admission.
+    pub text_language: Option<Span>,
     /// Authored translation calls that contribute keys to the locale tables.
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.

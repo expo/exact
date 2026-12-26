@@ -90,7 +90,7 @@ memmap2 = { version = "0.9", optional = true }
 pango = { version = "0.21", features = ["v1_50"], optional = true }
 pangocairo = { version = "0.21", optional = true }
 futures-channel = { version = "0.3", optional = true }
-futures-util = { version = "0.3", default-features = false, optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"], optional = true }
 rustix = { version = "1.1", features = ["event", "fs", "time"] }
 wayland-client = "0.31"
 xcursor = "0.3.12"
@@ -104,6 +104,7 @@ exact-gpu-painter = { path = "../../gpu/painter", optional = true }
 
 [dev-dependencies]
 exact-js-value = { path = "../../js/value" }
+exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 exact-pkg-notifications = { path = "../../modules/packages/notifications" }
 bitmap-tests = { package = "exact-linux", path = ".", features = ["bitmap-wrap"] }
 exact-trust = { path = "../../trust" }
@@ -195,6 +196,8 @@ copy-output = []
 text-export = ["exact-core-plan/text-export"]
 range-text = ["exact-core-plan/range-text"]
 clipboard = ["providers", "dep:exact-pkg-clipboard"]
+# `readText` from the clipboard package, for an app that calls it.
+clipboard-read = ["providers"]
 notifications = ["providers"]
 camera = ["providers", "dep:gstreamer", "dep:gstreamer-app"]
 providers = ["desktop", "services", "dep:qrcodegen", "exact-linux-api/providers"]
@@ -222,14 +225,14 @@ swarm-trial = ["world-trial"]
 plant-trial = ["world-trial"]
 script-worker = ["dep:exact-js-ibex"]
 # Send what app.ts asks of `exact:http` (LLP 1209.001 D1).
-app-http = ["script-worker", "http-tls", "dep:exact-fs"]
+app-http = ["script-worker", "http-tls", "dep:exact-fs", "exact-js-ibex/reply-files"]
 script = ["commands", "exact-linux-api/script", "script-worker"]
 script-http = ["script", "app-http"]
 documents = ["script", "dep:sha2"]
 account = ["exact-linux-api/account", "exact-secrets/linux-service", "dep:url", "origin", "reads", "dep:exact-auth-door", "dep:exact-auth-oauth", "dep:exact-secrets"]
 origin = ["desktop", "exact-linux-api/collections", "dep:exact-store-api", "dep:exact-engine-origin", "dep:exact-origin-start", "dep:exact-origin-state", "dep:exact-partition-writer", "dep:exact-store-file-host", "dep:exact-collection-door", "dep:getrandom"]
 wayland-desktop = ["desktop", "dep:accesskit_unix", "dep:unicode-segmentation"]
-desktop = ["dep:accesskit", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
+desktop = ["full-screen", "dep:accesskit", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
 http-tls = ["dep:ureq", "ureq/rustls", "ureq/platform-verifier"]
 loopback = ["dep:ureq"]
 # The read carrier without a desktop presenter (LLP 1197 D1).

@@ -2,7 +2,7 @@
 use super::{ActorInstance, IbexActorRuntime};
 use crate::capsec::{http_headroom, http_options, http_response_js, js_str, wrap_frozen_binding};
 use crate::capsec_carriers::{CarrierError, ExactHttpCarrier, HttpResponse, HttpTransport};
-use crate::download;
+use crate::download::{self, Written};
 use crate::upload::{self, Progress, RequestBody};
 use crate::{CapSecResolver, IbexAppCarrier, IbexEngine};
 use ibex_bc::CapManifest;
@@ -19,7 +19,7 @@ const LIMIT: usize = 8;
 /// The heap that the objects around a body need, and a little for the code that reads it.
 const AROUND_A_BODY: usize = 16 * 1024;
 
-type ResultBytes = Result<HttpResponse, CarrierError>;
+type ResultBytes = Result<(HttpResponse, Option<Written>), CarrierError>;
 type SendRequest = Box<dyn FnOnce(Arc<dyn HttpTransport>) -> ResultBytes + Send>;
 
 /// The numbers name the promise that the reply settles.
@@ -56,8 +56,9 @@ impl Exchanges {
     fn settle(&mut self, vm: &mut Vm, number: usize, reply: ResultBytes) {
         let root = self.roots.unwrap() + number;
         self.out.remove(&number);
-        let result = match reply.and_then(|response| fitting(vm, response)) {
-            Ok(response) => http_response_js(vm, response, None),
+        let reply = reply.and_then(|(response, written)| Ok((fitting(vm, response)?, written)));
+        let result = match reply {
+            Ok((response, written)) => http_response_js(vm, response, written),
             Err(error) => Err(error.into_js_error(vm)),
         };
         let (state, value) = match result {
@@ -72,7 +73,7 @@ impl Exchanges {
 
 /// Several replies can each fit the memory that was free when their requests left, but not all
 /// of them. Refuse one that no longer fits, because running out of memory ends the actor.
-fn fitting(vm: &mut Vm, response: HttpResponse) -> ResultBytes {
+fn fitting(vm: &mut Vm, response: HttpResponse) -> Result<HttpResponse, CarrierError> {
     // A character can take two bytes, and a cookie is kept twice.
     let header = |(name, value): &(String, String)| 64 + name.len() + 4 * value.len();
     let headers: usize = response.headers.iter().map(header).sum();
@@ -91,6 +92,7 @@ fn fitting(vm: &mut Vm, response: HttpResponse) -> ResultBytes {
 struct Resolver {
     policy: CapSecResolver,
     session: crate::CapSecSession,
+    replies: Result<download::Read, &'static str>,
     exchanges: Arc<Mutex<Exchanges>>,
 }
 
@@ -113,6 +115,7 @@ impl CapabilityResolver for Resolver {
         }
         let package = package.to_owned();
         let session = self.session.clone();
+        let replies = self.replies;
         let exchanges = self.exchanges.clone();
         let (fetch, _) = vm
             .mint_host_cap(
@@ -131,8 +134,7 @@ impl CapabilityResolver for Resolver {
                         ));
                     };
                     // Getters may themselves call fetch. Read all fields before claiming a number.
-                    let replies = Err(download::NO_REPLY_FILES);
-                    let (method, headers, body, _) =
+                    let (method, headers, body, to) =
                         http_options(vm, *options, Ok(upload::read), replies)?;
                     let mut exchanges = exchanges.lock().unwrap();
                     let Some(roots) = exchanges.roots else {
@@ -158,7 +160,7 @@ impl CapabilityResolver for Resolver {
                     exchanges.out.insert(number, upload);
                     let send: SendRequest = Box::new(move |transport| {
                         ExactHttpCarrier::new(session, transport)
-                            .fetch(&package, &url, &method, headers, body, limit)
+                            .fetch_to(&package, &url, &method, headers, body, limit, to)
                     });
                     exchanges.requests.push_back((number, send));
                     Ok(promise)
@@ -195,12 +197,14 @@ impl IbexActorRuntime {
     /// Enable only on a worker that dispatches and cancels actor requests.
     pub fn enable_http(&mut self) {
         self.install_http = Some(|engine, app| {
-            let session = app.install_http.as_ref()?.session.clone();
+            let http = app.install_http.as_ref()?;
+            let session = http.session.clone();
             engine.allow_fetch_profile();
             let exchanges = Arc::default();
             engine.install_resolver(Resolver {
                 policy: CapSecResolver::new(session.clone()),
                 session,
+                replies: http.replies,
                 exchanges: Arc::clone(&exchanges),
             });
             Some(exchanges)

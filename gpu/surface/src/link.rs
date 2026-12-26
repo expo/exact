@@ -1,4 +1,5 @@
-use crate::Refusal;
+use crate::steps::Steps;
+use crate::{Input, Refusal};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -41,6 +42,8 @@ struct Passed {
     fresh: bool,
     messages: VecDeque<String>,
     bytes: usize,
+    steps: Steps,
+    described: Option<String>,
 }
 impl Link {
     pub fn new(tell: Arc<dyn Fn() + Send + Sync>) -> Self {
@@ -64,6 +67,22 @@ impl Link {
     pub fn take_args(&self) -> Option<Vec<u8>> {
         let mut passed = self.passed();
         std::mem::take(&mut passed.fresh).then(|| passed.args.clone())?
+    }
+    /// Adds a hover, a wheel or a pinch step to those that wait. It takes no place in the
+    /// mount's queue.
+    pub fn step(&self, step: Input<'_>) {
+        self.passed().steps.add(step);
+    }
+    pub fn take_steps(&self) -> Vec<Input<'static>> {
+        self.passed().steps.take()
+    }
+    pub(crate) fn describe(&self, text: String) {
+        self.passed().described = Some(text);
+        (self.tell)();
+    }
+    /// The text that the surface described last, if it is a new one.
+    pub fn take_description(&self) -> Option<String> {
+        self.passed().described.take()
     }
     pub(crate) fn send(&self, text: String) -> Result<(), Full> {
         let mut passed = self.passed();

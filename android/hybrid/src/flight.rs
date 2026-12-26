@@ -81,6 +81,7 @@ impl Session {
             exact_list_reveals,
             exact_field_commands,
             all(exact_native, exact_android_frames),
+            exact_media_seek,
             exact_app_scheme,
             not(exact_core_product)
         )) {
@@ -110,6 +111,8 @@ impl Session {
                 }
                 #[cfg(all(exact_native, exact_android_frames))]
                 Frame(..) => self.host_commands.push(command),
+                #[cfg(exact_media_seek)]
+                SeekMedia(..) => self.host_commands.push(command),
                 #[cfg(exact_list_reveals)]
                 Reveal(..) | RevealInsets(..) => self.host_commands.push(command),
                 #[cfg(exact_field_commands)]
@@ -148,7 +151,12 @@ impl Session {
         if self.dialogs.pending_tail_sync || !self.dialogs.deferred_invokers.is_empty() {
             return true;
         }
-        #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
+        #[cfg(any(
+            exact_list_reveals,
+            exact_field_commands,
+            exact_android_frames,
+            exact_media_seek
+        ))]
         if !self.host_commands.is_empty() {
             return true;
         }
@@ -257,7 +265,7 @@ impl Session {
             #[cfg(all(
                 exact_native,
                 exact_dialogs,
-                any(exact_field_commands, exact_android_frames)
+                any(exact_field_commands, exact_android_frames, exact_media_seek)
             ))]
             self.host_commands.clear();
             self.need_whole_delta = !skip_reset;
@@ -290,7 +298,7 @@ impl Session {
         #[cfg(all(
             exact_native,
             exact_dialogs,
-            any(exact_field_commands, exact_android_frames)
+            any(exact_field_commands, exact_android_frames, exact_media_seek)
         ))]
         if !self.host_commands.is_empty() {
             let h = self.snapshot.header;
@@ -403,7 +411,12 @@ impl Session {
             self.loan(whole, true);
             return Some(&self.delta_buf);
         };
-        #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
+        #[cfg(any(
+            exact_list_reveals,
+            exact_field_commands,
+            exact_android_frames,
+            exact_media_seek
+        ))]
         self.engine
             .take_scene_commands(ack, &mut self.host_commands);
         let renewed = self.engine_mut().take_renewed_views();
@@ -423,7 +436,7 @@ impl Session {
         #[cfg(all(
             exact_native,
             exact_dialogs,
-            any(exact_field_commands, exact_android_frames)
+            any(exact_field_commands, exact_android_frames, exact_media_seek)
         ))]
         let held = (self.engine.has_in_flight_dialog_commands()
             || !self.dialogs.deferred_invokers.is_empty())
@@ -432,7 +445,7 @@ impl Session {
         #[cfg(all(
             exact_native,
             exact_dialogs,
-            any(exact_field_commands, exact_android_frames)
+            any(exact_field_commands, exact_android_frames, exact_media_seek)
         ))]
         if let Some(commands) = held {
             self.host_commands = commands;

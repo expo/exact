@@ -90,6 +90,9 @@ impl Rewriter<'_> {
         span: Span,
         command: Option<Span>,
     ) -> R {
+        if self.reads_private_target(name, args)? {
+            return Ok(());
+        }
         if let Some(defaults) = self.defaults {
             self.exprs(args)?;
             if let Some(fields) = defaults.fields.get(name) {

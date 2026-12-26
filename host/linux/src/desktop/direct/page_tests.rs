@@ -489,3 +489,20 @@ fn seeded_a_section_that_closes_returns_the_focus_and_keeps_its_draft() {
     assert!(editor.replay(false), "the undo is lost");
     assert_eq!(editor.value, "");
 }
+
+#[test]
+fn seeded_an_app_hears_that_the_desktop_fills_the_display() {
+    let source = r##"type Window = { fullscreen: bool }
+component App
+  resource window = exactViewport() as shape Window
+  view
+    column width="100%" height="100%" background-color=(window.fullscreen ? "#cc2244" : "#dddddd")
+      text "Page"
+"##;
+    let mut window = Window::open(source, ONE);
+    for (full, color) in [(true, 0xcc2244), (false, 0xdddddd)] {
+        window.host.fill(full).unwrap();
+        window.next();
+        assert_eq!(window.pixel(200, 100), color);
+    }
+}

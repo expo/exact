@@ -42,7 +42,7 @@ impl CapturedInputs {
             || super::sharing::uses_share(plan)
             || crate::selection::alerts(plan)
             || crate::selection::hrefs(plan)
-            || ["Field", "Range", "Stepper", "Switch"]
+            || ["Color", "Field", "Range", "Stepper", "Switch"]
                 .iter()
                 .any(|kind| crate::selection::native(plan, kind))
             || crate::selection::date_picker(plan, false, false)
@@ -60,7 +60,7 @@ impl CapturedInputs {
         let prefix = self.prefix();
         if surfaces {
             *header += &format!(
-                "const uint8_t *{prefix}surface_args(void *, uint32_t, uint32_t, size_t *);\n"
+                "const uint8_t *{prefix}surface_args(void *, uint32_t, uint32_t, size_t *, uint32_t *);\n"
             );
             *swift += &format!("let exact_session_surface_args = {prefix}surface_args\n");
         }

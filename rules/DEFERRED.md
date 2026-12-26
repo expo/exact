@@ -209,8 +209,8 @@ than the beta still needs that reason answered.
 
 - **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).
   The owner waiver of 2026-12-23 covers text, headers, binary bodies and
-  bodies read from an app file (LLP 1185.002 D4) on iOS, macOS, Android,
-  Linux and Windows, and replies written to an app file on Linux and Windows.
+  bodies read from an app file, and replies written to one (LLP 1185.002 D4),
+  on iOS, macOS, Android, Linux and Windows.
   A Contract action may `send` a
   non-durable mutation whose TypeScript source uses `exact:http` only
   for origins in the app's `net.fetch` grants. The engine never retries
@@ -292,11 +292,12 @@ than the beta still needs that reason answered.
   and [money recipe](../contract/reference/docs/recipes/money.md).
 
 - **Formats in the app's language** (LLP 1060 §2). The owner waiver of 2026-12-23 covers
-  `formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime` and `formatNumber` with string
+  `formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime`, `formatNumber` and
+  `relativeTime` with string
   tables on every host and in live web pages. A weekly chart names its bars in Japanese with
   them, and a reading streak its first and last day. `formatNumber(bytes, "file")` answers a
   request from an app with offline downloads, and `formatDuration` one from a chart of time spent
-  reading.
+  reading. `relativeTime` answers one from a list of cards due for review.
 
 - **Manual iOS update checks** (LLP 1207 D8, LLP 1172.014 E8), granted 2026-12-18 under the owner's delegation, pending ratification.
   The food log settings screen can call `deliveryCheck()` when the app
@@ -346,8 +347,8 @@ than the beta still needs that reason answered.
   Shop item lookup may use app-local packages on web, iOS and Android.
   The owner waiver of 2026-12-23 covers simulator development with
   local Swift providers and executable reuse across compatible Contract
-  edits, including providers that import one self-contained Swift library
-  (LLP 1199 D3).
+  edits, including providers that import one Swift library, alone or
+  with pinned dependencies (LLP 1199 D3).
   Qualify macOS independently. Keep the standard package roster locked
   and require separate service and view evidence on each app host.
 
@@ -535,9 +536,9 @@ than the beta still needs that reason answered.
   preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`). Standalone iOS
   `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
   `currentTime` and `fastSeek`. A `video` in a standalone iOS or Mac app reports the same events, and
-  so do both elements in an Android app. `fastSeek` also moves a Web `video` or `audio` and a video of a
-  standalone iOS or Mac app, and such a video can float above other apps (picture in picture)
-  (owner waiver 2026-12-23).
+  so do both elements in an Android app. `fastSeek` also moves a `video` or `audio` on the Web and on
+  Android and a video of a standalone iOS or Mac app, which can float above other apps (picture in
+  picture) (owner waiver 2026-12-23).
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)

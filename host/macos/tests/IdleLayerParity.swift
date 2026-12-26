@@ -83,7 +83,7 @@ struct MacHeaderFace: Equatable {
 }
 
 struct MacGroupedLines {
-  var shape: CAShapeLayer? = nil
+  var active: Bool { false }
   mutating func clear() {}
   func paint(_ layer: CALayer, _ fill: CALayer?, _ dark: Bool) {}
 }
@@ -148,6 +148,8 @@ func isLocalDropHit(_ box: SceneBoxView) -> Bool { false }
 func macHitsEveryBox() -> Bool { false }
 func paintMacChoice(_ view: SceneControlView, _ layer: CALayer, _ pressed: Bool) {}
 func macButtonBezel(_ style: UInt32) -> MacButtonFaceSpec.Bezel { .push }
+func newMacButtonCell() -> NSButtonCell { NSButtonCell(textCell: "") }
+func fitMacStack(_ cell: NSButtonCell) -> Bool { false }
 func macApplyButtonAccent(_ face: MacButtonFace, _ accent: Bool, _ disabled: Bool) {}
 func macReturnPresses(_ view: SceneControlView) -> Bool { false }
 func bindDragLink(_ view: SceneControlView, _ a: Any?, _ b: Any?) {}

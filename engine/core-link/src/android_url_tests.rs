@@ -30,14 +30,14 @@ fn origins_and_canvas_elements_cannot_request_the_hybrid_url_bridge() {
 }
 
 #[test]
-fn android_canvas_links_select_frame_commands_and_refuse_open_url_and_share_without_the_bridge() {
+fn android_canvas_links_select_commands_and_refuse_open_url_and_share_without_the_bridge() {
     let canvas = Some(super::NativeTarget {
         host: exact_core_plan::AdmissionHost::AndroidCanvas,
         scene_admission: None,
     });
     let emit = |body: &str| {
         let plan = contract::compile(&format!(
-            "component App:\n  state n = 0\n  action go:\n    {body}\n  view:\n    column:\n      iframe id=\"tab\" src=\"data:text/html,Hi\" height=100\n      button \"Open\" press=go\n"
+            "component App:\n  state n = 0\n  action go:\n    {body}\n  view:\n    column:\n      iframe id=\"tab\" src=\"data:text/html,Hi\" height=100\n      video \"clip.mp4\" id=\"clip\"\n      button \"Open\" press=go\n"
         ))
         .unwrap();
         super::emit_for(&plan, false, false, false, canvas, false, false).map(|(links, _)| links)
@@ -59,6 +59,7 @@ fn android_canvas_links_select_frame_commands_and_refuse_open_url_and_share_with
         r#"navigate("tab", "https://example.com/")"#,
         r#"traverseHistory("tab", -1)"#,
         r#"stopLoading("tab")"#,
+        r#"fastSeek("clip", 2)"#,
     ] {
         assert!(drain(&emit(command).unwrap()), "{command}");
     }

@@ -111,7 +111,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
         Transitions::NONE
     }
 
-    fn refuse_transition(&mut self, site: u32, what: String, fix: &str) {
+    pub(super) fn refuse_transition(&mut self, site: u32, what: String, fix: &str) {
         self.refuse_binding(site, BindingKind::Style, StyleId::Transition as u16, what, fix);
     }
 
