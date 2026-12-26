@@ -2,6 +2,7 @@
 //! CSS §9.7 distribution, read-only intrinsic probing, and simple `position: absolute`
 //! child placement.
 use super::abs::abs_child_is_simple;
+use crate::alignment::cross_offset;
 use crate::distribution::{factor, PhaseShares};
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
@@ -18,6 +19,8 @@ pub(super) const READS_HEIGHT: [u8; 2] = [4, 5];
 pub(super) const ALLOW_BLOCK: u8 = 1 << 0;
 pub(super) const ALLOW_GRID: u8 = 1 << 1;
 pub(super) const ALLOW_LEAF: u8 = 1 << 2;
+/// The items stand in their `order`.
+pub(super) const ALLOW_ORDER: u8 = 1 << 3;
 
 /// Compact optional non-negative `LayoutUnit` (4 bytes instead of 8).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -120,7 +123,7 @@ pub(super) struct SimpleItem {
     pub(super) prebuilt_proof: HeightProof,
     pub(super) flags: u8,
     /// The sides with an automatic margin and, in bits 4 and 5 where that is recorded,
-    /// whether its layout was given its width and its height. Bit 6 is a flag.
+    /// whether its layout was given its width and its height. Bits 6 and 7 are flags.
     pub(super) sides: u8,
     pub(super) viol_sign: i8,
     pub(super) frozen: bool,
@@ -209,6 +212,8 @@ impl SimpleItem {
     item_flag!(obs_flags, 7, shrinks, set_shrinks);
     // The width of a container follows from its max-content width, which `nat_w` holds.
     item_flag!(sides, 6, takes_widest, set_takes_widest);
+    // The width a container was offered is from its min-content to its max-content width.
+    item_flag!(sides, 7, takes_offer, set_takes_offer);
 
     /// Notes that the item's width follows from its max-content border-box `width` alone.
     pub(super) fn reads_widest(&mut self, width: U) -> U {
@@ -286,8 +291,7 @@ pub(super) struct SimpleLine {
     pub(super) unmeasured: bool,
     pub(super) auto_main_margins: usize,
     pub(super) cross: U,
-    /// Whether an item has `align-items: baseline`, and where those that share one have it.
-    pub(super) aligns_baselines: bool,
+    /// Where the items that share a baseline have it.
     pub(super) baseline: Option<U>,
     pub(super) main_used: i64,
     pub(super) offset: i64,
@@ -701,16 +705,36 @@ pub(super) fn prebuilt_info(
 }
 
 impl SimpleItem {
-    /// How far a measured row item reaches above and below the baseline its line shares, if
-    /// the item takes part in it.
-    #[inline]
-    pub(super) fn around_baseline(&self) -> Option<[U; 2]> {
-        let shares = self.align == AlignItems::Baseline && !self.auto_side(0) && !self.auto_side(2);
-        shares.then(|| {
-            let baseline = self.baselines.first.unwrap_or(self.cross_used);
-            let below = self.cross_used - baseline;
-            [baseline + self.margin[0], below + self.margin[2]]
-        })
+    /// Whether the item has an automatic margin or shares the baseline of its line, which counts
+    /// as an automatic margin above it. The loops over items ask only this and leave the rest to
+    /// functions out of line: more values kept across them slow every flex container.
+    #[inline(always)]
+    pub(super) fn placed_apart(&self) -> bool {
+        self.sides & 15 != 0
+    }
+
+    /// How far from the start of its line an item is that is `placed_apart`. `baseline` is the
+    /// line's, `free` the room beside the item, `before` its first side.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn cross_shift(&self, baseline: Option<U>, before: usize, free: i64) -> Option<i64> {
+        if self.align == AlignItems::Baseline {
+            return Some(i64::from((baseline? - self.around_baseline()[0]).raw()));
+        }
+        Some(
+            match [before, before ^ 2].map(|side| self.auto_side(side)) {
+                [true, after] => free.max(0) / (1 + i64::from(after)),
+                [false, true] => 0,
+                _ => cross_offset(self.align, false, free),
+            },
+        )
+    }
+
+    /// How far a measured row item reaches above and below its baseline.
+    pub(super) fn around_baseline(&self) -> [U; 2] {
+        let baseline = self.baselines.first.unwrap_or(self.cross_used);
+        let below = self.cross_used - baseline;
+        [baseline + self.margin[0], below + self.margin[2]]
     }
 
     /// Reads the item's layout into it. Returns whether nothing out of flow waits there for
@@ -876,7 +900,6 @@ fn nested_child_unsolvable(
 #[inline]
 fn child_is_simple(
     tree: &dyn LayoutTree,
-    arena: &FragmentArena,
     parent: &BoxStyle,
     a: usize,
     ch: NodeKey,
@@ -902,7 +925,7 @@ fn child_is_simple(
         && !blockified_inline
         && !empty_grid
         && !(is_grid && has_kids))
-        || !cinfo.is_plain_item()
+        || !(cinfo.is_plain_item() || allowed & ALLOW_ORDER != 0 && cs.is_plain_once_ordered())
         || cinfo.has_text
         || cinfo.deps.nan_lengths != 0
         || match cs.alignment_in(parent) {
@@ -960,8 +983,7 @@ fn child_is_simple(
                         && cs.flex_grow == 0.
                         && matches!(cs.min_size[0], LengthValue::Px(_)))
                     || (cs.display == Display::Block
-                        && ((cs.flex_grow == 0.
-                            && crate::item::natural_width_item(tree, arena, ch, cs))
+                        && ((cs.flex_grow == 0. && cinfo.deps.calc[0] == 0)
                             || block_has_only_abs_children(tree, cinfo.children)))
             }
             _ => false,
@@ -1026,23 +1048,44 @@ pub(super) fn item_max_content_width(
     if height_sets_width(m, ctx, cold, node) {
         return None;
     }
-    if cold.width_refused(node) {
+    if cold.width_refused(node) || cold.only_places(ctx.tree, node) {
         return None;
     }
     let min = ctx.tree.style(node).min_size[0];
-    if matches!(min, LengthValue::Calc(_)) {
-        // The width counts this minimum with its percentages as zero, which can be more than it is.
-        let at = |basis| resolve_length(min, Some(basis), ctx.tree.calc_table());
-        if at(ZERO).ok()? > at(m.item_basis[0]?).ok()? {
-            return None;
-        }
+    if matches!(min, LengthValue::Calc(_)) && !calc_minimum_holds(min, m, ctx.tree) {
+        return None;
     }
     let given = (env, m.item_basis[0]);
     let width = content_width_over(node, given, U::MAX, ctx, cold, budget, depth);
     if width.is_none() {
-        cold.refuse_width(node, budget);
+        cold.refuse_width(ctx.tree, node, budget);
     }
     width
+}
+
+/// Whether the calculated minimum of an item is at least what its content's width counts for
+/// it, with percentages as zero.
+#[cold]
+#[inline(never)]
+fn calc_minimum_holds(min: LengthValue, m: &ContainerMetrics, tree: &dyn LayoutTree) -> bool {
+    let at = |basis| resolve_length(min, basis, tree.calc_table()).ok().flatten();
+    m.item_basis[0].is_some_and(|basis| at(Some(ZERO)) <= at(Some(basis)))
+}
+
+/// Whether the height of an item in a wrapping column can change with its width though its
+/// container's does not: a wrapping column in it breaks its lines again, and a grid held at its
+/// maximum height sizes its rows again.
+#[cold]
+#[inline(never)]
+pub(super) fn breaks_at_new_width(
+    it: &SimpleItem,
+    ctx: &StepContext<'_>,
+    cold: &ColdContext<'_>,
+) -> bool {
+    let style = ctx.tree.style(it.node);
+    style.display == Display::Grid && style.max_size[1] != LengthValue::Auto
+        || it.holds_taken_answer() && cold.answers_generally()
+        || breaks_at_content_height(ctx.tree, ctx.arena, it.node)
 }
 
 /// Whether a width is `fit-content`.
@@ -1126,7 +1169,7 @@ pub(super) fn validate_flex_children(
             if absolute {
                 s.position != Position::Static && abs_child_is_simple(tree, ch, &cinfo, allowed)
             } else {
-                !s.uses_ratio() && child_is_simple(tree, arena, s, a, ch, &cinfo, allowed)
+                !s.uses_ratio() && child_is_simple(tree, s, a, ch, &cinfo, allowed)
             }
         };
         debug_assert!(known.is_none() || simple(), "a wrong mark");
