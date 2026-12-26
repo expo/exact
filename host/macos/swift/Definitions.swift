@@ -46,8 +46,8 @@ extension SceneTextView {
 
 extension SessionView {
   /// Shows what the system dictionary has for `term` over that word in an element's text. An
-  /// element without the word shows it over its middle. Nothing shows for an element that has
-  /// gone, or if the element or its word is out of sight.
+  /// element without the word, or a button whose title AppKit draws, shows it over its middle.
+  /// Nothing shows for an element that has gone, or if the element or its word is out of sight.
   func define(_ term: String, _ node: UInt32, _ mount: UInt32) -> Bool {
     guard snapshot?.node(node)?.generation == mount, let element = views[node],
       !element.isHiddenOrHasHiddenAncestor, !element.visibleContentBounds.isEmpty

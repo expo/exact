@@ -40,7 +40,8 @@ component App:
       row gap=4:
         for place in ["head", "line", "mixed", "reader", "far", "last", "long", "twin"] key=place:
           button place press=define(place) testId=`to-${place}`
-      button "This harbour" press=here testId="here"
+      row role="button" press=here testId="here":
+        text "This harbour"
       button "Nothing to see" press=here testId="other"
       button "Widen" press=widen testId="widen"
       button "Drop" press=drop testId="drop"

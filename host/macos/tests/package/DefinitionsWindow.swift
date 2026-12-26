@@ -37,10 +37,14 @@ extension ExactMacAppDelegate {
     guard let host = sessionView, let window else { fatalError("Missing window") }
     func find(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
     func state() -> String? { find("state").flatMap { host.snapshot?.text($0) } }
+    // An optimized build drops the text of a precondition.
+    func expect(_ holds: Bool, _ label: String) {
+      if !holds { fatalError("\(label): \(state() ?? "no state"), \(shown.debugDescription)") }
+    }
     func until(_ label: String, _ ready: () -> Bool) {
       let limit = Date().addingTimeInterval(10)
       while !ready() {
-        if Date() > limit { fatalError("waiting for \(label)") }
+        expect(Date() < limit, "waiting for \(label)")
         _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
       }
     }
@@ -73,7 +77,7 @@ extension ExactMacAppDelegate {
     // The word drawn at the baseline that AppKit got covers the word on the screen.
     func matches(_ name: String, _ letters: String) {
       guard let got = shown, let word = got.word else { fatalError("\(name) has no word") }
-      precondition(word.string == letters, "\(name) got \(word.string)")
+      expect(word.string == letters, name)
       let view = got.view
       let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
       view.cacheDisplay(in: view.bounds, to: bitmap)
@@ -108,7 +112,7 @@ extension ExactMacAppDelegate {
       for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
         let there = distance(CGFloat(dx), CGFloat(dy))
         print(name, got.at, here, dx, dy, there)
-        precondition(here * 2 < there, "\(name) is off its baseline")
+        expect(here * 2 < there, "\(name) is off its baseline")
       }
     }
     until("mount") { find("state") != nil }
@@ -126,20 +130,20 @@ extension ExactMacAppDelegate {
       matches("line", "harbour")
       // The page with the virtualized list has balanced lines.
       let kind = String(describing: type(of: shown!.view))
-      precondition(kind == (find("b") == nil ? "SceneTextView" : "MacGlyphTextView"), kind)
+      expect(kind == (find("b") == nil ? "SceneTextView" : "MacGlyphTextView"), kind)
       define("to-mixed")
       matches("mixed", "harbour")
       define("to-reader")
-      precondition(shown?.range == NSRange(location: 7, length: 7))
+      expect(shown?.range == NSRange(location: 7, length: 7), "reader")
       define("to-far")
       matches("far", "harbour")
     }
     // Without an element, the word of the pressed button counts.
     define("here")
-    precondition(shown?.word?.string == "harbour" && shown?.view is SceneTextView)
+    expect(shown?.word?.string == "harbour" && shown?.view is SceneTextView, "here")
     define("other")
     let button = host.views[find("other")!]!
-    precondition(shown?.view === button && button.bounds.contains(shown!.at))
+    expect(shown?.view === button && button.bounds.contains(shown!.at), "other")
     // A word gets no definition if it is out of sight or gone, or if two elements have its id.
     for hide in ["scroll", "drop", "long", "twin"] {
       if hide == "scroll" {
@@ -154,7 +158,7 @@ extension ExactMacAppDelegate {
       answers += 1
       press(["scroll": "to-far", "drop": "to-last"][hide] ?? "to-\(hide)")
       until(hide) { state() == "\(answers) refused" }
-      precondition(shown == nil)
+      expect(shown == nil, hide)
     }
   }
 }
