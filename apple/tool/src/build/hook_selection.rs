@@ -1,8 +1,9 @@
 //! Which hooks a plan, its options and a fixture app select.
-use super::super::{core_product, Options, SwiftFiles};
+use super::super::{core_archive::CoreArchivePlan, core_product, Options, SwiftFiles};
 use super::{fades_disabled, swift, window_hooks, SwiftHooks};
 use crate::selection;
 use exact_schema::PropId;
+use std::path::PathBuf;
 
 impl SwiftHooks {
     pub(in super::super) fn configure_window_hosts(
@@ -96,6 +97,34 @@ impl SwiftHooks {
             menus && !self.images => ["@MainActor func menuSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32, render: Bool) -> (key: String?, image: UIImage?) { (nil, nil) }\n"];
             !menus => ["@inline(__always) func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n@inline(__always) func refreshButtonMenus(_ host: SessionView) {}\n"];
             !(menus && contexts) => ["@inline(__always) func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n"];
+        }
+    }
+
+    /// Link the checks that a simulator test of text reads in its own fixture app.
+    pub(in super::super) fn select_text_checks(
+        &mut self,
+        app: &str,
+        config: &CoreArchivePlan,
+        pads_runs: bool,
+        sources: &mut Vec<PathBuf>,
+    ) {
+        self.atom_checks = app == "inline-atoms" && config.inline_atoms;
+        self.field_atom_checks = app == "field-atoms" && self.field_atoms;
+        self.atom_press_checks = app == "press-atoms" && config.atom_press;
+        self.run_checks = app == "inline-runs" && pads_runs;
+        self.fit_checks = app == "fitting-text";
+        self.selected_run_checks = app == "selected-runs";
+        self.measured_checks = app == "measured" && config.range_frames;
+        for (linked, file) in [
+            (self.atom_checks, "AtomChecks"),
+            (self.field_atom_checks, "FieldAtomChecks"),
+            (self.atom_press_checks, "AtomPressChecks"),
+            (self.run_checks, "RunChecks"),
+            (self.fit_checks, "FitChecks"),
+            (self.selected_run_checks, "SelectedRunChecks"),
+            (self.measured_checks, "MeasuredChecks"),
+        ] {
+            sources.swift(linked, &format!("tool/tests/fields/{file}"));
         }
     }
 

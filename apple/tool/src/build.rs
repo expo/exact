@@ -556,23 +556,10 @@ fn build_at(
         hooks.field_decorations = own.config.uikit.field_decorations;
         hooks.decoration_checks =
             simulator && app == "field-decorations" && hooks.field_decorations;
-        hooks.atom_checks = simulator && app == "inline-atoms" && own.config.inline_atoms;
-        sources.swift(hooks.atom_checks, "tool/tests/fields/AtomChecks");
-        hooks.field_atom_checks = simulator && app == "field-atoms" && hooks.field_atoms;
-        sources.swift(hooks.field_atom_checks, "tool/tests/fields/FieldAtomChecks");
-        hooks.atom_press_checks = simulator && app == "press-atoms" && own.config.atom_press;
-        sources.swift(hooks.atom_press_checks, "tool/tests/fields/AtomPressChecks");
-        hooks.run_checks = simulator && app == "inline-runs" && enabled(exact_core_plan::pads_runs);
-        sources.swift(hooks.run_checks, "tool/tests/fields/RunChecks");
-        hooks.fit_checks = simulator && app == "fitting-text";
-        sources.swift(hooks.fit_checks, "tool/tests/fields/FitChecks");
-        hooks.selected_run_checks = simulator && app == "selected-runs";
-        sources.swift(
-            hooks.selected_run_checks,
-            "tool/tests/fields/SelectedRunChecks",
-        );
-        hooks.measured_checks = simulator && app == "measured" && own.config.range_frames;
-        sources.swift(hooks.measured_checks, "tool/tests/fields/MeasuredChecks");
+        if simulator {
+            let pads_runs = enabled(exact_core_plan::pads_runs);
+            hooks.select_text_checks(app, &own.config, pads_runs, &mut sources);
+        }
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
