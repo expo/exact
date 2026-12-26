@@ -289,8 +289,8 @@ fn seeded_a_part_of_a_paragraph_that_does_something_is_refused() {
                 "component App:\n  state on = false\n  action over(now: bool):\n    on = now\n  action go:\n    on = true\n  view:\n    text {outer}:\n      text \"Outer \"\n      text \"inner\" {inner}\n"
             ))
         };
-        admit(&page(part, ""), &App::default()).unwrap();
-        let why = refused(&page("width=80", part));
+        admit(&page("hover=over", ""), &App::default()).unwrap();
+        let why = refused(&page("hover=over", part));
         assert!(
             why.contains("inside another `text`, and opens no link"),
             "{why}"

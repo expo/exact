@@ -827,7 +827,7 @@ const RUN_POINTER: &str =
     "Windows does not send `pointerdown`, `pointermove`, `pointerup` or `pointercancel` from a `text` inside another `text`. Put the handlers on the outer `text`, or put this `text` beside it in a `row`.";
 
 const RUN: &str =
-    "Windows does not send `hover` or `press` from a `text` inside another `text`, and opens no link there. Put the handler or the `href` on the outer `text`, or put this `text` beside it in a `row`.";
+    "Windows does not send `hover` or `press` from a `text` inside another `text`, and opens no link there. For `hover`, put the handler on the outer `text`. For the other two, put a `button` or a `link` beside the `text` in a `row`.";
 
 const PLACE: &str =
     "Windows needs a literal `position-area` on a hint, such as `bottom` or `right`.";
