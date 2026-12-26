@@ -251,7 +251,7 @@ final class Snapshot {
   var dialogs: [UInt32: ExactSceneDialog] = [:]
   var parts: [UInt32: ExactSceneDialogPart] = [:]
   var sizes: [UInt32: (Float, Float)] = [:]
-  func subtree(_ roots: [UInt32]) -> [UInt32] { [] }
+  func subtree(_ roots: [UInt32]) -> [UInt32] { all }
   func parent(_ id: UInt32) -> Int64 { -1 }
   func node(_ id: UInt32) -> ExactSceneNode? {
     let size = sizes[id] ?? (200, 160)
@@ -736,7 +736,7 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
         (
             "clip",
             dialogs_src.replacen(
-                "if view.clipsToBounds || view is UIScrollView {",
+                "if view.clipsToBounds || scrolls && view is UIScrollView {",
                 "if false {",
                 1,
             ),
@@ -866,7 +866,7 @@ final class Snapshot {
   ]
   var parts: [UInt32: ExactSceneDialogPart] = [:]
   var sizes: [UInt32: (Float, Float)] = [2: (260, 140)]
-  func subtree(_ roots: [UInt32]) -> [UInt32] { [] }
+  func subtree(_ roots: [UInt32]) -> [UInt32] { all }
   func node(_ id: UInt32) -> ExactSceneNode? {
     let size = sizes[id] ?? (260, 140)
     return ExactSceneNode(node: id, generation: 1, width: size.0, height: size.1)

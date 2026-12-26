@@ -21,6 +21,7 @@ mod clock;
 mod container;
 mod contrast;
 mod counts;
+pub(crate) mod described;
 pub(crate) mod first_page;
 mod fixed_beside;
 mod geometry;
@@ -66,10 +67,10 @@ pub const MAX_WARNINGS: usize = 20;
 pub(crate) fn refusals_view(
     file: &contract_syntax::File,
     expanded: &contract_syntax::Expanded,
-) -> Vec<LowerError> {
-    let mut refused = names::refusals(file, expanded);
+) -> (Vec<LowerError>, Vec<described::Finding>) {
+    let (mut refused, described) = names::refusals(file, expanded);
     refused.extend(required_header::refusals(&expanded.root.view, file));
-    refused
+    (refused, described)
 }
 
 /// Every warning the checked file earns on `platform`, in source order of its checks.

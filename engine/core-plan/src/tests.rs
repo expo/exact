@@ -2,6 +2,8 @@ use super::*;
 use exact_plan::{Code, Opcode, Stdlib, Value};
 use std::{collections::BTreeSet, path::Path};
 
+#[path = "admission_drawing_tests.rs"]
+mod admission_drawing_tests;
 #[path = "admission_tests.rs"]
 mod admission_tests;
 #[path = "code_pool_tests.rs"]
@@ -587,7 +589,7 @@ component App:
         assert_eq!(popover.used.get(key), Some(&1), "{key}");
         keys.insert(key.into());
     }
-    let local_keys = admission_tests::local_drawing_rows();
+    let local_keys = admission_drawing_tests::local_drawing_rows();
     keys.extend(local_keys.map(String::from));
     let mut positive = BTreeSet::new();
     let stale: Vec<_> = support::keys().filter(|key| !keys.contains(*key)).collect();
