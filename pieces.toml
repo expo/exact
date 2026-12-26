@@ -701,6 +701,7 @@ grow = [
   [25, "Load a page from before the last `reset` as a new visit, so that no browser fills its fields (LLP 1172.007.000 D5)."],
   [1, "End a kept answer when the server refuses it."],
   [1248, "Take over a page rendered for a request, copy and paste on a focused grid, take listed files in drop targets, name the handlers a publication misses, and leave large files out of offline installs."],
+  [3, "Serve a folder from the record of `exact build web`."],
 ]
 
 [[piece]]
@@ -950,6 +951,7 @@ grow = [
   [183, "Read the clipboard's text on Android and Linux, choose the platform of a test run, and report images and dialogs without a name."],
   [9, "Ask for an Android development host only in an `exact build android` for the author, and name the command for an APK to share (LLP 1172.008.002 D1)."],
   [9, "Open `exact dev ios` without a web build until the person presses `w`, and watch the files that the iOS app reads."],
+  [9, "Record in `exact build web --json` what a server needs to serve the site."],
 ]
 
 [[piece]]
