@@ -14,7 +14,7 @@
 //! before it runs (I8). A failed fetch refuses the presses held for it (I1). The boot fetches
 //! again by itself, and at once when the person uses the page or the browser is back online.
 use super::{below::Below, chunk, cold, data_arms::GROUP, Files};
-use crate::control::ColdControls;
+use crate::control::{ColdControls, Inert};
 use crate::control_emission::{optional, pick};
 use crate::projection::props::artwork::{pressed, Pressed};
 use crate::route_loading::{holding, PANES};
@@ -63,6 +63,7 @@ fn runtime(
     shell: bool,
     contexts: &BTreeMap<String, &str>,
     late: &[String; 3],
+    inert: Inert,
 ) -> String {
     let restore = if groups.is_empty() {
         String::new()
@@ -148,7 +149,7 @@ fn runtime(
     // The change still reaches the field's action.
     let (opens, change) = if media {
         let tell = "if(live)n.dispatchEvent(new Event(type,{bubbles:true}));else n['_'+type]?.({type,target:n,stopPropagation(){}});";
-        let open = "n.isConnected&&!n.matches(':disabled,[inert],[inert] *')";
+        let open = format!("n.isConnected&&!{}", inert.closes(true));
         (
             format!("open=n=>{open},change=(n,value,checked)=>{{{write}const live=open(n);for(const type of['input','change']){tell}}},"),
             "change(n,value,checked);".to_owned(),
@@ -176,13 +177,14 @@ fn runtime(
             "{change}}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
             "{rewind}{after}{redrawn}{early}",
-            "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n)&&!n.closest(':disabled:not(fieldset),[inert]'){waits}){arrow}n.{click};}}",
+            "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n)&&!{blocked}{waits}){arrow}n.{click};}}",
             "if(last)put(now,last);{finish}}},error=>{{regionOpening=null;throw error;}});}}"
         ),
         finish = finish,
         late = late,
         waits = waits,
         opens = opens,
+        blocked = inert.closest("n", ":disabled:not(fieldset),[inert]"),
         present = pick(!media, "n.isConnected&&"),
         change = change,
         early = pick(
@@ -333,7 +335,7 @@ fn capture(
     format!(
         concat!(
             "<script>{{{setup}let s=document.currentScript,r=s.parentNode,w=250,o,t,d=e=>{{",
-            "if(e){{if(e.target.closest('a[href],[inert],:disabled:not(fieldset)'))return;",
+            "if(e){{if({closed})return;",
             "e.preventDefault();e.stopPropagation();{icon}{point}d.held.push([{pressed},d.values(){event}])}}",
             "o||={open}.catch(e=>{{{refuse};console.error(e);s.isConnected&&(o=0,{retry}",
             "['online','keydown','pointerdown','input'].map(n=>addEventListener(n,go,{{once:1}})))}})}},",
@@ -342,6 +344,9 @@ fn capture(
             "{take}{defer}d.held=[];r.addEventListener('click',d,1);d()}}",
             "</script>"
         ),
+        closed = cold
+            .inert
+            .closest("e.target", "a[href],[inert],:disabled:not(fieldset)"),
         refuse = if media {
             "d.held&&=d.held.filter(x=>x[2]?.call)"
         } else {
@@ -710,6 +715,7 @@ pub(crate) fn split(
         shell,
         &contexts,
         &late.unwrap_or_default(),
+        Inert::for_plan(plan),
     );
     if !shell {
         source.insert_str(0, &format!("const regionPaths={manifest};"));
