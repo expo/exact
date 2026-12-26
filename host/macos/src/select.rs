@@ -205,8 +205,8 @@ selection_flags! {
             && plan.nodes.iter().any(|node| exact_core_plan::paragraph_context_menu(plan, &node))),
         composition: true [shown] from handles(plan, &[Compositionend]),
         mac_file_drops: true [shown] derived(base.file_drops),
-        mac_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
-        mac_paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
+        paste: true [shown] derived(base.field && handles(plan, &[Paste])),
+        paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),
         field_length: true from selection::field_length(plan),
         popover_side: true from selection::mac_popover_side(plan),
@@ -266,6 +266,7 @@ selection_flags! {
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
         sizing_titles: true from exact_core_plan::sizing_titles(plan),
+        button_subtitles: false,
         date_picker: true derived(base.day_picker || base.time_picker || base.date_time_picker),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
@@ -274,6 +275,7 @@ selection_flags! {
         system_spacing: true from exact_core_plan::needs_system_spacing(plan),
         grouped_rows: false,
         section_reorder: false,
+        section_rows: false,
         localized: false from selection::reads_region(plan),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
@@ -551,9 +553,12 @@ impl SelectedPlan {
         self.dialogs || self.menus || self.shortcuts || self.context_menus
     }
 
-    /// Whether drops or file inputs give the app copies of files.
+    /// Whether drops or file inputs give the app copies of files, or a module can read what a
+    /// paste gives it.
     pub(crate) fn imports_files(&self) -> bool {
-        self.file_drops || self.archive_plan.file_picker
+        self.file_drops
+            || self.archive_plan.file_picker
+            || (self.picked_files && self.archive_plan.paste)
     }
 
     pub(crate) fn collects_menu_rows(&self) -> bool {

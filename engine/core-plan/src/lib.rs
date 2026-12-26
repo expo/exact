@@ -34,7 +34,7 @@ pub use code::{
     resource_evaluation_order, text_export_required, wheel_consumption, ClipboardSite,
 };
 mod code;
-#[cfg(any(exact_host_appkit, exact_key_routes))]
+#[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
 pub use code::bubbling_keys;
 #[cfg(not(exact_core_no_std))]
 pub use code::declares_text_export;
@@ -113,6 +113,12 @@ const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_e
 /// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
 /// URLs and the share sheet.
 pub const ANDROID_URL_BRIDGE: bool = cfg!(exact_android_open_url);
+/// Whether a field can report `paste`. An update cannot bring the handler to an app without it.
+pub const PASTES: bool = cfg!(any(
+    not(exact_core_product),
+    exact_core_dynamic,
+    exact_paste
+));
 /// Whether the host tells the hours that a person chose.
 pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
 /// Whether the host tells the first day of the week that a person chose.
@@ -127,6 +133,8 @@ pub use queries::{
     share_required, shares_stream, shares_streams, sounds_required, surface_resource_reads,
     uses_range_frame, FRAME_EVENTS,
 };
+mod button_subtitles;
+pub use button_subtitles::button_subtitles;
 mod mounts;
 mod regions;
 mod sites;
@@ -229,6 +237,8 @@ pub struct ListRows {
 }
 
 mod atoms;
+#[cfg(not(exact_core_product))]
+pub mod authored;
 mod columns;
 mod links;
 pub use atoms::{AtomLength, AtomLink, AtomPaint, AtomRoom};
@@ -703,10 +713,8 @@ impl Links {
             // UIKIT_TEST drives resize and pointer handlers directly and draws nothing. A
             // native presenter still has to implement each capability.
             if authored
-                && (matches!(
-                    key,
-                    "handlers.event.resize" | "handlers.event.paste" | "value.style.user_select"
-                ) || support::drawing_value(key))
+                && (matches!(key, "handlers.event.resize" | "value.style.user_select")
+                    || support::drawing_value(key))
             {
                 return Some(Lower::Metadata);
             }
@@ -796,6 +804,7 @@ impl Links {
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.compositionend"))
+                .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
                 .or_else(|| metadata(support::ATOM_PRESS && apple && key == "handlers.event.atompress"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
@@ -808,7 +817,7 @@ impl Links {
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((appkit || authored) && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup")))
-                .or_else(|| metadata(appkit && (matches!(key, "handlers.event.paste" | "timers.wait.2")
+                .or_else(|| metadata(appkit && (key == "timers.wait.2"
                     || (support::WHEEL_ROWS && support::APPKIT_WHEEL_EVENTS.contains(&key)))))
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
