@@ -229,6 +229,14 @@ impl Manifest {
         self.json["frame_health"]["mode"] == "core"
     }
 
+    /// Whether the app lets a module run at each start of the process.
+    pub fn runs_at_launch(&self) -> bool {
+        let grants = self.json["grants"].as_array();
+        grants.is_some_and(|grants| {
+            (grants.iter()).any(|grant| grant == exact_module_schema::local::LAUNCH)
+        })
+    }
+
     /// Check standalone features before dispatch to a linker or desktop packager.
     pub fn needs_standalone_build(
         manifest: &Result<Self, Vec<crate::PreflightDiagnostic>>,
@@ -240,11 +248,12 @@ impl Manifest {
             Ok(m) => {
                 m.json.get("controls").is_some()
                     || !m.data_actor().is_empty()
-                    // The prebuilt iOS hosts link no sign-in, account collection or watch app.
+                    // The prebuilt iOS hosts link no sign-in, account collection, watch app or launch hook.
                     || (ios_development
                         && (m.frame_health_core()
                             || m.json.get("auth").is_some()
-                            || m.json.get("watch").is_some()))
+                            || m.json.get("watch").is_some()
+                            || m.runs_at_launch()))
                     || ((ios_development || matches!(host, "macos" | "linux" | "windows"))
                         && m.json.get("share_target").is_some())
             }

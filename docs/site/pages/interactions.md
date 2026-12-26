@@ -70,7 +70,7 @@ component Search:
       text (typing ? "Typing" : "Not typing")
 ```
 
-- The web, iOS, Android, macOS and Linux send `focus` and `blur`, while Windows refuses both events. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches only a text field.
+- The web, iOS, Android, macOS and Linux send `focus` and `blur`, while Windows refuses both events. On iOS only a text field sends them. Every host carries out `focus("id")` and `blur()`. On iOS, `focus("id")` reaches a text field, and a `canvas` or box with `tabindex` and `keydown`. On Android it reaches only a text field.
 - On the web, iOS, macOS and Android, a field with `opacity=0` still takes focus and typing, so it can receive the keyboard for something you draw yourself. On iOS and Android a tap passes through it, so call `focus("id")` from the element behind it.
 - `maxlength` limits what a person can type or paste into an `input` or `textarea`, in UTF-16 code units. The web, iOS, Android, macOS, Linux and [terminal apps](platforms/terminal.md) cut a paste to fit and never keep half an emoji. Text that an input method composes is cut when it is committed. An action can still assign a longer value. Windows takes a limit from 1 to 4,096 and refuses a whole edit that does not fit. A field with `type="email" multiple` has no limit on iOS, Android or macOS.
 - The web, iOS, macOS and Linux accept [commands to select or replace text](contract-grammar.md#focus-and-selection). A field can report `selectionchange` on the web, iOS and macOS. The `select` event is web only.
@@ -118,7 +118,7 @@ component Keys:
 ```
 
 - The web and macOS send `keydown` and `keyup`.
-- iOS sends hardware keyboard presses to the focused editor or a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing. iOS does not send `keyup`.
+- iOS sends hardware keyboard presses to the focused editor, `canvas` or box, or to a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing. iOS does not send `keyup`.
 - Android accepts `keydown`, `keyup` and `keycapture`, but does not send them yet. `exact check android` warns once for each of these events and lists every place that uses it.
 - `exact check linux` accepts all three too, but an ordinary window sends none of them. An app with a `canvas` drawer sends `keydown` from the focused field, for a key pressed without Control, Alt or Meta, and `preventDefault()` does not keep the key from the field. Use `submit` for Enter in a field and `aria-keyshortcuts` for a shortcut.
 - Windows does not send them, and `exact check windows` refuses all three. Use `submit` for Enter in a field.
@@ -143,6 +143,36 @@ button "Open" aria-keyshortcuts="Mod+Shift+O" title=formatShortcut("Mod+Shift+O"
 The label reads `⇧⌘O` on macOS, iOS and iPadOS and `Ctrl+Shift+O` on Windows, Linux and Android. Pass one chord at a time. An invalid chord or a list gives `""`. On the web the published HTML leaves the label empty until the page starts and reads the reader’s platform. Set a `min-width` on a visible label to reserve its space.
 
 [Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts) lists the options of `web_shortcuts`, such as a chord that works while a person types. Apple hosts, Linux, Windows and [terminal apps](platforms/terminal.md#add-keyboard-shortcuts) support button shortcuts. The Windows check refuses a shortcut if every chord in it uses `Meta`, `F10`, or `Alt` without an arrow key. Include a chord that Windows sends to the app, as in `aria-keyshortcuts="Mod+S"`. Android does not dispatch these shortcuts.
+
+### Type into a canvas
+
+A terminal or a game that draws its own text can take keys without a field. Give the `canvas` `tabindex=0` and a `keydown` action. A tap or `focus("id")` gives it the focus.
+
+```contract
+component Terminal:
+  state typed = ""
+  state typing = true
+  action key(name: string, e: KeyboardEvent):
+    typed = e.ctrlKey ? `${typed}^${name}` : `${typed}${name}`
+  action toggle:
+    typing = !typing
+    focus("screen")
+  view:
+    column gap=8:
+      canvas id="screen" tabindex=0 keydown=key inputmode=(typing ? "text" : "none") aria-label="Terminal" height=300
+      button (typing ? "Hide keyboard" : "Show keyboard") press=toggle
+      text typed
+```
+
+With `inputmode="text"`, a focused canvas on iOS opens the software keyboard. With `"none"`, or without `inputmode`, only a hardware keyboard types into it. Changing the value opens or closes the keyboard and keeps the focus. A canvas accepts no other value.
+
+Each software key calls `keydown` once, with the character, `Enter` or `Backspace` as the key and an empty `code`. The keyboard does not correct, capitalize or replace what a person types, and Backspace always arrives. A held hardware key repeats with `repeat` set to `true`.
+
+A canvas does not show text while a person composes it, as in Japanese or Chinese, and has no selection or paste menu. The page hears only the finished characters. Use an `input` or a `textarea` for messages, names and any other text that people write in their own language.
+
+- On the web, a phone opens its keyboard only for a field. `exact check web` warns about a canvas that asks for it. A hardware keyboard works.
+- Android does not send `keydown` yet, so a canvas there gets no keys.
+- On iOS, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. It never opens the software keyboard, so it takes no `inputmode`.
 
 ## Dialogs, menus and sheets
 
@@ -678,7 +708,7 @@ component Cards:
           button card press=open(card) height=48
 ```
 
-On iOS, tap a row or its circle to toggle selection. A two-finger drag can start selection and select several rows at once. On macOS, Command-click toggles a row and Shift-click selects a range. The keys stay in collection order. Scrolling a row offscreen keeps its key selected. Removing it from the collection drops its key. To tell the system which items are selected, [map the keys to App Entities](../../@main/modules/AUTHORING.md#tell-the-system-which-rows-are-selected).
+On iOS, tap a row or its circle to toggle selection. A two-finger drag can start selection and select several rows at once. Hold the fingers near the top or bottom edge to scroll on and keep selecting. On macOS, Command-click toggles a row and Shift-click selects a range without its disabled rows. The keys belong to the component that declares the state, so each visit to a page has its own selection. They stay in collection order. Scrolling a row offscreen keeps its key selected. Removing it from the collection drops its key. To tell the system which items are selected, [map the keys to App Entities](../../@main/modules/AUTHORING.md#tell-the-system-which-rows-are-selected).
 
 A grouped list, such as a settings screen, is a `list` with a `listStyle` of `"inset-grouped"`, `"grouped"` or `"plain"`, and a `section` for each group. `delete` on a row is its swipe to delete.
 

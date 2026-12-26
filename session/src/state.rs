@@ -279,6 +279,8 @@ pub(crate) struct State<E: Engine> {
     work: Vec<Seen>,
     test_work: Option<Vec<Seen>>,
     streams: BTreeMap<Ticket, streams::Subscription>,
+    /// A test's time, and the subscriptions that started at it.
+    stream_starts: (f64, u32),
     browsers: BTreeSet<Ticket>,
     withheld: BTreeSet<Ticket>,
     sends: crate::test_faults::DeferredSends,
@@ -364,6 +366,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             work: vec![],
             test_work: None,
             streams: BTreeMap::new(),
+            stream_starts: (0., 0),
             browsers: BTreeSet::new(),
             withheld: BTreeSet::new(),
             sends: Default::default(),

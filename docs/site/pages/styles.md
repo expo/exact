@@ -409,7 +409,7 @@ This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses 
 | `::backdrop` | Yes | Refused | Refused | Refused | Refused |
 | `::color-swatch` | Yes | Not yet | Refused | Not yet | Refused |
 
-"Not yet" means that `exact check` accepts the part, but the host does not draw it. macOS refuses `input type="color"` itself.
+"Not yet" means that `exact check` accepts the part, but the host does not draw it. macOS refuses `input type="color"` itself. A terminal app draws a hint in its `::placeholder` colour, or the nearest one that the terminal has.
 
 ### Dim the page behind a web dialog
 
