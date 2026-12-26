@@ -612,7 +612,7 @@ fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
     hex = next
   view:
     column role="marquee" aria-label="Steps":
-      input type="color" value=hex aria-label="Text color" change=picked
+      input type="month" value=hex aria-label="Text color" change=picked
       column role=(hex == "" ? "group" : "marquee"):
         text hex
       input type="file" aria-label="Upload"
@@ -627,7 +627,7 @@ fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
     let (check, _) = run("exact check macos --strict", files);
     let keys = [
         ("host.macos.unpresented-role.marquee", &[6, 8, 14][..]),
-        ("host.macos.unpresented-field.color", &[7][..]),
+        ("host.macos.unpresented-field.month", &[7][..]),
         ("host.macos.unpresented-control.radio", &[11][..]),
         ("host.macos.time-precision", &[12][..]),
         ("host.macos.time-step", &[12][..]),
@@ -665,8 +665,8 @@ fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
         .replace("type=\"radio\"", "type=\"date\"")
         .replace(" min=\"2027\" step=\"90\"", "")
         .replace(" step=\"7\"", "");
-    for ty in ["text", "email", "password"] {
-        let app = shown.replace("type=\"color\"", &format!("type=\"{ty}\""));
+    for ty in ["text", "email", "password", "color"] {
+        let app = shown.replace("type=\"month\"", &format!("type=\"{ty}\""));
         let (out, _) = run(
             "exact check macos --strict",
             &[("app.contract", app.as_bytes())],

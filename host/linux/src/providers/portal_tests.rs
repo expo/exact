@@ -211,11 +211,14 @@ component App:
         panic!()
     };
     let binding = |source: &[u8]| {
-        local::linux_providers(root, &plan, exact_pkg_notifications::schema, source).unwrap()
+        local::linux_providers(root, &plan, source, |_| {
+            Some(exact_pkg_notifications::schema())
+        })
+        .unwrap()
     };
     let (release, schema) = binding(include_bytes!("notifications.rs"));
     assert!(release.check(&binding(b"changed provider").0).is_err());
-    let schema = schema.unwrap();
+    let [schema] = schema.try_into().unwrap();
     let capabilities = release.linux_capabilities(&[&schema]).unwrap();
     let mut changed = release.clone();
     changed.grants.clear();

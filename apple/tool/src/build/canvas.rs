@@ -23,6 +23,7 @@ pub(super) struct Configuration {
     pub(super) markdown: bool,
     pub(super) app_http: bool,
     pub(super) app_upload: bool,
+    pub(super) app_download: bool,
     pub(super) button_hints: bool,
     pub(super) press_detail: bool,
     pub(super) popover_side: bool,
@@ -122,6 +123,7 @@ impl Configuration {
             markdown: crate::selection::markdown_labels(plan),
             app_http: false,
             app_upload: false,
+            app_download: false,
             button_hints: crate::selection::control_hints(plan),
         }
     }
@@ -130,10 +132,12 @@ impl Configuration {
         if let Host::Standalone {
             app_http,
             app_upload,
+            app_download,
             ..
         } = host
         {
             (self.app_http, self.app_upload) = (app_http, app_upload);
+            self.app_download = app_download;
         }
         if matches!(host, Host::Resident(_)) {
             self.markdown = true;
@@ -150,6 +154,7 @@ pub(super) enum Host {
         ibex_carrier: bool,
         app_http: bool,
         app_upload: bool,
+        app_download: bool,
     },
     Resident(ResidentKind),
 }

@@ -1018,6 +1018,7 @@ dependencies = [
  "exact-game-web",
  "exact-game-web-sound",
  "exact-gpu-device",
+ "exact-gpu-manifest",
  "exact-gpu-wgpu",
  "pollster",
  "serde_json",

@@ -191,7 +191,13 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         }
         #[cfg(any(not(exact_core_product), exact_geometry_observers))]
         "handlers.event.intersect" if !appkit && host != crate::AdmissionHost::UIKit => None,
-        "handlers.event.toggle" if !appkit && host != crate::AdmissionHost::UIKit => None,
+        "handlers.event.toggle"
+            if !appkit
+                && host != crate::AdmissionHost::UIKit
+                && !(canvas && crate::SWIPE_TOGGLES) =>
+        {
+            None
+        }
         "command.showPopover" | "command.hidePopover" if !apple => None,
         "style.resize" | "style.overscroll_behavior_y" if !appkit => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips, exact_vector_gradients))]

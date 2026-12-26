@@ -241,7 +241,7 @@ impl Selected {
             }
         }
         self.config.timer_delays = crate::selection::timer_delays(plan, self.config.any_expression);
-        self.config.uikit.button_hints = selection::control_hints(plan);
+        self.config.button_hints = selection::control_hints(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.uikit.button_metrics = per_app && super::button_metrics::sized(plan);
         self.config.uikit.remote_tab_icons =
@@ -413,6 +413,7 @@ impl Selected {
         sources.swift(self.observed, "swift/LaunchMark");
         if self.is_tier2() {
             sources.push(root().join("apple/selection/GlyphLayout.swift"));
+            sources.push(root().join("apple/selection/GlyphInks.swift"));
             sources.push(root().join("apple/swift/GlyphTextView.swift"));
             sources.swift(self.has_tier2_stress_lab(), "tests/swift/Tier2StressLab");
         }

@@ -703,6 +703,13 @@ text of the field before Exact applies any deferred write. The optional
 second parameter supplies `e.data`, the committed segment or an empty string
 on cancellation.
 
+`compositionstart` runs once before the first `input` of a composition. Its
+`value` is the text of the field before the composition, and `e.data` the
+selected text that it replaces. An action that changes the bound value there
+waits like any other write. A field with both handlers always hears the end
+after a start: at `focusout` when the browser sends none, and at once when an
+action disables the field or makes it read-only.
+
 With only an `input` handler, Exact restores the bound value at the end of
 an edit if the handler leaves that value unchanged. With only a `change`
 handler, the field keeps its draft until it loses focus or the bound value
@@ -1106,8 +1113,14 @@ The publisher checks the expression with a sample value in each slot.
 The page accepts fractions and keeps the last valid length if a slot is
 negative or nonfinite, or if a divisor is zero.
 
-Use `translate` with one or two pixel lengths and `scale` with a number. Grid rows
-and columns accept up to 16 tracks in `px` or `fr`. Write the units in the
+Use `scale` with a number, or with a template of one or two factors, as in
+`` scale=`${x} 1` ``. One factor sets both axes. A factor can be a percentage,
+as in `` scale=`${x}%` ``. An element with a `gesture` takes a number, not a
+template. In an `:active` block, write one fixed number or a choice between
+fixed numbers.
+
+Use `translate` with one or two pixel lengths. Grid rows and columns
+accept up to 16 tracks in `px` or `fr`. Write the units in the
 template and interpolate only the numbers.
 
 The page publishes its initial lengths in markup. In an accepted turn the

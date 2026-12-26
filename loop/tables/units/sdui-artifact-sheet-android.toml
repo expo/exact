@@ -1,0 +1,16 @@
+check = """cargo test -p exact-sdui-server --test artifact_network -- --ignored --exact \
+    seeded_a_document_in_the_android_sheet_reaches_no_network"""
+
+unavailable_exit = 77
+
+gate = false
+daily = true
+platform = "macos"
+
+package = "exact-sdui-server"
+
+paths = ["android/hybrid/kotlin.sh", "sdui/android", "sdui/server/tests/artifact_network.rs"]
+
+requires = ["command -v adb"]
+
+reason = "A document in the Android artifact sheet reaches no server on the device. Without each part of the jail it does."

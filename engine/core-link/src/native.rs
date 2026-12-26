@@ -317,6 +317,7 @@ pub fn enable_plan_updates(links: &mut String) {
         GRID_ROWS,
         ITEM_ORDER,
         TEXT_FIT,
+        TEXT_LANGUAGE,
         REREADS,
         SHARED_ANSWERS,
         FORMAT_HOURS,
@@ -1022,8 +1023,8 @@ pub use android::{
     android_presenter_refusals, check_android_commands, check_android_source_plan, PresenterRefusal,
 };
 
-const REFRESH_REPAIR: &str =
-    "Remove `refresh` and `refreshing`. Use a button to run the refresh action.";
+/// What an app can do where the host does not report `compositionstart`.
+pub const COMPOSITION_START_REPAIR: &str = "Only the web and Android report `compositionstart`. On iOS, set the flag when the `InputEvent` of `input` has `isComposing` true and clear it in `compositionend`. macOS and Linux run `input` only after a composition ends, so they need no flag.";
 
 /// Check that the selected native target can present every admitted style and control.
 pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Result<(), String> {
@@ -1039,6 +1040,8 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
     ) && super::plan_uses_composition_end(p)
     {
         "This host cannot report compositionend. Use submit on a single-line input."
+    } else if host != Some(AdmissionHost::AndroidCanvas) && super::plan_uses_composition_start(p) {
+        COMPOSITION_START_REPAIR
     } else if !scene && p.handlers.iter().any(|h| h.event == Scrolldragstart) {
         "scrolldragstart requires the native UIKit scroll delegate"
     } else if !scene
@@ -1058,9 +1061,7 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
     } else if scene || host == Some(AdmissionHost::UIKit) {
         return Ok(());
     } else if super::plan_uses_refresh(p) {
-        return Err(format!(
-            "pull-to-refresh requires a native Table::Refresh presenter. {REFRESH_REPAIR}"
-        ));
+        "pull-to-refresh requires a native Table::Refresh presenter. Remove `refresh` and `refreshing`. Use a button to run the refresh action."
     } else if host != Some(AdmissionHost::AppKit) && super::plan_uses_press_feedback(p) {
         "press feedback (`-exact-press-opacity` / `:active` press styles) requires a native target with `Table::PressFeedback`; fix: target iOS or remove press-feedback styles"
     } else if super::plan_uses_animations(p) {

@@ -54,6 +54,7 @@ internal fun ExactFieldHost.dropClosed(all: Boolean = false) {
             binding.view.binding = null
             binding.view.onCompositionChanged = null
             (binding.view.parent as? ViewGroup)?.removeView(binding.view)
+            if (NODE_VIEWS) canvasView?.nodeViews?.remove(id, binding.view)
         }
         !kept
     }

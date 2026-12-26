@@ -290,25 +290,16 @@ fn account_collection_names_unavailable_movie_calls() {
         ),
     )
     .unwrap();
-    let contract::PortCompiled::Collection(compiled) =
-        contract::compile_path_ported_for_target(&source, "ios").unwrap()
-    else {
-        panic!("expected an account collection")
-    };
-    let findings = origin::admit_ios_collection(&source, compiled)
+    let errors = contract::compile_path_ported_for_target(&source, "ios")
         .err()
-        .unwrap()
-        .outcome()
-        .findings;
-    assert_eq!(findings.len(), VIDEO_CALLS.len());
+        .unwrap();
+    assert_eq!(errors.len(), VIDEO_CALLS.len(), "{errors:?}");
     for call in VIDEO_CALLS {
+        let words =
+            format!("Use {call} from {PACKAGE_ID} on ios in a standalone app without collections.");
         assert!(
-            findings.iter().any(|f| f.message.contains(call)
-                && f.message.contains("standalone")
-                && f.expected
-                    .as_deref()
-                    .is_some_and(|hint| hint.contains("without collections"))),
-            "{findings:?}"
+            errors.iter().any(|error| error.message.contains(&words)),
+            "{errors:?}"
         );
     }
 }

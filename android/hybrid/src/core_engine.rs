@@ -47,7 +47,7 @@ pub fn check_colour_boot_admission(
 ) -> Result<(), String> {
     if !has_dynamic_colours && exact_core_link::plan_uses_android_palette(plan) {
         return Err(
-            "Android colour roles, accent-color, button faces, progress, toggles and sliders require --cfg exact_dynamic_colours on android/hybrid"
+            "Android colour roles, accent-color, button faces, progress, toggles, sliders and pull to refresh require --cfg exact_dynamic_colours on android/hybrid"
                 .into(),
         );
     }
@@ -136,6 +136,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     } else if !(native && cfg!(exact_android_slider)) && exact_core_plan::needs_slider(plan) {
         "a range input requires --cfg exact_native --cfg exact_android_slider"
     } else if cfg!(target_os = "android")
+        && !cfg!(exact_pull_refresh)
+        && link::plan_uses_refresh(plan)
+    {
+        "refresh and refreshing require --cfg exact_pull_refresh"
+    } else if cfg!(target_os = "android")
         && !(native && cfg!(exact_own_spinbutton))
         && exact_core_plan::own_spinbutton(plan)
     {
@@ -185,8 +190,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android progressive-blur requires --cfg exact_native --cfg exact_backdrop_blur"
     } else if !(native && cfg!(exact_hrefs)) && link::plan_uses_hrefs(plan) {
         "Android external links require --cfg exact_native --cfg exact_hrefs"
-    } else if !(native && cfg!(exact_composition)) && link::plan_uses_composition_end(plan) {
-        "Rebuild the Android host with compositionend or use submit on a single-line input."
+    } else if !(native && cfg!(exact_composition)) && link::plan_uses_composition(plan) {
+        "Rebuild the Android host with compositionstart and compositionend."
     } else if !(native && cfg!(exact_geometry_observers)) && link::plan_uses_resize(plan) {
         "Android resize requires --cfg exact_native --cfg exact_geometry_observers"
     } else if !(native && cfg!(exact_field_sizing)) && link::plan_uses_growing_textarea(plan) {
