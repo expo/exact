@@ -511,8 +511,8 @@ fn section(
         } = label
         {
             if !messages::text_label(tag, children) {
-                let message = messages::label(tag, children);
-                return err("lower-grouped-list", message, *span);
+                let (message, at) = messages::label(tag, children, *span);
+                return err("lower-grouped-list", message, at);
             }
         }
     }

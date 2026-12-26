@@ -803,6 +803,111 @@ fn a_header_default_survives_validation_and_cancel_replacement() {
 }
 
 #[test]
+fn a_header_search_carries_the_requests_of_its_field_and_scopes() {
+    let source = |field: &str, scopes: &str| {
+        format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state scope = "book"
+  action choose(value: string):
+    scope = value
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          header:
+            h2 "Words"
+            input id="q" type="search" aria-label="Find" testId="find" {field}
+            select value=scope change=choose aria-controls="q" aria-label="Search in" toolbarPlacement="search" testId="scopes" {scopes}:
+              option "Book" value="book"
+          text "Body"
+"#
+        )
+    };
+    let late = r#"searchScopeActivation="text-entry""#;
+    let stacked = r#"searchBarPlacement="stacked""#;
+    let automatic = r#"searchBarPlacement="automatic""#;
+    for (field, scopes, bits) in [
+        ("", "", [0, 0]),
+        ("", late, [0, 1 << 15]),
+        (stacked, "", [1 << 16, 0]),
+        (automatic, "", [0, 0]),
+    ] {
+        let mut host = presented(&source(field, scopes));
+        let flags = ["find", "scopes"].map(|id| {
+            let node = host.node(id);
+            host.scene.row::<ChromeItem>(node).unwrap().0.flags & (3 << 15)
+        });
+        assert_eq!(flags, bits);
+    }
+}
+
+#[cfg(exact_host_appkit)] // The portable host admits no `toggle`.
+#[test]
+fn a_header_search_reports_its_state_and_closes_by_id() {
+    use exact_engine_api::{DialogAction, DialogCommands, Engine, Event, Verdict};
+    use exact_scene::{NativeEvent, Target};
+    let mut host = presented(
+        r#"routes nav:
+  home "/"
+component App:
+  state pad = "never"
+  state locked = false
+  action lock:
+    locked = true
+  action changed(e: ToggleEvent):
+    pad = `${e.oldState} ${e.newState}`
+  action done:
+    close("q")
+  action other:
+    close("done")
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Words"
+            input id="q" type="search" aria-label="Find" testId="find" toggle=changed disabled=locked
+          text pad testId="pad"
+          button "Done" id="done" testId="done" press=done
+          button "Other" testId="other" press=other
+          button "Lock" testId="lock" press=lock
+"#,
+    );
+    let find = host.node("find");
+    for (value, disabled) in [("closed,open", false), ("open,closed", true)] {
+        if disabled {
+            assert!(host.apply(&Op::Press("lock")).contains("Accepted"));
+            assert!(host.apply(&Op::Present).starts_with("taken"));
+        }
+        let generation = host.scene.item(find).unwrap().node.generation;
+        let target = Target::new(host.scene.header.revision, find, generation);
+        let event = Event::Native {
+            target,
+            kind: NativeEvent::Toggle,
+            value: value.into(),
+            request: 0,
+        };
+        assert_eq!(host.engine.post(event), Verdict::Queued);
+        assert_eq!(host.engine.run(), Verdict::Accepted);
+        assert!(host.apply(&Op::Present).starts_with("taken"));
+        let node = host.node("pad");
+        let pad = host.scene.row::<exact_scene::Text>(node);
+        assert_eq!(pad.unwrap().1, value.replace(',', " "));
+    }
+    assert!(!host.apply(&Op::Press("other")).contains("Accepted"));
+    assert!(host.apply(&Op::Press("done")).contains("Accepted"));
+    host.apply(&Op::Take);
+    let commands = host.engine.acknowledge_dialogs(host.last.unwrap()).unwrap();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(
+        (commands[0].target, commands[0].action),
+        (find, DialogAction::Close)
+    );
+}
+
+#[test]
 fn a_role_names_a_header_button_and_follows_its_action() {
     let editor = include_str!("../../../apps/apple-navigation/sheet-editor/app.contract")
         .replacen(r#""Cancel""#, r#"-exact-button-role="cancel""#, 1)

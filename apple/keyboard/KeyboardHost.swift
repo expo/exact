@@ -17,6 +17,14 @@ final class KeyboardHost: NSObject {
     fileprivate var fitting = false
   #endif
   private weak var resize: UIViewPropertyAnimator?
+  #if FIELD && SCROLL
+    private struct Lead {
+      weak var scroll: UIScrollView?
+      weak var field: UIView?
+      let from, to: CGFloat
+    }
+    private var lead: Lead?
+  #endif
 
   private static let key = Unmanaged.passUnretained(KeyboardHost.self as AnyObject).toOpaque()
 
@@ -154,11 +162,12 @@ final class KeyboardHost: NSObject {
 
     // A phone browser centres the focused field in the space above the keys, which leaves room for
     // the button after it. Scroll that far unless the document ends sooner.
-    private func showWhatFollows(in window: UIWindow) {
+    private func showWhatFollows(in window: UIWindow, grown: Lead? = nil) {
       guard let input = activeEditor(in: window), let root = controller?.viewIfLoaded,
         let keys = openKeyboardMinY(in: root),
         let owner = controller?.sessions.first(where: { Self.owns(input, in: $0) }),
-        let scroll = sequence(first: input, next: { $0.superview }).dropFirst().lazy
+        let scroll = grown?.scroll
+          ?? sequence(first: input, next: { $0.superview }).dropFirst().lazy
           .compactMap({ $0 as? UIScrollView })
           .first(where: {
             $0.contentSize.height > $0.bounds.inset(by: $0.adjustedContentInset).height
@@ -171,8 +180,30 @@ final class KeyboardHost: NSObject {
       let bottom = min(clear.maxY, scroll.convert(CGPoint(x: 0, y: keys), from: root).y)
       let field = input.convert(input.bounds, to: scroll)
       let room = bottom - clear.minY
-      let travel = min(field.midY + room / 2, scroll.contentSize.height) - bottom
-      if field.height < room, travel > 0 { scroll.contentOffset.y += travel }
+      guard field.height < room else { return }
+      // Opening the keyboard and focusing the field both place it. Measure from the same start.
+      let (offset, rest) = (scroll.contentOffset.y, scroll.adjustedContentInset.top)
+      let same = lead?.scroll === scroll && lead?.field === input && lead?.to == offset + rest
+      let from = (grown ?? (same ? lead : nil)).map { $0.from - rest } ?? offset
+      let end = min(field.midY + room / 2, scroll.contentSize.height)
+      let target = max(from, offset + end - bottom)
+      if target > offset || (grown != nil && target < offset) { scroll.contentOffset.y = target }
+      lead = Lead(
+        scroll: scroll, field: input, from: from + rest, to: scroll.contentOffset.y + rest)
+    }
+
+    // UIKit can grow a sheet after its keyboard opens. Place the field again in the larger
+    // space, unless the reader has scrolled since.
+    fileprivate func placeAgain(in owner: SessionView, framing: Set<UInt32>) -> (() -> Void)? {
+      guard let lead, lead.to > lead.from, let scroll = lead.scroll, let window = scroll.window,
+        abs(scroll.contentOffset.y + scroll.adjustedContentInset.top - lead.to) < 0.5,
+        !scroll.isDecelerating, let id = UInt32(exactly: scroll.tag), framing.contains(id),
+        owner.views[id] === scroll, lead.field === activeEditor(in: window)
+      else { return nil }
+      let height = scroll.bounds.height
+      return {
+        if scroll.bounds.height > height { self.showWhatFollows(in: window, grown: lead) }
+      }
     }
 
     @objc private func focusMoved(_ note: NSNotification) {
@@ -275,6 +306,10 @@ final class KeyboardHost: NSObject {
     }
     let resized = minY != laidOutMinY
     let opened = laidOutMinY == nil && minY != nil
+    #if FIELD && SCROLL
+      // The space a shorter keyboard leaves must not move the form.
+      if (minY ?? .infinity) > (laidOutMinY ?? .infinity) { lead = nil }
+    #endif
     if resized {
       root.setNeedsLayout()
       guard let window = root.window else { return }
@@ -523,6 +558,13 @@ final class KeyboardHost: NSObject {
     UIView.setAnimationsEnabled(true)
     defer { UIView.setAnimationsEnabled(enabled) }
     change()
+  }
+#endif
+
+#if FIELD && SCROLL
+  @MainActor func placeFieldAgain(in owner: SessionView, framing: Set<UInt32>) -> (() -> Void)? {
+    framing.isEmpty
+      ? nil : KeyboardHost.observer(for: owner)?.placeAgain(in: owner, framing: framing)
   }
 #endif
 

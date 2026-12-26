@@ -5,8 +5,8 @@ use crate::fs_confined::sorted_entries;
 use crate::host_manifest::{sha256_hex, HostPackManifest, HostPartPin, HostTemplate};
 use crate::manifest_impact::{self, ManifestImpact};
 use crate::plist::{
-    derive_plan_grants, options_from_manifest, render_privacy_manifest, requires_healthkit,
-    strings, BundleOverrides, Entitlements, PlistOptions, APPLE_SIGN_IN,
+    derive_plan_grants, options_from_manifest, render_privacy_manifest, strings, BundleOverrides,
+    Entitlements, PlistOptions, APPLE_SIGN_IN,
 };
 use crate::{Flavor, SdkTarget, StampError};
 use contract::PortCompiled;
@@ -356,10 +356,8 @@ pub(crate) fn classify_and_compile(
         local || exact_core_link::plan_uses_native_views(&plan),
         account,
     );
-    let approved: BTreeSet<_> = strings(&manifest.json["grants"])
-        .filter(|g| *g == APPLE_SIGN_IN || requires_healthkit(g))
-        .collect();
-    if local && !approved.is_empty() {
+    let signs = |grant: &str| grant == APPLE_SIGN_IN || local::signs_entitlements(grant);
+    if local && strings(&manifest.json["grants"]).any(signs) {
         for id in packages.values().filter(|id| local::slug(id).is_ok()) {
             let schema = local::interface(req.app_dir, id)
                 .map_err(|e| StampError::new("stamp.compile-failed", e))?;
@@ -367,13 +365,20 @@ pub(crate) fn classify_and_compile(
                 let GrantSpec::Capability { name } = grant else {
                     continue;
                 };
-                if !approved.contains(name.as_str()) {
+                if !local::approves(&manifest.json, name) {
                     continue;
                 }
                 if name == APPLE_SIGN_IN {
                     entitlements.enable_apple_sign_in();
                 } else {
-                    entitlements.healthkit = true;
+                    let container = if name == local::CLOUDKIT {
+                        local::icloud_container(&manifest.json)
+                            .map_err(|e| StampError::new("stamp.manifest-invalid", e))?
+                    } else {
+                        None
+                    };
+                    let development = development || req.sdk == SdkTarget::Simulator;
+                    entitlements.enable_device(name, container.as_deref(), development);
                 }
             }
         }
