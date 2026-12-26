@@ -382,6 +382,29 @@ component Notes:
 }
 
 #[test]
+fn seeded_apps_with_packages_and_collections_may_have_a_status_item() {
+    let item = r#"button "Notes" -exact-menu="status" title="2 due" popovertarget="tools"
+      column id="tools" popover="auto" role="menu" position="absolute":
+        button "Remind" role="menuitem" press=remind
+      list virtualized"#;
+    let collection = COLLECTION_REMINDER.replace("list virtualized", item);
+    let ordinary = |source: &str| {
+        let types = source.find("type Note").unwrap()..source.find("component Notes").unwrap();
+        let list = source.find("      list virtualized").unwrap();
+        format!("{}{}", &source[..types.start], &source[types.end..list])
+    };
+    for source in [collection.clone(), ordinary(&collection)] {
+        let provider = collection_reminder(&source);
+        assert_eq!(provider.unwrap(), super::api::Provider::Providers);
+        // Without a menu bar, a tooltip in the page is still refused.
+        let tooltip = source.replace("\"Remind\" press", "\"Remind\" title=\"Later\" press");
+        assert_ne!(tooltip, source);
+        let reason = collection_reminder(&tooltip).unwrap_err();
+        assert!(reason.contains("title"), "{reason}");
+    }
+}
+
+#[test]
 fn seeded_linux_reminder_presenters_match_the_sdk() {
     use std::fs;
     for (collection, script, lock) in [

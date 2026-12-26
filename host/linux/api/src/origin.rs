@@ -144,7 +144,7 @@ pub(super) fn commands(plan: &Plan) -> bool {
 
 /// Whether the plan needs the presenter that links menus and commands.
 pub(super) fn window(plan: &Plan) -> bool {
-    commands(plan) || context_menus(plan) || menus(plan)
+    commands(plan) || presenter::pointed_menus(plan) || menus(plan)
 }
 
 /// Earlier collection presenters ignored the second handler on a two-handler field.

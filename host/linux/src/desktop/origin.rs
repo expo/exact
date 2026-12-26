@@ -24,13 +24,20 @@ pub(super) mod links;
 pub(super) mod startup;
 
 impl Options {
-    pub(super) fn collection(_commands: bool, _plan: &exact_plan::Plan, dev: bool) -> Self {
+    pub(super) fn collection(
+        _id: &str,
+        _commands: bool,
+        _plan: &exact_plan::Plan,
+        dev: bool,
+    ) -> Self {
         Self {
             dev,
             collection: Some(opening::Collection::Device),
             drain_on_close: true,
             #[cfg(feature = "commands")]
             commands: _commands.then(|| commands::Policy::read(_plan)),
+            #[cfg(feature = "tray")]
+            tray: tray::Spec::read(_id, _plan),
             ..Default::default()
         }
     }
@@ -56,7 +63,7 @@ fn run_presenter(provider: api::Provider, commands: bool) -> Result<(), String> 
         return Err("wrong Linux host or launch mode".into());
     }
     let catalogue = vector::decode(&app)?;
-    let mut options = Options::collection(commands, plan.plan(), dev);
+    let mut options = Options::collection(&app.id, commands, plan.plan(), dev);
     #[cfg(feature = "wayland-desktop")]
     if !commands && provider == api::Provider::Origin && direct::forced() {
         options.prepare_direct(plan.plan(), &app.id);
@@ -267,6 +274,10 @@ pub(super) struct Display {
     /// A menu to open or close once the action of the same input has run.
     #[cfg(feature = "context-menus")]
     asked: Option<exact_core_engine::terminal_menus::Binding>,
+    #[cfg(feature = "tray")]
+    pub(super) placed: crate::host::status::Placed,
+    #[cfg(feature = "tray")]
+    pub(super) ask: Option<tray::Ask>,
     presented: Option<Painted>,
     typed: HashMap<u32, String>,
     scroll: HashMap<u32, f32>,
@@ -297,6 +308,15 @@ impl Backend for Device {
     #[cfg(feature = "commands")]
     fn aim(&mut self) -> Vec<(u32, crate::host::Aimed)> {
         std::mem::take(&mut self.view.aim)
+    }
+
+    #[cfg(feature = "tray")]
+    fn statuses(&self) -> &[crate::host::status::Status] {
+        self.view.placed.status()
+    }
+    #[cfg(feature = "tray")]
+    fn take_ask(&mut self) -> Option<tray::Ask> {
+        self.view.ask.take()
     }
 
     fn stale(&self) -> bool {
@@ -455,7 +475,44 @@ impl Display {
             });
         }
     }
+    /// Read the status items of the applied revision.
+    #[cfg(feature = "tray")]
+    fn place(&mut self, engine: &exact_core_engine::CoreEngine) {
+        use crate::host::status;
+        if !status::uses(engine.plan()) {
+            return;
+        }
+        let (scene, companion) = (&self.scene, &self.companion);
+        let shown = |node| {
+            !self.nav.covered(scene, node)
+                && !self.nav.inert(scene, companion, node)
+                && !self.menus.hidden(scene, companion, node)
+        };
+        let commands = engine.desktop_commands(scene, shown, |_| None::<()>);
+        let page = status::Page {
+            snapshot: scene,
+            companion,
+        };
+        let (placed, hidden) = page.place(commands);
+        self.nav.hidden.extend(hidden);
+        self.placed = placed;
+    }
+
     pub(super) fn update(&mut self, engine: &mut Collecting) -> Result<(), String> {
+        #[cfg(feature = "tray")]
+        {
+            use exact_core_engine::HostCommand::{FocusWindow, HideWindow};
+            for command in engine.take_host_commands(None) {
+                self.ask = match command {
+                    FocusWindow => Some(tray::Ask::Show),
+                    HideWindow => Some(tray::Ask::Hide),
+                    _ => continue,
+                };
+            }
+            if engine.take_window_close() {
+                self.ask = Some(tray::Ask::Close);
+            }
+        }
         if !self.held && self.revision.is_none() {
             #[cfg(feature = "context-menus")]
             if let Some(menu) = self.asked.take().filter(|_| !engine.take_prevented()) {
@@ -526,6 +583,8 @@ impl Display {
                     }
                 }
                 self.companion = companion;
+                #[cfg(feature = "tray")]
+                self.place(engine.engine());
                 self.typed.retain(|node, _| {
                     self.companion
                         .nodes
@@ -703,6 +762,13 @@ impl Display {
                 });
                 self.dirty = true;
                 return Ok(());
+            }
+            #[cfg(feature = "tray")]
+            Action::Status(node, generation) => {
+                if !self.placed.icons().any(|row| row.takes(node, generation)) {
+                    return Ok(());
+                }
+                Event::Press { node }
             }
             #[cfg(feature = "notifications")]
             Action::Reminder(url) => {

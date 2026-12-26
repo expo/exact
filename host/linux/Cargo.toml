@@ -137,7 +137,7 @@ smooth-pictures = []
 # Web addresses open in the person's browser, and the app can choose its scheme.
 web-links = ["exact-core-engine/web-links"]
 # `hideWindow()` and a bare `focus()` for an app that runs on without its window.
-kept-window = ["place", "exact-core-engine/kept-window"]
+kept-window = ["exact-core-engine/kept-window"]
 # Keep where each element was painted, for assistive technology.
 places = ["pointing", "dialogs"]
 # Symbols, vectors and picture results for a window that paints itself (LLP 1271.003).
@@ -150,8 +150,9 @@ shortcut-menu = ["exact-core-engine/shortcut-menu"]
 # `contextmenu` and `contextPopover` in a GTK window.
 context-menus = ["desktop", "shortcut-menu"]
 status-item = []
-# A status item in the panel of the desktop (LLP 1231.000 D15).
-tray = ["commands", "status-item", "kept-window", "exact-linux-api/tray"]
+# A status item in the panel of the desktop (LLP 1231.000 D15). It adds no dependency, so
+# the lock files of the provider SDK stay as they are.
+tray = ["desktop", "status-item", "kept-window", "exact-linux-api/tray"]
 desktop-audio = ["exact-core-engine/desktop-audio"]
 slider = ["exact-core-engine/painted-range"]
 # Checkboxes and switches for a window that paints itself (LLP 1271.002).

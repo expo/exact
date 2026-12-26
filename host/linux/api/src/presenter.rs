@@ -10,7 +10,7 @@ pub const VIDEO_REFUSAL: &str = "The Linux host has no video player.";
 
 pub const HIDE_REPAIR: &str = "To hide the window, put -exact-menu=\"status\" on a button, so that the person can bring it back.";
 
-pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with a collection, an account, Rust packages or queries, live activities, build facts, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
+pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with Rust queries, live activities, build facts, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
 
 /// Ends the protocol of a presenter that links status items.
 pub const TRAY: &str = "+tray";
@@ -89,6 +89,11 @@ pub fn context_menus(plan: &Plan) -> bool {
             b.kind == exact_plan::BindingKind::Prop
                 && b.id == exact_schema::PropId::ContextPopover as u16
         })
+}
+
+/// Whether an app has a menu that no button of the page opens.
+pub(super) fn pointed_menus(plan: &Plan) -> bool {
+    context_menus(plan) || (cfg!(feature = "tray") && super::status_item(plan))
 }
 
 /// Whether a button opens or closes a menu.
@@ -280,15 +285,12 @@ impl Provider {
         }
     }
 
-    /// Whether this presenter puts status items in a panel. Its windows share
-    /// the one main loop that owns them.
+    /// Whether this presenter puts status items in a panel.
     pub(super) fn status_items(self) -> bool {
         match self {
-            #[cfg(feature = "providers")]
-            Self::Providers => false,
             #[cfg(feature = "drawing-activities")]
             Self::DrawingActivities => false,
-            _ => self.context_menus() && !self.collection(),
+            _ => self.context_menus(),
         }
     }
 
@@ -456,7 +458,7 @@ impl App {
             Some(Payload::Facts(_)) if services::needs_clock(plan) => {
                 let needs = interactions(plan, false);
                 let window =
-                    needs.collection_commands || needs.other_commands || context_menus(plan);
+                    needs.collection_commands || needs.other_commands || pointed_menus(plan);
                 return if window || self.workspace.is_some() {
                     Provider::TimedCommands
                 } else {
@@ -494,7 +496,7 @@ impl App {
         let window = collection_commands
             || other_commands
             || self.workspace.is_some()
-            || context_menus(plan);
+            || pointed_menus(plan);
         let mut self_contained =
             self.binding.is_none() && !self.images.remote() && plan.fetches.is_empty();
         let mut viewport = false;

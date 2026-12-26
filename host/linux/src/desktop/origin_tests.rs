@@ -35,7 +35,7 @@ pub(in crate::desktop) fn wait_for(
     }
 }
 
-fn device(
+pub(in crate::desktop) fn device(
     root: &std::path::Path,
     source: &str,
     entry: LaunchUrl,
@@ -73,15 +73,10 @@ pub(in crate::desktop) fn channels(
     (channels, pages)
 }
 
-fn launch(
+pub(in crate::desktop) fn compiled(
     root: &std::path::Path,
     source: &str,
-    entry: LaunchUrl,
-) -> (
-    Sender<Action>,
-    Pages,
-    std::thread::JoinHandle<Result<(), String>>,
-) {
+) -> (api::App, exact_plan::collection::CollectionPlan) {
     let fixture =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/fixtures/local");
     std::fs::copy(fixture.join("app.json"), root.join("app.json")).unwrap();
@@ -100,10 +95,22 @@ fn launch(
     }
     .unwrap();
     let bytes = api::encode(&app, &plan).unwrap();
-    let (app, envelope) = decode(&bytes, app.provider(&plan)).unwrap();
+    decode(&bytes, app.provider(&plan)).unwrap()
+}
+
+fn launch(
+    root: &std::path::Path,
+    source: &str,
+    entry: LaunchUrl,
+) -> (
+    Sender<Action>,
+    Pages,
+    std::thread::JoinHandle<Result<(), String>>,
+) {
+    let (app, envelope) = compiled(root, source);
     entry.check(envelope.plan()).unwrap();
     #[cfg(feature = "commands")]
-    let commands = app.provider(&plan) != api::Provider::Origin;
+    let commands = app.provider(envelope.plan()) != api::Provider::Origin;
     let (channels, pages) = channels(
         entry,
         #[cfg(feature = "commands")]

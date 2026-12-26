@@ -175,18 +175,33 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     let mut motion = false;
     let commands = presenter::commands(plan);
     let mut collection_commands = commands.editor;
+    let mut placed = false;
     let other_commands = commands.open_window || reads_page(plan);
     for b in plan.bindings.iter().filter(|b| b.kind == BindingKind::Prop) {
         match PropId::from_wire(b.id) {
             Some(Dataset) => motion |= exact_core_link::literal_gesture(plan, &b).is_some(),
             Some(ReorderFor | ReorderGroup | HeightDragFor) => motion = true,
             Some(AccessibilityKeyShortcuts) => collection_commands |= !drawing,
+            Some(MenuPlacement | MenuRemove | Title) if cfg!(feature = "tray") => placed = true,
             Some(MenuPlacement | MenuRemove | MenuKeys | Title) => collection_commands = true,
             Some(SemanticTag) => collection_commands |= b.direct_text(plan) == Some("label"),
             Some(Type) => collection_commands |= b.direct_text(plan).is_some_and(command_control),
             _ => {}
         }
     }
+    // The panel shows a status item with its `title` and Quit. None of them needs a menu bar.
+    collection_commands |= placed
+        && plan.nodes.iter().any(|n| {
+            let has = |id: PropId, word: &str| {
+                let mut bindings = n.bindings.iter().map(|id| plan.binding(id));
+                bindings.any(|b| {
+                    b.is_prop(id) && (word.is_empty() || b.direct_text(plan) == Some(word))
+                })
+            };
+            let item = has(MenuPlacement, "status");
+            !item && (has(MenuPlacement, "") || has(Title, ""))
+                || has(MenuRemove, "") && !has(MenuRemove, "status-quit")
+        });
     collection_commands |= plan.nodes.iter().any(|n| {
         NodeType::from_wire(n.node_type) == Some(NodeType::TextInput)
             && n.bindings
@@ -560,7 +575,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if cfg!(not(feature = "tray")) {
             return Err(TRAY_REPAIR.into());
         }
-        if collection || !presenter.status_items() {
+        if !presenter.status_items() {
             return Err(presenter::STATUS_REFUSAL.into());
         }
     }
@@ -692,6 +707,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             }
             if (prop_value(PropId::MenuPlacement).is_some()
                 || prop_value(PropId::AccessibilityKeyShortcuts).is_some())
+                && !literal(PropId::MenuPlacement, "status")
                 && (!button
                     || (!command
                         && !target

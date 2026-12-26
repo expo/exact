@@ -739,7 +739,7 @@ pub fn run_providers(
         }
         #[cfg(feature = "origin")]
         if let Some(envelope) = data.envelope()? {
-            let mut options = Options::collection(commands, &plan, dev);
+            let mut options = Options::collection(&app.id, commands, &plan, dev);
             options.entry = entry;
             options.hint_delays = app.hint_delays;
             options.editors = editors;
@@ -765,6 +765,8 @@ pub fn run_providers(
         reminders: receiver,
         #[cfg(all(feature = "notifications", feature = "commands"))]
         commands: commands.then(|| commands::Policy::read(&plan)),
+        #[cfg(feature = "tray")]
+        tray: tray::Spec::read(&app.id, &plan),
         views,
         editors,
         entry,
@@ -1129,20 +1131,16 @@ async fn session(
     drop(kept);
     // Before the handler that closes the window, so that this one can hide it.
     #[cfg(feature = "tray")]
-    let tray = options.tray.zip(port.as_ref()).map(|(spec, port)| {
-        let (ground, tx) = (ground.downgrade(), input.clone());
-        let skip_paint = move |receipt: Option<u64>| {
-            let Some(ground) = ground.upgrade() else {
-                return;
-            };
-            let pending = &ground.imp().pending;
-            if receipt.is_none_or(|id| pending.get() == Some(id)) {
-                if let Some(id) = pending.take() {
-                    let _ = tx.send(Action::Presented(id));
-                }
-            }
-        };
-        tray::Tray::new(&window, input.clone(), spec, kept, port.quit(), skip_paint)
+    let tray = options.tray.map(|spec| {
+        let close = close.clone();
+        let quit: Box<dyn Fn()> = Box::new(move || {
+            let _ = close.unbounded_send(Ok(()));
+        });
+        #[cfg(feature = "commands")]
+        let quit = port.as_ref().map_or(quit, |port| Box::new(port.quit()));
+        #[cfg(not(feature = "commands"))]
+        let kept = Rc::default();
+        tray::Tray::new(&window, &ground, input.clone(), spec, kept, quit)
     });
     // A pending kinetic scroll can still ask for its frame clock in the
     // same main-loop iteration. Keep the window mapped until the loop exits.
@@ -1258,6 +1256,8 @@ async fn session(
                     .detail(notice.detail)
                     .buttons(["I understand"])
                     .build();
+                #[cfg(feature = "tray")]
+                parent.set_visible(true);
                 if alert.choose_future(Some(&parent)).await == Ok(0) {
                     let _ = notice.acknowledge.send(());
                 }
@@ -1332,6 +1332,8 @@ async fn session(
             closing,
         )) = event
         {
+            #[cfg(feature = "tray")]
+            window.set_visible(true);
             let choice = prompt.retry(&window, closing);
             if !state.ground.imp().retry_opening(choice).await {
                 dismissed = Some(prompt.message);
@@ -1343,12 +1345,12 @@ async fn session(
         #[cfg(feature = "tray")]
         if let Either::Right((
             Some(Ok(Frame {
-                asked: Some(show), ..
+                asked: Some(ask), ..
             })),
             _,
         )) = &event
         {
-            tray::ask(state.tray.as_ref(), *show);
+            tray::ask(&window, state.tray.as_ref(), *ask);
             continue;
         }
         // The worker needs its viewport before it can accept preference changes.
@@ -1427,6 +1429,8 @@ async fn session(
         if let Err(error) = &result {
             if !retired && (!dev || state.ground.imp().first.get()) {
                 window.set_sensitive(true);
+                #[cfg(feature = "tray")]
+                window.set_visible(true);
                 let alert = gtk4::AlertDialog::builder()
                     .message(failure_title)
                     .detail(error)
