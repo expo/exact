@@ -512,10 +512,12 @@ More: docs/recipes/navigation-stack.md, docs/recipes/error-alert.md
 names: day, today, clock, time, Date, exactTime
 
 With `resource time = exactTime()`, read `time.epochAtZero + performanceNow()` when
-writing an entry. A display clock can be a minute behind at midnight. For an imported
-UTC timestamp, `utcOffsetAt(at, time.timeZone)` gives the reader’s offset at that
-instant in minutes east of UTC. It returns `none` for an unknown zone or invalid instant.
-Use the result in `formatDate(at, offset, "iso")` for a day key such as `"2026-03-14"`.
+writing an entry. A display clock can be a minute behind at midnight. `time.utcOffset`
+is the offset now. For a stored or imported time, `utcOffsetAt(at, time.timeZone)` gives
+the reader’s offset at that instant in minutes east of UTC, so a time in July reads the
+same in December. It returns `none` for an unknown zone or invalid instant. Use the
+result in `formatTime(at, offset, "short")`, and in `formatDate(at, offset, "iso")` for
+a day key such as `"2026-03-14"`.
 
 ```contract
 component App
@@ -1169,6 +1171,8 @@ component App
   Windows a title row. The web draws the group as written, so to show the title there too,
   write it inside as `text "Your presets" id="mine"` and name it with `aria-labelledby="mine"`
   in place of `aria-label`: the native menus take that text as the title, not as a row.
+- A button that acts on a tap and shows a menu on a hold keeps its `press` and names the menu
+  in `contextPopover`, without `contextmenu`. iOS takes it in a `header` and in the page.
 - iOS puts the first row nearest the finger, so a menu opening upward from near the bottom
   of the screen shows its rows last first. `menuOrder="fixed"` on the trigger keeps them as
   written; `"priority"` always puts the first row nearest the finger.
