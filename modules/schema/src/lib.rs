@@ -487,12 +487,6 @@ pub enum BundleContribution {
         name: String,
         value: String,
     },
-    AndroidActivity {
-        name: String,
-        config_changes: Option<String>,
-        launch_mode: Option<String>,
-        theme: Option<String>,
-    },
     /// An attribute of the application element, such as its layout direction.
     AndroidApplication {
         attribute: String,

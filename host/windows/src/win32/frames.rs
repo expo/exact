@@ -31,6 +31,8 @@ use windows::{
     },
 };
 
+mod told;
+
 /// The engine has placed the frames anew.
 const PLACED: u32 = WM_APP + 51;
 
@@ -169,7 +171,8 @@ struct Open {
     web: Cell<bool>,
     /// The browser of the web view ended. The next web view starts another one.
     lost: Cell<bool>,
-    /// The document whose process ended. It stays so until the app loads it again.
+    /// The document whose process ended, or whose first page the app stopped. It stays so until
+    /// the app loads it again.
     stopped: Cell<Option<u64>>,
     /// The document of the app on its way into the web view, then the number of its navigation.
     /// Another one waits for the end of it. For a page of the web, the last navigation counts.
@@ -177,11 +180,18 @@ struct Open {
     navigation: Cell<Option<u64>>,
     /// The page of the web that the app asked for is there, or it failed.
     begun: Cell<bool>,
+    /// Where `navigate` went from there. It holds until the page names another source.
+    address: RefCell<Option<String>>,
+    /// The page of this source has not come yet. A history before it belongs to another source.
+    fresh: Cell<bool>,
+    /// How many commands the app has sent. A later one overtakes a step that still waits.
+    commands: Cell<u64>,
     loaded: Cell<bool>,
     /// The number of the document in the web view, and how far it is.
     talk: Cell<(u64, Talk)>,
     /// How many messages came in the second that began then.
     came: Cell<Option<(Instant, u32)>>,
+    tale: told::Tale,
     font: Cell<HFONT>,
 }
 
@@ -287,8 +297,16 @@ impl Engine {
             let Some(open) = open.iter().find(shows) else {
                 continue;
             };
+            open.commands.set(open.commands.get() + 1);
             match (&ask, open.talk.get()) {
                 (Ask::Reload { whole }, _) => open.check(open.reload(*whole)),
+                (Ask::Navigate(address), _) => open.check(open.navigate(address)),
+                (Ask::Traverse(delta), _) => open.check(open.traverse(*delta)),
+                (Ask::Stop, _) => open.check(open.stop()),
+                (Ask::Refused, _) => {
+                    let takes = "navigate takes an http or https address";
+                    open.fails("NotSupportedError", takes.into());
+                }
                 (Ask::Post(text), (here, Talk::Hears)) if here == document => open.post(text),
                 (_, (here, Talk::Ended)) if here == document => (),
                 _ if later.len() < WAITING => later.push((document, ask)),
@@ -393,6 +411,14 @@ impl Engine {
     }
 }
 
+/// Whether the address is a place in the page that is there. To go there starts no page.
+unsafe fn within(view: &ICoreWebView2, address: &str) -> bool {
+    let mut uri = PWSTR::null();
+    let here = view.Source(&mut uri).map(|()| take_pwstr(uri));
+    let page = |address: &str| address.split('#').next().map(str::to_owned);
+    address.contains('#') && here.is_ok_and(|here| page(&here) == page(address))
+}
+
 impl Open {
     unsafe fn new(engine: &Rc<Engine>, parent: HWND, node: u32) -> Result<Rc<Self>> {
         // Show `&` as it is, and break an address that is longer than a line.
@@ -427,9 +453,13 @@ impl Open {
             sent: Cell::default(),
             navigation: Cell::default(),
             begun: Cell::default(),
+            address: RefCell::default(),
+            fresh: Cell::default(),
+            commands: Cell::default(),
             loaded: Cell::default(),
             talk: Cell::default(),
             came: Cell::default(),
+            tale: told::Tale::default(),
             font: Cell::default(),
         }))
     }
@@ -475,6 +505,9 @@ impl Open {
             }
         }
         if last.document != next.document {
+            self.address.take();
+            self.fresh.set(true);
+            self.tale.forget();
             return self.load();
         }
         if self.loaded.get() && !self.web.get() && self.size.get().0 != size.0 {
@@ -526,6 +559,8 @@ impl Open {
         }
         self.stopped.set(None);
         let nothing = shown.content == Content::Nothing;
+        self.tale.busy.set(matches!(shown.content, Content::Web(_)));
+        self.tale.step.set(false);
         if nothing {
             self.say(UNAVAILABLE)?;
         }
@@ -539,6 +574,7 @@ impl Open {
             }
         }
         let Some((controller, view)) = self.view() else {
+            self.fresh.set(true);
             let start = self.engine.upgrade().filter(|_| !nothing);
             return start.map_or(Ok(()), |e| e.start(self));
         };
@@ -555,7 +591,23 @@ impl Open {
         self.navigation.set(None);
         self.begun.set(false);
         let html = match &shown.content {
-            Content::Web(address) => return view.Navigate(&HSTRING::from(&**address)),
+            Content::Web(first) => {
+                let address = self.address.borrow().clone();
+                let address = address.as_deref().unwrap_or(first);
+                let page = !within(&view, address);
+                if !page {
+                    self.begin(&view)?;
+                }
+                // To go to a place in the page starts nothing that ends.
+                self.tale.ours.set(page);
+                self.tale.busy.set(page);
+                let sent = view.Navigate(&HSTRING::from(address));
+                if sent.is_err() {
+                    self.tale.ours.set(false);
+                    self.tale.busy.set(false);
+                }
+                return sent;
+            }
             Content::Html(html) => html,
             // An empty document ends the scripts of the last one.
             Content::Nothing => "",
@@ -566,6 +618,30 @@ impl Open {
             self.sent.set(None);
         }
         sent
+    }
+
+    /// The page of the web that the app asked for is there. The history starts with a new source.
+    unsafe fn begin(self: &Rc<Self>, view: &ICoreWebView2) -> Result<()> {
+        self.begun.set(true);
+        if !self.fresh.take() {
+            return Ok(());
+        }
+        let open = Rc::downgrade(self);
+        let cleared = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, _| {
+            if let Some(open) = open.upgrade() {
+                open.tale.cleared();
+                open.changed();
+            }
+            Ok(())
+        }));
+        self.tale.clearing.set(self.tale.clearing.get() + 1);
+        let none = w!("{}");
+        let asked =
+            view.CallDevToolsProtocolMethod(w!("Page.resetNavigationHistory"), none, &cleared);
+        if asked.is_err() {
+            self.tale.cleared();
+        }
+        asked
     }
 
     /// The document that was sent is there, or it failed.
@@ -595,11 +671,90 @@ impl Open {
             // To load now would bring back the page before it.
             return Ok(());
         }
-        if whole {
+        let sent = if whole {
             let whole = w!(r#"{"ignoreCache":true}"#);
-            return view.CallDevToolsProtocolMethod(w!("Page.reload"), whole, None);
+            view.CallDevToolsProtocolMethod(w!("Page.reload"), whole, None)
+        } else {
+            view.Reload()
+        };
+        self.tale.busy.set(sent.is_ok() || self.tale.busy.get());
+        sent
+    }
+
+    unsafe fn navigate(self: &Rc<Self>, address: &str) -> Result<()> {
+        self.address.replace(Some(address.into()));
+        self.stopped.set(None);
+        self.load()
+    }
+
+    /// Whether the history of the web view is that of the source.
+    fn travels(&self) -> bool {
+        !self.fresh.get() && self.stopped.get().is_none() && self.tale.clearing.get() == 0
+    }
+
+    /// Go through the history of the web view, as `history.go` does.
+    unsafe fn traverse(self: &Rc<Self>, delta: i32) -> Result<()> {
+        let nowhere = move |open: &Self| {
+            open.fails("InvalidStateError", format!("no history entry at {delta}"));
+            Ok(())
+        };
+        if delta == 0 {
+            return self.reload(false);
         }
-        view.Reload()
+        let Some((_, view)) = self.view().filter(|_| self.travels()) else {
+            return nowhere(self);
+        };
+        let (back, forward) = self.ways(&view)?;
+        match delta {
+            -1 if back => return self.tale.steps(view.GoBack()),
+            1 if forward => return self.tale.steps(view.GoForward()),
+            -1 | 1 => return nowhere(self),
+            _ => (),
+        }
+        let (open, command) = (Rc::downgrade(self), self.commands.get());
+        let go = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |done, json| {
+            done?;
+            let open = open
+                .upgrade()
+                .filter(|open| open.commands.get() == command && open.travels());
+            let Some((open, (_, view))) = open.and_then(|open| Some((open.clone(), open.view()?)))
+            else {
+                return Ok(());
+            };
+            let history: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+            let to = history["currentIndex"].as_i64().unwrap_or(0) + i64::from(delta);
+            let entry = usize::try_from(to)
+                .ok()
+                .map(|to| &history["entries"][to]["id"]);
+            let Some(id) = entry.and_then(|id| id.as_i64()) else {
+                return nowhere(&open);
+            };
+            let entry = HSTRING::from(format!(r#"{{"entryId":{id}}}"#));
+            let to = w!("Page.navigateToHistoryEntry");
+            open.tale
+                .steps(view.CallDevToolsProtocolMethod(to, &entry, None))
+        }));
+        view.CallDevToolsProtocolMethod(w!("Page.getNavigationHistory"), w!("{}"), &go)
+    }
+
+    /// Stop the page that is on its way. The one before it stays.
+    unsafe fn stop(&self) -> Result<()> {
+        if self.stopped.get().is_some() {
+            return Ok(());
+        }
+        if let Some((_, view)) = self.view() {
+            view.Stop()?;
+        }
+        if self.fresh.get() {
+            // `reload` then loads the page that never came.
+            self.stopped.set(Some(self.shown.borrow().document));
+        }
+        self.begun.set(true);
+        self.tale.loading.set(false);
+        if self.tale.busy.take() {
+            self.fails("AbortError", "stopLoading".into());
+        }
+        Ok(())
     }
 
     unsafe fn post(&self, text: &str) {
@@ -680,6 +835,7 @@ impl Open {
         let view = self.restrict(&controller, web);
         // The next load can replace this web view.
         self.asked.set(false);
+        self.tale.clearing.set(0);
         let view = match view {
             Ok(view) => view,
             Err(e) => {
@@ -742,7 +898,9 @@ impl Open {
             };
             let whole = uri.starts_with("data:text/html");
             let stays = if web {
-                let link = uri.starts_with("https://") || uri.starts_with("http://");
+                let link = uri.starts_with("https://")
+                    || uri.starts_with("http://")
+                    || uri == "about:blank";
                 if let Some(open) = open.upgrade().filter(|_| link) {
                     open.navigation.set(Some(number));
                 }
@@ -750,11 +908,13 @@ impl Open {
             } else {
                 uri.starts_with("about:blank#") || whole && open.upgrade().is_some_and(sent)
             };
-            args.SetCancel(!stays)
+            args.SetCancel(!stays)?;
+            let open = open.upgrade().filter(|_| web && stays);
+            open.map_or(Ok(()), |open| open.starts(&args, uri))
         }));
         view.add_NavigationStarting(&leaves, &mut token)?;
         let open = Rc::downgrade(self);
-        let comes = ContentLoadingEventHandler::create(Box::new(move |_, args| {
+        let comes = ContentLoadingEventHandler::create(Box::new(move |view, args| {
             let (Some(open), Some(args)) = (open.upgrade(), args) else {
                 return Ok(());
             };
@@ -764,8 +924,11 @@ impl Open {
                 return Ok(());
             }
             open.begun.set(true);
-            if web {
+            if let Some(view) = view.filter(|_| web) {
                 open.loaded.set(false);
+                open.stopped.set(None);
+                open.begin(&view)?;
+                open.arrives(&args)?;
             }
             if let Some(document) = open.sent.get() {
                 open.talk.set((document, Talk::Opens));
@@ -840,6 +1003,7 @@ impl Open {
             }));
             let newer = view.cast::<ICoreWebView2_18>()?;
             newer.add_LaunchingExternalUriScheme(&leaves, &mut token)?;
+            self.watch(&view)?;
         }
         let open = Rc::downgrade(self);
         let loaded = NavigationCompletedEventHandler::create(Box::new(move |_, args| {
@@ -857,11 +1021,8 @@ impl Open {
             if open.sent.get().is_some() {
                 open.check(open.arrived(whole.as_bool()));
             }
-            // A failed page says why. A place within a page is no other page.
-            if web && whole.as_bool() && !open.loaded.replace(true) {
-                if let Some(engine) = open.engine.upgrade() {
-                    engine.tell(Heard::Loaded(open.shown.borrow().document));
-                }
+            if web {
+                open.completes(&args, whole.as_bool())?;
             }
             Ok(())
         }));
@@ -883,6 +1044,8 @@ impl Open {
             open.sent.set(None);
             open.loaded.set(false);
             open.end();
+            open.tale.end();
+            open.fails("crashed", "the page's process ended".into());
             open.say(STOPPED)
         }));
         view.add_ProcessFailed(&ended, &mut token)?;
