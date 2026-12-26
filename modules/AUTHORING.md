@@ -546,11 +546,11 @@ must be listed. An import used only for its type brings in no provider.
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
   Commands targeting a hidden or retired instance can fail.
-- Declare the action in the component that places the view, and place the view
-  there once, outside any `for`. The command then goes to the view of the same
-  component instance, so the component can be a
-  [routed screen](#translate-inside-a-routed-screen), serve several routes or be
-  repeated in a `for`. If the check says that the ID
+- Declare the action in the component that places the view. Place the view there
+  once, outside any `for`, and give no other element of the component its `id`.
+  The command then goes to the view of the same component instance, so the
+  component can be a [routed screen](#translate-inside-a-routed-screen), serve
+  several routes or be repeated in a `for`. If the check says that the ID
   `must identify exactly one` view, move the view and its action into a
   component of their own.
 - A view can send its events while another page covers it, for example to

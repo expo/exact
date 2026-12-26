@@ -704,7 +704,12 @@ component Card:
         app.write("app.contract", source);
         app.run(BUILD, 0);
     }
-    for source in [&own_loop, &twice, &arms, &outside] {
+    // An element of another kind has the same id.
+    let other_tag = routed.replace(
+        camera,
+        &format!("{camera}\n      text \"Lens\" id=\"camera\""),
+    );
+    for source in [&own_loop, &twice, &arms, &outside, &other_tag] {
         app.write("app.contract", source);
         let errors = app.run(BUILD, 1);
         assert!(
@@ -714,6 +719,15 @@ component Card:
             "{source}\n{errors:?}"
         );
     }
+    let empty = routed.replace("\"camera\"", "\"\"");
+    app.write("app.contract", &empty);
+    let errors = app.run(BUILD, 1);
+    assert!(
+        errors.iter().any(|e| e["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("a literal target id"))),
+        "{errors:?}"
+    );
 }
 
 #[test]

@@ -37,7 +37,7 @@ fn commands(body: &mut [Stmt], visit: &mut impl FnMut(&str, &mut [Expr])) {
 fn target<'a>(args: &'a mut [Expr], tag: &str) -> Option<(&'a mut Expr, Target)> {
     args.iter_mut().find_map(|arg| match arg {
         Expr::NamedArg(key, value, _) if key == "target" => match &**value {
-            Expr::Str(id, _) => {
+            Expr::Str(id, _) if !id.is_empty() => {
                 let target = (tag.to_owned(), id.clone());
                 Some((&mut **value, target))
             }
@@ -87,7 +87,7 @@ pub fn is_view_address(target: &Expr) -> bool {
 /// for the instance. Returns the components that need their instance's path.
 ///
 /// Lowering checks every target left as written against the whole program:
-/// the root's, one that its component does not place exactly once, and one
+/// the root's, one whose id its component does not place exactly once, and one
 /// that a component without such a view commands too.
 pub(super) fn qualify(file: &mut File) -> BTreeSet<String> {
     let tags: BTreeMap<String, String> = file
@@ -119,14 +119,14 @@ pub(super) fn qualify(file: &mut File) -> BTreeSet<String> {
         let mut places = BTreeMap::new();
         placed(&c.view, 1, &slots, &mut places);
         for target in targets {
-            match places.get(&target) {
-                None | Some(0) => {
-                    foreign.insert(target);
-                }
-                Some(1) if i != 0 => {
-                    own.entry(i).or_insert_with(BTreeSet::new).insert(target);
-                }
-                Some(_) => {}
+            if places.get(&target).is_none_or(|n| *n == 0) {
+                foreign.insert(target);
+                continue;
+            }
+            // An element with another tag makes the id ambiguous too.
+            let same_id = places.iter().filter(|((_, id), _)| *id == target.1);
+            if i != 0 && same_id.map(|(_, n)| u32::from(*n)).sum::<u32>() == 1 {
+                own.entry(i).or_insert_with(BTreeSet::new).insert(target);
             }
         }
     }
