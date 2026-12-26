@@ -2,6 +2,7 @@ routes nav:
   home "/"
 component App:
   state query = ""
+  state scope = "here"
   state turns = ""
   state settled = "none"
   state cancels = 0
@@ -9,6 +10,8 @@ component App:
   state bare = false
   action edit(value: string):
     query = value
+  action choose(value: string):
+    scope = value
   action searching(event: ToggleEvent):
     turns = `${turns} ${event.newState}`
     settled = query
@@ -31,8 +34,12 @@ component App:
           header:
             h1 "Words"
             input id="words" type="search" value=query input=edit toggle=searching cancel=leave aria-label="Search"
+            select value=scope change=choose aria-controls="words" aria-label="Search in" toolbarPlacement="search":
+              option "Here" value="here"
+              option "Everywhere" value="everywhere"
           scroll id="words-list" flex=1 min-height=0 width="100%":
             text `Query: ${query}`
+            text `Scope: ${scope}`
             text `Turns:${turns}`
             text `Settled: ${settled}`
             text `Cancels: ${cancels}`

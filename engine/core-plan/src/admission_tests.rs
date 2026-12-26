@@ -1452,6 +1452,23 @@ pub(super) fn local_drawing_rows() -> [&'static str; 10] {
     keys
 }
 
+#[cfg(any(not(exact_core_product), exact_vectors))]
+#[test]
+fn the_units_of_a_literal_dash_offset_are_the_catalogues() {
+    for offset in ["2", "\"2\"", "\"2px\"", "\"10pt\"", "\"-1mm\""] {
+        let source = format!("component App:\n  view:\n    svg width=9 height=9:\n      circle r=4 stroke=\"red\" stroke-dasharray=4 stroke-dashoffset={offset}\n");
+        for host in [
+            AdmissionHost::UIKit,
+            AdmissionHost::AppKit,
+            AdmissionHost::AndroidCanvas,
+        ] {
+            let plan = contract::compile(&source).unwrap();
+            let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
+            assert!(missing.is_empty(), "{offset}: {missing:?}");
+        }
+    }
+}
+
 #[cfg(any(not(exact_core_product), exact_vector_gradients))]
 #[test]
 fn a_gradient_is_literal_and_paints_only_a_uikit_drawing() {

@@ -774,6 +774,7 @@ pub(crate) fn script(
         return Err("Retained viewport rows need a binding cache for rollback".into());
     }
     runtime = crate::app_data::esm::wire(plan, runtime, delivery)?;
+    runtime = crate::modules::note_refreshes(plan, runtime);
     if has_kept {
         runtime.insert_str(
             0,

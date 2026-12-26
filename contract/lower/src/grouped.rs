@@ -963,8 +963,8 @@ pub(crate) fn row(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
 }
 
 /// A `details` is one row: its summary is the cell, and its content stands under it at the
-/// cell's inset. On iOS a line stands between the two, as between UIKit's cells. The forms of
-/// the Mac and of Linux have none.
+/// cell's inset. On iOS a line stands between the two, as between UIKit's cells. The other hosts
+/// have none.
 fn disclosed(node: &Node, separated: bool, class: ClassRows<'_>, mut sheet: Vec<Attr>) -> Node {
     let span = node.span();
     sheet.extend(separator(separated, span));
@@ -1026,7 +1026,7 @@ fn disclosed(node: &Node, separated: bool, class: ClassRows<'_>, mut sheet: Vec<
 
 /// Lay a native `summary` out under its author's own rows, with the label beside the indicator
 /// if it is `drawn`. A cell has its layout. The result is the gap between the children.
-pub(crate) fn summary(attrs: &mut Vec<Attr>, drawn: bool, span: Span) -> f64 {
+pub(crate) fn summary(attrs: &mut Vec<Attr>, drawn: bool, host: Option<&str>, span: Span) -> f64 {
     let cell = attrs.iter().any(|a| a.name.starts_with(MARK));
     // `grouped-row-gap` is the same on each host.
     let gap = if cell { 8.0 } else { 4.0 };
@@ -1038,6 +1038,13 @@ pub(crate) fn summary(attrs: &mut Vec<Attr>, drawn: bool, span: Span) -> f64 {
                 s("flex-direction", "row", span),
                 s("align-items", "center", span),
                 n("gap", gap, span),
+            ]);
+        }
+        if host == Some("android") {
+            // Android's smallest touch target. Padding counts toward it.
+            sheet.extend([
+                s("box-sizing", "border-box", span),
+                n("min-height", 48.0, span),
             ]);
         }
         attrs.splice(0..0, sheet);

@@ -352,6 +352,9 @@ fn selection_keys(button: &Button) {
 // Input methods can use the surface's unmap notification to dismiss their
 // popups. Keep the editor realized until those handlers have returned.
 pub(super) async fn destroy(window: &Window) {
+    // GTK still uses the window of a file dialog that has just opened (`files::Chooser::open`).
+    window.set_sensitive(false);
+    glib::timeout_future_with_priority(glib::Priority::LOW, std::time::Duration::ZERO).await;
     if let Some(surface) = window.surface() {
         let (send, unmapped) = futures_channel::oneshot::channel();
         let send = Cell::new(Some(send));

@@ -235,7 +235,9 @@ fn a_positionless_double_tap_runs_only_a_fully_bound_action() {
     }
 }
 
+// The core refuses the event for a host other than AppKit and UIKit.
 #[test]
+#[cfg(exact_host_appkit)]
 fn a_hover_hands_its_box_only_to_an_action_that_takes_it() {
     use crate::failure_tests::{Host, Op};
     let plan = contract::compile(
@@ -253,6 +255,7 @@ fn a_hover_hands_its_box_only_to_an_action_that_takes_it() {
     )
     .unwrap();
     let mut host = Host::new(&plan);
+    host.engine.install_hover_receiver();
     host.engine.open("/").unwrap();
     host.apply(&Op::Present);
     for (name, kind, value, verdict, result) in [
