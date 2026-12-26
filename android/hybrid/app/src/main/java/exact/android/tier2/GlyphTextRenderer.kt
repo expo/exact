@@ -104,10 +104,9 @@ class GlyphTextRenderer {
 
     private fun ExglWire.GlyphRun.ink(glyph: Int, inks: TreeMap<Int, Int>?, paragraph: Int): Int {
         if (inks == null || sourceStarts.size != glyphIds.size) return paragraph
-        val start = sourceStarts[glyph]
-        // An ellipsis has no source and takes the color of the text before it.
-        val byte = if (start < sourceEnds[glyph]) start else start - 1
-        return inks.higherEntry(byte)?.value ?: paragraph
+        // An ellipsis stands for no text and takes the color beside it.
+        val at = if (sourceStarts[glyph] < sourceEnds[glyph]) glyph else if (glyph > 0) glyph - 1 else 1
+        return if (at < sourceStarts.size) inks.higherEntry(sourceStarts[at])?.value ?: paragraph else paragraph
     }
 
     private fun drawDecorations(

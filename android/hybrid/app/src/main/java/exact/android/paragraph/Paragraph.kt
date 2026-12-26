@@ -192,6 +192,7 @@ internal fun SceneState.runBackgrounds(paragraph: SceneNode): TreeMap<Int, Int>?
 
 /** The text colours of the runs, or null when all have the paragraph's [ink]. */
 internal fun SceneState.runInks(paragraph: SceneNode, ink: Int): TreeMap<Int, Int>? {
+    if (paragraph.children.isEmpty()) return null
     var differs = false
     textRuns(paragraph, accessible = false) { run, _ -> if (run.paragraphInk(ink) != ink) differs = true }
     return if (differs) runColors(paragraph) { run, _ -> run.paragraphInk(ink) } else null

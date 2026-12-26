@@ -47,23 +47,28 @@ private fun glyphBackgrounds(
 }
 
 /**
- * What `GlyphTextRenderer.draw` paints for one glyph per character of `runs`, where every dot is an ellipsis:
- * the first and last glyph of each part with its color, then the rectangles of underlines.
+ * What `GlyphTextRenderer.draw` paints for the text of `runs`: the first and last glyph of each part with
+ * its color, then the rectangles of underlines. `shown` is what a cut line keeps, with a dot for its ellipsis.
  */
-private fun glyphInks(runs: List<Pair<String, Int>>, paragraphInk: Int, underlined: Boolean = false): List<Any> {
+private fun glyphInks(
+    runs: List<Pair<String, Int>>, paragraphInk: Int, underlined: Boolean = false,
+    shown: String = runs.joinToString("") { it.first },
+): List<Any> {
     val scene = SceneState()
     val paragraph = SceneNode(1).apply {
         kind = KIND_TEXT; children = IntArray(runs.size) { it + 2 }; textFlags = 16; textColor = paragraphInk
     }
     runs.forEachIndexed { i, (words, color) ->
         scene.nodes[i + 2] = SceneNode(i + 2).apply {
-            kind = KIND_TEXT; text = words.trimEnd('.'); textFlags = 16; textColor = color; parentId = 1
+            kind = KIND_TEXT; text = words; textFlags = 16; textColor = color; parentId = 1
         }
     }
-    val shown = runs.joinToString("") { it.first }
-    val source = shown.replace(".", "")
-    val starts = IntArray(shown.length) { shown.take(it).replace(".", "").encodeToByteArray().size }
-    val ends = IntArray(shown.length) { shown.take(it + 1).replace(".", "").encodeToByteArray().size }
+    val source = runs.joinToString("") { it.first }
+    // An ellipsis has the end of the line before it was cut.
+    fun byte(glyph: Int, count: Int) = (if (shown[glyph] == '.') source else shown.take(count).replace(".", ""))
+        .encodeToByteArray().size
+    val starts = IntArray(shown.length) { byte(it, it) }
+    val ends = IntArray(shown.length) { byte(it, it + 1) }
     val glyphs = ExglWire.GlyphRun(
         0, 18f.toBits(), 0x000000ff, if (underlined) ExglWire.DECO_UNDERLINE else 0, IntArray(shown.length) { it },
         FloatArray(shown.length * 2) { if (it % 2 == 0) it * 5f else 0f }, FloatArray(shown.length) { 10f }, starts, ends,
@@ -165,10 +170,10 @@ internal fun testGlyphBackgrounds() {
         requireHybridEquals(
             listOf(Triple(0, 2, WHITE)), glyphInks(listOf("a" to WHITE, "bc" to WHITE), WHITE), "one color, one part",
         )
-        requireHybridEquals(
-            listOf(Triple(0, 0, WHITE), Triple(1, 2, RED)), glyphInks(listOf("a" to WHITE, "b." to RED), WHITE),
-            "an ellipsis in the color before it",
-        )
+        val cut = listOf("ab" to RED, "cd" to BLUE)
+        requireHybridEquals(listOf(Triple(0, 1, RED)), glyphInks(cut, WHITE, shown = "a."), "an ellipsis after a red word")
+        requireHybridEquals(listOf(Triple(0, 1, RED)), glyphInks(cut, WHITE, shown = ".a"), "an ellipsis before it")
+        requireHybridEquals(listOf(Triple(0, 0, WHITE)), glyphInks(cut, WHITE, shown = "."), "an ellipsis alone")
         requireHybridEquals(
             listOf(Triple(0, 0, RED), Triple(0f, 10f, RED), Triple(1, 1, BLUE), Triple(10f, 20f, BLUE)),
             glyphInks(listOf("a" to RED, "b" to BLUE), WHITE, underlined = true), "a line under each part",
