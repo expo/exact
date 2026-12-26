@@ -686,7 +686,7 @@ impl Links {
             && (host.supports_clipboard()
                 || host == AdmissionHost::Portable && self.clipboard.is_some());
         let routes = appkit || (uikit && cfg!(any(not(exact_native), exact_key_routes)));
-        let players = AUDIO_REPORTS && (uikit || host == AdmissionHost::AndroidCanvas);
+        let players = AUDIO_REPORTS && (apple || host == AdmissionHost::AndroidCanvas);
         let image_errors = apple
             || players
             || host == AdmissionHost::Gtk

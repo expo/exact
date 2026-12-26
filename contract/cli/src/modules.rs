@@ -56,6 +56,7 @@ pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<Compi
         file.shapes.extend(records(m));
     }
     let mut errors = Vec::new();
+    crate::shader::name_surfaces(file, &mut errors);
     declare(file, &modules, &mut errors);
     let surfaces = Known {
         scopes,
@@ -89,7 +90,7 @@ pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<Compi
             let Some(m) = modules.get(&r.source) else {
                 continue;
             };
-            if m.kind == ModuleKind::Event {
+            if matches!(m.kind, ModuleKind::Event | ModuleKind::Surface) {
                 errors.push(event_kind(m, r.span));
                 continue;
             }
@@ -169,7 +170,7 @@ fn stmts(
                 let Some(m) = modules.get(source.as_str()) else {
                     continue;
                 };
-                if m.kind == ModuleKind::Event {
+                if matches!(m.kind, ModuleKind::Event | ModuleKind::Surface) {
                     errors.push(event_kind(m, *span));
                     continue;
                 }
@@ -218,7 +219,7 @@ fn stmts(
                         "`{}` is a source of `{}`: a resource reads it, `resource r = {}(…) as shape …`",
                         m.declared, m.package, surfaces.repair_name(*span, m)
                     )),
-                    (ModuleKind::Event, _) => {
+                    (ModuleKind::Event | ModuleKind::Surface, _) => {
                         errors.push(event_kind(m, *span));
                         continue;
                     }
@@ -1032,6 +1033,14 @@ fn agent_states(file: &File, errors: &mut Vec<CompileError>) {
 
 /// An event named where a call stands.
 fn event_kind(m: &ModuleDecl, span: Span) -> CompileError {
+    if m.kind == ModuleKind::Surface {
+        let name = &m.declared;
+        let message = format!(
+            "`{name}` is a surface of `{}`: a canvas draws it, `canvas surface={name}(…)`",
+            m.package
+        );
+        return error("contract-module-kind", message, span);
+    }
     error(
         "contract-module-kind",
         format!(

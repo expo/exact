@@ -6,6 +6,7 @@ use crate::events::Template;
 use crate::plan::Plan;
 use crate::resource::{comma, quote};
 use serde_json::{json, Value as Json};
+use std::borrow::Cow;
 
 /// One route: the row that the page keeps, and what the rows of other routes read of it.
 #[derive(Clone)]
@@ -156,7 +157,21 @@ impl CodecSpec {
         }
         let redirect = |rd: &exact_plan::RedirectsRow| {
             let target = plan.routes.get(rd.to_route.0 as usize)?;
-            let parts = split_parts(plan.str(rd.from_pattern), false);
+            let from = plan.str(rd.from_pattern);
+            let mut parts: Vec<_> = split_parts(from, false)
+                .into_iter()
+                .map(Cow::from)
+                .collect();
+            // The browser compares decoded segments. Text that starts with a colon would read
+            // as a capture, and an invalid source belongs to the host, so both stay as written.
+            if exact_location::url::web_path_key(from, true).is_some() {
+                for part in parts.iter_mut().filter(|p| p.contains('%')) {
+                    let text = exact_location::decode_url(part, false);
+                    if !text.starts_with(':') {
+                        *part = text.into();
+                    }
+                }
+            }
             let pairs = plan.str(rd.param_map).split(',');
             let captures: Vec<_> = pairs.filter_map(|pair| pair.split_once('=')).collect();
             let status = rd.status as u16;
