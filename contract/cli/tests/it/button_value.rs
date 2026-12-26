@@ -71,3 +71,40 @@ fn only_a_button_has_this_value() {
         assert!(error.contains(remedy), "{line}: {error}");
     }
 }
+
+#[test]
+fn a_button_in_the_navigation_bar_is_told_that_only_its_name_is_read() {
+    let app = |button: &str, place: &str| {
+        let (bar, page) = if place == "bar" {
+            (button, "")
+        } else {
+            ("", button)
+        };
+        format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state reading = "せい"
+  action edit:
+    reading = "なま"
+  view:
+    main navigationKey=`${{top(nav).id}}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}` position="absolute" inset=0:
+          header:
+            text "Reader" role="heading"
+            {bar}
+          {page}
+"#
+        )
+    };
+    for option in [
+        "-exact-accessibility-value=reading",
+        "-exact-input-labels=[\"Edit\"]",
+    ] {
+        let button = format!("button \"Edit\" press=edit {option}");
+        let unread = ("lower-header-unplaced".to_owned(), 13);
+        assert_eq!(crate::warnings::warned(&app(&button, "bar")), [unread]);
+        assert_eq!(crate::warnings::warned(&app(&button, "page")), []);
+    }
+}
