@@ -6,13 +6,27 @@ use crate::preflight::{
     check_packages, source_diagnostic, unused_packages, Issues, PackageUse, PreflightDiagnostic,
 };
 use crate::{CompileError, Manifest, MODULE_TARGETS};
-use contract_syntax::{BinOp, Expr, ModuleKind, Node, Span, TemplatePart};
+use contract_syntax::members::{splice, Splice};
+use contract_syntax::{BinOp, Component, Expr, ModuleKind, Node, Span, TemplatePart};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::{read_entry_source, uses::ImportScopes, EntrySource};
 use std::path::{Path, PathBuf};
 
 type Calls = BTreeMap<String, Span>;
+
+/// The components of a file, and its members block.
+type Declared = (Vec<Component>, Option<Component>);
+
+/// The package calls that the components of an entry reach.
+#[derive(Default)]
+pub(super) struct EntryCalls {
+    /// Every arm's.
+    written: Calls,
+    /// Those that the target runs, if conditions on its platform leave out an arm (LLP 1258.003
+    /// D4).
+    run: Option<Calls>,
+}
 
 pub(crate) type Loaded = Result<(File, Sources), Vec<CompileError>>;
 
@@ -465,13 +479,14 @@ impl Loader<'_, '_> {
             names.extend(wrist.map(|watch| watch.component.clone()));
             (primary || wrist.is_none(), names)
         };
-        let calls = src.map_or_else(Calls::new, |src| {
+        let calls = src.map_or_else(EntryCalls::default, |src| {
             self.load_for_admission(key, src, roots(key), data_module, &manifest, target)
         });
         let mut other_results = Vec::new();
         let mut provider_lookups = self.cx.observed_paths.as_ref().map(|_| Vec::new());
         let mut roster_complete = self.complete();
         let mut by_platform = self.chooses_by_platform();
+        let mut used_elsewhere = self.packages_elsewhere(&calls);
         let mut other_entries = Vec::new();
         let mut entry_paths = BTreeSet::new();
         if src.is_some() && watch_key.as_deref() == Some(key) {
@@ -499,6 +514,7 @@ impl Loader<'_, '_> {
                         decl_diags,
                         complete,
                         platform_files,
+                        elsewhere,
                     ) = {
                         let mut loader =
                             Loader::new(self.cx, app_root, &entry, entry.clone(), &src, &other_key);
@@ -517,6 +533,7 @@ impl Loader<'_, '_> {
                         );
                         let complete = loader.complete();
                         let platform_files = loader.chooses_by_platform();
+                        let elsewhere = loader.packages_elsewhere(&calls);
                         let borrowed_pkgs = loader.packages(&calls);
                         let providers = crate::module_targets::source_web_providers(
                             app_root,
@@ -586,11 +603,13 @@ impl Loader<'_, '_> {
                             loader.declaration_diagnostics,
                             complete,
                             platform_files,
+                            elsewhere,
                         )
                     };
                     self.declaration_files = decl_files;
                     roster_complete &= complete;
                     by_platform |= platform_files;
+                    used_elsewhere.extend(elsewhere);
                     if let Some(watch_loaded) = admitted_watch {
                         self.sources.admitted_watch = Some(watch_loaded);
                     }
@@ -615,6 +634,7 @@ impl Loader<'_, '_> {
             let others = other_results.iter().flat_map(|(packages, _)| packages);
             let used = own
                 .chain(others.map(|(_, name, ..)| name.as_str()))
+                .chain(used_elsewhere.iter().map(String::as_str))
                 .chain(saved.iter().map(|package| package.name))
                 .collect();
             unused = unused_packages(&manifest, &used);
@@ -642,8 +662,9 @@ impl Loader<'_, '_> {
             for entry in own.into_iter().chain(others) {
                 self.keep_unused_everywhere(&entry, &manifest, &mut unused);
             }
-            self.sources.used_elsewhere = &listed - &unused;
+            used_elsewhere.extend(&listed - &unused);
         }
+        self.sources.used_elsewhere = used_elsewhere;
         let own = self.packages(&calls);
         if let Some(host) = target.filter(|host| *host != "web") {
             if self.units.iter().any(|u| !u.file.collections().is_empty()) {
@@ -790,7 +811,7 @@ impl Loader<'_, '_> {
         data_module: Option<&Path>,
         manifest: &Manifest,
         target: Option<&str>,
-    ) -> Calls {
+    ) -> EntryCalls {
         let clipboard = crate::preflight::lists_package(manifest, "@exact/clipboard");
         self.keep_going = true;
         if let Err(errors) = self.load_source(key, src, 0) {
@@ -798,7 +819,7 @@ impl Loader<'_, '_> {
         }
         if self.units.is_empty() {
             self.keep_going = false;
-            return Calls::new();
+            return EntryCalls::default();
         }
         if let Err(errors) = self.prepare_members() {
             self.edge_errors.extend(errors);
@@ -814,7 +835,97 @@ impl Loader<'_, '_> {
             }
         }
         let mut imports = self.admission_scopes();
-        let (roots, reached) = self.reached(imports.as_ref(), primary, &names);
+        let selected = target.and_then(|target| {
+            // The builds of a widget, a live activity and a watch app keep both arms.
+            let whole = self.reached(imports.as_ref(), false, &names).1;
+            self.selected_components(target, &whole)
+        });
+        // The whole program needs the declarations of every arm.
+        let judged = target.filter(|_| selected.is_none());
+        let written = self.calls(&mut imports, primary, &names, clipboard, judged);
+        let run = selected.map(|mut selected| {
+            self.exchange(&mut selected);
+            let run = self.calls(&mut imports, primary, &names, clipboard, target);
+            self.exchange(&mut selected);
+            run
+        });
+        self.imports = imports;
+        self.keep_going = false;
+        let sources = &self.sources;
+        for error in &mut self.edge_errors {
+            if error.file.is_none() {
+                *error = sources.resolve(error.clone());
+            }
+        }
+        EntryCalls { written, run }
+    }
+
+    /// The components and the members blocks of each file with only what `target` shows and runs, if
+    /// a condition on its platform leaves out something (LLP 1258.003 D4). Those in `whole` stay as
+    /// they are.
+    fn selected_components(
+        &self,
+        target: &str,
+        whole: &BTreeSet<(usize, usize)>,
+    ) -> Option<Vec<Declared>> {
+        let known = &exact_plan::page::PLATFORMS;
+        let files: Vec<_> = self.units.iter().map(|unit| &unit.file).collect();
+        if !contract_syntax::compares_platform(&files, target, known) {
+            return None;
+        }
+        let mut files: Vec<_> = files.into_iter().cloned().collect();
+        let parts: Vec<_> = (self.units.iter().enumerate())
+            .flat_map(|(host, unit)| unit.parts.iter().map(move |part| (host, part)))
+            .collect();
+        for (host, part) in &parts {
+            if let Some(block) = files[part.unit].members.clone() {
+                let owner = &mut files[*host].components[part.component];
+                splice(owner, Splice::after(owner), block);
+            }
+        }
+        if !contract_syntax::select_platform_files(&mut files, target, known) {
+            return None;
+        }
+        // Each block calls by the names of its own file.
+        for (host, part) in parts {
+            let owner = &mut files[host].components[part.component];
+            let within = |span: Span| span.source_id as usize == part.unit;
+            owner.resources.retain(|resource| !within(resource.span));
+            let actions = std::mem::take(&mut owner.actions);
+            let (block, own) = actions.into_iter().partition(|a| within(a.span));
+            owner.actions = own;
+            if let Some(members) = &mut files[part.unit].members {
+                members.actions = block;
+            }
+        }
+        for &(unit, index) in whole {
+            let written = &self.units[unit].file.components[index];
+            files[unit].components[index] = written.clone();
+        }
+        let declared = files
+            .into_iter()
+            .map(|file| (file.components, file.members));
+        Some(declared.collect())
+    }
+
+    fn exchange(&mut self, declared: &mut [Declared]) {
+        for (unit, (components, members)) in self.units.iter_mut().zip(declared) {
+            std::mem::swap(&mut unit.file.components, components);
+            std::mem::swap(&mut unit.file.members, members);
+        }
+    }
+
+    /// The package calls that the entry's components reach, with the declarations of the views and
+    /// of the clipboard writer that they use loaded. A `target` judges the images too.
+    fn calls(
+        &mut self,
+        imports: &mut Option<ImportScopes>,
+        primary: bool,
+        names: &[String],
+        clipboard: bool,
+        target: Option<&str>,
+    ) -> Calls {
+        let (roots, reached) = self.reached(imports.as_ref(), primary, names);
         let mut tags = BTreeSet::new();
         let functions = std::cell::LazyCell::new(|| {
             let mut bodies = HashMap::new();
@@ -867,7 +978,7 @@ impl Loader<'_, '_> {
             self.edge_errors.extend(errors);
         }
         if self.units.len() != before {
-            imports = self.admission_scopes();
+            *imports = self.admission_scopes();
         }
         let (mut calls, writes_clipboard) =
             self.operations(imports.as_ref(), &roots, &reached, clipboard);
@@ -876,10 +987,10 @@ impl Loader<'_, '_> {
             match self.load_clipboard_writer() {
                 Ok(unit) => {
                     if self.units.len() != before {
-                        imports = self.admission_scopes();
+                        *imports = self.admission_scopes();
                         calls = self.operations(imports.as_ref(), &roots, &reached, false).0;
                     }
-                    if let Some((unique, _)) = &imports {
+                    if let Some((unique, _)) = imports {
                         match unique[unit].get(&(super::Kind::Call, "writeText".into())) {
                             Some(name) => { calls.entry(name.clone()).or_default(); }
                             None => self.edge_errors.push(super::name_error("contract-use-declaration",
@@ -898,14 +1009,6 @@ impl Loader<'_, '_> {
             .map(|view| view.tag.clone());
         for tag in tags.into_iter().chain(linked) {
             calls.entry(tag).or_default();
-        }
-        self.imports = imports;
-        self.keep_going = false;
-        let sources = &self.sources;
-        for error in &mut self.edge_errors {
-            if error.file.is_none() {
-                *error = sources.resolve(error.clone());
-            }
         }
         calls
     }
@@ -1259,7 +1362,34 @@ impl Loader<'_, '_> {
         }
     }
 
-    pub(super) fn packages<'a>(&'a self, calls: &Calls) -> Vec<(usize, PackageUse<'a>)> {
+    /// The packages that the target runs. One that only arms of other platforms use is none.
+    pub(super) fn packages<'a>(&'a self, calls: &EntryCalls) -> Vec<(usize, PackageUse<'a>)> {
+        let written = self.called_packages(&calls.written);
+        let Some(run) = &calls.run else {
+            return written;
+        };
+        let run = self.called_packages(run).into_iter().zip(written);
+        let run = run.filter(|((_, run), (_, written))| {
+            run.operations.is_empty() == written.operations.is_empty()
+        });
+        run.map(|(run, _)| run).collect()
+    }
+
+    /// The packages that only arms of other platforms use.
+    fn packages_elsewhere(&self, calls: &EntryCalls) -> BTreeSet<String> {
+        if calls.run.is_none() {
+            return BTreeSet::new();
+        }
+        let run = self.packages(calls);
+        let run: BTreeSet<_> = run.iter().map(|(index, _)| *index).collect();
+        let written = self.called_packages(&calls.written).into_iter();
+        let elsewhere = written.filter(|(index, _)| !run.contains(index));
+        elsewhere
+            .map(|(_, package)| package.name.to_owned())
+            .collect()
+    }
+
+    fn called_packages<'a>(&'a self, calls: &Calls) -> Vec<(usize, PackageUse<'a>)> {
         self.package_metadata
             .iter()
             .filter_map(|(&index, metadata)| {

@@ -165,3 +165,180 @@ fn a_check_observes_the_files_of_other_platforms() {
     let errors = session.compile_path_ported_for_target(&entry, "web");
     assert_eq!(errors.err().unwrap()[0].id, UNUSED);
 }
+
+const HOSTS: [&str; 6] = ["ios", "macos", "web", "android", "linux", "windows"];
+
+/// An app that shows a number on its icon. `body` follows the assignment of its action, and `more`
+/// its button.
+fn counted(body: &str, more: &str) -> App {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        format!(
+            r#"use setAppBadge from "@exact/notifications"
+type Page = {{ platform: string }}
+component App:
+  resource page = exactPage() as shape Page
+  state due = 3
+  action review:
+    let left = due - 1
+    due = left
+{body}
+  action show:
+    setAppBadge(count=due)
+  view:
+    column:
+      button "Review" press=review disabled=(due == 0)
+{more}
+"#
+        ),
+    );
+    let mut manifest = listed(&["@exact/notifications"]);
+    manifest["grants"] = json!(["notifications.deliver"]);
+    for host in HOSTS {
+        if manifest["host"][host].is_null() {
+            manifest["host"][host] = json!({});
+        }
+    }
+    app.manifest(&manifest);
+    app
+}
+
+/// The names of the packages that the plan for `target` calls.
+fn called(app: &App, target: &str) -> Vec<String> {
+    app.run(&[BUILD, &["--target", target]].concat(), 0);
+    let bytes = std::fs::read(app.0.join("app.plan")).unwrap();
+    let plan = exact_plan::Plan::decode(&bytes).unwrap();
+    let rows = plan.modules.iter();
+    rows.map(|m| format!("{} {}", plan.str(m.package), plan.str(m.declared)))
+        .collect()
+}
+
+#[test]
+fn a_call_is_judged_and_linked_only_where_its_arm_runs() {
+    let badge = |package: &str| vec![format!("{package} setAppBadge")];
+    for (body, more, runs) in [
+        (
+            "    if page.platform == \"ios\":\n      setAppBadge(count=left)",
+            "",
+            &["ios"][..],
+        ),
+        (
+            "    if page.platform != \"android\" && !(page.platform == \"linux\" || page.platform == \"windows\"):\n      setAppBadge(count=left)",
+            "",
+            &["ios", "macos", "web"],
+        ),
+        (
+            "    if left == 0 && page.platform == \"macos\":\n      setAppBadge(count=left)\n    else:\n      due = left",
+            "",
+            &["macos"],
+        ),
+        // An action that only such an arm calls, and one that only a view of such an arm presses.
+        (
+            "    if page.platform == \"ios\":\n      show()",
+            "",
+            &["ios"],
+        ),
+        (
+            "",
+            "      if page.platform == \"ios\":\n        button \"Show\" press=show",
+            &["ios"],
+        ),
+    ] {
+        let app = counted(body, more);
+        assert_eq!(refusals(&app, None), [], "{body}{more}");
+        for host in HOSTS {
+            assert_eq!(refusals(&app, Some(host)), [], "{host}: {body}{more}");
+            let expected = match host {
+                _ if !runs.contains(&host) => vec![],
+                "web" => badge("@exact/notifications"),
+                _ => badge("local/@exact/notifications"),
+            };
+            assert_eq!(called(&app, host), expected, "{host}: {body}{more}");
+        }
+    }
+}
+
+#[test]
+fn a_call_in_a_condition_that_the_platform_does_not_settle_stays_refused() {
+    for body in [
+        // The other arm.
+        "    if page.platform != \"ios\":\n      setAppBadge(count=left)",
+        "    if page.platform == \"ios\":\n      due = 0\n    else:\n      setAppBadge(count=left)",
+        "    if left == 0 || page.platform == \"ios\":\n      setAppBadge(count=left)",
+        "    if left > 0:\n      show()",
+    ] {
+        let app = counted(body, "");
+        let errors = contract::preflight(&app.0, Some("android")).unwrap_err();
+        assert_eq!(errors.len(), 1, "{body}: {errors:?}");
+        assert_eq!(errors[0].code, UNSUPPORTED);
+        let form = "under `if page.platform == \"ios\":`";
+        assert!(errors[0].remedy.contains(form), "{errors:?}");
+        let (_, call) = &**errors[0].call.as_ref().expect("the call");
+        assert!(call.line > 8, "{call:?}");
+    }
+}
+
+#[test]
+fn a_component_of_another_platforms_arm_is_not_judged() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        r#"use IconCount from "./count.contract"
+type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  state due = 3
+  provide:
+    apple = page.platform == "ios" || page.platform == "macos"
+  view:
+    column:
+      IconCount(due=due)
+"#,
+    );
+    let count = r#"use setAppBadge from "@exact/notifications"
+component IconCount(due: number):
+  inject:
+    apple: bool
+  view:
+    column:
+      if apple:
+        Show(due=due)
+      text `Due: ${due}`
+
+component Show(due: number):
+  action show:
+    setAppBadge(count=due)
+  view:
+    button "Show on the icon" press=show
+"#;
+    app.write("count.contract", count);
+    let mut manifest = listed(&["@exact/notifications"]);
+    manifest["grants"] = json!(["notifications.deliver"]);
+    app.manifest(&manifest);
+    for host in HOSTS {
+        assert_eq!(refusals(&app, Some(host)), [], "{host}");
+        let apple = ["ios", "macos"].contains(&host);
+        assert_eq!(called(&app, host).len(), usize::from(apple), "{host}");
+    }
+    // A name with another value somewhere in the app decides nothing.
+    let other = count.replace(
+        "  view:\n    button",
+        "  provide:\n    apple = true\n  view:\n    button",
+    );
+    app.write("count.contract", other);
+    assert_eq!(refusals(&app, Some("android"))[0].0, UNSUPPORTED);
+}
+
+#[test]
+fn a_saved_web_plan_passes_without_the_package_of_another_arm() {
+    let app = counted(
+        "    if page.platform == \"ios\":\n      setAppBadge(count=left)",
+        "",
+    );
+    let path = app.0.join("app.plan");
+    app.run(&[BUILD, &["--target", "web"]].concat(), 0);
+    let bytes = std::fs::read(&path).unwrap();
+    let plan = exact_plan::Plan::decode(&bytes).unwrap();
+    contract::admit_saved_web_plan(&plan, &bytes, &path, &app.0, None, &[]).unwrap();
+}
