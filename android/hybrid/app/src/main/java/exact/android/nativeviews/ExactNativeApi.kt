@@ -193,7 +193,10 @@ class ExactModuleContext internal constructor(
     @Volatile internal var orphaned = false
     @Volatile internal var orphan: (() -> Unit)? = null
 
-    /** Asks for a permission the app declares. Throws SecurityException if no press in the foreground started the call. */
+    /**
+     * Asks for a permission the app declares. Throws SecurityException if no press in the foreground
+     * started the call, or if Android closed the dialog without an answer.
+     */
     suspend fun requestPermission(name: String): Boolean =
         checkNotNull(permission) { "No permission request slot" }(name)
 
@@ -217,7 +220,10 @@ class ExactModuleContext internal constructor(
     @Volatile private var closed = false
     @Volatile private var hidden = false
 
-    /** Whether the activity of this call is stopped. What a call reads now, it reads in the background. */
+    /**
+     * Whether the activity of this call is stopped, as it is until `onStart`. What a call reads now, it
+     * reads in the background.
+     */
     var stopped: Boolean
         get() = (session ?: this).hidden
         internal set(value) { hidden = value }

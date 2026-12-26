@@ -24,6 +24,7 @@ class LocationManager {
     val updates = mutableListOf<Pair<String, LocationListener>>()
 
     var onRead = {}
+    var onRecent = {}
 
     fun getProviders(enabledOnly: Boolean): List<String> {
         check(enabledOnly)
@@ -31,7 +32,10 @@ class LocationManager {
         return enabled
     }
     private fun allowed(provider: String) = check(provider != GPS_PROVIDER || Build.VERSION.SDK_INT >= 31)
-    fun getLastKnownLocation(provider: String) = recent.also { allowed(provider) }
+    fun getLastKnownLocation(provider: String) = recent.also {
+        allowed(provider)
+        onRecent()
+    }
     fun requestLocationUpdates(provider: String, ms: Long, metres: Float, listener: LocationListener, looper: Looper) {
         allowed(provider)
         updates.add(provider to listener)

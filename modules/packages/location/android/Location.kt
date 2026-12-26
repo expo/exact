@@ -37,6 +37,8 @@ internal suspend fun getCurrentPosition(context: ExactModuleContext): Geolocatio
         }
         if (!allowed) return GeolocationResult(coords = null, status = "denied")
     }
+    // A call can start during `onCreate`. `onStart` follows in the same turn of the main thread.
+    if (context.stopped) suspendCoroutine { turn -> Handler(Looper.getMainLooper()).post { turn.resume(Unit) } }
     if (context.stopped) return GeolocationResult(coords = null, status = "unavailable")
     val manager = checkNotNull(context.androidContext).getSystemService(LocationManager::class.java)
     // Before Android 12, GPS needs the precise permission.
@@ -44,6 +46,7 @@ internal suspend fun getCurrentPosition(context: ExactModuleContext): Geolocatio
         it != LocationManager.GPS_PROVIDER || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     }
     val recent = providers.mapNotNull(manager::getLastKnownLocation).maxByOrNull { it.elapsedRealtimeNanos }
+    if (context.stopped) return GeolocationResult(coords = null, status = "unavailable")
     if (recent != null && SystemClock.elapsedRealtimeNanos() - recent.elapsedRealtimeNanos < MAXIMUM_AGE_NS) {
         return located(recent)
     }

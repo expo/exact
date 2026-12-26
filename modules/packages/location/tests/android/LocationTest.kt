@@ -57,7 +57,7 @@ private class Reading(
 private fun askedWhileStopped(recent: Location?) {
     val android = granted().also { it.location.recent = recent }
     val calls = LocalCalls(android)
-    calls.stopCalls(true)
+    // The activity has not started.
     Reading(android = android, session = calls.moduleContext).call("getCurrentPosition").finished("unavailable")
     calls.stopCalls(false)
     val back = Reading(android = android, session = calls.moduleContext).call("getCurrentPosition")
@@ -67,6 +67,23 @@ private fun askedWhileStopped(recent: Location?) {
     // The person leaves after the call read the providers and before it listens to them.
     val leaving = granted().also { it.location.onRead = { calls.stopCalls(true) } }
     Reading(android = leaving, session = calls.moduleContext).call("getCurrentPosition").finished("unavailable")
+
+    // The person leaves while the call reads the recent position.
+    calls.stopCalls(false)
+    val late = granted().also {
+        it.location.recent = recent
+        it.location.onRecent = { calls.stopCalls(true) }
+    }
+    Reading(android = late, session = calls.moduleContext).call("getCurrentPosition").finished("unavailable")
+}
+
+/** The owner starts the session while the main thread is in `onCreate`. */
+private fun askedAtLaunch() {
+    val android = granted().also { it.location.recent = Location(37.5, -122.25, 80f, SystemClock.nanos) }
+    val calls = LocalCalls(android)
+    Handler.turn = { calls.stopCalls(false) }
+    val launch = Reading(android = android, session = calls.moduleContext).call("getCurrentPosition")
+    check(launch.result().first == "located") { "a call at launch got ${launch.result()}" }
 }
 
 private fun granted() = Activity().also { it.granted = true }
@@ -121,6 +138,17 @@ private fun screenSlot() {
     early.call("getCurrentPosition")
     check(early.answer == null && early.failure is IllegalStateException && android.asked.size == asked)
     present(8).getOrThrow()
+    ask(9).call("getCurrentPosition").finished("prompt")
+    leases.remove(8L)!!.retire()
+
+    // Android ends its dialog without an answer.
+    val interrupted = ask(10).call("getCurrentPosition")
+    check(calls.permissionResult(android.asked.last(), emptyArray(), intArrayOf()))
+    interrupted.finished("prompt")
+
+    // The app leaves the foreground before the call can ask.
+    calls.pauseCalls()
+    ask(11).call("getCurrentPosition").finished("prompt")
 }
 
 fun main() {
@@ -167,6 +195,7 @@ fun main() {
 
     askedWhileStopped(null)
     askedWhileStopped(Location(37.5, -122.25, 80f, SystemClock.nanos))
+    askedAtLaunch()
     screenSlot()
 
     Build.VERSION.SDK_INT = 31

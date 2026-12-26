@@ -56,7 +56,7 @@ internal class LocalCalls(context: Activity) {
     private var permissionReply: Continuation<Boolean>? = null
     private var activityReply: Continuation<ExactActivityResult>? = null
     /** Owns what the module's calls, streams and views share. */
-    val moduleContext = ExactModuleContext(androidContext = context)
+    val moduleContext = ExactModuleContext(androidContext = context).also { it.stopped = true }
     private val leases = ConcurrentHashMap<Long, ExactModuleContext>()
     private val worker = Executors.newSingleThreadExecutor()
     private val provider = lazy {
@@ -97,7 +97,11 @@ internal class LocalCalls(context: Activity) {
         presentation.deliverWhenResumed(leases) {
             val reply = permissionReply
             permissionReply = null
-            reply?.resumeWith(Result.success(granted))
+            // Android answers a request it interrupted with an empty list.
+            reply?.resumeWith(
+                if (names.isEmpty()) Result.failure(SecurityException("Permission request interrupted"))
+                else Result.success(granted),
+            )
         }
         return true
     }
