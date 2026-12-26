@@ -1199,13 +1199,35 @@ fn passkeys_through_generated_calls() {
 }
 
 #[test]
+#[ignore = "requires the Android SDK, Gradle, Kotlin and Java 17 or newer"]
+fn push_through_generated_calls() {
+    // build.sh gives the tool these when it links libraries.
+    let jdk = tools::Jdk::resolve(&["java"]);
+    std::env::set_var("KOTLIN_STDLIB", tools::kotlin(&jdk).1);
+    std::env::set_var("EXACT_ANDROID_JAR", tools::android_jar(36, true));
+    std::env::set_var("EXACT_AAPT2", crate::hybrid_sdk(false).unwrap().0.aapt2);
+    std::env::set_var("EXACT_ANDROID_PACKAGE", "dev.exact.alarm");
+    let doubles = &["android", "firebase"];
+    run_with_doubles(
+        "notifications",
+        "alarm",
+        "exact.android.PushTestKt",
+        doubles,
+    );
+}
+
+#[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn rust_through_generated_calls() {
     run_generated_calls("../android-runtime", "notes", "exact.android.RustTestKt");
 }
 
-/// Compiles an app's staged modules with the doubles beside it, then runs `main` in the Java VM.
 fn run_generated_calls(package: &str, app: &str, main: &str) {
+    run_with_doubles(package, app, main, &["android"]);
+}
+
+/// Compiles an app's staged modules with the doubles beside it, then runs `main` in the Java VM.
+fn run_with_doubles(package: &str, app: &str, main: &str, doubles: &[&str]) {
     let dir = tempfile::tempdir().unwrap();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let fixtures = root
@@ -1230,7 +1252,7 @@ fn run_generated_calls(package: &str, app: &str, main: &str) {
         .arg(staged)
         .arg(host.join("nativeviews/ExactNativeApi.kt"))
         .arg(host.join("localcalls/ExactLocalCalls.kt"))
-        .arg(fixtures.join("android"));
+        .args(doubles.iter().map(|name| fixtures.join(name)));
     let mut run = jdk.command("java");
     run.current_dir(dir.path())
         .arg("-Djava.library.path=libraries")
