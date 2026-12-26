@@ -489,7 +489,7 @@ const DIALOG: u8 = 16;
 const DIALOG_PART: u8 = 32;
 const SNAP: u8 = 64;
 #[cfg(not(exact_core_no_std))]
-const PRESENTATION: u8 = 128;
+pub const PRESENTATION: u8 = 128;
 
 fn view_root(plan: &Plan) -> Option<NodesRow> {
     plan.nodes.iter().find(|node| {
@@ -517,7 +517,9 @@ pub(crate) fn uikit_scene(host: crate::AdmissionHost, column: Option<crate::Styl
 
 pub(crate) fn handlers(plan: &Plan, selection: bool) -> u8 {
     #[cfg(not(exact_core_no_std))]
-    if crate::presentation::hears_pan(plan) || (selection && crate::uses_selection_group(plan)) {
+    if crate::presentation::hears_pan(plan)
+        || (selection && crate::uses_selection_group(plan, false))
+    {
         return PRESENTATION;
     }
     let _ = (plan, selection);

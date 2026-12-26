@@ -288,6 +288,8 @@ selection_flags! {
         share_html: true from exact_core_plan::share_html_required(plan),
         root_settings: true from plan.root_settings_required(),
         watch_state: false,
+        // The scene's entry is for iOS; this host publishes its window itself.
+        page: false,
         shared_settings: true derived(base.multi_window && base.archive_plan.root_settings),
         timer_delays: true from plan.has_timer_delays() || config.any_expression,
         any_expression: false from config.any_expression,
@@ -471,6 +473,7 @@ selection_flags! {
         paragraph_links: true derived(base.archive_plan.markdown_runs && presentation::uses_paragraph_links(plan, AdmissionHost::AppKit)),
         inline_paragraphs: true derived(base.archive_plan.markdown_runs || selection::inline_paragraphs(plan)),
         inline_pills: true => "macosHasInlinePills" from selection::appkit::inline_pills(plan),
+        run_room: true from exact_core_plan::pads_runs(plan),
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
         scale_keyframes: true => "macScaleKeyframes" derived(base.fades && exact_core_link::appkit_scale_keyframes(plan)),

@@ -129,6 +129,7 @@ pub fn app_upload(ibc: Option<&[u8]>) -> bool {
     })
 }
 
+mod page;
 mod products;
 pub(crate) use products::build_preparing;
 use products::{app_product, app_product_at};
@@ -548,6 +549,13 @@ fn build_at(
         sources.swift(hooks.field_atom_checks, "tool/tests/fields/FieldAtomChecks");
         hooks.atom_press_checks = simulator && app == "press-atoms" && own.config.atom_press;
         sources.swift(hooks.atom_press_checks, "tool/tests/fields/AtomPressChecks");
+        hooks.run_checks = simulator && app == "inline-runs" && enabled(exact_core_plan::pads_runs);
+        sources.swift(hooks.run_checks, "tool/tests/fields/RunChecks");
+        hooks.selected_run_checks = simulator && app == "selected-runs";
+        sources.swift(
+            hooks.selected_run_checks,
+            "tool/tests/fields/SelectedRunChecks",
+        );
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
@@ -868,6 +876,10 @@ fn build_at(
             );
         }
         own.emit_wall_clock(session_archive, worker_engine, &mut header, &mut registry);
+        let page = is_resident
+            || session_archive.is_some_and(|archive| archive.page)
+            || canvas_config.is_some_and(|canvas| canvas.page);
+        own.emit_page(page, worker_engine, &mut header, &mut registry);
         registry += frame_health;
         own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);
         let captured_inputs = selected_inputs.filter(|_| origin.is_none());

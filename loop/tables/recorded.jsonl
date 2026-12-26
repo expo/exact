@@ -1725,4 +1725,6 @@
 {"command":"prepare: bun install --frozen-lockfile\ncheck: bun test web/tests/page-facts-browser.test.mjs","build_prepare":"cargo build --locked -p exact-cli --bin exact","seconds":4.9,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"bun test web/tests/page-facts-browser.test.mjs","seconds":4.9,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"env RUSTFLAGS='--cfg exact_native --cfg exact_positions --cfg exact_tab_images --cfg exact_popover_anchor --cfg exact_later_rows' cargo test -p exact-core-engine --test all -- --skip oracle::","seconds":24.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"prepare: bun install --frozen-lockfile\ncheck: CARGO_INCREMENTAL=0 CHROME_NO_SANDBOX=1 bun test web/tests/webmcp-browser.test.mjs --timeout 60000","build_prepare":"cargo build --locked -p exact-cli --bin exact","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"CARGO_INCREMENTAL=0 CHROME_NO_SANDBOX=1 bun test web/tests/webmcp-browser.test.mjs --timeout 60000","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"env RUSTFLAGS='--cfg=exact_game_two_contacts --cfg=exact_world_snapshot' cargo test --manifest-path game/Cargo.toml -p exact-apple-world -p exact-game-surface -p meter-view","seconds":10.0,"build_seconds":0.0,"evidence":"apportioned"}

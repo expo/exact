@@ -148,7 +148,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             false,
             [],
             #[cfg(feature = "app-modules")]
-            None,
+            &mut core::iter::empty(),
         )
     }
 
@@ -160,7 +160,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         reply: Option<(exact_core_data::Capability, exact_core_data::Answer)>,
         landed: bool,
         overlays: impl IntoIterator<Item = (usize, Value)>,
-        #[cfg(feature = "app-modules")] sample: Option<(usize, data::Sample)>,
+        #[cfg(feature = "app-modules")] samples: &mut dyn Iterator<Item = (usize, data::Sample)>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         if SELECT & crate::STATEFUL == 0 {
             return Err(ActionError::MissingRouter);
@@ -181,7 +181,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             landed,
             overlays.into_iter().collect(),
             #[cfg(feature = "app-modules")]
-            sample,
+            samples,
         )
     }
 
@@ -194,7 +194,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         reply: Option<(exact_core_data::Capability, exact_core_data::Answer)>,
         landed: bool,
         overlays: Vec<(usize, Value)>,
-        #[cfg(feature = "app-modules")] sample: Option<(usize, data::Sample)>,
+        #[cfg(feature = "app-modules")] samples: &mut dyn Iterator<Item = (usize, data::Sample)>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         let (state, font) = self.state.parts_mut().ok_or(ActionError::MissingRouter)?;
         #[cfg(exact_locale_choice)]
@@ -427,7 +427,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 questions: BTreeMap::new(),
             };
             #[cfg(feature = "app-modules")]
-            if let Some((resource, sample)) = sample {
+            for (resource, sample) in samples {
                 match sample {
                     data::Sample::Value(value) => staging.reply(turn, resource, Ok(value))?,
                     #[cfg(not(exact_core_product))]

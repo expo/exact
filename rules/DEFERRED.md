@@ -239,10 +239,12 @@ than the beta still needs that reason answered.
   LLP 1266.003 D2). Granted on 2026-12-19 under the owner's delegation,
   pending ratification before shipment. The modules and Apple builders
   admit the paired grants for the port of a shipped track recorder under
-  When In Use authorization. Always access, background starts and relaunch
-  remain deferred. Recording on a locked physical iPhone is unverified.
-  Withhold the support announcement until D7 passes and revert the waiver
-  at beta exit if that evidence is missing.
+  When In Use authorization. The owner waiver of 2026-12-23 releases
+  relaunch: a provider granted `app.launch` may rejoin a recording that
+  the user started. Always access and background starts remain deferred.
+  Recording on a locked physical iPhone is unverified. Withhold the
+  support announcement until D7 passes and revert the waiver at beta
+  exit if that evidence is missing.
 
 - **Web sign-out continuation** (LLP 1172.009 E5). The panel granted a
   beta waiver under the owner's delegation on 2026-12-20, pending

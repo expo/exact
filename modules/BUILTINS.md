@@ -156,8 +156,8 @@ component App:
 | Field | Type | Measured on | Value elsewhere |
 |---|---|---|---|
 | `platform` | `string` | All | |
-| `visibilityState` | `string` | Web, Android, macOS, Windows | `"visible"` |
-| `hasFocus` | `bool` | Web, Android, macOS, Linux, Windows | `true` |
+| `visibilityState` | `string` | Web, iOS, Android, macOS, Windows | `"visible"` |
+| `hasFocus` | `bool` | Web, iOS, Android, macOS, Linux, Windows | `true` |
 | `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android app that calls `share`. `false` elsewhere |
 | `canShareFiles` | `bool` | Web | `false` |
 | `canSharePictures` | `bool` | None | `true` on iOS and macOS, `false` elsewhere |
@@ -175,6 +175,14 @@ collections can also follow the network with `networkChanges()` from
 [`@exact/device`](PACKAGES.md#exactdevice) and [ask the server again after a
 reconnect](PACKAGES.md#send-again-after-a-reconnect). On iOS, the app must
 also omit Canvas drawers and `worlds`.
+
+On iOS, `visibilityState` is `"hidden"` while the window's
+[scene](https://developer.apple.com/documentation/uikit/uiscene/activationstate-swift.enum)
+is in the background: the person went to the Home Screen or another app, or
+locked the screen. `hasFocus` is `true` while the scene is active. A call or
+Control Center over the app makes it `false` and leaves the page `"visible"`.
+In an iOS app that declares an origin collection, both keep the value in the
+last column.
 
 On macOS, `visibilityState` is `"hidden"` and `hasFocus` is `false` in these
 cases:
@@ -209,6 +217,33 @@ component App:
     every(1000, advance)
   view:
     text `Seconds in view: ${seconds}`
+```
+
+To refresh when the person comes back, note that the page was hidden, and do
+both steps with `change`. A phone can suspend the app before an
+`after` or `every` that starts in the background runs, so a timer can miss
+the visit to another app.
+
+```contract
+type Page = { visibilityState: string }
+
+source headline() -> string:
+  url "https://news.example/headline"
+
+component App:
+  state left = false
+  resource page = exactPage() as shape Page
+  resource latest = headline() as shape string else empty()
+  action leave:
+    left = true
+  action comeBack:
+    refresh latest
+  task leaving when page.visibilityState == "hidden" key=page.visibilityState:
+    change(leave)
+  task returned when left && page.visibilityState == "visible" key=page.visibilityState:
+    change(comeBack)
+  view:
+    text latest
 ```
 
 ## Read the app's release

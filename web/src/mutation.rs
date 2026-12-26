@@ -748,6 +748,7 @@ pub(crate) fn script(
     }
     // Register derives read only by stream callbacks before selecting the caches to retire.
     let callbacks = crate::live_replies::stream_callbacks(plan, census);
+    let tools = crate::webmcp::runtime(plan)?;
     if f.binding_graph.get() {
         js.push_str(&crate::bindings::cache_runtime(
             plan,
@@ -810,6 +811,7 @@ pub(crate) fn script(
             .values()
             .for_each(|b| definitions.push_str(b));
     }
+    crate::webmcp::turn(plan, &mut runtime)?;
     js.push_str(&crate::control_emission::compact(&runtime));
     let omit_dead_each = !development
         && !plan
@@ -1053,6 +1055,7 @@ pub(crate) fn script(
         first.as_ref(),
         (published, &boot_validation),
         locals,
+        &tools,
     )?;
     let tail_length = js.len();
     if plan.facts.tx_split {
