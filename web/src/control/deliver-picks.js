@@ -1,13 +1,13 @@
-function deliverPicks(refused){
+function deliverPicks(){
   const picks=r._picks;
-  r._picks=null;
-  picks.ears.abort();
-  /*control.site*/
+  if(!picks)return;
+  picks.end();
   for(const [n,p] of picks){
-    if(p.run)p.run();
-    else if(!refused&&n._control===1&&r.contains(n)/*control.same*/){
+    p.run?.();
+    p.run=null;
+    for(const type of ['input','change'])if(p[type]&&n['on'+type]&&r.contains(n)/*control.same*/){
       n[p.key]=p.value;
-      for(const type of p.types)n.dispatchEvent(new Event(type,{bubbles:true}));
+      n.dispatchEvent(new Event(type,{bubbles:true}));
     }
   }
 }

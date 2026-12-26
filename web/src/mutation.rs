@@ -790,7 +790,7 @@ pub(crate) fn script(
     js.push_str(&crate::motion::runtime(plan));
     js.push_str(&crate::media::runtime(plan, page.cold));
     js.push_str(crate::wall_time::elements(plan));
-    crate::live_replies::emit(plan, &callbacks, &mut js);
+    crate::live_replies::emit(plan, page.cold.picks.is_some(), &callbacks, &mut js);
     crate::decorations::emit(plan, &mut js);
     // Timers and stream callbacks can be the only callers of a field command.
     let commands = crate::commands::selected(plan);

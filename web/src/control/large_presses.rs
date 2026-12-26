@@ -284,23 +284,28 @@ pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
     )
 }
 
-/// Delivers the last choice of each control, and the text typed beside them, in the order in which
-/// a person left the controls. The first turn has put the values of the state back.
-pub(super) fn deliver(plan: &Plan, picks: super::Picks) -> String {
-    let kept = optional(!picks.still, || {
-        let sites = plan.nodes.iter().enumerate();
-        let sites = sites
-            .filter(|(site, node)| super::row_kind(plan, *site, node) == 1 && !held(plan, node));
-        let sites = places(&sites.map(|(site, _)| site).collect());
-        format!("const site=k=>/^n?({sites})(?!\\d)/.exec(k)?.[1];")
+/// The places in the source of the controls whose early choice a large page keeps.
+pub(crate) fn chosen(plan: &Plan) -> String {
+    let sites = plan.nodes.iter().enumerate().filter(|(site, node)| {
+        super::row_kind(plan, *site, node) == 1
+            && plan
+                .events(node)
+                .any(|event| matches!(event, EventKind::Input | EventKind::Change))
+            && picks(plan, node).is_some()
     });
+    places(&sites.map(|(site, _)| site).collect())
+}
+
+/// Delivers the last choice of each control, and the text typed beside them, in the order in which
+/// a person left the controls. The first turn has put the values of the state back, and so does
+/// the action of an `input` before the `change`. A styled field shares the entry of the field that
+/// it replaced, so an entry's text runs once.
+pub(super) fn deliver(picks: super::Picks) -> String {
     let same = pick(
         !picks.still,
-        "&&site(p.at)&&site(p.at)===site(n._k??n.dataset.k??n.dataset.x)",
+        "&&p.at===picks.site(n._k??n.dataset.k??n.dataset.x)",
     );
-    let script = include_str!("deliver-picks.js")
-        .replace("/*control.site*/", &kept)
-        .replace("/*control.same*/", same);
+    let script = include_str!("deliver-picks.js").replace("/*control.same*/", same);
     script.lines().map(str::trim).collect()
 }
 
@@ -728,12 +733,17 @@ component App:
             assert!(!projected(source, false).contains("_picks"));
         }
         let kept = projected(&still, true);
-        assert!(kept.contains("r._picks=new Map();") && !kept.contains("site(p.at)"));
+        let sites = |html: &str| {
+            let sites = html.split_once("picks.site=k=>/^n?(").unwrap().1;
+            sites.split_once(')').unwrap().0.split('|').count()
+        };
+        assert!(sites(&kept) == 2 && !kept.contains("p.at==="));
         // The start can give the select of a row to another row.
         let kept = projected(&moving, true);
-        let sites = kept.split_once("const site=k=>/^n?(").unwrap().1;
-        assert_eq!(sites.split_once(')').unwrap().0.split('|').count(), 1);
-        // A choice that no action reads leaves with nothing to run.
+        assert!(sites(&kept) == 1 && kept.contains("p.at===picks.site("));
+        // A choice that no action reads has nothing to run, so it is not kept.
+        let unread = still.replacen(" change=pick", "", 1);
+        assert_eq!(sites(&projected(&unread, true)), 1);
         let unread = still.replace(" change=pick", "");
         assert!(!projected(&unread, true).contains("_picks"));
         assert!(!projected(COPY, true).contains("_picks"));

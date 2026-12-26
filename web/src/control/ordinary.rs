@@ -68,7 +68,7 @@ impl Hooks {
         let deliver = format!("{start}{guard}{run_input}{run_change}");
         let deliver = if self.picks {
             format!(
-                "const run=()=>{{{deliver}}},pick=r._picks.get(n);if(pick)pick.run=run;else run();"
+                "const run=()=>{{{deliver}}},pick=r._picks?.get(n);if(pick)pick.run=run;else run();"
             )
         } else {
             deliver

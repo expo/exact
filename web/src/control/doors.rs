@@ -10,6 +10,7 @@ pub(crate) fn cold_doors(
     media: &crate::media::Early,
     unread: &[u32],
     pressed: &str,
+    chosen: &str,
     active: bool,
     module: bool,
     retain_focus: bool,
@@ -118,11 +119,16 @@ pub(crate) fn cold_doors(
             );
             script.push_if(!cold.reader, "r.oninput=choiceInput;");
         }
-        if let Some(picks) = cold.picks {
+        // A visit that the history restores can show another route than the document.
+        let restored =
+            "(globalThis.navigation?navigation.currentEntry?.getState():history.state)?.router";
+        if cold.picks.is_some() {
             // The listeners hear an event after the door of a script that waits for it, which
-            // delivers that event itself.
-            let site = pick(!picks.still, ",at:n.dataset.k??n.dataset.x");
-            script.push_script(&include_str!("early-picks.js").replace("/*control.site*/", site));
+            // delivers that event itself. A field that is no such control only takes its turn, and
+            // starts no waiting script.
+            let picks = include_str!("early-picks.js").replace("/*control.sites*/", chosen);
+            script.push_script(&picks);
+            script.push_if(cold.routed, &format!("if({restored})picks.end();"));
         }
         if cold.starts {
             script.push_str("for(const type of ['compositionstart','compositionend'])r.addEventListener(type,e=>{e.target._began=e.type==='compositionstart'?{value:e.target.value,data:e.data}:null;});");
@@ -191,10 +197,9 @@ pub(crate) fn cold_doors(
             );
         }
         if cold.queued {
-            // The script delivers an edit before the presses, so the first edit ends the queue. A
-            // restored visit differs from the page, so it keeps none.
+            // The script delivers an edit before the presses, so the first edit ends the queue.
             script.push_str("r.oninput=()=>{q.off=1;r.onclick=r.oninput=null;};");
-            script.push_if(cold.routed, "if((globalThis.navigation?navigation.currentEntry?.getState():history.state)?.router)r.oninput();");
+            script.push_if(cold.routed, &format!("if({restored})r.oninput();"));
             // The script has run by the end of the parse. If it did not reach its drain, or if the
             // person stopped the load, the presses are lost.
             script.push_str("document.addEventListener('readystatechange',()=>{if(r._log)r._log=r.onclick=r.oninput=null;},{once:true});");

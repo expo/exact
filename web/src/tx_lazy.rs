@@ -457,7 +457,7 @@ fn build_wrap_payload(
     // The first gesture can reach the recorder before the wake listeners exist.
     let queued = pick(boot.early_actions, "if(r._log?.length)wake();");
     // A choice waits for no press: the page can show what depends on it.
-    let chosen = pick(boot.early_choices, "if(r._picks?.size)wake();");
+    let chosen = pick(boot.early_choices, "if(r._picks?.wake)wake();");
     let resume = format!("{queued}{chosen}{resume}");
     let address = door_address(plan, boot.nav.is_some());
     if external {

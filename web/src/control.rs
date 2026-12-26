@@ -264,7 +264,7 @@ impl ColdControls {
 
     /// The page script's part that delivers what the recorder kept.
     pub fn replay(self, plan: &Plan) -> String {
-        let choices = self.picks.map(|picks| large_presses::deliver(plan, picks));
+        let choices = self.picks.map(large_presses::deliver);
         let presses = if self.queued {
             large_presses::drain(plan, self)
         } else {
@@ -663,23 +663,18 @@ impl Hooks {
 
     pub(crate) fn finish_adoption(&self, js: &mut String, presses: bool, refused: &str) {
         if self.ordinary {
-            let edits = self.activates_early() || self.picks;
-            if edits && (presses || self.picks) && refused != "true" {
-                // An early edit has a turn of its own, whose verdict says nothing on the rest.
-                js.push_str(&format!("{{const refused={refused};"));
+            if (self.activates_early() || self.picks) && refused != "true" {
+                // An early edit or choice has a turn of its own, whose verdict says nothing on the
+                // presses.
+                js.push_if(presses, &format!("{{const refused={refused};"));
                 js.push_if(self.activates_early(), "controlActivate();");
-                js.push_if(self.picks, "deliverPicks(refused);");
-                js.push_if(presses, "drain(refused);");
-                js.push('}');
+                js.push_if(self.picks, "deliverPicks();");
+                js.push_if(presses, "drain(refused);}");
                 return;
             }
             if self.activates_early() {
-                if refused == "true" {
-                    js.push_if(self.persisted_text, "r._draftEdits?.();");
-                    js.push_str(COLD_MODELS);
-                } else {
-                    js.push_str("controlActivate();");
-                }
+                js.push_if(self.persisted_text, "r._draftEdits?.();");
+                js.push_str(COLD_MODELS);
             }
             // Outside admission only a large page has presses to deliver.
             js.push_if(presses, &format!("drain({refused});"));
