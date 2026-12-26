@@ -1333,7 +1333,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | --- | --- | --- |
 | `image` | A picture or a `symbol:` icon. | All five |
 | `video` | A video. | Web, iOS, macOS, Android |
-| `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs two. | Web. For the other hosts, give the `video` one `src`. |
+| `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs two. | Web, iOS, and in a `video` on macOS. On the other hosts, write one `src`. |
 | `audio` | A sound with playback events. | Web and standalone iOS and Android apps. Omit `controls` on iOS and Android. Android refuses `currentTime` and takes `fastSeek`. For background audio, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
 | `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | macOS, Android. Web, iOS and Linux need a drawing module or a game. On iOS and Linux, the app's Rust data crate can draw it instead. Only the web draws [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`. macOS, Linux and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Web, Android and Windows refuse `surfaces`, and Windows refuses `canvas`. |
 | `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS takes a local HTML file or a `data:text/html` URL. Windows and [Linux](platforms/linux.md#show-a-page-in-an-iframe) take all three. |
@@ -1341,7 +1341,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 
 #### Let the page show through a video
 
-The background of a video file can be transparent, and the page then shows through it. No file does this in every browser. Safari needs HEVC with alpha, and Chrome, Edge and Firefox need VP9 with alpha. Name both files in `source` elements:
+The background of a video file can be transparent, and the page then shows through it. No file does this everywhere. Safari, iOS and macOS need HEVC with alpha, and Chrome, Edge and Firefox need VP9 with alpha. Name both files in `source` elements:
 
 ```contract
 component App:
@@ -1359,7 +1359,8 @@ On a Mac, `avconvert --preset PresetHEVCHighestQualityWithAlpha --source mascot-
 - Write each `source` directly in the `video` or `audio`, which then takes no `src`.
 - When the path of a `source` changes, the browser chooses again.
 - `error` runs with `src-not-supported` when the browser can play none of the files.
-- Only the web takes `source`. A check that names another host, such as `exact check ios`, refuses it (`lower-media-source`). Put the `video` in a component and [use another file on one platform](contract.md#use-another-file-on-one-platform), where it takes one `src`.
+- A browser chooses while the page runs. An iOS or macOS app keeps the first file whose `type` is not WebM or Ogg, so it plays the HEVC file here. Without a `type`, the ending of the file decides.
+- The other hosts take no `source`, and a check that names one of them, such as `exact check android`, refuses it (`lower-media-source`). Put the `video` in a component and [use another file on one platform](contract.md#use-another-file-on-one-platform), where it takes one `src`.
 
 ### SVG
 

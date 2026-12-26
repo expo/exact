@@ -9,6 +9,8 @@ use crate::state_looks::StateLooks;
 /// [`ElementStep::rows`] of a grouped list: its sections stand between it and its rows.
 const GROUPED: u8 = 3;
 
+const NO_CHILDREN: &Vec<Node> = &Vec::new();
+
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
     pub(super) group: Option<Box<fieldset::Group>>,
@@ -68,6 +70,18 @@ impl Lowerer<'_> {
                 *span,
             );
         }
+        let one_file = media::sources(
+            (tag, parent_tag),
+            !positional.is_empty() || attrs.iter().any(|a| a.name == "src"),
+            attrs,
+            children,
+            self.cx.shortcut_platform,
+            *span,
+        )?;
+        let (attrs, children) = match &one_file {
+            Some(attrs) => (attrs, NO_CHILDREN),
+            None => (attrs, children),
+        };
         let capture_omissions = self
             .sites
             .as_ref()
@@ -504,14 +518,6 @@ impl Lowerer<'_> {
         // As written: the refusal of a `class` names it, not the rows it expands to.
         controls::check_optgroup(tag, attrs, *span)?;
         controls::multiple::check_options(tag, expanded, children)?;
-        media::check_sources(
-            (tag, parent_tag),
-            !positional.is_empty() || attrs.iter().any(|a| a.name == "src"),
-            attrs,
-            children,
-            self.cx.shortcut_platform,
-            *span,
-        )?;
         search::check_results(tag, parent_tag, expanded)?;
         search::check_placement(tag, self.in_header, expanded)?;
         search::check_scopes(tag, self.in_header, expanded)?;
