@@ -17,8 +17,6 @@ const exceptions = new Map([
   ['web/tests/idref-browser.test.mjs', /^http:\/\/\$\{basename\(out\)\}\.localhost:/],
   // A separate origin gives each generated case its own storage and history.
   ['web/tests/routed-turn-differential/browser.mjs', /^http:\/\/\$\{name\}\.turn\.localhost:/],
-  // The request hostname selects the site whose films fail to load.
-  ['web/tests/video-sources-browser.test.mjs', /^http:\/\/localhost:\$\{server\.port\}/],
   // The departure test crosses sites while the fixture serves both documents.
   ['web/tests/viewport-topology-browser.test.mjs', /^\.hostname\s*=\s*(['"])localhost\1/],
 ]);
