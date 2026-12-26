@@ -1358,6 +1358,8 @@ pub(crate) mod input_scroll;
 #[cfg(exact_native)]
 #[path = "gesture_commit.rs"]
 mod gesture_commit;
+#[cfg(all(exact_native, not(exact_core_product)))]
+pub(super) use gesture_commit::pan_off;
 
 #[cfg(any(
     exact_native,

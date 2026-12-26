@@ -1454,6 +1454,39 @@ The distance is measured from the element's own box, where it is on the screen w
 
 `exact check` refuses `-exact-pan-start` on the other hosts. On iOS, macOS and Android, put `pan` on a narrow box along that side.
 
+### Turn a pan off
+
+On the web, `pan=(off ? none : action)` turns the `pan` of an element off while the condition is true. This card stops taking grading drags while its owner draws on it, and the button in it still works:
+
+```contract
+component App:
+  state drawing = false
+  state shift = 0
+  state grade = "none"
+  action move(dx: number, dy: number):
+    shift = shift + dx
+  action release(vx: number, vy: number):
+    grade = shift > 80 ? "good" : "again"
+    shift = 0
+  action cancel:
+    shift = 0
+  action mode:
+    drawing = !drawing
+  view:
+    column height=200 touch-action="pan-y" translate=`${shift}px 0px`
+      pan=(drawing ? none : move)
+      panrelease=release
+      pancancel=cancel
+      button "Draw" press=mode aria-pressed=drawing
+      text `Grade: ${grade}`
+```
+
+Turning the pan off ends a drag at once. The element gets one `pancancel` and no `panrelease`. Without a `pancancel` handler, it gets one `panrelease` with a velocity of zero. A contact that has not become a drag ends without an event. The element and its children stay the same, so a field keeps its text and a canvas its drawing.
+
+While the pan is off, a drag can go to a `pan` on an element around it. A pan that is turned on again starts with the next contact. Write `none` on either side of the choice. `touch-action` does not depend on the condition. Only `pan` takes one.
+
+`exact check` refuses the condition on iOS, macOS and Android. There, name one action in `pan=` and draw the content in a box without `pan` while the pan is off.
+
 ### Place a card beside the hovered element
 
 On the web, iOS and macOS, an action for `hover` can take a `HoverEvent` after the boolean. `x`, `y`, `width` and `height` are the element's box, measured from the viewport. An element inside a paragraph can wrap, so its box is the part in the line under the pointer. When the pointer leaves, the four numbers are zero.

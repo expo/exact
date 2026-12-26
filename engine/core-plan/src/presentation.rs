@@ -934,6 +934,11 @@ pub fn gesture_spec(dataset: &str) -> Option<String> {
     exact_core_eval::native_props::string_property(dataset, GESTURE)
 }
 
+/// Whether the condition of `pan=(off ? none : action)` has its pan off.
+pub fn pan_off(dataset: &str) -> bool {
+    exact_core_eval::native_props::string_property(dataset, "exact-pan").as_deref() == Some("none")
+}
+
 /// Whether a gesture of this plan can take its knee from the width of its element, as
 /// `knee=25%` does. It can also stand in text that the app puts together, as in `knee=${n}%`.
 pub fn percent_knees(plan: &Plan) -> bool {

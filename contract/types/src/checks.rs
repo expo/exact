@@ -1046,15 +1046,7 @@ pub(super) fn check_attr(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<(),
         let mut conds = Vec::new();
         class::for_each_cond(&a.value, &mut |cond| conds.push(cond));
         for cond in conds {
-            let tc = infer(cond, scope, shapes)?;
-            if tc != Ty::Bool {
-                return crate::err_for_type(
-                    &tc,
-                    "type-condition",
-                    format!("a condition must be a bool, given `{tc}`"),
-                    cond.span(),
-                );
-            }
+            condition(cond, scope, shapes)?;
         }
         return Ok(());
     }
@@ -1067,11 +1059,27 @@ pub(super) fn check_attr(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<(),
         return glass_group_value(&a.value, scope, shapes).map(|_| ());
     }
     if super::component::handler_attr(&a.name) {
-        if let Some(checked) = handler_action(&a.name, &a.value, scope, shapes) {
-            return checked;
+        let (action, switch) = contract_syntax::switched_handler(&a.name, &a.value);
+        if let Some(switch) = switch {
+            condition(switch.condition, scope, shapes)?;
         }
+        return handler_action(&a.name, action, scope, shapes)
+            .unwrap_or_else(|| infer(action, scope, shapes).map(|_| ()));
     }
     infer(&a.value, scope, shapes).map(|_| ())
+}
+
+fn condition(cond: &Expr, scope: &Scope, shapes: &Shapes) -> Result<(), TypeError> {
+    let tc = infer(cond, scope, shapes)?;
+    if tc != Ty::Bool {
+        return crate::err_for_type(
+            &tc,
+            "type-condition",
+            format!("a condition must be a bool, given `{tc}`"),
+            cond.span(),
+        );
+    }
+    Ok(())
 }
 
 /// A handler's value where `infer` would read it as something else. A
