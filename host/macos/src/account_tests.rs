@@ -61,6 +61,31 @@ fn seeded_macos_account_selects_one_archive_and_its_own_startup() {
     }
 }
 
+/// AppKit opens a window for a link to a named target too, where UIKit stays in place.
+#[test]
+fn a_macos_account_app_that_can_open_another_window_is_refused() {
+    let app = tempfile::tempdir().unwrap();
+    let notes = super::root().join("apps/notes/release");
+    fs::copy(notes.join("app.json"), app.path().join("app.json")).unwrap();
+    let source = fs::read_to_string(notes.join("app.contract")).unwrap();
+    let at = "        button \"Sign out\"";
+    assert_eq!(source.matches(at).count(), 1);
+    let path = app.path().join("app.contract");
+    for (target, opens) in [("_self", false), ("_blank", true), ("editor", true)] {
+        let link =
+            format!("        link \"Other\" href=\"/notes/other\" target=\"{target}\"\n{at}");
+        fs::write(&path, source.replace(at, &link)).unwrap();
+        let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+        let refused = crate::admit::admit_collection(&compiled).err();
+        let refused = refused.unwrap_or_default();
+        assert_eq!(
+            refused.contains("supports one window"),
+            opens,
+            "{target}: {refused}"
+        );
+    }
+}
+
 #[test]
 fn seeded_macos_capture_entitlements_remain_independent_of_apple_sign_in() {
     let mut packages = super::local::Packages::default();

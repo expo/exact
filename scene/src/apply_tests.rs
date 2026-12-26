@@ -202,13 +202,15 @@ pub(super) fn populate_all_sides_for_node(
     #[cfg(exact_scene_colours)]
     {
         sides
+            .sparse
             .colour_roles
             .insert(key, (ColourRoles { node, inset: 1, ..ColourRoles::default() }, String::new()));
         sides
+            .sparse
             .row_templates
             .insert(key, (RowTemplate { node, template_id: node % 4 }, String::new()));
-        sides.text_languages.insert(key, (TextLanguage::new(node), "ja".into()));
-        sides.runtime_vectors.insert(
+        sides.sparse.text_languages.insert(key, (TextLanguage::new(node), "ja".into()));
+        sides.sparse.runtime_vectors.insert(
             key,
             (
                 RuntimeVector {
@@ -223,7 +225,7 @@ pub(super) fn populate_all_sides_for_node(
                 format!("vec-{node}"),
             ),
         );
-        sides.vector_hit_targets.insert(
+        sides.sparse.vector_hit_targets.insert(
             key,
             (
                 VectorHitTarget {
@@ -427,13 +429,50 @@ pub(super) fn populate_all_sides_for_node(
 
 #[cfg(exact_scene_colours)]
 #[test]
+fn a_scene_allocates_the_sparse_tables_with_their_first_row() {
+    let mut producer = Producer::new(1, 1).unwrap();
+    let mut scene = Snapshot::default();
+    let row = |id, children| node_item(id, 1, 0., 0, children);
+    let mut tables = Tables {
+        roots: vec![1],
+        items: vec![row(1, vec![2]), row(2, vec![])],
+        ..Default::default()
+    };
+    for node in [1, 2] {
+        tables.sides.labels.insert(node.into(), (Label { node, ..Label::default() }, "a".into()));
+    }
+    let mut publish = |tables: &Tables| {
+        let revision = producer.walked(tables.clone()).unwrap().unwrap();
+        scene.apply(&revision).unwrap();
+        let revision = revision.header.revision;
+        producer.acknowledge(&Acknowledgement { session: 1, generation: 1, revision }).unwrap();
+        assert_eq!(scene.tables(), *tables);
+        scene.sides.sparse.0.is_some()
+    };
+    assert!(!publish(&tables), "a whole scene");
+    tables.sides.labels.insert(1, (Label { node: 1, ..Label::default() }, "b".into()));
+    assert!(!publish(&tables), "a change");
+    tables.items.pop();
+    tables.items[0].children.clear();
+    tables.sides.labels.remove(&2);
+    assert!(!publish(&tables), "a removal");
+    tables.sides.sparse.text_languages.insert(1, (TextLanguage::new(1), "ja".into()));
+    assert!(publish(&tables), "a language");
+}
+
+#[cfg(exact_scene_colours)]
+#[test]
 fn vector_hit_target_updates_and_removals_keep_their_table_identity() {
     let mut producer = Producer::new(1, 1).unwrap();
     let mut scene = Snapshot::default();
     let mut tables =
         Tables { roots: vec![1], items: vec![node_item(1, 1, 0., 0, vec![])], ..Tables::default() };
     tables.sides.labels.insert(1, (Label { node: 1, ..Label::default() }, "target".into()));
-    tables.sides.row_templates.insert(1, (RowTemplate { node: 1, template_id: 7 }, String::new()));
+    tables
+        .sides
+        .sparse
+        .row_templates
+        .insert(1, (RowTemplate { node: 1, template_id: 7 }, String::new()));
     let hit = VectorHitTarget {
         node: 1,
         point_count: 1,
@@ -444,10 +483,10 @@ fn vector_hit_target_updates_and_removals_keep_their_table_identity() {
     for (i, path) in [Some("first"), Some("second"), None].into_iter().enumerate() {
         match path {
             Some(path) => {
-                tables.sides.vector_hit_targets.insert(1, (hit, format!("0,0,0,0,{path}")));
+                tables.sides.sparse.vector_hit_targets.insert(1, (hit, format!("0,0,0,0,{path}")));
             }
             None => {
-                tables.sides.vector_hit_targets.remove(&1);
+                tables.sides.sparse.vector_hit_targets.remove(&1);
             }
         }
         let revision = producer.walked(tables.clone()).unwrap().unwrap();

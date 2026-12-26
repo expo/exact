@@ -179,6 +179,38 @@ component App:
 
 The room follows the reader's text size, a `line-height` that the element sets, and a font that changes under the same text. `min-height="calc(2lh + 4px)"` adds to it. `line-clamp` stays a limit of its own: without it a longer text takes the lines it needs. In a terminal app `lh` is one row of cells. In other properties, such as `gap`, `1lh` is 16 px.
 
+### Shrink a text to its box
+
+`text-fit="shrink 50%"` draws a text that is too large for its box at the largest size that fits, down to half of its font size.
+
+```contract
+component App:
+  state sentence = "A long flashcard sentence that wraps across lines and should shrink to fit"
+  view:
+    column width=200 gap=12 padding=16:
+      text "1,204,331 ml" font-size="2rem" white-space="nowrap" text-fit="shrink 50%"
+      text sentence font-size="1.5rem" line-clamp=2 text-fit="shrink 50%"
+      text sentence font-size="1.5rem" max-height="4rem" text-fit="shrink 50%"
+```
+
+| Host | A line with `white-space="nowrap"` | A text that wraps |
+|---|---|---|
+| iOS, macOS | shrinks | shrinks |
+| Web | shrinks | keeps its font size and is cut off |
+| Android, Linux, Windows | shrinks | `exact check` refuses `text-fit` |
+
+On iOS and macOS, a text that wraps shrinks until three things hold:
+
+- It has no more lines than its `line-clamp`.
+- It is no higher than its box, if the box has a `height` or a `max-height`. In a `column` of a fixed height, `min-height=0` on the text lets the column bound it.
+- No word is wider than the box, unless `overflow-wrap` lets a word break.
+
+A text that is still too large at the limit is cut off there. The `text` elements inside a paragraph shrink by the same share as the paragraph. `exact check` refuses `markup` and images in it. The size follows the words, the box and the reader's text size.
+
+The host measures a text that wraps 15 to 35 times to find its size, and again only when one of these changes. In a virtualized list, that happens for the rows near the screen.
+
+For a web app, choose a `font-size` that fits a text that wraps. `exact check web` names the first such text with a `line-clamp`, a `height` or a `max-height`.
+
 ### Fit a corner to the box around it
 
 On iOS, macOS, Android, Linux and Windows, `border-radius="-exact-concentric"` gives a box corners that run parallel to the corners of the card it stands in.

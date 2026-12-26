@@ -190,6 +190,40 @@ impl LayoutSeam {
         root
     }
 
+    /// The output of a row. A run shrinks by as much as its paragraph.
+    pub(super) fn row_output(&self, row: &LayoutRow, style: &ComputedStyle) -> LayoutOutput {
+        #[cfg_attr(not(exact_text_fit), allow(unused_mut))]
+        let mut output = row.output_with_style(style);
+        #[cfg(exact_text_fit)]
+        if let Some(root) = (row.parent)
+            .filter(|_| is_text_slot(row.kind))
+            .and_then(|parent| self.rows.get(self.paragraph_root(parent)?))
+            .filter(|root| root.shrunk != 0)
+        {
+            let from = font_size(root.kind, &root.style.get()).units;
+            let own = font_size(row.kind, style).units;
+            output.text = output.text.resized();
+            output.font_size = points::shrunk_size(own, root.shrunk, from);
+        }
+        output
+    }
+
+    /// Mark the runs of a paragraph that shrinks to another size.
+    #[cfg(exact_text_fit)]
+    pub(super) fn touch_runs(
+        rows: &mut PagedColumn<LayoutRow>,
+        j: &mut TxnJournal,
+        paragraph: SlotId,
+    ) -> Result<(), CoreFault> {
+        let mut next = rows.get(paragraph).and_then(|row| row.first.get());
+        while let Some(id) = next {
+            j.before_layout(id, rows)?;
+            Self::touch_runs(rows, j, id)?;
+            next = rows.get(id).and_then(|row| row.next);
+        }
+        Ok(())
+    }
+
     #[cfg(exact_markdown_runs)]
     fn read_markdown(&self, row: &LayoutRow) -> Result<Vec<OwnedTextRun>, CoreFault> {
         let style = row.style.get();
@@ -277,6 +311,8 @@ impl LayoutSeam {
                         color_rgba,
                         decorations: run_decorations(&style),
                         language: typography.language,
+                        #[cfg(exact_text_fit)]
+                        own: (font.units, style.text.start),
                         ..Default::default()
                     });
                 }
