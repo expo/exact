@@ -545,7 +545,9 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         bar_width,
         vertical_bar,
         sidebar,
-        view_geometry: exact_core_plan::geometry_view(plan) || selection::view_region_styles(plan),
+        view_geometry: exact_core_plan::geometry_view(plan)
+            || selection::view_region_styles(plan)
+            || selection::readable_rows(plan),
         arrangement,
         route_bar: hatch("navigation-bar"),
         edge_bar: selection::scroll_edge_bar(plan),

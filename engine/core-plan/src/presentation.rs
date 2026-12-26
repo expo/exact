@@ -711,6 +711,12 @@ fn list_symbol(plan: &Plan, node: &NodesRow) -> bool {
     leading
 }
 
+fn readable(plan: &Plan, b: &BindingsRow) -> bool {
+    !b.written
+        && b.is_style(StyleId::PaddingRight)
+        && b.direct_text(plan) == Some(exact_schema::metrics::READABLE_ROW_INSET)
+}
+
 fn grouped_edges(plan: &Plan, node: &NodesRow, uikit: bool) -> u32 {
     use exact_schema::StyleId::*;
     let mut edges = 1;
@@ -751,6 +757,15 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             row.grouped_edges = 8;
         }
         for b in node_bindings(plan, &node) {
+            if uikit && readable(plan, &b) {
+                // The box of a swipe has the line, and the row inside it has the insets.
+                let near = [Some(NodesId(i as u32)), enclosing(plan, NodesId(i as u32))];
+                let lined =
+                    |id: &NodesId| node_bindings(plan, &plan.node(*id)).any(|b| grouped_row(&b));
+                if let Some(id) = near.into_iter().flatten().find(lined) {
+                    rows.entry(id.0).or_default().grouped_edges |= 8;
+                }
+            }
             if let Some(edges) = swipe_group(plan, &b) {
                 row.grouped_edges |= edges;
             } else if grouped_row(&b) {
@@ -826,6 +841,7 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
         {
             let entry = rows.entry(i as u32).or_default();
             row.target = entry.target;
+            row.grouped_edges |= entry.grouped_edges;
             *entry = row;
         }
     }

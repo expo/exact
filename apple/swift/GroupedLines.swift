@@ -92,8 +92,10 @@ import UIKit
         let frame = row.frame
         let rtl = row.flags & SceneFlag.layoutRtl != 0
         let lead = contentEdge(groupedCell(snapshot, row), snapshot, rtl)
-        let left = frame.minX + (rtl ? groupedSeparatorEnd : lead)
-        let right = frame.maxX - (rtl ? lead : groupedSeparatorEnd)
+        let end =
+          site.grouped_edges & 8 == 0 ? groupedSeparatorEnd : readableEnd(host, snapshot, card, rtl)
+        let left = frame.minX + (rtl ? end : lead)
+        let right = frame.maxX - (rtl ? lead : end)
         guard right > left else { continue }
         let line = CGRect(x: left, y: frame.maxY - 1, width: right - left, height: 1)
         pending = snapshot.pixelRect(line, in: Int64(card))
@@ -113,6 +115,13 @@ import UIKit
   // Follow the first content box after a leading symbol. Its position includes
   // the current text size, the row's gap and any padding the author supplied.
   private func contentEdge(_ row: ExactSceneNode, _ snapshot: Snapshot, _ rtl: Bool) -> CGFloat {
+    // A swipe holds its row, as wide as itself, beside its actions.
+    if row.flags & SceneFlag.scrolls != 0,
+      let cell = snapshot.children(row.node).lazy.compactMap(snapshot.node)
+        .first(where: { $0.frame.width == row.frame.width })
+    {
+      return contentEdge(groupedCell(snapshot, cell), snapshot, rtl)
+    }
     for id in snapshot.children(row.node) {
       guard let child = snapshot.node(id), !child.frame.isEmpty,
         !groupedSymbol(snapshot, child)
@@ -139,3 +148,6 @@ import UIKit
 @inline(__always) private func sidebarCard<T: UIView>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func updateSidebars<T: UIView>(_: T, _: Set<UInt32>, _: Set<UInt32>) {}
 @inline(__always) private func groupedCell<T>(_: Snapshot, _ row: T) -> T { row }
+@inline(__always) private func readableEnd<T: UIView>(
+  _: T, _: Snapshot, _: UInt32, _: Bool
+) -> CGFloat { groupedSeparatorEnd }

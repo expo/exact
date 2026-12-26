@@ -946,9 +946,12 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         .concat();
     let tmp = tempfile::tempdir().unwrap();
     let harness = repo_root().join("apple/tool/tests/appearance/GroupedLineProbe.swift");
+    let geometry = fs::read_to_string(repo_root().join("apple/swift/ViewGeometry.swift")).unwrap();
+    let (guide, _) = geometry.split_once("// Use the same settled").unwrap();
     let source = source
         + "\n"
-        + &fs::read_to_string(repo_root().join("apple/panes/SidebarList.swift")).unwrap();
+        + &fs::read_to_string(repo_root().join("apple/panes/SidebarList.swift")).unwrap()
+        + guide;
     let file = tmp.path().join("Lines.swift");
     let sim = acquire_simulator();
     for (name, before, after) in [
@@ -973,6 +976,14 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         ("symbol", "?.kind == 2", "?.kind != 0"),
         ("top", "site.grouped_edges & 2 == 0", "true"),
         ("bottom", "site.grouped_edges & 4 == 0", "true"),
+        ("swipe", "row.flags & SceneFlag.scrolls != 0", "false"),
+        ("readable", "site.grouped_edges & 8 == 0", "true"),
+        (
+            "window",
+            "readableGuideInsets(list)",
+            "readableGuideInsets(host)",
+        ),
+        ("section", "edge += node.frame.minX", "_ = edge"),
         ("retire", "old?.removeFromSuperlayer()", "_ = old"),
         ("offset", "force: descendants", "force: true"),
         ("ambiguous", "matches.count == 1", "!matches.isEmpty"),
