@@ -4350,6 +4350,7 @@ dependencies = [
  "exact-plan",
  "exact-scene",
  "exact-terminal",
+ "exact-text",
  "ibex-ts",
  "libc",
  "png",
