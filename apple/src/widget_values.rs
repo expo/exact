@@ -39,7 +39,7 @@ fn lines(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
             return None;
         };
         let line = exact_plan_observe::save(plan, ty, props)?;
-        entries.push((date.is_finite().then_some(*date)?, line));
+        entries.push((*date, line));
     }
     entries.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut text = String::new();
@@ -51,7 +51,7 @@ fn lines(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
 
 /// Put the saved text of a value in `text`, which lives until the session's next output. `names`
 /// holds the value and the resources that it reads, separated by NUL. Answers 0 while a resource
-/// has no answer, and -1 for a value that is too large or has a date that is no number.
+/// has no answer, and -1 for a value that is too large.
 ///
 /// # Safety
 /// The session is live and exclusive. `names` is readable for `len`; `text` and `size` are writable.
