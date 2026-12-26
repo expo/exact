@@ -152,6 +152,11 @@ enum WorkerSignal {
     Deadline(ArmedDeadline, f64),
     #[cfg(exact_wall_clock)]
     WallClock,
+    #[cfg(any(exact_page, test))]
+    Page {
+        focused: bool,
+        hidden: bool,
+    },
     #[cfg(all(exact_host_appkit, exact_native))]
     Shortcut(Target, ShownIdentity, u64),
     #[cfg(exact_canvas_images)]
@@ -341,6 +346,14 @@ impl WorkerCore {
                     Ok(()) => Verdict::Accepted,
                     Err(_) => Verdict::CommitRefused,
                 },
+                #[cfg(any(exact_page, test))]
+                Some(WorkerSignal::Page { focused, hidden }) => {
+                    let engine = &mut self.loaded.engine;
+                    match engine.set_window_visibility(focused, hidden) {
+                        Ok(_) => Verdict::Accepted,
+                        Err(_) => Verdict::CommitRefused,
+                    }
+                }
                 #[cfg(exact_delivery_check)]
                 Some(WorkerSignal::Delivery(status, seq, staged)) => {
                     self.loaded.engine.delivery_checked(status, seq, staged)
