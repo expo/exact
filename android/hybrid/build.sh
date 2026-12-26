@@ -840,6 +840,7 @@ for f in "$host_dir"/*.kt; do
     fi
     case "$base" in
         FieldCommandsStub.kt) [ "$has_field_commands" = 0 ] || f="$host_dir/fields/FieldCommands.kt" ;;
+        DisclosureStub.kt) [ "$has_disclosures" = 0 ] || f="$host_dir/fields/Disclosure.kt" ;;
         CompositionStub.kt) [ "$has_composition" = 0 ] || f="$host_dir/fields/Composition.kt" ;;
         CaretStub.kt) [ "$has_caret_color" = 0 ] || f="$host_dir/fields/Caret.kt" ;;
         WindowSchemeStub.kt) [ "$viewport_scheme" = 0 ] || f="$host_dir/scheme/WindowScheme.kt" ;;
@@ -1146,7 +1147,7 @@ compile_host() {
             InlineControlsStubKt.class OpenUrlStubKt.class ExactGradientsStubKt.class AtomsStubKt.class \
             ExactBackdropBlurStubKt.class CanvasEffectsKt.class SceneOverflowStubKt.class \
             TextBoxStubKt.class TextSelectionStubKt.class TextDecorationStubKt.class TextDecorationKt.class CaretStubKt.class \
-            TapPositionsStubKt.class ExactPickerHostStubKt.class CompositionStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
+            TapPositionsStubKt.class ExactPickerHostStubKt.class CompositionStubKt.class DisclosureStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
             SelectMenuStubKt.class \
             ExactLocalCallsStubKt.class ExactAudioHostStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class PreferredLanguagesStubKt.class \
             RustSourcesStubKt.class AppHttpStubKt.class AppUploadStubKt.class \

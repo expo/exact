@@ -72,11 +72,11 @@ component Sidebar:
           image "symbol:book"
           text "Library"
         button role="tab" aria-controls="panel-review" aria-selected=(nav.tab == "review") press=pick("review") testId="tab-review" flex=1:
-          image "symbol:star"
+          image "assets/icons/review.png"
           text "Review"
           if badge != "":
             row:
               text badge
         button role="tab" aria-controls="panel-archive" aria-selected=(nav.tab == "archive") disabled=true press=pick("archive") testId="tab-archive" flex=1:
-          image "symbol:lock"
+          image "assets/icons/review.png"
           text "Archive"

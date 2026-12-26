@@ -1,6 +1,6 @@
 use super::*;
 
-fn run(app: &Path, script: &str, expected: &str) {
+pub(super) fn run(app: &Path, script: &str, expected: &str) {
     std::fs::write(app.join("app.test.contract"), script).unwrap();
     let out = exact_test(app, "app.test.contract");
     assert_eq!(out.text, expected, "{:?}", out.findings);
@@ -375,7 +375,7 @@ test "A bad value ends the stream":
 }
 
 /// An app with `contract` and a local module that has the stream `samples`.
-fn meter(contract: &str) -> Dir {
+pub(super) fn meter(contract: &str) -> Dir {
     let dir = Dir::fresh().unwrap();
     std::fs::create_dir_all(dir.0.join("modules/meter/apple")).unwrap();
     for (name, text) in [

@@ -297,7 +297,6 @@ final class SessionView: UIView {
   func resetRecycledButton(_ view: UIView) {}
   func resetRecycledVector(_ id: UInt32, _ view: UIView) {}
   func resetRecycledInput(_ id: UInt32, _ view: UIView) {}
-  func resetPooledLayerScope(_ layer: CALayer) {}
 
   func refuse(_ message: String) {
     failure = UILabel()

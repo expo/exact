@@ -431,18 +431,18 @@ fn a_command_ends_an_open_header_search() -> Result<()> {
         step["wait-for-clock"] = "settle".into();
         step
     };
-    let search = |text: &str, end: &str| {
+    let search = |text: &str, scope: &str, end: &str| {
         [
             json!({"toolbar-search":text}),
-            json!({"unmark":"yes", "editor":"Search"}),
+            json!({"unmark":"yes", "editor":"Search", "search-scope":scope}),
             json!({"press":end}),
         ]
         .map(settle)
     };
     let mut steps = [
-        search("word", "Keep"),
-        search("next", "Done"),
-        search("last", "Hide"),
+        search("word", "1", "Keep"),
+        search("next", "0", "Done"),
+        search("last", "1", "Hide"),
     ]
     .concat();
     steps.push(settle(json!({"press":"Done"})));
@@ -456,8 +456,10 @@ fn a_command_ends_an_open_header_search() -> Result<()> {
     for state in states {
         assert_eq!(state["refusal"], "");
     }
-    for open in [&states[2], &states[5], &states[8]] {
+    for (i, scope) in [(2, "everywhere"), (5, "here"), (8, "everywhere")] {
+        let open = &states[i];
         assert_eq!(open["searchActive"], true, "{open}");
+        assert_eq!(read(open, "Scope:"), scope, "{open}");
         assert!(!read(open, "Query:").is_empty(), "{open}");
     }
     let [kept, cleared, hidden, last] = [3, 6, 9, 10].map(|i| &states[i]);

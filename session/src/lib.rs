@@ -94,7 +94,7 @@ pub use exact_session_api as api;
 
 use api::{send, Code, Op, Refused, Reply, Request};
 use exact_core_engine::{Compiled, CoreEngine, TestStream};
-use exact_engine_api::{Arrival, Call, Calls, Engine, Event, TestClock, Verdict, ViewportSample};
+use exact_engine_api::{Arrival, Call, Engine, Event, TestClock, Verdict, ViewportSample};
 use exact_scene::{Side, Tables, TextColour};
 use exact_style::StyleRead;
 use std::collections::BTreeMap;
@@ -321,7 +321,7 @@ impl Carries for CoreEngine {
     }
 
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {
-        Calls::take_calls(self)
+        CoreEngine::take_test_calls(self)
     }
 
     fn deliver_recorded(
