@@ -1,12 +1,15 @@
 //! `use … by platform`: the target's own sibling of the named file is loaded in its
-//! place, and answers to the declarations of the named file (LLP 1091).
+//! place, and answers to the declarations of the named file (LLP 1091). Admission also
+//! leaves out what a condition on `page.platform` never runs (LLP 1258.003 D4).
 
 use super::helpers::declarations;
+use super::preflight::Calls;
 use super::{described, name_error, use_error, Loader};
-use crate::preflight::selected_targets;
+use crate::preflight::{selected_targets, PackageUse};
 use crate::resolve::{resolve_reading_in, Origin, Refusal, ResolveInputs, Resolved, Unreadable};
 use crate::{CompileError, Manifest, PreflightDiagnostic, RelatedLocation, MODULE_TARGETS};
 use contract_syntax::ast::vnext::{RefinementKind, RefinementTarget};
+use contract_syntax::members::{splice, Splice};
 use contract_syntax::scope::Kind;
 use contract_syntax::{Component, File, Node, Span, TypeExpr, UseDecl, UseName};
 use std::collections::BTreeSet;
@@ -29,6 +32,19 @@ pub(super) struct Entry<'e> {
     pub(super) src: &'e str,
     pub(super) roots: (bool, Vec<String>),
     pub(super) data_module: Option<&'e Path>,
+}
+
+/// The components of a file, and its members block.
+pub(super) type Declared = (Vec<Component>, Option<Component>);
+
+/// The package calls that the components of an entry reach.
+#[derive(Default)]
+pub(super) struct EntryCalls {
+    /// Every arm's.
+    pub(super) written: Calls,
+    /// Those that the target runs, if conditions on its platform leave out an arm (LLP 1258.003
+    /// D4).
+    pub(super) run: Option<Calls>,
 }
 
 impl Loader<'_, '_> {
@@ -134,6 +150,88 @@ impl Loader<'_, '_> {
         if refused.is_empty() || diagnostics.iter().any(stays) {
             diagnostics.retain(stays);
         }
+    }
+
+    /// The components and the members blocks of each file with only what `target` shows and runs, if
+    /// a condition on its platform leaves out something (LLP 1258.003 D4). Those in `whole` stay as
+    /// they are.
+    pub(super) fn selected_components(
+        &self,
+        target: &str,
+        whole: &BTreeSet<(usize, usize)>,
+    ) -> Option<Vec<Declared>> {
+        let known = &exact_plan::page::PLATFORMS;
+        let files: Vec<_> = self.units.iter().map(|unit| &unit.file).collect();
+        if !contract_syntax::compares_platform(&files, target, known) {
+            return None;
+        }
+        let mut files: Vec<_> = files.into_iter().cloned().collect();
+        let parts: Vec<_> = (self.units.iter().enumerate())
+            .flat_map(|(host, unit)| unit.parts.iter().map(move |part| (host, part)))
+            .collect();
+        for (host, part) in &parts {
+            if let Some(block) = files[part.unit].members.clone() {
+                let owner = &mut files[*host].components[part.component];
+                splice(owner, Splice::after(owner), block);
+            }
+        }
+        if !contract_syntax::select_platform_files(&mut files, target, known) {
+            return None;
+        }
+        // Each block calls by the names of its own file.
+        for (host, part) in parts {
+            let owner = &mut files[host].components[part.component];
+            let within = |span: Span| span.source_id as usize == part.unit;
+            owner.resources.retain(|resource| !within(resource.span));
+            let actions = std::mem::take(&mut owner.actions);
+            let (block, own) = actions.into_iter().partition(|a| within(a.span));
+            owner.actions = own;
+            if let Some(members) = &mut files[part.unit].members {
+                members.actions = block;
+            }
+        }
+        for &(unit, index) in whole {
+            let written = &self.units[unit].file.components[index];
+            files[unit].components[index] = written.clone();
+        }
+        let declared = files
+            .into_iter()
+            .map(|file| (file.components, file.members));
+        Some(declared.collect())
+    }
+
+    pub(super) fn exchange(&mut self, declared: &mut [Declared]) {
+        for (unit, (components, members)) in self.units.iter_mut().zip(declared) {
+            std::mem::swap(&mut unit.file.components, components);
+            std::mem::swap(&mut unit.file.members, members);
+        }
+    }
+
+    /// The packages that the target runs. One that only arms of other platforms use is none.
+    pub(super) fn packages<'a>(&'a self, calls: &EntryCalls) -> Vec<(usize, PackageUse<'a>)> {
+        let written = self.called_packages(&calls.written);
+        let Some(run) = &calls.run else {
+            return written;
+        };
+        let run = self.called_packages(run).into_iter().zip(written);
+        let run = run.filter(|((_, run), (_, written))| {
+            run.operations.is_empty() == written.operations.is_empty()
+        });
+        run.map(|(run, _)| run).collect()
+    }
+
+    /// The packages that only arms of other platforms use.
+    pub(super) fn packages_elsewhere(&self, calls: &EntryCalls) -> BTreeSet<String> {
+        if calls.run.is_none() {
+            return BTreeSet::new();
+        }
+        let run = self.packages(calls);
+        let run: BTreeSet<_> = run.iter().map(|(index, _)| *index).collect();
+        let written = self.called_packages(&calls.written).into_iter();
+        let elsewhere = written.filter(|(index, _)| !run.contains(index));
+        elsewhere
+            .map(|(_, package)| package.name.to_owned())
+            .collect()
     }
 
     fn resolve_line(
