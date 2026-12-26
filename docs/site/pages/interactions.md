@@ -1120,6 +1120,33 @@ component Meal:
 
 Write a nonnegative number literal. With `cardInset=8`, the card starts 24 points from the panel edge. Headers and footers add the platform’s row inset to the card inset on each side. Padding on a header or footer overrides that side’s default. The list still respects safe areas. The `"grouped"` style keeps its platform margins.
 
+### Compact sections and prominent headings
+
+Write a word after the style in `listStyle` to change the space of the whole list. Put a `strong` in a section's `header` to make that heading stand out from the others:
+
+```contract
+component Stats:
+  view:
+    list listStyle="inset-grouped compact" flex=1:
+      section:
+        header:
+          strong "This week"
+        row:
+          text "Pages"
+          text "42"
+      section:
+        header:
+          text "Data source"
+        row:
+          text "Library"
+```
+
+- `compact` goes after `inset-grouped` or `grouped`. It leaves less space between sections. The space above the first card, the space around a header or footer and the height of the rows stay as they are. A `margin-top` or `margin-bottom` of your own on a section wins. macOS has no compact spacing, so the list keeps its ordinary spacing there.
+- `readable` goes after `plain`. It asks for the platform's readable margins on a wide screen. The web, Android, Linux, Windows and macOS have none, so the list keeps its ordinary margins there.
+- A `strong` heading has a larger type style and the color of a label. It follows the text size and keeps the alignment of the list. In a `plain` list it has the size and color of an ordinary header.
+
+iOS refuses `compact`, `readable` and the `strong` heading for now, and macOS refuses the `strong` heading. `exact check` names the word and what to write there.
+
 ## Drag and drop
 
 A `link` with `draggable=true` and a `dataTransfer` is a drag source. An element with `dropAccept` and a `drop` action is a drop target. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources, but an element there can take files, text and links from outside the page. Android accepts both but does not start a drag yet. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).

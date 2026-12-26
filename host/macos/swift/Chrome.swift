@@ -172,6 +172,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     }
     let press = #selector(handleItem(_:))
     let menuButton = spec.hasMenu ? toolbarMenuButton(spec.title, self, press) : nil
+    let busy = isMacToolbarSpinner(spec.symbolName)
     if let icon, spec.flags == 0, !MacShare.anchorsItems, menuButton == nil {
       item.image = icon
     } else {
@@ -193,6 +194,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
         btn.state = spec.searchFlags & 512 != 0 ? .on : .off
         btn.setAccessibilityLabel(spec.title)
       }
+      if busy { showMacToolbarSpinner(spec.symbolName, in: btn) }
       btn.tag = Int(spec.nodeId)
       btn.isEnabled = spec.enabled
       btn.toolTip = item.toolTip

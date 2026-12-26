@@ -423,6 +423,8 @@ For example, an iOS request can read an additional secret already in the Keychai
 export const grants = "secret.keep device.key";
 ```
 
+For this header secret, write all the grants in one literal. The compiler reports `app-auth-source-secret` if you build the value with `+`, `join` or a constant, or add a `clock` or `crypto.random` line. See [Use another secret in a header](../../docs/site/pages/sign-in.md#use-another-secret-in-a-header).
+
 If the app uses a Rust data crate instead, return the literal from `grants()` in `data/src/lib.rs`. The data module parser skips blank lines and lines beginning with `#` and rejects the set if a line fails to parse.
 
 | Line | Target | Operation |

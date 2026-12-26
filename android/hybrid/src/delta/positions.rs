@@ -339,6 +339,10 @@ impl Session {
         if !_rev.markdown_runs.is_empty() {
             return false;
         }
+        #[cfg(all(exact_native, exact_field_decorations))]
+        if !_rev.field_decorations.is_empty() {
+            return false;
+        }
         #[cfg(all(feature = "tier2-text", exact_tier2_text))]
         if !_rev.glyph_lines.is_empty() {
             return false;

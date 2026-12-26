@@ -160,12 +160,27 @@ pub(crate) fn wire_mount(hooks: &mut crate::control_emission::RowHooks) {
 // Only the in-memory capture can distinguish a private row's position
 // from an omitted dialog or popover at the origin (LLP 1172.007.000 D5).
 // `routeMove` can run before this part of the script does, so the names it uses are hoisted.
+// `routePagesSeen` holds the visits that have shown their page uncovered. The last one in the
+// stack owns the place of a page that is inert now: under an overlay, the visit below it.
+// The first move of a document can leave it before anything is `published`; `nav` stands in.
 pub(crate) const SCROLL_RUNTIME: &str = r#"
 /*scroll-peers{*/let movedPanes;/*}else{*//*}scroll-peers*/let routeScrollEpoch=0,routeScrollWaiting=null;/*split-top{*/let routeScrollPreserved,scrollOutside/*split-placement{*/,routeScrollKeep/*}else{*//*}split-placement*/;/*}else{*//*}split-top*/const routeScrollObserver=new MutationObserver(retryScroll);
 const scrollWait=()=>routeScrollWaiting&&routeScrollWaiting===historyEntry().key;
 function retryScroll(){if(scrollWait())routeScrollRestore(true);}
-/*document-scroll{*/var routePagesLeft;
+/*document-scroll{*/var routePagesLeft,routePagesSeen,routePageVisit;
 function routePages(){return [...r.querySelectorAll('$page')].filter(n=>n.getClientRects().length);}
+function routePageSeen(stack){
+  const [page]=routePages();
+  if(page&&!page.closest('[inert]'))(routePagesSeen??=new Set()).add(stack.at(-1)[0]);
+}
+function routePageLeave(){
+  const {stack}=published??nav;
+  if(stack[0]){
+    routePageSeen(stack);
+    routePageVisit=(stack.findLast(([id])=>routePagesSeen?.has(id))??stack.at(-2)??stack.at(-1))[0];
+  }
+  routePagesLeft=new WeakSet(routePages());
+}
 /*}else{*//*}document-scroll*//*split-top{*/function routeScrollFinishList(pane){
   if(!scrollWait())return;
   if(scrollOutside)routeScrollPreserved=pane;
@@ -217,8 +232,8 @@ function placeNow(apply){
 /*}else{*//*}kept*/if(/*scroll-task{*/!task&&(/*}else{*//*}scroll-task*/epoch!==routeScrollEpoch||/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/!==historyEntry().key||!r.isConnected/*scroll-task{*/)/*}else{*//*}scroll-task*/)return;let waiting/*scroll-task{*//*}else{*/=false/*}scroll-task*//*split-top{*/,outside=false;
 const listPath=saved?.nodes?.length&&routeSplitShown?routePath(routeSplitPane):null;
 const waitAt=path=>{waiting=true;outside||=!listPath?.length||!listPath.every((key,i)=>key===path[i]);};
-/*}else{*/;/*}split-top*//*direct-scroll{*/let [owner]=routeScrollers();/*}else{*/const reset=new Set(/*retained-scroll{*/selection&&!restore?routeScrollReset(selection/*split-top{*/,skip/*}else{*//*}split-top*/):/*}else{*//*}retained-scroll*/routeScrollers(/*split-top{*/skip/*}else{*//*}split-top*/));/*}direct-scroll*//*scroll-index{*/const index=saved&&new Map();/*}else{*//*}scroll-index*//*control.window-before*/for(/*control.scroll-binding*/ [path,x,y/*frame-record{*/,frame/*}else{*//*}frame-record*/]of saved?.nodes||[]){const node=routeNode(path/*frame-record{*/,saved.visit,frame/*}else{*//*}frame-record*//*split-top{*/,skip||true/*}else{*//*}split-top*//*scroll-index{*/,index/*}else{*//*}scroll-index*/);/*split-top{*/if(node===false)continue;/*}else{*//*}split-top*/if(routeShown(node)){/*direct-scroll{*/if(owner===node)owner=null;/*}else{*/reset.delete(node);/*}direct-scroll*//*scroll-peers{*/if(movedPanes?.has(node))continue;/*}else{*//*}scroll-peers*//*control.restore-row*/place(node,x,y);if(node.scrollLeft!==x||/*control.element-reached*/)/*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}else /*scroll-peers{*/if(!movedPanes||x||y)/*}else{*//*}scroll-peers*//*overlay-scroll{*/if(x||y||!node?.closest('dialog:not([open]),[popover]:not(:popover-open)'))/*}else{*//*}overlay-scroll*//*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}/*holds-end{*/recorded=0;/*}else{*//*}holds-end*//*direct-scroll{*/if(owner)place(owner/*}else{*/for(const node of reset)place(node/*}direct-scroll*//*bound-offsets{*//*}else{*/,0,0/*}bound-offsets*/);/*control.window-after*//*document-scroll{*//*page-header{*/dispatchEvent(new Event('exact-page'));/*}else{*//*}page-header*/const page=saved||restore?null:routePages()[0],still=routePagesLeft?.has(page)&&page.closest('[inert]');
-if(saved||!restore&&!still)place(window,page?._offsets?.scrollLeft??left,page?._offsets?.scrollTop??top);/*}else{*/if(saved||!restore)place(window,left,top);/*}document-scroll*//*scroll-task{*/if(task)return;/*}else{*//*}scroll-task*//*stack-hash{*//*}else{*//*embed{*//*}else{*//*no-parts{*//*}else{*/if(!saved&&location.hash/*continuation{*//*}else{*/&&(live||fresh)/*}continuation*/){
+/*}else{*/;/*}split-top*//*direct-scroll{*/let [owner]=routeScrollers();/*}else{*/const reset=new Set(/*retained-scroll{*/selection&&!restore?routeScrollReset(selection/*split-top{*/,skip/*}else{*//*}split-top*/):/*}else{*//*}retained-scroll*/routeScrollers(/*split-top{*/skip/*}else{*//*}split-top*/));/*}direct-scroll*//*scroll-index{*/const index=saved&&new Map();/*}else{*//*}scroll-index*//*control.window-before*/for(/*control.scroll-binding*/ [path,x,y/*frame-record{*/,frame/*}else{*//*}frame-record*/]of saved?.nodes||[]){const node=routeNode(path/*frame-record{*/,saved.visit,frame/*}else{*//*}frame-record*//*split-top{*/,skip||true/*}else{*//*}split-top*//*scroll-index{*/,index/*}else{*//*}scroll-index*/);/*split-top{*/if(node===false)continue;/*}else{*//*}split-top*/if(routeShown(node)){/*direct-scroll{*/if(owner===node)owner=null;/*}else{*/reset.delete(node);/*}direct-scroll*//*scroll-peers{*/if(movedPanes?.has(node))continue;/*}else{*//*}scroll-peers*//*control.restore-row*/place(node,x,y);if(node.scrollLeft!==x||/*control.element-reached*/)/*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}else /*scroll-peers{*/if(!movedPanes||x||y)/*}else{*//*}scroll-peers*//*overlay-scroll{*/if(x||y||!node?.closest('dialog:not([open]),[popover]:not(:popover-open)'))/*}else{*//*}overlay-scroll*//*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}/*holds-end{*/recorded=0;/*}else{*//*}holds-end*//*direct-scroll{*/if(owner)place(owner/*}else{*/for(const node of reset)place(node/*}direct-scroll*//*bound-offsets{*//*}else{*/,0,0/*}bound-offsets*/);/*control.window-after*//*document-scroll{*//*page-header{*/dispatchEvent(new Event('exact-page'));/*}else{*//*}page-header*/const page=saved||restore?null:routePages()[0],still=routePagesLeft?.has(page)&&page.closest('[inert]')&&nav.stack.some(([id])=>id===routePageVisit);
+if(saved||!restore&&!still)place(window,page?._offsets?.scrollLeft??left,page?._offsets?.scrollTop??top);routePageSeen(nav.stack);/*}else{*/if(saved||!restore)place(window,left,top);/*}document-scroll*//*scroll-task{*/if(task)return;/*}else{*//*}scroll-task*//*stack-hash{*//*}else{*//*embed{*//*}else{*//*no-parts{*//*}else{*/if(!saved&&location.hash/*continuation{*//*}else{*/&&(live||fresh)/*}continuation*/){
   let part=location.hash.slice(1);
   try{part=decodeURIComponent(part);}catch{}
   const node=document.getElementById(part);

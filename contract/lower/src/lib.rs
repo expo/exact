@@ -28,10 +28,12 @@ mod asserts;
 pub use asserts::{compile_assert_plan, compile_route_pages_plan, AssertItem, RoutePagesItem};
 mod atoms;
 mod attrs;
+mod bar_words;
 mod box_transform;
 mod bundled;
 mod labelled_by;
 pub use bundled::{image_svg_paths, SvgImages};
+mod button_spinner;
 mod buttons;
 mod cells;
 mod child_looks;
@@ -377,6 +379,8 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) in_dl_group: bool,
     /// A `header` encloses the node being lowered.
     pub(crate) in_header: bool,
+    /// A row that iOS shows as its bottom toolbar does.
+    pub(crate) in_bottom_toolbar: bool,
     /// The element whose attributes are lowered has element children, which
     /// inherit its text rows (stage 6 C: no type token that varies there).
     pub(crate) element_children: bool,
@@ -436,6 +440,7 @@ struct Inside {
     site_parent: Option<u32>,
     in_dl_group: bool,
     in_header: bool,
+    in_bottom_toolbar: bool,
     route_entry_var: Option<String>,
 }
 
@@ -558,6 +563,7 @@ fn lower_with_sites(
         svg_depth: 0,
         in_dl_group: false,
         in_header: false,
+        in_bottom_toolbar: false,
         element_children: false,
         row_depth: 0,
         list_actions: Default::default(),
@@ -1336,6 +1342,7 @@ impl<'a> Lowerer<'a> {
             site_parent: Some(step.id.0),
             in_dl_group: parent_tag == Some("dl") && tables::is_div(step.tag),
             in_header: self.in_header || step.tag == "header",
+            in_bottom_toolbar: self.in_bottom_toolbar || button_spinner::bottom_toolbar(n),
             route_entry_var: None,
         };
         Ok((step, inside))
@@ -1360,6 +1367,7 @@ impl<'a> Lowerer<'a> {
         swap(&mut self.site_parent, &mut inside.site_parent);
         swap(&mut self.in_dl_group, &mut inside.in_dl_group);
         swap(&mut self.in_header, &mut inside.in_header);
+        swap(&mut self.in_bottom_toolbar, &mut inside.in_bottom_toolbar);
         swap(&mut self.route_entry_var, &mut inside.route_entry_var);
     }
 }

@@ -104,7 +104,8 @@ class MacFormView: NSView, MacFormControl {
     let row: ExactSceneFormControl? = snapshot.row(id, .formcontrol)
     let flags = row?.flags ?? 0
     if let range = self as? MacRangeControl {
-      return range.updateBounds(flags & 4 != 0 ? row : nil)
+      range.updateBounds(flags & 4 != 0 ? row : nil)
+      return speakMacRange(self, snapshot)
     }
     let checked = snapshot.formChecked(id, flags: flags)
     if let box = self as? SceneCheckboxView {
@@ -344,6 +345,7 @@ final class SceneRangeView: MacFormView, MacRangeControl {
     let event = NSApp.currentEvent?.type
     let commit = event == .leftMouseUp || event == .keyDown || event == nil
     send(String(slider.doubleValue), commit: commit)
+    speakMacRange(self, host?.snapshot)
   }
 }
 

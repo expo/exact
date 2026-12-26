@@ -59,7 +59,7 @@ fn frame_of(engine: &mut CoreEngine, scene: &Snapshot, mut id: u32) -> (f32, f32
 
 #[test]
 fn grouped_window_keeps_the_same_card_edges_and_row_positions_as_the_full_list() {
-    for style in ["inset-grouped", "grouped", "plain"] {
+    for style in ["inset-grouped", "inset-grouped compact", "grouped", "plain"] {
         let source = DIARY.replace("inset-grouped", style);
         let (mut whole, all) = open(&source.replace(" virtualized=true", ""));
         let (mut engine, mut scene) = open(&source);

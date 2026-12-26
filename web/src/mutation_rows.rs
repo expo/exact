@@ -99,6 +99,11 @@ pub(super) fn hooks(
     }
     // The first patch adopts these rows, so it gives each recorded press its action.
     row_hooks.record += &optional(cold_patch, || page.cold.bind_action(plan, shaped));
+    // The field's control has written the text that the ranges belong to.
+    row_hooks.record.push_if(
+        crate::decorations::used(plan),
+        "if(row.decorations)syncDecorations(node,row);",
+    );
     if drawing {
         row_hooks
             .record

@@ -205,3 +205,69 @@ published('a list that the window scrolls answers with the window', 'scroll-wind
       return [node.scrollLeft, 1300, node.scrollWidth, node.scrollHeight, node.clientWidth, node.clientHeight].join(' ');
     }));
   });
+
+published('an overlay that replaces another page shows the top of the page under it', 'page-replaced', `routes nav:
+  home "/" render=build:
+    search "/search" render=build
+    photo "/photo/:id" render=build pages=["1", "2"]
+  notfound render=build
+
+component App:
+  state drawer = false
+  action open:
+    drawer = true
+  action follow(url: string):
+    nav = go(nav, url)
+  action swap(url: string):
+    drawer = false
+    nav = replace(nav, url)
+  view:
+    view height="100%" navigationKey=\`\${top(nav).id}\` navigate=follow:
+      column position="fixed" top=0 right=0 z-index=2:
+        button "Photo 1" press=swap("/photo/1")
+        button "Photo 2" press=swap("/photo/2")
+        button "Drawer" press=open
+      scroll document height="100%" inert=(top(nav).name == "photo" || drawer):
+        link "Search" href="/search"
+        link "Photo" href="/photo/1"
+        for i in range(100) key=i:
+          text \`\${top(nav).name == "search" ? "Result" : "Feed"} \${i}\` height=20
+`, '/',
+  async page => {
+    const press = name => page.getByRole('button', {name}).click();
+    const link = name => page.getByRole('link', {name}).evaluate(node => node.click());
+    const wheel = async (by, to) => {
+      await page.mouse.move(300, 300);
+      await page.mouse.wheel(0, by);
+      await page.waitForFunction(top => scrollY === top, to);
+    };
+    const settled = async path => {
+      await page.waitForFunction(path => location.pathname === path, path);
+      return page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(scrollY)))));
+    };
+    // The results are covered by the photo, or already by their own drawer.
+    for (const drawer of [false, true]) {
+      await link('Search');
+      await page.getByText('Result 0', {exact: true}).waitFor();
+      await wheel(800, 800);
+      if (drawer) {
+        await press('Drawer');
+        await page.waitForFunction(() => document.querySelector('[inert]'));
+      }
+      await press('Photo 1');
+      expect(await settled('/photo/1')).toBe(0);
+      await page.goBack();
+      await page.waitForFunction(() => location.pathname === '/' && !document.querySelector('[inert]'));
+    }
+    // Another photo over the same feed leaves the feed where it is.
+    await wheel(500, 500);
+    await link('Photo');
+    expect(await settled('/photo/1')).toBe(500);
+    await press('Photo 2');
+    expect(await settled('/photo/2')).toBe(500);
+    // Also in a document that opened with the overlay.
+    await page.goto(new URL('/photo/1', page.url()).href);
+    await page.evaluate(() => scrollTo(0, 300));
+    await press('Photo 2');
+    expect(await settled('/photo/2')).toBe(300);
+  });
