@@ -201,9 +201,9 @@ than the beta still needs that reason answered.
   on iOS and the web. Other sections stay fixed.
 
 - **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).
-  The owner waiver of 2026-12-23 covers text, headers and binary bodies on
-  iOS, macOS, Android, Linux and Windows, and bodies read from an app file
-  (LLP 1185.002 D4) on iOS, macOS, Linux and Windows.
+  The owner waiver of 2026-12-23 covers text, headers, binary bodies and
+  bodies read from an app file (LLP 1185.002 D4) on iOS, macOS, Android,
+  Linux and Windows.
   A Contract action may `send` a
   non-durable mutation whose TypeScript source uses `exact:http` only
   for origins in the app's `net.fetch` grants. The engine never retries
@@ -526,8 +526,8 @@ than the beta still needs that reason answered.
   `<audio>` playback, media events, local asset hashing, and gallery/route transition pause/cleanup,
   preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`). Standalone iOS
   `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
-  `currentTime` and `fastSeek`. A standalone iOS `video` reports the same events, and so do both
-  elements in an Android app. `fastSeek` also moves a Web `video` or `audio` and a video of a
+  `currentTime` and `fastSeek`. A `video` in a standalone iOS or Mac app reports the same events, and
+  so do both elements in an Android app. `fastSeek` also moves a Web `video` or `audio` and a video of a
   standalone iOS or Mac app, and such a video can float above other apps (picture in picture)
   (owner waiver 2026-12-23).
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**

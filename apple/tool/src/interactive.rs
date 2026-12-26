@@ -381,6 +381,15 @@ pub fn launch_bundle(
     Ok(parse_launch_pid(&stdout))
 }
 
+/// Where a development launch opens the app in `bundle`: its `start_url`, or the root. The launch
+/// names it because an explicit location keeps a saved one from the run before out.
+pub fn first_url(app: &Path, bundle: &Path) -> Result<String> {
+    let bytes = fs::read(bundle.join("hello.plan"))?;
+    let plan = exact_plan::Plan::decode(&bytes).map_err(|e| e.to_string())?;
+    let entry = crate::admit::fresh_entry(&plan, &contract::Manifest::read(app)?.json)?;
+    Ok(entry.unwrap_or_else(|| "exact3:///".into()))
+}
+
 /// Spawn a PID-scoped simulator log stream forwarding lines to stderr.
 pub fn spawn_log_stream(udid: &str, pid: Option<u32>) -> Result<Child> {
     let predicate = log_predicate(pid);
