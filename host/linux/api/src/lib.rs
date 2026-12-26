@@ -685,8 +685,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let mut panes = std::collections::BTreeSet::new();
     let page = metadata::has_page(app.payload.as_ref());
     let hints = hints::named(p);
-    // The style sheet of a widget draws a hover look. No look needs a row checked here: Linux
-    // draws none for the focus, and leaves out a property that it cannot draw.
+    // Linux shows the resting style, so it draws no row of a hover or focus look.
     let looks = p.looks.iter().flat_map(|l| l.bindings.iter());
     let mut checked_bindings: std::collections::BTreeSet<_> = looks.map(|id| id.0).collect();
     for (site, n) in p.nodes.iter().enumerate() {

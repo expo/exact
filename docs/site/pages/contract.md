@@ -672,7 +672,7 @@ component ContactRow(contact: Contact, toggle: action(string), compact: bool = f
 
 ### provide and inject
 
-`provide` makes a value available to every component in the providing component's view, without a prop at each use. A component reads it with `inject` and its type. Repeat a list's maximum there, as in `rows: Row[50]`. With `rows: Row[]` the component's actions read a list without a limit, which [`lower-termination-bound`](https://github.com/expo/exact/blob/main/diag/REFERENCE.md#lower-termination-bound) warns about. The nearest providing component wins.
+`provide` makes a value available to every component in the providing component's view, without a prop at each use. A component reads it with `inject` and its type. Repeat a list's maximum there, as in `rows: Row[50]`. With `rows: Row[]` the component's actions read a list without a limit, which [`lower-termination-bound`](../../@main/diag/REFERENCE.md#lower-termination-bound) warns about. The nearest providing component wins.
 
 ```contract
 component App:

@@ -740,9 +740,10 @@ also waits for a choice. A string such as `swipeTrailing="reset delete"`
 keeps its reveal-only behavior. VoiceOver offers each enabled button as a
 custom action on the content.
 
-On Android, `toggle=` on a row with `delete=` says when Delete opens and closes:
-`toggle=swiped(item)` with `action swiped(item: string, event: ToggleEvent)`, where
-`event.newState` is `"open"` or `"closed"`. The other hosts refuse it there.
+On iOS, Android and macOS, `toggle=` on a row with `delete=` says when Delete opens
+and closes: `toggle=swiped(item)` with `action swiped(item: string, event: ToggleEvent)`,
+where `event.newState` is `"open"` or `"closed"`. On iOS and macOS it also works on a
+`scroll` with `SwipeActions`. The other hosts refuse it on both.
 
 More: `contract vocab list-rows` (search, filter, the long-press menu)
 

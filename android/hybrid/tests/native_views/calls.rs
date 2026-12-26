@@ -285,7 +285,7 @@ fn presents(source: &std::path::Path, text: &str) {
 }
 
 /// Kotlin answers with null for a call that failed, and with no bytes for one that it clears.
-/// It says apart when the view of a command was gone.
+/// A failure that has a code of its own reaches the app with it.
 #[cfg(exact_android_open_url)]
 #[test]
 fn a_failed_call_reaches_the_app() {

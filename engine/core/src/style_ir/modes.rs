@@ -25,8 +25,7 @@ impl Modes {
         }
     }
 
-    /// The value of a text colour that names its token, in `mode`.
-    pub fn ink(&self, token: u16, mode: u8) -> Option<StyleValue> {
+    fn ink(&self, token: u16, mode: u8) -> Option<StyleValue> {
         let row = usize::from(token.checked_sub(1)?) << self.bits;
         self.inks.get(row + usize::from(mode)).copied()
     }

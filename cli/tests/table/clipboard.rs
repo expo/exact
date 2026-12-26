@@ -160,3 +160,65 @@ component App:
         }
     }
 }
+
+#[test]
+fn a_menu_can_ask_for_an_address_on_ios_and_macos() {
+    let entry = include_str!("../../../modules/packages/clipboard/tests/article/app.contract");
+    let manifest = include_str!("../../../modules/packages/clipboard/tests/article/app.json");
+    let tests =
+        include_bytes!("../../../modules/packages/clipboard/tests/article/app.test.contract");
+    let files = [
+        ("app.json", manifest.as_bytes()),
+        ("app.contract", entry.as_bytes()),
+        ("app.test.contract", &tests[..]),
+    ];
+    // The answer needs no press, so TypeScript can ask too.
+    let script = r#"import { hasProbableWebURL } from "@exact/clipboard";
+export async function linked(): Promise<boolean> {
+  return await hasProbableWebURL();
+}
+"#;
+    let page = r#"component App:
+  mutation link as shape bool
+  action menu:
+    send link = linked()
+  view:
+    column:
+      button "Import" press=menu
+      if link ?? false:
+        text "Paste Article"
+"#;
+    let typescript = [
+        ("app.json", manifest.as_bytes()),
+        ("app.contract", page.as_bytes()),
+        ("app.ts", script.as_bytes()),
+    ];
+    for files in [&files, &typescript] {
+        for op in ["exact check ios", "exact check macos"] {
+            let (out, _) = run(op, files);
+            assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+        }
+        for (host, instead) in [
+            ("android", "call `readText`"),
+            ("linux", "`clipboardKinds`"),
+            ("web", "asking to read it"),
+            ("windows", "paste into"),
+        ] {
+            let (out, _) = run(&format!("exact check {host}"), files);
+            let report = format!("{:?}", out.findings);
+            let refusal =
+                format!("`hasProbableWebURL` from `@exact/clipboard` is not available on `{host}`");
+            for part in [&refusal, "It works on iOS and macOS.", instead] {
+                assert!(report.contains(part), "{host}: {report}");
+            }
+        }
+    }
+    let (out, _) = run("exact test", &files);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let ungranted = manifest.replace(r#""clipboard.read""#, "");
+    for host in ["ios", "macos"] {
+        let files = [("app.json", ungranted.as_bytes()), files[1]];
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        assert!(format!("{:?}", out.findings).contains("clipboard.read"));
+    }
+}

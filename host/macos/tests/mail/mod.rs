@@ -839,6 +839,19 @@ fn cards_swipe_to_delete_on_appkit() {
     );
 }
 
+#[test]
+#[ignore = "opens and closes swipe actions in every way in an offscreen AppKit window"]
+fn swipe_actions_say_when_they_open_and_close_on_appkit() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "SwipeState",
+            include_str!("../../../../apple/tool/tests/gestures/swipe-state/app.contract"),
+            include_str!("SwipeStateWindow.swift"),
+        );
+    }
+}
+
 fn exercise_headers(worker: bool) {
     exercise_list_fixture(
         worker,

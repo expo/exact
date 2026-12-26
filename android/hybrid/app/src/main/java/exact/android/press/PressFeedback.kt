@@ -254,7 +254,11 @@ internal class PressFeedback(
     }
 
     /** The views over the canvas read its fills, since a native view paints them behind itself. */
-    private fun place() = view.withLooks(moved)
+    private fun place() {
+        beginDraw()
+        moved()
+        endDraw()
+    }
 
     /** Put the pressed backgrounds on the scene until [endDraw]. */
     fun beginDraw() {
