@@ -237,6 +237,21 @@ pub enum TypeRef {
     },
 }
 
+impl TypeRef {
+    /// The type for a reader that does not know IDs, with the string that carries each one.
+    pub fn wire(&self) -> TypeRef {
+        let mut wire = self.clone();
+        let mut leaf = &mut wire;
+        while let TypeRef::Option { inner } | TypeRef::List { item: inner, .. } = leaf {
+            leaf = inner;
+        }
+        if matches!(leaf, TypeRef::Id { .. }) {
+            *leaf = TypeRef::String { max_bytes: None };
+        }
+        wire
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FieldDecl {
     pub name: String,

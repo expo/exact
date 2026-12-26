@@ -117,14 +117,15 @@ const WINDOW: &str = r#"component App:
 "#;
 
 /// Real input on the only window of this process.
-struct Hand(Window);
+pub(in crate::desktop) struct Hand(pub Window);
 
 impl Hand {
-    async fn opened() -> Self {
+    /// Wait for the window that says `text`.
+    pub async fn opened(text: &str) -> Self {
         loop {
             glib::timeout_future(Duration::from_millis(20)).await;
             let window = Window::list_toplevels().pop().and_downcast::<Window>();
-            if let Some(window) = window.filter(|w| labelled(w.upcast_ref(), "Row A").is_some()) {
+            if let Some(window) = window.filter(|w| labelled(w.upcast_ref(), text).is_some()) {
                 let hand = Self(window);
                 hand.run(&["windowmove", "%1", "0", "0", "windowfocus", "--sync", "%1"])
                     .await;
@@ -133,7 +134,7 @@ impl Hand {
         }
     }
 
-    async fn run(&self, args: &[&str]) {
+    pub async fn run(&self, args: &[&str]) {
         let title = self.0.title().unwrap();
         let mut child = std::process::Command::new("xdotool")
             .args(["search", "--onlyvisible", "--name", &title])
@@ -148,20 +149,25 @@ impl Hand {
 
     async fn click(&self, button: &str, text: &str) {
         let widget = labelled(self.0.upcast_ref(), text).unwrap();
-        let [x, y, w, h] = bounds(&widget, &self.0).unwrap();
+        self.click_in(button, &widget, 0.5).await;
+    }
+
+    /// Click `widget` at a part of its width.
+    pub async fn click_in(&self, button: &str, widget: &Widget, across: f32) {
+        let [x, y, w, h] = bounds(widget, &self.0).unwrap();
         let (dx, dy) = self.0.surface_transform();
-        let x = (x + w / 2 + dx as i32).to_string();
+        let x = (x + (w as f32 * across) as i32 + dx as i32).to_string();
         let y = (y + h / 2 + dy as i32).to_string();
         self.run(&["mousemove", "--window", "%1", &x, &y, "click", button])
             .await;
     }
 
-    async fn key(&self, key: &str) {
+    pub async fn key(&self, key: &str) {
         self.run(&["key", key]).await;
     }
 
     /// Wait until the widget that says `text` holds the focus.
-    async fn focused(&self, text: &str) {
+    pub async fn focused(&self, text: &str) {
         let holds = || {
             let focus = gtk4::prelude::GtkWindowExt::focus(&self.0)?;
             // A button holds the focus for its label.
@@ -177,7 +183,7 @@ impl Hand {
         panic!("{text} lacks the focus, which {focus:?} has");
     }
 
-    async fn shows(&self, text: &str) {
+    pub async fn shows(&self, text: &str) {
         for _ in 0..250 {
             if labelled(self.0.upcast_ref(), text).is_some() {
                 return;
@@ -189,7 +195,7 @@ impl Hand {
 }
 
 /// The shown label or field in `widget` that says `text`.
-fn labelled(widget: &Widget, text: &str) -> Option<Widget> {
+pub(in crate::desktop) fn labelled(widget: &Widget, text: &str) -> Option<Widget> {
     let label = widget.downcast_ref::<Label>().map(|l| l.text());
     let field = widget.downcast_ref::<gtk4::Text>().map(|t| t.text());
     if widget.is_mapped() && label.or(field).is_some_and(|said| said == text) {
@@ -200,7 +206,7 @@ fn labelled(widget: &Widget, text: &str) -> Option<Widget> {
 }
 
 async fn use_context_menus() {
-    let hand = Hand::opened().await;
+    let hand = Hand::opened("Row A").await;
     hand.click("1", "note").await;
     hand.focused("note").await;
     // A label would open a menu of its own.
@@ -250,7 +256,7 @@ async fn use_context_menus() {
 }
 
 async fn use_named_anchors() {
-    let hand = Hand::opened().await;
+    let hand = Hand::opened("Row A").await;
     let place = |text: &str| {
         let label = labelled(hand.0.upcast_ref(), text).unwrap_or_else(|| panic!("no {text}"));
         bounds(&label.parent().unwrap(), &hand.0).unwrap()
@@ -297,23 +303,35 @@ async fn use_named_anchors() {
 #[test]
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn seeded_a_context_menu_answers_a_real_pointer_and_keyboard() {
-    let name = "seeded_a_context_menu_answers_a_real_pointer_and_keyboard";
-    in_window(name, WINDOW, use_context_menus());
+    let name = "layers::tests::seeded_a_context_menu_answers_a_real_pointer_and_keyboard";
+    in_window(
+        name,
+        contract::compile(WINDOW).unwrap(),
+        use_context_menus(),
+    );
 }
 
 #[test]
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn a_menu_opens_at_its_named_box_in_a_real_window() {
-    let name = "a_menu_opens_at_its_named_box_in_a_real_window";
+    let name = "layers::tests::a_menu_opens_at_its_named_box_in_a_real_window";
     let source = include_str!("../../tests/desktop/anchors.contract");
-    in_window(name, source, use_named_anchors());
+    in_window(
+        name,
+        contract::compile(source).unwrap(),
+        use_named_anchors(),
+    );
 }
 
-fn in_window(name: &str, source: &str, hand: impl std::future::Future<Output = ()> + 'static) {
+pub(in crate::desktop) fn in_window(
+    name: &str,
+    plan: exact_plan::Plan,
+    hand: impl std::future::Future<Output = ()> + 'static,
+) {
     // GTK belongs to one thread, and the window runs the main loop of its process.
     if std::env::var_os("EXACT_TEST_LAUNCH").is_none() {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg(format!("desktop::layers::tests::{name}"))
+            .arg(format!("desktop::{name}"))
             .args(["--exact", "--ignored", "--nocapture"])
             .env("EXACT_TEST_LAUNCH", "window")
             .status()
@@ -326,7 +344,6 @@ fn in_window(name: &str, source: &str, hand: impl std::future::Future<Output = (
         report(info);
         std::process::exit(1);
     }));
-    let plan = contract::compile(source).unwrap();
     let root = tempfile::tempdir().unwrap();
     let mut app = api::describe(root.path(), &plan, false).unwrap();
     app.name = format!("Menus-{}", std::process::id());

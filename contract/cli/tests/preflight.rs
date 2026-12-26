@@ -1479,6 +1479,8 @@ fn module_schema_platform_settings_are_checked_at_their_paths() {
 
 #[path = "preflight/local.rs"]
 mod local;
+#[path = "preflight/platform.rs"]
+mod platform;
 #[path = "preflight/providers.rs"]
 mod providers;
 #[path = "preflight/regressions.rs"]

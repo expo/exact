@@ -285,6 +285,8 @@ component App:
 
 An iOS build reads `styles.ios.contract`, and every other build reads `styles.contract`. The suffix is `ios`, `macos`, `tvos`, `android`, `web`, `linux` or `windows`. Both files must declare each name in the line, and a style takes the same parameters in both. Any declaration that a `use` line can name works in the same way: a component, a `fn`, a `type`, an `enum`, `data` or `keyframes`. A `fn` can have another body, and `data` other content.
 
+A platform's file can also `use` a package that the other files do not. List the package in `packages` in `app.json`. A build links it only if its own files use it.
+
 ## Publish a value to a web stylesheet
 
 Declare a [CSS custom property](https://www.w3.org/TR/css-variables-1/) on a built-in element that takes styles. On an SVG, put it on `svg` itself. Shapes inside it cannot declare one. On an app-owned native view such as `map-view`, `--accent` is a module prop.
@@ -409,7 +411,7 @@ This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses 
 | `::backdrop` | Yes | Refused | Refused | Refused | Refused |
 | `::color-swatch` | Yes | Not yet | Refused | Not yet | Refused |
 
-"Not yet" means that `exact check` accepts the part, but the host does not draw it. macOS refuses `input type="color"` itself.
+"Not yet" means that `exact check` accepts the part, but the host does not draw it. macOS refuses `input type="color"` itself. A terminal app draws a hint in its `::placeholder` colour, or the nearest one that the terminal has.
 
 ### Dim the page behind a web dialog
 
@@ -458,14 +460,14 @@ component Entry:
 
 A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `text`.
 
-| On an inner `text` | Web, iOS, Android | macOS | Linux | Windows |
+| On an inner `text` | Web, iOS, macOS | Android | Linux | Windows |
 | --- | --- | --- | --- | --- |
 | Font, weight, `color`, underline | Yes | Yes | Yes | Yes |
-| `background-color` | Yes | Not drawn | Not drawn | Yes |
-| `href`, or `press` with `role="link"` | Yes | Yes | No | No |
-| `press` with `role="button"` | Yes | No | No | No |
+| `background-color` | Yes | Yes | Not drawn | Yes |
+| `padding-left`, `padding-right` | Yes | No | No | No |
+| `href`, or `press` with a `role` | Yes | Yes | No | No |
 
-`exact check` does not report the missing ones yet. Give marked words a weight or color as well, and on Linux and Windows put a `button` or `link` beside the paragraph.
+`exact check` does not report the missing ones yet. On iOS and macOS, a percentage and the padding above and below an inner `text` have no effect. Give marked words a weight or color as well, and on Linux and Windows put a `button` or `link` beside the paragraph.
 
 ## Font sizes
 
@@ -555,7 +557,7 @@ The button is as wide as the longest of these titles and its own, in its current
 - `symbol:sf/<name>` names an SF Symbol. If the name matches a Forma icon or a role, the compiler uses that icon or role and warns with `lower-symbol-alias`. For example, `symbol:sf/gearshape` becomes `symbol:settings`. For other SF Symbols, `exact check` warns with `lower-symbol-platform` about hosts listed under `host` in `app.json` that leave the image blank.
 - `symbol:icon.<name>` is an icon token from the `icons` block of `app.forma` (see [Design tokens with Forma](forma.md)), such as `icon.split = icon(sf "rectangle.split.2x1", svg "icons/split.svg")`. `sf` names an SF Symbol, and `svg` names a file under `assets/` by its path there.
 
-On iOS and macOS, a symbol that points along the line, such as `symbol:forward-chevron`, points left under `direction="rtl"`.
+On iOS and macOS, a symbol that points along the line, such as `symbol:forward-chevron`, points left under `direction="rtl"`. On Linux, `symbol:back` and `symbol:forward` turn around there too.
 
 To change a symbol, write each one in the image's source, as in `image (liked ? "symbol:heart-fill" : "symbol:heart") alt=""`. Unless the app declares icons in `app.forma` or template images in `app.json`, an image on the web cannot take a changing symbol from a state or a function call, and cannot change between a symbol and a file. For the latter, use two images and an `if`.
 
@@ -686,7 +688,8 @@ SwiftUI measures from the letters, so these points do not include the space that
 Exact has these numbers in a table, read from iOS 27.0 and macOS 27.2. They change with a release of Exact, not with the user's system.
 
 - Text without a text style, or with a `line-height` of its own, stands 0 points below other text. A SwiftUI `Text` without a font has the body style, so write `font="-exact-body"` for the same distance.
-- Text with a height counts as a box that is not text. Text with padding or a border counts as one on the side that has it. A nested `column` or `row` is always one, whatever it contains.
+- Text with a height counts as a box that is not text. Text with padding or a border counts as one on the side that has it.
+- A nested `column` or `row` shows its neighbors what it contains, as SwiftUI's stacks do. A `column` shows its first box above and its last box below. A `row` of only text counts as its largest text. A `row` with text beside another box stands from a box as its text does, and from text as a box does. A stack counts as a box too when it has a height, wraps, grows in its column or has nothing in it. With padding or a border it counts as one on that side.
 - The distance adds to the margins of the two boxes. A box with `display="none"` or `position="absolute"` takes none.
 - The value belongs to a `column` or a `row` that does not wrap, not to a grid. Write it in the attribute or in a style. The compiler does not check it in a state or a `derive`.
 - On any other host, `exact check` refuses both values. Use the design tokens there: `gap="space.sm" padding="space.md"`.

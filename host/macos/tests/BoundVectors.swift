@@ -49,9 +49,9 @@ func nearRect(_ a: CGRect, _ b: CGRect) -> Bool {
   near(a.minX, b.minX) && near(a.minY, b.minY) && near(a.width, b.width) && near(a.height, b.height)
 }
 
-let store = MacVectorStore(data: catalogueData)
+func macVectorData() -> Data { catalogueData }
 let host = SessionView(frame: .zero)
-host.vectorStoreStorage = store
+let store = macVectorStore(host)
 
 func makeSnapshot(
   dWire: String, strokeWidth: Float, strokeOpacity: Float, radius: Float,

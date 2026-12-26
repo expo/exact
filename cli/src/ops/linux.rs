@@ -29,14 +29,27 @@ fn platform() -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn probe(provider: api::Provider, status_item: bool) -> Result<PathBuf, String> {
+/// Find a presenter, with the optional parts that the app needs.
+pub(super) fn probe(provider: api::Provider, needs: &[Part]) -> Result<PathBuf, String> {
     let (path, answer) = stage::installed(provider.runner());
     let protocol = provider.protocol();
-    match answer.as_deref().and_then(|a| a.strip_prefix(&protocol)) {
-        Some("") if status_item => Err(format!("{}: {}", path.display(), api::TRAY_REPAIR)),
-        Some("" | api::TRAY) => Ok(path),
-        _ => Err(absent(&path)),
+    let linked = answer.as_deref().and_then(|a| a.strip_prefix(&protocol));
+    let Some(linked) = linked.filter(|parts| parts.is_empty() || parts.starts_with('+')) else {
+        return Err(absent(&path));
+    };
+    match needs.iter().find(|(part, _)| !linked.contains(part)) {
+        Some((_, repair)) => Err(format!("{}: {repair}", path.display())),
+        None => Ok(path),
     }
+}
+
+/// The end of a protocol that names an optional part, and how to get it.
+type Part = (&'static str, &'static str);
+
+fn parts(plan: &exact_plan::Plan) -> Vec<Part> {
+    let tray = api::status_item(plan).then_some((api::TRAY, api::TRAY_REPAIR));
+    let reader = api::iframe(plan).then_some((api::READER, api::READER_REPAIR));
+    tray.into_iter().chain(reader).collect()
 }
 
 fn probe_runner(runner: &str, protocol: &str) -> Result<PathBuf, String> {
@@ -335,7 +348,7 @@ fn stamp(
         )?)
     } else {
         (!linked)
-            .then(|| probe(provider, api::status_item(plan)))
+            .then(|| probe(provider, &parts(plan)))
             .transpose()?
     };
     let worker = if drawing {
@@ -458,11 +471,11 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
     if app.provider(plan).base() == api::Provider::Account {
         packages.extend(["libsecret-1-0", "desktop-file-utils", "libglib2.0-bin"]);
     }
-    if let Some((_, page)) = api::live::drawing(app) {
+    if api::live::drawing(app).is_some() {
         packages.extend(["libvulkan1", "libgl1"]);
-        if page {
-            packages.extend(["libwebkitgtk-6.0-4", "bubblewrap", "xdg-dbus-proxy"]);
-        }
+    }
+    if api::iframe(plan) {
+        packages.extend(["libwebkitgtk-6.0-4", "bubblewrap", "xdg-dbus-proxy"]);
     }
     if world.is_some() {
         packages.push("libvulkan1");

@@ -275,6 +275,17 @@ impl Plan {
         Some(base.name)
     }
 
+    /// The writing direction of the table named `locale`, which the document is laid out in:
+    /// `ltr` or `rtl`. An app without tables is laid out from left to right.
+    pub fn direction_in(&self, locale: &str) -> &'static str {
+        let row = self.locales.iter().find(|row| self.str(row.name) == locale);
+        if row.is_some_and(|row| row.rtl) {
+            "rtl"
+        } else {
+            "ltr"
+        }
+    }
+
     /// `key`'s text in the table named `locale`, or in the base when that
     /// table lacks it (a translation that is behind is still readable).
     pub fn localized(&self, locale: &str, key: &str) -> Option<&str> {

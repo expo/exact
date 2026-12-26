@@ -2,7 +2,8 @@
 #[cfg(feature = "artwork")]
 use super::artwork::{Art, Subject};
 use super::{bar::Command, *};
-use exact_scene::{state, Authored, Role};
+use exact_core_engine::{DesktopCommand, TerminalCompanion};
+use exact_scene::{flag, state, Authored, Role, Snapshot};
 #[cfg(feature = "artwork")]
 use std::rc::Rc;
 
@@ -29,7 +30,7 @@ pub struct Row {
 
 /// The placed buttons of the applied revision.
 #[derive(Default)]
-pub(super) struct Placed {
+pub(crate) struct Placed {
     status: Vec<Status>,
     pub(super) bar: Vec<Command>,
 }
@@ -45,6 +46,12 @@ pub fn uses(plan: &Plan) -> bool {
     bindings.any(|b| b.is_prop(PropId::MenuPlacement))
 }
 
+/// The displayed page that placed buttons are read from.
+pub(crate) struct Page<'a> {
+    pub snapshot: &'a Snapshot,
+    pub companion: &'a TerminalCompanion,
+}
+
 /// What a placed button shows.
 #[cfg(feature = "artwork")]
 #[derive(Clone, Debug, PartialEq)]
@@ -54,29 +61,34 @@ pub enum Face {
     Given(String),
 }
 
-impl<
-        C: Calls,
-        H: Http,
-        const DATA: bool,
-        const EDITS: bool,
-        const ROUTES: bool,
-        const SELECT: u32,
-    > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-{
-    pub fn statuses(&self) -> &[Status] {
-        self.placed.as_ref().map_or(&[], |placed| &placed.status)
+impl Placed {
+    #[cfg(all(feature = "tray", feature = "origin"))]
+    pub(crate) fn status(&self) -> &[Status] {
+        &self.status
     }
 
-    /// Read the placed buttons of the applied revision. The page shows neither
-    /// a status item nor its menu. It keeps the buttons of the menu bar.
-    pub(super) fn place_buttons(&mut self) {
-        if self.placed.is_none() {
-            return;
-        }
-        let scene = &self.snapshot;
+    /// The buttons and rows that a panel can press.
+    pub(crate) fn icons(&self) -> impl Iterator<Item = &Row> {
+        let enabled = self.status.iter().filter(|s| s.button.enabled);
+        enabled.flat_map(|s| s.menu.iter().flatten().chain([&s.button]))
+    }
+}
+
+impl Row {
+    /// Whether a press meant for this node still reaches it.
+    pub(crate) fn takes(&self, node: u32, generation: u32) -> bool {
+        (self.node, self.generation, self.enabled) == (node, generation, true)
+    }
+}
+
+impl Page<'_> {
+    /// Read the placed buttons, and the nodes that the page does not show. It shows
+    /// neither a status item nor its menu. It keeps the buttons of the menu bar.
+    pub(crate) fn place(&self, commands: Vec<DesktopCommand<()>>) -> (Placed, Vec<u32>) {
+        let scene = self.snapshot;
         let mut hidden = Vec::new();
         let mut placed = Placed::default();
-        for command in self.commands(|_| None::<()>) {
+        for command in commands {
             let node = command.node;
             // A drawing without a size gives the button none, and is still an icon.
             let mut path = std::iter::successors(Some(node), |n| scene.parent(*n));
@@ -116,8 +128,7 @@ impl<
                 menu,
             });
         }
-        self.navigation.hidden.extend(hidden);
-        self.placed = Some(placed);
+        (placed, hidden)
     }
 
     /// The `role="menu"` popover that the button names. A dialog in the page does
@@ -133,11 +144,15 @@ impl<
 
     fn rows(&self, node: u32, into: &mut Vec<Option<Row>>) {
         for &child in self.snapshot.item(node).map_or(&[][..], |i| &i.children) {
+            let kind = self
+                .snapshot
+                .item(child)
+                .and_then(|i| Kind::of(i.node.kind));
             let tag = self.companion.nodes.get(&child);
             let tag = tag.and_then(|m| m.semantic_tag.as_deref());
             if tag == Some("hr") || self.snapshot.role(child) == Some(Role::Separator) {
                 into.push(None);
-            } else if self.kind(child) == Some(exact_scene::Kind::Button) {
+            } else if kind == Some(Kind::Button) {
                 into.extend(self.row(child).map(Some));
             } else {
                 self.rows(child, into);
@@ -151,23 +166,52 @@ impl<
         if states & (state::HIDDEN | state::DISPLAYNONE) != 0 {
             return None;
         }
+        let item = self.snapshot.item(node)?.node;
+        let inert = self.companion.authored_inert(self.snapshot, node);
         Some(Row {
             node,
-            generation: self.snapshot.item(node)?.node.generation,
+            generation: item.generation,
             name: self.snapshot.name(node).unwrap_or_default(),
-            enabled: self.enabled(node) && !self.companion.authored_inert(&self.snapshot, node),
+            enabled: item.flags & flag::DISABLED == 0 && !inert,
             checked: states & (state::CHECKED | state::PRESSED | state::SELECTED) != 0,
         })
+    }
+}
+
+impl<
+        C: Calls,
+        H: Http,
+        const DATA: bool,
+        const EDITS: bool,
+        const ROUTES: bool,
+        const SELECT: u32,
+    > Host<C, H, DATA, EDITS, ROUTES, SELECT>
+{
+    pub fn statuses(&self) -> &[Status] {
+        self.placed.as_ref().map_or(&[], |placed| &placed.status)
+    }
+
+    /// Read the placed buttons of the applied revision.
+    pub(super) fn place_buttons(&mut self) {
+        if self.placed.is_none() {
+            return;
+        }
+        let page = Page {
+            snapshot: &self.snapshot,
+            companion: &self.companion,
+        };
+        let (placed, hidden) = page.place(self.commands(|_| None::<()>));
+        self.navigation.hidden.extend(hidden);
+        self.placed = Some(placed);
     }
 
     /// Press a placed button or a row of its menu, unless it changed after the
     /// system showed it.
     pub fn press_placed(&mut self, node: u32, generation: u32) -> Result<(), String> {
-        let enabled = self.statuses().iter().filter(|s| s.button.enabled);
-        let icons = enabled.flat_map(|s| s.menu.iter().flatten().chain([&s.button]));
         let bar = self.bar();
+        let icons = self.placed.iter().flat_map(Placed::icons);
         let mut rows = icons.chain(bar.iter().map(|command| &command.row));
-        let live = rows.any(|r| (r.node, r.generation, r.enabled) == (node, generation, true));
+        let live = rows.any(|row| row.takes(node, generation));
         drop(rows);
         match live {
             true => self.run(node, Event::Press { node }),

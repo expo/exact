@@ -64,7 +64,7 @@ impl LayoutSeam {
         if let Some(d) = driver.as_mut() {
             d.place_before(id, parent, self.in_flow(before))?;
         }
-        self.sync_paragraph_runs(id, Some(parent), driver)?;
+        self.sync_paragraph_runs(id, Some(parent), j, driver)?;
         self.needs_flush = true;
         Ok(())
     }
@@ -150,7 +150,7 @@ impl LayoutSeam {
     ) -> Result<(), CoreFault> {
         self.log(id, j)?;
         self.rows.remove(id);
-        self.sync_paragraph_runs(id, parent, driver)?;
+        self.sync_paragraph_runs(id, parent, j, driver)?;
         self.needs_flush = true;
         Ok(())
     }
