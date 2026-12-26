@@ -889,6 +889,8 @@ fn random_steps(seed: u64, stand: bool) -> Option<String> {
 }
 
 #[test]
+// The page has a grouped list with a grip, which AppKit refuses.
+#[cfg(not(exact_host_appkit))]
 fn random_edits_publish_the_snap_and_reorder_rows_of_a_whole_walk() {
     for seed in 0..12 {
         assert_eq!(random_steps(seed, false), None);
@@ -937,6 +939,8 @@ fn an_empty_list_with_a_group_publishes_its_reorder_row_when_it_arrives() {
 /// length of the page. It can move them or change a text inside them. A list whose handles are
 /// all disabled stands as well.
 #[test]
+// The page has a grouped list with a grip, which AppKit refuses.
+#[cfg(not(exact_host_appkit))]
 fn an_edit_beside_a_pager_and_reorder_lists_costs_the_same_in_a_page_of_any_length() {
     for (spacing, locked) in [(false, false), (true, false), (false, true)] {
         let work = [40, 400].map(|rows| {

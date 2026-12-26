@@ -4,14 +4,13 @@ private final class LeadingTitleButton: ProjectedBarButton {}
 
 // A custom title view suppresses the centered label while UIKit keeps
 // the item's title for Back and the history menu.
-private final class LeadingTitle: UIView {
-  let previous: UIView?
+private final class LeadingTitle: UIView, ProjectedTitle {
+  var previous: UIView?
   let button = LeadingTitleButton()
   let heading = UILabel()
   let subtitle = UILabel()
 
-  init(replacing previous: UIView?) {
-    self.previous = previous
+  init() {
     super.init(frame: .zero)
     let stack = UIStackView(arrangedSubviews: [heading, subtitle])
     stack.axis = .vertical
@@ -34,12 +33,12 @@ func prepareLeadingTitle(_ controller: UIViewController, _ row: ExactSceneChrome
   let item = controller.navigationItem
   let current = item.titleView as? LeadingTitle
   guard row?.title_mode == 2 else {
-    if let current { item.titleView = current.previous }
+    if current != nil { setTitleView(item, nil) }
     return
   }
-  let title = current ?? LeadingTitle(replacing: item.titleView)
+  let title = current ?? LeadingTitle()
   if current == nil {
-    item.titleView = title
+    setTitleView(item, title)
     updateLeadingTitleStyle(item)
   }
   title.heading.text = item.title

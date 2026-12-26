@@ -268,7 +268,7 @@ internal fun accessibilityClassNameOf(node: SceneNode): String = when (node.role
     ROLE_RADIO, ROLE_MENUITEM_RADIO -> "android.widget.RadioButton"
     ROLE_SLIDER -> "android.widget.SeekBar"
     ROLE_PROGRESSBAR -> "android.widget.ProgressBar"
-    ROLE_COMBOBOX, ROLE_SPINBUTTON -> "android.widget.Spinner"
+    ROLE_COMBOBOX, ROLE_SPINBUTTON -> if (SPINBUTTONS && node.hearsArrows) "android.widget.SeekBar" else "android.widget.Spinner"
     ROLE_TAB -> "android.widget.TabWidget"
     ROLE_LIST, ROLE_LISTBOX, ROLE_MENU -> "android.widget.ListView"
     ROLE_IMAGE -> "android.widget.ImageView"
@@ -473,7 +473,7 @@ internal class ScrollOwner(node: SceneNode, val throughFade: Boolean = false, va
 // A distant write can leave all mounted rows outside the viewport. Queue
 // the owner so a reveal in this publication can still change its offset.
 internal fun SceneState.queueScrollWrites(
-    pending: LinkedHashMap<Int, ScrollOwner>?, root: Int,
+    pending: LinkedHashMap<Int, ScrollOwner>?, root: Int, onWrite: (SceneNode) -> Unit = {},
 ): LinkedHashMap<Int, ScrollOwner>? {
     var reports = pending
     for ((id, request) in scrollRequests ?: return reports) {
@@ -485,6 +485,7 @@ internal fun SceneState.queueScrollWrites(
         if (LIST_PLACEMENT && !node.reportsScrollX && placements.owns(node)) continue
         if (reports == null) reports = LinkedHashMap()
         reports[id] = ScrollOwner(node, settled = true)
+        onWrite(node)
     }
     return reports
 }

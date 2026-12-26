@@ -28,6 +28,28 @@ pub fn web_page(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     sources.any(|b| binding_closed_values(plan, &b, secure).is_some())
 }
 
+/// Whether an `iframe` of the app needs AndroidX WebKit: storage of its own, or messages from
+/// a web page.
+pub fn tabs(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        node.node_type == NodeType::WebView as u8
+            && [PropId::Partition, PropId::MessageOrigins]
+                .into_iter()
+                .any(|prop| setting(plan, &node, prop).is_some())
+    })
+}
+
+/// A setting of the `iframe`, with its text if that is a literal.
+fn setting<'a>(
+    plan: &'a Plan,
+    node: &exact_plan::NodesRow,
+    prop: PropId,
+) -> Option<Option<&'a str>> {
+    use exact_core_plan::{node_bindings, BindingKey};
+    let binding = node_bindings(plan, node).find(|b| b.is_prop(prop))?;
+    Some(binding.direct_text(plan))
+}
+
 /// An address that `navigate` can go to, as a browser writes it.
 pub fn page_address(text: &str) -> Option<String> {
     let text = text.trim();
@@ -103,6 +125,7 @@ pub fn documents(
             plan,
             node,
             if page.is_some() { &of_pages } else { events },
+            false,
             &refuse,
         )?;
         if let Some(web) = page {
@@ -186,6 +209,7 @@ fn frame<'a>(
     plan: &'a Plan,
     node: exact_plan::NodesRow,
     handlers: &[EventKind],
+    tabs: bool,
     refuse: impl Fn(&str) -> String,
 ) -> Result<Frame<'a>, String> {
     let literal = |expr| {
@@ -219,6 +243,7 @@ fn frame<'a>(
             Some(prop)
                 if [
                     "partition",
+                    "messageOrigins",
                     "zoom",
                     "name",
                     "appleAllowsBackForwardNavigationGestures",
@@ -226,7 +251,8 @@ fn frame<'a>(
                     "appleInactiveSchedulingPolicy",
                 ]
                 .iter()
-                .any(|key| PropId::from_name(key) == Some(prop)) =>
+                .any(|key| PropId::from_name(key) == Some(prop))
+                    && !(tabs && matches!(prop, PropId::Partition | PropId::MessageOrigins)) =>
             {
                 return Err(refuse(&format!(
                     "cannot use browser or partition settings. Remove `{}`",
@@ -265,7 +291,7 @@ pub fn bundled_entry(plan: &Plan) -> Result<(Vec<usize>, &str), String> {
 }
 
 fn bundled_source(plan: &Plan, node: exact_plan::NodesRow) -> Result<&str, String> {
-    let page = frame(plan, node, &[Load, Message], |reason| {
+    let page = frame(plan, node, &[Load, Message], false, |reason| {
         format!("Bundled iframe {reason}.")
     })?;
     let mut tokens = page.sandbox.unwrap_or_default().split_ascii_whitespace();
@@ -293,9 +319,46 @@ fn html_data(src: &str) -> bool {
 pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), String> {
     use exact_core_plan::{binding_closed_values, node_bindings, BindingKey};
     let refuse = |reason: &str| format!("Android iframe {reason}.");
-    if frame(plan, node, &FRAME_EVENTS, refuse)?.navigates && vetoes(plan, node) {
+    let partition = setting(plan, &node, PropId::Partition);
+    let origins = setting(plan, &node, PropId::MessageOrigins);
+    let hears = exact_core_plan::handles(plan, &node, Message);
+    if hears && origins.is_none() {
+        return Err(refuse(
+            r#"takes `message=` only from the web pages that the app trusts. Name their origins, as in messageOrigins="https://pay.example.com""#,
+        ));
+    }
+    let events = [&FRAME_EVENTS[..], &[Message]].concat();
+    let page = frame(plan, node, &events, true, refuse)?;
+    if page.navigates && vetoes(plan, node) {
         return Err(refuse(FOLLOWS));
     }
+    if partition.is_some_and(|name| !name.is_some_and(kept)) {
+        return Err(refuse(
+            r#"keeps the cookies and storage of a partition across launches. Write its name as a literal after `persist:`, as in partition="persist:work". A name has 1 to 64 of A-Z a-z 0-9 . _ -"#,
+        ));
+    }
+    if let Some(origins) = origins {
+        if !hears {
+            return Err(refuse(
+                "hears no message. Add `message=` or remove `messageOrigins`",
+            ));
+        }
+        if partition.is_none() && page.sandbox != Some("allow-scripts") {
+            return Err(refuse(
+                r#"runs no script that could send a message. Add sandbox="allow-scripts" or a `partition`"#,
+            ));
+        }
+        let mut names = origins
+            .unwrap_or_default()
+            .split_ascii_whitespace()
+            .peekable();
+        if names.peek().is_none() || !names.all(trusted) {
+            return Err(refuse(
+                r#"needs each origin in `messageOrigins` as a literal such as https://pay.example.com, in lowercase, with no path. Put a space between two. HTTP works for localhost only"#,
+            ));
+        }
+    }
+    let tab = partition.or(origins).is_some();
     for b in node_bindings(plan, &node) {
         if b.is_prop(PropId::Sandbox) && !matches!(b.direct_text(plan), Some("" | "allow-scripts"))
         {
@@ -304,19 +367,45 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
         if b.is_prop(PropId::Src)
             && binding_closed_values(plan, &b, |v| {
                 let src = v.as_str()?;
-                (html_data(src)
-                    || exact_core_fetch::normalized_request_url(src)
-                        .is_some_and(|url| url.starts_with("https://")))
+                (html_data(src) && !tab
+                    // A message names its page on one line.
+                    || !(tab && src.contains('\n'))
+                        && exact_core_fetch::normalized_request_url(src)
+                            .is_some_and(|url| url.starts_with("https://")))
                 .then_some(())
             })
             .is_none()
         {
-            return Err(refuse(
-                "requires a checked `src`. Use an HTTPS address or a data:text/html page",
-            ));
+            return Err(refuse(if tab {
+                "with a `partition` or `messageOrigins` requires a checked `src`. Use an HTTPS address on one line"
+            } else {
+                "requires a checked `src`. Use an HTTPS address or a data:text/html page"
+            }));
         }
     }
     Ok(())
+}
+
+/// Whether the partition outlives the app. AndroidX WebKit writes every profile to storage.
+fn kept(partition: &str) -> bool {
+    partition.strip_prefix("persist:").is_some_and(|name| {
+        matches!(name.len(), 1..=64)
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    })
+}
+
+/// Whether the text is an origin that no other host on the network can speak for.
+fn trusted(origin: &str) -> bool {
+    let local = origin
+        .strip_prefix("http://localhost")
+        .is_some_and(|port| port.is_empty() || port.starts_with(':'));
+    // No wildcard and no user name, which are no part of an origin.
+    (origin.starts_with("https://") || local)
+        && !origin.contains(['*', '@'])
+        && exact_core_fetch::normalized_request_url(origin)
+            .is_some_and(|url| url.strip_suffix('/') == Some(origin))
 }
 
 const FOLLOWS: &str =

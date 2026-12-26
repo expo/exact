@@ -200,12 +200,21 @@ pub(crate) fn check_link_interactions(
             );
         }
         let accept = attrs.iter().find(|a| a.name == "dropAccept").unwrap();
-        if !matches!(&accept.value, Expr::Str(t, _) if t.strip_prefix("x-exact/").is_some_and(|s|
-            !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._+".contains(&b))))
-        {
+        let wrong = match &accept.value {
+            Expr::Str(list, _)
+                if count("dropReject") == 1
+                    && (list.contains(',') || !list.starts_with("x-exact/")) =>
+            {
+                Some("`dropReject` excludes items of one type of your app.".into())
+            }
+            Expr::Str(list, _) => (list.split(',').map(str::trim).find(|t| !drop_token(t)))
+                .map(|token| format!("`dropAccept` cannot name `{token}`.")),
+            _ => Some("Write `dropAccept` as a literal.".into()),
+        };
+        if let Some(wrong) = wrong {
             return err(
                 "lower-attr-value",
-                "use one literal local type such as x-exact/landmark",
+                format!("{wrong} {DROP_ADMISSION}"),
                 accept.span,
             );
         }
@@ -459,6 +468,19 @@ fn email_input(attrs: &[contract_syntax::Attr]) -> bool {
 
 /// A filter for this input only (LLP 1069.002 D1).
 pub const PICKER_ADMISSION: &str = "Use a comma-separated list of extensions (.zip), MIME types (application/zip), image/*, audio/* or video/*. Omit `accept` for any file.";
+
+const DROP_ADMISSION: &str = "Name one type of your app, such as `x-exact/landmark`. On the web, use a comma-separated list of extensions (`.zip`), MIME types (`application/zip`), `image/*`, `audio/*`, `video/*`, `files` for any file, `text/plain` and `text/uri-list`.";
+
+fn drop_token(token: &str) -> bool {
+    let token = token.to_ascii_lowercase();
+    match token.strip_prefix("x-exact/") {
+        Some(name) => {
+            !name.is_empty()
+                && (name.bytes()).all(|b| b.is_ascii_alphanumeric() || b"-._+".contains(&b))
+        }
+        None => token == "files" || valid_filter(&token),
+    }
+}
 
 fn file_input(attrs: &[contract_syntax::Attr]) -> Result<(), LowerError> {
     if let Some(a) = attrs.iter().find(|a| a.name == "capture") {
@@ -1057,6 +1079,16 @@ impl Lowerer<'_> {
             );
         }
         let faces = face_counts(self, children, panel_tab)?;
+        // Before the counts below, which miss the titles in a `match` on patterns.
+        if let Some(a) = attrs.iter().find(|a| a.name == "-exact-sizing-titles") {
+            if let Some(edit) = sizing_titles_edit(children, &faces) {
+                return err(
+                    "lower-button-style-attr",
+                    format!("{edit}; or remove `-exact-sizing-titles`, and the button is as wide as the title it shows"),
+                    a.span,
+                );
+            }
+        }
         if faces.contains(&(0, 0)) {
             return err(
                 "lower-button-content",
@@ -1070,17 +1102,6 @@ impl Lowerer<'_> {
                 "a native button shows at most two `text`s and one `image` at a time; write a custom `button` (without `appearance=\"auto\"`) for more",
                 span,
             );
-        }
-        if let Some(a) = attrs.iter().find(|a| a.name == "-exact-sizing-titles") {
-            let mut captions = children.iter().filter(|child| !fixed_symbol(child));
-            if faces.iter().any(|face| face.0 != 1) || !captions.all(crate::buttons::plain_caption)
-            {
-                return err(
-                    "lower-button-style-attr",
-                    "`-exact-sizing-titles` names the other titles of a button that shows one `text`, itself or in an `if`, and at most one symbol that stays the same: an `image` outside every `if`, with one literal source",
-                    a.span,
-                );
-            }
         }
         if !labelled && faces.contains(&(0, 1)) {
             return err(
@@ -1199,6 +1220,31 @@ fn badges(nodes: &[contract_syntax::Node]) -> usize {
 fn fixed_symbol(node: &contract_syntax::Node) -> bool {
     matches!(node, contract_syntax::Node::Element { tag, positional, .. }
         if tag == "image" && matches!(positional[..], [Expr::Str(..)]))
+}
+
+/// The edit that lets a button with these `faces` take `-exact-sizing-titles`, or `None` when it
+/// can: it shows one `text`, itself or in an `if`, and at most one symbol, the same for each title.
+fn sizing_titles_edit(
+    children: &[contract_syntax::Node],
+    faces: &[(u8, u8)],
+) -> Option<&'static str> {
+    use contract_syntax::Node;
+    let captions = || children.iter().filter(|child| !fixed_symbol(child));
+    if faces.iter().all(|face| face.0 == 1) && captions().all(crate::buttons::plain_caption) {
+        return None;
+    }
+    let holds = |wanted: fn(&Node) -> bool| {
+        captions().any(|child| Node::walk(std::slice::from_ref(child)).any(wanted))
+    };
+    Some(
+        if holds(|node| matches!(node, Node::Element { tag, .. } if tag == "image")) {
+            "`-exact-sizing-titles` needs one symbol that stays the same for every title: write one `image`, outside every `if` and `match`, with one literal source"
+        } else if holds(|node| matches!(node, Node::Match { .. } | Node::MatchArms { .. })) {
+            "`-exact-sizing-titles` needs the `match` inside the title: write one `text` that takes its value, such as `text (match name { case some(n) => n, case none => \"Show\" })`"
+        } else {
+            "`-exact-sizing-titles` needs one title: write one `text` that is never empty, itself or in an `if`, and beside it nothing but a symbol"
+        },
+    )
 }
 
 /// Every face a native button's children can show, as (texts, images),

@@ -1,6 +1,6 @@
 //! Pictures' sizes and results, and drawings, for a window that paints itself (LLP 1271.003).
 use super::*;
-use exact_core_engine::{ImageNodeRow, VectorNodeRow};
+use exact_core_engine::{CaptionAxis, ImageNodeRow, VectorNodeRow};
 use exact_image_api::ImageSize;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -56,7 +56,16 @@ pub(crate) struct Symbol {
     pub tint: Option<[u32; 2]>,
     pub role: Option<u8>,
     /// A native button measures and draws its symbol with its caption.
-    caption: bool,
+    pub caption: Option<CaptionAxis>,
+}
+
+/// The native button that draws `node` with its caption.
+fn button_over(scene: &Snapshot, node: u32) -> Option<u32> {
+    let is_button = |id: &u32| {
+        let item = scene.item(*id);
+        item.is_some_and(|i| Kind::of(i.node.kind) == Some(Kind::Button))
+    };
+    std::iter::successors(scene.parent(node), |&id| scene.parent(id)).find(is_button)
 }
 
 pub struct Artwork {
@@ -91,18 +100,13 @@ impl Artwork {
         images: Vec<ImageNodeRow>,
         rows: Vec<VectorNodeRow>,
         side: impl Fn(u32) -> f32,
+        axis: impl Fn(u32) -> CaptionAxis,
     ) {
-        let button = |id: &u32| {
-            scene
-                .item(*id)
-                .is_some_and(|i| Kind::of(i.node.kind) == Some(Kind::Button))
-        };
         let symbol = |row: &ImageNodeRow| Symbol {
             side: side(row.node),
             tint: row.tint,
             role: row.tint_role,
-            caption: std::iter::successors(scene.parent(row.node), |&id| scene.parent(id))
-                .any(|id| button(&id)),
+            caption: button_over(scene, row.node).map(&axis),
         };
         self.symbols = images
             .iter()
@@ -157,13 +161,14 @@ impl<
             artwork.turn = self.engine.next_turn_index();
             let (images, rows) = self.engine.image_and_vector_rows()?;
             let side = |node| self.engine.font_size(node).unwrap_or(16.);
-            artwork.follow(&self.snapshot, images, rows, side);
+            let axis = |button| self.engine.caption_axis(button).unwrap_or_default();
+            artwork.follow(&self.snapshot, images, rows, side, axis);
         }
         Ok(())
     }
 
-    /// A change of a drawing's paint or a symbol's size alone publishes no
-    /// revision of the scene. Read them again after a turn that published none.
+    /// A change of a drawing's paint, a symbol's size or a button's `gap` alone can
+    /// publish no revision of the scene. Read them again after a turn that published none.
     pub(super) fn repaint_artwork(&mut self) -> Result<(), String> {
         let turn = self.engine.next_turn_index();
         let Some(artwork) = self.artwork.as_deref_mut() else {
@@ -174,12 +179,14 @@ impl<
             return Ok(());
         }
         let (images, rows) = self.engine.image_and_vector_rows()?;
-        let sized = |(&id, symbol): (&u32, &Symbol)| {
-            self.engine
-                .font_size(id)
-                .is_none_or(|side| side == symbol.side)
+        let same = |(&id, symbol): (&u32, &Symbol)| {
+            let axis = |button| self.engine.caption_axis(button);
+            let axis = button_over(&self.snapshot, id).and_then(axis);
+            let side = self.engine.font_size(id);
+            side.is_none_or(|side| side == symbol.side)
+                && axis.is_none_or(|axis| Some(axis) == symbol.caption)
         };
-        if images != artwork.images || rows != artwork.rows || !artwork.symbols.iter().all(sized) {
+        if images != artwork.images || rows != artwork.rows || !artwork.symbols.iter().all(same) {
             self.follow_artwork()?;
             self.stale = true;
         }
@@ -205,7 +212,7 @@ impl<
             };
             let generation = item.node.generation;
             let outcome = match artwork.symbols.get(&row.node) {
-                Some(symbol) if symbol.caption => None,
+                Some(symbol) if symbol.caption.is_some() => None,
                 Some(symbol) => Some(Ok((symbol.side, symbol.side))),
                 None => artwork.artist.get_mut().outcome(&row.source),
             };

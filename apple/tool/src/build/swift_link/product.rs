@@ -120,7 +120,7 @@ pub(super) fn link_and_finalize(
     world::link_if_selected(
         &root(),
         ctx.app_dir,
-        ctx.app_worlds,
+        (ctx.app_worlds, ctx.surface_calls),
         simulator,
         ctx.out,
         &mut args,
@@ -207,10 +207,12 @@ pub(super) fn link_and_finalize(
         ctx.own.config.geometry_observers, "resize or intersect", "GeometryObservers.swift" => ["GeometryObservers"];
         ctx.manifest.json.get("controls").is_some(), "controls", "RecordingIntent.swift" => ["RecordAudio", "RecordingAttributes"];
         ctx.manifest.json.get("share_target").is_some(), "share_target", "Inbox.swift and Receive.swift" => ["ShareInbox", "receiveSharedText"];
+        hooks.icon_rows, "a row in the menu of the app's icon", "IconMenu.swift" => ["IconMenu"];
         ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap", "UIUpdateLink"];
         hooks.select_control, "<select>", "Select.swift" => ["SceneSelect"];
         hooks.slider, "a range control", "Slider.swift" => ["SceneSlider"];
         hooks.stepper, "a stepper", "Stepper.swift" => ["SceneStepper"];
+        hooks.color_well, "color inputs", "ColorWell.swift" => ["SceneColorWell", "UIColorPickerViewController"];
         hooks.field_decorations, "field decorations", "DecoratedTextArea.swift" => ["DecoratedTextArea", "ExactSceneFieldSpan", "ExactSceneFieldDecorations"];
         ctx.own.config.inline_atoms, "atom faces", "AtomText.swift and AtomCopy.swift" => ["AtomPill"];
         hooks.switch_control, "a switch", "Switch.swift and SwitchSurround.swift" => ["SceneSwitch", "SwitchSurround", "SwitchHolder"];
@@ -291,7 +293,7 @@ pub(super) fn link_and_finalize(
     let plist = ctx
         .own
         .named(exact_apple_stamp::plist::render_info_plist(&opts));
-    if !entitlements.application_groups.is_empty() {
+    if ctx.manifest.json.get("share_target").is_some() {
         share_target::package(ctx, &opts, &entitlements)?;
     }
     watch::package(ctx, &opts)?;

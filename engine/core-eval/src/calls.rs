@@ -179,6 +179,7 @@ roster! {
         ToLowerCase => to_lower_case,
         ToUpperCase => to_upper_case,
         FirstGraphemes => first_graphemes,
+        CanonicalLocale => canonical_locale,
         Sin => sin,
         Cos => cos,
         Sqrt => sqrt,
@@ -198,6 +199,7 @@ roster! {
         FormatNumber => format_number,
         FormatDay => format_day,
         FormatDuration => format_duration,
+        RelativeTime => relative_time,
     }
     Top => top, Push => push, Go => go, Select => select, Stack => stack, Open => open,
     Back => back, SearchParam => search_param, Replace => replace, Reset => reset,
@@ -209,6 +211,7 @@ roster! {
     RangeFrame => range_frame,
     ScrollMetrics => scroll_metrics,
     Measure => measure,
+    LangOf => lang_of,
     T => t,
 }
 
@@ -337,6 +340,9 @@ impl Args<'_> {
         self.scope
             .geometry(Stdlib::ScrollMetrics, self.values, self.pc)
     }
+    fn lang_of(&mut self) -> Result<Value, Trap> {
+        self.scope.geometry(Stdlib::LangOf, self.values, self.pc)
+    }
     fn element_from_point(&mut self) -> Result<Value, Trap> {
         self.scope
             .geometry(Stdlib::ElementFromPoint, self.values, self.pc)
@@ -374,6 +380,9 @@ impl Args<'_> {
     }
     fn format_duration(&self) -> Result<Value, Trap> {
         self.localized_format(Stdlib::FormatDuration)
+    }
+    fn relative_time(&self) -> Result<Value, Trap> {
+        self.localized_format(Stdlib::RelativeTime)
     }
     fn format_time(&self) -> Result<Value, Trap> {
         self.localized_format(Stdlib::FormatTime)
@@ -619,6 +628,10 @@ impl Args<'_> {
     fn first_graphemes(&mut self) -> Result<Value, Trap> {
         let count = self.number(1)?;
         self.part(exact_stdlib::text::first_graphemes(self.text(0)?, count))
+    }
+    fn canonical_locale(&mut self) -> Result<Value, Trap> {
+        let tag = exact_stdlib::locale::canonical(self.text(0)?).unwrap_or_default();
+        Ok(Value::str(&tag))
     }
     /// Part of the first argument. The whole of it keeps its storage.
     fn part(&self, part: &str) -> Result<Value, Trap> {

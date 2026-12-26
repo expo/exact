@@ -4578,7 +4578,7 @@ component A:
 ```
 
 ```text
-3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
+3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameMessage`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
 ```
 
 ### `type-unknown-action`
@@ -4599,7 +4599,7 @@ component A:
 ```
 
 ```text
-3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, openURL, openWindow, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, captureScreenshot, openDevTools, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
+3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, openURL, openWindow, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, replyMessage, captureScreenshot, openDevTools, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
 ```
 
 ### `type-unknown-component`
@@ -5927,6 +5927,20 @@ alertdialog `…` cannot be presented as a native confirmation: …. Its rows ar
 alertdialog `…` has no action: give it a `button` with `press` and …, or make it an alert that tells, with explanatory `text` and its one closing `button`
 alertdialog has a second text field; a prompt asks one thing (one `input`, or one on each arm of an `if` or `match`)
 alertdialog has a text field inside `for`, which can repeat, and a prompt has one
+```
+
+### `lower-align-self-on-block`
+
+```contract
+component App:
+  view:
+    scroll flex=1:
+      column max-width=860 align-self="center":
+        text "Tools"
+```
+
+```text
+4:28 warning [lower-align-self-on-block] `align-self` does nothing here: the `scroll` around this box is `display: block`, as in CSS, and `align-self` places a child of a `row`, a `column` or a grid only. To center this box, write `margin-left="auto" margin-right="auto"` in place of `align-self`
 ```
 
 ### `lower-anatomy-control`
@@ -7423,7 +7437,7 @@ component A:
 ```
 
 ```text
-5:59 [lower-iframe-partition-message] an `iframe` with a `partition` has no `message`: a partitioned guest has no way to the app that a browser tab lacks
+5:59 [lower-iframe-partition-message] an `iframe` with a `partition` hears only the origins that the app trusts: name them, as in `messageOrigins="https://pay.example.com"`, or remove `message`
 ```
 
 ### `lower-iframe-partition-sandbox`
@@ -7588,8 +7602,36 @@ component App:
 
 ### `lower-layout-pan-cancel`
 
+```contract
+component App:
+  state x = 0
+  action moved(dx: number, dy: number):
+    x = x + dx
+  action back:
+    x = 0
+  view:
+    box pan=moved:
+      box pancancel=back
+```
+
 ```text
-`pancancel` needs a layout `pan` handler on the same element. Keep a gesture program on a separate element.
+9:11 [lower-layout-pan-cancel] `pancancel` needs a layout `pan` handler on the same element. Keep a gesture program on a separate element.
+```
+
+### `lower-layout-pan-start`
+
+```contract
+component App:
+  state x = 0
+  action moved(dx: number, dy: number):
+    x = x + dx
+  view:
+    box pan=moved:
+      box -exact-pan-start="inline-start 20px"
+```
+
+```text
+7:11 [lower-layout-pan-start] `-exact-pan-start` needs a layout `pan` handler on the same element. Keep a gesture program on a separate element.
 ```
 
 ### `lower-leaf-children`
@@ -7786,7 +7828,8 @@ component App:
 ### `lower-menu-placement`
 
 ```text
-`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone, `status` or `selection` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field
+`-exact-menu="icon"` lists a row on iOS only in an app without collections. Write `dock` to list it in the Dock of the Mac
+`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon` and `separator`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status` or `selection` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`
 ```
 
 ### `lower-menu-remove`
@@ -8428,6 +8471,36 @@ component A:
 
 ```text
 9:40 [lower-route-scroll] this route's `navigationScroll="list"` names no element: nothing in the route has `id="list"`, so no host finds its content scroller (on iOS the large title stays still and nothing scrolls under the bar). Give the route's scroller, a `scroll` or `list` right after its `header`, `id="list"`, or remove `navigationScroll` (docs/contract-for-agents.md, "Routes and web documents")
+```
+
+### `lower-row-above-tabs`
+
+```contract
+routes nav:
+  tab home "/"
+  tab more "/more"
+component App:
+  state offline = true
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main height="100%" navigationKey=`${top(nav).id}`:
+      column flex=1 navigationKey=`${top(nav).id}`:
+        text "Page"
+      if offline:
+        row padding=8:
+          text "No connection"
+      row role="tablist":
+        button role="tab" press=pick("home"):
+          image "symbol:home"
+          text "Home"
+        button role="tab" press=pick("more"):
+          image "symbol:list"
+          text "More"
+```
+
+```text
+13:9 warning [lower-row-above-tabs] iOS does not show this between the pages and the tab bar: its space stays empty, because the system's tab bar covers it. Add `navigationTabAccessory=true` here, and iOS 26 and later show it in a capsule above the tabs; or put it inside each page, or write `appearance="none"` on the tablist to draw your own bar
 ```
 
 ### `lower-row-delete-button`
@@ -9631,7 +9704,8 @@ Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
 Remove tapUrl from scheduleLocal on …. Only Android and Linux open reminder paths.
 Remove … for `…` or choose a supported target. …
-Use openBrowser from … on … in a standalone app without ….
+Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
+Use … from … on … in a standalone app without ….
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
 `shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web only

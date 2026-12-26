@@ -229,6 +229,7 @@ fn host_event_kinds_round_trip_through_the_enum_codec() {
         EventKind::Dragover,
         EventKind::Pancancel,
         EventKind::Compositionend,
+        EventKind::Compositionstart,
     ] {
         let mut plan = sample();
         plan.handlers[0].event = event;
@@ -868,12 +869,13 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
 }
 
 /// The roster appends `formatShortcut` with its hidden platform argument, then `firstGraphemes`,
-/// `formatDateRange`, `scrollMetrics`, `timestampAt` and `formatDuration`.
+/// `formatDateRange`, `scrollMetrics`, `timestampAt`, `formatDuration`, `relativeTime`,
+/// `canonicalLocale` and `langOf` with its hidden page language.
 /// All Format 7 readers and writers share this core digest (LLP 1248 D4).
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x9f823b6057261652,
+        FORMAT_DIGEST, 0x76e0d776e9e1e581,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

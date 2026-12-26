@@ -513,6 +513,37 @@ final class Observe: XCTestCase {
     }
   }
 
+  func testOneKey() {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    func expect(_ value: String) {
+      XCTAssertTrue(app.staticTexts[value].waitForExistence(timeout: 4), value)
+    }
+    let (a, b, c) = (app.buttons["A"], app.buttons["B"], app.buttons["C"])
+    expect("To [-]")
+    let edge = a.frame.minX
+    a.tap()
+    expect("To [A]")
+    b.tap()
+    expect("To [B]")
+    XCTAssertTrue(b.isSelected && !a.isSelected && !c.isSelected)
+    XCTAssertEqual(a.frame.minX, edge, accuracy: 0.5, "a single selection has no circles")
+    b.tap()
+    app.buttons["Insert"].tap()
+    XCTAssertTrue(app.buttons["new"].waitForExistence(timeout: 4))
+    expect("To [B]")
+    XCTAssertTrue(b.isSelected && !app.buttons["new"].isSelected)
+    app.buttons["Drop"].tap()
+    expect("To [-]")
+    c.tap()
+    expect("To [C]")
+    app.buttons["Clear"].tap()
+    expect("To [-]")
+    XCTAssertFalse(c.isSelected)
+    expect("Opened [-]")
+  }
+
   // The row under the list is red, down to its lower edge.
   func testDockedField() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")

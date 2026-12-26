@@ -1,6 +1,5 @@
-// The parts of a drawing that move: values with a transition, and dashes
-// whose offset is bound to state. Core Animation plays each change on the
-// layer of its shape, so a change writes one layer.
+// The values of a drawing that have a transition. Core Animation plays each
+// change on the layer of its shape, so a change writes one layer.
 import UIKit
 
 /// How a bound value of a shape moves to its next value, in seconds. The
@@ -34,32 +33,6 @@ enum VectorMoving: UInt8 {
 public typealias VectorAnimation = (
   String, VectorTiming, Any, Any, CFTimeInterval, CABasicAnimation?
 ) -> CABasicAnimation
-
-extension VectorShape {
-  /// The offset for `lineDashPhase`. A whole number of periods changes no
-  /// pixel, so a large offset keeps its precision without them.
-  func phase(_ offset: CGFloat) -> CGFloat {
-    guard offset.isFinite else { return 0 }
-    let period = dashes.reduce(0, +)
-    let near =
-      abs(offset) <= runtimeMaxCoord || period <= 0
-      ? offset : offset.truncatingRemainder(dividingBy: period)
-    return near * dashScale
-  }
-}
-
-extension VectorNode {
-  /// The record keeps a dash list only when its offset moves.
-  var dashed: Bool { shape?.dashes.isEmpty == false }
-
-  /// Core Animation measures dashes along a coarse flattening of the path. The
-  /// layer holds an outline 64 times its size, as the record cuts static
-  /// dashes, and its transform takes the factor back.
-  var reduced: CGAffineTransform {
-    CGAffineTransform(scaleX: 1 / dashScale, y: 1 / dashScale)
-      .concatenating(transform ?? .identity)
-  }
-}
 
 extension CGPath {
   var isFlat: Bool {
@@ -103,18 +76,6 @@ extension CGColor {
 }
 
 extension CAShapeLayer {
-  func dash(_ s: VectorShape) {
-    guard !s.dashes.isEmpty else {
-      lineDashPattern = nil
-      return
-    }
-    var up = CGAffineTransform(scaleX: dashScale, y: dashScale)
-    path = s.path.copy(using: &up)
-    lineWidth = s.width * dashScale
-    lineDashPattern = s.dashes.map { NSNumber(value: Double($0 * dashScale)) }
-    lineDashPhase = s.phase(s.dashOffset)
-  }
-
   /// A clip lies in the space of the layer that it covers.
   func enlarge() {
     position = CGPoint(x: position.x * dashScale, y: position.y * dashScale)
@@ -152,18 +113,27 @@ extension CAShapeLayer {
     move(what, timing, from: start, to: next, by: animate)
   }
 
+  /// Restate the values of a running change, whose clock goes on.
+  private func restate(_ what: VectorMoving, _ value: (Any) -> Any) {
+    guard let running = animation(forKey: what.key)?.copy() as? CABasicAnimation else { return }
+    running.fromValue = running.fromValue.map(value)
+    running.toValue = running.toValue.map(value)
+    running.setValue(running.value(forKey: "exactStart").map(value), forKey: "exactStart")
+    add(running, forKey: what.key)
+  }
+
   /// The opacity of a stroke changes at once, under a colour that still moves.
   func fade(from old: CGFloat, to next: CGFloat) {
-    let key = VectorMoving.stroke.key
-    guard let running = animation(forKey: key)?.copy() as? CABasicAnimation else { return }
-    guard old > 0 else { return removeAnimation(forKey: key) }
-    func scaled(_ value: Any?) -> Any? {
-      value.map { ($0 as! CGColor).scaled(next / old) }
-    }
-    running.fromValue = scaled(running.fromValue)
-    running.toValue = scaled(running.toValue)
-    running.setValue(scaled(running.value(forKey: "exactStart")), forKey: "exactStart")
-    add(running, forKey: key)
+    guard old > 0 else { return removeAnimation(forKey: VectorMoving.stroke.key) }
+    restate(.stroke) { ($0 as! CGColor).scaled(next / old) }
+  }
+
+  /// Cut dashes along a new outline, under an offset that still moves.
+  func redash(_ s: VectorShape, along outline: CGPath) -> Bool {
+    let old = dashUnit
+    let drawn = dash(s, along: outline)
+    if dashUnit != old { restate(.dashOffset) { ($0 as! CGFloat) * self.dashUnit / old } }
+    return drawn
   }
 
   func shift(to next: CGFloat, _ timing: VectorTiming?, by animate: VectorAnimation?) {

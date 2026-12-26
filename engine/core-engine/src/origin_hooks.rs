@@ -3,10 +3,18 @@
 #![cfg(not(exact_core_no_std))]
 
 use super::*;
+use exact_core::scene_delta::ReaderProjection;
 use exact_core_plan::{ActionHook, MAX_CLOCK};
 use exact_plan::Value;
 use std::cell::RefCell;
 use std::rc::Rc;
+
+/// The `lang` of an element, or of the nearest element around it that has one.
+fn lang(reader: &ReaderProjection, element: SlotId) -> Option<String> {
+    let parent = |id: &SlotId| reader.get(*id)?.layout?.parent;
+    std::iter::successors(Some(element), parent)
+        .find_map(|id| carried::owned_text(&reader.get(id)?.properties, PropId::Lang))
+}
 
 impl CoreEngine {
     /// Open a dynamic [`CoreEngine`] with account sources (`exactAccount`, `exactSignIn`,
@@ -122,7 +130,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) {
         use exact_core::scene_delta::StringProperty;
         let epoch = session.core().scene_base().head;
-        if !session.needs_geometry(admitted.used()) {
+        let reads = session.layout_reads(admitted.layout_reads());
+        if !reads.any {
             return;
         }
         // A hostless session can run actions without ever taking a revision.
@@ -148,6 +157,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         (geometry.frames, geometry.transformed) = tables.action_frames(|node| {
             let row = reader.get(reader.resolve(node.node)?)?;
             let name = row.properties.owned(StringProperty::Id).ok().flatten();
+            if let Some(name) = name.as_ref().filter(|_| reads.langs) {
+                geometry.langs.push((name.clone(), lang(&reader, row.id)));
+            }
             let travel = if node.flags & exact_scene::flag::SCROLLS != 0 {
                 Self::travel(session, &view.numbers, row.id)
             } else {
@@ -482,15 +494,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_ref().ok_or(Verdict::Ended)?;
         let eligible = |slot: exact_core::SlotId| {
             let (kind, site) = self.view.sites.site(session.core(), slot)?;
-            #[cfg(any(not(exact_core_product), exact_date_input))]
+            #[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
             let accepts = matches!(
                 kind,
                 exact_scene::Kind::Field
                     | exact_scene::Kind::Date
                     | exact_scene::Kind::Time
                     | exact_scene::Kind::DateTimeLocal
+                    | exact_scene::Kind::Color
             );
-            #[cfg(not(any(not(exact_core_product), exact_date_input)))]
+            #[cfg(not(any(not(exact_core_product), exact_date_input, exact_color_input)))]
             let accepts = kind == exact_scene::Kind::Field;
             if !accepts {
                 return None;

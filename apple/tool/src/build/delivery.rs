@@ -269,12 +269,8 @@ fn read(app_dir: &Path) -> Result<Option<exact_delivery::DeliveryBootstrap>> {
     Ok(Some(cfg))
 }
 
-/// The code that moves the parts of a drawing, which only an app with such a drawing links.
-/// Without it a host cannot read the drawing.
-const IOS_VECTORS_MOTION: &str = "host.ios.v1.vectors-motion";
-
 /// What an update with this plan needs of the installed iOS app: that the app takes
-/// [`exact_delivery::VECTORS`] from the release, that it can move the drawings that move, and
+/// [`exact_delivery::VECTORS`] from the release, that it can read each part of the drawings, and
 /// that it bundles this very font table. A plan names both a drawing and a font stack by
 /// number, so another file of either kind shows the wrong shape or font (LLP 1172.014 E2).
 pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> {
@@ -282,8 +278,29 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
     let vectors = vectors.then(|| exact_delivery::IOS_VECTORS.to_owned());
     let fonts = exact_apple_stamp::plist::serialize_custom_font_stacks(plan);
     let fonts = fonts.map(|table| format!("host.ios.v1.{}", font_table(&table)));
-    let motion = exact_vector::uikit_moves(plan).then(|| IOS_VECTORS_MOTION.to_owned());
-    vectors.into_iter().chain(motion).chain(fonts).collect()
+    let vectors = vectors.into_iter().chain(vector_parts(plan));
+    vectors.chain(fonts).collect()
+}
+
+/// The parts of the drawing code that an app links only for its own drawings. Without one of them
+/// it cannot read a drawing that uses it.
+fn vector_parts(plan: &exact_plan::Plan) -> impl Iterator<Item = String> {
+    use exact_kernel_style::style::roles::role_of;
+    use exact_schema::NodeType::{SvgClipPath, SvgLinearGradient, SvgMask, SvgRadialGradient};
+    let has = |kinds: [exact_schema::NodeType; 2]| {
+        let mut nodes = plan.nodes.iter();
+        nodes.any(|n| kinds.iter().any(|&kind| n.node_type == kind as u8))
+    };
+    let parts = [
+        ("clips", has([SvgClipPath, SvgMask])),
+        ("gradients", has([SvgLinearGradient, SvgRadialGradient])),
+        ("moving", exact_vector::uikit_moves(plan)),
+    ];
+    let parts = parts.into_iter().filter(|(_, used)| *used);
+    let colours = exact_vector::uikit_system_colors(plan).into_iter();
+    let colours = colours.filter_map(|role| Some(format!("color:{}", role_of(role - 1)?.name)));
+    let names = parts.map(|(name, _)| name.to_owned()).chain(colours);
+    names.map(|name| format!("{}-{name}", exact_delivery::IOS_VECTORS))
 }
 
 /// An update cannot bring a font file, so its table has to be the installed one.

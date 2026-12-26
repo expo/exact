@@ -86,7 +86,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(exact_dynamic_slider_text)]
             slider_text: (cfg!(exact_slider_text) || uikit)
                 && exact_core_plan::needs_slider_text(plan)
-                || uikit && exact_core_plan::own_spinbutton(plan),
+                || (cfg!(exact_own_spinbutton) || uikit) && exact_core_plan::own_spinbutton(plan),
             #[cfg(exact_canvas_images)]
             portable_symbols: false,
             #[cfg(exact_native)]
@@ -181,7 +181,11 @@ impl<const SELECT: u32> Sites<SELECT> {
         // `layout.control-metrics`; the native button it admits requires a `type` binding,
         // which is a property word.
         let control = if ty != NodeType::Control {
-            None
+            // A host without the system's colour picker keeps the text field.
+            (exact_core_plan::COLOR_WELLS
+                && ty == NodeType::TextInput
+                && s.control(plan) == Some("color"))
+            .then_some(exact_schema::ControlKind::Color)
         } else if SELECT & exact_core_plan::PROPERTY_WORDS != 0 {
             let property = |field| row.map_or(Ok(None), |r| r.properties.owned(field));
             let role = property(RoleTokens)?;

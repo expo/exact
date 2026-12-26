@@ -506,7 +506,7 @@ internal class SharedNativeModuleState(
         private val getLabel: () -> String,
         private val isDisabled: () -> Boolean,
         private val getAnchor: () -> NativeViewProjection.TraversalAnchor,
-        private val getAfterNativeView: (Int) -> View?,
+        private val getView: (Int) -> View?,
         private val disabledOnly: Boolean = false,
         private val clipBounds: ((AccessibilityNodeInfo) -> Unit)? = null,
     ) : View.AccessibilityDelegate() {
@@ -559,13 +559,16 @@ internal class SharedNativeModuleState(
             }
             if (isHost && !disabledOnly) {
                 val anchor = getAnchor()
-                val prevNative = if (anchor.afterNativeId > 0) getAfterNativeView(anchor.afterNativeId) else null
-                if (prevNative != null) {
-                    info.setTraversalAfter(prevNative)
+                val after = getView(anchor.afterNativeId) ?: getView(anchor.afterVirtualId)
+                if (after != null) {
+                    info.setTraversalAfter(after)
                 } else if (anchor.afterVirtualId > 0) {
                     info.setTraversalAfter(canvasView, anchor.afterVirtualId)
                 }
-                if (anchor.beforeVirtualId > 0) {
+                val before = getView(anchor.beforeVirtualId)
+                if (before != null) {
+                    info.setTraversalBefore(before)
+                } else if (anchor.beforeVirtualId > 0) {
                     info.setTraversalBefore(canvasView, anchor.beforeVirtualId)
                 }
             }
@@ -692,7 +695,7 @@ internal class SharedNativeModuleState(
                                 getLabel = { "" },
                                 isDisabled = isDisabled,
                                 getAnchor = { EMPTY_ANCHOR },
-                                getAfterNativeView = { null },
+                                getView = { null },
                                 disabledOnly = true,
                             )
                             saved[child] = curDelegate to wrapper

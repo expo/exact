@@ -178,6 +178,26 @@ typealias Step = @MainActor (VectorView) throws -> Void
   try halfway("rect", "path", path("rect0"), path("rect2"), path("rect1"))
   try halfway("rect", "path", path("rect2"), path("rect0"), path("rect1"))
   try halfway("d", "path", path("d0"), path("d2"), path("d1"))
+  try halfway("dashed", "path", path("d0"), path("d2"), path("d1"))
+}
+
+/// An offset that moves goes on along a new outline.
+@MainActor func redrawn() throws {
+  let (screen, view, still) = (Screen(), try drawing("draws"), try drawing("draws"))
+  func set(_ view: VectorView, _ offset: CGFloat, _ wire: String) throws {
+    view.setMetric(0, value: offset)
+    view.setPath(0, wire: try bytes(wire).base64EncodedString())
+  }
+  try set(view, 1, "d0")
+  screen.show(view)
+  try set(view, 0, "d2")
+  let clock = running(view, "lineDashPhase")[0]
+  let seen = screen.pixels(at: clock.beginTime + clock.duration / 2)
+  precondition(moving(view) == 1, "one change moves")
+  try set(still, 0.5, "d2")
+  screen.show(still)
+  let count = difference(seen, screen.pixels(), over: 96)
+  precondition(count == 0, "\(count) channels differ along the new outline")
 }
 
 /// Changes that show at once, also while the last change still moves.
@@ -293,6 +313,7 @@ typealias Step = @MainActor (VectorView) throws -> Void
       return try dashes(arguments.map { CGFloat(Double($0)!) })
     }
     try transitions()
+    try redrawn()
     try jumps()
     try interruptions()
     try work()

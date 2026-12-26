@@ -221,6 +221,29 @@ iOS draws one of these shadows for each element:
 - To combine a shadow with `blur()`, put the `blur()` on the inner element and the `drop-shadow()` on an element around it. iOS refuses a `blur()` around an element that has a shadow.
 - An element that clips or scrolls cannot cast either shadow. This includes `scroll`, `list` and any `overflow` other than `visible`. Put a `drop-shadow()` on an element around it.
 
+### Blur a picture
+
+Put `filter="blur(16px)"` on an `image` to blur it. This works on the web, iOS and Android. Here a button switches between the blurred picture and the sharp one:
+
+```contract
+component App:
+  state clear = false
+  action toggle:
+    clear = !clear
+  view:
+    column gap=12 padding=16:
+      image "https://example.com/cover.jpg" alt="" width=320 height=180 object-fit="cover" filter=(clear ? "none" : "blur(16px)")
+      button (clear ? "Blur" : "Show") press=toggle
+```
+
+- Write each value out, as above. `exact check` refuses a radius computed from state that changes, such as ``filter=`blur(${size}px)` ``, on the web, iOS and Android.
+- On iOS and Android, use a single `blur()` with a radius from 0px to 64px.
+- On iOS, `blur()` also works on a standalone `text` that has no handlers, padding, background or border.
+- On iOS, `blur()` also works on an empty box. The box can set only `width`, `height`, `background-color`, `align-self`, `opacity` and one `border-radius` for all corners, as a fixed length and not a percentage. Write its `filter` as one fixed value, and give it no handlers. `exact check ios` refuses `blur()` on a `button` and on a box with children.
+- Android accepts `filter` only on an `image` that is not a `symbol:` icon, and only to blur it.
+- To blur a background on iOS or Android, blur an `image` behind the content.
+- `exact check` refuses `filter` on macOS, Linux and Windows, and a terminal app cannot draw it. On macOS, Linux and Windows, use a picture file that is already blurred.
+
 ### Layer gradients behind a container
 
 `background-image` takes up to four gradients, separated by commas. The first one paints above the others. This card puts a glow over a diagonal gradient:
@@ -365,7 +388,7 @@ This app passes `exact check` on the web, iOS, macOS and Android, so one style s
 | `:active` with `background-color` | Yes | Yes | Not yet | Yes | Refused |
 | `:active` with `opacity` or `scale` | Yes | Yes | Not yet | Yes | Refused |
 | `:active` with `color` or `cursor` | Yes | Refused | Refused | Refused | Refused |
-| `:active` with `#name:`, a child's rows | Yes | Refused | Not yet | Refused | Refused |
+| `:active` with `#name:`, a child's rows | Yes | Yes | Not yet | Yes | Refused |
 | `:disabled`, `:checked` on a literal, such as `disabled=true` | Yes | Yes | Yes | Yes | Yes |
 | `:disabled`, `:checked` on state, such as `aria-pressed=bold` | Refused | Yes | Yes | Yes | Yes |
 
@@ -395,9 +418,11 @@ component App:
 
 Each row restyles its own dot, and so does each use of a component. The child can be any depth inside the element, in an `if` too, but it is written in the same component and not in a `for` of its own. A name that isn't there is refused, with the names that are (`syntax-state`).
 
-A child takes the rows of `:hover`, `:focus-visible` and `:active` from the table above, as literals. `:disabled` and `:checked` are states your app knows, so choose the child's value there, as the dot's colour does here. If the child has the same state block itself, its own rows win. A native control's states restyle no child, a list's row takes `:active` only, and a named child can't be a native control, a run inside a paragraph or a shape in an `svg` (`lower-state-target`). Put one of those in a `view` with the name.
+A child takes the rows of `:hover`, `:focus-visible` and `:active` from the table above, as literals. `:disabled` and `:checked` are states your app knows, so choose the child's value there, as the dot's colour does here. If the child has the same state block itself, its own rows win on the web. A native control's states restyle no child, a list's row takes `:active` only, and a named child can't be a native control, a run inside a paragraph or a shape in an `svg` (`lower-state-target`). Put one of those in a `view` with the name.
 
 A component that you use more than once needs a name that nothing else refers to: an `id` that `aria-labelledby` or a link points at has to be the only one on the page.
+
+The child's `opacity` and `scale` replace the ones it rests at, so a dot with `scale=0` can appear when the row's `:active` says `scale=1`. iOS and Android play the press without running a line of your app. They show one press on an element, so `exact check` refuses `:active` rows of its own on a child that an element's `:active` names, and a child that two elements name. A child's pressed `scale` is one number from 0 up there.
 
 A press eases `opacity` and `scale` in and out over 120 ms, or changes them at once with reduced motion. On the web, a `transition` on the element replaces that timing.
 
@@ -442,9 +467,9 @@ This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses 
 | `::placeholder` | Yes | Yes | Yes | Yes | Yes |
 | `::selection`, `::slider-*` | Yes | Not yet | Not yet | Not yet | Refused |
 | `::backdrop` | Yes | Refused | Refused | Refused | Refused |
-| `::color-swatch` | Yes | Not yet | Refused | Not yet | Refused |
+| `::color-swatch` | Yes | Not yet | Not yet | Not yet | Refused |
 
-"Not yet" means that `exact check` accepts the part, but the host does not draw it. macOS refuses `input type="color"` itself. A terminal app draws a hint in its `::placeholder` colour, or the nearest one that the terminal has.
+"Not yet" means that `exact check` accepts the part, but the host does not draw it. A terminal app draws a hint in its `::placeholder` colour, or the nearest one that the terminal has.
 
 ### Dim the page behind a web dialog
 
@@ -694,6 +719,21 @@ On every host, `width`, `min-width` and `max-width` take three [CSS sizing keywo
 A flex item with `width="max-content"` can shrink. Set `min-width="max-content"` to keep it from shrinking below that width. To switch a bound from state, choose between literal values, as in `max-width=(capped ? "max-content" : "none")`.
 
 For `height`, `min-height` and `max-height`, all three keywords use the content height after wrapping at the chosen width. A scroller sized by one of them, in `height` or `max-height`, can still grow as tall as its contents. Give it a limit such as `max-height=400` to make longer content scroll.
+
+### Center a box in a wide window
+
+Give the box a `max-width` and two automatic margins. This works in a `scroll`, a `view`, a `row` and a `column`:
+
+```contract
+component App:
+  view:
+    scroll height="100%":
+      column max-width=860 margin-left="auto" margin-right="auto" padding=16 gap=8:
+        text "Overview" role="heading"
+        text "Recent activity"
+```
+
+`align-self="center"` centers a child of a `column` or a grid. A `scroll` and a `view` are `display: block`, where [CSS gives `align-self` no effect](https://www.w3.org/TR/css-align-3/#align-self-property), so the box stays at the start. `exact check` warns about that with `lower-align-self-on-block`.
 
 ## Calculated sizes, padding and offsets
 

@@ -345,9 +345,13 @@ impl Lowerer<'_> {
             return Ok(());
         }
         crate::var_tokens::carried(&mut self.cx, a)?;
-        if a.name == "-exact-menu" {
-            crate::menus::check_menu_placement(tag, a)?;
-        }
+        let placed;
+        let a = if a.name == "-exact-menu" {
+            placed = crate::menus::menu_placement(tag, a)?;
+            &placed
+        } else {
+            a
+        };
         // HTML's global `title` on any element but `head`: advisory text, the platform's
         // tooltip; `head`'s is the document's.
         if a.name == "title" && tag != "head" {
@@ -722,7 +726,10 @@ impl Lowerer<'_> {
                 use values::PropSyntax;
                 if matches!(
                     prop,
-                    PropId::SmartQuotes | PropId::SmartDashes | PropId::TextReplacement
+                    PropId::SmartQuotes
+                        | PropId::SmartDashes
+                        | PropId::TextReplacement
+                        | PropId::WritingSuggestions
                 ) && control != Some("field")
                     && tag != "textarea"
                 {
@@ -917,10 +924,16 @@ pub(super) fn check_owner_clearance(expanded: &[Attr]) -> Result<(), LowerError>
 }
 
 pub(super) fn check_layout_pan(attrs: &[Attr]) -> Result<(), LowerError> {
-    if let Some(cancel) = attrs.iter().find(|a| a.name == "pancancel") {
-        if !attrs.iter().any(|a| a.name == "pan") || attrs.iter().any(|a| a.name == "gesture") {
-            return err("lower-layout-pan-cancel",
-                "`pancancel` needs a layout `pan` handler on the same element. Keep a gesture program on a separate element.", cancel.span);
+    let has = |name| attrs.iter().any(|a| a.name == name);
+    if has("pan") && !has("gesture") {
+        return Ok(());
+    }
+    for (name, id) in [
+        ("pancancel", "lower-layout-pan-cancel"),
+        (crate::dataset::PAN_START, "lower-layout-pan-start"),
+    ] {
+        if let Some(a) = attrs.iter().find(|a| a.name == name) {
+            return err(id, format!("`{name}` needs a layout `pan` handler on the same element. Keep a gesture program on a separate element."), a.span);
         }
     }
     Ok(())

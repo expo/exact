@@ -235,3 +235,117 @@ fn only_a_build_to_publish_installs_the_offline_worker() {
     assert_eq!(session.exit_code, 0, "{:?}", session.findings);
     assert!(!installs("dev"));
 }
+
+/// A client shell without a large view is prepared a second time.
+#[test]
+fn a_small_client_shell_keeps_the_offline_worker() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    fs::create_dir(&app).unwrap();
+    let manifest = json!({"name": "Field", "app": {"id": "test.field", "name": "Field"},
+        "web_routes": {"client_shell": true}, "host": {"web": {"offline": true}}});
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let mut routes = String::from("routes nav:\n  home \"/\" render=client\n");
+    let mut views = String::from("component App:\n  state count = 0\n  action more:\n    count = count + 1\n  action visit(url: string):\n    nav = push(nav, url)\n  view:\n    column navigationKey=top(nav).id.toString() navigate=visit:\n      button \"More\" press=more\n      text count.toString()\n");
+    for i in 1..8 {
+        routes += &format!("  page{i} \"/page{i}\" render=client\n");
+        views += &format!("      if top(nav).name == \"page{i}\":\n        text \"Page {i}\"\n");
+    }
+    fs::write(app.join("app.contract"), routes + &views).unwrap();
+    let out = temp.path().join("site");
+    let built = build_unmeasured(&Build {
+        app,
+        out: out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let page = fs::read_to_string(out.join("index.html")).unwrap();
+    assert!(page.contains("serviceWorker") && out.join(crate::offline::WORKER).exists());
+}
+
+#[test]
+fn offline_leaves_out_only_what_the_site_opens_without() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    fs::create_dir_all(app.join("modules/web/words")).unwrap();
+    fs::create_dir(app.join("assets")).unwrap();
+    let font = include_bytes!("../../layout/corpus/data/flow-square.ttf");
+    fs::write(app.join("assets/Book.ttf"), font).unwrap();
+    for (name, text) in [
+        ("app.contract", "font \"Book\" = \"assets/Book.ttf\"\ncomponent App\n  view\n    demo-map city=\"sf\" style=\"font-family: Book\"\n"),
+        ("modules/web/index.js", "import './lib/start.js?1';\nexport const abi = 1;\nexport const roster = {'demo-map': {}};\nexport function create(tag, el) { return el; }\nexport const setProps = () => {}, destroy = () => {}, later = () => import('./extra.js');\n"),
+        ("modules/web/lib/start.js", "export * from '../deep.js';\n"),
+        ("modules/web/deep.js", "export const deep = 1;\n"),
+        ("modules/web/extra.js", "export const late = 1;\n"),
+        ("modules/web/words/en.txt", "apple\n"),
+        ("assets/site.css", "body { margin: 0 }\n"),
+    ] {
+        fs::create_dir_all(app.join(name).parent().unwrap()).unwrap();
+        fs::write(app.join(name), text).unwrap();
+    }
+    let site = |offline: serde_json::Value| {
+        let manifest = json!({"name": "Field", "app": {"id": "test.field", "name": "Field"},
+            "modules": ["demo-map"], "host": {"web": {"offline": offline,
+                "head": [{"link": {"rel": "stylesheet", "href": "/assets/site.css"}}]}}});
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        let site = tempfile::tempdir().unwrap();
+        let out = site.path().join("site");
+        let built = build_unmeasured(&Build {
+            app: app.clone(),
+            out: out.clone(),
+            development: false,
+            fragment: None,
+        });
+        match built.findings.first() {
+            Some(finding) if built.exit_code != 0 => Err(finding.message.clone()),
+            _ => Ok(fs::read_to_string(out.join(crate::offline::WORKER)).unwrap()),
+        }
+    };
+    let whole = site(json!(true)).unwrap();
+    assert!(!whole.contains("later"));
+    let worker = site(json!({"except": ["modules/web/words", "modules/web/extra.js"]})).unwrap();
+    let (files, rest) = worker.split_once(",table=").unwrap();
+    assert!(whole.starts_with(files));
+    let (_, list) = rest.lines().next().unwrap().split_once(",later=").unwrap();
+    let later: Vec<String> = serde_json::from_str(list.trim_end_matches(';')).unwrap();
+    assert_eq!(later.len(), 2, "{later:?}");
+    assert!(later[0].ends_with("/extra.js") && later[1].ends_with("/words/en.txt"));
+    assert!(later.iter().all(|path| files.contains(path.as_str())));
+
+    for (name, why) in [
+        (
+            "modules/web",
+            "modules/web/deep.js, a script that its module starts with",
+        ),
+        (
+            "modules/web/lib",
+            "modules/web/lib/start.js, a script that its module starts with",
+        ),
+        (
+            "modules/web/index.js",
+            "modules/web/index.js, a script that its module starts with",
+        ),
+        (
+            "assets/Book.ttf",
+            "assets/Book.ttf, a font, style sheet or script of its pages",
+        ),
+        (
+            "assets/site.css",
+            "assets/site.css, a font, style sheet or script of its pages",
+        ),
+        (
+            "modules/web/word",
+            "publishes no such file or folder of the app",
+        ),
+        (
+            "assets/none.bin",
+            "publishes no such file or folder of the app",
+        ),
+    ] {
+        let refused = site(json!({"except": [name]})).unwrap_err();
+        assert!(refused.contains(why), "{name}: {refused}");
+    }
+    let refused = site(json!({"except": ["words/en.txt"]})).unwrap_err();
+    assert!(refused.contains("under modules/web or assets"), "{refused}");
+}

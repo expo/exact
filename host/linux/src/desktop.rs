@@ -45,6 +45,7 @@ mod hint;
 mod layers;
 #[cfg(feature = "commands")]
 mod markdown;
+mod motion;
 mod native;
 mod photo;
 mod raster;
@@ -53,6 +54,7 @@ pub mod reader;
 #[cfg(feature = "showcase")]
 pub mod regions;
 mod reorder;
+mod screen;
 mod scroll;
 mod text;
 #[cfg(feature = "tray")]
@@ -173,6 +175,7 @@ struct WindowState {
     #[cfg(feature = "tray")]
     tray: Option<tray::Tray>,
     gesture: Option<Gesture>,
+    motion: Option<Box<dyn motion::Play>>,
     reorder: Option<reorder::Update>,
     receipt: Rc<Cell<Receipt>>,
     name: String,
@@ -483,6 +486,9 @@ impl WindowState {
             } else if pending.is_none() {
                 place(container, &native.widget, c.rect);
             }
+            if let Some(motion) = &self.motion {
+                motion.place(&c, &native.widget);
+            }
             native::record(&mut siblings, container, &native.widget);
             if !reuse && c.parent.is_some() {
                 disclosure::yield_clicks(&native.widget, c.kind);
@@ -577,6 +583,9 @@ impl WindowState {
             restore();
         }
         self.mounts.retire(&old, &self.widgets);
+        if let Some(motion) = &self.motion {
+            motion.commit();
+        }
         self.spare = recycle(old, self.widgets.len());
         self.sources.retire();
         for header in headers {
@@ -712,6 +721,7 @@ struct Options {
     /// The app's hover and focus delays for `interestfor`, in milliseconds.
     hint_delays: [Option<u16>; 2],
     gesture: Option<Gesture>,
+    motion: Option<fn(&Window) -> Box<dyn motion::Play>>,
     reorder: bool,
     drain_on_close: bool,
     settings: Option<settings::Store>,
@@ -746,6 +756,7 @@ impl Options {
     fn motion<const MOTION: bool>(&mut self, plan: &exact_plan::Plan) {
         if MOTION {
             self.gesture = Some(gesture::attach);
+            self.motion = Some(motion::install);
             self.reorder = plan.bindings.iter().any(|b| {
                 b.kind == exact_plan::BindingKind::Prop
                     && b.id == exact_core_plan::vocab::PropId::ReorderFor as u16
@@ -1030,6 +1041,7 @@ async fn session(
         #[cfg(feature = "commands")]
         commands,
         gesture: options.gesture,
+        motion: options.motion.map(|install| install(&window)),
         reorder: options
             .reorder
             .then(|| reorder::install(&root, input.clone())),
@@ -1184,12 +1196,21 @@ async fn session(
             continue;
         }
         // The worker needs its viewport before it can accept preference changes.
-        if matches!(&event, Either::Right((Some(Ok(_)), _))) {
+        if let Either::Right((Some(Ok(frame)), _)) = &event {
             #[cfg(feature = "notifications")]
             if let Some(receiver) = reminders.take() {
                 listener = Some(receiver.listen(&window, state.input.clone()));
             }
-            observer.get_or_init(|| appearance::Watch::start(&window, &state.input, system));
+            let (_, screen) = observer.get_or_init(|| {
+                let watch = appearance::Watch::start(&window, &state.input, system);
+                let editors = state.editors.clone();
+                let screen = screen::Screen::follow(&window, editors, state.input.clone());
+                (watch, screen)
+            });
+            if let Some(full) = frame.fill {
+                screen.fill(full);
+                continue;
+            }
         }
         match event {
             Either::Left((reason, _)) => break reason.unwrap_or(Ok(())),

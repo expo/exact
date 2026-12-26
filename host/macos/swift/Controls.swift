@@ -347,7 +347,9 @@ class SceneBoxView: SceneLayerNode {
   // Serve role, subrole, label and enabled state directly without AppKit attribute storage.
   override func accessibilityRole() -> NSAccessibility.Role? { axRole }
   override func accessibilitySubrole() -> NSAccessibility.Subrole? { assignedSubrole }
-  override func accessibilityLabel() -> String? { axLabel.isEmpty ? nil : axLabel }
+  override func accessibilityLabel() -> String? {
+    axLabel.isEmpty || isMacHeading(axRole) ? nil : axLabel
+  }
   override func isAccessibilityEnabled() -> Bool { axEnabled }
   override func setAccessibilityRole(_ value: NSAccessibility.Role?) { axRole = value }
   override func setAccessibilitySubrole(_ value: NSAccessibility.Subrole?) {
@@ -375,7 +377,7 @@ class SceneBoxView: SceneLayerNode {
   override func isAccessibilityElement() -> Bool {
     guard !axHidden else { return false }
     return isPressable || axRole == .list || axRole == .button || axRole == .checkBox
-      || axRole == .radioButton
+      || axRole == .radioButton || isMacHeading(axRole)
       || !axLabel.isEmpty
   }
 
@@ -499,7 +501,7 @@ func macControlSize(_ raw: UInt32) -> NSControl.ControlSize {
 /// AppKit owns caption layout and highlighting. The enclosing control stays
 /// the only hit target, responder and accessibility element.
 final class MacButtonFace: SceneBitmapView {
-  let cell = NSButtonCell(textCell: "")
+  let cell = newMacButtonCell()
   var reported: (UInt32, UInt32, String, NSSize)?
   var selectedBezel = false
   var titleInk: ExactSceneTextColour?
@@ -525,7 +527,7 @@ final class MacButtonFace: SceneBitmapView {
   // The push bezel has a fixed height even when the button has ample space.
   // Use the cell's own metrics so a later smaller caption can restore it.
   func fitBezel() {
-    guard cell.isBordered else { return }
+    guard cell.isBordered, !fitMacStack(cell) else { return }
     if cell.bezelStyle != .push { cell.bezelStyle = .push }
     let bezel = NSRect(origin: .zero, size: cell.cellSize)
     func reachesEdge(_ rect: NSRect) -> Bool {
@@ -718,6 +720,7 @@ class SceneControlView: MacInterestControl {
   override func mouseDown(with event: NSEvent) {
     guard !isDisabled && !pointerEventsNone else { return }
     enclosingSessionView()?.flushPendingFocusOut()
+    focusMacList(self)
     setPressed(true)
   }
 
@@ -848,3 +851,6 @@ final class SceneProgressView: SceneBoxView {
 
 // An app whose tabs can be a sidebar links the concrete overload.
 @inline(__always) private func pageBesideSidebar<T>(_: T) -> SessionView? { nil }
+
+// An app with a heading links the concrete overload.
+@inline(__always) private func isMacHeading<T>(_: T) -> Bool { false }

@@ -52,6 +52,9 @@ mod vnext_decls;
 pub use steps::{is_launch, same_launch};
 use steps::{launch_word, LAUNCH};
 
+/// How to write an element whose attributes take several lines, for a `:` after the last one.
+const ATTRIBUTE_LINES: &str = "an element's `:` ends its own first line. After attributes on lines of their own, write its children on the next lines, indented like those attributes, with no `:` between";
+
 /// A parse failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyntaxError {
@@ -1205,9 +1208,14 @@ impl Parser<'_> {
         let span = self.peek().span;
         let TokenKind::Ident(word_ref) = self.peek_kind() else {
             let found = describe(self.peek_kind());
+            let found = format!("expected a view node, found {found}");
             return self.err(
                 "syntax-expected-node",
-                format!("expected a view node, found {found}"),
+                if self.at_punct(":") {
+                    format!("{found}; {ATTRIBUTE_LINES}")
+                } else {
+                    found
+                },
             );
         };
         if self.at_continuation() {

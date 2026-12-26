@@ -13,6 +13,7 @@ source. A day is a key, `"2026-03-14"`, in the person's own time zone.
 type Time = {
   epochAtZero: number,
   utcOffset: number,
+  timeZone: string,
 }
 
 component Habit:
@@ -42,7 +43,7 @@ component Habit:
       else:
         text "Not done yet" testId="status"
       if lastAt > 0:
-        text `Last done ${formatDay(lastAt, shown, time.utcOffset, "day-time")}` testId="last"
+        text `Last done ${formatDay(lastAt, shown, time.timeZone, "day-time")}` testId="last"
       button press=markDone disabled=doneDays.includes(today) buttonStyle="filled" testId="done":
         text "Mark Done"
 ```
@@ -74,7 +75,7 @@ test "an entry made 30 s after midnight, before the tick, is the new day's":
   `let at = time.epochAtZero + performanceNow()` and keys `formatDate(at, time.utcOffset, "iso")`.
 - A derive of the clock doesn't update by itself: keep the time in state a
   `task … every` writes; `performanceNow()` is 0 at each launch.
-- `"iso"` is the day key, compared as text. A label is `formatDay(then, shown, offset,
+- `"iso"` is the day key, compared as text. A label is `formatDay(then, shown, time.timeZone,
   mode)`, never `day == today ? "Today" : …`: `"day"` is `Today`, `Yesterday`, `Tomorrow` or `Mar 14, 2026`;
   `"day-time"` adds ` at 11:30 PM`; `"list"` is Mail's; `"section"` a chat's separator.
 - Without a `strings/<locale>.json` table, dates and times are as in American English on every
@@ -107,6 +108,11 @@ test "an entry made 30 s after midnight, before the tick, is the new day's":
   3,660,000 milliseconds the row shows `1 hr 1 min` and reads `1 hour, 1 minute`.
   Use `"hours-minutes-seconds"` as the third argument to add seconds, or
   `"minutes"` for minutes alone. Without it, seconds show only below a minute.
+- Say when something is due, or how long ago it was, with
+  `relativeTime(due - now)`: `in 5 minutes`, `now`, `5 minutes ago`. With a `ja`
+  table these are `5 分後`, `今` and `5 分前`. Keep `now` in one state that a timer
+  sets, so that all rows share it. If the timer ticks once a minute, round to
+  minutes and no row shows seconds: `relativeTime(round((due - now) / 60000) * 60000)`.
 - Move a week back with `calendarAdd(start, -7, "days")`. For each column
   `i` from 0 to 6, `calendarAdd(start, i, "days")` gives that day's key
   even if it has no entries. Use `"months"` or `"years"` to keep the day
