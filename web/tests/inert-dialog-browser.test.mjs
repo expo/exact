@@ -66,6 +66,9 @@ ${controls('live', 12)}
             button "Aim" press=aim testId="aim"
             button "Aim off" press=aimOff testId="aim-off"
             button "Shut" testId="shut" press=shutDialog
+            row role="radiogroup" aria-label="Side":
+              button "A" role="radio" aria-checked=(size == "s") press=pick("s") testId="side-a"
+              button "B" role="radio" aria-checked=(size == "l") press=pick("l") testId="side-b"
             column inert=true:
               input id="off" value=words input=word aria-label="Off"
               button "Off key" press=count(100) aria-keyshortcuts="F4"
@@ -263,7 +266,7 @@ for (const engine of engines) for (const mode of modes) {
     }
   }, 60000);
 
-  test(`${engine} ${mode}: focus and shortcuts reach the dialog and not its inert part`, async () => {
+  test(`${engine} ${mode}: focus, shortcuts and arrow keys reach the dialog and not its inert part`, async () => {
     const check = async (page, node, read) => {
       await node('open').click();
       await press(page, node('aim'));
@@ -272,12 +275,13 @@ for (const engine of engines) for (const mode of modes) {
       const off = await focused(page);
       await page.keyboard.press('F2');
       await page.keyboard.press('F4');
-      return [live, off, (await read()).split(' ').at(-1)];
+      await keys('ArrowRight')(page, node('side-a'));
+      return [live, off, ...(await read()).split(' ').slice(-2)];
     };
     const text = html[`page ${mode}`];
-    expect(await visit(engine, text, check)).toEqual(['live', '', '10']);
-    expect(await visit(engine, ancestors(text), check)).toEqual(['', '', '0']);
-    expect((await visit(engine, nothing(text), check))[2]).not.toBe('10');
+    expect(await visit(engine, text, check)).toEqual(['live', '', 'l', '10']);
+    expect(await visit(engine, ancestors(text), check)).toEqual(['', '', 's', '0']);
+    expect((await visit(engine, nothing(text), check))[3]).not.toBe('10');
   }, 60000);
 
   test(`${engine} ${mode}: buttons of one shape act in the dialog`, async () => {

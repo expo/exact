@@ -24,7 +24,7 @@ pub(super) fn listened(lowered: &Plan, node: &exact_plan::NodesRow) -> bool {
     })
 }
 
-/// What a control reads to know that an `inert` part holds it. An open modal dialog escapes the
+/// How a script finds that an `inert` part holds a control. An open modal dialog escapes the
 /// `inert` of its ancestors, but not its own
 /// (https://html.spec.whatwg.org/multipage/interaction.html#modal-dialogs-and-inert-subtrees).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -152,7 +152,7 @@ impl Hooks {
         self.selected && self.removable
     }
 
-    /// The expression that is true where control `n` cannot act, by what the page's structure can do to one:
+    /// The expression that is true where control `n` cannot act, by what the page can do to one:
     /// disable it, make an ancestor inert, both or neither.
     pub(super) fn closed(&self) -> Option<String> {
         match (self.disabled, self.inert) {

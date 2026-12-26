@@ -1384,3 +1384,23 @@ component App:
     let target = source.replace(row, "        column tabindex=0:");
     assert!(keeps_focus(&target, false));
 }
+
+#[test]
+fn only_a_page_that_can_hold_a_dialog_in_an_inert_part_looks_for_the_dialog() {
+    let page = |view: &str| {
+        let source = format!("component App:\n  state locked = true\n  view:\n    column:\n{view}");
+        Inert::for_plan(&Plan::new(&contract::compile(&source).unwrap()))
+    };
+    let dialog = "dialog aria-label=\"Panel\":\n";
+    let text = "text \"Hi\"\n";
+    let inside = page(&format!(
+        "      column inert=locked:\n        column:\n          {dialog}            {text}"
+    ));
+    assert_eq!(inside, Inert::Modal(None));
+    let beside = format!("      column inert=locked:\n        {text}      {dialog}        {text}");
+    let own = format!("      dialog inert=locked aria-label=\"Panel\":\n        {text}");
+    let open = format!("      {dialog}        {text}");
+    for view in [beside, own, open] {
+        assert_eq!(page(&view), Inert::Ancestors, "{view}");
+    }
+}

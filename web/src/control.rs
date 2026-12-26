@@ -405,6 +405,7 @@ pub(crate) struct Hooks {
     /// A route pane, a dialog command, an `inert` property, or a host's ancestor around a
     /// fragment, can make a control's ancestor inert.
     inert: bool,
+    /// What makes a control inert, where `inert` is true.
     blocking: Inert,
     /// A managed control's row, as lowered, installs neither an `input` nor a `change` reader.
     /// Every editable field is one; so is a control whose `input` release lowered to a press.
