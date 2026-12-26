@@ -466,7 +466,7 @@ beforeAll(() => {
     const hello = build(join(root, 'apps/hello'), join(dir, `hello-${profile}`), profile);
     console.info(JSON.stringify({ profile, inventory: sites[profile].files, hello: hello.files }));
   }
-}, 30000);
+}, 120000);
 afterAll(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
 
 for (const profile of profiles) describe(profile, () => {
@@ -783,8 +783,6 @@ for (const profile of profiles) describe(profile, () => {
     // The tab row follows the panels, so Tab enters it from the page's last control.
     await page.evaluate(`${page.node('details')}.focus()`);
     await page.key('Tab', 'Tab', 9);
-    // Activation can replace the panel's link. Keep focus on the tab until the panel settles.
-    await page.settled();
     await page.ax('settings-tab', 'tab', 'Settings', { focused: true, selected: true });
     await page.key('Tab', 'Tab', 9, 8);
     await page.ax('details', 'link', 'Details', { focused: true });

@@ -192,7 +192,7 @@ pub(super) fn select_for(
     let partition = format!("The collection `{name}` declares `partition account keep-sealed`");
     let manifest = contract::Manifest::read(dir)
         .map_err(|why| format!("{partition}, but app.json does not read: {why}. Fix app.json."))?;
-    let auth = manifest.auth()?.ok_or_else(|| format!(
+    let auth = manifest.auth_on(if ios { "ios" } else { "macos" })?.ok_or_else(|| format!(
         "{partition}, but app.json has no `auth` block. Add an `oauth2-pkce` `auth` block or remove the account partition."
     ))?;
     let unsupported = unsupported(plan.plan(), ios);

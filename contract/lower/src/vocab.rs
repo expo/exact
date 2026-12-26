@@ -206,6 +206,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
         "`list virtualized=true` with one direct `for`",
     ),
     ("reachend", "`list virtualized=true` with one direct `for`"),
+    ("scrollsnapchange", "a `scroll` or `list` with `scroll-snap-type`"),
     ("text-transform", "any tag but `input` and `textarea`"),
     (
         "selectionchange",

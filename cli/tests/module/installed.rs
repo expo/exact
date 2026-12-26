@@ -469,6 +469,79 @@ fn seeded_the_shortcut_module_checks_for_windows_and_names_its_grant() {
     );
 }
 
+/// The article of the guide goes on after a finished sentence, and stays where it is after another end.
+#[test]
+fn the_article_of_the_guide_advances_only_on_completion() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.article","name":"Article"}}"#,
+    )
+    .unwrap();
+    let run = |arguments: &[&str]| {
+        let arguments: Vec<_> = arguments.iter().map(|word| word.to_string()).collect();
+        let out = exact_cli::run(&arguments, app);
+        (
+            out.verdict == Verdict::Pass,
+            format!("{:?} {}", out.findings, out.result),
+        )
+    };
+    let (passed, said) = run(&["module", "install", "speech-synthesis"]);
+    assert!(passed, "{said}");
+    let guide = include_str!("../../../modules/AUTHORING.md");
+    let (_, section) = guide
+        .split_once("### Read an article sentence by sentence")
+        .unwrap();
+    let (_, page) = section.split_once("```contract\n").unwrap();
+    let (page, _) = page.split_once("```").unwrap();
+    let read = |page: &str| {
+        fs::write(app.join("app.contract"), page).unwrap();
+        run(&["test"])
+    };
+    let case = |name: &str, error: &str, then: &str| {
+        format!(
+            r#"test "{name}":
+  answer call "speak" with {{"id": "a"}}
+  answer call "speechSynthesisEnd" with {{"utterance": "a", "error": {error}}}
+  defer call "speechSynthesisEnd"
+  tap "Listen slowly"
+  clock settle
+  expect sent speak times == 1
+  expect state line == 0
+  release call "speechSynthesisEnd" times 1
+  clock settle
+{then}  expect no failures
+"#
+        )
+    };
+    let advances = "  expect sent speak times == 2
+  expect state line == 1
+  expect state pace == 0.6
+  release call \"speechSynthesisEnd\" times 1
+  clock settle
+  expect sent speak times == 2
+  expect state line == 0
+";
+    let stays = "  expect sent speak times == 1\n  expect state line == 0\n";
+    let tests = case("finished", "null", advances) + &case("stopped", r#""interrupted""#, stays);
+    fs::write(app.join("app.test.contract"), tests).unwrap();
+    for host in ["ios", "macos", "android", "web"] {
+        fs::write(app.join("app.contract"), page).unwrap();
+        let (passed, said) = run(&["check", host]);
+        assert!(passed, "{host}: {said}");
+    }
+    let (passed, said) = read(page);
+    assert!(passed, "{said}");
+    for (from, to) in [
+        ("if end.error == none:", "if true:"),
+        ("read(line + 1, pace)", "read(line, pace)"),
+    ] {
+        assert_eq!(page.matches(from).count(), 1, "{from}");
+        assert!(!read(&page.replace(from, to)).0, "{to} went unnoticed");
+    }
+}
+
 #[test]
 fn installed_audio_and_midi_check_on_each_playback_host() {
     let tmp = tempfile::tempdir().unwrap();

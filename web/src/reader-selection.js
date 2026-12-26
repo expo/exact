@@ -8,8 +8,9 @@ function readerSelection(node,local,source){
       let last=0;
       for(const [length,a,b] of node._ranges){
         if(i<length||(i===length&&end)){
-          if(source&&(a==null||b-a!==length))return;
-          return a==null?last:Math.min(a+i,b);
+          // A character reference or an atom has a place only at its ends.
+          if(source&&(a==null||b-a!==length&&i%length))return;
+          return a==null?last:i<length?Math.min(a+i,b):b;
         }
         i-=length;
         if(b!=null)last=b;

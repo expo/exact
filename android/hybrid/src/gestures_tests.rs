@@ -789,3 +789,99 @@ fn reduced_motion_preserves_swipe_decisions_and_ends_only_this_sessions_return()
         }
     }
 }
+
+/// The host observes a gesture's authored value, then lands it with this curve.
+#[cfg(exact_motion_transaction)]
+#[test]
+fn a_still_update_lands_one_value_and_keeps_its_transition() {
+    let mut s = HybridGestureSession::new(8.0);
+    let set = |s: &mut HybridGestureSession, node, x, curve, now| {
+        assert!(s.set_style(
+            node,
+            Opacity,
+            [x, 0., 0., 0.],
+            BOX,
+            curve,
+            1.,
+            0.,
+            [0.; 4],
+            now
+        ));
+    };
+    for node in [4, 5] {
+        set(&mut s, node, 0., 0, 0.);
+        set(&mut s, node, 1., 0, 0.);
+    }
+    let shown = |s: &mut HybridGestureSession, now| [4, 5].map(|n| s.sample_transform(n, now).0[4]);
+    assert_eq!(shown(&mut s, 0.25), [0.25, 0.25]);
+    assert!(s.observe_style(4, 3, 0.5, 0., 0.25));
+    assert_eq!(shown(&mut s, 0.25), [0.25, 0.25], "it would play");
+    set(&mut s, 4, 0.5, -2, 0.25);
+    assert_eq!(shown(&mut s, 0.25), [0.5, 0.25], "one node has landed");
+    assert_eq!(shown(&mut s, 0.5), [0.5, 0.5], "the other moves on");
+    assert!(s.observe_style(4, 3, 0., 0., 0.5));
+    assert_eq!(shown(&mut s, 1.), [0.25, 1.], "the next change plays");
+}
+
+/// The calls that `StillUpdateTest` expects of the host, one property after the other.
+#[cfg(exact_motion_transaction)]
+#[test]
+fn a_still_update_leaves_the_other_properties_of_its_element_moving() {
+    let mut s = HybridGestureSession::new(8.0);
+    let set = |s: &mut HybridGestureSession, node, prop, x, curve, now| {
+        // A spring for the translation, a line for the others.
+        let (curve, row) = match (prop, curve) {
+            (Translate, 0) => (5, [100., 12., 1., 0.]),
+            _ => (curve, [0.; 4]),
+        };
+        let value = [x, if prop == Scale { x } else { 0. }, 0., 0.];
+        assert!(s.set_style(node, prop, value, BOX, curve, 1., 0., row, now));
+    };
+    let pass = |s: &mut HybridGestureSession, node, scale, others: [f64; 3], now| {
+        set(s, node, Scale, scale, 0, now);
+        for (prop, x) in [Opacity, Translate, Rotate].into_iter().zip(others) {
+            set(s, node, prop, x, 0, now);
+        }
+    };
+    // The same three transitions run in both elements. The still update scales the first one.
+    for node in [4, 5] {
+        pass(&mut s, node, 1., [0., 0., 0.], 0.);
+        pass(&mut s, node, 1., [1., 80., 90.], 0.);
+    }
+    s.sample_transform(4, 0.25);
+    set(&mut s, 4, Scale, 2., -1, 0.25);
+    pass(&mut s, 4, 2., [1., 80., 90.], 0.25);
+    for now in [0.25, 0.3, 0.5, 0.75] {
+        let [(still, _), (beside, active)] = [4, 5].map(|node| s.sample_transform(node, now));
+        assert_eq!([still[2], still[8]], [2., 2.], "the scale has landed");
+        assert_eq!(
+            [0, 3, 4].map(|i| still[i]),
+            [0, 3, 4].map(|i| beside[i]),
+            "at {now}"
+        );
+        assert!(active && still[4] < 1.);
+    }
+    // The next update plays the scale, also from the element's first transition.
+    for (prop, x) in [(Scale, 1.), (Scale, 2.), (Opacity, 0.5), (Rotate, 90.)] {
+        set(&mut s, 6, prop, x, -1, 0.75);
+    }
+    pass(&mut s, 6, 2., [0.5, 0., 90.], 0.75);
+    let (first, active) = s.sample_transform(6, 0.75);
+    assert_eq!([first[2], first[3], first[4]], [2., 90., 0.5]);
+    assert!(
+        !active,
+        "the first transition of an element has nothing to play"
+    );
+    for node in [4, 6] {
+        set(&mut s, node, Scale, 1., 0, 0.75);
+        assert_eq!(s.sample_transform(node, 0.75).0[2], 2.);
+    }
+    s.sample_transform(4, 1.25);
+    for node in [4, 6] {
+        assert_eq!(
+            s.sample_transform(node, 1.25).0[2],
+            1.5,
+            "the next one plays"
+        );
+    }
+}

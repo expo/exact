@@ -46,7 +46,7 @@ use crate::windows::Shows;
 use exact_apple_auth::answer;
 use exact_auth_door::{AccountDoor, AccountEngine, Many, One, Phase};
 use exact_auth_door::{SharedStore, SignInStep, SignInTicket};
-use exact_auth_oauth::{AccountSnapshot, AccountState, AuthConfig};
+use exact_auth_oauth::{AccountSnapshot, AccountState, AuthConfig, AuthError};
 use exact_engine_api::{CallFailure, CallFailureKind, Reply, Verdict};
 use exact_secrets::LeasedBackend;
 use exact_store_api::StoreDirectory;
@@ -407,6 +407,10 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
                             inbox.push(Completion::Authorized(ticket, callback));
                         }),
                     );
+                }
+                SignInStep::Password => {
+                    let refused = AuthError::InvalidConfig("Sign in through the browser.");
+                    door.authorized(&ticket, Err(refused));
                 }
                 SignInStep::Exchange { .. } => {
                     self.requests += 1;

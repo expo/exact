@@ -126,6 +126,7 @@ mod activities;
 mod page;
 mod products;
 pub mod range_frames;
+pub mod text_language;
 pub(crate) use products::build_preparing;
 use products::{app_product, app_product_at};
 pub use products::{
@@ -355,6 +356,7 @@ fn build_at(
     let (mut delivery_json, mut auth) = (None, None);
     own.config.clipboard_writer |=
         (dynamic_core && !own.module_host) || resident.is_some_and(|recipe| recipe.live);
+    own.config.sounds |= resident.is_some_and(|recipe| recipe.live);
     let mut typography = reloadable;
     let mut catalogue = String::new();
     let mut piece = "session";
@@ -526,6 +528,7 @@ fn build_at(
         hooks.field = commands.field;
         own.config.range_frames = enabled(exact_core_plan::uses_range_frame);
         own.config.scroll_metrics = enabled(exact_core_plan::uses_scroll_metrics);
+        own.config.text_language = enabled(exact_core_plan::text_language);
         hooks.canvas_keyboard = canvas_config.is_some_and(|config| config.canvas_keyboard);
         own.config.field_length = (origin.is_none() || account) && enabled(selection::field_length);
         hooks.field_length = hooks.field && own.config.field_length;
@@ -911,6 +914,9 @@ fn build_at(
                 .unwrap_or_else(|| CapturedInputs::session_prefix(selected_inputs, worker_engine));
             range_frames::emit(prefix, &mut header, &mut registry);
             sources.swift(true, "swift/RangeFrames");
+        }
+        if own.config.text_language {
+            text_language::emit(companion, &mut header, &mut registry);
         }
         registry += frame_health;
         own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);

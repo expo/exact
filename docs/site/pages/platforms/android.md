@@ -99,7 +99,7 @@ A native view, such as a module's widget or a map, erases text, images and borde
 - `copyText` unless clipboard write access is granted in `app.json`.
 - `user-select="text"` on a container or in a `button`, and on a `text` with runs, a `contextmenu` or a style that Exact shapes itself, such as `overflow-wrap="anywhere"` or `text-align="justify"`. Put it on each plain `text`. A long press then selects a word, and the reader can drag the handles, choose **Copy** or **Select all**, and scroll meanwhile. TalkBack reads these texts but cannot select in them yet.
 - An SVG shape with a `transition`, with a `stroke-dashoffset` that changes with state, or with dashes on an outline that does. Without dashes a new outline shows at once. Bind a changing `stroke-width` or `stroke-opacity` on each shape, not on its `g`.
-- A `for` loop inside an `svg`. Put the loop around the `svg`, so that each item draws its own.
+- A `for` loop inside an `svg`. Draw the items as one `path` whose `d` a `fn` computes, or put the loop around the `svg`.
 
 An `image` decodes raster files only: name a PNG, or draw the picture with an inline `svg`.
 

@@ -219,7 +219,13 @@ fn parse(plan: &Plan, site: usize, source: &str, faces: &str) -> Result<Content,
     let kinds = crate::projection::props::direct(plan, site, PropId::Atoms).unwrap_or_default();
     let atoms = Atoms::parse(kinds, faces);
     let press = crate::live_replies::presses_atoms(plan, site);
-    let pieces = exact_markdown::pieces_with(source, &atoms);
+    let preview = preview_paragraph(plan, site);
+    let read = if preview {
+        exact_markdown::pieces_mapped
+    } else {
+        exact_markdown::pieces_with
+    };
+    let pieces = read(source, &atoms);
     let blocks = exact_markdown::style_with(source, None, &atoms).paragraphs;
     let structured = structure(&Html { press }, blocks, &pieces, aligned);
     let list_markers_in_css = structured.is_some();
@@ -227,7 +233,7 @@ fn parse(plan: &Plan, site: usize, source: &str, faces: &str) -> Result<Content,
         || flat(&pieces, press),
         |(nodes, markers)| Content { nodes, markers },
     );
-    if preview_paragraph(plan, site) {
+    if preview {
         // A fixed reader ships no parser. Keep its map with the first rendered
         // child so a keyed replacement also replaces the source coordinates.
         if let Some(first) = content.nodes.first_mut() {

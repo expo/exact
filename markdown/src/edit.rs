@@ -7,6 +7,7 @@
 use crate::block::{self, BlockKind, B};
 use crate::inline::Construct;
 use crate::offsets::Offsets;
+use crate::reference::reference;
 use crate::style::{analyze_selection, Analysis};
 use crate::{Range, BOLD, CODE, ITALIC, LINK, STRIKE};
 
@@ -584,8 +585,10 @@ fn wrap_inline(
 fn encode_target(target: &str, escape_syntax: bool) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(target.len());
-    for c in target.chars() {
-        if escape_syntax && matches!(c, '\\' | '(' | ')' | '<' | '>') {
+    for (at, c) in target.char_indices() {
+        if c == '&' && reference(&target[at..]).is_some() {
+            out.push_str("&amp;");
+        } else if escape_syntax && matches!(c, '\\' | '(' | ')' | '<' | '>') {
             out.push('\\');
             out.push(c);
         } else if matches!(c, '\\' | '(' | ')' | '<' | '>') || c.is_whitespace() || c.is_control() {

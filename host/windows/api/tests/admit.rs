@@ -249,6 +249,17 @@ fn a_drag_of_a_list_is_refused_with_what_windows_has() {
 }
 
 #[test]
+fn a_snap_change_is_refused_with_what_windows_has() {
+    let why = refused(&plan(
+        "component App:\n  state stops = 0\n  action settled:\n    stops = stops + 1\n  view:\n    scroll height=80 scrollsnapchange=settled:\n      text \"Hello\"\n",
+    ));
+    assert!(
+        why.contains("`scrollsnapchange`") && why.contains("button"),
+        "{why}"
+    );
+}
+
+#[test]
 fn seeded_an_iframe_shows_a_passive_document_of_the_app() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("terms.html"), "<p>Terms").unwrap();
@@ -520,6 +531,8 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
         element,
         "Windows does not run `requestFullscreen` with these arguments yet."
     );
+    let motion = using("motion(transition=\"none\")");
+    assert!(motion.contains("each change already shows at once"));
     // Nobody could bring back the window of an app that does not keep running.
     let hidden = using("hideWindow()");
     assert!(hidden.contains("requires a primary window with keepRunning or a status item"));

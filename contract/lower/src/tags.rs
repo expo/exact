@@ -557,6 +557,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "refresh" => Handler("refresh"),
         "scroll" => Handler("scroll"),
         "scrollend" => Handler("scrollend"),
+        "scrollsnapchange" => Handler("scrollsnapchange"),
         "scrolldragstart" => Handler("scrolldragstart"),
         "scrolldragend" => Handler("scrolldragend"),
         "pan" => Handler("pan"),

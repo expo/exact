@@ -73,25 +73,52 @@ fn animation(wire: &WireAnim) -> Animation {
     }
 }
 
+/// The drag that a box's keyframes follow, over a range in dp.
+#[cfg(any(test, exact_android_drag_timelines))]
+#[derive(Clone, Copy)]
+pub(crate) struct Follow {
+    /// The node whose gesture moves it. Without one the keyframes have no effect.
+    pub source: Option<u64>,
+    pub horizontal: bool,
+    pub range: [f64; 2],
+}
+
 impl HybridGestureSession {
     /// Play the entry list of an `EXKA` row, or stop at an empty one. An animation that was already
     /// playing under its name goes on. With animations off, a list that ends is over at once and an
-    /// endless one never starts.
-    pub fn play_keyframes(&mut self, node: u64, wire: &str, now: f64, still: bool) -> bool {
+    /// endless one never starts. What a drag moves still follows the finger. Returns whether the
+    /// list follows a drag, or `None` for a wire or a list that is not valid.
+    pub fn play_keyframes(&mut self, node: u64, wire: &str, now: f64, still: bool) -> Option<bool> {
         let mut list = Animations::NONE;
+        #[cfg(any(test, exact_android_drag_timelines))]
+        let mut follow = None;
         if !wire.is_empty() {
-            let Ok(motion) = decode_base64_wire(wire) else {
-                return false;
-            };
+            let motion = decode_base64_wire(wire).ok()?;
             list.0.extend(motion.enter.iter().map(animation));
+            #[cfg(any(test, exact_android_drag_timelines))]
+            if let Some(t) = motion.timeline.filter(|t| t.consumer != 0) {
+                follow = Some(Follow {
+                    // A drag has no length to take a percentage of.
+                    source: (t.source != 0 && t.percent_mask == 0).then_some(t.source.into()),
+                    horizontal: t.horizontal,
+                    range: t.range.map(f64::from),
+                });
+            }
         }
-        if still {
+        #[cfg(any(test, exact_android_drag_timelines))]
+        let follows = {
+            self.follow(node, follow);
+            follow.is_some()
+        };
+        #[cfg(not(any(test, exact_android_drag_timelines)))]
+        let follows = false;
+        if still && !follows {
             list.0.retain(|a| a.end_time().is_finite());
             for animation in &mut list.0 {
                 (animation.duration, animation.delay) = (0., 0.);
             }
         }
-        self.set_animations(node, &list, now)
+        self.set_animations(node, &list, now).then_some(follows)
     }
 }
 

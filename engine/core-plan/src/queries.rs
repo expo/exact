@@ -16,6 +16,11 @@ pub fn uses_media_seek(plan: &Plan) -> bool {
     any_command(plan, |name, _| name == "fastSeek")
 }
 
+/// Whether an action skips the transitions of its update with `motion(transition="none")`.
+pub fn uses_motion_transaction(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name == "motion")
+}
+
 /// Whether an Android host links the key route and the elements that take keys.
 pub fn routes_keys(p: &Plan) -> bool {
     crate::key_surfaces(p, &[EventKind::Key]).next().is_some()
