@@ -1608,6 +1608,23 @@ The service has to call `startForeground` with a notification within a few
 seconds. Each [type](https://developer.android.com/develop/background-work/services/fgs/service-types)
 has its own permission. Google Play asks for the reason that an app uses it.
 
+A service of the type `specialUse` states its use in a
+[`<property>`](https://developer.android.com/develop/background-work/services/fgs/service-types#special-use).
+Write it in the module’s element and in the app’s copy, with the same text:
+
+```xml
+<service android:name="exact.local.recorder.RecorderService"
+         android:exported="false"
+         android:foregroundServiceType="specialUse">
+  <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+            android:value="Records the ride until the user stops it"/>
+</service>
+```
+
+The text cannot be a resource such as `@string/reason` or contain a backslash.
+Exact also accepts this property on a service that a library declares, and no
+other `<property>`.
+
 ### Lock a Gradle library
 
 To use a Gradle library, keep the Kotlin adapter alongside a standalone
