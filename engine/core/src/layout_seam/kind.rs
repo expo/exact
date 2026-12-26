@@ -85,12 +85,14 @@ macro_rules! layout_kinds {
 
             /// Whether `self` can hold `child` in the layout tree: any non-leaf container,
             /// a `Select` holding `<option>` children (ignored by layout like captions), or
-            /// a `Text`/`AbsentText` paragraph holding nested inline `Text`/`AbsentText` runs.
+            /// a `Text`/`AbsentText` paragraph holding nested inline `Text`/`AbsentText` runs,
+            /// and an image where the paragraph keeps room for one.
             pub fn accepts_child(self, child: Self) -> bool {
                 !self.is_leaf()
                     || self == Self::Select
                     || (matches!(self, Self::Text | Self::AbsentText)
-                        && matches!(child, Self::Text | Self::AbsentText))
+                        && (matches!(child, Self::Text | Self::AbsentText)
+                            || cfg!(exact_run_room) && child == Self::Image))
             }
 
             pub(crate) fn wire(n: u32) -> Option<Self> {

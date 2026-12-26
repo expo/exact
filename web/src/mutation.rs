@@ -506,6 +506,7 @@ pub(crate) fn script(
         bare,
         direct,
         app_mutations,
+        misfit: crate::resource::sources::misfit(plan),
         account: crate::admission::auth::declared(plan),
         modules: !plan.modules.is_empty(),
         timeouts: plan.has_timeouts(),

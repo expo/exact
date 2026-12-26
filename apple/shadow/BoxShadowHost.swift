@@ -169,9 +169,6 @@ private func drawnAlpha<T>(_: T, _ effect: ExactSceneEffect?) -> CGFloat {
           } else if let owner = targetHostLayer {
             layer.opacity = owner.opacity
             inheritShadowKeyframes(owner, layer)
-            if let fade = owner.animation(forKey: "exact.opacity") {
-              layer.add(fade, forKey: "exact.opacity")
-            }
           }
           layers.append(layer)
         }
@@ -231,6 +228,58 @@ private func drawnAlpha<T>(_: T, _ effect: ExactSceneEffect?) -> CGFloat {
   }
 
   func outerLayers(for id: UInt32) -> [CALayer] { entries[id]?.outer ?? [] }
+
+  private static let pathKey = "exact.shadowPath"
+
+  static func stopPaths(_ shadows: [CALayer]) {
+    for shadow in shadows {
+      shadow.removeAnimation(forKey: pathKey)
+      shadow.mask?.removeAnimation(forKey: pathKey)
+    }
+  }
+
+  /// Gives the paths of the outer shadows the clock of the tracks that resize their box.
+  func resize(_ id: UInt32, on session: SessionView, with box: CALayer) {
+    guard let entry = entries[id] else { return }
+    let tracks = ["width", "height"].map {
+      box.animation(forKey: "exact.bounds.size." + $0) as? CABasicAnimation
+    }
+    guard let latest = tracks.compactMap({ $0 }).max(by: { $0.beginTime < $1.beginTime }) else {
+      return Self.stopPaths(entry.outer)
+    }
+    let shown = box.presentation()?.bounds.size ?? box.bounds.size
+    func ends(_ track: CABasicAnimation?, _ shown: CGFloat, _ model: CGFloat) -> [CGFloat] {
+      guard let track else { return [model, model] }
+      // An older track of the other axis continues from what it shows now.
+      let from = track.beginTime == latest.beginTime ? track.fromValue as? CGFloat : nil
+      return [from ?? shown, track.toValue as? CGFloat ?? model]
+    }
+    let widths = ends(tracks[0], shown.width, box.bounds.width)
+    let heights = ends(tracks[1], shown.height, box.bounds.height)
+    let radii = paintRadii(session.snapshot?.row(id, .paint) ?? ExactScenePaint())
+    for (layer, spec) in zip(entry.outer, entry.outerSpecs.reversed()) {
+      // Core Animation cannot animate to or from an empty path, so keep a sliver of the shadow.
+      let least = 0.01 + 2 * max(0, -CGFloat(spec.spread))
+      let sizes = zip(widths, heights).map { CGSize(width: max($0, least), height: max($1, least)) }
+      let paths = sizes.map { Self.path($0, radii, CGFloat(spec.spread)) }
+      func play(_ target: CALayer, _ key: String, _ paths: [CGPath]) {
+        // Only a new clock or shape replaces the running paths.
+        if let running = target.animation(forKey: Self.pathKey) as? CABasicAnimation,
+          running.beginTime == latest.beginTime, CFEqual(running.toValue as CFTypeRef, paths[1])
+        {
+          return
+        }
+        guard let track = latest.copy() as? CABasicAnimation else { return }
+        (track.keyPath, track.fromValue, track.toValue) = (key, paths[0], paths[1])
+        target.add(track, forKey: Self.pathKey)
+      }
+      play(layer, "shadowPath", paths)
+      guard let mask = layer.mask else { continue }
+      let offset = CGSize(width: CGFloat(spec.offsetX), height: CGFloat(spec.offsetY))
+      let cuts = zip(sizes, paths).map { Self.outside($0, radii, $1, offset, CGFloat(spec.blur)) }
+      play(mask, "path", cuts)
+    }
+  }
   func retire(_ id: UInt32) {
     guard !entries.isEmpty, var entry = entries.removeValue(forKey: id) else { return }
     entry.unregister?()

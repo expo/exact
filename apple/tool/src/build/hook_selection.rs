@@ -128,6 +128,7 @@ impl SwiftHooks {
         self.hrefs = shared || selection::hrefs(plan);
         self.keyboard_geometry = shared || selection::keyboard_geometry(plan);
         self.field_keys = shared || selection::window_keys(plan);
+        self.key_releases = shared || selection::listens(plan, exact_plan::EventKind::Keyup);
         self.hover = shared || selection::listens(plan, exact_plan::EventKind::Hover);
         self.context_events = shared || selection::context_events(plan);
         self.group_opacity = appearance

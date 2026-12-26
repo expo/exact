@@ -20,6 +20,7 @@ fn a_held_key_repeats_until_it_ends_or_its_surface_goes() {
             .arg(sim_target())
             .arg(&file)
             .arg(root().join("apple/keyboard/FieldKeys.swift"))
+            .arg(root().join("apple/keyboard/KeyRelease.swift"))
             .arg(root().join("apple/swift/TakeFocus.swift"))
             .arg(root().join("apple/tool/tests/keyboard/Repeat.swift"))
             .arg("-o")
@@ -63,6 +64,16 @@ fn a_held_key_repeats_until_it_ends_or_its_surface_goes() {
             "    return super.resignFirstResponder()",
             "blur kept the held key",
         ),
+        (
+            "session.heldKeys[key.keyCode]?.node == id",
+            "true",
+            "an inactive scene kept its held key: [\"a KeyA false false\", \"a KeyA false false up\"",
+        ),
+        (
+            "    session.releaseKey(id, target.target.generation, record)\n",
+            "",
+            "a software key did not go up: [\"b  false false\"]",
+        ),
     ];
     let seeded = seeds
         .iter()
@@ -84,6 +95,7 @@ fn a_held_key_repeats_until_it_ends_or_its_surface_goes() {
     let refused = refused.collect::<Vec<_>>();
     assert_eq!(passed.trim(), "KEY_REPEAT_PASSED");
     for (output, failure) in refused {
-        assert_eq!(output.trim(), format!("FAIL: {failure}"));
+        let failure = format!("FAIL: {failure}");
+        assert!(output.trim().starts_with(&failure), "{output}");
     }
 }

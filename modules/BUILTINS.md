@@ -70,6 +70,10 @@ component App:
   `page.platform == "web" && wide` keeps the content in every build. Put
   `if wide:` inside the platform `if` instead.
 
+  `exact test`, `exact open` and `exact verify` answer `"web"` on every
+  machine. [`exact test --target ios`](../docs/site/pages/testing.md#run-the-tests-as-another-platform)
+  answers `"ios"`.
+
 `exact check` accepts every field below on iOS, Android, macOS, Linux and
 Windows, but a host returns a fixed value for a field it does not measure.
 The tables name the hosts that measure each field. The web refuses a field
