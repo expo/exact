@@ -509,3 +509,72 @@ fn label_click_must_begin_and_end_outside_the_control() {
     }
     window.close();
 }
+
+/// Runs GTK until `ready` finds something.
+fn until<T>(ready: impl Fn() -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(found) = ready() {
+            return found;
+        }
+        assert!(Instant::now() < deadline);
+        glib::MainContext::default().iteration(false);
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+#[allow(deprecated)] // `GtkFileDialog` opens this window where no portal answers.
+fn a_failed_import_leaves_the_file_button_ready_for_another_try() {
+    use gtk4::{gio, FileChooserDialog, ResponseType};
+    let source = NARROW
+        .replace("change=picked", "change=picked error=failed")
+        .replace(
+            "  action narrow:",
+            "  action failed(message: string):\n    log = log + message\n  action narrow:",
+        );
+    let plan = contract::compile(&source).unwrap();
+    let links = api::desktop_links();
+    let mut host: Host = Host::boot_product(plan, "/", (), (), (400, 500), links).unwrap();
+    host.frame().unwrap();
+    let mut staged = input::Pickers::default();
+    let frame = staged.stage(controls(&host), 0);
+    let attach = frame.iter().find(|c| c.files.is_some()).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let field = forms::picker::Field::new(attach.target, tx.clone());
+    let parent = Window::new();
+    parent.set_child(Some(&field.button));
+    field.update(attach, attach.picker.as_ref().unwrap());
+    parent.present();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("one.txt");
+    let mut store = forms::files::Store::default();
+    let caption = |text: &str| (field.button.label()? == text).then_some(());
+    for (title, log) in [("Attach", "Waitingcopy-failed"), ("one.txt", "one.txt")] {
+        std::fs::write(&path, "1").unwrap();
+        field.button.emit_clicked();
+        let dialog = until(|| {
+            let mut windows = Window::list_toplevels().into_iter();
+            windows.find_map(|w| w.downcast::<FileChooserDialog>().ok())
+        });
+        let file = gio::File::for_path(&path);
+        dialog.set_file(&file).unwrap();
+        // The dialog reads the folder before it selects the file.
+        until(|| (dialog.files().n_items() == 1).then_some(()));
+        if title == "Attach" {
+            std::fs::remove_file(&path).unwrap();
+        }
+        dialog.response(ResponseType::Accept);
+        // The worker gets the answer of the dialog and then the finished copy.
+        for _ in 0..2 {
+            let Action::Files(job) = until(|| rx.try_recv().ok()) else {
+                panic!("missing selection")
+            };
+            store.handle(*job, &tx, None, &mut host).unwrap();
+        }
+        host.frame().unwrap();
+        until(|| caption(title));
+        assert!(controls(&host).iter().any(|c| c.title == log), "{log}");
+    }
+    glib::MainContext::default().block_on(native::destroy(&parent));
+}

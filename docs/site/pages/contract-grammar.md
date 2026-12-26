@@ -1091,6 +1091,25 @@ On macOS, a file input is a button with the title from `aria-label`, or "Choose 
 
 A file input passes a list of `Picked` records to its `change` action. To add a file your app already holds to the same list, supply all seven fields. For example, `Picked(path="app:/tmp/a.jpg", name="a.jpg", type="image/jpeg", size=42000, width=some(640), height=some(480), duration=none)` describes a photo.
 
+On Linux, a file input can have an `error` action. It runs once when the files that a person chose could not be copied, for example because one of them is gone, and gets the message `"copy-failed"`. The app gets none of the files, `input` and `change` do not run, and the button keeps its title. Without an `error` action, the window shows a message instead. `exact check` refuses `error` on a file input for every other host.
+
+```contract
+component App:
+  state names: string[] = []
+  state problem = ""
+  action loaded(files: Picked[]):
+    names = files.slice(0, 100).map(f => f.name)
+    problem = ""
+  action failedImport(message: string):
+    problem = "Could not import the files. Try again."
+  view:
+    column:
+      input type="file" multiple aria-label="Import" change=loaded error=failedImport
+      text problem
+      for name in names key=name:
+        text name
+```
+
 Give the size in bytes, dimensions in pixels and duration in seconds. Use `none` for unknown dimensions or duration. Building or updating a `Picked` record does not read the file or grant access to it.
 
 List methods leave the original list unchanged. Use `xs.concat([x])`, `xs.append(x)`, `xs.prepend(x)` or `xs.toggle(x)` instead of a spread. `xs.prepend(x, 20)` and `xs.toggle(x, 20)` also keep at most the first 20 items.

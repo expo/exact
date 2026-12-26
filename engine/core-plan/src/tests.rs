@@ -848,6 +848,11 @@ fn image_errors_require_a_provider_and_an_image_target() {
     let mut driver = images;
     driver.property_mask |= IMAGE_ERRORS;
     let iframe = contract::compile(&source.replace("image \"", "iframe src=\"")).unwrap();
+    let file = source.replace(
+        "image \"https://example.com/photo.png\"",
+        "input type=\"file\" aria-label=\"Import\"",
+    );
+    let file = contract::compile(&file).unwrap();
     let canvas = source.replace("image \"", "canvas surface=meter() aria-label=\"");
     let canvas = contract::compile(&canvas).unwrap();
     for (host, links) in [
@@ -867,6 +872,13 @@ fn image_errors_require_a_provider_and_an_image_target() {
             inspect(&iframe).missing.get("handlers.error-target"),
             Some(&1)
         );
+        let gtk = host == AdmissionHost::Gtk;
+        let refused = inspect(&file).missing;
+        assert_eq!(refused.contains_key("handlers.file-error"), !gtk);
+        assert!(!refused.contains_key("handlers.error-target"));
+        assert!(crate::lists::repair_for("handlers.file-error")
+            .unwrap()
+            .contains("Only Linux"));
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
         assert_eq!(
             inspect(&canvas)

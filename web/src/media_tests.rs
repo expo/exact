@@ -115,6 +115,9 @@ fn fast_seek_needs_a_player() {
             "{findings}"
         );
     }
+    let listens = input.replace(r#" id="upload""#, r#" id="upload" error=start"#);
+    let (_, findings) = built(r#"other = "clip""#, &listens);
+    assert!(findings.contains("it reports no `error`"), "{findings}");
     let (html, findings) = built(r#"other = "clip""#, audio);
     assert!(html.contains("mediaSync("), "{findings}");
     assert!(!html.contains("mediaSeek"));
