@@ -1262,7 +1262,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `fieldset`, `legend` | A group of controls and its caption. Put `legend` directly inside `fieldset`. The group’s `disabled` setting applies to every control except those inside its first legend. | All five |
 | `input`, `textarea` | A field. `type` chooses its kind. | All five. [Controls on each host](controls.md) lists the types. |
 | `select`, `option` | A choice from a list. | All five |
-| `details`, `summary` | A section that opens and closes. The `summary` comes first, names the section and opens it. Keep the state with `open` and `toggle`, or omit both and the browser keeps it. | Web. On the other hosts, use a `button` that changes a state, and an `if`. |
+| `details`, `summary` | A section that opens and closes. The `summary` comes first, names the section and opens it. Keep the state with `open` and `toggle`. On the web you can omit both, and the browser keeps it. | Web and macOS. On the other hosts, use a `button` that changes a state, and an `if`. |
 | `progress` | A progress bar with `value`, or a spinner without it. | All five. `start` with `end` runs on iOS, macOS and Android. |
 
 ### Media and embedded content
@@ -1541,7 +1541,7 @@ Android accepts these events and does not send them. Linux sends only `keydown`,
 | `contextmenu` | Any element | | `PointerEvent` | All five. Android accepts it and does not send it. Only the web, iOS and macOS send the record. |
 | `dblclick` | Any element | | `TapEvent` | All five. The web and iOS need a matching `gesture`. macOS refuses the record. |
 | `longpress` | Any element | | | All five. The web and iOS need a matching `gesture`. |
-| `swipeleft`, `swiperight` | Any element | | | All five. The web and iOS need a matching `gesture`. |
+| `swipeleft`, `swiperight` | Any element | | | All five. The web, iOS and macOS need a matching `gesture`. |
 | `wheel` | Any element | | `WheelEvent` | Web, macOS |
 | `pan` | Any element | `dx: number`, `dy: number` | | Web, iOS, macOS, Android. Android refuses it beside `gesture`, `reorderFor`, `heightDragFor` or `transformDragFor`. |
 | `pancancel` | An element with `pan` | | | Web, iOS, macOS, Android |
@@ -1625,7 +1625,7 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 | `close`, `cancel` | `dialog` | | | All five |
 | `close` | `iframe` | | | macOS and Windows with a local document, `sandbox="allow-scripts"` and a `message` handler. |
 | `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS |
-| `toggle` | A `details` with `open` | | `ToggleEvent` | Web |
+| `toggle` | A `details` with `open` | | `ToggleEvent` | Web, macOS |
 | `navigate` | The root with `navigationKey` | `location: string` (optional; no call-site arguments) | | All five |
 | `historyswipe` | The root with `navigationKey` | | `HistorySwipeEvent` | macOS |
 | `beforeunload` | Any element | | | Web |
@@ -1651,8 +1651,8 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `message` | `canvas`, `iframe` | `data: string` | | macOS and Android accept it on a bare `canvas`. Web, iOS and Linux accept it on a `canvas` with a drawing module or a game. A macOS or Windows `iframe` needs local HTML or `data:text/html` with `sandbox="allow-scripts"`. A web `iframe` needs `allow-scripts allow-same-origin` and a configured `web_previews` origin. |
-| `navigate` | `iframe` | | `FrameNavigation` | Android. macOS with `sandbox=""` |
-| `currententrychange`, `navigatesuccess`, `navigateerror` | `iframe` | | `FrameNavigation` | Android |
+| `navigate` | `iframe` | | `FrameNavigation` | Android. Windows with a web page. macOS with `sandbox=""` |
+| `currententrychange`, `navigatesuccess`, `navigateerror` | `iframe` | | `FrameNavigation` | Android. Windows with a web page |
 | `newwindow` | `iframe` | | `FrameNewWindow` | None yet |
 | `download` | `iframe` | | `FrameDownload` | None yet |
 | `capture` | `iframe` | | `FrameCapture` | None yet |
@@ -1660,7 +1660,7 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 
 On Android, use `iframe id="credits" src="https://example.com/" width=300 height=200 load=loaded`. Omit `sandbox` or set `sandbox=""` to keep scripts off. Set `sandbox="allow-scripts"` to run the page’s JavaScript. The page scrolls inside its box. A failed request shows Android’s error page and leaves `loaded` uncalled. Call `reload("credits")` to try again.
 
-On Android, an `iframe` can be the page of a browser tab. Give it an `id`, keep its `src` at the first address and move it with commands. A new `src` starts a new page with an empty history.
+On Android and Windows, an `iframe` can be the page of a browser tab. Give it an `id`, keep its `src` at the first address and move it with commands. A new `src` starts a new page with an empty history.
 
 ```contract
 component App
@@ -1697,7 +1697,7 @@ component App
 | `navigateerror` | When a page fails to load. `e.error` is `NetworkError` for a failed request or an HTTP error status, `AbortError` after `stopLoading`, `InvalidStateError` when `traverseHistory` finds no entry, `NotSupportedError` for an address that has no host or is not HTTP, HTTPS or `about:blank`, and `crashed` when the page’s process ends. `e.message` gives the reason. |
 | `navigate` | When someone presses a link that opens in the page. `e.destination` is the link and `e.url` the page that holds it. The page goes there without waiting for the action, and `exact check` refuses `preventDefault()` in the action. |
 
-Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. Android leaves the other fields empty.
+Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On Windows, `exact check` refuses these events on a document of the app. Both platforms leave the other fields empty.
 
 On macOS, `navigate=` requires a passive frame with `sandbox=""` and no `message=` or `close=` handler. When someone clicks an HTTP or HTTPS link that targets the same frame, the action receives the link in `e.destination`. The frame blocks the navigation even without `preventDefault()`. The message stays visible and the committed URL in `e.url` stays `about:blank`. To open the link in the default browser, call `openURL` in the action.
 

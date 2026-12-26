@@ -355,8 +355,21 @@ const FIELDS: &[&str] = &[
 const EVENTS: &[EventKind] = {
     use EventKind::*;
     &[
-        Press, Navigate, Reachend, Hover, Input, Change, Submit, Load, Error, Close, Cancel,
+        Press,
+        Navigate,
+        Reachend,
+        Hover,
+        Input,
+        Change,
+        Submit,
+        Load,
+        Error,
+        Close,
+        Cancel,
         Message,
+        Currententrychange,
+        Navigatesuccess,
+        Navigateerror,
     ]
 };
 

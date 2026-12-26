@@ -25,7 +25,7 @@ pub(crate) use pages::page_helpers;
 pub(crate) use pages::row as paginated_row;
 pub(crate) use platform_sources::{
     guard_sources, guards_read, guards_wait, omit_unread_viewport, platform, platforms,
-    renumber_guards, subscription_only, viewport_placeholder,
+    renumber_guards, steps_in_use, subscription_only, viewport_placeholder,
 };
 use platform_sources::{viewport_size, VIEWPORT_PLACEHOLDER_REFUSAL};
 pub(crate) use topology::paint_guard;
@@ -754,6 +754,7 @@ pub(crate) fn wire(
         let args = args.collect::<Checked<Vec<_>>>()?.join(",");
         asked += &format!("{id}:()=>[{args}],");
     }
+    runtime = crate::live_replies::reopen(plan, runtime)?;
     if !asked.is_empty() {
         let current = crate::live_replies::current(plan).replace("/*asked*/", &asked);
         runtime = runtime.replace("prepared=view()", "$settled();prepared=view()");
@@ -1124,6 +1125,13 @@ pub(crate) fn keyed(plan: &Plan) -> bool {
                     .iter()
                     .any(|arg| !crate::bindings::settled(plan, plan.arg(arg).expr, None));
             }
+            // A stream also follows what other resources and mutations answer.
+            if plan.facts.replies.streams(row.name)
+                && !(row.args.iter())
+                    .all(|arg| crate::bindings::settled(plan, plan.arg(arg).expr, None))
+            {
+                return true;
+            }
             let Some(fetch) = plan.fetch_named(plan.str(row.source)) else {
                 return false;
             };
@@ -1164,6 +1172,15 @@ fn request_context(row: &exact_plan::ResourcesRow) -> String {
     crate::control_emission::optional(row.context != 0, || format!("context:{},", row.context))
 }
 
+/// What a reply holds. A stream can start as `none`, which its events never are.
+fn event_type(plan: &Plan, row: &exact_plan::ResourcesRow, source: usize) -> exact_plan::TypesId {
+    if plan.facts.replies.streams(row.name) {
+        plan.source(plan.fetches[source].source).ty
+    } else {
+        row.ty
+    }
+}
+
 pub(crate) fn scalar_row(
     plan: &Plan,
     row: &exact_plan::ResourcesRow,
@@ -1195,11 +1212,7 @@ pub(crate) fn scalar_row(
         crate::mutation::resource_gate(&gates, &initial),
         decode(
             plan,
-            if plan.facts.replies.socket(row.name) {
-                plan.source(plan.fetches[source].source).ty
-            } else {
-                row.ty
-            },
+            event_type(plan, row, source),
             &selected(plan, plan.fetches[source].pointer, "v"),
             Some(plan.str(row.name)),
         )?,
@@ -1220,6 +1233,7 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
         "[[\"\",undefined]]".into()
     };
     let initial = resource(plan, &member)?;
+    let mut ty = member.ty;
     let (args, carrier, input, origin) = if crate::modules::resource(plan, row) {
         (
             arguments(plan, row)?,
@@ -1246,6 +1260,9 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
         let args = arguments(plan, row)?;
         let request = choose(plan.resource_pages.is_empty(), "requestFor", "pageRequest");
         let context = request_context(row);
+        if row.each.is_empty() {
+            ty = event_type(plan, row, source);
+        }
         (
             args,
             format!("{context}request:args=>{request}({source},args)"),
@@ -1260,7 +1277,7 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
         choose(row.each.is_empty(), initial.as_str(), "[]"),
         decode(
             plan,
-            member.ty,
+            ty,
             &input,
             Some(plan.str(row.name))
         )?,
