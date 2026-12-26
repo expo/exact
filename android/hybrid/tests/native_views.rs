@@ -1056,6 +1056,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/LayoutMotionStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SharedElementsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/MotionTransactionStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ExitMotionStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/KeyboardMotionStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/KeyboardDismissalStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollDragsStub.kt"))

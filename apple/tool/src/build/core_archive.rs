@@ -278,6 +278,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_text_ranges"),
         (true, "exact_range_frames"),
         (true, "exact_scroll_metrics"),
+        (true, "exact_swipe_toggles"),
         (true, "exact_text_language"),
         (true, "exact_key_routes"),
         (true, "exact_context_events"),
@@ -498,6 +499,7 @@ pub struct CoreArchivePlan {
     pub text_ranges: bool,
     pub range_frames: bool,
     pub scroll_metrics: bool,
+    pub swipe_toggles: bool,
     pub text_language: bool,
     pub root_settings: bool,
     /// A plan that opens a second window or scene and persists root state: its
@@ -652,6 +654,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.pane_choice, "exact_pane_choice"),
         (plan.range_frames, "exact_range_frames"),
         (plan.scroll_metrics, "exact_scroll_metrics"),
+        (plan.swipe_toggles, "exact_swipe_toggles"),
         (plan.text_language, "exact_text_language"),
     ])
 }
