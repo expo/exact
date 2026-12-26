@@ -26,7 +26,7 @@ The app it installs has its own bundle ID, `org.exact.skeleton.<app.id>.developm
 
 For a plain Swift provider in an [app-owned module](../../../@main/modules/AUTHORING.md), keep `exact dev ios` running. Changing a Contract label, an event handler or `app.ts` reuses the linked executable. Changing the Swift source links a new one.
 
-If you built the CLI from an Exact checkout, the first run also builds the module SDK from that checkout, which takes several minutes and needs Git. It compiles the app’s own Swift and `app.ts` first, so a mistake there ends the run before that work. Later runs reuse the module SDK until you change Exact’s own files, its revision, Xcode, Rust or the CLI. Your app’s files and an uncommitted change in the `docs` folder leave it as it is. Exact keeps one module SDK per checkout, in `~/.cache/exact3/ios-development/modules`, until the checkout is gone.
+If you built the CLI from an Exact checkout, the first run also builds the module SDK from that checkout, which takes several minutes and needs Git. It compiles the app’s own Swift and `app.ts` first, so a mistake there ends the run before that work. Later runs reuse the module SDK until you change Exact’s own files, its revision, Xcode, Rust or the CLI. Your app’s files and an uncommitted change in the `docs` folder leave it as it is. Exact keeps one module SDK per checkout, in the folder `.cache/exact3/ios-development/modules` of your home folder, until the checkout is gone.
 
 While it runs, press `I` to pick another Simulator, `l` to show the app's logs, `w` to open the web build and `q` to quit. The Simulator you pick is saved in `.exact/simulator` in the app's directory.
 
