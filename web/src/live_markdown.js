@@ -19,13 +19,14 @@ Promise.resolve().then(()=>WebAssembly.instantiate(Uint8Array.from(atob('/*reade
     if(turn(()=>{})!=='Accepted')readerUnavailable();
   }).catch(readerUnavailable);
 // The part of a text that the reader takes: all of it, or its whole lines within the bytes of
-// the limit, without the blank lines at their end. A first line over the limit leaves none.
+// the limit, without the blank lines at their end. Undefined when only blank lines fit.
 function readerPart(text,limit){
   const {read}=new TextEncoder().encodeInto(text,new Uint8Array(limit));
   if(read===text.length)return text;
   let end=text.lastIndexOf('\n',read);
   for(let at;(at=end-(text[end-1]==='\r'))>0&&text[at-1]==='\n';)end=at-1;
-  if(end>0)return text.slice(0,end);
+  const part=text.slice(0,Math.max(end,0));
+  if(part.trim())return part;
 }
 // The rest of a text over the limit, as its source. The line break before it ends the last
 // line above, so a selection across both has it. A table ends without one.
@@ -66,10 +67,9 @@ function patchMarkdown(node,{text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*at
   if(children&&part.length<text.length/*editor{*/&&links!==1/*}else{*//*}editor*/)pushRest(children,text,part.length,key);
   /*editor{*/if(children&&links===1){
     const caption=readerCaption(children).trim().split('\n',1)[0];
-    node.title=caption;
     if(caption||part===text){
       node._rows=node._ranges=null;
-      node.textContent=caption;
+      node.title=caption;node.textContent=caption;
       return;
     }
     // No line within the limit has words.
@@ -86,7 +86,8 @@ function patchMarkdown(node,{text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*at
       a.onkeydown=e=>{if(e.key==='Enter')e.stopPropagation()};
     }/*}else{*//*}editor*/
   }else{
-    node._rows=null;
+    node._rows=null;/*editor{*/
+    if(links===1)node.removeAttribute('title');/*}else{*//*}editor*/
     if(node.firstElementChild||node.textContent!==text)node.textContent=text;
   }
 }

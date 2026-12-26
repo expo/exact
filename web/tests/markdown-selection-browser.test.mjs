@@ -787,7 +787,7 @@ test.each(engines)('%s: Markdown is formatted up to its limit in bytes, and the 
   const app=mkdtempSync(join(tmpdir(),'exact-long-markdown-')),out=join(app,'site');
   // Fills `limit` bytes, with `end` as the last of them.
   const fill=(limit,end)=>'p'.repeat(limit-end.length-1)+'\n'+end;
-  const windows=fill(16384,'a\r\n\r\n\r\n')+'z';
+  const windows=fill(16384,'a\r\n\r\n\r\n')+'z',blank='\r\n'+'b'.repeat(16384);
   let browser,server;
   try{
     writeFileSync(join(app,'app.json'),JSON.stringify({name:'Notes',app:{name:'Notes',id:'dev.exact.notes'},
@@ -800,6 +800,8 @@ test.each(engines)('%s: Markdown is formatted up to its limit in bytes, and the 
     open = true
   action windows:
     body = ${JSON.stringify(windows).replaceAll('\\r','\\u000d')}
+  action blank:
+    body = ${JSON.stringify(blank).replaceAll('\\r','\\u000d')}
   action pick(s: Selection):
     selected = s.start.toString() + "/" + s.end.toString() + " " + s.text
   view:
@@ -811,6 +813,7 @@ test.each(engines)('%s: Markdown is formatted up to its limit in bytes, and the 
       text body testId="table" markup="markdown" data-markdown-tables="true"
       text body testId="preview" markup="markdown" data-markdown-preview="true"
       button "Windows" press=windows
+      button "Blank" press=blank
       text selected testId="selected"
 `);
     const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
@@ -874,6 +877,10 @@ test.each(engines)('%s: Markdown is formatted up to its limit in bytes, and the 
     expect(await cells()).toEqual([401,800]);
     await put('|'+'a|'.repeat(300)+'\n|'+'-|'.repeat(300)+'\n'+'|x|\n'.repeat(300));
     expect(await cells()).toEqual([301,300]);
+    // Two tables of 201 filled rows with 200 cells pass the limit of 65,536 together.
+    const wide='|'+'a|'.repeat(200)+'\n|'+'-|'.repeat(200)+'\n'+'|x|\n'.repeat(200);
+    await put(wide+'\n'+wide);
+    expect(await cells()).toEqual([402,200*200+200]);
 
     // The break before the rest is outside a table and the marker of an item.
     const tail=node=>node.evaluate(n=>[n.querySelector('table')?.textContent,n.lastElementChild.textContent]);
@@ -884,10 +891,17 @@ test.each(engines)('%s: Markdown is formatted up to its limit in bytes, and the 
     // Blank lines at the limit belong to the rest, also with CRLF.
     await page.getByRole('button',{name:'Windows'}).click();
     expect((await tail(live))[1]).toBe('\r\n\r\nz');
-    // A preview without words before the limit shows the source.
+    // A blank line is no part to format.
+    await page.getByRole('button',{name:'Blank'}).click();
+    expect(await live.evaluate(n=>[n.childElementCount,n.textContent.slice(0,3)])).toEqual([0,'\r\nb']);
+    // A preview without words before the limit shows the source and has no title.
+    const preview=page.getByTestId('preview');
     for(const start of ['\n','```\n']){
+      await put('Title');
+      expect(await preview.getAttribute('title')).toBe('Title');
       await put(start+'b'.repeat(65536));
-      expect((await text(page.getByTestId('preview'))).slice(0,start.length+1)).toBe(start+'b');
+      expect((await text(preview)).slice(0,start.length+1)).toBe(start+'b');
+      expect(await preview.getAttribute('title')).toBe(null);
     }
     expect(errors).toEqual([]);
   }finally{
