@@ -772,7 +772,7 @@ fn ios_literal_admission_admits_hr_form_controls_textarea_rows_and_fixed_forma_t
 }
 
 #[test]
-fn uikit_selects_only_the_declared_press_cues() {
+fn an_apple_host_selects_only_the_declared_press_cues() {
     let src = r#"component App:
   state heavy = false
   view:
@@ -781,11 +781,14 @@ fn uikit_selects_only_the_declared_press_cues() {
     let compile = |cue: &str| contract::compile(&src.replace("CUE", cue)).unwrap();
     for first in ["impact-heavy", "selection"] {
         let plan = compile(&format!(r#"(heavy ? "{first}" : "selection")"#));
-        let links = exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
-        assert!(links.contains("PaintOp::press_haptic(1)"));
-        let heavy = links.contains("PaintOp::press_haptic(5)");
-        assert_eq!(heavy, first == "impact-heavy");
-        assert!(exact_core_link::emit_appkit(&plan, false, false, true, false).is_err());
+        for links in [
+            exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap(),
+            exact_core_link::emit_appkit(&plan, false, false, true, false).unwrap(),
+        ] {
+            assert!(links.contains("PaintOp::press_haptic(1)"));
+            let heavy = links.contains("PaintOp::press_haptic(5)");
+            assert_eq!(heavy, first == "impact-heavy");
+        }
     }
     let quiet = compile(r#""none""#);
     let links = exact_core_link::emit_uikit(&quiet, false, false, false, false).unwrap();
