@@ -51,7 +51,7 @@ fn place(view: &View, event: &gdk::Event) -> Option<[f32; 2]> {
     let (left, top) = native.surface_transform();
     let at = graphene::Point::new((x - left) as f32, (y - top) as f32);
     let at = native.compute_point(view, &at)?;
-    let [x, y, ..] = view.imp().drawn.get();
+    let [x, y, ..] = view.imp().placed.get();
     Some([at.x() - x, at.y() - y])
 }
 

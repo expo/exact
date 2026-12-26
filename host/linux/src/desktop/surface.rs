@@ -318,8 +318,8 @@ pub(super) struct ViewData {
     live: OnceCell<Rc<Live>>,
     size: Cell<(i32, i32)>,
     snapped: Cell<bool>,
-    /// Where the last picture went.
-    drawn: Cell<[f32; 4]>,
+    /// Where the picture goes in this view, in points.
+    placed: Cell<[f32; 4]>,
     signals: RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>,
 }
 
@@ -355,8 +355,10 @@ impl WidgetImpl for ViewData {
             let weak = view.downgrade();
             let painted = clock.connect_after_paint(move |clock| {
                 let Some(view) = weak.upgrade() else { return };
-                // It also does when a scroller moves the canvas.
-                if view.imp().drawn.get() != view.imp().bounds() {
+                // It also does when a scroller moves the canvas. One request for each place is
+                // enough: a canvas that nobody sees is not drawn for it.
+                let bounds = view.imp().bounds();
+                if view.imp().placed.replace(bounds) != bounds {
                     view.queue_draw();
                 }
                 if view.imp().snapped.replace(false) {
@@ -407,7 +409,7 @@ impl WidgetImpl for ViewData {
         // The scale can change without a new layout.
         self.resize();
         let bounds = self.bounds();
-        self.drawn.set(bounds);
+        self.placed.set(bounds);
         if let Some(picture) = self.live().and_then(|live| live.picture.borrow().clone()) {
             let [x, y, w, h] = bounds;
             frame.append_texture(&picture, &graphene::Rect::new(x, y, w, h));
