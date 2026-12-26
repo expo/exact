@@ -96,6 +96,18 @@ impl ExactApp {
         self.wake_siblings(origin_session);
     }
 
+    /// Wake one window that is registered and not closed.
+    pub fn wake_window(&self, session_id: u64) {
+        let waker = {
+            let windows = self.windows.lock().expect("ExactApp windows lock poisoned");
+            windows.get(&session_id).map(|reg| reg.waker.clone())
+        };
+        // As in `wake_siblings`, no callback runs under the lock.
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+
     // Collect, unlock, then wake: no callback runs under the `windows` lock.
     pub(crate) fn wake_siblings(&self, origin_session: u64) {
         let siblings: Vec<Arc<WindowWaker>> = {

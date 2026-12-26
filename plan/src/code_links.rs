@@ -112,10 +112,12 @@ pub struct Archive {
     pub text_language: bool,
     /// Resolve the colour roles that follow `accent-color`.
     pub accent_roles: bool,
+    /// Show the design in the modes of its axes.
+    pub theme_modes: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 18] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 19] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -135,6 +137,7 @@ impl Archive {
             (&mut self.run_room, "+run-room"),
             (&mut self.text_language, "+text-language"),
             (&mut self.accent_roles, "+accent-roles"),
+            (&mut self.theme_modes, "+theme-modes"),
         ]
     }
 
@@ -164,6 +167,7 @@ impl Archive {
             RUN_ROOM => self.run_room,
             TEXT_LANGUAGE => self.text_language,
             ACCENT_ROLES => self.accent_roles,
+            THEME_MODES => self.theme_modes,
             _ => true,
         }
     }
@@ -243,6 +247,9 @@ pub const TEXT_LANGUAGE: &str = "// text language\n";
 
 /// Fixed products only keep room beside a run when an element inside a paragraph has padding.
 pub const RUN_ROOM: &str = "// room beside runs\n";
+
+/// Fixed products only keep a mode on each box when the design has axes.
+pub const THEME_MODES: &str = "// theme modes\n";
 
 /// A plan with `setLocale` changes its language and keeps the choice.
 pub const LOCALE_CHOICE: &str = "// language choice\n";

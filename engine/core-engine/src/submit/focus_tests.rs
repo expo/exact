@@ -534,6 +534,7 @@ fn a_canvas_asks_for_the_keyboard_while_its_input_mode_is_text() {
     column
       button "Type" press=toggle testId="toggle"
       canvas tabindex=0 inputmode=(typing ? "text" : "none") keydown=hear testId="bound"
+      canvas tabindex=0 inputmode="text" keyup=hear testId="release"
       canvas tabindex=0 inputmode="text" testId="deaf"
       canvas tabindex=0 keydown=hear testId="plain"
       view tabindex=0 keydown=hear testId="box"
@@ -549,6 +550,7 @@ fn a_canvas_asks_for_the_keyboard_while_its_input_mode_is_text() {
     };
     for typing in [false, true, false] {
         assert_eq!(asks(&mut host, "bound"), typing);
+        assert!(asks(&mut host, "release"));
         for id in ["deaf", "plain", "box"] {
             assert!(!asks(&mut host, id), "{id}");
         }

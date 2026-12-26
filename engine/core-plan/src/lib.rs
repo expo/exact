@@ -67,6 +67,8 @@ pub use exact_core_eval::{untyped, ReadSite, Trap};
 pub use paint::{named_animations, parse_keyframe_animation};
 mod field;
 pub mod icons;
+#[cfg(exact_theme_modes)]
+pub mod modes;
 pub use field::style_refusal;
 pub mod live_time;
 mod panels;

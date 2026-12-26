@@ -51,6 +51,10 @@ const SYSTEM: [u32; 2] = [0x0088ffff, 0x0091ffff];
 const APPKIT: bool = cfg!(exact_host_appkit);
 
 fn open(app: &str) -> (CoreEngine, Snapshot) {
+    open_plan(contract::compile(app).unwrap())
+}
+
+fn open_plan(plan: exact_plan::Plan) -> (CoreEngine, Snapshot) {
     let inputs = HostInputs {
         viewport: Viewport {
             width: 390.,
@@ -72,8 +76,7 @@ fn open(app: &str) -> (CoreEngine, Snapshot) {
             ..exact_core_link::dynamic_images(StyleColumn::Ios)
         }
     };
-    let mut engine =
-        CoreEngine::product(contract::compile(app).unwrap(), 1, inputs, links).unwrap();
+    let mut engine = CoreEngine::product(plan, 1, inputs, links).unwrap();
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
     sync(&mut engine, &mut scene);
@@ -191,6 +194,36 @@ fn a_role_outside_every_accent_keeps_its_own_pair() {
     assert_eq!(fill(&mut engine, &scene, "fill"), SYSTEM);
     let share = SYSTEM.map(|c| c & !255 | 51);
     assert_eq!(fill(&mut engine, &scene, "wash"), share);
+}
+
+/// An `accent-color` that names a token takes the token's colour in the mode in force.
+#[test]
+fn a_mode_changes_the_accent_around_a_role() {
+    let dir = tempfile::tempdir().unwrap();
+    let design = "forma modes\n\naxes\n  look = plain | warm\n\ntheme\n  brand = #112233\n    when look=warm: #cc5500\n";
+    std::fs::write(dir.path().join("app.forma"), design).unwrap();
+    let app = dir.path().join("app.contract");
+    let source = r#"component App:
+  action warm:
+    setMode("look", "warm")
+  view:
+    main:
+      button "Warm" testId="warm" press=warm
+      text "Outside" testId="outside" color="AccentColor"
+      column accent-color="brand":
+        text "Inside" testId="text" color="AccentColor"
+        view testId="fill" height=20 background-color="AccentColor"
+"#;
+    std::fs::write(&app, source).unwrap();
+    let (mut engine, mut scene) = open_plan(contract::compile_path(&app).unwrap());
+    for (mode, accent) in [("plain", [0x112233ff; 2]), ("warm", [0xcc5500ff; 2])] {
+        if mode == "warm" {
+            press(&mut engine, &mut scene, "warm");
+        }
+        assert_eq!(text(&mut engine, &scene, "text"), accent, "{mode}");
+        assert_eq!(fill(&mut engine, &scene, "fill"), accent, "{mode}");
+        assert_eq!(text(&mut engine, &scene, "outside"), SYSTEM, "{mode}");
+    }
 }
 
 /// The colour that a design gives `AccentColor` stands outside every scope, and a scope wins.
