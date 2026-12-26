@@ -37,6 +37,9 @@ pub(super) struct Placement {
     resume_at_clip: bool,
     /// AppKit can reuse mounted rows when it measures the next nearest reveal.
     pub(super) nearest: bool,
+    /// The row that a smooth reveal is on its way to. It stays mounted, so the host can follow it
+    /// when heights measured on the way move it.
+    pub(super) goal: Option<Rc<str>>,
     #[cfg(exact_host_appkit)]
     top: Option<f32>,
     /// The offset an acknowledgement observed: its echo starts nothing.
@@ -103,6 +106,7 @@ impl Placement {
         self.other.set(0.);
         self.revealed = true;
         self.directed = true;
+        self.goal = None;
         self.nearest = cfg!(exact_host_appkit) && nearest;
     }
 }
@@ -448,6 +452,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             Origin::Layout
         };
         placement.nearest &= origin == Origin::Directed;
+        if cfg!(exact_host_appkit) && live {
+            placement.goal = None;
+        }
         placement.directed = false;
         placement.resume_at_clip = false;
         let before = placement.unapplied();
@@ -487,6 +494,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             placement.echo = Some(ack.offset);
         }
         placement.planner.acknowledge(ack);
+        if ack.sequence == 0
+            && !cfg!(exact_host_appkit)
+            && placement.planner.gesture_epoch().is_some()
+        {
+            // A person takes the list elsewhere. The end of a gesture from before the reveal
+            // does not.
+            placement.goal = None;
+        }
         // A host that chose another shift may not move or report again.
         // Prepare the rows it shows once they leave the quiet travel.
         let shown = ack.offset + placement.unapplied();
