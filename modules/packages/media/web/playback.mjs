@@ -6,7 +6,7 @@
 export const PACKAGE_ID = "@exact/media";
 export const SLICE_NAME = "playback";
 export const MAX_SECONDS = 10 * 60;
-const RATE = 16000;
+const RATE = 44100;
 const PEAKS_PER_SECOND = 100;
 const PERIOD_MS = 60;
 
@@ -14,10 +14,14 @@ function unavailable(message) {
   return Object.assign(new Error(`playbackLevel ${message}`), {code: "Unavailable"});
 }
 
-async function peaksOf(source, seconds, signal) {
-  // A browser cannot tell the length of its own recording before it has played it.
-  if (seconds > MAX_SECONDS && !(seconds === Infinity && source.startsWith("blob:")))
+function checkLength(seconds) {
+  if (seconds > MAX_SECONDS)
     throw unavailable(`reads a sound of at most ${MAX_SECONDS / 60} minutes, and no live stream`);
+}
+
+async function peaksOf(source, seconds, signal) {
+  // Chromium gives its own recordings an endless length until they have played.
+  if (seconds !== Infinity || !source.startsWith("blob:")) checkLength(seconds);
   let decoded;
   try {
     const response = await fetch(source, {signal});
@@ -26,18 +30,29 @@ async function peaksOf(source, seconds, signal) {
   } catch (cause) {
     throw unavailable(`could not read ${source}. Another site has to allow it with CORS (${cause.message})`);
   }
+  checkLength(decoded.duration);
   const size = RATE / PEAKS_PER_SECOND;
+  const channels = Array.from({length: decoded.numberOfChannels}, (_, i) => decoded.getChannelData(i));
   const peaks = new Float32Array(Math.ceil(decoded.length / size));
-  for (let channel = 0; channel < decoded.numberOfChannels; channel++) {
-    const samples = decoded.getChannelData(channel);
-    for (let at = 0; at < peaks.length; at++) {
-      let peak = peaks[at];
-      for (let i = at * size, end = Math.min(i + size, samples.length); i < end; i++)
-        peak = Math.max(peak, Math.abs(samples[i]));
-      peaks[at] = peak;
+  for (let at = 0; at < peaks.length; at++) {
+    // The page stays responsive between two parts of ten seconds.
+    if (at % (10 * PEAKS_PER_SECOND) === 0) {
+      await new Promise(done => setTimeout(done));
+      signal.throwIfAborted();
     }
+    for (const samples of channels)
+      for (let i = at * size, end = Math.min(i + size, samples.length); i < end; i++)
+        peaks[at] = Math.max(peaks[at], Math.abs(samples[i]));
   }
   return peaks;
+}
+
+/** Starts to read a file; `peaks` or `failure` is set later. */
+function startRead(source, seconds) {
+  const control = new AbortController(), read = {source, stop: () => control.abort()};
+  peaksOf(source, seconds, control.signal)
+    .then(peaks => { read.peaks = peaks; }, failure => { read.failure = failure; });
+  return read;
 }
 
 /** The peak of the last period before the player's time, at the element's own volume. */
@@ -54,24 +69,28 @@ export function createPlaybackSession(context = {}) {
     const root = context.root ?? document;
     // In a row or a page of `routes`, the element's id is the name, "@" and a key.
     const playing = () => [...root.querySelectorAll("audio")].find(sound =>
-      !sound.paused && !sound.ended && (sound.id === id || sound.id.startsWith(id + "@")));
-    let source, peaks, failure, last;
-    while (!signal.aborted) {
-      const sound = playing();
-      let level = 0;
-      if (sound?.readyState) {
-        if (source !== sound.currentSrc) {
-          const read = source = sound.currentSrc;
-          peaks = failure = undefined;
-          peaksOf(read, sound.duration, signal).then(
-            value => { if (read === source) peaks = value; },
-            error => { if (read === source) failure = error; });
+      !sound.paused && (sound.id === id || sound.id.startsWith(id + "@")));
+    let read, last, time, still = 0;
+    try {
+      while (!signal.aborted) {
+        const sound = playing();
+        const source = sound?.readyState ? sound.currentSrc : undefined;
+        // A pause ends an unfinished read and keeps a finished one.
+        if (source !== read?.source && (source || !read.peaks)) {
+          read?.stop();
+          read = source && startRead(source, sound.duration);
         }
-        if (failure) throw failure;
-        if (peaks && !sound.muted) level = levelAt(sound, peaks);
+        if (read?.failure) throw read.failure;
+        // A player that waits for data is not paused, but its time stands still. WebKit's `readyState`
+        // does not tell.
+        still = sound?.currentTime === time ? still + 1 : 0;
+        time = sound?.currentTime;
+        const level = source && read.peaks && !sound.muted && still < 4 ? levelAt(sound, read.peaks) : 0;
+        if (level !== last) yield last = level;
+        await nextLook(root, signal, playing() ? PERIOD_MS : 0);
       }
-      if (level !== last) yield last = level;
-      await nextLook(root, signal, playing() ? PERIOD_MS : 0);
+    } finally {
+      read?.stop();
     }
   }
   return {packageId: PACKAGE_ID, sliceName: SLICE_NAME, playbackLevel};

@@ -14,18 +14,18 @@ const microphone = {...manifest, grants: ['media.microphone']};
 /** The level of each second of a test sound. */
 const loudness = [0.5, 0.5, 0.1, 0.1, 0.8, 0.8];
 
-/** A tone of 440 Hz whose level changes by the second, as 16-bit PCM. */
-function wav(rate, levels) {
-  const samples = rate * levels.length, out = Buffer.alloc(44 + samples * 2);
+/** A tone whose level changes by the second, as 16-bit PCM. Only the last channel has it. */
+function wav(rate, levels, hertz = 440, channels = 1) {
+  const samples = rate * levels.length, frame = 2 * channels, out = Buffer.alloc(44 + samples * frame);
   out.write('RIFF', 0);
-  out.writeUInt32LE(36 + samples * 2, 4);
+  out.writeUInt32LE(36 + samples * frame, 4);
   out.write('WAVEfmt ', 8);
-  [16, 1 | 1 << 16, rate, rate * 2, 2 | 16 << 16].forEach((word, i) => out.writeUInt32LE(word, 16 + i * 4));
+  [16, 1 | channels << 16, rate, rate * frame, frame | 16 << 16].forEach((word, i) => out.writeUInt32LE(word, 16 + i * 4));
   out.write('data', 36);
-  out.writeUInt32LE(samples * 2, 40);
+  out.writeUInt32LE(samples * frame, 40);
   for (let i = 0; i < samples; i++) {
     const level = levels[Math.floor(i / rate)];
-    out.writeInt16LE(Math.round(32767 * level * Math.sin(2 * Math.PI * 440 * i / rate)), 44 + i * 2);
+    out.writeInt16LE(Math.round(32767 * level * Math.sin(2 * Math.PI * hertz * i / rate)), 42 + (i + 1) * frame);
   }
   return out;
 }
@@ -33,7 +33,10 @@ function wav(rate, levels) {
 const sounds = {
   'note.wav': wav(44100, loudness),
   'phone.wav': wav(8000, loudness),
-  'next.wav': wav(44100, [0.3, 0.3, 0.3, 0.3, 0.3, 0.3]),
+  'high.wav': wav(44100, loudness, 10000),
+  'slow.wav': wav(44100, loudness),
+  'stalls.wav': wav(44100, Array(20).fill(0.5)),
+  'next.wav': wav(44100, [0.3, 0.3, 0.3, 0.3, 0.3, 0.3], 440, 2),
   'long.wav': wav(8000, Array(601).fill(0.5)),
 };
 
@@ -51,6 +54,7 @@ component App:
     paused = true
   action next:
     at = at + 1
+  action again:
     retry level
   action quiet:
     volume = 0.5
@@ -61,6 +65,7 @@ component App:
       audio [${names.map(name => `"${name}"`).join(', ')}].at(at) ?? "" id="note" paused=paused volume=volume muted=muted ended=halted
       button "Play" press=toggle
       button "Next" press=next
+      button "Again" press=again
       button "Quiet" press=quiet
       button "Mute" press=mute
       text level.toString() testId="level"
@@ -119,11 +124,15 @@ component Voice(note: Note):
       text level.toString() testId=note.id
 `;
 
-let work, other, servers = [], asked = [];
-/** Serves the files of `folder` and records what for the page asks for a sound. */
+let work, other, servers = [], asked = [], ended = 0;
+/**
+ * Serves the files of `folder` and records what for the page asks for a sound. The level's read of
+ * `slow.wav` never gets an answer. The player gets four seconds of `stalls.wav` and, for WebKit, its
+ * end.
+ */
 function serve(folder) {
   servers.push(Bun.serve({
-    hostname: '127.0.0.1', port: 0,
+    hostname: '127.0.0.1', port: 0, idleTimeout: 0,
     async fetch(request) {
       let {pathname} = new URL(request.url);
       if (pathname.endsWith('/')) pathname += 'index.html';
@@ -134,13 +143,23 @@ function serve(folder) {
         if (pathname.endsWith('.html')) headers['content-security-policy'] = policyOf(await file.text());
         return new Response(file, {headers});
       }
-      asked.push(request.headers.get('sec-fetch-dest'));
+      const kind = request.headers.get('sec-fetch-dest');
+      asked.push(kind);
+      if (kind === 'empty' && pathname.includes('slow'))
+        return new Promise(done => request.signal.addEventListener('abort', () => {
+          ended++;
+          done(new Response(''));
+        }));
       const bytes = await file.bytes(), range = /bytes=(\d+)-(\d*)/.exec(request.headers.get('range') ?? '');
       headers['accept-ranges'] = 'bytes';
       if (!range) return new Response(bytes, {headers});
       const from = Number(range[1]), to = Math.min(bytes.length - 1, Number(range[2] || bytes.length - 1));
       headers['content-range'] = `bytes ${from}-${to}/${bytes.length}`;
-      return new Response(bytes.subarray(from, to + 1), {status: 206, headers});
+      const held = 4 * 2 * 44100;
+      if (kind === 'empty' || !pathname.includes('stalls') || to < held || from > bytes.length - held)
+        return new Response(bytes.subarray(from, to + 1), {status: 206, headers});
+      const part = new ReadableStream({start: body => body.enqueue(bytes.subarray(from, Math.max(from + 1, held)))});
+      return new Response(part, {status: 206, headers});
     },
   }));
   return servers.at(-1).url;
@@ -183,7 +202,8 @@ async function open(engine, name) {
     for (const name of ['AudioContext', 'webkitAudioContext']) if (globalThis[name])
       globalThis[name] = class extends globalThis[name] { constructor(...args) { super(...args); globalThis.contexts++; } };
   });
-  await page.goto(serve(join(work, name)).href);
+  // WebKit holds `load` until a sound can play.
+  await page.goto(serve(join(work, name)).href, {waitUntil: 'domcontentloaded'});
   await page.locator('audio').first().waitFor({state: 'attached'});
   const press = name => page.getByRole('button', {name}).click();
   /** `[seconds, level]` pairs, read together until the player reaches `until`. */
@@ -242,8 +262,8 @@ for (const engine of engines) {
     await app.page.close();
   }, 60000);
 
-  test(`${engine}: a file of 8 kHz has a level, and a pause has none`, async () => {
-    expect(build('phone', player(['assets/phone.wav']))).toBe('');
+  test(`${engine}: a file of 8 kHz and a tone of 10 kHz have a level, and a pause has none`, async () => {
+    expect(build('phone', player(['assets/phone.wav', 'assets/high.wav']))).toBe('');
     const app = await open(engine, 'phone');
     await app.press('Play');
     matches(await app.follow(2));
@@ -251,6 +271,38 @@ for (const engine of engines) {
     await app.level(0);
     await app.press('Play');
     await app.level(0.1);
+    expect(reads()).toBe(1);
+    await app.press('Next');
+    await app.level(0.5);
+    matches(await app.follow(3));
+    await app.page.close();
+  }, 60000);
+
+  test(`${engine}: a view that goes, a pause and another file end an unfinished read`, async () => {
+    const until = async (asks, ends) => {
+      while (reads() < asks || ended < ends) await Bun.sleep(20);
+      expect([reads(), ended]).toEqual([asks, ends]);
+    };
+    expect(build('slow', meter.replace('assets/note.wav', 'assets/slow.wav'))).toBe('');
+    let app = await open(engine, 'slow');
+    ended = 0;
+    await app.press('Play');
+    await until(1, 0);
+    await app.press('Hide');
+    await until(1, 1);
+    await app.press('Hide');
+    await until(2, 1);
+    await app.press('Play');
+    await until(2, 2);
+    await app.page.close();
+    expect(build('switch', player(['assets/slow.wav', 'assets/note.wav']))).toBe('');
+    app = await open(engine, 'switch');
+    ended = 0;
+    await app.press('Play');
+    await until(1, 0);
+    await app.press('Next');
+    await app.level(0.5);
+    await until(2, 1);
     await app.page.close();
   }, 60000);
 
@@ -290,9 +342,26 @@ for (const engine of engines) {
       await app.page.waitForFunction(before => document.querySelector('audio').currentTime > before + 0.5, before);
       if (name === 'long') expect(reads()).toBe(0);
       await app.press('Next');
+      await app.press('Again');
       await app.level(0.5);
       await app.page.close();
     }
+  }, 60000);
+}
+
+// Firefox does not start a file that stops arriving.
+for (const engine of engines.filter(name => name !== 'firefox')) {
+  test(`${engine}: a sound that waits for its file is silent`, async () => {
+    expect(build('stalls', player(['assets/stalls.wav']))).toBe('');
+    const app = await open(engine, 'stalls');
+    await app.press('Play');
+    await app.level(0.5);
+    await app.level(0);
+    expect(await app.page.evaluate(() => {
+      const {paused, ended, currentTime} = document.querySelector('audio');
+      return [paused, ended, currentTime < 4.1];
+    })).toEqual([false, false, true]);
+    await app.page.close();
   }, 60000);
 }
 
@@ -373,6 +442,22 @@ test('a recording has a level, also while Chromium does not know its length', as
   await app.page.waitForFunction(() => document.querySelector('audio').duration === Infinity);
   await app.press('Play');
   await app.level(0.25);
+  const failed = text => app.page.waitForFunction(text =>
+    document.querySelector('[data-testid=failed]').textContent === text, text);
+  // Ten minutes and a second of silence, with the length that Chromium gives a recording.
+  const long = await app.page.evaluate(header => {
+    Object.defineProperty(HTMLMediaElement.prototype, 'duration', {get: () => Infinity});
+    return URL.createObjectURL(new Blob([new Uint8Array(header), new Uint8Array(601 * 16000)]));
+  }, [...sounds['long.wav'].subarray(0, 44)]);
+  await app.page.locator('input').fill(long);
+  await failed('failed');
+  // A file of the network without a length is a live stream.
+  await app.page.locator('input').fill(address);
+  await app.press('Again');
+  await failed('');
+  await app.page.locator('input').fill(new URL('slow.wav', other).href);
+  await failed('failed');
+  expect(reads()).toBe(0);
   await app.page.close();
 }, 60000);
 
@@ -397,6 +482,15 @@ component App:
     .map(file => readFileSync(join(work, name, file), 'utf8')).join('');
   expect(runtime('only')).toContain('signal, options');
   expect(runtime('recorder')).not.toContain('signal, options');
+  // A page that takes photos and records gets the combined file without this half.
+  const booth = recorder.replace('startAudioRecording from', 'startAudioRecording, takePhoto from')
+    .replace('  action', '  mutation still as shape string\n  action')
+    .replace('  view:', '  action photo:\n    send still = takePhoto()\n  view:')
+    .replace('      text', '      button "Photo" press=photo\n      text');
+  expect(build('booth', booth, {...manifest, grants: ['media.microphone', 'media.camera']})).toBe('');
+  expect(files('booth').sort()).toEqual(['audio.mjs', 'camera.mjs', 'media.mjs']);
+  const entry = readdirSync(join(work, 'booth/exact-pkg/media'), {recursive: true}).find(file => basename(file) === 'media.mjs');
+  expect(readFileSync(join(work, 'booth/exact-pkg/media', entry), 'utf8')).not.toMatch(/playback/i);
 });
 
 test('the build names an id that no audio has', () => {

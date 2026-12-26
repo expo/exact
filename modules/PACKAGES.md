@@ -1111,8 +1111,8 @@ component App:
 ```
 
 The level includes the element's `volume` and `muted`, but not the volume
-of the device. It is 0 at a pause and at the end. A slow view gets the
-latest value. In a list, give the `audio` of each row its own `id`, such as
+of the device. It is 0 at a pause, at the end and while the sound waits for
+its file. A slow view gets the latest value. In a list, give the `audio` of each row its own `id`, such as
 `id=note.id`.
 
 When a sound starts to play, the page also reads its file for the level. Until
