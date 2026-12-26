@@ -854,7 +854,11 @@ fn a_still_update_leaves_the_other_properties_of_its_element_moving() {
     for now in [0.25, 0.3, 0.5, 0.75] {
         let [(still, _), (beside, active)] = [4, 5].map(|node| s.sample_transform(node, now));
         assert_eq!([still[2], still[8]], [2., 2.], "the scale has landed");
-        assert_eq!([0, 3, 4].map(|i| still[i]), [0, 3, 4].map(|i| beside[i]), "at {now}");
+        assert_eq!(
+            [0, 3, 4].map(|i| still[i]),
+            [0, 3, 4].map(|i| beside[i]),
+            "at {now}"
+        );
         assert!(active && still[4] < 1.);
     }
     // The next update plays the scale, also from the element's first transition.
@@ -864,13 +868,20 @@ fn a_still_update_leaves_the_other_properties_of_its_element_moving() {
     pass(&mut s, 6, 2., [0.5, 0., 90.], 0.75);
     let (first, active) = s.sample_transform(6, 0.75);
     assert_eq!([first[2], first[3], first[4]], [2., 90., 0.5]);
-    assert!(!active, "the first transition of an element has nothing to play");
+    assert!(
+        !active,
+        "the first transition of an element has nothing to play"
+    );
     for node in [4, 6] {
         set(&mut s, node, Scale, 1., 0, 0.75);
         assert_eq!(s.sample_transform(node, 0.75).0[2], 2.);
     }
     s.sample_transform(4, 1.25);
     for node in [4, 6] {
-        assert_eq!(s.sample_transform(node, 1.25).0[2], 1.5, "the next one plays");
+        assert_eq!(
+            s.sample_transform(node, 1.25).0[2],
+            1.5,
+            "the next one plays"
+        );
     }
 }
