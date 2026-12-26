@@ -476,33 +476,37 @@ fn seeded_only_a_package_with_a_photo_recommends_its_decoders() {
 #[cfg(target_os = "linux")]
 #[test]
 fn seeded_the_debian_package_has_the_rust_providers() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let hello = super::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");
+    let (app, _, _) = super::compile(&hello, false, None).unwrap();
     let made = tempfile::tempdir().unwrap();
-    let library = "exact_module_meter.so";
-    for file in ["app", "app.exact", library] {
-        std::fs::write(made.path().join(file), file).unwrap();
+    let root = made.path();
+    fs::set_permissions(root, fs::Permissions::from_mode(0o2700)).unwrap();
+    let payload = ["app", "app.exact", "exact_module_meter.so"];
+    for name in payload {
+        let file = root.join(name);
+        fs::write(&file, name).unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
     }
-    let app = exact_linux_api::App {
-        id: "example.meter".into(),
-        name: "Meter".into(),
-        dev: false,
-        world: None,
-        regions: None,
-        workspace: None,
-        binding: None,
-        payload: None,
-        images: Default::default(),
-        vectors: Default::default(),
-        hint_delays: Default::default(),
-    };
-    let package = super::debian(made.path(), &app, "1", "libc6", false).unwrap();
-    let list = std::process::Command::new("dpkg-deb")
+    let package = super::debian(root, &app, "1", "libc6", false).unwrap();
+    let list = super::Command::new("dpkg-deb")
         .arg("--contents")
         .arg(package)
         .output()
         .unwrap();
+    assert!(list.status.success(), "{list:?}");
     let list = String::from_utf8(list.stdout).unwrap();
-    assert!(
-        list.contains(&format!("/example.meter/{library}")),
-        "{list}"
-    );
+    for name in payload {
+        assert!(list.contains(&format!("/{}/{name}\n", app.id)), "{list}");
+    }
+    for entry in list.lines() {
+        let mode = if entry.ends_with('/') {
+            "drwxr-xr-x"
+        } else if entry.ends_with("/app") {
+            "-rwxr-xr-x"
+        } else {
+            "-rw-r--r--"
+        };
+        assert!(entry.starts_with(mode), "{entry}");
+    }
 }

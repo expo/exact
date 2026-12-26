@@ -290,7 +290,7 @@ def item_codes(executable, searches):
 
 def build_provider(cli, root):
     output = subprocess.check_output(
-        [cli, "build", "linux", "--release", "--json"], cwd=root, text=True, timeout=900
+        [cli, "build", "linux", "--release", "--json"], cwd=root, text=True, timeout=900, umask=0o077
     )
     result = json.loads(output)["result"]
     assert result["host"]["runner"] == "exact-linux-provider"

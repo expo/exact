@@ -132,24 +132,6 @@ struct Sources {
 
 /// The Rust files that the build copies. A data crate with inputs of its own stays in its place.
 fn files(root: &Path, selected: &live::Selection, projector: bool) -> Result<Files, String> {
-    fn collect(root: &Path, dir: &Path, files: &mut Files) -> std::io::Result<()> {
-        for entry in fs::read_dir(root.join(dir))? {
-            let entry = entry?;
-            let rel = dir.join(entry.file_name());
-            let ty = entry.file_type()?;
-            if ty.is_dir() {
-                collect(root, &rel, files)?;
-            } else if ty.is_file() && rel.extension().is_some_and(|e| e == "rs") {
-                files.insert(rel, fs::read(entry.path())?);
-            } else {
-                return Err(std::io::Error::other(format!(
-                    "Expected local Rust sources under {}",
-                    dir.display()
-                )));
-            }
-        }
-        Ok(())
-    }
     let root = root.canonicalize().map_err(io)?;
     let mut files = Files::new();
     for part in ["data", "projector"] {
@@ -171,7 +153,17 @@ fn files(root: &Path, selected: &live::Selection, projector: bool) -> Result<Fil
         {
             return Err("The Linux SDK supplies the projector manifest. Keep only its Rust sources under projector/src.".into());
         }
-        collect(&root, &dir, &mut files).map_err(|e| e.to_string())?;
+        for entry in walkdir::WalkDir::new(path).follow_root_links(false) {
+            let entry = entry.map_err(io)?;
+            if entry.file_type().is_dir() {
+                continue;
+            }
+            let rel = entry.path().strip_prefix(&root).map_err(io)?;
+            if !entry.file_type().is_file() || rel.extension().is_none_or(|e| e != "rs") {
+                return Err(format!("Expected a local Rust source at {}", rel.display()));
+            }
+            files.insert(rel.to_owned(), fs::read(entry.path()).map_err(io)?);
+        }
     }
     Ok(files)
 }

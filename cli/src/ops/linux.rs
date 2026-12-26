@@ -16,7 +16,7 @@ use exact_toolchain_api::{plan_host_target, HostEnvironment, ReleasePlatform, Ta
 use serde_json::json;
 use std::{
     collections::BTreeSet,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     process::{Child, Command},
     time::Duration,
@@ -494,9 +494,13 @@ fn debian(
     version: &str,
     dependencies: &str,
     routed: bool,
-) -> std::io::Result<PathBuf> {
-    let temp = tempfile::tempdir_in(dir)?;
-    let root = temp.path();
+) -> io::Result<PathBuf> {
+    let mut staging = tempfile::Builder::new();
+    #[cfg(unix)]
+    staging.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    let temp = staging.tempdir_in(dir)?;
+    // dpkg installs the tree root too, so keep it inside the private staging folder.
+    let root = temp.path().join("package");
     let id = &app.id;
     let (name, category) = if app.world.is_some() {
         (format!("{} (Linux game trial)", app.name), "Game")
@@ -509,26 +513,25 @@ fn debian(
     for path in [&control, &lib, &menu] {
         fs::create_dir_all(path)?
     }
+    let copy = |file: &std::ffi::OsStr| fs::copy(dir.join(file), lib.join(file));
     let resources = app.world.map(api::World::files).unwrap_or_default();
     for file in ["app", "app.exact"].iter().chain(resources) {
-        fs::copy(dir.join(file), lib.join(file))?;
+        copy(file.as_ref())?;
     }
-    let mut modules = Vec::new();
     for file in fs::read_dir(dir)? {
         let name = file?.file_name();
         if name.to_string_lossy().starts_with(MODULE) {
-            fs::copy(dir.join(&name), lib.join(&name))?;
-            modules.push((lib.join(name), 0o644));
+            copy(&name)?;
         }
     }
     if dir.join("evolution.json").is_file() {
-        fs::copy(dir.join("evolution.json"), lib.join("evolution.json"))?;
+        copy("evolution.json".as_ref())?;
     }
     if api::live::receipt(app).is_some() {
-        fs::copy(dir.join(api::live::FILE), lib.join(api::live::FILE))?;
+        copy(api::live::FILE.as_ref())?;
     }
     let (details, comment) = if let Some(profile) = app.regions {
-        fs::copy(dir.join("regions.json"), lib.join("regions.json"))?;
+        copy("regions.json".as_ref())?;
         let summary = profile.summary();
         (format!("\n {summary}"), format!("Comment={summary}\n"))
     } else {
@@ -539,16 +542,10 @@ fn debian(
     let handler = if routed {
         let services = root.join("usr/share/dbus-1/services");
         fs::create_dir_all(&services)?;
-        let service = services.join(format!("{id}.service"));
         fs::write(
-            &service,
+            services.join(format!("{id}.service")),
             format!("[D-BUS Service]\nName={id}\nExec=/usr/lib/{id}/app --dbus\n"),
         )?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(service, fs::Permissions::from_mode(0o644))?;
-        }
         "\nDBusActivatable=true".into()
     } else if matches!(app.payload, Some(api::Payload::Account(_))) {
         format!(" %u\nMimeType=x-scheme-handler/{id};")
@@ -557,18 +554,22 @@ fn debian(
     };
     fs::write(menu.join(format!("{id}.desktop")),format!("[Desktop Entry]\nType=Application\nName={name}\n{comment}Exec=/usr/lib/{id}/app{handler}\nTerminal=false\nCategories={category};\n"))?;
     #[cfg(unix)]
-    if !handler.is_empty() {
+    {
         use std::os::unix::fs::PermissionsExt;
-        for (item, mode) in [
-            (lib.clone(), 0o755),
-            (lib.join("app"), 0o755),
-            (lib.join("app.exact"), 0o644),
-            (menu.join(format!("{id}.desktop")), 0o644),
-        ]
-        .into_iter()
-        .chain(modules)
-        {
-            fs::set_permissions(item, fs::Permissions::from_mode(mode))?;
+        let programs = ["app", api::live::FILE].map(|name| lib.join(name));
+        for item in walkdir::WalkDir::new(&root).follow_root_links(false) {
+            let item = item?;
+            let kind = item.file_type();
+            if !kind.is_dir() && !kind.is_file() {
+                let path = item.path().display();
+                return Err(io::Error::other(format!(
+                    "expected a file or directory at {path}"
+                )));
+            }
+            let path = item.into_path();
+            let executable = kind.is_dir() || programs.contains(&path);
+            let mode = if executable { 0o755 } else { 0o644 };
+            fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
         }
     }
     let dest = dir.join(format!("{id}_{version}_amd64.deb"));
@@ -578,7 +579,7 @@ fn debian(
         .arg(&dest)
         .output()?;
     if !result.status.success() {
-        return Err(std::io::Error::other(
+        return Err(io::Error::other(
             String::from_utf8_lossy(&result.stderr).into_owned(),
         ));
     }
