@@ -116,7 +116,7 @@ for (const session of ['shared', 'split']) {
 
 test('a page starts with the window, the clock, kept state and a timer of its reader', () => visit(async (page, reads) => {
   assert.equal(await page.evaluate(() => window.first.text), 'Lamp 7');
-  for (const [id, text] of [['name', 'Lamp 7'], ['left', '3 left'], ['price', '40 EUR'], ['offer', 'offer EUR'], ['window', 'wide'], ['ticks', 'ticking'], ['near', 'near 3'], ['rest', 'rest 3'], ['clock', await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)]]) await reads(id, text);
+  for (const [id, text] of [['name', 'Lamp 7'], ['left', '3 left'], ['price', '40 EUR'], ['offer', 'offer EUR'], ['window', 'wide'], ['ticks', 'ticking'], ['near', 'near 3'], ['rest', 'rest 3'], ['small', 'not small'], ['clock', await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)]]) await reads(id, text);
   assert.deepEqual(asked.toSorted(), ['/api/stock/1280', '/api/stock/rest'], 'the browser asks for what depends on its window');
   assert.ok(await page.evaluate(() => window.first.heading === document.querySelector('h1')), 'the page keeps its nodes');
   await page.locator('[data-testid="save"]').click();

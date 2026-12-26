@@ -29,6 +29,7 @@ component App:
   derive size = `${window.width}`
   resource near = stock(size) when open as shape Stock else empty()
   resource rest = stock("rest") when open && wide as shape Stock else empty()
+  resource small = stock("small") when open && !wide as shape Stock else empty()
   state units = "EUR" persist
   resource offer = stock(units) when open as shape Stock else empty()
   state ticks = 0
@@ -52,6 +53,7 @@ component App:
         text (ticks > 0 ? "ticking" : "0 ticks") testId="ticks"
         text (current(offer) ? `offer ${units}` : "asking") testId="offer"
         text (pending(near) ? "near" : `near ${near.left}`) testId="near"
+        text (current(small) ? "small" : "not small") testId="small"
         text (pending(rest) ? "rest" : `rest ${rest.left}`) testId="rest"
         button press=dollars testId="dollars":
           text "Dollars"

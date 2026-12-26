@@ -176,11 +176,11 @@ fn the_facts_of_a_reader_start_as_on_the_published_page() {
   resource frame = exactGeometry("box") as shape Reading
   resource chain = exactNativeChain("box") as shape Hierarchy
   action again"#;
-    let texts = r#"        text `${window.width} ${window.height} ${window.prefersColorScheme}` id="box"
-        text `${page.platform} ${page.visibilityState} ${pending(page)}`
-        text `${local.timeZone} ${local.utcOffset} ${local.direction} ${pending(local)}`
-        text (match frame.frame { case some(f) => `${f.width}`, case none => "no frame" })
-        text (match chain.entries { case some(e) => `${e.length}`, case none => "no chain" })
+    let texts = r#"        text `${window.width} ${window.height} ${window.prefersColorScheme} ${pending(window)}` id="box"
+        text `${page.platform} ${page.visibilityState} ${pending(page)} ${current(page)}`
+        text `${local.timeZone} ${local.utcOffset} ${local.direction} ${pending(local)} ${current(local)}`
+        text (match frame.frame { case some(f) => `${f.width}`, case none => `no frame ${pending(frame)} ${current(frame)}` })
+        text (match chain.entries { case some(e) => `${e.length}`, case none => `no chain ${pending(chain)} ${current(chain)}` })
         SaveButton()
 "#;
     let types = "type Window = {\n  width: number,\n  height: number,\n  prefersColorScheme: string,\n}\ntype Page = {\n  platform: string,\n  visibilityState: string,\n}\ntype Frame = {\n  width: number,\n}\ntype Reading = {\n  frame: Frame?,\n}\ntype Link = {\n  number: number?,\n}\ntype Hierarchy = {\n  entries: Link[]?,\n}\ntype Stock";
@@ -313,10 +313,10 @@ fn publish_request_adoption() {
             })
             .unwrap();
             assert_eq!((answer.status, &answer.refusal), (200, &None));
-            // The browser asks for the resource that depends on the window.
+            // The browser asks for the two resources that depend on the window.
             assert_eq!(
                 answer.left_out.len(),
-                left_out + usize::from(name == "platform")
+                left_out + 2 * usize::from(name == "platform")
             );
             assert!(!answer.html.contains("internal detail"));
             fs::write(out.join(format!("{name}-{page}.html")), answer.html).unwrap();

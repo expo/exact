@@ -451,8 +451,10 @@ fn a_page_that_reads_the_window_the_clock_kept_state_and_a_timer_starts_like_the
             page.html
         );
     }
-    // The published view is narrow, so nothing asked for `rest`.
-    assert_eq!(page.left_out, BTreeSet::from(["near".to_owned()]));
+    // The published view is narrow, so nothing asked for `rest`. Only the browser knows whether it
+    // needs `small`.
+    let names = ["near", "small"].map(str::to_owned);
+    assert_eq!(page.left_out, BTreeSet::from(names));
     assert!(data(&page.html).0.contains("data-exact-rest"));
 }
 
