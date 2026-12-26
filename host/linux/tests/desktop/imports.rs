@@ -284,6 +284,45 @@ fn seeded_a_failed_import_sends_one_error_and_keeps_the_draft() {
     assert_eq!(log(&host), "none||0");
 }
 
+#[test]
+fn seeded_an_import_that_must_wait_reaches_no_error_action() {
+    let plan = contract::compile(RETRY).unwrap();
+    let links = api::desktop_links();
+    let mut host = crate::Host::boot_product(plan, "/", (), (), (300, 300), links).unwrap();
+    host.frame().unwrap();
+    let node = host.find("attach").unwrap();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let mut choose = |store: &mut Store| {
+        let (reply, mut answer) = futures_channel::oneshot::channel();
+        let request = Request {
+            target: Target {
+                visit: 0,
+                node,
+                generation: 0,
+            },
+            field: Arc::new(host.engine.picker(node).unwrap()),
+            cancel: gio::Cancellable::new(),
+            step: Step::Read(Ok(vec![file.path().into()])),
+            reply,
+        };
+        let (tx, _) = mpsc::channel();
+        assert!(!store.handle(request, &tx, None, &mut host).unwrap());
+        host.frame().unwrap();
+        assert_eq!(host.text("log").unwrap(), "none||0");
+        answer.try_recv().unwrap().unwrap().unwrap_err()
+    };
+
+    let mut store = Store::default();
+    let group = store.private.get_or_insert_default().clone();
+    let readers: Vec<_> =
+        std::iter::from_fn(|| Reader::start(&group, &gio::Cancellable::new())).collect();
+    let other = choose(&mut store);
+    assert_eq!(other, "Wait for an import to finish in another window.");
+    store.reading = Arc::downgrade(&readers[0]);
+    let previous = choose(&mut store);
+    assert_eq!(previous, "Wait for the previous import to finish.");
+}
+
 /// The action that receives a picked file sends a part of it through app.ts (LLP 1185.002 D4).
 /// Only that window can send it, until it gives up the file. Each can send what is in the app's
 /// folder.

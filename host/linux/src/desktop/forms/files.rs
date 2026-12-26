@@ -293,16 +293,16 @@ impl Store {
                     Err(why) => return fail(host, target, reply, why),
                 };
                 if self.reading.upgrade().is_some() {
-                    let why = "Wait for the previous import to finish.";
-                    return fail(host, target, reply, why);
+                    let _ = reply.send(Err("Wait for the previous import to finish."));
+                    return Ok(false);
                 }
                 let group = match port {
                     Some(port) => port.files.clone(),
                     None => self.private.get_or_insert_default().clone(),
                 };
                 let Some(busy) = Reader::start(&group, &cancel) else {
-                    let why = "Wait for an import to finish in another window.";
-                    return fail(host, target, reply, why);
+                    let _ = reply.send(Err("Wait for an import to finish in another window."));
+                    return Ok(false);
                 };
                 self.reading = Arc::downgrade(&busy);
                 let reservation = Reservation {

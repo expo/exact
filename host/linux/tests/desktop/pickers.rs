@@ -526,6 +526,24 @@ fn until<T>(ready: impl Fn() -> Option<T>) -> T {
 #[ignore = "requires a GTK display"]
 #[allow(deprecated)] // `GtkFileDialog` opens this window where no portal answers.
 fn a_failed_import_leaves_the_file_button_ready_for_another_try() {
+    // GTK adds what the dialog returns to the recently used files in this directory.
+    const CHILD: &str = "EXACT_TEST_RECENT_FILES";
+    if std::env::var_os(CHILD).is_none() {
+        let name = concat!(
+            module_path!(),
+            "::a_failed_import_leaves_the_file_button_ready_for_another_try"
+        );
+        let name = name.split_once("::").unwrap().1;
+        let home = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--ignored", "--nocapture"])
+            .env("XDG_DATA_HOME", home.path())
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
     use gtk4::{gio, FileChooserDialog, ResponseType};
     let source = NARROW
         .replace("change=picked", "change=picked error=failed")
