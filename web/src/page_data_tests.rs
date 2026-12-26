@@ -37,13 +37,20 @@ const TITLES: &str = "          for title in titles key=title:\n            text
 fn published(source: &str) -> (tempfile::TempDir, crate::Build, exact_op::Envelope) {
     let (temp, mut request) = fixture(source);
     request.development = false;
-    if source.contains("changes()") {
-        let manifest = request.app.join("app.json");
-        let mut app: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
-        app["event_streams"] = json!({"change": {"on_event": "record", "idle_ms": 60000}});
-        std::fs::write(manifest, app.to_string()).unwrap();
+    let manifest = request.app.join("app.json");
+    let mut app: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    if source.contains("markup=") {
+        app["web_live_markdown"] = json!(true);
     }
+    if source.contains("changes()") {
+        app["event_streams"] = json!({"change": {"on_event": "record", "idle_ms": 60000}});
+        if source.contains("wss:") {
+            app["event_streams"]["last"] = json!({"on_event": "record", "idle_ms": 60000});
+            app["grants"] = json!(["net.websocket wss://stream.example"]);
+        }
+    }
+    std::fs::write(manifest, app.to_string()).unwrap();
     let envelope = crate::build_unmeasured(&request);
     (temp, request, envelope)
 }
@@ -120,6 +127,87 @@ fn a_page_reads_only_its_own_resources() {
             "{file}: {html}"
         );
     }
+}
+
+/// Each app gives its first page something that the second page must not take over.
+#[test]
+fn a_page_takes_nothing_from_another() {
+    let about = |source: &str| {
+        let (_temp, request, envelope) = published(source);
+        assert_eq!(envelope.exit_code, 0, "{source}\n{:?}", envelope.findings);
+        std::fs::read_to_string(request.out.join("about/index.html")).unwrap()
+    };
+    let second = |source: String, view: &str| {
+        source.replace("h1 \"About\"", &format!("h1 \"About\"\n          {view}"))
+    };
+
+    // Only the data of the second page changes `note`, so the first page folds the long text.
+    let long = "word ".repeat(120);
+    let filler = "          text \"filler\"\n".repeat(48);
+    let folded = second(
+        site(
+            &format!("{POSTS}source count() -> number:\n  url \"https://api.example/count\"\n"),
+            &format!(
+                "{LATEST}  resource total = count() as shape number else empty()
+  derive note = total == 0 ? \"{long}\" : \"short\"
+  state n = 0
+  action first:
+    n = n + 1
+    refresh latest
+  action second:
+    n = n + 1
+    refresh total
+"
+            ),
+            &format!("{ROWS}          button \"Again\" press=first\n{filler}"),
+        ),
+        "text note\n          text `${note}!`\n          button \"Again\" press=second",
+    );
+    let html = about(&folded);
+    assert!(html.contains("function d0("), "{html}");
+    assert!(!html.contains("d0_v"), "{html}");
+
+    // The first page formats Markdown as it changes, and the second shows the same text plain.
+    let reader = second(
+        site(
+            "source body() -> string:\n  url \"https://api.example/body\"\n",
+            "  resource doc = body() as shape string else empty()
+  state n = 0
+  action again:
+    n = n + 1
+    refresh doc
+",
+            "          text doc markup=\"markdown\"\n",
+        ),
+        "for w in doc.split(\" \") key=w:
+            text doc
+          button \"Again\" press=again",
+    );
+    assert!(!about(&reader).contains("liveReader"));
+
+    // The first page follows a stream, and the second sends on a socket.
+    let socket = second(
+        site(
+            &format!(
+                "{STREAM}source book() -> Post:
+  url \"wss://stream.example/ws\"
+source subscribe(method: string) -> bool:
+  socket book
+  body json
+"
+            ),
+            &format!(
+                "{RECORD}  mutation joined as shape bool queue
+  resource last = book() as shape Post?
+  action join:
+    send joined = subscribe(\"JOIN\")
+"
+            ),
+            TITLES,
+        ),
+        "button \"Join\" press=join",
+    );
+    assert!(about(&socket).contains("socketTargets"));
 }
 
 #[test]

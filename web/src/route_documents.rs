@@ -244,7 +244,8 @@ pub(crate) fn project(
     let mut last_reader: Option<(String, String)> = None;
     // Parameterized pages share derive values and handler facts by route shape.
     let mut split_facts = std::collections::HashMap::new();
-    let mut session_derives = None;
+    // A page with data of its own folds what only another page's data changes.
+    let mut session_derives = std::collections::HashMap::new();
     let scrollers = if census.split_regions {
         crate::route_scroll::scroll_kinds(plan)
     } else {
@@ -454,7 +455,8 @@ pub(crate) fn project(
                         });
                 } else if single_session && activates && base_live {
                     projection_plan.facts.tx_constant_derives = session_derives
-                        .get_or_insert_with(|| region_tx::constant_derives(plan, &runner))
+                        .entry(own.and(route))
+                        .or_insert_with(|| region_tx::constant_derives(plan, &runner))
                         .clone();
                 }
                 // A shared reader cannot rely on a document's class names.

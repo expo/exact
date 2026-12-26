@@ -49,6 +49,23 @@ const apps = {
 `,
     home: `${rows}\n          button "Add" press=press`,
   }),
+  again: site({
+    sources: posts,
+    data: `${latest}  state presses = 0
+  action again:
+    presses = presses + 1
+    refresh latest
+`,
+    home: `${rows}\n          button "Again" press=again`,
+  }),
+  choose: site({
+    sources: posts.replace('posts()', 'posts(about: string)').replace('/api/posts', '/api/posts?about={about}'),
+    data: `  state topic = "all"
+${latest.replace('posts()', 'posts(topic)')}  action choose:
+    topic = topic == "web" ? "all" : "web"
+`,
+    home: `${rows}\n          button "Topic" press=choose`,
+  }),
   list: site({sources: posts, data: latest, home: `          text (pending(latest) ? "Loading" : "Ready") testId="status"
           list virtualized=true height=300 estimated-item-height=40 aria-label="Posts":
             for post in latest key=post.id:
@@ -76,7 +93,7 @@ function serve(out) {
   const held = Promise.withResolvers();
   const list = () => titles.map((title, id) => ({id, title}));
   const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
-    const {pathname} = new URL(request.url);
+    const {pathname, searchParams} = new URL(request.url);
     if (request.method === 'POST') {
       titles.push((await request.json()).title);
       return Response.json(titles.length);
@@ -84,14 +101,14 @@ function serve(out) {
     if (pathname.startsWith('/api/')) {
       reads.push(pathname);
       await held.promise;
-      return pathname === '/api/posts' ? Response.json(list())
+      return pathname === '/api/posts' ? Response.json(searchParams.get('about') === 'web' ? list().slice(1) : list())
         : new Response(list().map(post => `data: ${JSON.stringify(post)}\n\n`).join(''), {
           headers: {'content-type': 'text/event-stream'}});
     }
     const file = Bun.file(join(out, pathname, /\.\w+$/.test(pathname) ? '' : 'index.html'));
     return await file.exists() ? new Response(file) : new Response(null, {status: 404});
   }});
-  return {server, reads, answer: held.resolve};
+  return {server, reads, titles, answer: held.resolve};
 }
 
 describe('a site of built pages reads live data on the page that shows it', () => {
@@ -117,7 +134,7 @@ describe('a site of built pages reads live data on the page that shows it', () =
     const browser = await suiteBrowser(engine);
     try {
       for (const name of Object.keys(apps)) {
-        const {server, reads, answer} = serve(built[name]);
+        const {server, reads, titles: posted, answer} = serve(built[name]);
         const page = await browser.newPage(), errors = [], documents = [];
         page.setDefaultTimeout(5000);
         page.on('pageerror', error => errors.push(error.message));
@@ -139,6 +156,19 @@ describe('a site of built pages reads live data on the page that shows it', () =
             await page.getByRole('button', {name: 'Add'}).click();
             titles.push('Third');
             await shown(titles);
+          }
+          if (name === 'again') {
+            posted.push('Third');
+            await page.getByRole('button', {name: 'Again'}).click();
+            titles.push('Third');
+            await shown(titles);
+          }
+          if (name === 'choose') {
+            await page.getByRole('button', {name: 'Topic'}).click();
+            await shown(['Second']);
+            await page.getByRole('button', {name: 'Topic'}).click();
+            await shown(titles);
+            expect(reads.length, name).toBe(3);
           }
           const before = reads.length;
           await page.getByRole('link', {name: 'About'}).click();
