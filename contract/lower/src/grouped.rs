@@ -7,6 +7,7 @@
 pub(crate) mod actions;
 mod cell;
 pub(crate) use cell::value_row;
+pub(crate) mod count;
 mod inputs;
 mod inset;
 pub(crate) use inset::{list_bottom, sheet, CARD_INSET};
@@ -1271,6 +1272,7 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
     let last = shown.len().saturating_sub(1);
     let mut at_shown = 0;
     let titled = title_button(class.cx, children);
+    let counted = children.iter().any(count::is);
     let mut parts = Vec::with_capacity(children.len());
     let mut counts = Vec::with_capacity(children.len());
     for (k, child) in children.iter().enumerate() {
@@ -1289,6 +1291,7 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
             lines,
             field,
             titled: titled == Some(k),
+            counted,
             tint: &tint,
             grow: &title_grow,
         };

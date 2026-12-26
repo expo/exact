@@ -835,6 +835,39 @@ component Setting(name: string, value: string):
       text value
 ```
 
+### Show a count on a link
+
+`Count` shows how many things wait behind a `link` in a grouped list, such as unread notes. Write it directly in the `link`, after the title. The row puts the number at its far edge, before the chevron that a link with one title gets by itself:
+
+```contract
+use Count from "exact:content"
+
+routes nav:
+  home "/"
+  notes "/notes"
+  tasks "/tasks"
+
+component App:
+  state unread = 128
+  state open = 0
+  view:
+    main:
+      list listStyle="inset-grouped":
+        section:
+          link href="/notes":
+            text "Notes"
+            Count(value=unread)
+          link href="/tasks":
+            text "Tasks"
+            Count(value=open)
+```
+
+- `Count` works on the web and on Android. `exact check` refuses it on iOS, macOS, Linux and Windows. There, write the number as a `text` inside `if unread > 0:` and add `image "symbol:forward-chevron" alt=""` after it.
+- Zero takes no space and is not spoken.
+- In a narrow list the title is cut with an ellipsis and the number keeps every digit.
+- A screen reader reads the title and the number once, as the name of the link. An `aria-label` on the link replaces both.
+- To show a zero, or a label in a colour of your own, use [`Badge`](controls.md#content-helpers).
+
 For a long grouped list, set `virtualized=true` and repeat one `section` per key. Each section loads near the screen with its header, its rows and any footer. In an app for iOS, macOS, Android, Linux or Windows, a section with more than 16 rows in one keyed `for` loads only the rows near the screen. The web loads every row of the section. `scrollIntoView` takes the key of a section and, in an app, also the key of a row inside one. Estimate the height of a whole section, including the space between cards.
 
 ```contract

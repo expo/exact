@@ -1,7 +1,7 @@
 //! A grouped row's actions and disclosures (LLP 1116.019 D6): what the
 //! platform's list draws in the tint, and in its disclosure's grey.
 
-use super::{accessory, hidden, over, s, symbol, with, LABEL, MARK, TERTIARY};
+use super::{accessory, count, hidden, over, s, symbol, with, LABEL, MARK, TERTIARY};
 use contract_syntax::Node;
 
 /// Whether a row's shown parts are an action cell's: one text, a symbol
@@ -40,7 +40,9 @@ pub(crate) fn said(attrs: &[contract_syntax::Attr]) -> Option<bool> {
 }
 
 pub(super) fn action_cell(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> bool {
-    let shown: Vec<&Node> = children.iter().filter(|c| !hidden(c)).collect();
+    let shown: Vec<&Node> = (children.iter())
+        .filter(|c| !hidden(c) && !count::is(c))
+        .collect();
     let text = |n: &Node| matches!(n, Node::Element { tag, .. } if tag == "text");
     match shown.as_slice() {
         [title] => text(title),
@@ -76,7 +78,7 @@ fn leading(cx: Option<&crate::cx::LowerCx>, node: &Node) -> bool {
 /// it wins, and one on the link does not reach it, as UIKit's disclosure
 /// stays grey in a row of any colour. Sheet rows, so the author's win.
 pub(super) fn disclosure(cx: Option<&crate::cx::LowerCx>, node: &Node) -> Node {
-    let chevron = |n: &Node| symbol(cx, n).is_some_and(|s| accessory(s) == Some("disclosure"));
+    let chevron = chevron(cx);
     let result = over(node, &mut |el| {
         let Node::Element {
             tag,
@@ -110,9 +112,14 @@ pub(super) fn disclosure(cx: Option<&crate::cx::LowerCx>, node: &Node) -> Node {
     result.unwrap_or_else(|_| node.clone())
 }
 
+/// Whether a node is the platform's chevron.
+pub(super) fn chevron(cx: Option<&crate::cx::LowerCx>) -> impl Fn(&Node) -> bool + '_ {
+    move |n| symbol(cx, n).is_some_and(|s| accessory(s) == Some("disclosure"))
+}
+
 /// Whether a row's last shown child is the chevron: the symbol itself, or
 /// an `if` whose every branch shows that symbol or nothing, and one shows it.
-fn ends_in(node: &Node, chevron: &impl Fn(&Node) -> bool) -> bool {
+pub(super) fn ends_in(node: &Node, chevron: &impl Fn(&Node) -> bool) -> bool {
     match node {
         Node::When {
             then, otherwise, ..
