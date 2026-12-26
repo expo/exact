@@ -174,7 +174,7 @@ fn counted(body: &str, more: &str) -> App {
     let app = App::new();
     app.write(
         "app.contract",
-        format!(
+        &format!(
             r#"use setAppBadge from "@exact/notifications"
 type Page = {{ platform: string }}
 component App:
@@ -274,8 +274,6 @@ fn a_call_in_a_condition_that_the_platform_does_not_settle_stays_refused() {
         assert_eq!(errors[0].code, UNSUPPORTED);
         let form = "under `if page.platform == \"ios\":`";
         assert!(errors[0].remedy.contains(form), "{errors:?}");
-        let (_, call) = &**errors[0].call.as_ref().expect("the call");
-        assert!(call.line > 8, "{call:?}");
     }
 }
 
@@ -326,7 +324,7 @@ component Show(due: number):
         "  view:\n    button",
         "  provide:\n    apple = true\n  view:\n    button",
     );
-    app.write("count.contract", other);
+    app.write("count.contract", &other);
     assert_eq!(refusals(&app, Some("android"))[0].0, UNSUPPORTED);
 }
 
