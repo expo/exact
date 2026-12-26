@@ -138,12 +138,25 @@ func DNSServiceRefDeallocate(_ ref: DNSServiceRef) {
     let input = ExactLocalNetwork_NearbyServicesStreamInput(type: "_speaker._tcp")
     let context = CallContext(
       sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: .app, userActivation: false, foreground: true)
-    var reader = module.nearbyServices(context: context, args: input).makeAsyncIterator()
-    var last: [String] = []
+    let stream = module.nearbyServices(context: context, args: input)
+    var values: [NearbyServices] = []
+    var ended = false
+    let reader = Task { @MainActor in
+      for await value in stream { values.append(value) }
+      ended = true
+    }
+    func until(_ what: String, _ met: () -> Bool) async {
+      let deadline = ContinuousClock.now + .seconds(30)
+      while !met() {
+        precondition(ContinuousClock.now < deadline, "waited for \(what)")
+        await Task.yield()
+      }
+    }
     /// The next value, as its status and then `name host port text`.
     func shows(_ expected: String...) async {
-      let value = await reader.next()!
-      last =
+      await until("\(expected)") { !values.isEmpty }
+      let value = values.removeFirst()
+      let last =
         [value.status.rawValue]
         + value.services.map { service in
           ([service.name, service.host, String(service.port)] + service.txt.map { "\($0.key)=\($0.value)" })
@@ -198,8 +211,8 @@ func DNSServiceRefDeallocate(_ ref: DNSServiceRef) {
     await shows("searching", "Attic attic.local 82 id=9")
     precondition(questions.count == 1)
     module.destroy()
-    let end = await reader.next()
-    precondition(end == nil && !next.running && !paths.running && questions.isEmpty, "work left behind")
+    await reader.value
+    precondition(ended && values.isEmpty && !next.running && !paths.running && questions.isEmpty, "work left behind")
     next.stateUpdateHandler?(.failed(.dns(0)))
     pass(5)
     precondition(NWBrowser.started.count == 2 && questions.isEmpty, "work after the end")
