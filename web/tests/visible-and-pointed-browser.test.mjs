@@ -144,6 +144,82 @@ published('any element reports when it comes into view and leaves it', 'visible-
     await shows(page, 'log', 'two+ four- ');
   });
 
+// Counts the elements that the page's own observers watch, and the reports they deliver.
+const watch = page => page.addInitScript(() => {
+  const Native = IntersectionObserver, watched = new Map();
+  window.reports = 0;
+  window.watched = () => [...watched.values()].reduce((sum, nodes) => sum + nodes.size, 0);
+  window.IntersectionObserver = class extends Native {
+    constructor(run, options) {
+      super((...args) => { window.reports++; run(...args); }, options);
+      watched.set(this, new Set());
+    }
+    observe(node) { super.observe(node); watched.get(this).add(node); }
+    unobserve(node) { super.unobserve(node); watched.get(this).delete(node); }
+    disconnect() { super.disconnect(); watched.get(this).clear(); }
+  };
+});
+
+published('a removed element is no longer observed', 'visible-removed', `component App:
+  state log = ""
+  state shown = true
+  action seen(e: IntersectionObserverEntry):
+    log = \`\${log}\${e.isIntersecting ? "+" : "-"}\`
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      button "Toggle" press=toggle
+      text log testId="log" height=20
+      if shown:
+        column:
+          text "One" height=20 intersect=seen
+`, '/',
+  async page => {
+    await watch(page);
+    await page.reload();
+    await shows(page, 'log', '+');
+    expect(await page.evaluate(() => watched())).toBe(1);
+    await press(page, 'Toggle');
+    await frames(page);
+    expect(await page.evaluate(() => [watched(), reports])).toEqual([0, 1]);
+    expect(await text(page, 'log')).toBe('+');
+    await press(page, 'Toggle');
+    await shows(page, 'log', '++');
+    expect(await page.evaluate(() => watched())).toBe(1);
+  });
+
+published('an element is observed beside a resource', 'visible-resource', `type Note = {
+  text: string,
+}
+source note() -> Note:
+  url "https://notes.example/note"
+component App:
+  resource n = note() as shape Note
+  state seen = "wait"
+  state shown = true
+  action see(e: IntersectionObserverEntry):
+    seen = e.isIntersecting ? "yes" : "no"
+    shown = !e.isIntersecting
+  view:
+    column:
+      text (current(n) ? n.text : "none") testId="note"
+      text seen testId="seen"
+      if shown:
+        text "Mark" height=20 intersect=see
+`, '/',
+  async page => {
+    await watch(page);
+    await page.route('https://notes.example/note', route => route.fulfill({
+      json: {text: 'Received'}, headers: {'access-control-allow-origin': '*'}}));
+    await page.reload();
+    await shows(page, 'note', 'Received');
+    await shows(page, 'seen', 'yes');
+    await frames(page);
+    expect(await text(page, 'seen')).toBe('yes');
+    expect(await page.evaluate(() => watched())).toBe(0);
+  });
+
 published('a margin finds the slide in the middle of a carousel', 'visible-slide', `component App:
   state slide = 9
   action middle(i: number, e: IntersectionObserverEntry):
@@ -197,8 +273,33 @@ published('elements in one scroller share an observer', 'visible-shared', `compo
     }
   });
 
-test('an embedded app reads its own elements by their authored ids', async () => {
-  const {site} = publish('point-embed', `component App:
+// Publishes `source` as an embed and runs `check` on a page with an empty host, for each root.
+async function embedded(name, source, check) {
+  const {site} = publish(name, source, '--embed');
+  const [module] = readdirSync(site);
+  const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch(request) {
+    const {pathname} = new URL(request.url);
+    return pathname === '/' ? new Response('<!doctype html><body style="margin:0"><div id="host"></div>',
+      {headers: {'content-type': 'text/html'}}) : new Response(Bun.file(join(site, pathname)));
+  }});
+  try {
+    for (const shadow of [true, false]) {
+      const page = await newPage();
+      await watch(page);
+      await page.goto(server.url.href);
+      await page.evaluate(async ([module, shadow]) => {
+        const {mount} = await import(`/${module}`);
+        window.start = () => mount(document.getElementById('host'), {shadow});
+      }, [module, shadow]);
+      await check(page);
+      await page.close();
+    }
+  } finally {
+    server.stop(true);
+  }
+}
+
+test('an embedded app reads its own elements by their authored ids', () => embedded('point-embed', `component App:
   state read = ""
   action probe:
     let one = (match elementFromPoint(20, 60) { case some(id) => id, case none => "none" })
@@ -211,24 +312,28 @@ test('an embedded app reads its own elements by their authored ids', async () =>
       row id="card" height=100:
         text "Inside" height=100
       text read testId="read"
-`, '--embed');
-  const [module] = readdirSync(site);
-  const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch(request) {
-    const {pathname} = new URL(request.url);
-    return pathname === '/' ? new Response('<!doctype html><body style="margin:0"><div id="host"></div>',
-      {headers: {'content-type': 'text/html'}}) : new Response(Bun.file(join(site, pathname)));
-  }});
-  try {
-    for (const shadow of [true, false]) {
-      const page = await newPage();
-      await page.goto(server.url.href);
-      await page.evaluate(async ([module, shadow]) =>
-        (await import(`/${module}`)).mount(document.getElementById('host'), {shadow}), [module, shadow]);
-      await press(page, 'Probe');
-      expect(await text(page, 'read')).toBe('card|card page|100');
-      await page.close();
-    }
-  } finally {
-    server.stop(true);
-  }
-}, 60000);
+`, async page => {
+  await page.evaluate(() => { start(); });
+  await press(page, 'Probe');
+  expect(await text(page, 'read')).toBe('card|card page|100');
+}), 60000);
+
+test('an embedded app ends its observers when it is destroyed', () => embedded('visible-embed', `component App:
+  state count = 0
+  action seen(e: IntersectionObserverEntry):
+    count = count + 1
+  view:
+    column:
+      text \`\${count}\` testId="count"
+      text "One" height=20 intersect=seen
+`, async page => {
+  await page.evaluate(() => { window.view = start(); });
+  await page.getByTestId('count').getByText('1').waitFor();
+  expect(await page.evaluate(() => watched())).toBe(1);
+  // Read in the same turn: a later report also ends an observer.
+  expect(await page.evaluate(() => { view.destroy(); return watched(); })).toBe(0);
+  // An app can end before its elements have their first report.
+  await page.evaluate(() => start().destroy());
+  await frames(page);
+  expect(await page.evaluate(() => watched())).toBe(0);
+}), 60000);

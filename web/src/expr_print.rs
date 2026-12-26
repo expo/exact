@@ -694,6 +694,13 @@ pub(super) fn call(
             }
             Ok(entry(ids, false))
         }
+        Disposition::Elsewhere(_) if f == Stdlib::ElementFromPoint => Ok(Entry {
+            option: true,
+            ..entry(print("elementFromPoint({0},{1})", &args), false)
+        }),
+        Disposition::Elsewhere(_) if f == ElementsFromPoint => {
+            Ok(entry(print("elementsFromPoint({0},{1})", &args), false))
+        }
         Disposition::Elsewhere(_) if f == Stdlib::Params => {
             let names = crate::routes::codec::CodecSpec::from_plan(plan).param_names();
             let index = text(1).and_then(|name| names.iter().position(|n| n == name));

@@ -93,6 +93,7 @@ pub(crate) fn script(
         || events::picture_lifecycle(&kinds)
         || kinds.contains(&E::Beforeunload)
         || kinds.contains(&E::Resize)
+        || kinds.contains(&E::Intersect)
         || kinds.contains(&E::Pointerdown);
     let platform = crate::resource::sources::platforms(plan);
     let no_requests =

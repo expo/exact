@@ -589,7 +589,7 @@ component Slides:
 - The action runs once soon after the element appears, in view or not. It runs again every time the element comes into view and every time it leaves, so check `e.isIntersecting`. To act only the first time, remember it in state.
 - It does not run while the visible part of the element grows or shrinks. `e.intersectionRatio` is the part that was visible when the action ran, from 0 to 1.
 - "In view" means inside the nearest scroller around the element, or inside the window when there is none. A box with `overflow="hidden"` counts as a scroller.
-- `intersect-margin` makes that area larger or smaller, with one to four px or % lengths. `"200px 0px"` reports an element 200 pixels early. `"0px -50%"` leaves only the vertical line in the middle, so the slide on that line is the current one.
+- `intersect-margin` makes that area larger or smaller, with one to four px or % lengths. `"200px 0px"` reports an element 200 pixels early. `"0px -50%"` leaves only the vertical line in the middle, so the slide on that line is the current one. The value is written out in the app and cannot follow state.
 - An element that only touches the edge of the area is in view, with a ratio of 0. Slides that are as wide as their scroller always touch it, so give them a margin as above.
 - The web, macOS and standalone iOS apps send `intersect`. `exact check` refuses it for Android, Linux and Windows. `exact test` accepts it and never runs its action.
 

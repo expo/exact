@@ -451,6 +451,7 @@ pub(crate) fn extended_events(
         EventKind::Fullscreenchange,
         EventKind::Wheel,
         EventKind::Resize,
+        EventKind::Intersect,
         EventKind::Pointerdown,
         EventKind::Pointermove,
         EventKind::Pointerup,
