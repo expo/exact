@@ -914,6 +914,7 @@ grow = [
   [4, "Deny a kept-secret write before reading its value. `exact:secrets` checked the size of a value, and recorded it for the disclosure check, before it knew whether the call may write."],
   [75, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
   [66, "Name the hosts that refuse sounds in `exact migrate`. `exact migrate` said that no host plays a declared `sound`."],
+  [8, "Keep a query's panic in its call, and follow deletions and broken links in dev. Three gaps for an app that brings its own Rust:"],
 ]
 
 [[piece]]
@@ -3355,6 +3356,7 @@ grow = [
   [10, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
   [9, "Compile only the plan validator that a product selects."],
   [27, "Index once what each element of a plan holds. Admission asks a selection group, a hidden box and a line that shrinks to its box what they hold."],
+  [13, "Keep a query's panic in its call, and follow deletions and broken links in dev. Three gaps for an app that brings its own Rust:"],
 ]
 
 [[piece]]
