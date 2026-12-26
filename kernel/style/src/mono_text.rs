@@ -109,6 +109,7 @@ impl TextRows {
             font_variant_ligatures: self.font_variant_ligatures,
             font_features: self.font_features,
             bold_text: false,
+            language: Default::default(),
         }
     }
 }

@@ -81,6 +81,7 @@ pub(super) struct Control {
     pub modal: bool,
     pub font: Option<f32>,
     pub ink: Option<u32>,
+    pub language: exact_schema::Language,
     pub style: Option<exact_scene::TextStyle>,
 }
 

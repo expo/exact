@@ -478,6 +478,11 @@ pub fn access_actions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActions)
 }
 
+/// Whether an element declares the language of the texts in it.
+pub fn text_language(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::Lang)
+}
+
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
     plan.bindings
         .iter()

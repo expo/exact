@@ -3,8 +3,9 @@ use super::*;
 use exact_core_engine::{ParagraphFacts, TerminalNodeMeta};
 use exact_scene::{
     text::{AxisOffer, Measurement, Paragraph, ResolvedStyle, StyledPlatform, WhiteSpace},
-    Metrics, Role, Text,
+    Metrics, Role, Text, TextLanguage,
 };
+use exact_schema::Language;
 
 const SCALE: f32 = pango::SCALE as f32;
 fn units(px: f32) -> i32 {
@@ -18,6 +19,7 @@ pub(super) struct Run {
     italic: bool,
     decoration: u8,
     ink: Option<u32>,
+    language: Language,
 }
 
 impl Run {
@@ -98,6 +100,11 @@ impl Run {
         }
         if f.numeric != 0 {
             add(pango::AttrFontFeatures::new("tnum=1").into());
+        }
+        // Pango reads an unspecified language from the process locale.
+        if self.language != Language::default() {
+            let language = pango::Language::from_string(self.language.tag());
+            add(pango::AttrLanguage::new(&language).into());
         }
         if self.decoration & 1 != 0 {
             add(pango::AttrInt::new_underline(pango::Underline::Single).into());
@@ -304,6 +311,7 @@ impl Measurer {
                     ..Default::default()
                 },
                 italic: s.font_style as u8 != 0,
+                language: s.language,
                 ..Default::default()
             }
             .apply(&attrs, start);
@@ -388,6 +396,7 @@ pub(super) fn runs(
             m,
             title.len() as u32,
             palette.text_ink(scene, id),
+            language(scene, id),
         ));
     }
     let space = companion.nodes.get(&node).map(|m| m.white_space);
@@ -397,7 +406,14 @@ pub(super) fn runs(
     runs
 }
 
-fn from_meta(m: &TerminalNodeMeta, end: u32, ink: Option<u32>) -> Run {
+/// The language a text or a field inherits.
+pub(super) fn language(scene: &exact_scene::Snapshot, node: u32) -> Language {
+    scene
+        .row::<TextLanguage>(node)
+        .map_or_else(Language::default, |(_, tag)| Language::parse(tag))
+}
+
+fn from_meta(m: &TerminalNodeMeta, end: u32, ink: Option<u32>, language: Language) -> Run {
     let mut face = m.paragraph.unwrap_or_default();
     if m.semantic_tag.as_deref() == Some("strong") && face.weight == 0 {
         face.weight = 700;
@@ -408,6 +424,7 @@ fn from_meta(m: &TerminalNodeMeta, end: u32, ink: Option<u32>) -> Run {
         italic: m.font_slant != 0 || m.semantic_tag.as_deref() == Some("em"),
         decoration: m.text_decoration_line,
         ink,
+        language,
     }
 }
 
@@ -419,7 +436,7 @@ pub(super) fn attrs(c: &Control) -> pango::AttrList {
         start = run.end;
     }
     if c.runs.is_empty() {
-        let mut run = from_meta(&c.meta, u32::MAX, c.ink);
+        let mut run = from_meta(&c.meta, u32::MAX, c.ink, c.language);
         run.face.size = c.font.unwrap_or_default();
         if let Some(style) = c.style {
             run.face.weight = style.weight as u16;

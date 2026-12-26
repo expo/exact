@@ -65,6 +65,6 @@ pub use font_variations::FontVariations;
 pub use symbols::{apple_symbol_name, symbol_path, symbol_path_in, Icon, SymbolPath, SymbolSet};
 pub use text::{
     AxisOffer, ButtonFonts, ControlFont, ControlTextStyles, FontEdges, InlineBox, InlineEdges,
-    Markup, MarkupAtoms, Offer, Paragraph, SymbolRequest, TextEdges, TextMeasureRequest,
+    Language, Markup, MarkupAtoms, Offer, Paragraph, SymbolRequest, TextEdges, TextMeasureRequest,
     TextMetrics, TextRun, TextStyle, INLINE_BOX_TEXT,
 };

@@ -604,6 +604,7 @@ pub(super) fn project<const MOTION: bool>(
             modal: in_dialog,
             font,
             ink,
+            language: text::language(scene, node),
             style,
             meta,
         });

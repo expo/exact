@@ -1371,6 +1371,17 @@ impl<const SELECT: u32> Sites<SELECT> {
             if let Some([l, d]) = text.color {
                 side(sides, TextColour::new(node, l, d));
             }
+            #[cfg(all(
+                not(any(target_os = "ios", exact_no_scene_colours)),
+                any(not(target_os = "android"), exact_text_language)
+            ))]
+            if let Some(language) = extended.map(|e| e.typography.language) {
+                let language = exact_schema::Language::from_bytes(language.bytes());
+                if !language.tag().is_empty() {
+                    let row = exact_scene::TextLanguage::new(node);
+                    insert(sides, row, language.tag().into());
+                }
+            }
             if text.weight != 0 || text.alignment != 0 || is_markdown || cfg!(exact_typography) {
                 let style = TextStyle {
                     node,

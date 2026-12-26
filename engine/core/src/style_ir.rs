@@ -11,6 +11,7 @@ pub use compute::BorderGrid;
 mod controls;
 mod face;
 mod inline;
+mod language;
 use inline::copy_slice;
 pub(crate) use inline::{InlineStyle, SelectorState};
 mod presentation;
@@ -21,6 +22,7 @@ mod wire;
 use crate::CoreFault::{self, MalformedStyle};
 use alloc::{rc::Rc, sync::Arc, vec::Vec};
 pub use face::TextFace;
+pub use language::{Language, TEXT_LANGUAGE};
 pub use presentation::TextPresentation;
 pub use typography::{apply_text_transform, TypographyRows};
 use value::font_share;
@@ -125,6 +127,8 @@ impl StylePropId {
     pub const ORDER: Self = Self(101);
     pub const OVERSCROLL_BEHAVIOR_Y: Self = Self(102);
     pub const TEXT_FIT: Self = Self(103);
+    /// The inherited `lang` attribute, which a text is measured and drawn with.
+    pub const LANGUAGE: Self = Self(104);
     const INLINE_MASK: u128 =
         (1u128 << Self::INSET_INLINE_END.0) - (1u128 << (Self::PAD_INLINE_START.0 - 1));
     const LAST_SHARED: Self = if cfg!(exact_item_order) {
@@ -138,7 +142,9 @@ impl StylePropId {
     };
 
     const OVERSCROLLS: bool = cfg!(any(not(exact_core_product), exact_host_appkit));
-    const LAST: Self = if cfg!(exact_text_fit) {
+    const LAST: Self = if TEXT_LANGUAGE {
+        Self::LANGUAGE
+    } else if cfg!(exact_text_fit) {
         Self::TEXT_FIT
     } else if Self::OVERSCROLLS {
         Self::OVERSCROLL_BEHAVIOR_Y
@@ -151,6 +157,7 @@ impl StylePropId {
         match self {
             Self::OVERSCROLL_BEHAVIOR_Y => Self::OVERSCROLLS,
             Self::TEXT_FIT => cfg!(exact_text_fit),
+            Self::LANGUAGE => TEXT_LANGUAGE,
             _ => self.0 >= 0x8000 || (Self::WIDTH.0..=Self::LAST_SHARED.0).contains(&self.0),
         }
     }
@@ -291,6 +298,7 @@ impl StylePropId {
         match self.physical(crate::style_ir::Direction::Ltr) {
             Self::FONT_STYLE | Self::FONT_VARIANT_NUMERIC => matches!(v, Keyword(0..=1)),
             Self::FONT_FAMILY => matches!(v, Keyword(_) | Auto),
+            Self::LANGUAGE => matches!(v, Language(_)),
             p if p.grid_template() => matches!(v, GridTracks(1..)),
             Self::GRID_COLUMN | Self::GRID_ROW => match v {
                 GridPlacement([start, end]) => {
@@ -1257,7 +1265,8 @@ impl ComputedStyle {
                 | P::TEXT_BOX_EDGE
                 | P::FIXED_CONTAINER
                 | P::FIELD_SIZING
-                | P::TEXT_TRANSFORM,
+                | P::TEXT_TRANSFORM
+                | P::LANGUAGE,
                 v,
             ) => self.set_extension(p, v)?,
             // Resolve the share against the parent's binary32 size before rounding

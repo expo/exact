@@ -322,6 +322,9 @@ fn link_product<const EMIT: bool>(
     if module_development || has("style.fit") {
         out.push_str(exact_plan::code_links::TEXT_FIT);
     }
+    if module_development || exact_core_plan::text_language(p) {
+        out.push_str(exact_plan::code_links::TEXT_LANGUAGE);
+    }
     if module_development || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
     }
