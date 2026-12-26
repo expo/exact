@@ -271,12 +271,12 @@ for (const engine of engines) {
     const {page, press, pressAt, shown, log, runs} = await open(engine);
     await press('Fast');
     await press('Play');
-    await pressAt(20, 'Numbers');
+    await pressAt(5, 'Numbers');
     await shown(29);
     await log('pause ended');
     matches((await runs()).slice(-1), [[0, 29]]);
     await press('Wave');
-    await pressAt(95, 'Wait', 'Seconds');
+    await pressAt(91, 'Wait', 'Seconds');
     await shown(2);
     await rests(page);
     await log('pause ended pause ended');
