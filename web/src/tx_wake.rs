@@ -62,7 +62,7 @@ pub(crate) fn maybe_defer_boot(
     if doc.has_cold_handlers && raw_body.len() < MIN_WAKE_BOOT_BYTES {
         return Ok(None);
     }
-    let Some(mut boot_body) = boot.body(raw_body, false) else {
+    let Some(mut boot_body) = boot.body(raw_body, false, plan) else {
         return Ok(None);
     };
     let loader = inline_loader();
@@ -187,7 +187,7 @@ pub(crate) fn replay(plan: &Plan, held_clicks: bool) -> String {
 }
 
 fn build_wake_door(plan: &Plan) -> String {
-    let script = "(()=>{const s=document.currentScript,r=s.parentElement,iu=location.pathname+location.search;s.remove();\
+    let script = "(()=>{const s=document.currentScript,r=s.parentElement,/*address*/s.remove();\
 async function verifiedRegion(p,i){if(!('integrity'in Request.prototype))throw Error('SRI');\
 const q=await fetch('/'+p,{integrity:i,mode:'same-origin'});\
 if(!q.ok)throw Error(p);\
@@ -213,15 +213,17 @@ const mk=e=>{const t=e.target;if(t?.matches?.(inp)){/*note*/go()}};\
 on(r,'input',mk);on(r,'change',mk);\
 on(r,'click',e=>{const t=e.target?.closest?.(btn);if(!t||t.closest('a,[inert],:disabled:not(fieldset)'))return;/*point*/hold(e,0,t)});\
 on(r,'submit',e=>{if(e.target)hold(e,1,e.target)});\
+const tr=e=>{if(!aw&&e.navigationType==='traverse')wake().then(b=>b.onEntryChange(e),()=>location.reload());};\
 if(nv){\
 on(nv,'navigate',e=>{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
-const a=e.sourceElement?.closest('a');if(a?.matches('/*native-link*/'))return;\
-const u=new URL(e.destination.url);if(u.origin!==location.origin)return;/*external*/\
+const a=e.sourceElement?.closest('a'),u=new URL(e.destination.url);\
+if(a?.matches('/*native-link*/')||u.origin!==location.origin)return;/*external*/\
 /*leave*/e.intercept({focusReset:'manual',scroll:/*scroll*/,async handler(){try{const b=await wake();e.signal.throwIfAborted();await b.runLink(e,u,a);}catch{if(!e.signal.aborted)location.reload();}}});});\
-on(nv,'currententrychange',e=>{if(!aw&&e.navigationType==='traverse')wake().then(b=>b.onEntryChange(e),()=>location.reload());});\
-}else on(self,'popstate',()=>{if(!aw)wake().then(b=>b.onEntryChange({navigationType:'traverse'}),()=>location.reload());});\
+on(nv,'currententrychange',tr);\
+}else on(self,'popstate',()=>tr({navigationType:'traverse'}));\
 })();";
     let script = script
+        .replace("/*address*/", &crate::tx_opt::door_address(plan, true))
         .replace("/*held*/", HELD_EDITS)
         .replace("/*retry*/", regions::data_split::RETRY)
         .replace(
