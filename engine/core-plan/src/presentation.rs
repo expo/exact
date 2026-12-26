@@ -7,7 +7,7 @@ pub mod literals;
 pub use crate::code::VIEWPORT_GUARD;
 use crate::sites::{enclosing, literal_prop, node_bindings, BindingKey};
 use crate::{code::scalar_choice, AdmissionHost, Declaration, StyleLink, BOUND_STYLE, GUARD_CALLS};
-use exact_motion::{Easing, Property, TimingFunction, Transition, TransitionProperty, Transitions};
+use exact_motion::{Property, Transition, TransitionProperty, Transitions};
 use exact_plan::{
     BindingKind, BindingsId, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId, Value,
 };
@@ -278,6 +278,8 @@ pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Decla
             Named(Property::Height) => 8,
             Named(Property::BackgroundColor) => 64,
             Named(Property::Rotate) => 128,
+            // The box of an `svg` leaves these to its drawing. `names_svg` finds them on other boxes.
+            Named(p) if p.is_svg() => continue,
             _ => return None,
         };
         timings.insert(bit, Presentation::timing(&row)?);
@@ -287,51 +289,39 @@ pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Decla
     ))))
 }
 
+/// Whether a list that the binding can choose names a value of a drawing.
+pub(crate) fn names_svg(plan: &Plan, binding: &BindingsRow) -> bool {
+    let mut named = false;
+    crate::binding_closed_values(plan, binding, |value| {
+        let list = Transitions::parse(transition_text(&value)?).ok()?;
+        let svg =
+            |t: &Transition| matches!(t.property, TransitionProperty::Property(p) if p.is_svg());
+        named |= list.0.iter().any(svg);
+        Some(())
+    });
+    named
+}
+
 impl Presentation {
     pub fn styled(self) -> bool {
         self.continuous || self.touch != 0 || self.transitions != 0 || self.target
     }
 
     fn timing(row: &Transition) -> Option<TransitionTiming> {
-        let mut t = TransitionTiming {
-            duration: row.duration as f32,
-            delay: row.delay as f32,
-            ..Default::default()
-        };
-        if !t.delay.is_finite() || !t.duration.is_finite() {
-            return None;
-        }
-        t.curve = match row.timing {
-            TimingFunction::Easing(Easing::Linear) => 0,
-            TimingFunction::Easing(Easing::Ease) => 1,
-            TimingFunction::Easing(Easing::EaseIn) => 2,
-            TimingFunction::Easing(Easing::EaseOut) => 3,
-            TimingFunction::Easing(Easing::EaseInOut) => 4,
-            TimingFunction::Easing(Easing::CubicBezier { x1, y1, x2, y2 }) => {
-                [t.x1, t.y1, t.x2, t.y2] = [x1, y1, x2, y2].map(|n| n as f32);
-                if !t.y1.is_finite() || !t.y2.is_finite() {
-                    return None;
-                }
-                6
-            }
-            TimingFunction::Spring(spring) => {
-                t.stiffness = spring.stiffness as f32;
-                t.damping = spring.damping as f32;
-                t.mass = spring.mass as f32;
-                if !t.stiffness.is_finite()
-                    || t.stiffness <= 0.0
-                    || !t.damping.is_finite()
-                    || !t.mass.is_finite()
-                    || t.mass <= 0.0
-                {
-                    return None;
-                }
-                t.duration = spring.settle_time(1., 0.) as f32;
-                5
-            }
-            _ => return None,
-        };
-        Some(t)
+        let t = row.native()?;
+        let [x1, y1, x2, y2] = t.points;
+        Some(TransitionTiming {
+            curve: t.curve,
+            duration: t.duration,
+            delay: t.delay,
+            stiffness: t.stiffness,
+            damping: t.damping,
+            mass: t.mass,
+            x1,
+            y1,
+            x2,
+            y2,
+        })
     }
 
     fn layout_transition(&mut self, text: &str) -> Option<()> {
@@ -769,6 +759,10 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
     let mut rows = BTreeMap::<u32, Presentation>::new();
     let selection = crate::uses_selection_group(plan, uikit);
     for (i, node) in plan.nodes.iter().enumerate() {
+        // A part of a drawing has no box to present.
+        if crate::sites::svg_part(&node) {
+            continue;
+        }
         let mut row = Presentation::default();
         if uikit && list_symbol(plan, &node) {
             row.grouped_edges = 8;
@@ -871,6 +865,10 @@ enum DatasetKey {
 /// A gesture row takes the transform while its key is present. NativeProps
 /// omits an absent optional value, so a changing gesture can need both presenters.
 pub fn uses_box_transform(plan: &Plan, node: &NodesRow, vector: bool) -> bool {
+    // A part of a drawing has no box to move.
+    if crate::sites::svg_part(node) {
+        return false;
+    }
     let (mut rotation, mut scale) = (None, None);
     for b in node_bindings(plan, node) {
         if resolves_policy(&b) && !b.is_style(StyleId::ScrollBehavior) {

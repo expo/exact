@@ -212,20 +212,33 @@ pub(crate) fn compiler_refusal(
             diagnostic.id = error.id;
             diagnostic
         }
-        _ => refusal(
-            INPUT,
-            error.message,
-            "Repair the Contract source at the compiler's range",
-        ),
+        id => {
+            // These messages end with the sentence that says what to write.
+            let split =
+                contract_lower::undescribed(id).and_then(|_| error.message.rsplit_once(". "));
+            let general = "Repair the Contract source at the compiler's range";
+            let (message, fix) = split.unwrap_or((&error.message, general));
+            refusal(INPUT, message, fix)
+        }
     };
-    let text = session
-        .and_then(|session| session.contract_overlay(file))
-        .map(Cow::Borrowed)
-        .or_else(|| std::fs::read_to_string(file).ok().map(Cow::Owned));
-    diagnostic.range = text.and_then(|text| {
-        let (start, end) = contract::edits::span_byte_range(&text, error.span)?;
+    let locate = |file: &std::path::Path, span| {
+        let name = file.strip_prefix(app).unwrap_or(file).to_string_lossy();
+        let text = session
+            .and_then(|session| session.contract_overlay(file))
+            .map(Cow::Borrowed)
+            .or_else(|| std::fs::read_to_string(file).ok().map(Cow::Owned))?;
+        let (start, end) = contract::edits::span_byte_range(&text, span)?;
         Some(exact_diag::Range::in_text(name, &text, start, end))
-    });
+    };
+    diagnostic.range = locate(file, error.span);
+    diagnostic.related = (error.related.iter())
+        .filter_map(|related| {
+            Some(exact_diag::Related {
+                range: locate(related.file.as_deref().unwrap_or(file), related.span)?,
+                note: related.note.clone(),
+            })
+        })
+        .collect();
     diagnostic
 }
 

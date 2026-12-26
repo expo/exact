@@ -358,7 +358,7 @@ pub fn status_item(plan: &Plan) -> bool {
     exact_core_plan::native_tables::plan_uses_menu_placement(plan, "status")
 }
 
-/// A status item can bring back a window that the app hides.
+/// A status item takes no room in the window, and can bring back a window that the app hides.
 pub fn window_links(plan: &Plan) -> exact_core_plan::Links {
     let links = desktop_links();
     #[cfg(feature = "tray")]
@@ -366,6 +366,7 @@ pub fn window_links(plan: &Plan) -> exact_core_plan::Links {
         use exact_core_plan::native_tables::NativeTables;
         const KEPT: &NativeTables = &NativeTables::GTK.with_kept_window();
         return exact_core_plan::Links {
+            columns: Some(exact_core_link::STATUS_COLUMNS),
             native: Some(KEPT),
             ..links
         };

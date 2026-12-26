@@ -34,9 +34,9 @@ than the beta still needs that reason answered.
 
 ## Platforms
 
-- **Image alternatives** (LLP 1172.024 V11). During the beta only the web
-  refuses an image without a text alternative or a declaration of decoration.
-  Apply the same refusal on every host after the beta.
+- **Refusing an undescribed image or dialog on every host** (LLP 1172.024 V11).
+  Every target checks both. The web refuses the app, and the other hosts warn
+  so that existing apps keep building.
 - **tvOS app host.** It follows the beta. Keep shared code compiling
   where it compiles today. The owner waiver of 2026-12-13 permits only the
   tvOS scorekeeper to use the shared runtime without a shipping app,
@@ -75,10 +75,10 @@ than the beta still needs that reason answered.
   `host/web/`, `host/web-capabilities/`, `markdown/editor/`, and exact2-only `tools/browser/`
   scripts): `8f99fc310` (shared `web/serve/`, `web/motion/`, `store/collection-host/typed-slab.js`,
   `modules/web/`, and `tools/browser/` browser/schema/test helpers remain).
-- **Personal and time-dependent pages rendered for a request** (LLP 1153.004, LLP 1207 D8).
-  The owner waiver of 2026-12-23 covers anonymous request documents, without scripts or
-  taken over by the browser with their answers. Request pages that read an account, the
-  viewport, the clock, persisted state or a timer remain deferred.
+- **Personal pages rendered for a request** (LLP 1153.004, LLP 1207 D8). The owner waiver of
+  2026-12-23 covers anonymous request documents, without scripts or taken over by the browser
+  with their answers. Request pages that read an account remain deferred, and so do documents
+  without scripts that read the viewport, the clock, persisted state or a timer.
 - **Further investment in Thin Hermes** (`js/hermes`, `js/hermes-sys`, `tools/hermes-thin`). Retired
   in favor of `ibex3` behind `js/api` (LLP 1207 D3, LLP 1208).
 - **The earlier custom JavaScript prototype** (`js/vm`, `js/builtins`, LLP 1189) and W3 interim
@@ -123,10 +123,6 @@ than the beta still needs that reason answered.
   names. Only a one-shot `send` may write or
   remove them. Sign-in and header credentials stay with the account door.
   watchOS allows only reads, and the web is excluded.
-- **Refusing unnamed dialogs on non-web hosts** (LLP 1172.024 V11).
-  Web admission checks `dialog` elements and literal `dialog` and `alertdialog`
-  roles (LLP 1172.011 E6). Extend the check to each other host once its
-  accessibility tree confirms which attributes and alert titles supply a name.
 - **Compile-time selection of `page.platform` outside views and derives** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
   The owner waiver of 2026-12-23 covers the arms of an `if` and the alternatives of a
   value in a view or a derive: a named target leaves out what it never shows. Target
@@ -264,7 +260,10 @@ than the beta still needs that reason answered.
   2026-12-23 covers literal affine transforms on UIKit and AppKit, and
   local static clips and opaque white geometric masks on UIKit. A shipping
   app port uses 369 clip paths. The owner released local static linear and
-  radial gradients on UIKit on 2026-12-23. External references, bounding-box
+  radial gradients on UIKit on 2026-12-23. The standing waiver of the same
+  day admits transitions and a bound dash offset on UIKit, which were
+  requested. Motion on the other hosts, keyframes in a drawing, computed
+  lists on its elements, external references, bounding-box
   content units, translucent masks, repeated gradients and focal points
   remain outside this subset.
 

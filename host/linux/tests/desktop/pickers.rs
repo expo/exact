@@ -377,19 +377,23 @@ fn an_open_file_dialog_keeps_the_count_that_it_was_opened_with() {
     assert!(controls(&host).iter().any(|c| c.title == "three,four"));
 }
 
+/// A window with only the button of the `Attach` input.
+fn attach_button(controls: &[Control]) -> (Window, forms::picker::Field) {
+    let attach = controls.iter().find(|c| c.files.is_some()).unwrap();
+    let field = forms::picker::Field::new(attach.target, mpsc::channel().0);
+    let parent = Window::new();
+    parent.set_child(Some(&field.button));
+    field.update(attach, attach.picker.as_ref().unwrap());
+    parent.present();
+    (parent, field)
+}
+
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn new_file_options_leave_an_open_dialog_alone() {
     let mut host = narrow();
     let mut staged = input::Pickers::default();
-    let first = staged.stage(controls(&host), 0);
-    let attach = first.iter().find(|c| c.files.is_some()).unwrap();
-    let (tx, _rx) = mpsc::channel();
-    let field = forms::picker::Field::new(attach.target, tx);
-    let parent = Window::new();
-    parent.set_child(Some(&field.button));
-    field.update(attach, attach.picker.as_ref().unwrap());
-    parent.present();
+    let (parent, field) = attach_button(&staged.stage(controls(&host), 0));
     field.button.emit_clicked();
     assert_eq!(field.button.label().as_deref(), Some("Cancel selection"));
     host.press(host.find("one").unwrap()).unwrap();
@@ -400,7 +404,22 @@ fn new_file_options_leave_an_open_dialog_alone() {
     assert_eq!(field.button.label().as_deref(), Some("Cancel selection"));
     field.button.emit_clicked();
     assert_eq!(field.button.label().as_deref(), Some("Attach"));
-    parent.close();
+    glib::MainContext::default().block_on(native::destroy(&parent));
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display and a session bus"]
+fn seeded_a_window_can_close_while_its_file_dialog_opens() {
+    let mut staged = input::Pickers::default();
+    let (parent, field) = attach_button(&staged.stage(controls(&narrow()), 0));
+    glib::MainContext::default().block_on(async {
+        // Both in one turn, so the display has not answered when the window closes.
+        field.button.emit_clicked();
+        native::destroy(&parent).await;
+        drop((field, parent));
+        // GTK handles what the display and the bus have answered before this low priority.
+        glib::timeout_future_with_priority(glib::Priority::LOW, Duration::ZERO).await;
+    });
 }
 
 #[test]

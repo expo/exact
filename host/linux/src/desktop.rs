@@ -121,6 +121,25 @@ fn drawing_area(widget: &Widget) -> DrawingArea {
     }
 }
 
+/// Ask the screen reader to say `message`. A window that no screen reader can reach says nothing.
+fn announce(
+    from: &impl IsA<gtk4::Accessible>,
+    message: &str,
+    priority: gtk4::AccessibleAnnouncementPriority,
+) {
+    use glib::translate::{from_glib_full, ToGlibPtr};
+    // `at_context` does not allow for the null that GTK returns with `GTK_A11Y=none`.
+    let context: Option<gtk4::ATContext> = unsafe {
+        let from = from.as_ref().to_glib_none();
+        from_glib_full(gtk4::ffi::gtk_accessible_get_at_context(from.0))
+    };
+    // Without an accessibility bus GTK uses its test context, whose class has no `announce`.
+    // GTK calls the missing function (4.14 to 4.20).
+    if context.is_some_and(|context| context.type_().name() != "GtkTestATContext") {
+        from.announce(message, priority);
+    }
+}
+
 type Gesture = fn(
     &Control,
     &Widget,
@@ -599,9 +618,7 @@ impl WindowState {
         for (target, urgent, message) in frame.live {
             use gtk4::AccessibleAnnouncementPriority::{High, Medium};
             if let Some(native) = self.widgets.get(&target) {
-                native
-                    .widget
-                    .announce(&message, if urgent { High } else { Medium });
+                announce(&native.widget, &message, if urgent { High } else { Medium });
             }
         }
         ground.aim.replace(native::aim::mount(
@@ -973,7 +990,7 @@ async fn session(
     let channels = worker::Channels {
         opening: None,
         open_web: Box::new(|url| {
-            glib::idle_add_once(move || entry::launch(&url, None));
+            glib::idle_add_once(move || entry::launch(&url));
         }),
         scale: window.scale_factor(),
         whole: false,

@@ -102,6 +102,10 @@ pub const DYNAMIC: Links = Links {
     native: Some(&NativeTables::DYNAMIC),
 };
 
+/// The columns of [`DYNAMIC`] for a host that shows status items outside its windows.
+pub const STATUS_COLUMNS: &exact_core_plan::ColumnLink =
+    &DYNAMIC.columns.unwrap().with_status_items();
+
 #[cfg(not(exact_core_product))]
 const fn test_columns(authored: bool) -> exact_core_plan::ColumnLink {
     let mut columns = *DYNAMIC.columns.unwrap();

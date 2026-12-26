@@ -204,6 +204,8 @@ impl SavedPane {
 pub(super) struct PaneStyleState {
     pub(super) saved: BTreeMap<SlotId, SavedPane>,
     pub(super) requests: Option<BTreeMap<u64, StackPresentation>>,
+    /// Counts the turns that changed `requests`.
+    request_changes: u32,
     pub(super) modal_bounds: BTreeMap<u32, (i32, i32)>,
     /// Whether the router holds more than one visit, so that a page can cover another.
     deep: bool,
@@ -249,6 +251,13 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
             .as_ref()?
             .get(&visit)
             .copied()
+    }
+
+    /// A count that differs once a turn has changed what a mounted page requests.
+    pub fn presentation_request_changes(&self) -> u32 {
+        self.state
+            .as_ref()
+            .map_or(0, |state| state.split_saved_styles.request_changes)
     }
 
     fn ignored_edges(&self, slot: SlotId) -> u8 {
@@ -735,18 +744,27 @@ pub(super) fn route_columns(
         PropId::NavigationPresentation as u16,
     );
     if let Some(map) = requests {
-        map.clear();
+        let mut next = BTreeMap::new();
         for &(slot, visit) in &sites.keyed {
             if let Some(text) = sites.presentations.get(&slot) {
+                // No host presents a page that stands outside a navigation root.
+                if enclosing_outlet(turn, slot, &sites.outlets).is_none() {
+                    continue;
+                }
                 if let Some(request) = text.with_str(|s| match s {
                     "modal" => Some(StackPresentation::Sheet),
                     "push" => Some(StackPresentation::Push),
                     "fullscreen" => Some(StackPresentation::FullScreen),
                     _ => None,
                 }) {
-                    map.insert(visit, request);
+                    next.insert(visit, request);
                 }
             }
+        }
+        if *map != next {
+            *map = next;
+            let changes = &mut state.split_saved_styles.request_changes;
+            *changes = changes.wrapping_add(1);
         }
     }
     let projected = project_stacks_with_presentation_requests(

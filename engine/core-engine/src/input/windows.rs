@@ -29,6 +29,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     pub(crate) fn project_window(&mut self, routed: bool, offset_only: bool) -> WindowCommit {
+        let routed = routed || self.requests_changed();
         if routed {
             self.reproject(self.window.split_geometry());
         }

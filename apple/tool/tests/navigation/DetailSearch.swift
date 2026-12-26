@@ -55,7 +55,8 @@ final class Snapshot {
   var first = "Current Collection"
   var selected = "current"
   var (unavailable, closed): (UInt32?, UInt32?)
-  func inert(_ id: UInt32) -> Bool { id == closed }
+  // The native bar covers the header and all that it holds.
+  func inert(_ id: UInt32) -> Bool { true }
   func parent(_ id: UInt32) -> Int64 {
     if id == 14 || id == 15 { return 13 }
     return wrapped ? 16 : 11
@@ -72,7 +73,8 @@ final class Snapshot {
     ExactContentOwnerId(
       node: id, generation: id == 12 ? fieldGeneration : generation,
       flags: SceneFlag.editable
-        | (searchFlags & 2 == 0 && id != unavailable ? 0 : SceneFlag.disabled))
+        | (searchFlags & 2 == 0 && id != unavailable ? 0 : SceneFlag.disabled)
+        | (id == closed ? SceneFlag.authoredInert : 0))
   }
   func row<T>(_ id: UInt32, _ table: Table) -> T? {
     if table == .controllermargins { return minimums[id] as? T }
@@ -189,7 +191,7 @@ final class Search: UISearchController {
 
 typealias ExactSceneNode = ExactContentOwnerId
 enum SceneKind: UInt32 { case field = 5 }
-enum SceneFlag { static let disabled: UInt32 = 1, editable: UInt32 = 2 }
+enum SceneFlag { static let disabled: UInt32 = 1, editable: UInt32 = 2, authoredInert: UInt32 = 4 }
 enum SceneTable: UInt32 { case node, chrome, chromeitem, controllermargins }
 extension ExactContentOwnerId {
   var kind: UInt32 { SceneKind.field.rawValue }

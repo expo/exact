@@ -43,8 +43,14 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     didSet { if oldValue != backLabel, let backItem { nameBack(backItem) } }
   }
 
+  /// The first item of the page.
+  private var firstItem: NSToolbarItem? {
+    guard let sidebar = macSidebarItems(self) else { return toolbar.items.first }
+    return toolbar.items.dropFirst(sidebar.count).first
+  }
+
   private var backItem: NSToolbarItem? {
-    guard let item = toolbar.items.first, item.itemIdentifier == Self.backId else { return nil }
+    guard let item = firstItem, item.itemIdentifier == Self.backId else { return nil }
     return item
   }
 
@@ -68,6 +74,15 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     self.toolbar.allowsUserCustomization = false
   }
 
+  static func of(_ host: SessionView) -> MacToolbarHost {
+    let owner =
+      (host.toolbarHostStorage as? MacToolbarHost)
+      ?? MacToolbarHost(
+        identifier: "exact.macos.toolbar.\(ObjectIdentifier(host).hashValue)", host: host)
+    host.toolbarHostStorage = owner
+    return owner
+  }
+
   /// A page without an outlet has an entry without a node. Its actions name the page.
   func routes(_ active: Set<UInt32>, in snapshot: Snapshot) -> Set<UInt32> {
     guard active == [0] else { return active }
@@ -81,7 +96,8 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     items = newItems
     showBackButton = showBack
     // Leave the live field and its shared editor in the toolbar as actions change.
-    let start = showBack && backItem != nil ? 1 : 0
+    let lead = macSidebarItems(self)?.count ?? 0
+    let start = lead + (showBack && backItem != nil ? 1 : 0)
     let keptSearch = search != nil && search === searchItem ? 1 : 0
     while toolbar.items.count > start + keptSearch {
       toolbar.removeItem(at: start)
@@ -100,12 +116,16 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
 
   private static let backId = NSToolbarItem.Identifier("exact.nav.back")
 
+  private func afterSidebar(_ own: [NSToolbarItem.Identifier]) -> [NSToolbarItem.Identifier] {
+    macSidebarItems(self).map { $0 + own } ?? own
+  }
+
   func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    [Self.backId] + identifiers
+    afterSidebar([Self.backId] + identifiers)
   }
 
   func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    (showBackButton ? [Self.backId] : []) + identifiers
+    afterSidebar((showBackButton ? [Self.backId] : []) + identifiers)
   }
 
   func toolbar(
@@ -123,7 +143,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
       return item
     }
     guard let spec = items.first(where: { $0.identifier == itemIdentifier.rawValue })
-    else { return nil }
+    else { return macSidebarDivider(self, itemIdentifier) }
     // Always mint a fresh `NSToolbarItem` per toolbar (`Exact2 Trap 29`).
     let item = NSToolbarItem(itemIdentifier: itemIdentifier)
     item.label = spec.title
@@ -180,7 +200,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
 
   @objc private func handleBack(_ sender: Any?) {
     guard let host, !host.routeSheets.transitioning, macInputWindow(host)?.toolbar === toolbar,
-      let item = sender as? NSToolbarItem, item === toolbar.items.first, item.isEnabled
+      let item = sender as? NSToolbarItem, item === firstItem, item.isEnabled
     else { return }
     _ = host.performNavigationBack()
   }
@@ -207,6 +227,12 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     return host
   }
 }
+
+// An app whose tabs can be a sidebar links the concrete overloads.
+@inline(__always) func macSidebarItems<T>(_: T) -> [NSToolbarItem.Identifier]? { nil }
+@inline(__always) private func macSidebarDivider<T>(_: T, _: NSToolbarItem.Identifier)
+  -> NSToolbarItem?
+{ nil }
 
 /// Reuse windows by target and apply the app's appearance across sessions
 /// (LLP 1212.000, LLP 1252, LLP 1258.001 D2/D3).

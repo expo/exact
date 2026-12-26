@@ -397,6 +397,16 @@ fn only_a_product_with_a_switch_reaches_scene_switch() {
 }
 
 #[test]
+fn a_pooled_layer_drops_the_traits_of_its_last_box() {
+    let scoped = emitted(SwiftHooks {
+        colour_scopes: true,
+        row_recycle: true,
+        ..SwiftHooks::default()
+    });
+    assert!(scoped.contains("s.traitOwner = nil; s.paintedTraits = nil; return true"));
+}
+
+#[test]
 fn grouped_switch_leaves_button_metrics_to_authored_buttons() {
     use super::super::button_metrics;
     let source = r#"component App:

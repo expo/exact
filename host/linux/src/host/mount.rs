@@ -170,6 +170,8 @@ impl<
             closed: false,
             #[cfg(feature = "kept-window")]
             asked_window: None,
+            #[cfg(feature = "full-screen")]
+            asked_screen: None,
             stale: true,
             deliveries: 0,
             search: |direction, from, stops| nearest(direction, from, stops.iter().copied()),

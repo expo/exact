@@ -175,6 +175,26 @@ sudo apparmor_parser -r /etc/apparmor.d/notes
 
 A new build is in a new folder. For the builds of a project in the folder `notes` of your home folder, write the path `@{HOME}/notes/target/exact-linux/*/*/app`. The profile restricts nothing, and other programs keep the rule of the system.
 
+## Draw an app into your own program's picture
+
+A Rust program can draw an app's pictures into a frame of its own, for example to lay graphics over live video. The `frames` feature of the `exact-linux` crate gives it the pixels in memory, with a clear background. No window, display server or GPU is needed.
+
+```rust
+use exact_linux::frames::{Frames, Size};
+use std::time::Duration;
+
+let app = contract::compile(source).map_err(|error| error.to_string())?;
+let mut frames = Frames::open(app, Size { width: 1920, height: 1080, scale: 1.0 })?;
+frames.advance(Duration::from_millis(20))?;
+let frame = frames.frame();
+```
+
+`frame.pixels` holds premultiplied BGRA in rows of `frame.stride` bytes, and what the app does not paint is clear. `frame.damage` is the rectangle that changed since the last call, or `None`. The app's clock moves only with `advance`, so the same steps give the same bytes on one computer.
+
+The CPU draws the picture. A program that composites on a GPU uploads it to a texture of its own. With a 900 by 140 pixel caption over a clear 1920 by 1080 frame, a step in which one number changes takes about 0.7 ms on one core of a laptop processor, and a step in which nothing changes takes less than 0.01 ms.
+
+Frames show boxes, text, images and buttons, and animate `opacity`, `translate` and `background-color`. `Frames::open` refuses an app that needs more, and names what to remove. [The host's README](https://github.com/expo/exact/blob/main/host/linux/README.md#draw-an-app-into-your-own-frame) has a complete program and the rest of the interface: presses, keys, routes, actions, images and data.
+
 ## Show large photos
 
 An `image` can show a JPEG straight from a phone or a camera, from the web, from the app's package or from a file that the person chose. Nothing needs to be set. Linux reads it at 1/2, 1/4 or 1/8 of its size, the smallest that still covers the box on the display, and reads it again when the box grows. The layout keeps the size of the original, and the photo is turned as the camera recorded.

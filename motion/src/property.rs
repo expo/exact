@@ -145,6 +145,15 @@ impl Property {
         }
     }
 
+    /// Whether only the elements of an SVG drawing have this property.
+    pub const fn is_svg(self) -> bool {
+        use Property::*;
+        matches!(
+            self,
+            Fill | Stroke | StrokeDashoffset | D | R | Cx | Cy | X | Y | Rx | Ry
+        )
+    }
+
     /// Every authorable property, in wire order ([`Property::Layout`] is
     /// the host's, not an author's, and never on the wire).
     pub const ALL: [Property; 27] = [

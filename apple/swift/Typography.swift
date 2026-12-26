@@ -135,24 +135,17 @@ private func needsPrewrapHints(_ text: String) -> Bool {
   text.utf8.contains { $0 == 0x2F || $0 == 0x2D || $0 == 0x3A }
 }
 
-private struct TextInsets: Equatable {
-  init() {}
-  #if NATIVE_HINTS
-    private var edges = UIEdgeInsets.zero
-    @MainActor init(_ host: SessionView, _ id: UInt32) {
-      if let row: ExactSceneFieldInsets = host.snapshot?.row(id, .fieldinsets) {
-        edges = UIEdgeInsets(
+extension SessionView {
+  func textInsets(_ id: UInt32) -> UIEdgeInsets {
+    #if NATIVE_HINTS
+      if let row: ExactSceneFieldInsets = snapshot?.row(id, .fieldinsets) {
+        return UIEdgeInsets(
           top: CGFloat(row.top), left: CGFloat(row.left),
           bottom: CGFloat(row.bottom), right: CGFloat(row.right))
       }
-    }
-    var isEmpty: Bool { edges == .zero }
-    func inset(_ bounds: CGRect) -> CGRect { bounds.inset(by: edges) }
-  #else
-    init(_: SessionView, _: UInt32) {}
-    var isEmpty: Bool { true }
-    func inset(_ bounds: CGRect) -> CGRect { bounds }
-  #endif
+    #endif
+    return .zero
+  }
 }
 
 @MainActor private func firstParagraph(_ label: UILabel) -> NSParagraphStyle? {
@@ -236,9 +229,9 @@ class TypographyLabel: PlainTypographyLabel {
   func layoutText(_ source: NSAttributedString, insertedAt: (Int) -> Void) -> NSAttributedString {
     wrapHints ? prewrappedLayout(source, insertedAt: insertedAt) : source
   }
-  override var textContentBounds: CGRect { contentInsets.inset(bounds) }
+  override var textContentBounds: CGRect { bounds.inset(by: contentInsets) }
   var projectsText: Bool { hadTracking || wrapHints }
-  fileprivate var contentInsets = TextInsets() {
+  fileprivate var contentInsets = UIEdgeInsets.zero {
     didSet {
       if oldValue != contentInsets { setNeedsDisplay() }
     }
@@ -279,7 +272,7 @@ class TypographyLabel: PlainTypographyLabel {
       suppressedDraw = true
       return
     }
-    let content = projectsText ? textContentBounds : contentInsets.inset(rect)
+    let content = projectsText ? textContentBounds : rect.inset(by: contentInsets)
     guard !content.isEmpty else { return }
     drawParagraph(projectsText ? projection(UILabel(frame: bounds), paint: true) : nil, in: content)
   }
@@ -343,7 +336,7 @@ extension SessionView {
     if style?.whitespace == SceneKernelWhiteSpace.prewrap.rawValue || (style?.spacing ?? 0) != 0 {
       return true
     }
-    if views[id] is TypographyLabel || !TextInsets(self, id).isEmpty { return true }
+    if views[id] is TypographyLabel || textInsets(id) != .zero { return true }
     guard let snapshot else { return false }
     var at = snapshot.parent(id)
     while let node = snapshot.node(at) {
@@ -363,7 +356,7 @@ extension SessionView {
     // Insets can change while the attributes and outer frame stay the same.
     let typo = label as? TypographyLabel
     let cached = label as? PlainTypographyLabel
-    typo?.contentInsets = TextInsets(self, id)
+    typo?.contentInsets = textInsets(id)
     let row = textStyle(id)
     let authored = row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
     let gap = lineRoom(authored)
@@ -441,7 +434,7 @@ extension SessionView {
   func resetRecycledTypography(_ view: UIView) {
     guard let label = view as? UILabel else { return }
     if let typo = label as? TypographyLabel {
-      typo.contentInsets = TextInsets()
+      typo.contentInsets = .zero
       typo.wrapHints = false
     }
     clearAttributedWithoutKernScan(label)

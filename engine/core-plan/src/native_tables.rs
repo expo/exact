@@ -687,6 +687,7 @@ native_readers! {
         "scroll-spacing" => [scroll_spacing],
         "web-links" => [web_links],
         "kept-window" => [kept_window],
+        "full-screen" => [full_screen],
         "frame-moves" => [frame_moves],
         "before-unload" => [before_unload],
         "gtk-live" => [live_delivery],
@@ -772,6 +773,8 @@ impl NativeTables {
             "command.openURL" => self.web_links,
             #[cfg(feature = "kept-window")]
             "command.hideWindow" => self.kept_window,
+            #[cfg(feature = "full-screen")]
+            "command.requestFullscreen.window" | "command.exitFullscreen" => self.full_screen,
             #[cfg(feature = "frame-moves")]
             "command.navigate"
             | "command.traverseHistory"
@@ -868,6 +871,13 @@ impl NativeTables {
     #[cfg(feature = "kept-window")]
     pub const fn with_kept_window(mut self) -> Self {
         self.kept_window = true;
+        self
+    }
+
+    /// A portable presenter whose window can fill its display.
+    #[cfg(feature = "full-screen")]
+    pub const fn with_full_screen(mut self) -> Self {
+        self.full_screen = true;
         self
     }
 
@@ -1029,7 +1039,6 @@ fn check_sheet(
         _ => return,
     };
     use crate::AdmissionHost::{Portable, UIKit};
-    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
     // A portable document keeps its popover and validates the optional sheet metadata.
     let panel = sheet_host == UIKit || (!cfg!(exact_native) && sheet_host == Portable);
     let dialog = supports_sheets(sheet_host) && sheet_dialog(plan, node)
@@ -1037,10 +1046,7 @@ fn check_sheet(
     let routed = binding.id == PropId::NavigationGrabber as u16
         && !crate::sites::dialog_block(plan, node)
         && node_bindings(plan, node).any(|b| b.is_prop(PropId::NavigationKey))
-        && plan
-            .routes
-            .iter()
-            .any(|r| matches!(r.presentation, Sheet | ModalOnCompact));
+        && crate::route_sheets(plan);
     if !dialog && !routed {
         let key = crate::binding_name(binding);
         *admission.missing.entry(key).or_default() += 1;

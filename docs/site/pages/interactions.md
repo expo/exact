@@ -91,7 +91,7 @@ component App:
 ```
 
 - `"on-drag"` hides the keyboard when the drag starts.
-- `"interactive"` moves the keyboard with the finger once a downward drag reaches it. On Android 10 it hides the keyboard when the drag starts. In a dialog or sheet on Android 11 and later, the keyboard hides when the finger reaches it.
+- `"interactive"` moves the keyboard with the finger once a downward drag reaches it. On Android 10 it hides the keyboard when the drag starts. In a dialog or sheet on Android 11 and later, the keyboard hides when the finger reaches it. In a page that resizes for the keyboard, a field below the list moves with it.
 - `"none"`, or no attribute, leaves the keyboard up during a drag.
 
 The web, macOS, Linux and Windows accept the attribute on a `list` or `scroll`, and it has no effect there.

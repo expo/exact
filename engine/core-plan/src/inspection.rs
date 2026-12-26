@@ -303,12 +303,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             emit(&format!("value.{key}"));
         }
         #[cfg(not(exact_core_no_std))]
-        if apple
+        let refused_transition = apple
             && matches!(key.as_str(), "style.transition" | "style.layout_transition")
-            && styles.is_none_or(|s| !presentation::transition_supported(p, &b, host, s.parse))
-        {
-            emit(&format!("value.{key}"));
-        }
+            && styles.is_none_or(|s| !presentation::transition_supported(p, &b, host, s.parse));
         let style = rule.and_then(Lower::style);
         // A style row nothing lowers asks no style link of its product.
         let lowered = b.kind == BindingKind::Style && !matches!(rule, Some(Lower::Metadata));
@@ -329,6 +326,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         let mut c = CheckedBinding {
             rule_idx,
             written: b.written,
+            #[cfg(not(exact_core_no_std))]
+            refused_transition,
+            #[cfg(not(exact_core_no_std))]
+            svg_transition: apple && key == "style.transition" && presentation::names_svg(p, &b),
             ..Default::default()
         };
         let mut closed = false;
@@ -524,6 +525,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             styled && b.is_style(StyleId::FlexDirection) && sites::reverses_scroll(p, &b);
         c.node_check |= c.reverse_scroll
             || c.check_press_target
+            || c.refused_transition
+            || c.svg_transition
             || c.refused_axis.is_some()
             || selected::needs_node_check::<SELECT>(&b, rule, c.computed);
         next += 1;
@@ -1034,6 +1037,13 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 && (name != Some("Text") || crate::has_press_action(p, &n))
             {
                 mark(location, "value.style.press_haptic", true);
+            }
+            #[cfg(not(exact_core_no_std))]
+            // The vector catalogue checks the lists on the elements of a drawing.
+            if !sites::in_svg(&n)
+                && (checked.refused_transition || checked.svg_transition && name != Some("Svg"))
+            {
+                mark(AdmissionSite::Binding(id), &format!("value.{bname}"), true);
             }
             if checked.reverse_scroll && matches!(name, Some("ScrollView" | "List")) {
                 mark(location, ReverseScroll.key(), true);

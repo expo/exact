@@ -384,7 +384,7 @@ The web and ibex give `app.ts` different sets of globals. This table lists what 
 | `Intl` | Yes | No |
 | `Date.now()`, `new Date()` | With the `clock` grant | With the `clock` grant |
 | `Date.parse()`, `Date.UTC()` | Yes | Yes |
-| `crypto.randomUUID()` | With `crypto.random` in a secure context | With `crypto.random` |
+| `crypto.randomUUID()` | With `crypto.random`, on a page from HTTPS or `localhost` | With `crypto.random` |
 | `crypto.getRandomValues()`, `crypto.subtle.digest()` | No | With the `crypto.random` grant |
 | `Math.random()` | No | No |
 | `fetch` and `setTimeout` | No | No |

@@ -1128,12 +1128,7 @@ pub fn appearance_effects(plan: &Plan) -> bool {
     visual_effects(plan) || snap(plan)
 }
 
-pub fn route_sheets(plan: &Plan) -> bool {
-    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
-    plan.routes
-        .iter()
-        .any(|r| matches!(r.presentation, Sheet | ModalOnCompact))
-}
+pub use exact_core_plan::route_sheets;
 
 /// An inspector attaches beside a page of a split. Without one it is only a sheet.
 pub fn attached_inspectors(plan: &Plan) -> bool {
@@ -1265,6 +1260,18 @@ pub fn appkit_viewport(plan: &Plan) -> bool {
 
 pub fn keyboard_geometry(plan: &Plan) -> bool {
     listens(plan, EventKind::Keyboardgeometrychange)
+}
+
+/// Whether a scroller can move the docked keyboard with the finger (`keyboardDismissMode`).
+pub(crate) fn keyboard_drag(plan: &Plan) -> bool {
+    let mode = PropId::KeyboardDismissMode;
+    plan.nodes.iter().any(|node| {
+        has_prop(plan, &node, mode)
+            && !matches!(
+                exact_core_plan::literal_text(plan, &node, mode),
+                Some("none" | "on-drag" | "on-drag-with-accessory")
+            )
+    })
 }
 
 fn reads_viewport(plan: &Plan, names: &[&str]) -> bool {

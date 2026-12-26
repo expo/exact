@@ -625,15 +625,6 @@ impl SourceMap {
                 ));
             }
         }
-        if matches!(target, "ios" | "macos") {
-            for &span in &sites.titles_beside_symbol {
-                errors.push(refusal(
-                    "lower-button-style-attr",
-                    span,
-                    format!("`{target}` does not yet keep a button as wide as its longest title when an `image` stands beside the title. The web, Android, Linux and Windows do. Here, give the button a `width` instead of `-exact-sizing-titles`, or remove its `image`."),
-                ));
-            }
-        }
         let plays_axes = matches!(target, "ios" | "macos");
         if let Some(span) = sites.scale_pair.filter(|_| !plays_axes) {
             errors.push(refusal(

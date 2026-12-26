@@ -3815,6 +3815,10 @@
           "f32"
         ],
         [
+          "dash_offset",
+          "f32"
+        ],
+        [
           "path",
           "str"
         ]
@@ -6665,10 +6669,10 @@
       }
     ]
   },
-  "vector_version": 307,
-  "typography_vector_version": 308,
-  "native_vector_version": 336,
-  "admission_vector_version": 337,
+  "vector_version": 338,
+  "typography_vector_version": 339,
+  "native_vector_version": 340,
+  "admission_vector_version": 341,
   "vector_kinds": [
     {
       "name": "Svg",

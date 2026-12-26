@@ -77,6 +77,7 @@ routes nav:
   home "/":
     song "/song"
     more "/more" modal
+    asked "/asked"
 component App:
   action loop:
     playSound("assets/tick.wav", loop=true)
@@ -92,7 +93,11 @@ component App:
       button "Once" press=once testId="once"
       button "Song" press=open("/song") testId="song"
       button "More" press=open("/more") testId="more"
+      button "Asked" press=open("/asked") testId="asked"
       button "Back" press=leave testId="back"
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationPresentation=(e.name == "asked" ? "modal" : ""):
+          text e.name
 "#;
     let dir = tempfile::tempdir().unwrap();
     let tick = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -136,6 +141,10 @@ component App:
     assert_eq!(run(&["more", "song"]), []);
     assert_eq!(run(&["back", "back"]), []);
     assert_eq!(run(&["back"]), [(3, None)]);
+    // So it is beneath a page that asks to be a modal where its route does not say so.
+    assert_eq!(run(&["loop", "asked"]), [(5, Some(true))]);
+    assert_eq!(run(&["song", "back", "back"]), []);
+    assert_eq!(run(&["song"]), [(5, None)]);
 }
 
 #[test]

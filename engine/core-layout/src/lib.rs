@@ -18,7 +18,7 @@ use exact_core::{
     layout_seam::{
         font_size, Constraints, DriverStats, LayoutDelta, LayoutDriver, LayoutFlush,
         LayoutInterior, LayoutKind, LayoutRefusalKey, OwnedTextRun, Rect, ScrollBounds, TextSource,
-        BUTTON_SUBTITLES,
+        BUTTON_SUBTITLES, SIZING_TITLES,
     },
     style_ir::ComputedStyle,
     CoreFault, SlotId,
@@ -172,6 +172,9 @@ pub struct CoreLayoutDriver {
     intrinsic: BTreeMap<SlotId, (f32, f32)>,
     /// Measurement candidates for live times and fallback titles for native pop-ups.
     reservations: BTreeMap<SlotId, Rc<str>>,
+    /// For the symbol of each button that names other titles, the width its host last reported
+    /// for the whole face, and how much of a face is not its title.
+    face_rooms: [BTreeMap<SlotId, (f32, i32)>; SIZING_TITLES as usize],
     /// Whether a caption has had a reservation. Until then no button looks for one.
     names_titles: bool,
     /// Optional multi-run styled spans attached to Tier-1 text leaves (LLP 1186.005 D1).
@@ -432,6 +435,10 @@ impl CoreLayoutDriver {
             }
             DriverUndo::Intrinsic(slot, old) => restore(&mut self.intrinsic, slot, old),
             DriverUndo::Reservation(slot, old) => restore(&mut self.reservations, slot, old),
+            DriverUndo::FaceRoom(slot, old) => {
+                let rooms = self.face_rooms.first_mut();
+                rooms.into_iter().for_each(|map| restore(map, slot, old));
+            }
             DriverUndo::TextRuns(slot, old) => restore(&mut self.text_runs, slot, old),
             DriverUndo::Covered(slot, was) => {
                 set_member(&mut self.covered, slot, was);
@@ -497,6 +504,7 @@ impl CoreLayoutDriver {
             default_viewport: None,
             intrinsic: BTreeMap::new(),
             reservations: BTreeMap::new(),
+            face_rooms: Default::default(),
             names_titles: false,
             text_runs: BTreeMap::new(),
             viewport_space: Constraints::default(),
