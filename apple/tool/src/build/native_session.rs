@@ -387,6 +387,7 @@ impl Host {
             swift_hooks::measurement(true).1,
             false,
         );
+        hooks.select_paste(plan, false, files);
         hooks.emit(swift);
         let commands = Commands {
             field_drain: hooks.field,
@@ -398,7 +399,13 @@ impl Host {
         sharing::emit(Some(carrier), commands, files, header, swift);
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);
-        let native = receiver || keys || hooks.hover || hooks.alerts || composition || answers;
+        let native = receiver
+            || keys
+            || hooks.hover
+            || hooks.alerts
+            || composition
+            || answers
+            || hooks.paste;
         captured_inputs::add_event_sources(files, plan, hooks.field, false, native);
         if hooks.field {
             files.swift(hooks.field_length, "controls/FieldLength");

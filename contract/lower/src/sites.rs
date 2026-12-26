@@ -170,6 +170,8 @@ pub struct Sites {
     pub return_default: Option<Span>,
     /// First header button with a system role.
     pub button_role: Option<Span>,
+    /// Native buttons outside a menu that can stack two texts, for host admission.
+    pub button_subtitles: std::collections::BTreeSet<Span>,
     /// First keyframe with independent horizontal and vertical scale.
     pub scale_pair: Option<Span>,
     /// First request for the distances of SwiftUI, for host admission.
@@ -601,6 +603,7 @@ impl Sites {
             svg_filters: Default::default(),
             return_default: None,
             button_role: None,
+            button_subtitles: Default::default(),
             scale_pair: None,
             system_spacing: None,
             block_handles: None,

@@ -81,6 +81,26 @@ fn a_button_keeps_the_width_of_the_longest_title_it_names() -> Result<()> {
 }
 
 #[test]
+#[ignore = "compares stacked buttons with UIKit's own on a simulator"]
+fn a_native_button_that_stacks_two_texts_shows_uikits_subtitle() -> Result<()> {
+    let out = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let source = root().join("apple/tool/tests/accessibility/subtitle.contract");
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "button-subtitle", &source)?;
+    let mut device =
+        Simulator::named_for_automation(&format!("button-subtitle-{}", std::process::id()))?;
+    inline_observer::install(&device.id, &product.bundle)?;
+    let observe = include_str!("accessibility/Subtitle.swift")
+        .replace("button-subtitle", &product.identifier);
+    inline_observer::observe(&device.id, out.path(), &observe, "Subtitle")?;
+    device.delete()
+}
+
+#[test]
 #[ignore = "samples UIKit controls in light and dark appearances on a simulator"]
 fn forma_accent_tints_native_controls() -> Result<()> {
     let product = build::build_app_core_from(
@@ -171,6 +191,18 @@ fn scrolling_a_label_cancels_its_press() -> Result<()> {
         false,
         include_str!("accessibility/LabelScroll.swift"),
         "LabelScroll",
+    )
+}
+
+#[test]
+#[ignore = "opens the menu of a UIKit select through XCTest"]
+fn the_options_of_a_select_say_their_accessible_names() -> Result<()> {
+    observe_controls(
+        "select-options",
+        "apple/tool/tests/accessibility/select-options.contract",
+        false,
+        include_str!("accessibility/SelectOptions.swift"),
+        "SelectOptions",
     )
 }
 
