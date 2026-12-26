@@ -764,8 +764,9 @@ technology reads the `title`, or the `label` when there is none.
 every zoom. When markers can cover each other, give the less important ones a
 `collisionPriority` from 0 to 999. The map hides a marker while one with a
 higher priority, or with none, covers it. A hidden marker takes no tap, and
-assistive technology skips it. It returns when the map has room for it. In
-this example the station name gives way to the price:
+assistive technology skips it, except on iOS, where MapKit lists every marker
+to VoiceOver. It returns when the map has room for it. In this example the
+station name gives way to the price:
 
 ```contract
 map-marker id="station" coordinate=station label="Central Station" offsetY=28 collisionPriority=1
