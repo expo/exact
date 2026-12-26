@@ -62,6 +62,7 @@ Under `rules/DEFERRED.md` and LLP 1207 D8, public beta targets Web, iOS, and And
   - Point padding, margin, and gap quantize to whole cells on their axis.
   - Control/field leaves report whole-cell intrinsic metrics rather than mobile pixel defaults.
   - `CellPlatform: exact_scene::text::StyledPlatform` (UAX #29 grapheme clusters, UAX #14 line breaking, East Asian wide = 2, emoji presentation = 2, ambiguous = 1) floors offered definite widths to whole columns (`floor(w / 8) * 8`) before wrapping so layout line breaks, painting, caret placement, and link hit rects agree exactly.
+  - A line of plain ASCII ends only after a space; any other line ends where UAX #14 allows, or between two kept spaces. A piece wider than the line breaks between clusters. A collapsible space past the last column hangs (CSS Text 3 §4.1.2), and a kept space takes its column. The min-content width is the widest piece between two such line ends.
 
 ### D3. Revision-stamped terminal companion snapshot (zero `scene.json` bloat)
 
@@ -72,7 +73,7 @@ Instead, `host/terminal` follows `scene/focus`'s separate-crate companion patter
 - Leave `scene/tables/scene.json`'s default catalogue unchanged (`0 B` impact on Web, iOS, and Android).
 - At revision commit, the terminal and shared CPU display hosts use the same `TerminalCompanion` extractor. Its record carries the scene revision and these facts.
   - ordered `open_modals: Vec<String>` (preserving opening order, unlike a `BTreeSet`),
-  - the presence of a submit handler on a single-line field and field preferences for `inputmode`, `maxlength` in UTF-16 units and light and dark `::placeholder` colors (LLP 1197 D2). Publish a revision even when only a limit, hint or color changes.
+  - the presence of a submit handler on a single-line field and field preferences for `inputmode`, `maxlength` in UTF-16 units (absent for an input type to which HTML gives none, such as `number`) and light and dark `::placeholder` colors (LLP 1197 D2). Publish a revision even when only a limit, hint or color changes.
   - per-node optional metadata (`id`, `test_id`, `href`, `aria_keyshortcuts`, `placeholder`, `secure`, `value`, `role_log`, `aria_busy`, `markup_markdown`, `image_source`),
   - per-node terminal visual decorations (`border_style`, `opacity`, `text_decoration`, `font_slant`, `white_space`, `text_overflow`, `z_index`),
   - per-scroller content bounds (`content_width`, `content_height`) for scroll clamping and scrollbar rendering.

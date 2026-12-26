@@ -40,6 +40,7 @@ impl Parser<'_> {
                     (TokenKind::Ident(_), TokenKind::Punct("="))
                 )
             {
+                let mark = self.mark();
                 let (raw_name, aspan) = if platform {
                     self.platform_attr_name()
                 } else {
@@ -75,6 +76,7 @@ impl Parser<'_> {
                 } else {
                     raw_name
                 };
+                self.finish(mark, crate::cst::SyntaxKind::Attr);
                 self.record_extent(aspan);
                 if attrs.iter().any(|a: &Attr| a.name == name) {
                     return Err(SyntaxError {
