@@ -703,7 +703,15 @@ component App:
     assert_eq!(required, ["false"]);
 
     let expected = exact_module_schema::local::protocol_routes(&app).unwrap();
-    let check = |xml: &str| verify(xml, "exact.android.ExactActivity", expected.clone(), true);
+    let check = |xml: &str| {
+        verify(
+            xml,
+            "exact.android.ExactActivity",
+            expected.clone(),
+            true,
+            false,
+        )
+    };
     let with_provider = format!("{tree}          E: provider (line=40)\n");
     let (digest, host) = crate::hybrid_verify::component_tree(&with_provider);
     assert!(digest.is_some());
