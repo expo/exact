@@ -273,7 +273,7 @@ pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, sw
 @inline(__always) func macTextName<T>(_: T) -> String { "" }
 @MainActor @inline(__always) func addMacPressRange(_ host: SessionView, _ button: UInt32, to value: inout String) {}
 struct MacRangeCommits {
-  @inline(__always) func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false }
+  @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false }
 }
 "#);
     hooks! { swift, selected.select_text;

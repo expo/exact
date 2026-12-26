@@ -200,6 +200,8 @@ fn seeded_text_area_undo_cannot_escape_the_edited_note() {
         include_str!("../swift/ReplaceText.swift"),
         include_str!("../swift/PlainReplacement.swift"),
         include_str!("FieldSelectionStub.swift"),
+        // The stub of a plan without `maxlength`.
+        "@MainActor func insertAppText(_ editor: NSTextView, _ text: String, _ range: NSRange) { editor.insertText(text, replacementRange: range) }",
         include_str!("../swift/Composition.swift")
             .split("extension SessionView")
             .next()
