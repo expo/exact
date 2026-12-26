@@ -1063,10 +1063,25 @@ pub(super) fn check_attr(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<(),
         if let Some(switch) = switch {
             condition(switch.condition, scope, shapes)?;
         }
-        return handler_action(&a.name, action, scope, shapes)
+        let checked = handler_action(&a.name, action, scope, shapes)
             .unwrap_or_else(|| infer(action, scope, shapes).map(|_| ()));
+        return checked.map_err(|error| only_a_pan_takes_none(a, error));
     }
     infer(&a.value, scope, shapes).map(|_| ())
+}
+
+/// `press=(off ? none : tap)`, which only `pan=` can have (LLP 1215.003 D1).
+fn only_a_pan_takes_none(a: &Attr, mut error: TypeError) -> TypeError {
+    if let (true, Expr::Ternary(_, yes, no, _)) = (a.name != "pan", &a.value) {
+        let none = |e: &Expr| matches!(e, Expr::None(_));
+        if error.id == "type-branches" && error.span == a.value.span() && none(yes) != none(no) {
+            error.message = format!(
+                "Only `pan=` takes `none`. Write one action that checks the condition, and name it in `{}=`",
+                a.name
+            );
+        }
+    }
+    error
 }
 
 fn condition(cond: &Expr, scope: &Scope, shapes: &Shapes) -> Result<(), TypeError> {

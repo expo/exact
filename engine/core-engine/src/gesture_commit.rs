@@ -383,17 +383,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         {
             return Verdict::Dropped;
         }
-        if session.handler(id, event_kind).is_none()
-            || (kind == NativeEvent::HeightRelease && !height_release_allowed(session, id))
-        {
-            return Verdict::Dropped;
-        }
         // The lift came before the host learned that the pan is off.
         let (event_kind, args) = if off {
             interruption(id)
         } else {
             (event_kind, args)
         };
+        if session.handler(id, event_kind).is_none()
+            || (kind == NativeEvent::HeightRelease && !height_release_allowed(session, id))
+        {
+            return Verdict::Dropped;
+        }
         let result = self.deliver_action_args(id, event_kind, &args, writes);
         #[cfg(exact_canvas_pans)]
         if kind == NativeEvent::Pan && result == Verdict::Accepted {

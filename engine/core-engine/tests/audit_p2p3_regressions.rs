@@ -1187,9 +1187,15 @@ fn a_pan_turned_off_during_a_contact_ends_it_with_one_cancellation() {
       view testId="card" height=80 pan=(drawing ? none : move) panrelease=grade pancancel=restore
       button "Mode" testId="mode" press=mode
 "#;
-    for (source, bits, end) in [
-        (source.to_owned(), 8 | 16, "cancel,"),
-        (source.replace(" pancancel=restore", ""), 8, "release 0,"),
+    for (source, bits, end, next) in [
+        (source.to_owned(), 8 | 16, "cancel,", "release 3,"),
+        (
+            source.replace(" pancancel=restore", ""),
+            8,
+            "release 0,",
+            "release 3,",
+        ),
+        (source.replace(" panrelease=grade", ""), 16, "cancel,", ""),
     ] {
         let mut inputs = host(VIEWPORT);
         inputs.column = exact_core_plan::StyleColumn::Ios;
@@ -1261,14 +1267,8 @@ fn a_pan_turned_off_during_a_contact_ends_it_with_one_cancellation() {
             send(&mut engine, on, NativeEvent::Pan, "1,0"),
             Verdict::Accepted
         );
-        assert_eq!(
-            send(&mut engine, on, NativeEvent::PanRelease, "3,0"),
-            Verdict::Accepted
-        );
-        assert_eq!(
-            ended(&engine),
-            Some(Value::str(&format!("{end}release 3,")))
-        );
+        send(&mut engine, on, NativeEvent::PanRelease, "3,0");
+        assert_eq!(ended(&engine), Some(Value::str(&format!("{end}{next}"))));
     }
 }
 

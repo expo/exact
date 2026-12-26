@@ -345,6 +345,11 @@ published('a condition turns a pan off and leaves its children alone', 'pan-swit
   state cancels = 0
   state page = 0
   state taps = 0
+  state ended = ""
+  action slide(dx: number, dy: number):
+    ended = "sliding"
+  action stop(vx: number, vy: number):
+    ended = \`released \${vx}\`
   action move(dx: number, dy: number):
     let next = moved + dx
     moved = next
@@ -367,6 +372,8 @@ published('a condition turns a pan off and leaves its children alone', 'pan-swit
         Card(drawing=drawing, tap=tap, move=move, grade=grade, cancel=cancel)
       text \`\${moved}|\${grades}|\${cancels}|\${page}|\${taps}\` testId="receipt"
       button "Mode" press=mode
+      column testId="plain" height=40 pan=(drawing ? none : slide) panrelease=stop:
+        text ended testId="ended"
 component Card:
   props:
     drawing: bool
@@ -446,6 +453,16 @@ component Card:
     await receipt('40|1|3|50|2');
     expect(await page.getByTestId('note').inputValue()).toBe('kept');
     expect(await card.evaluate(node => node === window.card)).toBe(true);
+
+    // Without `pancancel`, turning the pan off releases it with no velocity.
+    const plain = await page.getByTestId('plain').boundingBox();
+    await page.mouse.move(plain.x + 20, plain.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(plain.x + 90, plain.y + 20);
+    await shows(page, 'ended', 'sliding');
+    await mode();
+    await shows(page, 'ended', 'released 0');
+    await page.mouse.up();
   });
 
 published('a pan starts only near the side it names', 'pan-start', `component App:

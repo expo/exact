@@ -38,7 +38,7 @@ fn only_a_pan_takes_a_condition_with_none() {
         (
             "press=(off ? none : tap)",
             "type-branches",
-            "branches disagree",
+            "Only `pan=` takes `none`",
         ),
         (
             "pan=(off ? move : scaled(2))",
