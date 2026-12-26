@@ -30,19 +30,18 @@ fn element(tag: &str) -> Option<&'static str> {
 /// The edit that a style on `tag` needs, if the extension does not draw it.
 fn style(tag: &str, row: StyleId, value: &Expr) -> Option<&'static str> {
     let name = row.name();
-    let is = |word: &str| matches!(value, Expr::Str(s, _) if s == word);
     let text = matches!(tag, "text" | "time");
     match name {
         _ if text && (name.starts_with("padding_") || name.starts_with("border_")) => {
             Some("put it on a `column` around the text")
         }
-        "font_family" => (!FONTS.iter().any(|font| is(font))).then_some(
+        "font_family" => (!values::words(value, &FONTS)).then_some(
             "the iPhone widget has only the system's fonts: write system-ui, ui-serif, ui-rounded or ui-monospace",
         ),
-        "overflow_x" | "overflow_y" => (!is("visible")).then_some("the iPhone widget does not cut a box; remove it"),
-        "white_space" => (!is("normal") && !is("nowrap")).then_some("write normal or nowrap"),
+        "overflow_x" | "overflow_y" => (!values::words(value, &["visible"])).then_some("the iPhone widget does not cut a box; remove it"),
+        "white_space" => (!values::words(value, &["normal", "nowrap"])).then_some("write normal or nowrap"),
         _ if name.starts_with("border_style_") => {
-            (!is("solid") && !is("none")).then_some("the iPhone widget draws a solid border")
+            (!values::words(value, &["solid", "none", "hidden"])).then_some("the iPhone widget draws a solid border")
         }
         "opacity" | "clip_path" | "background_image" | "text_indent" | "hyphens"
         | "text_box_trim" | "text_box_edge" | "text_wrap_style" | "font_stretch"
@@ -69,15 +68,23 @@ fn attributes<'a>(
 
 fn component(file: &File, view: &[Node], out: &mut Vec<CompileError>) {
     for node in Node::walk(view) {
-        let Node::Element {
-            tag,
-            attrs,
-            children,
-            span,
-            ..
-        } = node
-        else {
-            continue;
+        let (tag, attrs, children, span) = match node {
+            Node::Element {
+                tag,
+                attrs,
+                children,
+                span,
+                ..
+            } => (tag, attrs, children, span),
+            Node::WithStyle { attrs, .. } => {
+                attributes("with style", attrs, out);
+                continue;
+            }
+            Node::Section { attrs, .. } => {
+                attributes("section", attrs, out);
+                continue;
+            }
+            _ => continue,
         };
         if let Some(edit) = element(tag) {
             let message = format!("the iPhone widget does not draw `{tag}`; {edit}");

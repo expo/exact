@@ -1,24 +1,25 @@
 //! The extension that draws the `widgets` of app.json (LLP 1126.000).
 use super::*;
-use contract::snapshot::{compile_drawn, Declaration};
+use contract::snapshot::{compile_drawn, Declaration, Entry};
 use exact_apple_stamp::plist::{Entitlements, PlistOptions};
 use std::fmt::Write as _;
 
 /// The first iOS whose widgets have a container background. An older iPhone runs the app alone.
 const MINIMUM_OS: &str = "17.0";
 
+type Entries = std::collections::BTreeMap<String, Entry>;
+
 /// The build calls this once before the app's link, which takes minutes.
-pub(crate) fn entries(
-    app_dir: &Path,
-    manifest: &contract::Manifest,
-) -> Result<std::collections::BTreeMap<String, contract::snapshot::Entry>> {
+pub(crate) fn entries(app_dir: &Path, manifest: &contract::Manifest) -> Result<Entries> {
     compile_drawn(app_dir, manifest)
         .map_err(|errors| Failure::check(contract::format_compile_errors(&errors)))
 }
 
 /// The `WidgetBundle` that names each entry of app.json.
 fn bundle(widgets: &[&contract::Widget]) -> String {
-    let mut swift = String::from("import SwiftUI\nimport WidgetKit\n");
+    let hidden = exact_scene::state::HIDDEN;
+    let mut swift =
+        format!("import SwiftUI\nimport WidgetKit\nlet hiddenState: UInt32 = {hidden}\n");
     for (index, widget) in widgets.iter().enumerate() {
         let words = || title(&widget.kind);
         let name = widget.title.clone().unwrap_or_else(words);
@@ -72,6 +73,51 @@ fn literal(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+/// A session opens a plan that names no entry. The file has the entry's name.
+fn plan(entry: &Entry) -> Vec<u8> {
+    let mut plan = entry.plan.clone();
+    plan.snapshot_entry.clear();
+    plan.snapshot_refresh = None;
+    plan.encode()
+}
+
+/// Write the generated sources to `work`, and compile them with the extension's own.
+fn module(
+    work: &Path,
+    entries: &Entries,
+    sdk_name: &str,
+    sdk: &str,
+    triple: &str,
+) -> Result<Vec<String>> {
+    fs::create_dir_all(work)?;
+    let (header, scene) = scene_headers(false, false, true, true, true, false);
+    fs::write(work.join("Scene.h"), header)?;
+    fs::write(work.join("Scene.swift"), scene)?;
+    let widgets: Vec<_> = entries
+        .values()
+        .filter_map(|entry| match &entry.declaration {
+            Declaration::Widget(widget) => Some(widget),
+            _ => None,
+        })
+        .collect();
+    fs::write(work.join("Declared.swift"), bundle(&widgets))?;
+
+    let mut args = strings(&["--sdk", sdk_name]);
+    args.extend(swift_link::optimized_module(NAME, "6", sdk, triple));
+    args.extend(["-emit-executable".into(), "-I".into()]);
+    args.push(work.display().to_string());
+    args.push("-import-objc-header".into());
+    args.push(root().join("apple/include/Session.h").display().to_string());
+    for name in ["WidgetDriver", "WidgetProvider", "WidgetText", "WidgetView"] {
+        let file = root().join(format!("apple/widget/{name}.swift"));
+        args.push(file.display().to_string());
+    }
+    for name in ["Scene.swift", "Declared.swift"] {
+        args.push(work.join(name).display().to_string());
+    }
+    Ok(args)
+}
+
 /// The session library that lays the widgets out.
 fn session(simulator: bool) -> Result<PathBuf> {
     let target = catalogue::target(simulator);
@@ -110,43 +156,15 @@ pub(super) fn package(
     let info = publication::extension_info(&opts, NAME, "widgets", point);
     publication::prepare_extension(&extension, &info)?;
     for (kind, entry) in &entries {
-        fs::write(extension.join(format!("{kind}.plan")), entry.plan.encode())?;
+        fs::write(extension.join(format!("{kind}.plan")), plan(entry))?;
     }
 
     let work = ctx.out.join("widgets");
-    fs::create_dir_all(&work)?;
-    let (header, scene) = scene_headers(false, false, true, true, true, false);
-    fs::write(work.join("Scene.h"), header)?;
-    fs::write(work.join("Scene.swift"), scene)?;
-    let widgets: Vec<_> = entries
-        .values()
-        .filter_map(|entry| match &entry.declaration {
-            Declaration::Widget(widget) => Some(widget),
-            _ => None,
-        })
-        .collect();
-    fs::write(work.join("Declared.swift"), bundle(&widgets))?;
-
     let triple = ctx.triple.replace(ctx.minimum_os, minimum_os);
-    let executable = extension.join(NAME);
-    let mut args = strings(&["--sdk", ctx.sdk_name]);
-    args.extend(swift_link::optimized_module(NAME, "6", ctx.sdk, &triple));
-    args.extend(strings(&[
-        "-application-extension",
-        "-emit-executable",
-        "-I",
-    ]));
-    args.push(work.display().to_string());
-    args.push("-import-objc-header".into());
-    args.push(root().join("apple/include/Session.h").display().to_string());
-    for name in ["WidgetDriver", "WidgetProvider", "WidgetText", "WidgetView"] {
-        let file = root().join(format!("apple/widget/{name}.swift"));
-        args.push(file.display().to_string());
-    }
-    for name in ["Scene.swift", "Declared.swift"] {
-        args.push(work.join(name).display().to_string());
-    }
+    let mut args = module(&work, &entries, ctx.sdk_name, ctx.sdk, &triple)?;
+    args.push("-application-extension".into());
     args.push(session(ctx.options.simulator)?.display().to_string());
+    let executable = extension.join(NAME);
     args.extend(strings(&["-Xlinker", "-dead_strip", "-o"]));
     args.push(executable.display().to_string());
     let sections = swift_link::entitle_simulator(

@@ -28,7 +28,7 @@ struct WidgetItem: Identifiable, Sendable {
   let paint: ExactScenePaint?
   let paragraph: WidgetParagraph?
   let name: String
-  let heading: Bool
+  let heading, hidden: Bool
 }
 
 struct WidgetRefusal: Error, CustomStringConvertible {
@@ -43,7 +43,7 @@ private func string(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?
 }
 
 private func row<Row>(_ snapshot: UnsafeRawPointer, _ node: UInt32, _ table: SceneTable) -> Row? {
-  exact_snapshot_row(snapshot, node, UInt64(table.rawValue))?
+  exact_snapshot_row(snapshot, table.rawValue, UInt64(node))?
     .assumingMemoryBound(to: Row.self).pointee
 }
 
@@ -73,43 +73,58 @@ func widgetFrame(plan: Data, size: CGSize, body: CGFloat, date: Date) throws -> 
 private func items(
   _ session: UnsafeMutableRawPointer, _ snapshot: UnsafeMutableRawPointer, _ body: CGFloat
 ) throws -> [WidgetItem] {
-  let drawn = [
-    SceneTable.text, .label, .authored, .font, .paint, .textcolour, .heading, .textstyle,
-  ].reduce(UInt64(0)) { $0 | 1 << UInt64($1.rawValue) }
-  var count = 0
-  let all = UnsafeBufferPointer(start: exact_snapshot_all(snapshot, &count), count: count)
-  var origins: [UInt32: CGPoint] = [:]
-  return try all.map { id in
+  var items: [WidgetItem] = []
+  func visit(_ id: UInt32, _ origin: CGPoint, root: Bool, hidden: Bool) throws {
+    let state = (row(snapshot, id, .authored) as ExactSceneAuthored?)?.state ?? 0
+    guard state & ExactSceneAuthored.displayNone == 0 else { return }
     let node = exact_snapshot_node(snapshot, id).pointee
-    let kind = SceneKind(rawValue: node.kind)
-    let rows = exact_snapshot_node_table_mask(snapshot, id)
-    guard rows & ~drawn == 0, kind == .box || kind == .text else {
-      throw WidgetRefusal("The widget does not draw node \(id) (kind \(node.kind), rows \(rows)).")
+    guard let kind = SceneKind(rawValue: node.kind), kind == .box || kind == .text else {
+      throw WidgetRefusal("The widget does not draw node \(id) of kind \(node.kind).")
     }
-    let parent = UInt32(exactly: exact_snapshot_parent(snapshot, id))
-    let origin = parent.flatMap { origins[$0] } ?? .zero
+    let hidden = hidden || state & hiddenState != 0
     let frame = node.frame.offsetBy(dx: origin.x, dy: origin.y)
-    origins[id] = frame.origin
-    var paragraph: WidgetParagraph?
-    if kind == .text {
-      let style: ExactSceneTextStyle? = row(snapshot, id, .textstyle)
-      let colour: ExactSceneTextColour? = row(snapshot, id, .textcolour)
-      let size = exact_snapshot_font(snapshot, id)?.pointee.size
-      paragraph = WidgetParagraph(
-        text: string { exact_snapshot_text(snapshot, id, $0) },
-        font: WidgetFont(
-          size: size.map { CGFloat($0) } ?? body, weight: style?.weight ?? 0,
-          family: style?.family ?? 0,
-          italic: style?.slant == SceneKernelFontStyle.italic.rawValue,
-          tabular: style?.numeric == SceneKernelFontVariantNumeric.tabularnums.rawValue),
-        colour: colour.map { WidgetColour(light: $0.light, dark: $0.dark) }, style: style,
-        time: time(session, id))
+    items.append(
+      WidgetItem(
+        id: id, frame: frame, root: root, paint: row(snapshot, id, .paint),
+        paragraph: kind == .text ? paragraph(session, snapshot, id, body) : nil,
+        name: string { exact_snapshot_name(snapshot, id, $0) },
+        heading: exact_snapshot_role(snapshot, id) == SceneRole.heading.rawValue, hidden: hidden))
+    var count = 0
+    let children = Array(
+      UnsafeBufferPointer(start: exact_snapshot_children(snapshot, id, &count), count: count))
+    // A positioned box is above the boxes beside it.
+    let above = children.filter {
+      (row(snapshot, $0, .paintorder) as ExactScenePaintOrder?)?.rank ?? 0 > 0
     }
-    return WidgetItem(
-      id: id, frame: frame, root: parent == nil, paint: row(snapshot, id, .paint),
-      paragraph: paragraph, name: string { exact_snapshot_name(snapshot, id, $0) },
-      heading: exact_snapshot_role(snapshot, id) == SceneRole.heading.rawValue)
+    for child in children.filter({ !above.contains($0) }) + above {
+      try visit(child, frame.origin, root: false, hidden: hidden)
+    }
   }
+  var count = 0
+  let all = Array(UnsafeBufferPointer(start: exact_snapshot_all(snapshot, &count), count: count))
+  for id in all where exact_snapshot_parent(snapshot, id) < 0 {
+    try visit(id, .zero, root: true, hidden: false)
+  }
+  return items
+}
+
+private func paragraph(
+  _ session: UnsafeMutableRawPointer, _ snapshot: UnsafeMutableRawPointer, _ id: UInt32,
+  _ body: CGFloat
+) -> WidgetParagraph {
+  let style: ExactSceneTextStyle? = row(snapshot, id, .textstyle)
+  let colour: ExactSceneTextColour? = row(snapshot, id, .textcolour)
+  let heading: ExactSceneHeading? = row(snapshot, id, .heading)
+  let size = heading?.size ?? exact_snapshot_font(snapshot, id)?.pointee.size
+  return WidgetParagraph(
+    text: string { exact_snapshot_text(snapshot, id, $0) },
+    font: WidgetFont(
+      size: size.map { CGFloat($0) } ?? body, weight: heading?.weight ?? style?.weight ?? 0,
+      family: style?.family ?? 0,
+      italic: style?.slant == SceneKernelFontStyle.italic.rawValue,
+      tabular: style?.numeric == SceneKernelFontVariantNumeric.tabularnums.rawValue),
+    colour: colour.map { WidgetColour(light: $0.light, dark: $0.dark) }, style: style,
+    time: time(session, id))
 }
 
 private func time(_ session: UnsafeMutableRawPointer, _ node: UInt32) -> WidgetTime? {

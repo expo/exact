@@ -39,6 +39,10 @@ struct WidgetFont: Equatable, Sendable {
   }
 }
 
+private func widgetWords(_ text: String) -> [String] {
+  text.split(whereSeparator: { " \n\t\r".contains($0) }).map(String.init)
+}
+
 struct WidgetLines: Sendable {
   var texts: [String] = []
   var width: CGFloat = 0
@@ -48,7 +52,7 @@ struct WidgetLines: Sendable {
 func widgetLines(
   _ text: String, _ font: UIFont, spacing: CGFloat, width: CGFloat, clamp: Int, wraps: Bool
 ) -> WidgetLines {
-  let words = text.split(whereSeparator: { " \n\t\r".contains($0) })
+  let words = widgetWords(text)
   let run = NSAttributedString(
     string: words.joined(separator: " "), attributes: [.font: font, .kern: spacing])
   let setter = CTTypesetterCreateWithAttributedString(run)
@@ -89,17 +93,19 @@ func measureWidgetText(
     italic: style.slant == SceneKernelFontStyle.italic.rawValue,
     tabular: style.numeric == SceneKernelFontVariantNumeric.tabularnums.rawValue
   ).resolved
-  // Negative zero asks for the narrowest box and zero for the widest.
-  let narrowest = offer == 0 && offer.sign == .minus
-  let width: CGFloat = narrowest || offer > 0 ? CGFloat(offer) : .greatestFiniteMagnitude
   let wraps = paragraph.whitespace == SceneKernelWhiteSpace.normal.rawValue
-  let words = text.split(separator: " ").map { word in
-    widgetLines(
-      String(word), font, spacing: CGFloat(style.spacing), width: .greatestFiniteMagnitude,
-      clamp: 1, wraps: false
-    ).width
+  // Infinity asks for the widest box and negative zero for the narrowest (Session.h).
+  var fit = offer.isFinite ? CGFloat(offer) : .greatestFiniteMagnitude
+  if offer == 0 && offer.sign == .minus {
+    let words = wraps ? widgetWords(text) : [text]
+    let widths = words.map { word in
+      widgetLines(
+        word, font, spacing: CGFloat(style.spacing), width: .greatestFiniteMagnitude, clamp: 1,
+        wraps: false
+      ).width
+    }
+    fit = widths.max() ?? 0
   }
-  let fit = narrowest ? words.max() ?? 0 : width
   let lines = widgetLines(
     text, font, spacing: CGFloat(style.spacing), width: fit, clamp: Int(paragraph.clamp),
     wraps: wraps)

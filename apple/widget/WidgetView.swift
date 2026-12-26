@@ -78,7 +78,7 @@ private struct WidgetItemView: View {
   var body: some View {
     ZStack(alignment: .topLeading) {
       // The system draws the first box's background to the widget's edge.
-      if let paint = item.paint, !item.root { WidgetPaint(paint: paint) }
+      if let paint = item.paint { WidgetPaint(paint: paint, ground: !item.root) }
       if let paragraph = item.paragraph {
         WidgetParagraphView(paragraph: paragraph, size: item.frame.size, date: date)
           .widgetAccentable()
@@ -87,6 +87,7 @@ private struct WidgetItemView: View {
             item.name.isEmpty ? paragraph.spoken(from: date) : Text(verbatim: item.name)
           )
           .accessibilityAddTraits(item.heading ? .isHeader : [])
+          .accessibilityHidden(item.hidden)
       }
     }
     .frame(width: item.frame.width, height: item.frame.height, alignment: .topLeading)
@@ -116,10 +117,15 @@ private struct WidgetParagraphView: View {
     let font = paragraph.font.resolved
     let style = paragraph.style
     let height = style.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
+    let lines = lines(font)
+    // Only the last line of a clamp, or a time that grows, ends in an ellipsis.
+    let clamped = style?.clamp ?? 0 > 0 || paragraph.time != nil
     VStack(alignment: .leading, spacing: 0) {
-      ForEach(Array(lines(font).enumerated()), id: \.offset) { _, line in
+      ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
         styled(line, font)
           .lineLimit(1)
+          .multilineTextAlignment(textAlignment)
+          .fixedSize(horizontal: !(clamped && index == lines.count - 1), vertical: false)
           .frame(width: size.width, height: height ?? font.lineHeight, alignment: alignment)
       }
     }
@@ -145,10 +151,19 @@ private struct WidgetParagraphView: View {
       .strikethrough(decoration & 2 != 0)
   }
 
+  /// A text that the system keeps fills its line, so it aligns itself.
+  private var textAlignment: TextAlignment {
+    switch alignment {
+    case .center: .center
+    case .trailing: .trailing
+    default: .leading
+    }
+  }
+
   private var alignment: Alignment {
     // A paragraph without an alignment follows its direction.
     let style = paragraph.style
-    let rtl = style?.direction == SceneKernelDirection.rtl.rawValue
+    let rtl = style?.direction == SceneKernelDirection.rtl.rawValue + 1
     let start: Alignment = rtl ? .trailing : .leading
     let end: Alignment = rtl ? .leading : .trailing
     guard let stored = style?.alignment, stored > 0 else { return start }
@@ -165,6 +180,7 @@ private struct WidgetParagraphView: View {
 /// The background and the border of a box.
 private struct WidgetPaint: View {
   let paint: ExactScenePaint
+  let ground: Bool
   @Environment(\.colorScheme) private var scheme
 
   var body: some View {
@@ -175,7 +191,7 @@ private struct WidgetPaint: View {
       CGSize(width: Double(paint.bottom_left_x), height: Double(paint.bottom_left_y)),
     ]
     WidgetOutline(radii: radii)
-      .fill(colour(paint.background_light, paint.background_dark, scheme))
+      .fill(ground ? colour(paint.background_light, paint.background_dark, scheme) : .clear)
       .overlay {
         // The compiler admits one border for all four sides.
         if paint.top > 0 {

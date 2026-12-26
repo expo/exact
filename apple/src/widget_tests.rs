@@ -18,7 +18,7 @@ fn a_ticking_time_names_its_instant_and_a_fixed_one_does_not() {
         Session::boot::<false>(&plan, 905, 390., 700., 17., Box::new(Measured)).unwrap();
     assert!(session.open("/"), "{}", session.error);
     let shown = presented(&mut session);
-    let texts = shown.text.iter().map(|row| row.node);
+    let texts = shown.texts.iter().map(|row| row.node);
     let raw = std::ptr::from_mut(&mut session).cast();
     let mut read = Vec::new();
     for node in texts {
