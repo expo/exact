@@ -8,9 +8,13 @@
 
 /// Offline developer workspace preflight MCP session (`LLP 1238.001`).
 pub mod dev_preflight;
+#[cfg(unix)]
+mod http;
 mod invoke;
 #[cfg(unix)]
 mod local;
+#[cfg(unix)]
+pub use http::LocalMcpHttp;
 #[cfg(unix)]
 pub use local::LocalMcp;
 mod query;
@@ -490,8 +494,11 @@ impl<H: OperationHost> McpSession<H> {
             RpcFrame::Reply(reply) => return Some(reply),
             RpcFrame::Ignore => return None,
         };
+        Some(self.handle_request(id, &method, &params))
+    }
 
-        let response = match method.as_str() {
+    pub(crate) fn handle_request(&mut self, id: Value, method: &str, params: &Value) -> String {
+        let response = match method {
             "initialize" => {
                 self.initialized = true;
                 Ok(json!({
@@ -530,15 +537,15 @@ impl<H: OperationHost> McpSession<H> {
                     }
                 ]
             })),
-            "resources/read" => self.handle_resource_read(&params),
-            "tools/call" => self.handle_tool_call(&params),
+            "resources/read" => self.handle_resource_read(params),
+            "tools/call" => self.handle_tool_call(params),
             _ => Err((-32601, format!("unknown method `{method}`"))),
         };
 
-        Some(match response {
+        match response {
             Ok(result) => jsonrpc_result(id, result),
             Err((code, message)) => jsonrpc_error(id, code, &message),
-        })
+        }
     }
 
     pub(crate) fn charge_call(&mut self, operation: &str, kind: &str) -> Result<(), Value> {

@@ -13,6 +13,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 const FRAME_TIMEOUT: Duration = Duration::from_secs(300);
+/// How long the app may take to accept or refuse a client.
+pub(crate) const CONSENT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// One local client at a time. Drop on the store worker to close the socket and join the session.
 pub struct LocalMcp {
@@ -45,14 +47,14 @@ impl LocalMcp {
                             break;
                         }
                     };
-                    let end = Instant::now() + Duration::from_secs(30);
+                    let end = Instant::now() + CONSENT_TIMEOUT;
                     let input = Channel {
                         peer: &peer,
                         cancel: &cancel,
                         deadline: None,
                         frame_timeout: FRAME_TIMEOUT,
                     };
-                    let cancelled = |wait| input.cancelled(end, wait);
+                    let cancelled = |wait| cancelled(&peer, &cancel, end, wait);
                     if cancelled(Duration::ZERO) {
                         continue;
                     }
@@ -161,14 +163,14 @@ impl Drop for Endpoint {
     }
 }
 
-fn transient(kind: ErrorKind) -> bool {
+pub(crate) fn transient(kind: ErrorKind) -> bool {
     matches!(
         kind,
         ErrorKind::Interrupted | ErrorKind::WouldBlock | ErrorKind::ConnectionAborted
     )
 }
 
-fn ready(
+pub(crate) fn ready(
     fd: &impl std::os::fd::AsFd,
     events: PollFlags,
     cancel: &UnixStream,
@@ -189,6 +191,20 @@ fn ready(
     Ok(())
 }
 
+/// Wait for the end of a client's consent. A waiting client sends nothing, so
+/// readability means that it disconnected or did not wait for the answer.
+pub(crate) fn cancelled(
+    peer: &impl std::os::fd::AsFd,
+    cancel: &UnixStream,
+    end: Instant,
+    wait: Duration,
+) -> bool {
+    let now = Instant::now();
+    let until = now + wait.min(end.saturating_duration_since(now));
+    let result = ready(peer, PollFlags::IN, cancel, Some(until));
+    Instant::now() >= end || !result.is_err_and(|e| e.kind() == ErrorKind::TimedOut)
+}
+
 struct Channel<'a> {
     peer: &'a UnixStream,
     cancel: &'a UnixStream,
@@ -197,15 +213,6 @@ struct Channel<'a> {
 }
 
 impl Channel<'_> {
-    fn cancelled(&self, end: Instant, wait: Duration) -> bool {
-        let now = Instant::now();
-        let until = now + wait.min(end.saturating_duration_since(now));
-        // Before the grant the helper never sends data. Readability means
-        // it disconnected or the peer did not wait for the grant.
-        let result = ready(self.peer, PollFlags::IN, self.cancel, Some(until));
-        Instant::now() >= end || !result.is_err_and(|e| e.kind() == ErrorKind::TimedOut)
-    }
-
     fn grant(&self, end: Instant) -> io::Result<BufWriter<Self>> {
         self.peer.set_nonblocking(true)?;
         // The helper waits for this empty line before forwarding any client data.

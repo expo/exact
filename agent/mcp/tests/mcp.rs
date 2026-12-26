@@ -956,3 +956,7 @@ fn seeded_local_drop_cancels_pending_consent() {
     drop(server);
     assert!(finished.try_recv().unwrap(), "store closed");
 }
+
+#[cfg(unix)]
+#[path = "mcp/http.rs"]
+mod http;
