@@ -50,6 +50,7 @@ paths = [
     "apple/worker/LineRoom.swift",
     "apple/worker/NormalLine.swift",
     "apple/selection/EditorText.swift",
+    "apple/selection/SelectionResult.swift",
     "apple/selection/TextReplacement.swift",
     "apple/native-views/AppWorker.swift",
     "apple/native-views/HttpSender.swift",
