@@ -1145,12 +1145,7 @@ fn generate(table: &Value, suffix: &str) {
     let mut literal = table.clone();
     let tables = literal["tables"].as_array_mut().unwrap();
     let all = tables.len();
-    // A build that names its features keeps their tables without the colour roles.
-    let named =
-        ["text_language", "scroll_clip", "hover_look"].map(|f| optional::named(f).then_some(f));
-    tables.retain(|r| {
-        r["sparse_extension"] != true || named.iter().flatten().any(|f| r["feature"] == *f)
-    });
+    tables.retain(|r| r["sparse_extension"] != true || optional::keeps(r));
     literal["reserved_arrays"] = (all - tables.len()).into();
     generate_catalogue(&literal, suffix, false);
     if scene_colours() {
