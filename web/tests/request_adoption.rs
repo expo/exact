@@ -183,6 +183,10 @@ fn publish_request_adoption() {
         ("split", split()),
         ("told", told()),
         ("kept", kept()),
+        (
+            "platform",
+            include_str!("request-adoption/platform.contract").to_owned(),
+        ),
     ] {
         let app = temp.path().join(name);
         fs::create_dir(&app).unwrap();
@@ -245,7 +249,11 @@ fn publish_request_adoption() {
             })
             .unwrap();
             assert_eq!((answer.status, &answer.refusal), (200, &None));
-            assert_eq!(answer.left_out.len(), left_out);
+            // The browser asks for the resource that depends on the window.
+            assert_eq!(
+                answer.left_out.len(),
+                left_out + usize::from(name == "platform")
+            );
             assert!(!answer.html.contains("internal detail"));
             fs::write(out.join(format!("{name}-{page}.html")), answer.html).unwrap();
         }

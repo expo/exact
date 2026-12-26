@@ -114,6 +114,20 @@ for (const session of ['shared', 'split']) {
   }, {session}), 30000);
 }
 
+test('a page starts with the window, the clock, kept state and a timer of its reader', () => visit(async (page, reads) => {
+  assert.equal(await page.evaluate(() => window.first.text), 'Lamp 7');
+  for (const [id, text] of [['name', 'Lamp 7'], ['left', '3 left'], ['price', '40 EUR'], ['window', 'wide'], ['ticks', 'ticking'], ['near', 'near 3'], ['rest', 'rest 3'], ['clock', await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)]]) await reads(id, text);
+  assert.deepEqual(asked.toSorted(), ['/api/stock/1280', '/api/stock/rest'], 'the browser asks for what depends on its window');
+  assert.ok(await page.evaluate(() => window.first.heading === document.querySelector('h1')), 'the page keeps its nodes');
+  await page.locator('[data-testid="save"]').click();
+  await reads('save', 'Saved');
+  await page.locator('[data-testid="dollars"]').click();
+  await reads('price', '40 USD');
+  await page.reload();
+  await reads('price', '40 USD');
+  await reads('ticks', 'ticking');
+}, {session: 'platform'}), 30000);
+
 const stored = page => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('exact:kept:')).length);
 test('the next visit starts with an answer that the document gave', () => visit(async (page, reads) => {
   await opens(page, reads);

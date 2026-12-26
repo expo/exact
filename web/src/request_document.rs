@@ -18,6 +18,8 @@ pub(super) struct Recipe {
     title: String,
     /// The resources whose failures the app reads, not only that they failed.
     failure_reads: BTreeSet<usize>,
+    /// The resources that only the browser can ask for.
+    browser_asks: BTreeSet<String>,
     digest: String,
     /// Whether a published script reads answers for this plan, in a document or in a file.
     reads: bool,
@@ -65,6 +67,12 @@ impl Recipe {
             turn_candidate: shared.turn_candidate,
             title: shared.title.into(),
             failure_reads: request_answers::failure_reads(plan),
+            browser_asks: plan
+                .resources
+                .iter()
+                .filter(|row| needs_browser(plan, row))
+                .map(|row| plan.str(row.name).to_owned())
+                .collect(),
         }
     }
 
@@ -125,7 +133,6 @@ impl Shell {
         while body[start..].starts_with("<script") {
             start += body[start..].find("</script>").ok_or_else(whole)? + "</script>".len();
         }
-        let end = start + body[start..].find("<script").ok_or_else(whole)?;
         let mut shell = Self {
             parts: Default::default(),
             classes: census.css_sheet.classes_in(head),
@@ -140,14 +147,15 @@ impl Shell {
             .ok_or_else(whole)?;
         let tags = crate::head::tags(&page.head);
         let head = head.strip_suffix(&tags).ok_or_else(whole)?;
-        if page.html != body[start..end] || recipe.title(&page) != title {
-            return Err("A request cannot render the published view of this page".into());
-        }
+        let scripts = body[start..].strip_prefix(&*page.html);
+        let scripts =
+            scripts.filter(|rest| rest.starts_with("<script") && recipe.title(&page) == title);
+        let scripts = scripts.ok_or("A request cannot render the published view of this page")?;
         shell.parts = [
             format!("{before}<title>"),
             format!("</title>{head}"),
             format!("{rest}</head><body{}", &body[..start]),
-            body[end..].to_owned(),
+            scripts.to_owned(),
         ];
         Ok(shell)
     }
@@ -189,6 +197,7 @@ pub(super) struct Answers {
     pub waves: usize,
     replies: BTreeMap<usize, BTreeMap<String, serde_json::Value>>,
     pub left_out: BTreeSet<String>,
+    browser_asks: BTreeSet<String>,
     failure_reads: BTreeSet<usize>,
 }
 
@@ -223,9 +232,19 @@ pub(super) fn sent(plan: &exact_plan::Plan, request: &Request, reply: &Reply) ->
 impl Answers {
     pub(super) fn new(recipe: &Recipe) -> Self {
         Self {
+            browser_asks: recipe.browser_asks.clone(),
             failure_reads: recipe.failure_reads.clone(),
             ..Self::default()
         }
+    }
+
+    /// Whether the browser asks for `target`, whose request depends on its window or clock.
+    pub(super) fn needs_browser(&mut self, target: &str) -> bool {
+        let asks = self.browser_asks.contains(target);
+        if asks {
+            self.left_out.insert(target.to_owned());
+        }
+        asks
     }
 
     /// Whether an answer is too long to send twice. The browser asks for it. The document holds no

@@ -30,7 +30,8 @@ pub struct Answer {
     pub html: String,
     /// For server diagnostics only. Never include this in the response body.
     pub refusal: Option<String>,
-    /// The resources whose answers are too long for the document. The browser fetches these.
+    /// The resources that the browser fetches: their answer is too long for the document, or their
+    /// request needs a value that only the browser has.
     pub left_out: BTreeSet<String>,
 }
 
@@ -382,6 +383,30 @@ fn browser_source(plan: &exact_plan::Plan, resource: &exact_plan::ResourcesRow) 
         || plan.fetch_named(name).is_none()
 }
 
+/// Whether the request of a resource, or whether it asks at all, depends on the window or the
+/// clock of the reader.
+fn needs_browser(plan: &Plan, resource: &exact_plan::ResourcesRow) -> bool {
+    let codes = resource.args.iter().chain(resource.gate.iter());
+    let mut codes: Vec<_> = codes.map(|arg| plan.arg(arg).expr).collect();
+    if let Some((list, key)) = plan.resource_each(resource) {
+        codes.extend([list, key]);
+    }
+    let mut slots = BTreeSet::new();
+    while let Some(code) = codes.pop() {
+        for read in crate::active::walk(plan, vec![code]) {
+            let id = read.args[0] as usize;
+            if crate::active::reads_resource(read.op) {
+                if crate::resource::sources::platform(plan, &plan.resources[id]) {
+                    return true;
+                }
+            } else if read.op == exact_plan::Opcode::LoadSlot && slots.insert(id) {
+                codes.extend(Some(plan.slots[id].init).filter(|init| init.len != 0));
+            }
+        }
+    }
+    false
+}
+
 enum Policy {
     Shell,
     Refuse(String),
@@ -437,21 +462,23 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, interactive: bool) ->
             if browser_source(plan, resource) {
                 return Policy::Shell;
             }
+            if interactive && needs_browser(plan, resource) {
+                return Policy::Shell;
+            }
             inputs.insert(plan.str(resource.name).to_owned());
         }
     }
     for resource in &plan.resources {
-        if browser_source(plan, resource) {
+        let settles = interactive && crate::resource::sources::platform(plan, resource);
+        if browser_source(plan, resource) && !settles {
             return Policy::Refuse(format!(
                 "Serve the published shell for {}()",
                 plan.str(resource.source)
             ));
         }
     }
-    if crate::admission::auth::declared(plan)
-        || !plan.timers.is_empty()
-        || crate::web_persist::has_persisted_slots(plan)
-    {
+    let script = !plan.timers.is_empty() || crate::web_persist::has_persisted_slots(plan);
+    if crate::admission::auth::declared(plan) || script && !interactive {
         return Policy::Refuse("Serve the published shell for client state or timers".into());
     }
     let runner = match plan.boot(sample) {
@@ -489,6 +516,9 @@ fn settle<R: Read>(
             return Err(Answer::refused("Serve the published shell for app calls"));
         }
         let mut work = engine.take_work();
+        if let Some(answers) = answers.as_mut() {
+            work.retain(|request| !answers.needs_browser(&request.target));
+        }
         deferred.retain(|w| engine.accepts_reply(&w.capability));
         work.append(&mut deferred);
         let held = engine.slot_by_name("@route_hold") == Some(&Value::Bool(true));

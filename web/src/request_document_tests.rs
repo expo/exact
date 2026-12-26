@@ -423,18 +423,30 @@ fn the_bounds_and_refusals_of_a_document_without_scripts_hold() {
         |_| -> io::Result<Upstream<Cursor<Vec<u8>>>> { panic!("no request") },
     );
     assert!(plain.unwrap().refusal.unwrap().contains("event handlers"));
-    let clock = FIXTURE
-        .replacen(
-            "  action again",
-            "  resource local = exactTime()\n  action again",
-            1,
-        )
-        .replacen("text item.name", "text local.locale", 1);
-    let page = render(&self::server(&clock), "/products/7", LIMITS, |_| {
-        panic!("no request")
+}
+
+/// The first values are those of the published page. The browser puts its own there, and asks for
+/// what depends on them.
+#[test]
+fn a_page_that_reads_the_window_the_clock_kept_state_and_a_timer_starts_like_the_published_one() {
+    let server = server(include_str!("../tests/request-adoption/platform.contract"));
+    let page = render(&server, "/products/7", LIMITS, |url| {
+        assert!(url.ends_with("/7"), "{url}");
+        found(url)
     });
-    assert_eq!(page.status, 500);
-    assert!(page.refusal.unwrap().contains("published shell"));
+    assert_eq!((page.status, &page.refusal), (200, &None));
+    for text in [
+        "Lamp 7", "40 EUR", "narrow", "no clock", "0 ticks", "near", "3 left",
+    ] {
+        assert!(
+            page.html.contains(&format!(">{text}<")),
+            "{text}: {}",
+            page.html
+        );
+    }
+    // The published view is narrow, so nothing asked for `rest`.
+    assert_eq!(page.left_out, BTreeSet::from(["near".to_owned()]));
+    assert!(data(&page.html).0.contains("data-exact-rest"));
 }
 
 #[test]

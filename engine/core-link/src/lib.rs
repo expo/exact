@@ -69,7 +69,9 @@ use style_entries::style_entries;
 mod terminal;
 pub mod tier2;
 
-pub use development::{appkit_development, development, dynamic_window, split_readers};
+pub use development::{
+    appkit_development, development, dynamic_window, split_readers, DATA as DEVELOPMENT_SOURCES,
+};
 pub use fonts::*;
 pub use predicates::*;
 pub use style::paint_values::*;
