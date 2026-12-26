@@ -28,12 +28,12 @@ fn a_value_waits_for_its_resources_and_is_a_line_for_each_date() {
 type Entry = { date: number, props: Props }
 component App:
   state title = "Tea \"1\"\nand 2"
+  state cleared: Entry[] = []
   resource feed = exactFetch("https://example.com/entries.json") as shape Entry[]
   resource clock = exactTime()
   derive next = [Entry(date=2, props=Props(title=title, at=none)), Entry(date=1, props=Props(title="", at=some(3)))]
   derive long = [LONG]
   derive wide = [Entry(date=1, props=Props(title="WIDE", at=none))]
-  derive cleared: Entry[] = []
   view:
     text "{feed.length} {clock.firstDayOfWeek} {next.length} {long.length} {wide.length} {cleared.length}"
 "#;
