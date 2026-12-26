@@ -161,6 +161,7 @@ fn request(verb: &'static str, host: &'static str, target: Option<&str>, app: &P
         verb,
         host: Some(host),
         target: target.map(str::to_owned),
+        more: vec![],
         flags: [("handle", false), ("live", false)].into(),
         args: [("point", None)].into(),
         argv: vec![],

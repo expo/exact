@@ -314,6 +314,19 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         name: String,
     ) -> Self {
         Self {
+            authored: crate::authored::Sources::preview(app),
+            ..Self::without_sources(engine, make, app, name)
+        }
+    }
+
+    /// For a session that nobody selects in or edits, such as one of `exact test`.
+    pub fn without_sources(
+        engine: E,
+        make: Box<dyn Fn() -> Result<E, String>>,
+        app: Option<&Path>,
+        name: String,
+    ) -> Self {
+        Self {
             board: None,
             board_generation: std::cell::Cell::new(0),
             board_config: None,
@@ -327,7 +340,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             app: app.map(Path::to_path_buf),
             source: None,
             selection: Default::default(),
-            authored: crate::authored::Sources::preview(app),
+            authored: None,
             source_shifts: vec![],
             edit_serial: 0,
             #[cfg(test)]
