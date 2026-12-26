@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 19 standard packages, named `@exact/<name>`. Their
+Exact includes 20 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).

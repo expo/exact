@@ -16,7 +16,12 @@ component App:
     rate = rate == 1 ? 3 : 1
   view:
     column width="100%":
-      canvas id="fog" surface=shader(src="assets/fog.wgsl", renderScale=0.5, maxFps=30, playbackRate=rate, brightness=0.5) width="100%" height=240 background-color="#20262e" aria-hidden=true
+      canvas id="fog"
+        surface=shader(src="assets/fog.wgsl", renderScale=0.5, maxFps=30, playbackRate=rate, brightness=0.5)
+        width="100%"
+        height=240
+        background-color="#20262e"
+        aria-hidden=true
       button (rate == 1 ? "Faster" : "Slower") press=faster
       if fx.error != "":
         text fx.error role="alert"
@@ -100,7 +105,7 @@ its `background-color` and sets `error`.
 
 The canvas takes no input of its own. Put buttons and text inside it to lay
 them over the picture. A shader with textures, several passes or compute needs a
-[game canvas](gpu-module.md).
+[game canvas](../../../../game/GUIDE.md).
 
 iOS, Android, macOS, Linux and Windows refuse `@exact/shader` when you check the
 app.

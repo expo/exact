@@ -204,10 +204,6 @@ fn check(
     }
 }
 
-#[cfg(test)]
-#[path = "world_shader_tests.rs"]
-mod tests;
-
 fn holds(kind: &str, value: &serde_json::Value) -> Result<(), String> {
     let float = |v: &serde_json::Value| v.as_f64().is_some_and(|n| (n as f32).is_finite());
     let whole = |min: f64, max: f64| {
@@ -236,3 +232,7 @@ fn holds(kind: &str, value: &serde_json::Value) -> Result<(), String> {
     };
     holds.then_some(()).ok_or_else(|| expected.into())
 }
+
+#[cfg(test)]
+#[path = "world_shader_tests.rs"]
+mod tests;
