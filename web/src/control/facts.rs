@@ -51,7 +51,7 @@ impl ColdControls {
 impl Hooks {
     pub(crate) fn select_inputs(&self, plan: &Plan, rows: &mut RowHooks) {
         use crate::projection::nodes::plan_element;
-        if rows.window_rows
+        if rows.list_windows.enabled()
             && rows.control_dispatch.is_none()
             && !plan.nodes.iter().any(|node| {
                 plan_element(plan, &node).is_ok_and(|(tag, _)| {

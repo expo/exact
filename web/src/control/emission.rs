@@ -105,13 +105,8 @@ row_hooks! {
     layout_pan: bool = false,
     retain_events: bool = false,
     control_dispatch: Option<bool> = None,
-    window_rows: bool = false,
-    window_items: bool = false,
-    window_reach: bool = false,
-    window_measured_reach: (bool, bool) = (false, false),
-    window_scroll: bool = false,
+    list_windows: crate::list_window::Selection = Default::default(),
     schedule_scroll: &'static str = "requestAnimationFrame",
-    window_margin: (bool, Option<crate::events::reach::EdgeMargin>) = (false, None),
     contained_reach: bool = true,
     row_input: bool = true,
     unbound_multi_input: bool = false,
@@ -176,12 +171,12 @@ impl RowHooks {
                 ),
                 (
                     "window-children",
-                    if self.window_items {
+                    if self.list_windows.patch_items {
                         // A band can place existing slots without replaying their accepted contents.
                         "else if(row.windowPitch!==undefined)windowRows(node,row);else if(row.windowItem)windowPatchItem(node,row.windowItem);"
                     } else {
                         pick(
-                            self.window_rows,
+                            self.list_windows.enabled(),
                             "else if(row.windowPitch!==undefined)windowRows(node,row);",
                         )
                     },

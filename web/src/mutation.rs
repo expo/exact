@@ -917,17 +917,9 @@ pub(crate) fn script(
             .insert_str(0, "if(name==='scrollLeft'||name==='scrollTop')continue;");
         row_hooks.record.push_str("scrollOffsets(node,row.attrs);");
     }
-    row_hooks.window_rows = census.list_windows.enabled();
-    row_hooks.window_items = census.list_windows.patch_items;
-    row_hooks.window_reach = census.list_windows.reach;
-    row_hooks.window_measured_reach = (
-        census.list_windows.measured_reach,
-        census.list_windows.measured_end,
-    );
-    row_hooks.window_scroll = census.list_windows.scroll;
-    row_hooks.window_margin = (census.list_windows.edge_margin, census.list_windows.margin);
+    row_hooks.list_windows = census.list_windows;
     row_hooks.contained_reach =
-        !row_hooks.window_reach || crate::list_window::unwindowed_reach(plan);
+        !row_hooks.list_windows.reach || crate::list_window::unwindowed_reach(plan);
     controls.select_inputs(plan, &mut row_hooks);
     row_hooks.retain_events = crate::viewport_list::retain_events(plan)
         && !(development && crate::window_mode::bare(plan).is_some());
@@ -1116,7 +1108,12 @@ pub(crate) fn script(
         && row_hooks.mount.is_empty()
         && row_hooks.record.is_empty()
         && kinds.iter().all(|k| *k == E::Press);
-    let mixed = routed && no_requests && !cold && !split && !mode_sheet && !row_hooks.window_rows;
+    let mixed = routed
+        && no_requests
+        && !cold
+        && !split
+        && !mode_sheet
+        && !row_hooks.list_windows.enabled();
     if ordered || mixed && plain && !cold_patch && plan.facts.view_each.get() {
         dom = crate::resource::range_rows::ordered_dom(plan, &mut js, dom, plain)?;
     }
