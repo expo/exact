@@ -1177,6 +1177,9 @@ pub(crate) fn wire(
         let kept = activated && scrolls_placed(plan);
         let turn = select_template(&turn, "kept", kept);
         let turn = select_template(&turn, "covered", covers);
+        // A `behavior` or a `scroll-behavior` names a smooth scroll.
+        let glides = selection.scrolls && plan.strings.iter().any(|s| s == "smooth");
+        let turn = select_template(&turn, "glides", glides);
         script.push_str(&select_template(
             &turn,
             "commit-blur",

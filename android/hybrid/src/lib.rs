@@ -1310,14 +1310,16 @@ fn turn_warning(engine: &ActiveEngine, index: u64) -> Option<String> {
     let action = reason
         .and_then(|r| r.action)
         .map_or("action", |id| plan.str(plan.action(id).name));
+    if let (true, Some(error)) = (index + 1 == engine.next_turn_index(), engine.layout_error()) {
+        return Some(format!("{action} refused. {error}"));
+    }
     style_warning(action, key).or_else(|| style_warning(action, &reason?.message(plan)))
 }
 
 #[cfg(any(test, exact_android_diagnostics))]
 fn style_warning(action: &str, reason: &str) -> Option<String> {
-    use exact_core::layout_seam::LayoutRefusalKey::UnstableInsets;
-    let repair = if reason == UnstableInsets.key() {
-        UnstableInsets.fix()
+    let repair = if let Some(key) = exact_core::layout_seam::LayoutRefusalKey::named(reason) {
+        key.fix()
     } else if reason.starts_with("Invalid `animation` binding ")
         || reason.contains("\"animation.unreadable\":")
     {

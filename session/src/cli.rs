@@ -213,7 +213,7 @@ fn run_tests(
     let mut failed = 0;
     let mut unknown = 0;
     let mut limits = std::collections::BTreeSet::new();
-    let mut browser = web.map(|publish| web_test::run(publish, &app, &text, &tests));
+    let mut browser = web.map(|publish| web_test::run(publish, &app, fixtures, &text, &tests));
     for test in &tests {
         let explain = |id, why: &str| explained(id, format!("{}: {why}", test.name));
         let mut inputs = Vec::new();
