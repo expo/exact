@@ -48,7 +48,10 @@ pub(super) fn record() -> (ModuleSchema, BTreeMap<String, String>) {
     for (_, text) in PROJECT {
         hash.update(Sha256::digest(text));
     }
-    (schema, [(ID.into(), format!("{:x}", hash.finalize()))].into())
+    (
+        schema,
+        [(ID.into(), format!("{:x}", hash.finalize()))].into(),
+    )
 }
 
 pub(super) fn link(libraries: &mut Libraries, dir: &Path, min_sdk: u32) -> Result<()> {

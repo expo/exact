@@ -1238,10 +1238,10 @@ fn only_an_iframe_with_a_tab_setting_links_webkit() {
         (r#"sandbox="allow-scripts""#, false),
         (r#"partition="persist:work""#, true),
     ] {
-        let source = format!(
-            "component App\n  view\n    iframe src=\"https://example.com/\" {setting}\n"
-        );
-        let (dir, plan, _) = compile_app(r#"{"app":{"id":"dev.exact.alarm","name":"Tab"}}"#, &source);
+        let source =
+            format!("component App\n  view\n    iframe src=\"https://example.com/\" {setting}\n");
+        let (dir, plan, _) =
+            compile_app(r#"{"app":{"id":"dev.exact.alarm","name":"Tab"}}"#, &source);
         let out = dir.path().join("staged");
         stage_android_native_views(&plan, &dir.path().join("app"), &out).unwrap();
         let holds = std::fs::read_dir(&out).into_iter().flatten().any(|file| {

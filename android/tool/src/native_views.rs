@@ -894,8 +894,8 @@ mod libraries;
 pub(crate) mod library;
 pub(crate) mod protocol;
 pub(crate) mod push;
-mod webkit;
 pub(crate) mod resources;
+mod webkit;
 
 #[cfg(test)]
 mod sdk_tests;
