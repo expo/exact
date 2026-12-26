@@ -461,7 +461,7 @@ component App:
 
 ### Evaluation limits
 
-One evaluation, such as one action or the update of one derive, may take at most 65,536 list steps. Past that, iOS, macOS, Android, Linux and Windows refuse the update and the page keeps what it showed, or a text that needed the value is left empty. If the update came from a reply, `failed(x)` becomes true for that resource, although the network worked. A development page on the web refuses it too and prints `IterationLimit` in the browser console. A published web page usually finishes the work and only gets slow.
+One evaluation, such as one action or the update of one derive, may take at most 65,536 list steps. Past that, iOS, macOS, Android, Linux and Windows refuse the update and the page keeps what it showed, or a text that needed the value is left empty. If the update came from a reply, `failed(x)` becomes true for that resource, although the network worked, and `exact test` warns with the derive or list and its line. A development page on the web refuses it too and prints `IterationLimit` in the browser console. A published web page usually finishes the work and only gets slow.
 
 Steps multiply when a list is read for each item of another. `items.filter(i => items.some(j => j.id == i.id))` passes the limit at 181 items. A component's derive that is read inside such a function is charged again for each item:
 
@@ -897,6 +897,8 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 
 ### Read a resource
 
+A request that follows a form field, such as a search, lives in the root together with the field's `state`. Pass the state and the answer to the form as props. A component in a tab panel, an `if` or a `for` row cannot ask with its own state (`syntax-child-request-place`, `syntax-child-request-state`). A [route's screen](#routes-and-overlays) can, unless the request also reads another resource. A task that waits until the person stops typing also lives in the root: neither a tab panel nor a route's screen can own one.
+
 `resource name = source(args)` asks the source when the app starts and again when an argument changes. It does not ask again by itself: a change on the server stays unseen, and a request that failed offline stays failed when the connection is back. To ask again, use one of these:
 
 - `live` in the source, which [keeps the answer up to date](#keep-a-resource-up-to-date) and tries again after a lost connection.
@@ -1007,7 +1009,7 @@ component App:
 
 - The limit covers the whole request, from when it leaves until the last byte of the answer arrives. The smallest is 100.
 - At the limit the request fails with the code `timeout`. The last answer stays, and a reply that comes later is ignored.
-- `failure(names).code` is one of these, or the server's own code: `offline` (no server was reached), `timeout`, `refused` (the host did not allow the request, or the answer was too large), `shape` (the answer does not match the declared type), `storage` (saving or reading on the device failed) or `error` (anything else). End a `match` on it with `case _`.
+- `failure(names).code` is one of these, or the server's own code: `offline` (no server was reached), `timeout`, `refused` (the host did not allow the request, or the answer was too large), `shape` (the answer does not match the declared type, and in a native app `failure(names).message` says where), `storage` (saving or reading on the device failed) or `error` (anything else). End a `match` on it with `case _`.
 - Exact does not ask again by itself, except for a [`live`](#keep-a-resource-up-to-date) source.
 - On an `api`, `timeout` applies to every source in it. A source can set its own. Give a large upload or download `timeout none`, which leaves it to the host.
 - An app that comes back from the background after the limit waits one more second for a reply that has already arrived.
@@ -1261,7 +1263,7 @@ resource feed = articles(cursor ?? 0)
 - A paginated resource takes no `else`, `with`, `keep` or `for`.
 - A route's screen cannot declare one (`syntax-resource-pages-for`). Declare it in the root component, and pass its pages and actions to the screen as props.
 
-When an answer holds a list of 50 rows or more, or one without a maximum, beside an optional `next`, and nothing reads `next`, `exact check` warns that the rows after the first page are not shown (`lower-first-page-only`). One warning names every such list of the app. A resource that asks with the `next` of another is left out.
+When an answer holds a list of 50 rows or more, or one without a maximum, beside an optional `next`, and nothing reads `next`, `exact check` warns that the rows after the first page are not shown (`lower-first-page-only`). One warning names every such list of the app. A resource that asks with the `next` of another is left out. The compiler does not know how many rows an argument such as `limit` lets through. If an answer can hold only a few, give its list a maximum below 50, as in `rows: Row[10]`.
 
 To load pages as the reader scrolls, call `loadMore` from `reachend` on a [virtualized list](interactions.md#long-and-grouped-lists).
 
@@ -1458,18 +1460,19 @@ component App:
 
 The middle line shows “Today” because `formatDay` compares `shown` with itself. The last line gives the same date as an ISO day key.
 
-`time.utcOffset` is the offset now. When the clocks change during the year, it is wrong for part of the year: seen from December, 2:00 PM in July would show as 1:00 PM in New York. For a time that your app stored or received, ask for the offset at that time:
+`time.utcOffset` is the offset now. When the clocks change during the year, it is wrong for part of the year: seen from December, 2:00 PM in July would show as 1:00 PM in New York. For a time that your app stored or received, pass the time zone, and the format takes the offset at that time:
 
 ```contract
 component App:
   state at = 1783000000000
   resource time = exactTime()
-  derive offset = utcOffsetAt(at, time.timeZone) ?? time.utcOffset
   view:
     column:
-      text(formatDate(at, offset, "medium"))
-      text(formatTime(at, offset, "short"))
+      text(formatDate(at, time.timeZone, "medium"))
+      text(formatTime(at, time.timeZone, "short"))
 ```
+
+An app without [strings tables](#translated-text) writes dates, times and numbers as in American English on every device, such as `Sep 26, 2026` and `1:02 PM`. To follow the person’s language and region, add a table for each one that you support, even if no text uses `t`. With `{}` in both `strings/en.json` and `strings/en-GB.json`, a device set to British English shows `26 Sep 2026` and `13:02`.
 
 | Function | Result |
 | --- | --- |
@@ -1477,11 +1480,11 @@ component App:
 | `calendarDiff(from, to, unit)` | Count whole `"days"`, `"months"` or `"years"` between two day keys. The count is negative for an earlier end date. An invalid key gives `none`. |
 | `utcOffsetAt(ms, timeZone)` | The offset of an IANA time zone at that time, in minutes east of UTC. `utcOffsetAt(at, time.timeZone) ?? time.utcOffset` uses the person’s zone. An unknown zone or an invalid time gives `none`. |
 | `timestampAt(day, "HH:MM", timeZone)` | The Unix milliseconds at which clocks in an IANA time zone show that 24-hour time on a `YYYY-MM-DD` day. `timestampAt(day, "05:00", time.timeZone) ?? 0` uses the person’s zone. An invalid argument, or a time that the clocks skip or show twice that day, gives `none`. |
-| `formatDate(msOrDayKey, offset, style)` | A timestamp uses the offset. A `YYYY-MM-DD` key keeps its day. Choose `"medium"`, `"month-year"`, `"month-day"` or `"iso"` (the day key). For a month menu, `formatDate("2026-12-24", 0, "month")` gives `December` in en-US and `prosinec` in Czech. Use `"month-short"` for `Dec` in en-US. For the same key, `"weekday"`, `"weekday-short"` and `"weekday-narrow"` give `Thursday`, `Thu` and `T` in en-US. Use `"full"` for the whole date with its weekday, `Thursday, December 24, 2026` in en-US. The app chooses the language. The offset is in minutes. |
+| `formatDate(msOrDayKey, offsetOrZone, style)` | A timestamp uses the offset, or the zone's offset at that time. A `YYYY-MM-DD` key keeps its day. Choose `"medium"`, `"month-year"`, `"month-day"` or `"iso"` (the day key). For a month menu, `formatDate("2026-12-24", 0, "month")` gives `December` in en-US and `prosinec` in Czech. Use `"month-short"` for `Dec` in en-US. For the same key, `"weekday"`, `"weekday-short"` and `"weekday-narrow"` give `Thursday`, `Thu` and `T` in en-US. Use `"full"` for the whole date with its weekday, `Thursday, December 24, 2026` in en-US. The app chooses the language. The offset is in minutes, and a zone is a name such as `"America/New_York"`. An unknown zone gives an empty text. |
 | `formatDateRange(start, end, style)` | Two day keys as one text: `"medium"` gives `Sep 3 – 9, 2026` in en-US and `2026/09/03～2026/09/09` with a `ja` table. Equal keys give one date. Styles: `"medium"`, `"month-year"` and `"month-day"`. |
 | `formatDuration(ms, style, units)` | A length of time in whole units. In en-US, `formatDuration(3660000, "short")` gives `1 hr 1 min` and `"long"` gives `1 hour, 1 minute`. Set `aria-label` to the long form of a short text. The optional units are `"hours-minutes"` (the default), `"hours-minutes-seconds"` and `"minutes"`. |
-| `formatDay(then, now, offset, style)` | "Today", "Yesterday", "Tomorrow" or the date. Styles: `"day"`, `"day-time"`, `"list"` and `"section"`. |
-| `formatTime(ms, offset, style)` | The time of day. The offset is `time.utcOffset` for the current time and `utcOffsetAt(ms, time.timeZone)` for any other. Styles: `"short"` and `"2-digit"`. |
+| `formatDay(then, now, offsetOrZone, style)` | "Today", "Yesterday", "Tomorrow" or the date. With `time.timeZone`, each time gets its own offset, so a day before a clock change keeps its own day. Styles: `"day"`, `"day-time"`, `"list"` and `"section"`. |
+| `formatTime(ms, offsetOrZone, style)` | The time of day. Pass `time.utcOffset` for the current time and `time.timeZone` for any other. Styles: `"short"` and `"2-digit"`. |
 | `formatNumber(n, style, ...)` | `formatNumber(n, "decimal", 1)`, `formatNumber(n, "percent")`, `formatNumber(n, "compact")` or `formatNumber(n, "currency", "USD")`. `formatNumber(bytes, "file")` gives a file size: `42 bytes`, `1.5 MB`, and `1,5 Mo` with an `fr` table. Decimal and percent take an optional literal digit count from 0 to 100. In en-US, `formatNumber(249 / 250, "percent", 1)` gives `99.6%`. |
 
 In an app with [strings tables](#translated-text), every host writes dates, date ranges, times, lengths of time, day labels and numbers for the selected table.
@@ -1537,7 +1540,7 @@ component App:
       button("Use system language", press=system)
 ```
 
-When an action succeeds, a web page saves its last choice in local storage for this app. The document’s `lang` uses the matching table’s name even when the page has no live `t` calls. A page that ships without a script keeps the manifest language. On reload, that choice takes precedence over the browser language. If storage is blocked, the choice lasts for the current session. An empty string clears the choice and follows the browser again. If a table fails to load, choose the language again to retry.
+When an action succeeds, a web page saves its last choice. The tab keeps its language when it reloads, whatever other tabs choose. A new tab starts in the language last chosen in this app. The document’s `lang` uses the matching table’s name even when the page has no live `t` calls. A page that ships without a script keeps the manifest language. A saved choice takes precedence over the browser language. If storage is blocked, the choice lasts until the page reloads. An empty string clears the choice and follows the browser again. If a table fails to load, choose the language again to retry.
 
 If the page reads `clock.resolvedLocale`, keep `resource clock = exactTime()` active. When all clocks are idle, the language switch waits for one to open.
 

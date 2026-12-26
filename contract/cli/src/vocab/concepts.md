@@ -513,11 +513,10 @@ names: day, today, clock, time, Date, exactTime
 
 With `resource time = exactTime()`, read `time.epochAtZero + performanceNow()` when
 writing an entry. A display clock can be a minute behind at midnight. `time.utcOffset`
-is the offset now. For a stored or imported time, `utcOffsetAt(at, time.timeZone)` gives
-the reader’s offset at that instant in minutes east of UTC, so a time in July reads the
-same in December. It returns `none` for an unknown zone or invalid instant. Use the
-result in `formatTime(at, offset, "short")`, and in `formatDate(at, offset, "iso")` for
-a day key such as `"2026-03-14"`.
+is the offset now. For a stored or imported time, pass `time.timeZone` in its place, so a
+time in July reads the same in December: `formatTime(at, time.timeZone, "short")`,
+`formatDay(at, shown, time.timeZone, "day")`, and `formatDate(at, time.timeZone, "iso")` for
+a day key such as `"2026-03-14"`. An unknown zone or invalid instant prints `""`.
 
 ```contract
 component App
@@ -548,6 +547,8 @@ component App
   follows daylight saving and zone changes.
 - In tests, pin `epoch "2026-03-15T06:30:00Z"` and `time-zone "America/Los_Angeles"`.
   Advance an hour with `clock +3600000`.
+- Without a `strings/<locale>.json` table, dates, times and numbers are as in American English
+  on every device. `{}` in `strings/en.json` and `strings/en-GB.json` gives British devices theirs.
 
 More: docs/recipes/dates-and-days.md, docs/recipes/timers.md
 
@@ -1891,9 +1892,11 @@ build for iOS reads `sections.ios.contract` when it exists beside the named file
 `sections.contract` when it does not. The suffix is `ios`, `macos`, `tvos`, `android`, `web`,
 `linux` or `windows`; a check without a target reads the named file. Only the chosen file's own
 `use` lines load, so another target needs no stub for a `local/` package it does not use. The
-named file must exist. Its components are the interface: the chosen file declares each one the
-line names with the same props, callbacks and slot, and may add a prop that has a default. Put
-shared types and functions in a file both `use`.
+named file must exist. Both files declare each name of the line. A component keeps its props,
+callbacks and slot, and may add a prop that has a default. A style keeps its parameters, a `fn`
+its parameters and result, a type its fields and an enum its values; a style's rows, a `fn`'s
+body and the content of `data` can differ. Put the types and functions that both files need in a
+third file that both `use`.
 
 More: docs/contract-grammar.md (`use`, its paths and packages)
 
@@ -2040,8 +2043,8 @@ scroller's end clear of the home indicator, as a hand-built screen is. `env()` i
 any length (`padding-bottom="calc(env(safe-area-inset-bottom) + 16px)"`). On a native host
 under the default `viewport-fit="auto"` it is 0, so `env()` padding inside a route adds
 nothing; under the root's `viewport-fit="cover"` it is the device's insets, and a route's
-content goes under the bar unless its column pads `env(safe-area-inset-top)`. On the web it is
-the browser's. `env(-exact-layout-margins-inset-left)` is UIKit's layout margin.
+content goes under the bar unless its column pads `var(--exact-safe-area-inset-top)`, as
+`env()` leaves out the navigation bar. On the web it is the browser's. `env(-exact-layout-margins-inset-left)` is UIKit's layout margin.
 
 `var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`, `-left`) is the safe area where
 the box is (LLP 1123 D9): inside a route, a tab or a sheet its own, the status bar, the bars

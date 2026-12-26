@@ -212,7 +212,8 @@ fn run_tests(
     let mut rows = Vec::with_capacity(tests.len());
     let mut failed = 0;
     let mut unknown = 0;
-    let mut browser = web.map(|publish| web_test::run(publish, &app, &text, &tests));
+    let mut unusable = std::collections::BTreeSet::new();
+    let mut browser = web.map(|publish| web_test::run(publish, &app, fixtures, &text, &tests));
     for test in &tests {
         let explain = |id, why: &str| explained(id, format!("{}: {why}", test.name));
         let mut inputs = Vec::new();
@@ -236,6 +237,13 @@ fn run_tests(
                 Err(failure) => result.failures.push(failure),
             }
         }
+        // No step fails when the app cannot use a reply, so say it beside the test.
+        let mut asides = said.clone();
+        for cause in result.watch.unusable {
+            if unusable.insert(cause.clone()) {
+                asides.push(format!("the app could not use a reply: {cause}"));
+            }
+        }
         inputs.extend(result.turns.into_iter().map(|turn| turn.input.to_string()));
         let hits: Vec<_> = result
             .hits
@@ -245,7 +253,7 @@ fn run_tests(
         result.failures.append(&mut result.assertions);
         // What the session's end said that fails nothing: beside the test's row, and a
         // warning.
-        for sentence in &said {
+        for sentence in &asides {
             let mut finding = explain(ids::SESSION_REFUSED, sentence);
             finding.severity = exact_diag::Severity::Warning;
             findings.push(finding);

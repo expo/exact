@@ -17,7 +17,7 @@ pub fn button_size_binding(b: &BindingsRow) -> bool {
     b.written && control_size(b)
 }
 
-fn written_style(b: &BindingsRow) -> Option<StyleId> {
+pub(crate) fn written_style(b: &BindingsRow) -> Option<StyleId> {
     b.style_id().filter(|_| b.written)
 }
 
@@ -82,7 +82,7 @@ pub fn button_symbol(source: &str) -> Option<(&str, &str)> {
 
 // A component child can mount under several owners. Track caption order separately
 // for each, so both pre-capture and face selection agree on trailing images.
-fn any_button_child(
+pub(crate) fn any_button_child(
     mounts: &crate::Mounts,
     mut check: impl FnMut(usize, &NodesRow, bool) -> bool,
 ) -> bool {

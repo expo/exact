@@ -20,7 +20,9 @@ pub use display::{Answer, Calls, Frame, Held};
 pub use display::{AudioEvent, AudioTrack};
 /// An off-thread interpreter for packaged TypeScript functions.
 #[cfg(feature = "script")]
-pub type Script<const HTTP: bool = false> = display::worker::Worker<false, HTTP>;
+pub type Script<S = ()> = display::worker::Worker<false, S>;
+#[cfg(feature = "script-http")]
+pub use display::{app_files::AppFiles, worker::Requests};
 use exact_core_plan::{app_source_names, vocab::NodeType, Admitted, IntoPlan, Links, StyleColumn};
 #[cfg(all(windows, feature = "screen-capture"))]
 pub use exact_pkg_screen_capture as screen_capture;
@@ -58,6 +60,8 @@ pub use picture::{Codec, Decode};
 mod playlist;
 #[cfg(feature = "player")]
 pub use playlist::PlaylistNames;
+#[cfg(feature = "modules")]
+pub mod shape;
 mod turns;
 use turns::position;
 pub use turns::{dispatch, dispatch_composed, dispatch_layers, dispatch_reusing};
