@@ -35,7 +35,7 @@ struct MacBackground {
 }
 
 struct MacPointerTarget {
-  var listens = false
+  var takesDrag = false
   var hits = false
 }
 
