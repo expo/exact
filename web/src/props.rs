@@ -349,6 +349,7 @@ const DATA_MARKERS: &[&str] = &[
     "head",
     "k",
     "route-col",
+    "route-collapsed",
     "route-frame",
     "route-list",
     "route-min",
