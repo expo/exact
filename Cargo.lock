@@ -1480,6 +1480,8 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-operation",
+ "getrandom 0.4.4",
+ "httparse",
  "rustix",
  "serde",
  "serde_json",

@@ -86,6 +86,13 @@ grows. Chromium then breaks the column's line at its content height, and the col
   number of rows that fit their own row's height, which is definite by then (CSS Grid 2 §6.2, §7.2.3.2).
   Chromium's lanes measure that width as if one repetition fitted, so two 200px texts in two lanes
   are in a box 400px wide. A grid around the same lanes gives 200px in Chromium too.
+- A grid with `repeat(auto-fill, ...)` rows and `grid-auto-flow: column` is as wide as the columns that
+  its items need at its height, also where that height is known only after a first measurement: a row
+  stretched by a row of automatic height, an item that grows in a column, or an automatic grid row. The
+  stretched height is definite (CSS Flexbox 1 §9.4, step 11). Chromium keeps the width it measured
+  before: at 141px, with rows of 20px and items 90 and 40px wide, the grid is 90px wide here and 130px
+  there, with both items in one column. Where the height is known from the start, as in a row with
+  `height: 141px`, Chromium has 90px too. Firefox has 130px in each case.
 - An item placed automatically goes to the first free place after the one before it (CSS Grid 2
   §8.5, "sparse"). After an item over several rows whose column was automatic too, Chromium can skip a
   row that has room: in three columns, with an item in the first, one over three rows, and one at
@@ -163,12 +170,30 @@ does not align blocks with `justify-self`, and where it differs from both the li
 - Without a width, a grid takes the percentages of repeated tracks from its minimum width, as
   Chromium does. CSS Grid 2 §7.2.3.2 names no basis, and Firefox takes none.
 - `align-content` in a flex container can differ by up to 0.25px, from another order of rounding.
+- An image keeps its natural size where no limit changes it (CSS 2.2 §§10.3.2, 10.6.2), also when that
+  is a fraction of a pixel, as in some SVG files. Chromium takes the width back from the rounded height,
+  and in some containers the height from the rounded width first. An image of 40 by 30.01px in a block is
+  2560/64px wide, and 2559/64px in Chromium. One of 60.01 by 30.3px with `max-width: 100%`, which limits
+  nothing there, in a centred column in a box of `width: fit-content` is 3840/64px wide, and 3838/64px in
+  Chromium. Of 120,930 trees around an image of one of four such sizes, 82,806 have Chromium's boxes to
+  the 1/64px and 17,496 differ by more than 2/64px, nine in ten of them by at most 8/64px. From Firefox
+  34,254 differ by more than 2/64px.
 - An image with `max-width: 100%` adds nothing to a `min-content` grid or an automatic lane
   (CSS Sizing 3 §5.2.2). In Chromium it adds its natural width if it has `width: max-content`, and
   nothing with any other width.
 - An item that a flex container stretches leaves room for its percentage margin. Where a ratio and a
   maximum height make the container 3px wide at first and 40px in the end, Chromium moves the item by the
   final margin, 4px, but takes only 0.3px from its height.
+- An image with an `aspect-ratio` of its own and no width or height has the size from that ratio before it
+  has loaded, here and in Firefox. In Chromium it can be empty until then. An image that is expected to
+  load is a replaced element (HTML §15.4.2), which takes its size from the ratio (CSS Sizing 4 §4). The
+  sizes of such an image at 1:2, 120px wide at most:
+
+  | Where it stands | Here and in Firefox | Chromium |
+  |---|---|---|
+  | `display: block` in a block | 120 by 240px | 0 by 0px |
+  | in a row as wide as its content, beside a text of 40 by 16px | 40 by 80px | 0 by 16px |
+  | the same row, stretched by a row of automatic height | 40 by 80px | 8 by 16px |
 
 One case is wrong here, since Firefox agrees with Chromium: an image with `width: min-content` and a
 percentage maximum, directly in a wrapping column that has a maximum height and is as wide as its content.

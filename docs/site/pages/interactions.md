@@ -40,6 +40,7 @@ component Signup:
 
 - A text field or a `select` passes a `string`, a range a `number`, and a checkbox or switch a `bool`. An optional last parameter of type `InputEvent` adds the selection and the kind of edit. [Events](contract-grammar.md#events) lists every event and the fields of its record.
 - `textarea` takes the same `value`, `input` and `change` as a text field.
+- A field passes a number as text. For a price, see how to [read an amount of money](controls.md#read-an-amount-of-money).
 - iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. Android refuses inputs for a time. See [Controls on each host](controls.md).
 - Every host refuses `input type="radio"`. Use a `select` for one choice among several.
 - On macOS and iOS, a `readonly` date or time input shows a disabled picker.
@@ -534,7 +535,7 @@ component Chapters:
 - On the web, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
 - There is no `scrollTo`.
 
-#### How a reveal ended
+### How a reveal ended
 
 Name an action with `then=` to learn how a `scrollIntoView` ended:
 
@@ -729,7 +730,7 @@ On macOS the list selects as a system table does. A click on a row gives the lis
 | Command-A, Edit > Select All | Selects every row |
 | Home, End, Page Up, Page Down | Scrolls and selects nothing |
 
-Disabled rows are left out. The row that an arrow key reaches scrolls into view. A selection longer than the bound of the state, such as `string[100]`, changes nothing. A text field that has the focus keeps its own keys. An app's `keydown` action hears the arrow keys and the four keys that scroll before the list answers them. If your action handles such a key itself, call `preventDefault()` in it.
+Disabled rows are left out. The row that an arrow key reaches scrolls into view. A selection longer than the bound of the state, such as `string[100]`, changes nothing. A text field that has the focus keeps its own keys. An app's `keydown` action hears the arrow keys and the four keys that scroll before the list answers them. If your action handles such a key itself, call `preventDefault()` in it. Command-A is a command of the Edit menu and does not reach `keydown`.
 
 To select one row at a time, such as the destination of a move, bind an optional key instead of a list. A click, a tap or an arrow key replaces the key, and `none` clears it. A key that names no row selects nothing. A removed row clears the state. The rows have no circles on iOS, and a tap on the selected row keeps it. Show the selection in the row's own style:
 
@@ -745,7 +746,7 @@ component Move:
       button "Move" disabled=(destination == none)
 ```
 
-In both forms a tap or a click on a row selects it and does not run its `press`. With an optional list this holds only while the list is `some`. While it is `none`, the arrow keys and Command-A do nothing. The web, Android, Linux and Windows refuse `bind` on a list.
+In both forms a tap or a click on a row selects it and does not run its `press`. With an optional list this holds only while the list is `some`. While it is `none`, Tab passes the list by on macOS, and the arrow keys and Command-A leave its rows alone. The web, Android, Linux and Windows refuse `bind` on a list.
 
 A grouped list, such as a settings screen, is a `list` with a `listStyle` of `"inset-grouped"`, `"grouped"` or `"plain"`, and a `section` for each group. `delete` on a row is its swipe to delete.
 
@@ -793,6 +794,7 @@ component Queue:
             text "5 min"
 ```
 
+- iOS, macOS and Android draw the swipe. The web, Linux and Windows refuse `delete` on a card, so give it a visible Delete button there instead.
 - Swipe a card a little to show Delete. On iOS and macOS, a full swipe deletes, showing Delete on one card closes the other, and VoiceOver offers Delete as an action of the card.
 - Put the card in a `column`, a `scroll` or another box whose children go down the page. In a `row` or a grid, `exact check` warns that `delete` does nothing.
 - A `width` or `height` of the card includes its padding, as with `box-sizing="border-box"`.
@@ -861,6 +863,27 @@ section:
   row:
     text "Amount"
 ```
+
+A section's `footer` can come and go while its rows stay. Put the `if`
+inside the `footer`, around its `text`:
+
+```text
+section:
+  row:
+    input value=name input=edit aria-label="Deck name"
+  footer:
+    if name == "":
+      text "Enter a deck name"
+```
+
+While the condition is false, the section has no footer and no space for
+one. The field in the row stays mounted. A `header` needs a `text` for every
+case, as in `text (busy ? "Saving" : "Details")`.
+
+With `virtualized=true`, an `"inset-grouped"` or `"grouped"` list refuses such
+a footer (`lower-grouped-list`), unless the section sets a fixed
+`margin-bottom` of its own, such as `margin-bottom=16`. Otherwise, give the
+footer a `text` for every case, or remove `virtualized`.
 
 ### Confirm before removing a row
 
@@ -1049,6 +1072,29 @@ component App:
 A button, a box, a text, an image and an SVG can take `dblclick` there. `exact check` refuses it on every other element, such as a field, a list, a scroll view or a video. Menu, toolbar and status items do not send it.
 
 See [Motion and gestures](motion.md#gestures) for the gesture clauses, their defaults and examples of drag handles.
+
+### Start a pan at one side
+
+On the web, `-exact-pan-start` limits where the `pan` of an element can start. Give a side and a distance in pixels, such as `"inline-start 24px"`. The sides are `left`, `right`, `top`, `bottom`, `inline-start` and `inline-end`. This page opens a drawer from its leading edge, and closes it from anywhere:
+
+```contract
+component App:
+  state shift = 0
+  action pull(dx: number, dy: number):
+    shift = max(0, min(280, shift + dx))
+  action settle(vx: number, vy: number):
+    shift = shift + vx * 0.2 > 140 ? 280 : 0
+  view:
+    column width="100%" height="100%" touch-action="pan-y" translate=`${shift}px 0px`
+      pan=pull
+      panrelease=settle
+      -exact-pan-start=(shift > 0 ? "auto" : "inline-start 24px")
+      text "Inbox"
+```
+
+The distance is measured from the element's own box, where it is on the screen when the finger lands. `inline-start` is the left side in left-to-right text and the right side in right-to-left text. A pan that has started continues outside the strip. A drag that starts elsewhere runs no pan handler of this element, and a `pan` on an element around it can take the drag. `auto`, the default, starts the pan anywhere. Write each value as a literal, on the element with `pan` and without a `gesture`.
+
+`exact check` refuses `-exact-pan-start` on the other hosts. On iOS, macOS and Android, put `pan` on a narrow box along that side.
 
 ### Place a card beside the hovered element
 

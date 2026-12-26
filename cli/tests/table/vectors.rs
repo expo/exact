@@ -170,7 +170,7 @@ fn android_draws_shapes_that_follow_data() {
         ),
         (
             "circle r=n stroke-dasharray=\"4 2\"",
-            "dashes on a bound shape",
+            "dashes on a bound outline",
             "solid stroke",
         ),
         (

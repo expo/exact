@@ -12,10 +12,26 @@ import AppKit
   window.makeFirstResponder(list)
 }
 
+/// Rows start or stop offering selection, so their list joins the Tab stops or leaves them.
+@MainActor func macListStopsChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
+  revision.roles.contains {
+    (($0.state ^ selectionState(before, $0.node)) & macBoundRowMask) != 0
+  }
+    || revision.removals.contains {
+      $0.table == SceneTable.authored.rawValue
+        && selectionState(before, UInt32(truncatingIfNeeded: $0.key)) & macBoundRowMask != 0
+    }
+}
+
 /// `NSScrollView` hands the focus to its document view, so a list is a Tab stop as that view.
 @MainActor func macListKeyView(_ view: NSView) -> NSView? {
   let document = view as? FlippedDocumentView ?? (view as? SceneScrollView)?.flippedDoc
   return document?.selects == true ? document : nil
+}
+
+/// A list keeps the focus when the app ends selecting. Tab goes on from its place in the page.
+@MainActor func macListTabOrigin(_ view: NSView) -> UInt32? {
+  (view as? FlippedDocumentView)?.scrollOwner?.nodeId
 }
 
 /// A list that has the focus. Its own `keydown` hears a key before one around it.
@@ -30,9 +46,16 @@ import AppKit
 }
 
 extension FlippedDocumentView {
+  // Without a selection in the state its rows do not offer one, and the list has no keys.
   fileprivate var selects: Bool {
-    guard let scroll = scrollOwner, let scene = scroll.host?.snapshot else { return false }
-    return selectionState(scene, scroll.nodeId) & macBoundListMask != 0
+    guard let scroll = scrollOwner, let scene = scroll.host?.snapshot,
+      selectionState(scene, scroll.nodeId) & macBoundListMask != 0
+    else { return false }
+    return scene.children(scroll.nodeId).contains { child in
+      ([child] + scene.children(child)).contains {
+        selectionState(scene, $0) & macBoundRowMask != 0
+      }
+    }
   }
 
   override var acceptsFirstResponder: Bool { selects }

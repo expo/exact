@@ -1043,12 +1043,26 @@ impl Session {
         now_ms: u64,
     ) -> bool {
         if wire_kind == SCROLL_ENDED {
+            // The canvas holds `f32`. Read as `f64`, 1181.3 would differ from the movement's last
+            // report and run `scroll` again.
+            let read = |text: &str| text.parse::<f32>().ok().map(f64::from);
+            let Some((offset, maximum)) = value
+                .split_once('/')
+                .and_then(|(offset, maximum)| read(offset).zip(read(maximum)))
+            else {
+                return false;
+            };
             // The movement's last report can have published a revision the canvas has not shown.
             let h = self.snapshot.header;
             let at = Target::new(h.revision, node, generation);
-            let (record, _) =
-                exact_engine_api::scroll_observation(h.session, h.generation, at, 0., 0., true);
-            let value = value.into_bytes();
+            let (record, value) = exact_engine_api::scroll_observation(
+                h.session,
+                h.generation,
+                at,
+                offset,
+                maximum,
+                true,
+            );
             return self.post_one(Event::Observed { record, value }, now_ms);
         }
         #[cfg(exact_native)]

@@ -200,6 +200,10 @@ It checks the private directory and the peer's account and waits up to
 30 seconds for consent, including any interruptions. The client can still
 receive the last reply if stdin closes, a read from stdin fails or the
 client writes after the app stops reading.
+
+`host.macos.mcpHttp` lets the store open an
+[HTTP listener](1213.002-progressive-stdio-mcp-operation-bridge.rfc.md#local-clients-over-http)
+at the URL it names. The build requires a store and adds nothing to the app.
 Check with `cargo test -p exact-macos --lib mcp_relay`. This covers
 ordinary Mac apps. A team-signed App Sandbox build remains unverified.
 

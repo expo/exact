@@ -610,6 +610,18 @@ impl SourceMap {
                 format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web, iOS or macOS."),
             ));
         }
+        if let Some(span) = sites.pan_start {
+            let instead = if matches!(target, "ios" | "macos" | "android") {
+                " and put `pan` on a narrow box along that side"
+            } else {
+                ""
+            };
+            errors.push(refusal(
+                "lower-attr-tag",
+                span,
+                format!("`{target}` cannot limit where a `pan` starts. Remove `-exact-pan-start`{instead}, or target web."),
+            ));
+        }
         let apple_atoms = sites.apple_atoms.filter(|_| target == "android");
         if let Some(span) = apple_atoms {
             errors.push(refusal(
@@ -663,12 +675,12 @@ impl SourceMap {
                 ),
             ));
         }
-        if target != "ios" {
+        if !matches!(target, "ios" | "macos") {
             for &span in &sites.button_subtitles {
                 errors.push(refusal(
                     "lower-button-style-attr",
                     span,
-                    format!("`{target}` shows the two `text`s of a native button on one line and cannot stack them. Write one `text`, or a custom button (`appearance=\"none\"`) with both, or target web or iOS."),
+                    format!("`{target}` shows the two `text`s of a native button on one line and cannot stack them. Write one `text`, or a custom button (`appearance=\"none\"`) with both, or target web, iOS or macOS."),
                 ));
             }
         }
