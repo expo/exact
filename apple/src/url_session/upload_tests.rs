@@ -262,7 +262,7 @@ fn settled(progress: &Progress) -> u64 {
     }
 }
 
-fn footprint() -> u64 {
+pub(in crate::url_session) fn footprint() -> u64 {
     let mut usage = std::mem::MaybeUninit::<libc::rusage_info_v2>::zeroed();
     let pid = std::process::id() as i32;
     let read =

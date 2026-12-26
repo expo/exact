@@ -143,6 +143,8 @@ struct Worker {
     http: std::sync::Arc<Calls>,
     #[cfg(all(feature = "ibex-carrier", any(exact_app_upload, test)))]
     upload: Option<url_session::upload::Upload>,
+    #[cfg(all(feature = "ibex-carrier", any(exact_app_download, test)))]
+    download: Option<url_session::download::Download>,
     requests: mpsc::Sender<Request>,
     replies: mpsc::Receiver<Answers>,
     #[cfg(feature = "data-actor")]
@@ -268,6 +270,8 @@ impl Worker {
             http: Default::default(),
             #[cfg(all(feature = "ibex-carrier", any(exact_app_upload, test)))]
             upload: None,
+            #[cfg(all(feature = "ibex-carrier", any(exact_app_download, test)))]
+            download: None,
             waiting: 0,
             #[cfg(feature = "data-actor")]
             issued: actor::Issued::new(sources),
@@ -451,6 +455,8 @@ pub unsafe extern "C" fn exact_http_sender_install(
         control,
         #[cfg(any(exact_app_upload, test))]
         upload: worker.upload,
+        #[cfg(any(exact_app_download, test))]
+        download: worker.download.clone(),
     };
     worker.requests.send(Request::Configure(sender)).is_ok()
 }
@@ -468,6 +474,28 @@ pub unsafe extern "C" fn exact_http_upload_install(
 ) {
     if let Some(worker) = raw.cast::<Worker>().as_mut() {
         worker.upload = Some(url_session::upload::Upload { open, start });
+    }
+}
+
+/// Let the sender that is installed next write replies below `folder`.
+///
+/// # Safety
+/// As for [`exact_http_sender_install`]. The folder is `len` bytes of UTF-8 for the call.
+#[cfg(all(feature = "ibex-carrier", any(exact_app_download, test)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_http_download_install(
+    raw: *mut c_void,
+    folder: *const u8,
+    len: usize,
+    start: url_session::Start,
+) {
+    if folder.is_null() {
+        return;
+    }
+    let folder = std::str::from_utf8(std::slice::from_raw_parts(folder, len));
+    if let (Some(worker), Ok(folder)) = (raw.cast::<Worker>().as_mut(), folder) {
+        let folder = std::path::Path::new(folder).into();
+        worker.download = Some(url_session::download::Download { folder, start });
     }
 }
 

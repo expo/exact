@@ -13,6 +13,11 @@ pub(crate) fn platform(plan: &exact_plan::Plan, row: &exact_plan::ResourcesRow) 
             | "exactNativeChain"
     )
 }
+/// Whether a geometry resource asks for something that no document or view answers.
+fn unanswered_geometry(plan: &exact_plan::Plan, row: &exact_plan::ResourcesRow) -> bool {
+    matches!(plan.str(row.source), "exactGeometry" | "exactNativeChain")
+        && exact_core_plan::unmounted_geometry(plan, row).is_none()
+}
 /// Whether a route guard reads the page, the viewport or the time.
 pub(crate) fn guards_read(plan: &Plan) -> bool {
     (plan.route_guards.iter())
@@ -102,7 +107,8 @@ pub(crate) fn omit_unread_viewport(plan: &mut exact_plan::Plan) {
         .iter()
         .enumerate()
         .map(|(id, row)| {
-            if read.contains(&id) || !platform(plan, row) {
+            // Admission refuses a bad shape, so it must see the row even when nothing reads it.
+            if read.contains(&id) || !platform(plan, row) || unanswered_geometry(plan, row) {
                 let index = next;
                 next += 1;
                 Some(index)

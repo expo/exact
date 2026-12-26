@@ -76,6 +76,7 @@ fn main() {
         [131.796_88, 36.], // Time
         [247., 36.],       // DateTimeLocal
         [94., 32.],        // Stepper
+        [36., 36.],        // Color
     ]
     .map(|size| size.map(to_u));
     // The light and dark colour of each inset side, top first, as the kernel paints it:
@@ -95,7 +96,7 @@ const IOS_COLUMN: usize = {ios};
 #[cfg(all(target_vendor = \"apple\", not(exact_no_system_spacing)))]
 const MAC_COLUMN: usize = {mac};
 pub(crate) const BUTTON_SIZE: [i32; 2] = {button:?};
-pub(crate) const CONTROL_SIZES: [[i32; 2]; 9] = {controls:?};
+pub(crate) const CONTROL_SIZES: [[i32; 2]; 10] = {controls:?};
 pub(crate) const INSET_SHADES: [(u32, u32); 4] = {shades:?};
 const LENGTHS: &[[f32; BODY_COUNT]] = &["
     )

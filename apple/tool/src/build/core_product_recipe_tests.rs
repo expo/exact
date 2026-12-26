@@ -799,6 +799,7 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
         host.config.uikit.sheet_return = host.module_host;
         host.config.app_http = host.module_host;
         host.config.app_upload = host.module_host;
+        host.config.app_download = host.module_host;
         for piece in ["session", "inputs"] {
             let args = ios_dynamic_recipe(
                 "out",
@@ -819,6 +820,11 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
             assert_eq!(
                 args.iter().any(|arg| arg.contains("exact_app_upload")),
                 host.config.app_upload,
+                "{piece}"
+            );
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_app_download")),
+                host.config.app_download,
                 "{piece}"
             );
             let features: Vec<_> = args

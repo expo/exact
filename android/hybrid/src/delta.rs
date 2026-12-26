@@ -48,11 +48,9 @@ fn sent_state(n: &Node) -> (u32, bool) {
 
 impl Session {
     fn scroll_feedback(&self, id: u32) -> (f32, f32, bool) {
-        if let Some((lo, hi)) = self.quiet_interval(id) {
-            return (lo, hi, false);
-        }
         let across = self.engine().reports_scroll_x(id);
-        (f32::INFINITY, f32::NEG_INFINITY, across)
+        let (lo, hi) = (self.quiet_interval(id)).unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
+        (lo, hi, across)
     }
 
     pub(crate) fn encode_delta_with_ids(
@@ -305,6 +303,8 @@ impl Session {
                 mark_rows!(snapareas, MASK_GEOM);
             }
             mark_rows!(roles, MASK_GEOM);
+            #[cfg(all(exact_native, any(exact_pull_refresh, not(target_os = "android"))))]
+            mark_rows!(refreshes, MASK_GEOM | MASK_TEXT_STYLE);
             #[cfg(exact_native)]
             if crate::core_engine::TABS {
                 #[cfg(feature = "material-tabs")]
@@ -484,6 +484,8 @@ impl Session {
                         add_mask(id, MASK_GEOM);
                         MASK_SCROLL
                     }
+                    #[cfg(all(exact_native, any(exact_pull_refresh, not(target_os = "android"))))]
+                    Some(Table::Refresh) => MASK_GEOM | MASK_TEXT_STYLE,
                     #[cfg(exact_native)]
                     Some(Table::SnapPort | Table::SnapArea) if crate::core_engine::SNAP => {
                         MASK_GEOM

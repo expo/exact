@@ -261,49 +261,25 @@ fn android_locates_each_input_type_it_cannot_draw() {
 }
 
 #[test]
-fn android_locates_both_refresh_attributes_and_accepts_the_button_alone() {
-    let source = r#"keyframes breathe:
-  0%, 100% opacity=1
-  50% opacity=0.4
-
-component App:
-  state count = 0
+fn android_takes_both_refresh_attributes() {
+    let source = r#"component App:
+  state loading = false
   action reload:
-    count = count + 1
+    loading = true
   view:
     column:
-      button "Refresh" press=reload -exact-press-opacity=0.5
-      scroll height=120 refresh=reload refreshing=false:
-        text `Refreshed ${count}` animation="breathe 1s infinite"
-      list height=120 refreshing=false:
-        text "Items"
+      list refresh=reload refreshing=loading height=200:
+        text "Deck 1"
+      scroll refreshing=true height=200:
+        text "Deck 2"
 "#;
-    let fixed = source
-        .replace(" refresh=reload", "")
-        .replace(" refreshing=false", "");
     for command in [
         "exact check android --strict",
         "exact build android --profile app-drop --plan",
     ] {
         let out = run_app(command, source);
-        assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
-        let issue = finding(&out, "host.android.pull-to-refresh").unwrap();
-        let sites = issue
-            .range
-            .iter()
-            .chain(issue.related.iter().map(|r| &r.range))
-            .map(|r| (r.line, &source[r.start..r.end]))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            sites,
-            [(12, "refresh"), (12, "refreshing"), (14, "refreshing")]
-        );
-        assert!(issue.expected.as_deref().unwrap().contains("button"));
-        let ok = run_app(command, &fixed);
-        assert_eq!(ok.exit_code, 0, "{command}: {:?}", ok.findings);
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
     }
-    let ios = run_app("exact check ios --strict", source);
-    assert_eq!(ios.exit_code, 0, "{:?}", ios.findings);
 }
 
 #[test]
@@ -974,10 +950,42 @@ fn android_check_warns_about_each_keyboard_event_it_does_not_send() {
         };
         out.findings.iter().map(read).collect::<Vec<_>>()
     };
-    let expected = [(8, "keycapture"), (9, "keydown"), (10, "keyup")];
+    // The spinbutton takes keys, so the `keycapture` around it runs.
+    let expected = [(9, "keydown"), (10, "keyup")];
     let expected = expected.map(|(line, event)| (line, event.to_owned()));
     assert_eq!(warned("exact check android"), expected);
     assert!(warned("exact check macos").is_empty());
+}
+
+#[test]
+fn android_check_accepts_the_keys_of_a_canvas_and_of_what_is_around_it() {
+    let warned = |tab: &str, action: &str| {
+        let source = format!(
+            r#"component App:
+  state last = ""
+  action pressed(key: string{action}
+  action outer(key: string):
+    last = key
+  view:
+    main keydown=outer keycapture=outer:
+      canvas{tab} keydown=pressed aria-label="Terminal" height=60
+      view{tab} keydown=pressed height=60:
+        text last
+"#
+        );
+        let out = run_app("exact check android", &source);
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        let event = |f: &exact_diag::Diagnostic| f.message.split('`').nth(1).unwrap().to_owned();
+        out.findings.iter().map(event).collect::<Vec<_>>()
+    };
+    let record = ", e: KeyboardEvent):\n    last = key";
+    assert!(warned(" tabindex=0", record).is_empty());
+    let stops = "):\n    stopPropagation()";
+    assert!(warned(" tabindex=0", stops).is_empty());
+    // An action that takes only the name keeps the key from `main`.
+    assert_eq!(warned(" tabindex=0", "):\n    last = key"), ["keydown"]);
+    // Nothing here can take the focus. The check names an event once.
+    assert_eq!(warned("", record), ["keydown", "keycapture"]);
 }
 
 #[test]

@@ -30,6 +30,7 @@ final class CanvasHandoffTest {
     private final List<Float> reports = new ArrayList<>();
     private final List<Float> moves = new ArrayList<>();
     private final List<Integer> commits = new ArrayList<>();
+    private final List<String> rests = new ArrayList<>();
     private final List<String> presses = new ArrayList<>();
     private long time;
 
@@ -82,6 +83,7 @@ final class CanvasHandoffTest {
                 (rev, id, gen, kind, value) -> {
                     if (kind == 0) presses.add(value);
                     else commits.add(kind);
+                    if (kind == 255) rests.add(value);
                     return Unit.INSTANCE;
                 },
                 () -> { moves.add(list.getReportOffset()); return Unit.INSTANCE; });
@@ -474,6 +476,86 @@ final class CanvasHandoffTest {
         horizontalDrag(180);
         scrollFrame(false);
         expect(list.getScrollX() == 200, "second horizontal stop");
+    }
+
+    // The end of each movement carries the offset that says whether Delete shows.
+    private void rowSwipe() {
+        list.setContentHeight(700);
+        list.setContentWidth(496);
+        list.scrollFlags = 2 | 16;
+        enableSnap();
+        snapArea(4, 0, false);
+        snapArea(5, 400, false);
+        horizontalDrag(20);
+        scrollFrame(false);
+        expect(rests.equals(List.of("0.0/96.0")), "a short drag goes back " + rests);
+        horizontalDrag(80);
+        expect(rests.size() == 1, "said that Delete shows while it moved " + rests);
+        scrollFrame(false);
+        expect(rests.equals(List.of("0.0/96.0", "96.0/96.0")), "Delete shows " + rests);
+        sendAt(ACTION_DOWN, 7, 300, 300, -1, 0, 0, 0);
+        sendAt(ACTION_UP, 7, 300, 300, -1, 0, 0, 0);
+        expect(rests.size() == 2 && list.getScrollX() == 96, "a tap left the row as it was " + rests);
+        sendAt(ACTION_DOWN, 7, 200, 300, -1, 0, 0, 0);
+        sendAt(ACTION_MOVE, 7, 296, 300, -1, 0, 0, 0);
+        sendAt(ACTION_UP, 7, 296, 300, -1, 0, 0, 0);
+        scrollFrame(false);
+        expect(rests.equals(List.of("0.0/96.0", "96.0/96.0", "0.0/96.0")), "Delete is hidden " + rests);
+        horizontalDrag(80);
+        scrollFrame(false);
+        // The app closes a row that it keeps by writing the offset.
+        rests.clear();
+        write(list, 4, 0);
+        expect(rests.equals(List.of("0.0/96.0")), "a written offset owes one end " + rests);
+    }
+
+    private void write(SceneNode node, int axis, float offset) {
+        scene.setRevision(scene.getRevision() + 1);
+        var write = SceneMetadataKt.readScrollRequest(scene, node, axis, ByteBuffer.allocate(4).putFloat(offset).flip());
+        SceneMetadataKt.applyScrollBounds(node, null, write, false);
+        canvas.applyAuthoredScroll$main();
+        canvas.onSceneUpdated();
+    }
+
+    // An offset that the app writes while another scroller moves ends with that movement.
+    private void writeDuringScroll(boolean wheel) {
+        list.scrollFlags = 0;
+        var row = new SceneNode(5);
+        row.setParentId(3);
+        row.setKind(KIND_SCROLL);
+        row.setFlags(FLAG_SCROLLS);
+        row.setY(600);
+        row.setWidth(400);
+        row.setHeight(48);
+        row.setContentWidth(496);
+        row.setContentHeight(48);
+        row.scrollFlags = 2 | 16;
+        row.setScrollX(96);
+        list.setChildren(new int[]{5});
+        scene.getNodes().put(5, row);
+        if (wheel) wheel(-40);
+        else {
+            owner(ACTION_DOWN, 316);
+            owner(ACTION_MOVE, 260);
+        }
+        write(row, 4, 0);
+        expect(rests.isEmpty() && list.getScrollY() == 40, "said an end while the list moved " + rests);
+        if (wheel) canvas.stopScroll$main(true, false);
+        else canvas.cancelActiveInteractionForPredictiveBack$main();
+        expect(rests.equals(List.of("0.0/96.0")), "the stop lost the row's end " + rests);
+    }
+
+    private void writeStopsItsOwnScroll(boolean wheel) {
+        list.scrollFlags = 16;
+        VelocityTracker.yForTest.put(7, -1200f);
+        if (wheel) wheel(-40);
+        else {
+            drag();
+            owner(ACTION_UP, 260);
+            expect(canvas.frameForTest != null, "missing fling");
+        }
+        write(list, 8, 10);
+        expect(rests.equals(List.of("10.0/300.0")), "a written offset owes one end " + rests);
     }
 
     // A wheel run counts the stops from its own start, not from the start of an earlier drag.
@@ -1461,6 +1543,11 @@ final class CanvasHandoffTest {
         new CanvasHandoffTest().snapAfterCancel();
         new CanvasHandoffTest().horizontalSnap();
         new CanvasHandoffTest(false).interruptedHorizontalSnap();
+        new CanvasHandoffTest(false).rowSwipe();
+        for (var wheel : List.of(false, true)) {
+            new CanvasHandoffTest(false).writeDuringScroll(wheel);
+            new CanvasHandoffTest(false).writeStopsItsOwnScroll(wheel);
+        }
         new CanvasHandoffTest(false).wheelAfterSnappedDrag();
         for (var action : Interruption.values()) new CanvasHandoffTest(false).interruptedSnap(action);
         new CanvasHandoffTest().sheetOverCoveredPage();

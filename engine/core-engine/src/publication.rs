@@ -684,6 +684,12 @@ impl<const SELECT: u32> Sites<SELECT> {
                     exact_plan::EventKind::Scrollend => {
                         listeners |= exact_scene::flag::SCROLLCOMPLETION
                     }
+                    #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+                    exact_plan::EventKind::Toggle
+                        if exact_core_plan::presentation::has_swipe(&self.plan, &declaration) =>
+                    {
+                        listeners |= exact_scene::flag::SCROLLCOMPLETION
+                    }
                     _ => {}
                 }
             }
@@ -766,6 +772,19 @@ impl<const SELECT: u32> Sites<SELECT> {
                 (flags, (columns.state)(&row.properties))
             }
             _ => (flags, (0, 0)),
+        };
+        // Android gives keys to an element with `tabindex`, not to every button and link.
+        #[cfg(all(exact_native, exact_android_canvas, exact_key_routes))]
+        let flags = {
+            use exact_scene::flag::{DISABLED, FIELDKEY, FOCUSABLE};
+            let own = carried_ref.and(self.columns).map_or(0, |columns| {
+                (columns.flags)(&row.properties, 0, [FOCUSABLE, DISABLED])
+            });
+            if own & FOCUSABLE == 0 {
+                flags & !FIELDKEY
+            } else {
+                flags
+            }
         };
         #[cfg(exact_native)]
         let flags = if flags & exact_scene::flag::EDITABLE != 0
@@ -1012,8 +1031,10 @@ impl<const SELECT: u32> Sites<SELECT> {
             fields
         };
         // The image companion replaces the box after roles and hints have been published.
-        let (default_role, decorative) = if cfg!(all(exact_advisory, not(exact_canvas_images)))
-            && site.node_type == NodeType::Image as u8
+        let (default_role, decorative) = if cfg!(all(
+            exact_advisory,
+            not(any(exact_canvas_images, exact_host_appkit))
+        )) && site.node_type == NodeType::Image as u8
         {
             (exact_scene::Role::Image, true)
         } else {
@@ -1049,9 +1070,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some(keys) = carried::shortcut_prop(&row.properties) {
             insert(sides, exact_scene::Shortcut::new(node), keys);
         }
-        #[cfg(exact_advisory)]
-        if let Some(hint) = carried::control_hint(kind, role, carried_ref).map_err(fault)? {
-            insert(sides, exact_scene::AdvisoryTitle::new(node), hint);
+        #[cfg(any(exact_advisory, exact_native))]
+        if let Some(text) = carried::advisory(kind, role, carried_ref).map_err(fault)? {
+            insert(sides, exact_scene::AdvisoryTitle::new(node), text);
         }
         #[cfg(all(exact_native, exact_host_appkit))]
         if let Some(carried) = carried_ref {
@@ -1059,13 +1080,6 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         if let Some(carried) = carried_ref {
-            #[cfg(not(exact_advisory))]
-            if let Some(help) = crate::carried::column_text(carried, PropId::Title) {
-                let help = help.try_string().map_err(fault)?;
-                if !help.is_empty() {
-                    insert(sides, exact_scene::AdvisoryTitle::new(node), help);
-                }
-            }
             let [menu_placement, key_shortcuts] =
                 [PropId::MenuPlacement, PropId::AccessibilityKeyShortcuts].map(|id| {
                     crate::carried::column_text(carried, id)

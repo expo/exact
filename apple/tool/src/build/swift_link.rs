@@ -349,6 +349,7 @@ impl swift_hooks::SwiftHooks {
             || self.select_control
             || self.slider
             || self.stepper
+            || self.color_well
             || self.switch_control
             || self.file_picker
             || self.date_picker.any()
@@ -414,6 +415,7 @@ pub(super) fn select_opt_in_hosts(
         live_options: reloadable || exact_core_plan::select_mounts(plan).next().is_some(),
         slider: selection::slider(plan, canvas, reloadable),
         stepper: selection::stepper(plan, canvas, reloadable),
+        color_well: selection::color_well(plan, canvas, reloadable),
         control_label: reloadable || selection::control_label(plan),
         switch_control: selection::switch_control(plan, canvas, reloadable),
         file_picker: selection::file_picker(plan, canvas, reloadable),
@@ -439,9 +441,11 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.switch_control, "swift/Switch");
     sources.swift(hooks.switch_control, "controls/SwitchSurround");
     sources.swift(
-        hooks.file_picker || hooks.date_picker.any(),
+        hooks.file_picker || hooks.date_picker.any() || hooks.color_well,
         "swift/PickerButton",
     );
+    sources.swift(hooks.color_well, "scene/ColorChoice");
+    sources.swift(hooks.color_well, "swift/ColorWell");
     hooks.file_cancel = hooks.file_picker
         && (reloadable
             || exact_core_plan::file_inputs(plan)

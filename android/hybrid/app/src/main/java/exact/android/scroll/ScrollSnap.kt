@@ -7,7 +7,7 @@ import kotlin.math.roundToInt
 
 internal const val SCROLL_SNAP = true
 
-open class ScrollSnapHost : SelectHost() {
+open class ScrollSnapHost : PullRefreshHost() {
     private class Port(
         val axes: Int, val mandatory: Boolean, val top: Float, val right: Float, val bottom: Float, val left: Float,
     )

@@ -2,7 +2,9 @@
 //! the hostless driver's rules judge them.
 use super::{Browser, Problem, Requests};
 use crate::api::{TestComparison, TestFailure};
+use crate::state::CALL;
 use crate::test_driver::{expect, layout::Layouts};
+use crate::test_faults::{refused, Hit};
 use crate::test_value::{self, Committed};
 use contract_syntax::Step;
 use exact_plan::{Plan, StrId, TypeKind, TypesId, Value};
@@ -58,6 +60,17 @@ fn read<T: DeserializeOwned>(browser: &mut dyn Browser, question: Json) -> Resul
 /// Take the failures and the refused turns since the last such check.
 pub(super) fn observe(browser: &mut dyn Browser, requests: &mut Requests) -> Result<(), Problem> {
     let (failures, refusals): (Vec<TestFailure>, Vec<String>) = read(browser, json!("failures"))?;
+    let mut table = requests.faults.lock();
+    // The app has no record of which function made a request, so the last reply to any function
+    // explains the error of a call without a reply of its own.
+    let bare = |hit: &&Hit| hit.work.method != CALL && hit.work.target.is_empty();
+    let explained = (table.hits.iter().rev().find(bare)).is_some_and(|hit| refused(&hit.reply));
+    for TestFailure { ticket, .. } in &failures {
+        if (table.hits.iter()).all(|hit| hit.work.capability.ticket != *ticket) {
+            table.settled.insert(*ticket, explained);
+        }
+    }
+    drop(table);
     requests.watch.failed(failures, &requests.faults);
     for why in refusals {
         requests.watch.turn(why);
