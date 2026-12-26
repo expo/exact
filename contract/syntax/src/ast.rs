@@ -14,8 +14,9 @@ pub use controls::*;
 mod collections;
 pub(crate) use collections::CollectionSyntax;
 pub use collections::{
-    CollectionDecl, CollectionFieldPath, CollectionForm, CollectionOp, CollectionPartition,
-    CollectionWrite, ServedFrom, SourceForm, SourceProfile, SourceWord, COMPOSITE_KEY,
+    pointer_ok, CollectionDecl, CollectionFieldPath, CollectionForm, CollectionOp,
+    CollectionPartition, CollectionWrite, ServedFrom, SourceForm, SourceProfile, SourceWord,
+    COMPOSITE_KEY,
 };
 mod expr;
 #[cfg(test)]

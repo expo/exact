@@ -6017,6 +6017,9 @@ an arrow function is only the argument of `xs.map(…)` or `xs.filter(…)`
 ### `lower-asset-path`
 
 ```text
+… `…` is a role. On a map, write its SF Symbol, `symbol:sf/…`.
+… `…` is no SF Symbol. Write `symbol:sf/<name>`.
+… `…` is not a file of the app. Add a PNG or JPEG file under assets/ and write "assets/<name>".
 … `…` is outside assets/, the folder every host ships the app's pictures and media from; move the file under assets/ and write "assets/…"
 … `…` spells the …/ folder in another case, which a case-sensitive file system (Linux, a web server) does not find; write it "…/…" in lowercase
 ```
@@ -9514,6 +9517,7 @@ Use openBrowser from … on … in a standalone app without ….
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` from `launch` in app.json for iOS.
 … cannot load `exact:secrets`. Remove the import from this target's entry.
+… does not draw app surfaces yet. Build this app for iOS or macOS, or leave the canvas out.
 … is not supported on `…`: …
 ```
 
@@ -9856,7 +9860,8 @@ No `…` has id `…`
 ```text
 Give map either `…` or the corresponding children.
 Invalid default for `…` prop `…`
-Use map-marker, map-polyline or map-polygon directly under map. Put a single child under each optional if.
+Use map-marker, map-polyline or map-polygon under map. An if or a for can hold them, and nothing can be inside them.
+`mapType` picks a MapKit look and needs iOS or macOS. On the web, the style file of `styleUrl` sets the look.
 `…` on `…` is `…`, as its package declares it, not `…`
 `…` requires the prop `…`
 ```

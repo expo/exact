@@ -852,9 +852,10 @@ component App
 ```
 
 - For a status outside 200–299, a nonempty top-level string `reason` supplies both
-  `code` and `reason`. Add `refusal "error"` to try `error` second. An `api` sets a default
-  that a source can override or clear with `refusal none`. Without a matching string,
-  `code` is `"error"` and `reason` is `""`.
+  `code` and `reason`. Add `refusal "error"` to try `error` second, or a JSON Pointer such as
+  `refusal "/error/code"` for a nested member. An `api` sets a default that a source can
+  override or clear with `refusal none`. Without a matching string, `code` is `"error"` and
+  `reason` is `""`.
 - `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
   second, unseen unless the answer differs, and after each `send` over a declared source. Another
   `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. A server that
@@ -1219,7 +1220,8 @@ A menu is HTML's: a `column popover="auto" role="menu"` of `button`s, opened by 
 `popovertarget` (on iOS a `UIMenu`; in a `header`, the bar item's pull-down). A long-press
 menu is the same column, named by `contextPopover` on what is pressed, with
 `contextmenu=` an action that notes which item it was. Each button closes it with
-`popovertarget="<menu id>" popovertargetaction="hide"`.
+`popovertarget="<menu id>" popovertargetaction="hide"`. A button that asks first has
+`commandfor="<dialog id>" command="show-modal"` instead: the menu closes and the dialog opens.
 
 ```contract
 component App
