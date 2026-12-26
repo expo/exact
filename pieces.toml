@@ -2214,6 +2214,7 @@ grow = [
   [38, "Open a dialog from a menu item on every host. An item of an iOS menu can carry `commandfor` and `command=\"show-modal\"`."],
   [129, "An iOS or macOS app with signed updates draws each svg in the shape of the plan that runs, and it refuses an update whose drawings or font table it cannot take, by name."],
   [2, "A package view on iOS and macOS receives a prop that is one of several names."],
+  [16, "The header and the bottom toolbar of a page become the iOS bars in every app that declares them, and the toolbar stands at the bottom of the default viewport."],
 ]
 
 [[piece]]
