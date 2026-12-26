@@ -89,7 +89,7 @@ pub(super) fn package(
         let to = extension.join(path.file_name().ok_or("a resource without a name")?);
         reject_if!(to.exists() => "Two resources of the widget extension have the name {}. Rename one.", to.display());
         if path.is_dir() {
-            copy_assets(path, &to)?;
+            images::copy_assets(path, &to)?;
         } else {
             fs::copy(path, to)?;
         }
