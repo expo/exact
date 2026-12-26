@@ -322,7 +322,7 @@ A tab bar is native on iOS and on macOS, but each asks for different content:
 | Host | When it draws its own control |
 | --- | --- |
 | iOS | A horizontal bar with at least two visible tabs becomes a `UITabBarController` when each tab has a symbol or bundled image and a name. For an icon alone, supply the name with `aria-label`. |
-| macOS | A row of at least two text-only tabs becomes an `NSSegmentedControl` when the row and its buttons have no background, border, key action or hover action. |
+| macOS | A row of at least two text-only tabs, one of them selected and with no gap between them, can become an `NSSegmentedControl`. [Tabs and segmented choices](controls.md#tabs-and-segmented-choices) lists what else keeps it a drawn row. |
 | Web, Android, Linux | Never. The row is drawn as you wrote it. |
 
 So the example has a native tab bar on iOS and a drawn row on the Mac. Without the images it is the other way around.
