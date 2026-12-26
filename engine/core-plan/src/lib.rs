@@ -154,9 +154,10 @@ pub use queries::{
     dialog_commands_required, direct_dialog_commands_required, document_command,
     document_commands_required, frame_command, haptic_commands_required, has_app_sources,
     hears_paste, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
-    open_url_required, paste_html_required, root_font_command_required, route_sheets, routes_keys,
-    share_html_required, share_required, shares_stream, shares_streams, sounds_required,
-    surface_resource_reads, uses_media_seek, uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
+    open_url_required, opens_find, paste_html_required, root_font_command_required, route_sheets,
+    routes_keys, share_html_required, share_required, shares_stream, shares_streams,
+    sounds_required, surface_resource_reads, uses_media_seek, uses_range_frame,
+    uses_scroll_metrics, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -180,7 +181,7 @@ pub use sites::{
     names_shortcut, needs_clips, needs_date_picker, needs_slider_text, needs_switch,
     needs_time_picker, needs_toggle, node_bindings, own_spinbutton, permanent_title, plain_line,
     pressed_look, pressed_row, pressed_rows, range_input, range_inputs, scroll_drags,
-    shrinks_one_line, sizing_titles, BindingKey, Site,
+    shrinks_one_line, sizing_titles, vertical_input, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -300,7 +301,8 @@ pub use links::{
 };
 pub(crate) use links::{forest, held};
 pub use regions::{
-    option_groups, paragraph_regions, select_mounts, DescriptionMargins, RegionLinks, RegionTree,
+    option_groups, option_lines, paragraph_regions, select_mounts, DescriptionMargins, RegionLinks,
+    RegionTree,
 };
 pub use theme::{
     colour_with as theme_colour_with, css_colours as theme_css_colours,
@@ -588,6 +590,11 @@ pub fn text_language(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Lang)
 }
 
+/// Whether a `scroll` draws its content past the edges beside its axis.
+pub fn scroll_clip_margin(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::ScrollClipMargin)
+}
+
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
     plan.bindings
         .iter()
@@ -763,6 +770,11 @@ impl Links {
         native_tables::uikit_scene(self.admission_host(), self.style_column)
     }
 
+    /// Whether `close()` reaches this host among its window intents, beside `openWindow`.
+    pub fn closes_by_intent(self) -> bool {
+        self.uikit_scene() || self.admission_host().presenter() == AdmissionHost::AndroidCanvas
+    }
+
     fn admission_host(self) -> AdmissionHost {
         // The test runner can select UIKit without a presenter. Linux can select GTK.
         #[cfg(any(not(exact_core_product), not(exact_native), target_os = "linux"))]
@@ -935,6 +947,10 @@ impl Links {
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((appkit || authored) && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup")))
+                .or_else(|| metadata(authored && key == "handlers.event.pointercancel"))
+                // A range tells the start and the end of a press. The walk refuses other elements.
+                .or_else(|| metadata(host == AdmissionHost::Gtk && matches!(key,
+                    "handlers.event.pointerdown" | "handlers.event.pointerup" | "handlers.event.pointercancel")))
                 .or_else(|| metadata(appkit && (key == "timers.wait.2"
                     || (support::WHEEL_ROWS && support::APPKIT_WHEEL_EVENTS.contains(&key)))))
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
@@ -949,6 +965,7 @@ impl Links {
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" | "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
+                    "command.openFind" => appkit && support::FIND_ROWS,
                     "command.openURL" => url_opener(host, apple, preview),
                     _ => appkit && key.strip_prefix("command.").is_some_and(appkit_command),
                 }))
@@ -985,9 +1002,19 @@ impl Links {
         p: &Plan,
         site: impl FnMut(AdmissionSite, &str),
     ) -> Result<Admission, String> {
-        inspect_selected::<true, { u32::MAX }, false>(
+        self.admit_linked_on::<true, { u32::MAX }>(host, p, site)
+    }
+
+    /// Inspect a plan as `host` does in a product with this selection.
+    pub fn admit_linked_on<const DATA: bool, const SELECT: u32>(
+        self,
+        host: AdmissionHost,
+        p: &Plan,
+        site: impl FnMut(AdmissionSite, &str),
+    ) -> Result<Admission, String> {
+        inspect_selected::<DATA, SELECT, false>(
             p.into(),
-            self.target_lookup::<{ u32::MAX }>(host),
+            self.target_lookup::<SELECT>(host),
             host,
             &mut code::Scan::default(),
             self,

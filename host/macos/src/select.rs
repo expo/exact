@@ -59,6 +59,7 @@ macro_rules! selection_flags {
             pub reader_navigations: Vec<usize>,
             pub reader_messages: Vec<usize>,
             pub reader_closes: Vec<usize>,
+            pub reader_scrolls: Vec<usize>,
             pub launch: Vec<String>,
             pub tooltip_delays: [Option<u16>; 2],
             pub(crate) world_selector: String,
@@ -125,6 +126,7 @@ macro_rules! selection_flags {
                     reader_navigations: crate::reader::listeners($plan, Navigate),
                     reader_messages: crate::reader::listeners($plan, Message),
                     reader_closes: crate::reader::listeners($plan, Close),
+                    reader_scrolls: crate::reader::listeners($plan, Scroll),
                     sound_files: exact_apple_tool::build::sounds::files($plan),
                     worker_font_weights: worker_font_weights($plan),
                     launch: $config.launch.clone(),
@@ -180,7 +182,8 @@ macro_rules! selection_flags {
                 add("route_dividers", !self.route_dividers.is_empty());
                 add("route_heights", !self.route_heights.is_empty() || !self.form_widths.is_empty());
                 add("reader", !self.reader_loads.is_empty() || !self.reader_navigations.is_empty()
-                    || !self.reader_messages.is_empty() || !self.reader_closes.is_empty());
+                    || !self.reader_messages.is_empty() || !self.reader_closes.is_empty()
+                    || !self.reader_scrolls.is_empty());
                 flags
             }
         }
@@ -201,6 +204,8 @@ selection_flags! {
         appkit_host: true from true,
         mac_reader: false,
         reader_links: false [shown] derived(!base.reader_navigations.is_empty()),
+        reader_place: false [shown] derived(!base.reader_scrolls.is_empty()
+            || crate::reader::opens_at_a_place(plan)),
         mac_table: false,
         list_selection: false [input] from exact_core_plan::lists::uses_selection(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
@@ -243,6 +248,7 @@ selection_flags! {
         app_modules: false from app_modules,
         shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,
+        account_windows: false,
         wakelock: false from exact_core_plan::wakelock_required(plan),
         sounds: true from exact_core_plan::sounds_required(plan),
         worker_haptics: false,
@@ -373,6 +379,10 @@ selection_flags! {
         textarea: true from selection::textarea(plan),
         editor_padding: true [hint] derived(base.textarea && selection::inset_readers::inset_readers(plan).scroll_credit),
         growing_textarea: true [hint] from selection::growing_textarea(plan),
+        option_groups: true => "macosHasOptionGroups"
+            from exact_core_plan::option_groups(plan).next().is_some(),
+        option_lines: true => "macosHasOptionLines"
+            from exact_core_plan::option_lines(plan).next().is_some(),
         form_controls: true [shown] derived(base.archive_plan.control_label || plan_uses_form_controls(plan)),
         day_picker: true from selection::native(plan, "Date"),
         time_picker: true from selection::native(plan, "Time"),
@@ -390,6 +400,7 @@ selection_flags! {
         template_icons: true from exact_apple_stamp::vectors::has_templates(plan),
         vector_metrics: true derived(base.vectors && exact_core_plan::native_tables::bound_vector_metrics(plan)),
         vector_dashes: true derived(base.vectors && exact_vector::has_live_dashes(plan)),
+        vector_loops: true derived(base.vectors && exact_vector::has_loops(plan)),
         transport: true from !plan.fetches.is_empty(),
         clock: true from selection::clock(plan),
         frame_timers: true from plan.timers.iter().any(|t| t.frame),
@@ -444,7 +455,7 @@ selection_flags! {
             || plan_uses_window_links(plan),
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
         host_commands: true [hint, standard_library] derived(base.reveal || base.share || base.open_url
-            || base.archive_plan.mac_text_export || base.archive_plan.mac_frames || base.video_seeks || base.video_picture || exact_core_link::plan_uses_host_commands(plan)),
+            || base.archive_plan.mac_text_export || base.archive_plan.mac_frames || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
         share: true from exact_core_plan::any_command(plan, |name, _| name == "share"),
         open_url: true from exact_core_plan::open_url_required(plan),
         reveal: true from exact_core_link::plan_uses_element_scroll(plan)
@@ -532,6 +543,7 @@ selection_flags! {
         video_reports: false [shown] from exact_apple_stamp::classify::unlinked_video_events(plan).is_some(),
         webview: false [hint, standard_library] from crate::reader::selected(plan),
         prewarm_reader: false derived(base.webview && config.prewarm_reader),
+        reader_find: false derived(base.webview && exact_core_plan::opens_find(plan)),
         native_views: false [shown] from local_views || exact_core_link::plan_uses_native_views(plan),
         worlds: false,
         surfaces: false,
@@ -633,6 +645,7 @@ pub fn swift_defines(selected: &SelectedPlan) -> Vec<String> {
     [
         (shown, "CAPTURED_SHOWN"),
         (selected.vector_dashes, "VECTOR_DASHES"),
+        (selected.vector_loops, "VECTOR_LOOPS"),
     ]
     .into_iter()
     .filter(|(holds, _)| *holds)

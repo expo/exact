@@ -48,6 +48,9 @@ pub enum FrameCommand {
     /// A text for a document of the app (LLP 1253.002 D4).
     #[cfg(exact_mac_frames)]
     Post(Box<str>),
+    /// The system's Find bar over the document (LLP 1253.002 D7).
+    #[cfg(exact_mac_frames)]
+    Find,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,6 +75,7 @@ pub enum HostCommand<Id = u32, Target = u32> {
     BlurField(Id),
     FocusWindow,
     HideWindow,
+    CloseWindow,
     SetWindowOpacity(u32),
     SetPageZoom(u64),
     /// The window enters or leaves full screen.
@@ -198,6 +202,8 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         // The app holds its documents, so there is no cache to ignore.
         #[cfg(all(exact_native, exact_mac_frames))]
         ("reload", [_]) => Some(Frame(id, FrameCommand::Reload)),
+        #[cfg(all(exact_native, exact_mac_frames))]
+        ("openFind", []) => Some(Frame(id, FrameCommand::Find)),
         #[cfg(all(exact_native, exact_android_frames))]
         ("reload", [Value::Option(None)]) => Some(Frame(id, FrameCommand::Reload)),
         #[cfg(all(exact_native, exact_android_frames))]
@@ -517,6 +523,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     && (apple || exact_core_plan::ANDROID_URL_BRIDGE || cfg!(feature = "web-links"))
             }
             "removeAllRanges" => appkit,
+            "close" => n == 0 && appkit,
             // Keep its place among the commands that show the window.
             "hideWindow" if cfg!(feature = "kept-window") => true,
             "requestFullscreen" => n == 0 && (appkit || cfg!(feature = "full-screen")),
@@ -617,6 +624,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 ("blur", args) if args.is_empty() || !cfg!(exact_field_commands) => Blur,
                 ("hideWindow", []) => HideWindow,
+                ("close", []) => CloseWindow,
                 ("requestFullscreen", []) => Fullscreen(true),
                 ("exitFullscreen", []) => Fullscreen(false),
                 (exact_core_plan::PAGE_ZOOM_COMMAND, [Value::Number(value)]) => {
@@ -794,6 +802,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         targets
     }
 
+    /// The id of a mounted element, for a host that keeps it beside its own copy of the element.
+    #[cfg(any(not(exact_core_product), exact_audio_level))]
+    pub fn element_id(&self, node: u32, generation: u32) -> Option<exact_core::scene_delta::Text> {
+        let (session, slot) = self.shown_node(node, generation)?;
+        session
+            .reader()
+            .get(slot)?
+            .properties
+            .string(StringProperty::Id)
+    }
+
     /// Gives every mounted element with this id, in the order of the page.
     #[cfg(any(not(exact_core_product), exact_audio_level))]
     pub fn named_elements(&self, id: &str, mut each: impl FnMut(u32)) {
@@ -959,6 +978,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 BlurBeforeModal(id) => Some(node(&id).map_or(Blur, BlurBeforeModal)),
                 FocusWindow => Some(FocusWindow),
                 HideWindow => Some(HideWindow),
+                CloseWindow => Some(CloseWindow),
                 SetPageZoom(bits) => Some(SetPageZoom(bits)),
                 SetWindowOpacity(bits) => Some(SetWindowOpacity(bits)),
                 Fullscreen(on) => Some(Fullscreen(on)),

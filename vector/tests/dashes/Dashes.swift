@@ -1,6 +1,5 @@
 // Draws both fixtures with the host's own view, as Core Animation shows it on a screen, and compares
 // each state with the browser's ink in `pixels.txt` and `ring.txt`.
-import Metal
 import QuartzCore
 
 let (width, height, scale) = (240, 180, 2)
@@ -70,56 +69,16 @@ func number(_ value: String) -> CGFloat { CGFloat(Double(value)!) }
   @MainActor func drawing(_ view: SceneVectorView) -> CALayer { view.layer!.sublayers![0] }
 #endif
 
-func shapes(_ layer: CALayer) -> [CAShapeLayer] {
-  (layer.sublayers ?? []).flatMap { ($0 as? CAShapeLayer).map { [$0] } ?? shapes($0) }
-}
-
-@MainActor final class Screen {
-  let device = MTLCreateSystemDefaultDevice()!
-  let texture: MTLTexture
-  let queue: MTLCommandQueue
-  let renderer: CARenderer
-
-  init() {
-    let size = MTLTextureDescriptor.texture2DDescriptor(
-      pixelFormat: .bgra8Unorm, width: width * scale, height: height * scale, mipmapped: false)
-    size.usage = [.renderTarget, .shaderRead]
-    size.storageMode = .shared
-    texture = device.makeTexture(descriptor: size)!
-    queue = device.makeCommandQueue()!
-    renderer = CARenderer(
-      mtlTexture: texture, options: [kCARendererMetalCommandQueue: queue])
-  }
-
-  /// The blue channel of each pixel, from the top left. The page is white and the ink black.
+extension Screen {
+  /// The blue channel of each pixel. The page is white and the ink black.
   func ink(_ drawing: CALayer) -> [UInt8] {
-    let page = CALayer()
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    page.bounds = CGRect(x: 0, y: 0, width: width, height: height)
-    page.anchorPoint = .zero
-    page.backgroundColor = CGColor(gray: 1, alpha: 1)
-    page.transform = CATransform3DMakeScale(CGFloat(scale), CGFloat(scale), 1)
-    let parent = drawing.superlayer
-    page.addSublayer(drawing)
-    renderer.layer = page
-    renderer.bounds = CGRect(x: 0, y: 0, width: width * scale, height: height * scale)
-    CATransaction.commit()
-    CATransaction.flush()
-    renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
-    renderer.addUpdate(renderer.bounds)
-    renderer.render()
-    renderer.endFrame()
-    let done = queue.makeCommandBuffer()!
-    done.commit()
-    done.waitUntilCompleted()
-    parent?.addSublayer(drawing)
-    var bytes = [UInt8](repeating: 0, count: width * height * scale * scale * 4)
-    texture.getBytes(
-      &bytes, bytesPerRow: width * scale * 4,
-      from: MTLRegionMake2D(0, 0, width * scale, height * scale), mipmapLevel: 0)
+    let bytes = pixels(drawing)
     return stride(from: 0, to: bytes.count, by: 4).map { bytes[$0] }
   }
+}
+
+func shapes(_ layer: CALayer) -> [CAShapeLayer] {
+  (layer.sublayers ?? []).flatMap { ($0 as? CAShapeLayer).map { [$0] } ?? shapes($0) }
 }
 
 struct Page {
@@ -196,7 +155,7 @@ struct Drawing {
 
 @main struct Dashes {
   @MainActor static func main() {
-    let screen = Screen()
+    let screen = Screen(width: width, height: height, scale: scale)
     for (name, seeds) in zip(["strokes", "ring"], CommandLine.arguments[1...]) {
       Drawing(name: name).compare(seeds: Int(seeds)!, on: screen)
     }

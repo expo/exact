@@ -457,6 +457,8 @@ class SceneState : ShortcutOwner() {
         }
         val renewedIds = if (renewedCount == 0) SceneNode.EMPTY_INTS else IntArray(renewedCount) { buf.int }
         if (LAYOUT_PANS) retireChangedPan(removedIds, renewedIds)
+        // Another document can use the same ids.
+        if (SCROLL_SNAP) holdStops(if (generation == previousGeneration) nodes else emptyMap(), renewedIds)
 
         editableChanged = whole
         gesturesChanged = whole
@@ -738,11 +740,13 @@ class SceneState : ShortcutOwner() {
             }
 
             if ((mask and MASK_CLIP) != 0) {
-                node.clipEnabled = buf.get().toInt() != 0
+                val clip = buf.get().toInt()
+                node.clipEnabled = clip and 1 != 0
                 node.clipX = buf.float
                 node.clipY = buf.float
                 node.clipW = buf.float
                 node.clipH = buf.float
+                if (SCROLL_CLIP) node.readScrollClip(clip, buf)
             }
 
             if ((mask and MASK_SCROLL) != 0) {
@@ -1007,6 +1011,12 @@ class SceneState : ShortcutOwner() {
         if (scrollableTopologyChanged) {
             scrollAncestors.clear()
             for (sid in scrollableIds) markAncestors(sid, scrollAncestors)
+        }
+
+        if (SCROLL_SNAP) keepStops(nodes, { LIST_PLACEMENT && placements.owns(it) }) {
+            dirtyVisual.add(it.id)
+            if (trackAx) axTopologyChanged = true
+            if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
         }
 
         for (i in 0 until dirtyVisual.size) {

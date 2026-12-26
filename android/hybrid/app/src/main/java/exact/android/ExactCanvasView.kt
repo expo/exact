@@ -319,7 +319,12 @@ class ExactCanvasView(
             if (report && owner != null) reports.offer(owner, true)
             else if (downHit?.owns(scene.nodes[activeScrollId]) == true) reports.discardDeferred(activeScrollId)
         }
-        if (SCROLL_SNAP) scroller.forceFinished(true) else scroller.abortAnimation()
+        if (SCROLL_SNAP) {
+            scroller.forceFinished(true)
+            scene.endGlide()
+        } else {
+            scroller.abortAnimation()
+        }
         removeCallbacks(flingRunnable)
         reportVelocity(0f)
         if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
@@ -468,7 +473,8 @@ class ExactCanvasView(
             val newY = end?.second ?: if (!across || landing != null) {
                 // A reveal animates toward an offset in the new document.
                 val start = if (landing != null) 0f else scene.scrollStart(node, false)
-                (scroller.currY / density).coerceIn(start, scene.scrollLimit(node, false))
+                val shift = if (SCROLL_SNAP && landing == null) scene.glideY else 0f
+                (scroller.currY / density + shift).coerceIn(start, scene.scrollLimit(node, false))
             } else node.scrollY
             val moved = newX != node.scrollX || newY != node.scrollY
             if (moved) {
@@ -871,9 +877,11 @@ class ExactCanvasView(
             } else -1
             // A box inside the list is recorded unstretched, as the stretch moves its blur with it.
             val still = node.id != activeScrollId || (scene.backdrops.recording && scene.backdrops.blocksCache(node.id))
-            val more = edges.draw(canvas, if (still) 0 else node.id, wPx, hPx) { target ->
+            val pastX = node.clipPastX * density
+            val pastY = node.clipPastY * density
+            val more = edges.draw(canvas, if (still) 0 else node.id, wPx, hPx, pastX, pastY) { target ->
                 val scSave = target.save()
-                target.clipRect(0f, 0f, wPx, hPx)
+                target.clipRect(-pastX, -pastY, wPx + pastX, hPx + pastY)
                 val scrollX = node.scrollX
                 val scrollY = scene.shownScrollY(node)
                 target.translate(-(scrollX * density).roundToInt().toFloat(), -(scrollY * density).roundToInt().toFloat())
@@ -1277,6 +1285,7 @@ class ExactCanvasView(
             scroller.releaseScroll(scene, node, across, velocity, minFlingVel, density)
         ) {
             flinging = true
+            if (SCROLL_SNAP) scene.beginGlide(scroller, density)
             reportVelocity(velocity)
             postOnAnimation(flingRunnable)
         } else {

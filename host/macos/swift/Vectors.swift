@@ -74,6 +74,15 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
   private var shapeLayers: [CALayer] = []
   private var rowColors: [(UInt32, UInt32)?] = []
   private var bindings: [Int: BoundShape] = [:]
+  #if VECTOR_LOOPS
+    /// The elements of the drawing in the scene, which the app sets before `configure`.
+    var scene: [VectorPart] = []
+    private var copies = VectorCopies()
+    /// The record with a copy for each element inside a loop.
+    private var record: VectorRecord?
+  #else
+    private var record: VectorRecord? { store?.records[site]?.record }
+  #endif
   private var current: (UInt32, UInt32)?
   private var site: UInt32 = 0, label = ""
   var axHidden: Bool = false
@@ -93,6 +102,9 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
 
   func resetForRecycle() {
     (store, axHidden, label) = (nil, false, "")
+    #if VECTOR_LOOPS
+      (scene, copies, record) = ([], VectorCopies(), nil)
+    #endif
     if !axIdentifier.isEmpty { setAccessibilityIdentifier("") }
     if appearance != nil { appearance = nil }
     rowColors.removeAll(keepingCapacity: true)
@@ -109,20 +121,54 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
       (self.store, self.site) = (store, id)
       bindings.removeAll()
       clearDisplay()
+      #if VECTOR_LOOPS
+        (copies, record) = (VectorCopies(), rec)
+      #endif
     }
     current = hasCurrent ? (currentLight, currentDark) : nil
     rowColors.removeAll(keepingCapacity: true)
-    rowColors.reserveCapacity(rec.rows.count)
-    for (index, row) in rec.rows.enumerated() {
-      rowColors.append(rowProvider(row.site, row.what, rec.boundShapes[index]))
-    }
+    #if VECTOR_LOOPS
+      followLoops()
+      rowColors += Array(repeating: nil, count: record?.rows.count ?? 0)
+      for row in record.map({ copies.supplies(scene, $0) }) ?? [] {
+        rowColors[row.row] = rowProvider(row.part, row.what, row.shape)
+      }
+    #else
+      rowColors.reserveCapacity(rec.rows.count)
+      for (index, row) in rec.rows.enumerated() {
+        rowColors.append(rowProvider(row.site, row.what, rec.boundShapes[index]))
+      }
+    #endif
     self.label = label.isEmpty ? (rec.label ?? "") : label
-    if !bounds.isEmpty && (window != nil || !rec.boundShapes.isEmpty) {
+    if !bounds.isEmpty && (window != nil || isLive(rec)) {
       repaint()
     } else {
       needsDisplay = true
     }
   }
+
+  /// Whether the drawing has layers of its own, instead of a picture that others share.
+  private func isLive(_ record: VectorRecord) -> Bool {
+    #if VECTOR_LOOPS
+      if record.hasLoops { return true }
+    #endif
+    return !record.boundShapes.isEmpty
+  }
+
+  #if VECTOR_LOOPS
+    private func followLoops() {
+      guard record?.hasLoops == true else { return }
+      copies.follow(scene, in: &record!)
+      // Another element can take the place of one that left.
+      for copy in copies.removed { copy.nodes.forEach { bindings[$0] = nil } }
+      if !copies.added.isEmpty || !copies.removed.isEmpty { drawing = nil }
+      guard rootLayer != nil else { return }
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      copies.arrange(&shapeLayers, new: copies.added) { makeLayer($0, record!.nodes[$0]) }
+      CATransaction.commit()
+    }
+  #endif
 
   private func shapeLayer(_ node: Int) -> CAShapeLayer? {
     shapeLayers.isEmpty ? nil : shapeLayers[node] as? CAShapeLayer
@@ -138,7 +184,7 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
   }
 
   #if VECTOR_DASHES
-    private func bakedNode(_ node: Int) -> VectorNode? { store?.records[site]?.record.nodes[node] }
+    private func bakedNode(_ node: Int) -> VectorNode? { record?.nodes[node] }
 
     /// The shape with the values that its bindings have now.
     private func boundShape(_ node: Int, _ baked: VectorShape) -> VectorShape {
@@ -187,7 +233,7 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
   func setRadius(_ node: Int, _ radius: CGFloat) {
     // The baked unit circle retains its centre even when the live path is empty.
     guard bindings[node]?.radius != radius,
-      let box = store?.records[site]?.record.nodes[node].shape?.path.boundingBoxOfPath
+      let box = record?.nodes[node].shape?.path.boundingBoxOfPath
     else { return }
     bindings[node, default: BoundShape()].radius = radius
     guard radius > 0, max(abs(box.midX), abs(box.midY)) + radius <= runtimeMaxCoord else {
@@ -222,31 +268,45 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
     root.anchorPoint = .zero
     root.setValue(Self.noActions, forKey: #keyPath(CALayer.actions))
     for (index, node) in rec.nodes.enumerated() {
-      let l: CALayer =
-        node.shape.map { s in
-          let bound = bindings[index]
-          let shape = CAShapeLayer()
-          (shape.path, shape.fillRule) = (bound?.path ?? s.path, s.evenOdd ? .evenOdd : .nonZero)
-          shape.lineWidth = bound?.strokeWidth ?? s.width
-          shape.lineCap = s.cap == .round ? .round : (s.cap == .square ? .square : .butt)
-          shape.lineJoin = s.join == .round ? .round : (s.join == .bevel ? .bevel : .miter)
-          shape.miterLimit = s.miter
-          #if VECTOR_DASHES
-            dash(index, node, shape)
-          #endif
-          shape.setValue(Self.noActions, forKey: #keyPath(CALayer.actions))
-          return shape
-        } ?? CALayer()
-      (l.anchorPoint, l.opacity) = (.zero, node.opacity)
-      #if VECTOR_DASHES
-        l.setAffineTransform(node.dashed ? node.reduced : node.transform ?? .identity)
-      #else
-        if let t = node.transform { l.setAffineTransform(t) }
+      #if VECTOR_LOOPS
+        if rec.isTemplate(index) || copies.has(index) {
+          shapeLayers.append(CALayer())
+          continue
+        }
       #endif
+      let l = makeLayer(index, node)
       (node.parent.map { shapeLayers[$0] } ?? root).addSublayer(l)
       shapeLayers.append(l)
     }
+    #if VECTOR_LOOPS
+      copies.arrange(&shapeLayers, new: copies.all) { makeLayer($0, rec.nodes[$0]) }
+    #endif
     return root
+  }
+
+  private func makeLayer(_ index: Int, _ node: VectorNode) -> CALayer {
+    let l: CALayer =
+      node.shape.map { s in
+        let bound = bindings[index]
+        let shape = CAShapeLayer()
+        (shape.path, shape.fillRule) = (bound?.path ?? s.path, s.evenOdd ? .evenOdd : .nonZero)
+        shape.lineWidth = bound?.strokeWidth ?? s.width
+        shape.lineCap = s.cap == .round ? .round : (s.cap == .square ? .square : .butt)
+        shape.lineJoin = s.join == .round ? .round : (s.join == .bevel ? .bevel : .miter)
+        shape.miterLimit = s.miter
+        #if VECTOR_DASHES
+          dash(index, node, shape)
+        #endif
+        shape.setValue(Self.noActions, forKey: #keyPath(CALayer.actions))
+        return shape
+      } ?? CALayer()
+    (l.anchorPoint, l.opacity) = (.zero, node.opacity)
+    #if VECTOR_DASHES
+      l.setAffineTransform(node.dashed ? node.reduced : node.transform ?? .identity)
+    #else
+      if let t = node.transform { l.setAffineTransform(t) }
+    #endif
+    return l
   }
 
   private var rasterScale: CGFloat {
@@ -276,8 +336,8 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     if layer.contentsScale != scale { layer.contentsScale = scale }
-    guard let rec = store.records[key.site]?.record else { return }
-    if rec.boundShapes.isEmpty, let image = store.images[key] { return display(image) }
+    guard let rec = record else { return }
+    if !isLive(rec), let image = store.images[key] { return display(image) }
     layer.contents = nil
     let root = rootLayer ?? makeLayers(for: rec)
     if root.superlayer !== layer {
@@ -307,7 +367,7 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
         s.stroke, opacity: bindings[index]?.strokeOpacity ?? s.strokeOpacity)
     }
     // Keep bound shapes, system ink and fractional geometry live. At most 32 RGBA icons of 64² pixels.
-    guard rec.boundShapes.isEmpty, key.system == nil, key.rows.count <= 8,
+    guard !isLive(rec), key.system == nil, key.rows.count <= 8,
       let w = Int(exactly: key.size.width * scale), let h = Int(exactly: key.size.height * scale),
       (1...64).contains(w), (1...64).contains(h)
     else { return }
@@ -328,7 +388,7 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
     if bounds.isEmpty {
       clearDisplay()
     } else if drawing?.size != bounds.size || drawing?.scale != rasterScale {
-      if !bindings.isEmpty { repaint() } else { needsDisplay = true }
+      if let record, isLive(record) { repaint() } else { needsDisplay = true }
     }
   }
 
