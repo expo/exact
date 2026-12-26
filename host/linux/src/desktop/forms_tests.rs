@@ -138,8 +138,13 @@ const PAGE: &str = r#"component App:
   state level = 25
   state loud = true
   state size = "s"
+  state french = false
   action turn:
     rtl = !rtl
+  action rename:
+    french = !french
+  action swap:
+    size = (size == "s" ? "l" : "s")
   action slide(v: number):
     level = v
   action hear(v: bool):
@@ -148,13 +153,16 @@ const PAGE: &str = r#"component App:
     size = v
   view:
     column width=400 padding=20 gap=20:
-      button "Turn" press=turn width=100
+      row gap=8:
+        button "Turn" press=turn width=100
+        button "Rename" press=rename width=100
+        button "Swap" press=swap width=100
       column width=300 gap=20 align-items="center" direction=(rtl ? "rtl" : "ltr"):
         input type="range" min=0 max=100 step=25 value=level input=slide aria-label="Level" width=300 height=30
         progress value=0.25 aria-label="Load" width=300 height=20
         input type="checkbox" role="switch" checked=loud change=hear aria-label="Loud"
         select value=size change=pick aria-label="Size" width=120:
-          option "Small" value="s"
+          option (french ? "Petit" : "Small") value="s"
           option "A size wider than its button" value="l"
       text `Level ${level} ${loud} ${size}`
 "#;
@@ -209,7 +217,11 @@ async fn use_turned_controls() {
         let [before, after] = room(&part(control, name).unwrap(), control);
         before > after
     };
-    let words = || labelled(&part(&select, "button").unwrap(), "Small").unwrap();
+    let words = |text| {
+        let caption = labelled(&part(&select, "button").unwrap(), text);
+        caption.map(|label| label.direction() == gtk4::TextDirection::Rtl)
+    };
+    let name = "A size wider than its button";
     for rtl in [true, false, true] {
         until("the controls turn", || {
             right("slider", &scale) == rtl
@@ -218,7 +230,18 @@ async fn use_turned_controls() {
                 && right("arrow", &select) != rtl
         })
         .await;
-        assert_eq!(words().direction() == gtk4::TextDirection::Rtl, rtl);
+        assert_eq!(words("Small"), Some(rtl), "the shown option");
+        // Another title and another choice change the caption that GTK keeps in the button.
+        for (press, text) in [
+            ("Rename", "Petit"),
+            ("Swap", name),
+            ("Rename", name),
+            ("Swap", "Small"),
+        ] {
+            hand.click("1", press).await;
+            until(press, || words(text).is_some()).await;
+            assert_eq!(words(text), Some(rtl), "{press}");
+        }
 
         // The far end of the track from where the scale starts.
         let far = |part: f32| if rtl { 1. - part } else { part };
@@ -238,7 +261,6 @@ async fn use_turned_controls() {
         hand.click_in("1", &select, 0.5).await;
         until("the list opens", || list.is_mapped()).await;
         let content = part(&list, "contents").unwrap();
-        let name = "A size wider than its button";
         let row = labelled(&list, name).unwrap();
         assert_eq!(row.direction() == gtk4::TextDirection::Rtl, rtl);
         assert!(content.width() > select.width());

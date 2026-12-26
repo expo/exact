@@ -51,7 +51,6 @@ impl Rect {
 
     /// The place of this part in `whole`, measured from the right edge in place of the left if
     /// `rtl` is set.
-    #[cfg(any(feature = "slider", feature = "toggles"))]
     pub(crate) fn mirror(self, whole: Self, rtl: bool) -> Self {
         let x = whole.x + whole.w - (self.x - whole.x) - self.w;
         Self {

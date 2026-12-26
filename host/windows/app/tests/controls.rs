@@ -326,3 +326,34 @@ fn a_right_to_left_slider_rises_to_the_left() {
         click(&mut display, "turn");
     }
 }
+
+/// DirectWrite places the title on Windows.
+#[cfg(not(windows))]
+#[test]
+fn a_long_title_of_a_right_to_left_select_is_cut_at_its_left() {
+    let shown = |title: &str, direction: &str| {
+        let page = format!(
+            r#"component App:
+  view:
+    column padding=10 direction="{direction}":
+      select value="s" aria-label="Size" width=120 height=32 testId="size":
+        option "{title}" value="s"
+"#
+        );
+        let display = open(&page);
+        let [x, y, ..] = bounds(&display, "size");
+        // The words have 86 pixels, 9 from the edge of the select.
+        let left = if direction == "rtl" { x + 25 } else { x + 9 };
+        [left, left + 56].map(|from| {
+            let dots = (y + 4..y + 28).flat_map(|y| (from..from + 30).map(move |x| (x, y)));
+            dots.map(|(x, y)| pixel(&display, x, y)).collect::<Vec<_>>()
+        })
+    };
+    let long = "Small and wider than its select";
+    let [blank, end] = shown("select", "rtl");
+    let [cut, last] = shown(long, "rtl");
+    assert!(last == end, "the title reaches the right edge");
+    assert!(cut != blank, "the title goes on to the left edge");
+    let ([first, _], [start, _]) = (shown("Small", "ltr"), shown(long, "ltr"));
+    assert!(first == start, "the other direction keeps the left edge");
+}

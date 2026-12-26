@@ -70,9 +70,6 @@ pub(super) unsafe fn show(hwnd: HWND, targets: &Targets) -> Option<Message> {
     let titles = request.list.options.iter();
     let titles: Vec<_> = titles.map(|c| (c.title.clone(), c.enabled)).collect();
     let menu = menu::Popup::build(&titles)?;
-    if request.rtl {
-        menu.mirror();
-    }
     if let Some(at) = request.list.selected {
         let (last, at) = (titles.len() as u32, at as u32 + 1);
         CheckMenuRadioItem(menu.0, 1, last, at, MF_BYCOMMAND);
@@ -89,11 +86,13 @@ pub(super) unsafe fn show(hwnd: HWND, targets: &Targets) -> Option<Message> {
     };
     // The menu runs its own message loop. Hold no lock during it.
     targets.options.lock().unwrap().open = Some(request.id);
-    let (x, edge) = match request.rtl {
-        true => (keep.rcExclude.right, TPM_RIGHTALIGN),
-        false => (keep.rcExclude.left, TPM_LEFTALIGN),
+    // A mirrored menu starts at its right edge, so `TPM_LEFTALIGN`, the default, puts that edge
+    // at `x`. Microsoft's page does not say how the two flags act together.
+    let (x, layout) = match request.rtl {
+        true => (keep.rcExclude.right, TPM_LAYOUTRTL),
+        false => (keep.rcExclude.left, 0),
     };
-    let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_VERTICAL | edge;
+    let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_VERTICAL | layout;
     let command = TrackPopupMenuEx(menu.0, flags, x, corner.y, hwnd, &keep);
     targets.options.lock().unwrap().open = None;
     let choice = request

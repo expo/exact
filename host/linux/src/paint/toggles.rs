@@ -90,19 +90,10 @@ pub(super) fn select(
     if !native.label(view, frame, label, &mut None) {
         let at = grid.rect(place);
         let top = at.y + (at.h - font::LINE as i32) / 2;
-        let spare = if rtl {
-            at.w - font::width(&text) as i32
-        } else {
-            0
-        };
-        frame.text(
-            &text,
-            at.x + spare.max(0),
-            top,
-            1,
-            grid.clip(label.clip),
-            label.ink,
-        );
+        // A title that is too long goes past the edge that its direction leads to.
+        let spare = at.w - font::width(&text) as i32;
+        let left = at.x + if rtl { spare } else { 0 };
+        frame.text(&text, left, top, 1, grid.clip(label.clip), label.ink);
     }
 }
 

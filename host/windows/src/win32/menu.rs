@@ -20,19 +20,6 @@ impl Popup {
         }
         Some(menu)
     }
-
-    /// Lay out every row from right to left. This replaces the types that rows have, such as a
-    /// radio mark.
-    #[cfg(feature = "controls")]
-    pub(super) fn mirror(&self) {
-        let mut info: MENUITEMINFOW = unsafe { std::mem::zeroed() };
-        info.cbSize = size_of::<MENUITEMINFOW>() as u32;
-        info.fMask = MIIM_FTYPE;
-        info.fType = MFT_STRING | MFT_RIGHTORDER;
-        for row in 0..unsafe { GetMenuItemCount(self.0) }.max(0) {
-            unsafe { SetMenuItemInfoW(self.0, row as u32, 1, &info) };
-        }
-    }
 }
 
 /// Add a row whose text can mark an access key with `&`.
