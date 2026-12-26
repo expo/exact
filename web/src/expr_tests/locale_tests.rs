@@ -40,7 +40,7 @@ pub(super) fn cases() -> Value {
     });
     let tags: Vec<_> = tags.collect();
     let asked = [
-        "quote", "deep", "own", "title", "hidden", "missing", "noted",
+        "quote", "deep", "own", "title", "hidden", "missing", "still", "noted",
     ]
     .map(|id| format!("ask-{id}"));
     let presses = asked.iter().map(String::as_str).chain([

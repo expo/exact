@@ -21,7 +21,11 @@ impl App {
         self.engine.post(exact_engine_api::Event::Press { node });
         assert_eq!(self.engine.run(), Verdict::Accepted, "{id}");
         sync_snapshot(&mut self.engine, &mut self.scene);
-        let node = node_id(&mut self.engine, "seen");
+        self.text("seen")
+    }
+
+    fn text(&mut self, id: &str) -> String {
+        let node = node_id(&mut self.engine, id);
         match self.engine.sync(Question::Text { node }) {
             Ok(Answered::Texts(texts)) => texts.join(""),
             other => panic!("{id}: {other:?}"),
@@ -33,9 +37,11 @@ impl App {
 fn an_action_reads_the_nearest_lang_as_it_was_last_laid_out() {
     let source = include_str!("../../../../apps/web-fixture/expr/languages.contract");
     let mut app = App::open(&compile(source));
-    let asked = ["quote", "deep", "own", "title", "hidden", "missing"];
+    let asked = [
+        "quote", "deep", "own", "title", "hidden", "missing", "still",
+    ];
     let answers = asked.map(|id| app.press(&format!("ask-{id}")));
-    assert_eq!(answers, ["JA-jp", "fr", "de", "en", "es", "en"]);
+    assert_eq!(answers, ["JA-jp", "fr", "de", "en", "es", "en", "it"]);
     app.press("clear");
     assert_eq!(app.press("ask-quote"), "");
     assert_eq!(app.press("ask-deep"), "fr");
@@ -59,6 +65,18 @@ fn the_page_answers_with_the_table_on_show_or_the_declared_language() {
       button "Look" press=look testId="look"
       button "German" press=german testId="german"
       text seen testId="seen"
+      column lang="fr":
+        Place()
+
+component Place:
+  state seen = ""
+  derive own = localId("own")
+  action look:
+    seen = langOf(own)
+  view:
+    column id=own:
+      button "Look" press=look testId="place"
+      text seen testId="place-seen"
 "#;
     let app = |tables: &[&str], members: &str| {
         let dir = tempfile::tempdir().unwrap();
@@ -88,5 +106,7 @@ fn the_page_answers_with_the_table_on_show_or_the_declared_language() {
         assert_eq!(app.press("look"), base, "{tables:?} {members}");
         app.press("german");
         assert_eq!(app.press("look"), german, "{tables:?} {members}");
+        app.press("place");
+        assert_eq!(app.text("place-seen"), "fr");
     }
 }

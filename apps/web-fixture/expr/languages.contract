@@ -19,12 +19,14 @@ component App:
           row:
             text "Deep" id="deep"
             text "Own" id="own" lang="de"
+      column lang="it" inert=true:
+        text "Still" id="still"
       column lang="es":
         dialog id="note" aria-label="Note":
           text "Nota" id="noted"
       text "Title" id="title"
       text "Hidden" id="hidden" lang="es" display="none"
-      for id in ["quote", "deep", "own", "title", "hidden", "missing", "noted"] key=id:
+      for id in ["quote", "deep", "own", "title", "hidden", "missing", "still", "noted"] key=id:
         button id press=look(id) testId=`ask-${id}`
       button "Clear" press=clear testId="clear"
       button "Open" press=open testId="open"
@@ -39,6 +41,8 @@ test "an action reads the nearest lang":
   expect text "seen" == "fr"
   tap "ask-title"
   expect text "seen" == "en"
+  tap "ask-still"
+  expect text "seen" == "it"
   tap "clear"
   tap "ask-quote"
   expect text "seen" == ""

@@ -194,7 +194,7 @@ test('a language tag and the language around an element are the engine’s', asy
   for (const [id] of presses) found.push([id, await evaluate(`document.querySelector('[data-testid="${id}"]').click();(${texts}).seen`)]);
   expect(found).toEqual(presses);
   expect(presses.map(([, seen]) => seen)).toEqual([
-    'JA-jp', 'fr', 'de', 'en', 'es', 'en', 'es', 'es', '', 'fr', 'fr', 'es']);
+    'JA-jp', 'fr', 'de', 'en', 'es', 'en', 'it', 'es', 'es', '', 'fr', 'fr', 'es']);
 });
 
 test('Save follows the scalar limit and keeps the spelling of each edit', async () => {

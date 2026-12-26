@@ -51,7 +51,8 @@ pub(crate) struct Selection {
     geometry: bool,
     range: bool,
     metrics: bool,
-    lang: bool,
+    /// Whether an action reads the language around an element, or the page's.
+    pub(crate) lang: bool,
     /// Whether an action calls `elementFromPoint`, and `elementsFromPoint`.
     point: (bool, bool),
     popover: bool,
@@ -1051,7 +1052,7 @@ pub(crate) fn wire(
             selection.select_text,
             selection.reveal,
             selection.geometry,
-            selection.metrics || selection.lang,
+            selection.metrics,
             selection.popover
                 || selection.context
                 || selection.picture
@@ -1118,7 +1119,9 @@ pub(crate) fn wire(
             let metrics = include_str!("scroll-metrics.js");
             script.push_str(&crate::page_scroll::select(plan, "page", metrics));
         }
-        script.push_if(selection.lang, include_str!("lang-of.js"));
+        if selection.lang {
+            script.push_str(&crate::focus::language(covers));
+        }
         let (one, all) = selection.point;
         if one || all {
             let point = select_template(include_str!("element-from-point.js"), "one", one);

@@ -124,7 +124,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) {
         use exact_core::scene_delta::StringProperty;
         let epoch = session.core().scene_base().head;
-        if !session.needs_geometry(admitted.used()) {
+        let reads = session.layout_reads(admitted.layout_reads());
+        if !reads.any {
             return;
         }
         // A hostless session can run actions without ever taking a revision.
@@ -145,11 +146,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let reader = session.reader();
         let mut langs = BTreeMap::new();
-        let reads_lang = admitted.used().contains_key("stdlib.langOf");
         let (layout, transformed) = tables.action_frames(|node| {
             let row = reader.get(reader.resolve(node.node)?)?;
             let name = row.properties.owned(StringProperty::Id).ok().flatten();
-            if let Some(name) = name.as_ref().filter(|_| reads_lang) {
+            if let Some(name) = name.as_ref().filter(|_| reads.langs) {
                 match lang(&reader, row.id) {
                     Some(lang) => langs.insert(name.clone(), lang),
                     None => langs.remove(name),

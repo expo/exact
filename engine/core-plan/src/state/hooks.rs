@@ -98,11 +98,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
 
-    /// A hook can evaluate write arguments outside the admitted plan.
-    pub fn needs_geometry(&self, used: &crate::Counts) -> bool {
+    /// What this turn can read from the last layout. A hook can evaluate write arguments
+    /// outside the admitted plan, so it can read all of it.
+    pub fn layout_reads(&self, plan: LayoutReads) -> LayoutReads {
         let hooked = self.state.as_ref().is_some_and(|s| s.action_hook.is_some());
-        let reads = ["stdlib.frame", "stdlib.measure", "stdlib.langOf"];
-        hooked || reads.iter().any(|read| used.contains_key(*read))
+        LayoutReads {
+            any: plan.any || hooked,
+            langs: plan.langs || hooked,
+        }
     }
 
     /// Install each element's border box `[x, y, width, height]` and viewport override
