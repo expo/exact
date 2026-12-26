@@ -760,11 +760,9 @@ Native hosts refuse `position="fixed"`. Use `position="absolute"` directly insid
 
 An unknown name is refused with `lower-attr-value`, which lists the names. There is no `env(keyboard-inset-height)`: `exactViewport()` reports the keyboard's height as `keyboardHeight`, and the safe area as `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft`. On an iPhone these are 0 without `viewport-fit="cover"`, because the page and its dialogs already start inside the safe area.
 
-```contract
-type Viewport = {
-  keyboardHeight: number,
-}
+Do not add `keyboardHeight` to an iOS page as padding. The page already ends at the keyboard, and `keyboardHeight` still counts the whole keyboard, so the space would be there twice. Only a `modal` route needs it: in an app that reads `keyboardHeight`, that page keeps its height. To make the room yourself, write `interactive-widget="resizes-visual"` on the app's root. The page then keeps its height on iOS and Android, as in a browser, and `padding-bottom=viewport.keyboardHeight` lifts what stands at its end. Linux refuses that value. On an iPhone without `viewport-fit="cover"` that leaves 34 points more than needed, because the page ends above the home indicator.
 
+```contract
 style Screen:
   padding-top="env(-exact-safe-area-corners-inset-top)"
   padding-bottom="calc(env(safe-area-inset-bottom) + 16px)"
@@ -772,12 +770,9 @@ style Screen:
   padding-right="max(env(safe-area-inset-right), env(-exact-readable-content-inset-right))"
 
 component App:
-  resource viewport = exactViewport() as shape Viewport
   view:
     column class=Screen gap=8:
       text "Each line keeps to a width that is comfortable to read."
-      column padding-bottom=viewport.keyboardHeight:
-        text "Above the keyboard"
 ```
 
 This app passes `exact check` on the web, iOS, Android, macOS and Linux. iOS 26 and later report each region (earlier iOS versions fall back to the safe area). Android reports the window's insets as the safe area. On a host that reports no regions, every region is the safe area.

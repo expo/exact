@@ -1294,23 +1294,26 @@ test('pure app methods return synchronously for ordinary reads, pages and mutati
     mkdirSync(join(app, 'modules/web'), {recursive: true});
     writeFileSync(join(app, 'app.json'), JSON.stringify({app:{id:'dev.example.reads',name:'Reads'}, modules:['app-sources']}));
     writeFileSync(join(app, 'modules/web/index.mjs'), `export function implementation() {
-      const method = value => Object.assign(sync => sync ? value : Promise.resolve(value), {pure:true});
-      return { read:method('ok'), batch:method({token:null}), store:method('ok') };
+      const method = (value, wrong) => Object.assign(
+        mode => mode === 'late' ? Promise.resolve(value) : mode === 'wrong' ? wrong : value, {pure:true});
+      return { read:method('ok', 7), batch:method({token:null}, {token:7}), store:method('ok', 7) };
     }`);
     writeFileSync(join(app, 'app.contract'), `type Page = { token: string? }
 component App:
-  state sync = false
-  resource greeting = read(sync) as shape string
-  resource feed = batch(sync, cursor)
+  state mode = "late"
+  resource greeting = read(mode) as shape string
+  resource feed = batch(mode, cursor)
     pages cursor: string
     next page => page.token
     limit 3
     as shape Page
   mutation saved as shape string
   action storeValue:
-    send saved = store(sync)
+    send saved = store(mode)
   action retry:
-    sync = true
+    mode = "now"
+  action mistake:
+    mode = "wrong"
   view:
     column:
       text (match failure(greeting) { case some(why) => why.message, case none => greeting })
@@ -1319,6 +1322,7 @@ component App:
       text (match saved { case some(value) => "saved " + value, case none => "" })
       button "Store" press=storeValue
       button "Retry" press=retry
+      button "Mistake" press=mistake
 `);
     browser = await suiteBrowser();
     const page = await publishedPage(app, join(app, 'site'), browser);
@@ -1334,6 +1338,12 @@ component App:
     await show('1');
     await store();
     await show('saved ok');
+    await page.getByRole('button', {name:'Mistake'}).click();
+    await store();
+    const misfit = 'the answer does not fit its type: ', found = 'expected a string, got a number';
+    await show('read: ' + misfit + found);
+    await show('batch: ' + misfit + 'field `token`: ' + found);
+    await show('store: ' + misfit + found);
   } finally {
     await browser?.close();
     rmSync(app, {recursive:true, force:true});

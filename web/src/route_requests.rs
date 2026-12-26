@@ -526,6 +526,7 @@ pub(crate) struct Transport {
     pub bare: bool,
     pub direct: bool,
     pub app_mutations: bool,
+    pub misfit: &'static str,
     pub account: bool,
     pub modules: bool,
     pub timeouts: bool,
@@ -940,6 +941,7 @@ pub(crate) fn wire_transport(
     if transport.app_mutations {
         let mut app = include_str!("app-mutation.js").to_owned();
         // Rollback can restore an active entry after its login has ended.
+        app.patch("/*misfit*/", transport.misfit)?;
         app.patch(
             "/*login.current*/",
             pick(transport.account, "entry.request.gen === accountGen && "),
