@@ -48,6 +48,8 @@ component App:
     locked = !locked
   action write(text: string):
     note = text
+  action spell(text: string):
+    cards = cards.map(c => c.id == shown ? Card(id=c.id, word=text) : c)
   action turn:
     shown = shown == "a" ? "b" : "a"
   view:
@@ -55,7 +57,7 @@ component App:
       textarea id="note" bind=note readonly=locked aria-label="Note" testId="note" width=240 height=60
       button "Edit Reading" aria-controls="note" -exact-menu="selection" press=keep testId="edit"
       for card in [current] key=card.id:
-        Word(card=card, keep=keep)
+        Word(card=card, keep=keep, spell=spell)
       button "Put" press=put("せ\nい") testId="put"
       button "Later" press=arm testId="later"
       button "Check" press=check testId="check"
@@ -66,6 +68,6 @@ component App:
       button "Turn" press=turn testId="turn"
       text said testId="said"
       text `tick ${ticks}` testId="ticks"
-component Word(card: Card, keep: action(TextRange)):
+component Word(card: Card, keep: action(TextRange), spell: action(string)):
   view:
-    input id="word" value=card.word selectionchange=keep aria-label="Word" testId="word" padding=6 width=240 height=40
+    input id="word" value=card.word input=spell selectionchange=keep aria-label="Word" testId="word" padding=6 width=240 height=40

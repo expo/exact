@@ -96,9 +96,9 @@ extension ExactMacAppDelegate {
     // Two records with the same text in one place are two fields that share one native editor.
     func word() -> SceneTextField { host.views[find("word")!] as! SceneTextField }
     let first = word()
-    guard window.makeFirstResponder(first), let editor = first.activeEditor else {
-      fatalError("no shared editor")
-    }
+    check(window.makeFirstResponder(first), "focus the line")
+    until("the shared editor") { first.activeEditor != nil }
+    let editor = first.activeEditor!
     editor.setSelectedRange(second)
     until("selected") { text("said") == "2:3" }
     press("turn")
