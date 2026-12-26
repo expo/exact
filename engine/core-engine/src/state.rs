@@ -469,7 +469,10 @@ pub(super) struct PublicationState<const SELECT: u32> {
     /// How far the host's own bars reach over each scroller: top, right, bottom, left.
     #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
     pub(super) scroll_insets: BTreeMap<SlotId, (u32, [f32; 4])>,
-    #[cfg(any(exact_range_frames, not(exact_core_product)))]
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(exact_range_frames, not(exact_core_product))
+    ))]
     pub(super) ranges: Option<exact_core_plan::RangeReader>,
     pub(super) entries: routing::Entries,
     pub(super) covered: covered::Covered,
@@ -530,7 +533,10 @@ impl<const SELECT: u32> PublicationState<SELECT> {
             frame_epoch: None,
             #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
             scroll_insets: BTreeMap::new(),
-            #[cfg(any(exact_range_frames, not(exact_core_product)))]
+            #[cfg(all(
+                not(exact_core_no_std),
+                any(exact_range_frames, not(exact_core_product))
+            ))]
             ranges: None,
             entries: Default::default(),
             covered: Default::default(),
