@@ -110,9 +110,13 @@ import UIKit
     }
   }
 
-  // Follow the first content box after a leading symbol. Its position includes
-  // the current text size, the row's gap and any padding the author supplied.
+  // Follow the title that the compiler marked, or else the first content box after a leading
+  // symbol. Its position includes the current text size, the row's gap and any padding the author
+  // supplied.
   private func contentEdge(_ row: ExactSceneNode, _ snapshot: Snapshot, _ rtl: Bool) -> CGFloat {
+    if let title = groupedTitle(snapshot, row.node, width: row.frame.width) {
+      return rtl ? row.frame.width - title.maxX : title.minX
+    }
     for id in snapshot.children(row.node) {
       guard let child = snapshot.node(id), !child.frame.isEmpty,
         !groupedSymbol(snapshot, child)

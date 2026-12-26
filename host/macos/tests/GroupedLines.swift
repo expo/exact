@@ -67,15 +67,23 @@ final class SceneBoxView: NSView {
   }
 }
 
+enum SceneFlag { static let layoutRtl: UInt32 = 1 }
+enum SceneKind: UInt32 { case box, text }
 struct ExactSceneNode {
   let frame: CGRect
+  var kind = SceneKind.box.rawValue
+  var flags: UInt32 = 0
 }
 
 final class Snapshot {
   var children: [UInt32] = [2, 3, 4, 5]
   var policies: [UInt32: UInt32] = [2: 1, 3: 1, 4: 1, 5: 1]
   var hidden: UInt32?
-  func children(_ id: UInt32) -> [UInt32] { id == 1 ? children : [] }
+  /// The artwork and the title of row 2.
+  var parts: [UInt32: ExactSceneNode] = [:]
+  func children(_ id: UInt32) -> [UInt32] {
+    id == 1 ? children : id == 2 ? parts.keys.sorted() : []
+  }
   func firstChild(_ id: UInt32) -> UInt32? { children(id).first }
   func parent(_ id: UInt32) -> Int64 { id == 1 ? -1 : 1 }
   func hiddenByAuthor(_ id: UInt32) -> Bool { hidden == id }
@@ -83,7 +91,7 @@ final class Snapshot {
     policies[id].map(ExactSceneSite.init)
   }
   func node(_ id: UInt32) -> ExactSceneNode? {
-    guard let i = children.firstIndex(of: id) else { return nil }
+    guard let i = children.firstIndex(of: id) else { return parts[id] }
     return ExactSceneNode(frame: CGRect(x: 0, y: 65 * i, width: 370, height: 64))
   }
 }
@@ -123,6 +131,25 @@ MainActor.assumeIsolated {
   scene.hidden = 4
   paint([4], true)
   check([129])
+  // The line under row 2 starts at its marked title.
+  scene.hidden = nil
+  scene.children = [2, 4]
+  scene.policies[21] = 1 << 31
+  for rtl in [false, true] {
+    for artwork: CGFloat in [24, 40] {
+      let start = 10 + artwork + 8
+      scene.parts[20] = ExactSceneNode(
+        frame: CGRect(x: rtl ? 360 - artwork : 10, y: 8, width: artwork, height: 40))
+      scene.parts[21] = ExactSceneNode(
+        frame: CGRect(x: rtl ? 10 : start, y: 20, width: 360 - start, height: 16),
+        kind: SceneKind.text.rawValue, flags: rtl ? SceneFlag.layoutRtl : 0)
+      paint([2, 20, 21], true)
+      precondition(
+        lines.path!.boundingBox
+          == CGRect(x: rtl ? 10 : start, y: 64, width: 360 - start, height: 1))
+    }
+  }
+  scene.parts = [:]
   scene.children = [2]
   paint([1], false)
   precondition(card.groupedLines.shape == nil && lines.superlayer == nil)

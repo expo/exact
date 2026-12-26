@@ -393,7 +393,7 @@
       "id": 8,
       "name": "groupedRowSeparator",
       "kind": "bool",
-      "_comment": "@ref LLP 1084 D7: set by Contract, never written by an author, on each row of a grouped list's card (`contract/lower/src/grouped.rs`). The platform's separator under the row is decoration, not a border: drawn in the platform's colour (`grouped-separator`) from the row's content edge to `grouped-separator-end` before its trailing edge, under its children, taking no layout. `Kernel::grouped_separator` says where, and whether: not under the last row, and not where its author wrote the edge (`Kernel::row_separator`'s rule)."
+      "_comment": "@ref LLP 1084 D7: set by Contract, never written by an author, on each row of a grouped list's card (`contract/lower/src/grouped.rs`). The platform's separator under the row is decoration, not a border: drawn in the platform's colour (`grouped-separator`) from the row's content edge to `grouped-separator-end` before its trailing edge, under its children, taking no layout. `Kernel::grouped_separator` says where, and whether: not under the last row, and not where its author wrote the edge (`Kernel::row_separator`'s rule). `false` is on a title after artwork, where the line under its row starts (`contract/lower/src/grouped/title.rs`)."
     },
     {
       "id": 9,

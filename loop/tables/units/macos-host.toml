@@ -62,6 +62,7 @@ paths = [
     "apple/native-views/HttpDownload.swift",
     "apple/native-views/NativeViewHost.swift",
     "apple/list-placement/AppliedPlacement.swift",
+    "apple/list-placement/GroupedTitle.swift",
     "apple/list-placement/SectionPinning.swift",
     "apple/list-placement/SwipeRow.swift",
     "apple/gradient/BackgroundLayers.swift",

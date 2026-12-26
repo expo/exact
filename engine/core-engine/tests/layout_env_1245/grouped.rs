@@ -1066,5 +1066,7 @@ mod looks;
 mod route_scroll;
 #[path = "grouped/system.rs"]
 mod system;
+#[path = "grouped/titles.rs"]
+mod titles;
 #[path = "grouped/windowed.rs"]
 mod windowed;
