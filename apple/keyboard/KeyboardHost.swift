@@ -355,7 +355,24 @@ final class KeyboardHost: NSObject {
       if (minY ?? .infinity) > (laidOutMinY ?? .infinity) { lead = nil }
     #endif
     // A layout without a duration would add the unfinished motion to its frames.
-    if let resize, resize.state == .active { resize.stopAnimation(true) }
+    guard let resize, resize.state == .active else { return }
+    #if SCROLL
+      // A reveal that travels with this resize stops where it is too.
+      let ports = (controller?.sessions ?? []).flatMap(\.views.values)
+        .compactMap { $0 as? UIScrollView }
+        .filter { $0.layer.animation(forKey: "exact-reveal") != nil }
+        .map { ($0, $0.layer.presentation()?.bounds.origin) }
+    #endif
+    resize.stopAnimation(true)
+    #if SCROLL
+      // UIKit posts the keyboard's notifications inside an animation of its own.
+      UIView.performWithoutAnimation {
+        for (port, place) in ports {
+          port.layer.removeAnimation(forKey: "exact-reveal")
+          if let place { port.contentOffset = place }
+        }
+      }
+    #endif
   }
 
   // Finish the new layout in this turn.
