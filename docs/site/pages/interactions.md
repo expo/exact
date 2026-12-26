@@ -237,6 +237,22 @@ If no button is titled Cancel, as here, iOS and macOS add the system's own. It r
 
 If you add an action while this sheet is open, iOS shows the sheet again with the new action before its Cancel.
 
+On macOS, `-exact-severity="critical"` on the `dialog` adds the caution symbol to the alert. Keep it for an unexpected loss of data, such as quitting after a save that failed. A Delete that the person chose needs none, and `destructive=true` on its button is enough. iOS has no such symbol and shows the alert as usual. The other hosts refuse the word.
+
+```contract
+component Quit:
+  state left = false
+  action leave:
+    left = true
+  view:
+    column:
+      button "Quit" command="show-modal" commandfor="lost"
+      dialog id="lost" role="alertdialog" -exact-severity="critical" aria-label="Quit without saving?":
+        text "The last save failed. Your changes since then are only in this window."
+        button "Quit" press=leave destructive=true commandfor="lost" command="close"
+        button "Cancel" commandfor="lost" command="close"
+```
+
 On iOS, the actions of an open alert follow your state. A change of `disabled` and a new action at the end appear in place. If you rename, move or remove an action, iOS shows the alert again with the new actions. In an alert with an input that would close the keyboard, so there the old actions stay and the error log says why. Close such an alert before you change its actions.
 
 On iOS and macOS, add one input to turn the alert into a rename prompt. Call `selectText("name")` when the field first gets focus. At that point the native editor is ready. Typing replaces the name, and placing the caret between letters lets you edit it.

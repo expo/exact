@@ -1098,6 +1098,8 @@ mod tools;
 
 #[path = "native_views/provider_tests.rs"]
 mod providers;
+#[path = "native_views/scanner_tests.rs"]
+mod scanner;
 
 #[test]
 fn location_asks_for_the_approximate_permission_it_explains() {

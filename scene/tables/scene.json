@@ -972,6 +972,13 @@
       "source": "The element a new window suggests to VoiceOver first (LLP 1172.015 E3)."
     },
     {
+      "name": "critical",
+      "prop": "severity",
+      "word": "critical",
+      "uikit": "",
+      "source": "An alert about an unexpected loss of data, which AppKit shows with the caution symbol (LLP 1258.001)."
+    },
+    {
       "name": "speakNormal",
       "prop": "accessibilitySpeakAs",
       "word": "normal",

@@ -42,9 +42,10 @@ On **iOS, Android, macOS and Linux**, Contract can call
   can also record video with sound through [`@exact/media`](#exactmedia)
   and call `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
-- Standalone iOS apps without collections, Canvas drawers or `worlds`, and web
-  apps, can scan codes with the camera through
-  [`@exact/barcode-scanner`](#exactbarcode-scanner).
+- Standalone iOS and Android apps without collections, and web apps, can scan
+  codes with the camera through
+  [`@exact/barcode-scanner`](#exactbarcode-scanner). On iOS, the app must also
+  omit Canvas drawers and `worlds`.
 - Standalone iOS, macOS and Android apps without collections, and web apps,
   can use [`@exact/passkeys`](#exactpasskeys). On iOS, the app must also omit
   Canvas drawers and `worlds`.
@@ -106,9 +107,9 @@ Check each package's entry for browser requirements.
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
 
 Contract imports operations, result shapes, sets of names such as
-`BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS and web
-`barcode-scanner` view from `@exact/barcode-scanner`, the web `shader` surface
-from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
+`BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS,
+Android and web `barcode-scanner` view from `@exact/barcode-scanner`, the web
+`shader` surface from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` stream from `@exact/media`, the `networkChanges` stream from
 `@exact/device`, the `nearbyServices` stream from `@exact/local-network` and,
 on the web, the `playbackLevel` stream from `@exact/media` and the `pushEvents`
@@ -319,18 +320,22 @@ scope a standard package grant to an origin.
 
 ### `@exact/barcode-scanner`
 
-On iOS and the web, `barcode-scanner` shows the picture of a camera and reports
-the codes in it. Other targets refuse the package by name.
+On iOS, Android and the web, `barcode-scanner` shows the picture of a camera
+and reports the codes in it. Other targets refuse the package by name.
 
 In `app.json`, add the package and the grant, and say why the app uses the
-camera. iOS shows this text when it asks for permission. For the web, also run
-`npm install zxing-wasm@3.1.9` in the app.
+camera. iOS shows its text when it asks for permission. Android asks in words
+of its own, and `exact check android` requires the text under `permissions`.
+For the web, also run `npm install zxing-wasm@3.1.9` in the app.
 
 ```json
 {
   "app": { "id": "com.example.tickets", "name": "Tickets" },
   "packages": ["@exact/barcode-scanner"],
   "grants": ["media.camera"],
+  "permissions": {
+    "android.permission.CAMERA": "Scan the code on a ticket."
+  },
   "apple": {
     "permissions": {
       "NSCameraUsageDescription": "Scan the code on a ticket."
@@ -406,9 +411,10 @@ receives a `ScannerRefusal` when the camera cannot run. Its `message` can be
 shown to a person, and its `reason` is `denied` (no permission), `missing` (no
 camera, as in the iOS simulator) or `failed` (the camera did not start, it
 stopped, or it can read none of the `formats`). The camera is then off. Change
-`active` or `facing` to try again. After `denied`, iOS does not ask again. The
-person can allow the camera in Settings. Offer a text field for the code in
-these cases.
+`active` or `facing` to try again. After `denied`, iOS does not ask again.
+Android asks again when `active` next becomes `true`, unless the person has
+refused for good. The person can then allow the camera in Settings. Offer a
+text field for the code in these cases.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -416,7 +422,7 @@ these cases.
 
 `getSupportedFormats` lists the formats that the device can read, with the
 names above. Read it with a resource. It needs no grant, does not start the
-camera and works without the view. iOS and the web read all 13 today.
+camera and works without the view. All three hosts read all 13 today.
 An iOS app with collections, Canvas drawers or `worlds` cannot call it, and
 `exact check` says so.
 
@@ -430,6 +436,12 @@ component App:
       for name in formats key=name:
         text name
 ```
+
+On Android the build of an app with the view links
+[ZXing](https://github.com/zxing/zxing), which reads the codes. It needs Gradle
+on `PATH` and downloads the library once. A device without a camera can install
+the app, and the view then reports `missing`. The first corner of an `aztec`
+code is there the one nearest the top left of the picture.
 
 On the web, serve the page over HTTPS. The page reads codes with the browser's
 [`BarcodeDetector`](https://developer.mozilla.org/en-US/docs/Web/API/BarcodeDetector)

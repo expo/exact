@@ -1056,7 +1056,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "android" | "linux")
         }
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
-        (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "web"),
+        (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "android" | "web"),
         (dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")
         }

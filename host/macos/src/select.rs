@@ -413,6 +413,7 @@ selection_flags! {
         dialogs: true [shown] => "macosHasDialogs",
         prompt_fields: true,
         alert_default: true [hint] from selection::alert_default(plan),
+        critical_alerts: true from exact_core_plan::critical_alert(plan),
         alert_checkboxes: true,
         dialog_commands: true from exact_core_link::dialog_commands_required(plan),
         dialog_sheets: true,
