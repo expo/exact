@@ -10,6 +10,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketException
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 private val ROADS = listOf(
@@ -111,14 +112,33 @@ class ArtifactSheetTests : Activity() {
                 !reachedAll -> "only ${open.arrived}"
                 heard.distinct() != listOf("ran", "burst", "end") ->
                     "heard by the app: ${heard.distinct()}"
-                // A slow machine can spread the 200 texts over two seconds.
-                heard.count { it == "burst" } !in 64..128 -> "heard ${heard.size} texts"
+                // A slow machine can spread the 200 texts over two seconds, or hear "ran" in theirs.
+                heard.count { it == "burst" } !in 63..128 -> "heard ${heard.size} texts"
                 closed.arrived.isNotEmpty() -> "reached by ${closed.arrived}"
                 else -> null
             }
-            val result = failure?.let { "ARTIFACT_SHEET_FAILED $it" } ?: "ARTIFACT_SHEET_PASSED"
+            val result = (failure ?: closing())?.let { "ARTIFACT_SHEET_FAILED $it" } ?: "ARTIFACT_SHEET_PASSED"
             Log.i("ExactArtifactSheet", result)
         }
+    }
+
+    /** One sheet opens over another, and then the app closes it. */
+    private fun closing(): String? {
+        val bridge = ExactSduiBridge(1, 1, 800f)
+        val texts = AtomicInteger()
+        val html = "<script>setInterval(() => exactArtifactBridge.postMessage('x'), 50)</script>"
+        runOnUiThread {
+            bridge.openArtifactSheet(this, "older", html) {}
+            bridge.openArtifactSheet(this, "next", html) { texts.incrementAndGet() }
+        }
+        if (!wait { texts.get() > 20 }) return "a sheet over another is silent"
+        runOnUiThread(bridge::dismissArtifactSheet)
+        val silent = (1..10).any {
+            val before = texts.get()
+            Thread.sleep(2000)
+            texts.get() == before
+        }
+        return if (silent) null else "a closed sheet still speaks"
     }
 
     private fun openPlain(html: String) {

@@ -782,6 +782,14 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
                 }
             }
         }
+        // Without a layout transition of its own, a shared element flies on Android. Only a policy
+        // tells the host that the element turns its motion off (LLP 1013.000 D2).
+        if host.presenter() == AdmissionHost::AndroidCanvas
+            && node_bindings(plan, &node).any(|b| b.is_style(StyleId::LayoutTransition))
+            && node_bindings(plan, &node).any(|b| b.is_prop(PropId::SharedElement))
+        {
+            row.transitions |= 16;
+        }
         let hears = |event| {
             node.handlers
                 .iter()

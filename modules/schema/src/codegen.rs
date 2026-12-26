@@ -47,6 +47,7 @@ fn view_types(view: &crate::ViewDecl) -> impl Iterator<Item = &TypeRef> {
         .iter()
         .chain(view.commands.iter().flat_map(|c| &c.args))
         .map(|f| &f.ty)
+        .chain(view.commands.iter().map(|c| &c.result))
         .chain(view.events.iter().map(|e| &e.payload))
 }
 

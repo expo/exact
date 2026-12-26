@@ -44,7 +44,8 @@ internal inline fun Canvas.drawLabel(
     val width = (if (edges == null) node.width else node.width - edges.left - edges.right).coerceAtLeast(0f) * density
     var saved = -1
     // The ink of a line that fits can still reach past the box, as an italic letter's does.
-    if (node.animatingLayout || (node.cutsLine && (node.clipEnabled || overflows(width)))) {
+    val resizing = node.animatingLayout && (node.shownWidth != node.width || node.shownHeight != node.height)
+    if (resizing || (node.cutsLine && (node.clipEnabled || overflows(width)))) {
         saved = save()
         clipRect(0f, 0f, wPx, hPx)
     }

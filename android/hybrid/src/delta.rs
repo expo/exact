@@ -1388,6 +1388,10 @@ impl Session {
             &self.test_ids,
             &mut self.dialogs,
         );
+        #[cfg(exact_motion_transaction)]
+        if std::mem::take(&mut self.still) {
+            buf.extend(crate::STILL_TAIL_MAGIC.to_le_bytes());
+        }
         #[cfg(any(exact_list_reveals, exact_field_commands))]
         commands::encode(&mut buf, &mut self.host_commands);
         #[cfg(all(exact_native, exact_android_placement))]

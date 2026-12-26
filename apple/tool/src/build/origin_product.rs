@@ -177,6 +177,7 @@ pub(super) fn product_archive(
                 archive: selected,
                 origin,
                 button_hints: hooks.button_hints,
+                access_options: hooks.access_options,
                 press_detail: hooks.press_detail,
                 context_events: hooks.context_events,
                 popover_side: hooks.popover_side,
@@ -220,8 +221,9 @@ pub(super) fn command(
         flags.contains(&"exact_native")
     } else if hooks.press_detail || hooks.context_events {
         catalogue == "rust-native"
-    } else if selected.system_spacing {
+    } else if selected.system_spacing || selected.text_language {
         // A system gap counts on the line height of a text style, which only typography measures.
+        // A text in a language is drawn there too.
         catalogue == "rust-typography"
     } else {
         catalogue == "rust"
@@ -250,6 +252,12 @@ pub(super) fn command(
     if hooks.context_events {
         directory.as_mut_os_string().push("-context");
     }
+    if hooks.button_hints {
+        directory.as_mut_os_string().push("-advisory");
+    }
+    if hooks.access_options {
+        directory.as_mut_os_string().push("-access");
+    }
     if images {
         directory.as_mut_os_string().push("-img");
     }
@@ -260,6 +268,9 @@ pub(super) fn command(
     }
     if selected.localized {
         directory.as_mut_os_string().push("-localized");
+    }
+    if selected.text_language {
+        directory.as_mut_os_string().push("-language");
     }
     if selected.bundle_version {
         directory.as_mut_os_string().push("-version");
@@ -284,7 +295,10 @@ pub(super) fn command(
         (hooks.popover_anchor, "exact_popover_anchor"),
         (hooks.background_layers, "exact_background_layers"),
         (hooks.context_events, "exact_context_events"),
+        (hooks.button_hints, "exact_advisory"),
+        (hooks.access_options, "exact_access_options"),
         (selected.localized, "exact_localized"),
+        (selected.text_language, "exact_text_language"),
         (selected.bundle_version, "exact_bundle_version"),
         (!selected.system_spacing, super::NO_SYSTEM_SPACING),
         (selected.list_selection, "exact_list_selection"),

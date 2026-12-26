@@ -2,7 +2,7 @@
 //! 1,500-line source cap).
 use super::*;
 use exact_core_plan::lists::WindowTarget;
-use exact_plan::EventKind::{Reachend, Reachstart, Scroll, Scrollend};
+use exact_plan::EventKind::{Reachend, Reachstart, Scroll, Scrollend, Scrollsnapchange};
 
 fn finite(field: &str) -> Option<f64> {
     field.parse::<f64>().ok().filter(|n| n.is_finite())
@@ -345,6 +345,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             session
                 .handler(id, Scroll)
                 .or_else(|| session.handler(id, Scrollend))
+                .or_else(|| session.handler(id, Scrollsnapchange))
                 .or_else(|| Self::swipe_toggle(session, id))?;
             if SELECT & exact_core_plan::WINDOWS != 0 && session.window_position(id).is_some() {
                 return None;

@@ -39,6 +39,8 @@ mod forms;
 mod reminders;
 #[cfg(feature = "facts")]
 pub use facts::run_facts;
+#[cfg(all(test, feature = "origin"))]
+mod close_tests;
 mod gesture;
 mod ground;
 mod heif;
@@ -608,9 +610,9 @@ impl WindowState {
         }
         #[cfg(feature = "providers")]
         if self.window.is_active() && frame.dialog.is_none() {
-            for command in frame.view_commands {
+            for mut command in frame.view_commands {
                 for child in self.widgets.values_mut().filter_map(|n| n.child.as_mut()) {
-                    if child.dispatch(&command) {
+                    if child.dispatch(&mut command) {
                         break;
                     }
                 }
@@ -1260,7 +1262,15 @@ async fn session(
             _,
         )) = &event
         {
-            tray::ask(&window, state.tray.as_ref(), *ask);
+            tray::ask(state.tray.as_ref(), *ask);
+            continue;
+        }
+        if matches!(&event, Either::Right((Some(Ok(frame)), _)) if frame.closes) {
+            #[cfg(feature = "tray")]
+            if let Some(tray) = &state.tray {
+                tray.release();
+            }
+            window.close();
             continue;
         }
         #[cfg(feature = "surfaces")]

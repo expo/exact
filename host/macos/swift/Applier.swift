@@ -352,7 +352,7 @@ extension SessionView {
       if resnapRoots.isEmpty { motion.apply(self, snapshot, &set, hasSurfaces ? nil : grid) }
       set.formUnion(changedRoots)
       for id in changedColumns where snapshot.node(id) != nil { set.insert(id) }
-      let presented = revision.presented
+      let presented = withLanguages(revision.presented, revision)
       if !placementOnly.isEmpty {
         // A different ancestor can change link ink or accessibility without a label edit.
         if newScale || !resnapRoots.isEmpty || !inertRoots.isEmpty || !accessibilityRoots.isEmpty
@@ -1083,7 +1083,7 @@ extension SessionView {
         keepsEnd: macosHasMiddleEllipsis && macTextKeepsEnd(clampInfo.overflow),
         whitespace: clampInfo.whitespace,
         paint: snapshot.row(id, .paint), runs: runs, insets: macFieldInsets(snapshot, id),
-        smoothing: MacSmoothing(snapshot, id))
+        smoothing: MacSmoothing(snapshot, id), language: textLanguage(snapshot, id))
       guard let linkText else {
         textView.syncMacIdentifier(identifier ?? "")
         MacParagraph.configure(self, textView, snapshot, id, !inert && !disabled, pointerNone)
@@ -1172,6 +1172,7 @@ extension SessionView {
             drawBezel: drawBezel, bezels: buttonBezels, spec: faceSpec,
             isRtl: (node.flags & SceneFlag.layoutRtl) != 0, disabled: dim)
           stack?.show(face, snapshot, &fonts)
+          if stack == nil { showLanguage(face, snapshot, owner) }
           tintMacButton(face, snapshot, id)
           configureMacButtonSymbol(face, caption.symbol, leading: caption.leading, snapshot, self)
         } else {

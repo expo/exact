@@ -304,6 +304,10 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         self.view.asks.pop_front()
     }
 
+    fn take_close(&mut self) -> bool {
+        std::mem::take(&mut self.view.closes)
+    }
+
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
     }

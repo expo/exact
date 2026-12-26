@@ -205,7 +205,7 @@ pub(super) fn run(
         if let Some(tool) = host.tool.take() {
             state.use_tool(tool);
         }
-        if state.closed {
+        if state.closed || host.closed {
             return Ok(());
         }
         host.expire_bar();

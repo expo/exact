@@ -54,6 +54,39 @@ component Card:
 - Linux draws a moving box where it is, and a press lands on it there. `exact check linux` refuses a transition of any other property by name, and a `rotate` about another axis than z. It also refuses motion on a `dialog`, a popover, a sticky box, a row that a drag reorders, an `svg` and its shapes, text inside a paragraph and a box with a `gesture`: put it on a box inside or around that one.
 - On Linux, an app with a collection, an account, Rust packages or queries, live activities or a game cannot move its boxes yet.
 
+### Skip the transitions of one update
+
+`motion(transition="none")` in an action shows every change that the action makes at once, in every element that it changes. Here Pick and Reset animate and Restore does not. Reset animates after either of them, because Restore leaves nothing behind.
+
+```contract
+component Card:
+  state picked = false
+  action pick:
+    picked = true
+  action restore:
+    motion(transition="none")
+    picked = true
+  action reset:
+    picked = false
+  view:
+    column gap=12:
+      button "Pick" press=pick
+      button "Restore" press=restore
+      button "Reset" press=reset
+      box width=48 height=48 background-color="AccentColor"
+        scale=(picked ? 1.2 : 1)
+        transition="scale 200ms ease"
+```
+
+The web and Android run it. For the other hosts `exact check` refuses it (`command.motion`): bind `transition` to a state that each action sets, as in `transition=(still ? "none" : "scale 200ms ease")`.
+
+- It covers `transition` and `-exact-layout-transition`. On Android it also covers the spring of a box with a `gesture`, and a [shared element](#move-an-element-to-the-next-screen), which appears in its place.
+- A transition on its way to a value that the action changes ends at the new value. Any other transition goes on, and so does a drag.
+- Its place in the action does not matter. An action that changes nothing, or whose update is refused, has no effect on the next one.
+- It covers what the action changes itself. A reply that arrives later is another update.
+- On Android, updates that come before the screen has shown the last one are shown together. If one of them skips its transitions, all of them do.
+- `keyframes`, `-exact-exit-animation`, the change from one page to another and the switch of a `checkbox` still play.
+
 ### Animate a drawing
 
 A `transition` on an SVG element animates the values that the same element binds. This ring for iOS follows `done`, and a change during the 400 ms goes on from what the ring shows.
@@ -355,9 +388,42 @@ component App:
 - In an app that is also for a host that refuses the attribute, write the element twice, with the attribute in the arm of `if page.platform == "android":`, where `page` comes from `exactPage()`.
 - A name must belong to one element on each screen. While two elements of a screen have it, neither moves. In a list, put the row's id in the name.
 - The names can also be in the two arms of an `if` on one screen.
-- The element, its corners and its background change over 250 ms, and what is inside grows with it. A new tap or Back turns it around from where it is. After a Back gesture it starts from where the finger left the page. An image shows the last picture of its name until its own is decoded.
+- The element, its corners and its background change over 250 ms with the `ease` curve, and what is inside grows with it. An `-exact-layout-transition` on the element in the new place sets another time and curve. A new tap or Back turns it around from where it is. After a Back gesture it starts from where the finger left the page. An image shows the last picture of its name until its own is decoded.
 - A screen with [`navigationSource`](navigation.md#grow-a-screen-out-of-what-was-pressed) does not grow out of its card while an element flies.
 - The element appears in its new place at once when its old place is scrolled out of view, when the new one is, and when animations are off in the settings of the device. This is also so for an element in a dialog, and for one that is or holds a field, a video, a frame or another platform view.
+
+### Move a label between two layouts
+
+On Android, a `text` with a `sharedElement` name and an `-exact-layout-transition` moves without growing. Below, the centered label of a search bar moves to the start of the row when editing starts, and back. Give both texts the same name and a transition: the one that appears sets the time.
+
+```contract
+style Move:
+  -exact-layout-transition="300ms ease"
+
+component Search:
+  state editing = false
+  state query = ""
+  action toggle:
+    editing = !editing
+  action edit(value: string):
+    query = value
+  view:
+    column padding=16 gap=12:
+      button "Toggle" press=toggle
+      if editing:
+        row gap=8 align-items="center":
+          text "Find" sharedElement="label" class=Move
+          input aria-label="Query" flex=1 value=query input=edit
+      else:
+        row justify-content="center":
+          text "Find" sharedElement="label" class=Move
+```
+
+- With `-exact-layout-transition="none"` or a duration of `0ms` on the text that appears, the label does not animate: it stands in its new place at once.
+- The label has its new font size and color from the start. The middle of its left edge travels, or of its right edge in a right-to-left layout.
+- The row places the label. In a `text` as wide as its row, `text-align="center"` moves the letters inside the box, and they jump.
+- The field is in its place at once and can take the focus while the label moves.
+- For an app on iOS, macOS or the web, keep one `text` with `-exact-layout-transition` in one `row justify-content="center"`, and put only the `input flex=1` in the `if`. That also works on Android.
 
 ### Shrink a departing box
 
@@ -575,7 +641,7 @@ Omit `commit` to return to the starting position. On iOS, macOS, Android and the
 
 A drag that starts on a button moves the element without pressing the button. The button can be inside the element or around it. On iOS and the web, a finger or mouse that moves less than 10 pixels can still press the button, and the release action also runs once the drag has begun (after 4 pixels, or the clause's `slop`). On iOS, a short flick that sends the element 10 points or more away does not press it, and a `swipe(...)` that does not commit does. On Android, a finger that moves past the system's touch slop presses nothing. On macOS, neither does a mouse that moves more than 4 pixels. On Linux, a drag or a swipe takes the press as soon as it begins.
 
-On the web, `cancel-press=knee` in a `swipe(...)` lets the press of a button last until the drag reaches the knee. With this flashcard, a mouse that turns back after 40 pixels still shows the answer. One that goes past 64 and returns does nothing, and a release past 64 only grades:
+On iOS, macOS and the web, `cancel-press=knee` in a `swipe(...)` lets the press of a button last until the drag reaches the knee. With this flashcard, a drag that turns back after 40 pixels still shows the answer. One that goes past 64 and returns does nothing, and a release past 64 only grades:
 
 ```contract
 component Card:
@@ -591,7 +657,7 @@ component Card:
       text result
 ```
 
-A finger that drags 40 pixels presses nothing on the web, with or without the option, because the browser sends no click after it. `cancel-press` has no default. iOS, macOS, Android and Linux refuse it with `prop.gesture.cancel-press`: leave it out there. Write it in the app's source, not in text that arrives with data.
+A finger that drags 40 pixels presses nothing on the web, with or without the option, because the browser sends no click after it. `cancel-press` has no default. Android and Linux refuse it with `prop.gesture.cancel-press`: leave it out there. Write it in the app's source, not in text that arrives with data.
 
 On Android and the web, `haptic=` in a `swipe(...)` chooses the feedback at the knee. With `haptic=both`, a light tap says that a release now runs the handler, and a second one says that it no longer does. Choose the value from state to follow a setting:
 
@@ -771,6 +837,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `style.animation_timeline` | macOS, Linux | `animation-timeline` with any value. |
 | `value.style.animation_timeline` | iOS, Android | `animation-timeline` with `scroll()` or `view()`. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
+| `command.motion` | All but the web and Android | `motion(transition="none")`. |
 | `value.style.layout_transition` | Android | A layout transition on a `scroll`, a box whose `overflow` scrolls, a field, a video, a native view, a `dialog`, a popover or a `button` with children. |
 | `host.android.animation` | Android | An animation needs a literal or a choice between complete literal strings. |
 | `host.android.transition.<property>` | Android | A transition names `opacity`, `rotate` or `translate` but cannot play. |
