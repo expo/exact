@@ -285,6 +285,7 @@ impl Census {
             route_launch,
             development,
             session_selection,
+            prepare_requests,
             title,
             lang,
             app_id,

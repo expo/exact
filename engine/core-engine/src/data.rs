@@ -1104,6 +1104,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Err(WorkFailure::new("error", &why, ""))
             }
         };
+        #[cfg(feature = "ssr")]
+        {
+            self.reply_failure = answer.as_ref().err().cloned();
+        }
         #[cfg(exact_live_reads)]
         if let Some(reading) = &mut reading {
             let answer = answer.as_ref().ok();

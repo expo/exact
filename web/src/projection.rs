@@ -321,7 +321,8 @@ pub(crate) fn project_plan<'p>(
         head: runner.head(),
         active,
         root_mode: crate::window_mode::initial(plan, runner),
-        host_head: crate::commands::scheme_head(census.scheme_cookie.as_ref()),
+        host_head: pick(census.prepare_requests, crate::head::METADATA_END).to_owned()
+            + &crate::commands::scheme_head(census.scheme_cookie.as_ref()),
         ..Page::default()
     };
     if let Some(source) = page

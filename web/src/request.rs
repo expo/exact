@@ -169,6 +169,7 @@ impl Server {
                 .transpose()
                 .map_err(|e| projection::unsupported(e.to_string()))?
                 .unwrap_or_default()
+                .replacen(crate::head::METADATA_END, "", 1)
         } else {
             String::new()
         };
@@ -279,7 +280,7 @@ impl Server {
             engine
                 .open(&canonical)
                 .map_err(|e| Answer::refused(e.to_string()))?;
-            let mut answers = shell.map(|_| Answers::default());
+            let mut answers = shell.map(|_| Answers::new(&self.recipe));
             settle(
                 &mut engine,
                 &canonical,
@@ -510,12 +511,16 @@ fn settle<R: Read>(
                 continue;
             }
             // The page shows the value that the browser starts with. A guard cannot wait for it.
-            if let Some(answers) = answers {
-                if !answers.keep(engine.plan(), request, &reply) && !held {
+            if let Some(answers) = answers.as_mut().filter(|_| !held) {
+                if answers.leaves_out(request, &reply) {
                     continue;
                 }
             }
+            let sent = answers.is_some().then(|| interactive::sent(&reply));
             deliver(engine, request, reply)?;
+            if let (Some(answers), Some(sent)) = (answers.as_mut(), sent) {
+                answers.keep(engine, request, sent);
+            }
             let destination = engine.url();
             if destination != canonical {
                 return Err(Answer::redirect(302, destination));

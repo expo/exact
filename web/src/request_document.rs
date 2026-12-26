@@ -3,6 +3,7 @@
 use super::*;
 use crate::{plan::Facts, projection::Page, request_answers, route_documents};
 use exact_core_engine::DevStyleSnapshot;
+use exact_core_plan::WorkFailure;
 
 /// The client fetches a longer answer itself.
 const ANSWER_BYTES: usize = 512 * 1024;
@@ -14,6 +15,8 @@ pub(super) struct Recipe {
     mode_css: BTreeMap<(String, usize), String>,
     turn_candidate: bool,
     title: String,
+    /// The resources whose failures the app reads, not only that they failed.
+    failure_reads: BTreeSet<usize>,
     digest: String,
     /// Whether a published script reads answers for this plan, in a document or in a file.
     reads: bool,
@@ -48,6 +51,7 @@ impl Recipe {
             mode_css: shared.control_mode_css.clone(),
             turn_candidate: shared.turn_candidate,
             title: shared.title.into(),
+            failure_reads: request_answers::failure_reads(plan),
         }
     }
 
@@ -116,18 +120,17 @@ impl Shell {
         };
         let view = plan.boot(url).map_err(|d| d.message)?;
         let page = recipe.page(&view, shared.routes, &shell)?;
+        let (head, rest) = head
+            .split_once(crate::head::METADATA_END)
+            .ok_or_else(whole)?;
         let tags = crate::head::tags(&page.head);
-        let (metadata, rest) = match head.split_once(&tags).filter(|_| !tags.is_empty()) {
-            Some(around) => around,
-            None if tags.is_empty() => (head, ""),
-            None => return Err(whole()),
-        };
+        let head = head.strip_suffix(&tags).ok_or_else(whole)?;
         if page.html != body[start..end] || recipe.title(&page) != title {
             return Err("A request cannot render the published view of this page".into());
         }
         shell.parts = [
             format!("{before}<title>"),
-            format!("</title>{metadata}"),
+            format!("</title>{head}"),
             format!("{rest}</head><body{}", &body[..start]),
             body[end..].to_owned(),
         ];
@@ -169,44 +172,69 @@ pub(super) struct Answers {
     pub waves: usize,
     replies: BTreeMap<usize, BTreeMap<String, serde_json::Value>>,
     pub left_out: BTreeSet<String>,
+    failure_reads: BTreeSet<usize>,
+}
+
+/// What the document says of `reply` if it gives a value ([`Answers::keep`]).
+pub(super) fn sent(reply: &Reply) -> serde_json::Value {
+    match reply {
+        Reply::Response {
+            status: status @ 200..=299,
+            body,
+            ..
+        } => json!({"status": status, "body": String::from_utf8_lossy(body)}),
+        Reply::Response { status, .. } => json!({"status": status}),
+        Reply::Failed { kind, .. } => json!({"kind": format!("{kind:?}")}),
+        Reply::Called(_) | Reply::Durable(_) => unreachable!("a request reads over HTTP"),
+    }
 }
 
 impl Answers {
-    /// Keeps a reply for the client, unless it is too long to send twice.
+    pub(super) fn new(recipe: &Recipe) -> Self {
+        Self {
+            failure_reads: recipe.failure_reads.clone(),
+            ..Self::default()
+        }
+    }
+
+    /// Whether a reply is too long to send twice. The browser asks for it.
+    pub(super) fn leaves_out(&mut self, request: &Request, reply: &Reply) -> bool {
+        let long = matches!(reply, Reply::Response { body, .. } if body.len() > ANSWER_BYTES);
+        if long {
+            self.left_out.insert(request.target.clone());
+        }
+        long
+    }
+
+    /// Keeps what [`sent`] says for the client, after the engine has read the reply. If that gave no
+    /// value, the document holds nothing of the body but the reason, and that only for an app that
+    /// reads it.
     pub(super) fn keep(
         &mut self,
-        plan: &exact_plan::Plan,
+        engine: &CoreEngine,
         request: &Request,
-        reply: &Reply,
-    ) -> bool {
-        let reply = match reply {
-            Reply::Response { body, .. } if body.len() > ANSWER_BYTES => {
-                self.left_out.insert(request.target.clone());
-                return false;
-            }
-            Reply::Response {
-                status: status @ 200..=299,
-                body,
-                ..
-            } => {
-                // As `Response.text()` decodes a body.
-                let body = String::from_utf8_lossy(body);
-                json!({"status": status, "body": body.strip_prefix('\u{feff}').unwrap_or(&body)})
-            }
-            // What went wrong between the server and its upstream stays on the server.
-            Reply::Response { status, .. } => json!({"status": status}),
-            Reply::Failed { kind, .. } => json!({"kind": format!("{kind:?}")}),
-            Reply::Called(_) | Reply::Durable(_) => return true,
+        mut sent: serde_json::Value,
+    ) {
+        let plan = engine.plan();
+        let mut rows = plan.resources.iter();
+        let Some(index) = rows.position(|r| plan.str(r.name) == request.target) else {
+            return;
         };
-        if let Some(index) = plan
-            .resources
-            .iter()
-            .position(|r| plan.str(r.name) == request.target)
-        {
-            let replies = self.replies.entry(index).or_default();
-            replies.insert(request.url.clone(), reply);
+        if let Some(failure) = &engine.reply_failure {
+            if sent.get("body").is_some() {
+                sent = json!({"kind": "Decode"});
+            }
+            if self.failure_reads.contains(&index) {
+                if let Value::Option(Some(record)) = WorkFailure::option(Some(failure)) {
+                    if let Value::Record(fields) = &*record {
+                        sent["code"] = json!(fields[0].as_str());
+                        sent["reason"] = json!(fields[2].as_str());
+                    }
+                }
+            }
         }
-        true
+        let replies = self.replies.entry(index).or_default();
+        replies.insert(request.url.clone(), sent);
     }
 
     fn script(&self, digest: &str, url: &str) -> String {

@@ -19,10 +19,10 @@ const listen = async handler => {
 beforeAll(async () => {
   work = realpathSync(mkdtempSync(join(tmpdir(), 'exact-request-adoption-')));
   api = await listen((request, response) => {
-    asked.push(request.url);
+    if (request.method !== 'OPTIONS') asked.push(request.url);
     const [, , what, id] = request.url.split('/');
-    const value = {product: {name: id > 2 ? name : id, price: 40}, stock: {left: 3}, access: {open: true}}[what];
-    response.writeHead(200, {'content-type': 'application/json', 'access-control-allow-origin': '*'}).end(JSON.stringify(value));
+    const value = {product: {name: id > 2 ? name : id, price: 40}, stock: {left: 3}, access: {open: true}, cart: {count: 1}}[what];
+    response.writeHead(200, {'content-type': 'application/json', 'access-control-allow-origin': '*', 'access-control-allow-headers': '*'}).end(JSON.stringify(value));
   });
   const env = {...process.env, EXACT_REQUEST_ADOPTION_OUT: work, EXACT_REQUEST_ADOPTION_ORIGIN: api.origin};
   const build = Bun.spawnSync(['cargo', 'test', '--locked', '-q', '-p', 'exact-static-web', '--test', 'request_adoption'], {cwd: root, env, stdout: 'pipe', stderr: 'pipe'});
@@ -42,7 +42,7 @@ afterAll(() => {
 });
 
 async function visit(check, {session = 'component', page: document = 'answered', seed = same, address = '/products/7'} = {}) {
-  const context = await (await suiteBrowser('chromium')).newContext();
+  const context = await (await suiteBrowser(process.env.EXACT_REQUEST_ADOPTION_BROWSER ?? 'chromium')).newContext();
   [kind, served, edit, asked, name] = [session, document, seed, [], 'Lamp 7'];
   try {
     const page = await context.newPage(), errors = [];
@@ -76,7 +76,7 @@ async function opens(page, reads) {
 }
 
 const again = ['/api/product/7', '/api/stock/7'];
-for (const [session, asks] of Object.entries({component: again, root: again, lazy: again, guarded: ['/api/product/1', '/api/product/2', ...again]})) {
+for (const [session, asks] of Object.entries({component: again, root: again, lazy: again, shared: again, split: again, told: again, guarded: ['/api/product/1', '/api/product/2', ...again]})) {
   test(session + ': a press works on the page that arrived, and a link leads away and back', () => visit(async (page, reads) => {
     await opens(page, reads);
     await page.locator('[data-testid="back"]').click();
@@ -95,6 +95,35 @@ test('a guard, a keyed family and `current` start from the answers', () => visit
   await reads('current', 'current');
 }, {session: 'guarded'}), 30000);
 
+for (const session of ['shared', 'split']) {
+  test('a press sends a mutation from a page whose scripts are shared: ' + session, () => visit(async (page, reads) => {
+    await opens(page, reads);
+    await page.locator('[data-testid="buy"]').click();
+    await reads('buy', 'Bag 1');
+    assert.deepEqual(asked, ['/api/cart/7']);
+    assert.ok(await page.evaluate(() => window.first.heading === document.querySelector('h1')), 'the page keeps its nodes');
+  }, {session}), 30000);
+}
+
+test('a guard has its answer at any length', () => visit(opens, {session: 'guarded', page: 'wide'}), 30000);
+
+test('the title and the description are those of the settled page', () => visit(async (page, reads) => {
+  const head = () => page.evaluate(() => [document.title, [...document.querySelectorAll('meta[name="description"]')].map(meta => meta.content)]);
+  assert.deepEqual(await head(), ['Lamp 7', ['About Lamp 7']]);
+  await opens(page, reads);
+  assert.deepEqual(await head(), ['Lamp 7', ['About Lamp 7']]);
+}, {session: 'told'}), 30000);
+
+for (const [document, shown] of [['failed', 'Sold out:Sold out'], ['broken', 'error:']]) {
+  test('the browser keeps the reason of a failure: ' + document, () => visit(async (page, reads) => {
+    await reads('left', shown);
+    await page.locator('[data-testid="save"]').click();
+    await reads('save', 'Saved');
+    await reads('left', shown);
+    assert.deepEqual(asked, []);
+  }, {session: 'told', page: document}), 30000);
+}
+
 test('a refresh asks once, for its own resource', () => visit(async (page, reads) => {
   name = 'Lamp 7b';
   await page.locator('[data-testid="again"]').click();
@@ -107,7 +136,7 @@ test('an answer arrives unchanged', () => visit(async page => {
   assert.equal(await page.locator('h1').evaluate(node => node.textContent), TEXT);
 }, {page: 'text'}), 30000);
 
-for (const session of ['component', 'lazy']) test('the browser asks for an answer that is too long to send twice: ' + session, () => {
+for (const session of ['component', 'lazy', 'shared', 'split']) test('the browser asks for an answer that is too long to send twice: ' + session, () => {
   return visit(async (page, reads) => {
     await reads('left', '3 left');
     assert.deepEqual(asked, ['/api/product/7']);
@@ -116,14 +145,14 @@ for (const session of ['component', 'lazy']) test('the browser asks for an answe
   }, {page: 'long', session});
 }, 30000);
 
-test('a failed answer stays failed until a refresh', () => visit(async (page, reads) => {
+for (const document of ['failed', 'broken']) test('a failed answer stays failed until a refresh: ' + document, () => visit(async (page, reads) => {
   assert.deepEqual(asked, []);
   await reads('left', 'Ask in the shop');
   await page.locator('[data-testid="save"]').click();
   await reads('save', 'Saved');
   await reads('left', 'Ask in the shop');
   assert.deepEqual(asked, []);
-}, {page: 'failed'}), 30000);
+}, {page: document}), 30000);
 
 const stale = html => html.replace(/ data-exact-plan="\w+"/, ' data-exact-plan="0"');
 for (const [what, seed, address, session] of [
@@ -131,12 +160,17 @@ for (const [what, seed, address, session] of [
   ['another plan in a lazy script', stale, undefined, 'lazy'],
   ['another address', same, '/products/8'],
   ['another address in a lazy script', same, '/products/8', 'lazy'],
+  ['another plan in a shared script', stale, undefined, 'shared'],
+  ['another plan in a split script', stale, undefined, 'split'],
+  ['another address in a shared script', same, '/products/8', 'shared'],
+  ['another address in a split script', same, '/products/8', 'split'],
 ]) {
   test('a page with the answers of ' + what + ' starts as a client page', () => visit(async (page, reads) => {
     name = 'Lamp 9';
     await page.reload({waitUntil: 'networkidle'});
     await reads('name', 'Lamp 9');
     assert.deepEqual(asked.length, 4);
+    if (address && ['shared', 'split'].includes(session)) await reads('id', 'No. 8');
     await page.locator('[data-testid="save"]').click();
     await reads('save', 'Saved');
   }, {seed, address, session}), 30000);

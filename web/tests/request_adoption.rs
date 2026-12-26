@@ -66,6 +66,73 @@ fn lazy() -> String {
     replace(&root_state(), &[(back, &format!("{parts}{back}"))])
 }
 
+/// A mutation, and a button on each page. The pages load what they share from files.
+fn mutation(source: &str) -> String {
+    let add = r#"source add(id: string) -> Cart:
+  url "https://shop.example/api/cart/{id}"
+  method "POST"
+  body json
+"#;
+    let buy = "  state bag = 0
+  mutation added as shape Cart then counted
+  action buy:
+    send added = add(route.params.id)
+  action counted:
+    match added:
+      case some(cart):
+        bag = cart.count
+      case none:
+        bag = bag
+  state seen = 0
+  action see:
+    seen = seen + 1
+";
+    let button = "        text `No. ${route.params.id}` testId=\"id\"
+        button press=buy testId=\"buy\":
+          text `Bag ${bag}`
+";
+    let back = "        link href=\"/\" testId=\"back\"";
+    let see = "        button press=see testId=\"see\":\n          text `Seen ${seen}`\n";
+    let open = "        link href=\"/products/7\"";
+    replace(
+        source,
+        &[
+            (
+                "type Stock",
+                "type Cart = {\n  count: number,\n}\ntype Stock",
+            ),
+            ("source stock", &format!("{add}source stock")),
+            ("  action follow", &format!("{buy}  action follow")),
+            (back, &format!("{button}{back}")),
+            (open, &format!("{see}{open}")),
+        ],
+    )
+}
+
+/// The metadata and the reason of a failure, which the page and the client both show.
+fn told() -> String {
+    let left = r#"text failed(shelf) ? "Ask in the shop" : `${shelf.left} left`"#;
+    let why = r#"text (match failure(shelf) { case some(f) => `${f.code}:${f.reason}`, case none => `${shelf.left} left` })"#;
+    let head = "      if open:\n        head title=item.name description=`About ${item.name}`\n";
+    replace(FIXTURE, &[(left, why), ("      if open:\n", head)])
+}
+
+/// Enough view on the other route for a page to load that view by itself.
+fn split() -> String {
+    let rows: String = (0..90)
+        .map(|i| format!("        text \"Offer {i}\"\n"))
+        .collect();
+    let open = "        link href=\"/products/7\"";
+    replace(
+        &mutation(&root_state()),
+        &[
+            (open, &format!("{rows}{open}")),
+            ("      if open:", "      if top(nav).name == \"product\":"),
+            ("      else:", "      if top(nav).name == \"shop\":"),
+        ],
+    )
+}
+
 /// The state of the root, which makes a session of another kind.
 fn root_state() -> String {
     let source = replace(
@@ -106,6 +173,9 @@ fn publish_request_adoption() {
         ("root", root_state()),
         ("guarded", guarded_list()),
         ("lazy", lazy()),
+        ("shared", mutation(FIXTURE)),
+        ("split", split()),
+        ("told", told()),
     ] {
         let app = temp.path().join(name);
         fs::create_dir(&app).unwrap();
@@ -124,27 +194,40 @@ fn publish_request_adoption() {
             fragment: None,
         });
         assert_eq!(built.exit_code, 0, "{built:?}");
+        let files = matches!(name, "lazy" | "shared" | "split");
+        assert_eq!(site.join("regions").is_dir(), files, "{name}");
         let server = request::prepare(&app).unwrap_or_else(|errors| panic!("{errors:?}"));
         for (page, value, left_out) in [
             ("answered", "Lamp 7", 0),
             ("text", TEXT, 0),
             ("long", long.as_str(), 1),
             ("failed", "Lamp 7", 0),
+            ("broken", "Lamp 7", 0),
+            ("wide", "Lamp 7", 0),
         ] {
             let answer = request::render_interactive(&server, "/products/7", LIMITS, |get| {
+                let (status, body) = match page {
+                    "failed" if get.url.contains("/stock/") => {
+                        (503, json!({"reason": "Sold out"}).to_string())
+                    }
+                    "broken" if get.url.contains("/stock/") => {
+                        (200, "<title>internal detail</title>".into())
+                    }
+                    "wide" if get.url.contains("/access/") => {
+                        (200, json!({"open": true, "note": long}).to_string())
+                    }
+                    _ => (200, body(get.url, value)),
+                };
                 Ok(request::Upstream {
-                    status: if page == "failed" && get.url.contains("/stock/") {
-                        503
-                    } else {
-                        200
-                    },
+                    status,
                     headers: vec![],
-                    body: Cursor::new(body(get.url, value).into_bytes()),
+                    body: Cursor::new(body.into_bytes()),
                 })
             })
             .unwrap();
             assert_eq!((answer.status, &answer.refusal), (200, &None));
             assert_eq!(answer.left_out.len(), left_out);
+            assert!(!answer.html.contains("internal detail"));
             fs::write(out.join(format!("{name}-{page}.html")), answer.html).unwrap();
         }
     }

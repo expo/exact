@@ -29,6 +29,13 @@ fn answer(url: &str) -> String {
     }
 }
 
+fn replaced(edits: &[(&str, &str)]) -> String {
+    edits.iter().fold(FIXTURE.to_owned(), |source, (from, to)| {
+        assert_eq!(source.matches(from).count(), 1, "{from}");
+        source.replacen(from, to, 1)
+    })
+}
+
 fn render(
     server: &Server,
     url: &str,
@@ -109,6 +116,167 @@ fn a_failure_keeps_what_the_upstream_said_out_of_the_document() {
         answers["1"]["https://shop.example/api/stock/7"],
         json!({"status": 503})
     );
+}
+
+/// What the document says of the stock, whose request got `reply`.
+fn failed_stock(source: &str, reply: (u16, &str), shown: &str) -> serde_json::Value {
+    let page = render(&server(source), "/products/7", LIMITS, |url| {
+        if url.contains("/stock/") {
+            (reply.0, reply.1.into())
+        } else {
+            found(url)
+        }
+    });
+    assert!(page.html.contains(&format!(">{shown}</div>")), "{page:?}");
+    assert!(!page.html.contains("internal detail"), "{page:?}");
+    data(&page.html).1["1"]["https://shop.example/api/stock/7"].clone()
+}
+
+#[test]
+fn a_reply_that_does_not_decode_stays_out_of_the_document() {
+    for body in [
+        "<!doctype html><title>internal detail</title>",
+        r#"{"left":"internal detail"}"#,
+        r#"{"right":3,"why":"internal detail"}"#,
+        "\u{feff}{\"left\":3,\"why\":\"internal detail\"}",
+    ] {
+        let sent = failed_stock(FIXTURE, (200, body), "Ask in the shop");
+        assert_eq!(sent, json!({"kind": "Decode"}), "{body}");
+    }
+}
+
+#[test]
+fn a_document_gives_the_reason_of_a_failure_that_the_app_reads() {
+    let told = replaced(&[(
+        r#"text failed(shelf) ? "Ask in the shop" : `${shelf.left} left`"#,
+        r#"text (match failure(shelf) { case some(f) => `${f.code}:${f.reason}`, case none => "none" })"#,
+    )]);
+    let body = r#"{"reason":"Sold out","why":"internal detail"}"#;
+    for (reply, shown, sent) in [
+        (
+            (503, body),
+            "Sold out:Sold out",
+            json!({"status": 503, "code": "Sold out", "reason": "Sold out"}),
+        ),
+        (
+            (503, "internal detail"),
+            "error:",
+            json!({"status": 503, "code": "error", "reason": ""}),
+        ),
+        (
+            (200, body),
+            "shape:",
+            json!({"kind": "Decode", "code": "shape", "reason": ""}),
+        ),
+    ] {
+        assert_eq!(failed_stock(&told, reply, shown), sent);
+    }
+    let sent = failed_stock(FIXTURE, (503, body), "Ask in the shop");
+    assert_eq!(sent, json!({"status": 503}), "no view reads the reason");
+}
+
+#[test]
+fn an_answer_that_a_guard_waits_for_is_in_the_document_at_any_length() {
+    let guarded = replaced(&[
+        (
+            "render=request\n",
+            "render=request:\n      when access.open else redirect shop\n",
+        ),
+        (
+            "type Stock",
+            "type Access = {\n  open: bool,\n  note: string,\n}\ntype Stock",
+        ),
+        (
+            "source stock",
+            "source gate() -> Access:\n  url \"https://shop.example/api/access/now\"\nsource stock",
+        ),
+        (
+            "  action again",
+            "  resource access = gate() as shape Access else empty()\n  action again",
+        ),
+    ]);
+    let note = json!({"open": true, "note": "x".repeat(512 * 1024)});
+    let page = render(&server(&guarded), "/products/7", LIMITS, |url| {
+        if url.contains("/access/") {
+            (200, note.to_string())
+        } else {
+            found(url)
+        }
+    });
+    assert_eq!((page.status, &page.left_out), (200, &BTreeSet::new()));
+    assert!(page.html.contains(">Lamp 7</h1>"));
+    let (attributes, answers) = data(&page.html);
+    assert!(attributes.starts_with(" data-exact-answers=\"0 1 2\""));
+    assert_eq!(
+        answers["2"]["https://shop.example/api/access/now"]["body"],
+        note.to_string()
+    );
+}
+
+/// The metadata of the settled view stands where the published page has its own.
+#[test]
+fn the_title_and_the_metadata_are_those_of_the_settled_view() {
+    let title = r#"head title=(item.name == "" ? "Product" : item.name)"#;
+    let about = "description=`About ${item.name}`";
+    for (head, published) in [
+        (format!("        {title} {about}\n"), "About "),
+        (
+            format!("        {title}\n        if item.name != \"\":\n          head {about}\n"),
+            "",
+        ),
+    ] {
+        let source = replaced(&[("      if open:\n", &format!("      if open:\n{head}"))]);
+        // The head entries of the app follow the metadata of a page.
+        let manifest = r#"{"app":{"id":"dev.exact.web.request-adoption","name":"Request adoption"},"host":{"web":{"head":[{"meta":{"name":"shop","content":"lamps"}}]}}}"#;
+        let app = tempfile::tempdir().unwrap();
+        std::fs::write(app.path().join("app.contract"), &source).unwrap();
+        std::fs::write(app.path().join("app.json"), manifest).unwrap();
+        let built = crate::prepare(&crate::Build {
+            app: app.path().into(),
+            out: app.path().join("site"),
+            development: false,
+            fragment: None,
+        });
+        let head = |html: &str| html.split_once("</head>").unwrap().0.to_owned();
+        let files = built.unwrap().files;
+        let mut heads = files
+            .iter()
+            .filter(|(name, _)| name.ends_with(".html"))
+            .map(|(_, html)| head(std::str::from_utf8(html).unwrap()));
+        let shell = heads
+            .find(|head| head.contains("<title>Product</title>"))
+            .expect("the published page of the route");
+        assert!(shell.ends_with(r#"name="shop">"#), "{shell}");
+        let server = prepare(app.path()).unwrap_or_else(|errors| panic!("{errors:?}"));
+        let page = render(&server, "/products/7", LIMITS, |url| {
+            if url.contains("/product/") {
+                (200, json!({"name": "A & <b>", "price": 40}).to_string())
+            } else {
+                found(url)
+            }
+        });
+        let tags = |name: &str, description: &str| {
+            [
+                format!("<title>{name}</title>"),
+                format!(r#"<meta name="description" content="{description}">"#),
+            ]
+        };
+        let name = "A &amp; &lt;b&gt;";
+        let [title, description] = tags(name, &format!("About {name}"));
+        let [old_title, old_description] = tags("Product", published);
+        let old_description = if published.is_empty() {
+            ""
+        } else {
+            &old_description
+        };
+        let head = head(&page.html);
+        assert!(
+            head.contains(&title) && head.contains(&description),
+            "{head}"
+        );
+        let head = head.replace(&title, &old_title);
+        assert_eq!(head.replace(&description, old_description), shell);
+    }
 }
 
 #[test]

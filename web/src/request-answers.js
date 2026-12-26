@@ -13,6 +13,7 @@ for(const row of resources){
 const entry=row.active,id=row.family??entry?.resource,reply=entry&&answers[id]?.[entry.request.url];
 if(!reply)continue;
 const answer=decodeReply(entry,reply);
+/*failure*/
 row.active=null;row.pending=false;row.failed=!!answer.failure;row.failure=answer.failure||null;
 if(!answer.failure)row.value=answer.value;
 /*guards*/
