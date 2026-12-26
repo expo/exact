@@ -5533,6 +5533,7 @@ grow = [
   [448, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
   [339, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
   [13, "A textarea reports its caret after a new frame and after a key that moves it, and the page stays where it is when the app writes on its own."],
+  [211, "Decoding a JPEG in strips at the size of its box, so a 48 megapixel phone photo opens within the memory limit on Windows and Linux; asked for in an issue."],
 ]
 
 [[piece]]
@@ -5893,6 +5894,7 @@ grow = [
   [37, "A Linux menu opens beside the box that position-anchor names, in the painted window and in the GTK window, and moves to its button when the box is gone."],
   [171, "An app sends requests from app.ts on Linux and Windows: host/linux holds the sender and the worker that can end a request, host/linux/api chooses the Linux program for an app that sends and checks its module, host/windows/app connects both to the window, and cli adds the certificates that such a Linux package needs."],
   [2, "Compile the examples of every guide. The guide test now reads every page under `docs/site/pages`, so an example that stops compiling fails the gate."],
+  [187, "Decoding a JPEG in strips at the size of its box, so a 48 megapixel phone photo opens within the memory limit on Windows and Linux; asked for in an issue."],
 ]
 
 [[piece]]
@@ -6003,6 +6005,7 @@ grow = [
   [5, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
   [6, "A Linux menu opens beside the box that position-anchor names, in the painted window and in the GTK window, and moves to its button when the box is gone."],
   [55, "An app sends requests from app.ts on Linux and Windows: host/linux holds the sender and the worker that can end a request, host/linux/api chooses the Linux program for an app that sends and checks its module, host/windows/app connects both to the window, and cli adds the certificates that such a Linux package needs."],
+  [112, "Decoding a JPEG in strips at the size of its box, so a 48 megapixel phone photo opens within the memory limit on Windows and Linux; asked for in an issue."],
 ]
 
 [[piece]]
