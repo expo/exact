@@ -317,7 +317,7 @@ pub struct ActiveSplitLayout {
 pub fn active_split_layout(
     router: &Router,
     projected: &[ProjectedVisit],
-    splits: &[SplitSpec],
+    splits: SplitPanes<'_>,
     geom: ViewportGeometry,
     outlet_x: u32,
     outlet_width: u32,
@@ -349,12 +349,8 @@ pub fn active_split_layout(
         }
         let col = item.column.min(2);
         max_col = max_col.max(col);
-        let spec = item.route.checked_sub(1).and_then(|route_idx| {
-            splits
-                .iter()
-                .find(|s| s.route == route_idx as usize && s.is_open(geom))
-                .copied()
-        });
+        let route = item.route.checked_sub(1);
+        let spec = route.and_then(|route| splits.open(route as usize, item.visit_id, geom));
         panes[col as usize] = spec;
         top_split = spec.map(|_| item);
     }
@@ -432,6 +428,51 @@ impl SplitSpec {
     }
 }
 
+/// What the pane of one visit asks for in place of its route's declaration.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PaneRequest {
+    /// How the page is presented.
+    pub presentation: Option<StackPresentation>,
+    /// The logical width of its column in an open split. A width of 0 hides the column.
+    pub width: Option<u32>,
+}
+
+/// Declared splits, and the widths that visits ask for instead.
+#[derive(Clone, Copy)]
+pub struct SplitPanes<'a> {
+    /// The splits that the route table declares.
+    pub specs: &'a [SplitSpec],
+    /// The requests of the mounted panes, by visit identity.
+    pub requests: Option<&'a alloc::collections::BTreeMap<u64, PaneRequest>>,
+}
+
+impl<'a> From<&'a [SplitSpec]> for SplitPanes<'a> {
+    fn from(specs: &'a [SplitSpec]) -> Self {
+        Self {
+            specs,
+            requests: None,
+        }
+    }
+}
+
+impl SplitPanes<'_> {
+    /// The width that this visit asks for.
+    pub fn asked(self, visit: u64) -> Option<u32> {
+        self.requests?.get(&visit)?.width
+    }
+
+    /// The split that `visit` to `route` opens at `geom`, with the width it asks for.
+    fn open(self, route: usize, visit: u64, geom: ViewportGeometry) -> Option<SplitSpec> {
+        let mut specs = self.specs.iter();
+        let spec = *specs.find(|s| s.route == route && s.is_open(geom))?;
+        match self.asked(visit) {
+            Some(0) => None,
+            Some(width) => Some(SplitSpec { width, ..spec }),
+            None => Some(spec),
+        }
+    }
+}
+
 /// One projected live visit emitted by [`project_stacks`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectedVisit {
@@ -506,16 +547,18 @@ pub fn project_stacks_for_viewport(
     splits: &[SplitSpec],
     geom: ViewportGeometry,
 ) -> Vec<ProjectedVisit> {
+    let splits = splits.into();
     project_stacks_with_presentation_requests(table, router, presentations, splits, geom, |_| None)
 }
 
-/// Resolve mounted pane overrides before grouping so a full-screen overlay retains
-/// its presenter across compact-to-regular width changes.
+/// As [`project_stacks_for_viewport`], where a mounted page's own request replaces the
+/// presentation that its route declares. Requests are read before visits are grouped, so a
+/// full-screen page keeps its presenter when the width changes.
 pub fn project_stacks_with_presentation_requests(
     table: &Table,
     router: &Router,
     presentations: &[StackPresentation],
-    splits: &[SplitSpec],
+    splits: SplitPanes<'_>,
     geom: ViewportGeometry,
     mut requested: impl FnMut(u64) -> Option<StackPresentation>,
 ) -> Vec<ProjectedVisit> {
@@ -561,23 +604,23 @@ pub fn project_stacks_with_presentation_requests(
         let mut col_owner: [Option<usize>; 3] = [None; 3];
         let mut col_order: [u32; 3] = [0; 3];
         let mut col_top_out_idx: [Option<usize>; 3] = [None; 3];
-        let mut prev_base_route: Option<usize> = None;
+        let mut below: Option<(usize, u64)> = None;
         for (idx, visit) in tab.stack.iter().enumerate() {
             let route_idx = lookup_route(visit.name.as_str());
             let route = route_idx.map_or(0, |i| i as u32 + 1);
             let raw_presentation = route_idx
                 .and_then(|i| presentations.get(i).copied())
                 .unwrap_or(StackPresentation::Push);
-            let presentation = match raw_presentation {
-                StackPresentation::ModalOnCompact => {
-                    requested(visit.id).unwrap_or(match width_class {
-                        WidthClass::Compact => StackPresentation::Sheet,
-                        WidthClass::Regular => StackPresentation::Push,
-                    })
-                }
-                StackPresentation::Sheet => requested(visit.id).unwrap_or(raw_presentation),
-                other => other,
-            };
+            let presentation =
+                requested(visit.id).unwrap_or(match (raw_presentation, width_class) {
+                    (StackPresentation::ModalOnCompact, WidthClass::Compact) => {
+                        StackPresentation::Sheet
+                    }
+                    (StackPresentation::ModalOnCompact, WidthClass::Regular) => {
+                        StackPresentation::Push
+                    }
+                    (declared, _) => declared,
+                });
             let starts_modal = matches!(
                 presentation,
                 StackPresentation::Sheet | StackPresentation::FullScreen
@@ -591,13 +634,8 @@ pub fn project_stacks_with_presentation_requests(
                 modal_order += 1;
                 (0u8, ord)
             } else {
-                if let (Some(prev), Some(curr)) = (prev_base_route, route_idx) {
-                    let prev_split = splits
-                        .iter()
-                        .find(|s| s.route == prev)
-                        .copied()
-                        .filter(|s| s.is_open(geom));
-                    if prev_split.is_some()
+                if let (Some((prev, id)), Some(curr)) = (below, route_idx) {
+                    if splits.open(prev, id, geom).is_some()
                         && (col_owner[col].is_none() || col_owner[col] == Some(prev))
                         && is_descendant(table, prev, curr)
                     {
@@ -605,7 +643,7 @@ pub fn project_stacks_with_presentation_requests(
                         col = (col + 1).min(2);
                     }
                 }
-                prev_base_route = route_idx;
+                below = route_idx.map(|route| (route, visit.id));
                 let ord = col_order[col];
                 col_order[col] += 1;
                 col_top_out_idx[col] = Some(out.len());
@@ -829,7 +867,7 @@ mod tests {
                 &t,
                 &r,
                 &presentations,
-                &[],
+                SplitPanes::from(&[][..]),
                 ViewportGeometry::from_width_class(width),
                 |visit| (visit == child).then_some(StackPresentation::Push),
             );
@@ -856,13 +894,42 @@ mod tests {
                     StackPresentation::ModalOnCompact,
                     StackPresentation::Push,
                 ],
-                &[],
+                SplitPanes::from(&[][..]),
                 ViewportGeometry::from_width_class(width),
                 |id| (id == offer).then_some(StackPresentation::FullScreen),
             );
             assert_eq!(rows[0].modal_group, None);
             assert_eq!(rows[1].presentation, StackPresentation::FullScreen);
             assert_eq!(rows[1].modal_group, Some(offer));
+        }
+    }
+
+    #[test]
+    fn a_request_replaces_any_declared_presentation() {
+        use StackPresentation::{FullScreen, ModalOnCompact, Push, Sheet};
+        let t = sample_table();
+        let (r, _) = Router::launch(&t, "/");
+        let (r, _) = push(&t, r, "/notes/1");
+        let detail = crate::top(&r).unwrap().id;
+        for width in [WidthClass::Compact, WidthClass::Regular] {
+            for declared in [Push, Sheet, FullScreen, ModalOnCompact] {
+                for requested in [Push, Sheet, FullScreen] {
+                    let rows = project_stacks_with_presentation_requests(
+                        &t,
+                        &r,
+                        &[Push, declared],
+                        SplitPanes::from(&[][..]),
+                        ViewportGeometry::from_width_class(width),
+                        |id| (id == detail).then_some(requested),
+                    );
+                    let case = (declared, requested);
+                    let modal = requested != Push;
+                    assert_eq!(rows[0].modal_group, None, "{case:?}");
+                    assert_eq!(rows[1].presentation, requested, "{case:?}");
+                    assert_eq!(rows[1].modal_group, modal.then_some(detail), "{case:?}");
+                    assert_eq!(rows[1].order, u32::from(!modal), "{case:?}");
+                }
+            }
         }
     }
 

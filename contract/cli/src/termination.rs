@@ -1,4 +1,4 @@
-use crate::{sources::Sources, CompileError, Manifest, SourceMap};
+use crate::{sources::Sources, CompileError, CompileSession, Manifest, SourceMap};
 use contract_lower::{
     termination::{grouped, Check, Coverage, Finding, Stop, OUTLET_VISITS},
     Bound, CaptureSites, Site, Sites, LIST_STEP_LIMIT,
@@ -465,17 +465,19 @@ fn warnings(check: Check<'_>, (sites, sources): (&Sites, &Sources)) -> Vec<Findi
 }
 
 fn source_map(path: &Path, plan: &Plan) -> Result<SourceMap, String> {
-    let (mapped, map) = crate::compile_path_for_verification(path).map_err(|error| {
-        format!(
-            "The mapped compile failed. Resolve the diagnostic and run exact verify again. {error}"
-        )
-    })?;
-    if mapped.encode() != plan.encode() {
-        return Err(
-            "the app changed while locating termination warnings. Run exact verify again.".into(),
-        );
+    let encoded = plan.encode();
+    // The walked plan is the session's, which runs without a host, or that of a host's engine.
+    for mut session in [CompileSession::for_target(None), CompileSession::new()] {
+        let (mapped, map) = session.compile_path_for_verification(path).map_err(|error| {
+            format!(
+                "The mapped compile failed. Resolve the diagnostic and run exact verify again. {error}"
+            )
+        })?;
+        if mapped.encode() == encoded {
+            return Ok(map);
+        }
     }
-    Ok(map)
+    Err("the app changed while locating termination warnings. Run exact verify again.".into())
 }
 
 /// Request a source map if an unmapped list-step diagnostic fell back to

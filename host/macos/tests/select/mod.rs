@@ -51,6 +51,33 @@ const ROWS: &str = r#"      list virtualized=true height=100:
 "#;
 
 #[test]
+#[ignore = "changes controls under a pushed page in an offscreen AppKit window"]
+fn controls_changed_under_a_page_work_when_it_goes() {
+    exercise_covered("target/macos-covered-window", "");
+}
+
+#[test]
+#[ignore = "changes controls under a pushed page, with Core on a worker"]
+fn controls_changed_under_a_page_work_when_it_goes_on_a_worker() {
+    exercise_covered("target/macos-worker-covered", ROWS);
+}
+
+fn exercise_covered(out: &str, rows: &str) {
+    let app = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app": {"name": "Covered", "id": "org.example.covered"}}"#;
+    std::fs::write(app.path().join("app.json"), manifest).unwrap();
+    let source = [include_str!("covered.contract"), rows].concat();
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join(out),
+        "Covered",
+        include_str!("CoveredWindow.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "exercises the native pop-up with Core on a worker"]
 fn controlled_selection_on_a_worker() {
     let app = tempfile::tempdir().unwrap();
@@ -119,7 +146,7 @@ fn range_actions_follow_the_authored_step() {
 
 #[test]
 #[ignore = "builds a stepper and exercises native actions offscreen"]
-fn stepper_holds_at_its_last_step() {
+fn stepper_previews_while_held_and_saves_on_release() {
     let app = tempfile::tempdir().unwrap();
     std::fs::write(
         app.path().join("app.json"),
@@ -132,8 +159,10 @@ fn stepper_holds_at_its_last_step() {
   state perDay = 10
   state locked = false
   state log = ""
+  state previews = 0
   action choose(n: number):
     perDay = n
+    previews = previews + 1
   action commit(n: number):
     log = `${log}${n} `
   action lock:
@@ -143,6 +172,7 @@ fn stepper_holds_at_its_last_step() {
       input type="range" appearance="-exact-stepper" min=5 max=32 step=5 value=perDay input=choose change=commit disabled=locked aria-label="New cards"
       button "Lock" press=lock aria-label="Lock"
       text `${perDay}: ${log}`
+      text `Previews ${previews}`
 "#,
     )
     .unwrap();
@@ -151,6 +181,36 @@ fn stepper_holds_at_its_last_step() {
         &workspace_root().join("target/macos-stepper-window"),
         "Deck",
         include_str!("StepperWindow.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "chooses colours in the system panel over an offscreen window"]
+fn a_color_well_previews_while_open_and_saves_once() {
+    exercise_color("target/macos-color-window", false, "");
+}
+
+#[test]
+#[ignore = "chooses colours in the system panel, with Core on a worker"]
+fn a_color_well_previews_and_saves_on_a_worker() {
+    exercise_color("target/macos-worker-color", true, ROWS);
+}
+
+fn exercise_color(out: &str, worker: bool, rows: &str) {
+    let app = tempfile::tempdir().unwrap();
+    let manifest = serde_json::json!({
+        "app": {"name": "Tint", "id": "org.example.tint"},
+        "host": {"macos": {"workerEngine": worker}},
+    });
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    let source = [include_str!("color.contract"), rows].concat();
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join(out),
+        "Tint",
+        include_str!("ColorWindow.swift"),
         false,
     );
 }

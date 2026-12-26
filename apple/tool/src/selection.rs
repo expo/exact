@@ -17,6 +17,11 @@ use exact_scene::Role;
 use exact_schema::{ControlKind, NodeType, PropId, StyleId, StyleMask};
 include!("../../link_table.rs");
 
+/// A signed update may supply a computed delay absent from the bundled app.
+pub fn timer_delays(plan: &Plan, any_expression: bool) -> bool {
+    plan.has_timer_delays() || any_expression
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RequestFlag(pub(crate) bool);
 impl RequestFlag {
@@ -98,12 +103,12 @@ fn scan_required_links(units: &impl exact_plan::units::Units, origin: bool) -> R
                 }
                 Opcode::Call => match Stdlib::from_wire(args[0] as u8) {
                     Some(
-                        FormatDate | FormatDateRange | FormatDuration | FormatNumber | ToFixed
-                        | FormatDecimal | FormatDay,
+                        FormatDate | FormatDateRange | FormatDuration | RelativeTime | FormatNumber
+                        | ToFixed | FormatDecimal | FormatDay,
                     ) => format = true,
                     Some(
                         Frame | Measure | RangeFrame | ElementFromPoint | ElementsFromPoint
-                        | QuerySelectorAll | ScrollMetrics,
+                        | QuerySelectorAll | ScrollMetrics | LangOf,
                     ) => geometry = true,
                     _ => {}
                 },
@@ -335,6 +340,7 @@ pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
         || exact_core_link::plan_uses_alpha_shadow(plan)
         || control_label(plan)
         || menu_commands(plan)
+        || list_placement && icon_rows(plan)
         || selection_actions(plan)
         || marked_input(plan)
         || composition_end(plan)
@@ -344,7 +350,7 @@ pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
             exact_core_plan::paint::field(id.name()).is_some_and(|field| field.is_timeline())
         })
         || exact_core_plan::field_decorations(plan)
-        || !plan.reveal_actions().is_empty()
+        || !plan.result_actions().is_empty()
 }
 
 // MenuCommand is in the native catalogue. A shortcut alone has a standalone row.
@@ -360,6 +366,11 @@ pub fn menu_commands(plan: &Plan) -> bool {
                 })
             })
     })
+}
+
+/// Whether a button or link stands in the menu of the app's icon.
+pub fn icon_rows(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::plan_uses_menu_placement(plan, "dock")
 }
 
 /// Whether a button joins the selection menu of a field.
@@ -403,7 +414,8 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
         || exact_core_plan::uses_text_selection(plan)
         || exact_core_link::plan_uses_gradient(plan)
         || window_keys(plan)
-        || fields::content_insets(plan, NodeType::Text)
+        || fields::content_insets(plan, |node| node.node_type == NodeType::Text as u8)
+        || exact_core_plan::symbol_runs(plan)
         || exact_core_link::plan_uses_foreground_blur(plan)
         || plan
             .bindings
@@ -517,6 +529,10 @@ pub(crate) fn slider(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
 
 pub(crate) fn stepper(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
     !canvas && (all_controls || exact_core_plan::needs_stepper(plan))
+}
+
+pub(crate) fn color_well(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
+    !canvas && (all_controls || exact_core_plan::needs_color_well(plan))
 }
 
 /// Whether this UIKit product links `Switch.swift`.
@@ -1129,12 +1145,7 @@ pub fn appearance_effects(plan: &Plan) -> bool {
     visual_effects(plan) || snap(plan)
 }
 
-pub fn route_sheets(plan: &Plan) -> bool {
-    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
-    plan.routes
-        .iter()
-        .any(|r| matches!(r.presentation, Sheet | ModalOnCompact))
-}
+pub use exact_core_plan::route_sheets;
 
 /// An inspector attaches beside a page of a split. Without one it is only a sheet.
 pub fn attached_inspectors(plan: &Plan) -> bool {
@@ -1266,6 +1277,18 @@ pub fn appkit_viewport(plan: &Plan) -> bool {
 
 pub fn keyboard_geometry(plan: &Plan) -> bool {
     listens(plan, EventKind::Keyboardgeometrychange)
+}
+
+/// Whether a scroller can move the docked keyboard with the finger (`keyboardDismissMode`).
+pub(crate) fn keyboard_drag(plan: &Plan) -> bool {
+    let mode = PropId::KeyboardDismissMode;
+    plan.nodes.iter().any(|node| {
+        has_prop(plan, &node, mode)
+            && !matches!(
+                exact_core_plan::literal_text(plan, &node, mode),
+                Some("none" | "on-drag" | "on-drag-with-accessory")
+            )
+    })
 }
 
 fn reads_viewport(plan: &Plan, names: &[&str]) -> bool {

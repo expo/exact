@@ -282,6 +282,7 @@ pub(super) struct Display {
     placed: Option<crate::host::status::Placed>,
     #[cfg(feature = "tray")]
     pub(super) asks: std::collections::VecDeque<tray::Ask>,
+    pub(super) fill: Option<bool>,
     presented: Option<Painted>,
     typed: HashMap<u32, String>,
     scroll: HashMap<u32, f32>,
@@ -322,6 +323,9 @@ impl Backend for Device {
     fn take_ask(&mut self) -> Option<tray::Ask> {
         self.view.asks.pop_front()
     }
+    fn take_screen(&mut self) -> Option<bool> {
+        self.view.fill.take()
+    }
 
     fn stale(&self) -> bool {
         self.view.dirty
@@ -345,9 +349,7 @@ impl Backend for Device {
                 self.session.engine.0.deliver(&capability, reply);
             });
         }
-        self.session.pump();
-        while self.session.engine.0.run() != Verdict::Idle {}
-        self.session.post_released();
+        turn(&mut self.session);
         #[cfg(any(feature = "script", feature = "notifications"))]
         if let Some(calls) = &mut self.calls {
             use exact_engine_api::Calls;
@@ -402,6 +404,13 @@ impl Backend for Device {
         });
         drain(closing, events)
     }
+}
+
+/// Deliver the store's answers, run the engine, and post the edits and reads that it released.
+fn turn(session: &mut Started<Local>) {
+    session.pump();
+    while session.engine.0.run() != Verdict::Idle {}
+    session.post_released();
 }
 
 pub(super) fn drain<
@@ -526,19 +535,20 @@ impl Display {
     }
 
     pub(super) fn update(&mut self, engine: &mut Collecting) -> Result<(), String> {
+        for command in engine.take_host_commands(None) {
+            use exact_core_engine::HostCommand::*;
+            match command {
+                #[cfg(feature = "tray")]
+                FocusWindow => self.asks.push_back(tray::Ask::Show),
+                #[cfg(feature = "tray")]
+                HideWindow => self.asks.push_back(tray::Ask::Hide),
+                Fullscreen(full) => self.fill = Some(full),
+                _ => {}
+            }
+        }
         #[cfg(feature = "tray")]
-        {
-            use exact_core_engine::HostCommand::{FocusWindow, HideWindow};
-            for command in engine.take_host_commands(None) {
-                self.asks.extend(match command {
-                    FocusWindow => Some(tray::Ask::Show),
-                    HideWindow => Some(tray::Ask::Hide),
-                    _ => None,
-                });
-            }
-            if engine.take_window_close() {
-                self.asks.push_back(tray::Ask::Close);
-            }
+        if engine.take_window_close() {
+            self.asks.push_back(tray::Ask::Close);
         }
         if !self.held && self.revision.is_none() {
             #[cfg(feature = "commands")]

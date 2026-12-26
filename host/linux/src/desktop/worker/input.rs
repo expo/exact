@@ -5,6 +5,8 @@ use exact_core_plan::lists::program::{RowKey, Snapshot, Visit};
 pub(in crate::desktop) struct Port {
     pub extent: (i32, i32),
     pub hide_bars: bool,
+    /// The content starts at its right edge and continues to the left.
+    pub leftward: bool,
     pub joins_press: bool,
     pub quiet: Option<(f64, f64)>,
     pub rows: Option<(i32, i32)>,
@@ -138,6 +140,8 @@ pub(in crate::desktop) enum Action {
     Reminder(String),
     Presented(u64),
     Appearance(appearance::System),
+    /// Whether the window fills its display.
+    Screen(bool),
     Image(String, u64, raster::Loaded),
     Wake,
     #[cfg(feature = "origin")]

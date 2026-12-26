@@ -299,6 +299,7 @@ pub(super) struct SwiftHooks {
     pub spaced_fields: bool,
     pub field_input: bool,
     pub field_keys: bool,
+    pub key_releases: bool,
     /// A canvas opens the software keyboard.
     pub canvas_keyboard: bool,
     pub shortcuts: bool,
@@ -307,6 +308,10 @@ pub(super) struct SwiftHooks {
     pub popover_anchor: bool,
     pub background_layers: bool,
     pub menu_commands: bool,
+    /// The page lists rows in the menu of the app's icon.
+    pub icon_rows: bool,
+    /// `host.ios.infoPlist` gives that menu items of its own.
+    pub icon_items: bool,
     pub button_hints: bool,
     pub textarea: bool,
     pub field_selection: bool,
@@ -333,6 +338,7 @@ pub(super) struct SwiftHooks {
     pub vectors: bool,
     /// The system colours that the drawings name, as their records number them.
     pub vector_colours: std::collections::BTreeSet<u8>,
+    pub vector_motion: bool,
     /// The system colours that the backgrounds of boxes name.
     pub background_colours: std::collections::BTreeSet<u8>,
     pub hrefs: bool,
@@ -360,6 +366,7 @@ pub(super) struct SwiftHooks {
     pub live_options: bool,
     pub slider: bool,
     pub stepper: bool,
+    pub color_well: bool,
     pub slider_text: bool,
     pub slider_neutral: bool,
     pub switch_control: bool,
@@ -390,6 +397,7 @@ pub(super) struct SwiftHooks {
     pub context_events: bool,
     pub visual_effects: bool,
     pub snap: bool,
+    pub scrolls_left: bool,
     pub document_head: bool,
     pub test_identifiers: bool,
     pub scene_content: bool,
@@ -426,6 +434,8 @@ pub(super) struct SwiftHooks {
     pub worlds: bool,
     pub world_selector: String,
     pub contact_surfaces: Vec<String>,
+    pub surfaces: bool,
+    pub surface_events: bool,
     pub sdui: bool,
     pub canvas_field_events: bool,
     pub resident: bool,
@@ -453,6 +463,7 @@ pub(super) struct SwiftHooks {
     pub ibex_carrier: bool,
     pub app_http: bool,
     pub app_upload: bool,
+    pub app_download: bool,
     pub delivery: DeliveryHooks,
     /// The sign-in hooks of an app whose manifest signs in, for its callback (`auth.rs`).
     pub auth: Option<String>,
@@ -813,9 +824,10 @@ struct HistoryPop {
             self.images, "refreshImages()";
             self.hover, "updateHover(_ view: UIView, _ node: ExactSceneNode)";
             self.visual_effects, "applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>)";
-            self.shortcuts, "updateShortcutMenu(_ revision: Revision, _ whole: Bool, _ generations: [UInt32], _ rootsChanged: Bool, _ reordered: [UInt32])" =>
-                swift(self.menu_commands, "updatePlacedCommands(self, revision, whole || rootsChanged || !reordered.isEmpty || !generations.isEmpty)",
-                    "if whole || !generations.isEmpty || revision.tableMask & (1 << SceneTable.shortcut.rawValue) != 0, usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() }");
+            self.shortcuts || self.icon_rows, "updateShortcutMenu(_ revision: Revision, _ whole: Bool, _ generations: [UInt32], _ rootsChanged: Bool, _ reordered: [UInt32])" =>
+                &[swift(self.menu_commands, "updatePlacedCommands(self, revision, whole || rootsChanged || !reordered.isEmpty || !generations.isEmpty)",
+                    swift(self.shortcuts, "if whole || !generations.isEmpty || revision.tableMask & (1 << SceneTable.shortcut.rawValue) != 0, usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() }", "")),
+                  swift(self.icon_rows, "\n    updateIconMenu(self, revision, whole)\n ", "")].concat();
             self.document_head, "presentDocumentTitle()";
             self.document_head, "updateDocumentTitle(contextChanged: Bool, revision: Revision)";
             self.accessibility, "presentAccess(_ view: UIView, _ id: UInt32, inert: @autoclosure () -> Bool? = nil)";
@@ -845,6 +857,8 @@ struct HistoryPop {
             self.scroll && self.viewport, "rememberFloatingSearch(_ field: UITextField)";
             self.scene_admission_acceptance && self.viewport, "captureViewportFrame(_ revision: UInt64)";
         }
+        // A page can hear keys without a field.
+        out.when(self.field_keys && !self.key_releases, "  @inline(__always) func releaseKey(_ node: UInt32, _ generation: UInt32, _ record: @autoclosure () -> String) {}\n  @inline(__always) static func releaseKeysWhenInactive(_ window: KeyWindow) -> NSObjectProtocol? { nil }\n");
         if self.field {
             out.when(!self.spaced_fields, "  @inline(__always) func applyFieldSpacing(_ field: UITextField, _ id: UInt32) {}\n");
             let _ = writeln!(
@@ -871,7 +885,8 @@ struct HistoryPop {
     runPosted(activation: true)
   "#);
             }
-            out.when(self.field_keys, "  func clearTextInputHeldKeys(_ id: UInt32) { heldKeys = heldKeys.filter { $0.value != id } }\n");
+            // The release still belongs to a field that loses its focus while the key is down.
+            out.when(self.field_keys && !self.key_releases, "  func clearTextInputHeldKeys(_ id: UInt32) { heldKeys = heldKeys.filter { $0.value.node != id } }\n");
             if self.development {
                 out.push_str("  func clearTextInputPrivateCapture(_ id: UInt32) { privateFieldCaptures.remove(id) }\n");
                 swift_sources! { out;

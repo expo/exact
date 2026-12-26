@@ -36,6 +36,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "press",
     "reveal",
     "search",
+    "title",
 ];
 
 fn swift_files(folder: &str) -> Vec<std::path::PathBuf> {
@@ -198,6 +199,7 @@ fn swift_files_are_formatted() {
         "auth/swift",
         "account-origin/swift",
         "row-raster",
+        "selection",
         "image-pipeline",
         "video",
         "native-views",
@@ -793,7 +795,6 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     let vec_host = read("vectors/Host.swift");
     let vec_view = read("vectors/swift/VectorView.swift");
     let recycle = include_str!("../swift/RowRecycle.swift");
-    let scopes = include_str!("../swift/ColourScopes.swift");
     assert!(glyph.contains("wireString = \"\""));
     assert!(!vec_host.contains("wire.hashValue"));
     assert!(vec_host.contains("var interactiveScrub = false"));
@@ -802,8 +803,6 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(recycle.contains("var colour = UIColor.label"));
     assert!(recycle.contains("if label.textColor != colour { label.textColor = colour }"));
     assert!(recycle.contains("layer.maskedCorners = ["));
-    assert!(recycle.contains("resetPooledLayerScope(layer)"));
-    assert!(scopes.contains("func resetPooledLayerScope(_ layer: CALayer)"));
     assert!(button.contains("button.slop = .zero"));
 
     // 10. ImageLoader, ImageView, ImageDecodeScheduler, ImageDiskCache, VideoView, Wake.
@@ -893,7 +892,8 @@ struct UIWindowScene {}
 typealias UIScene = UIWindowScene
 func makeWindowScreen(_ scene: UIWindowScene) -> ScreenController { ScreenController() }
 struct Context { let url: URL }
-struct Options { let userActivities: [NSUserActivity]; let urlContexts: [Context] }
+struct Options { let userActivities: [NSUserActivity]; let urlContexts: [Context]; let row: String? }
+func quickActionLocation(_: ScreenController, _ options: Options) -> String? { options.row }
 struct Session { let stateRestorationActivity: NSUserActivity? }
 func freshWindowLocation(_ controller: ScreenController) -> String { "/gallery?x=1#top" }
 final class ScreenController: UIViewController {
@@ -927,12 +927,13 @@ struct Scene {
   }
   func connect(_ urls: [String] = [], _ activity: NSUserActivity? = nil,
                saved: NSUserActivity? = NSUserActivity(activityType: "saved"),
+               row: String? = nil,
                at expected: String = "exact3:///", restore: Bool = true,
                check: (ScreenController) -> Void = { _ in }) {
     let scene: Any = UIWindowScene()
     let session = Session(stateRestorationActivity: saved)
     let options = Options(userActivities: [activity].compactMap { $0 },
-                          urlContexts: urls.map { Context(url: URL(string: $0)!) })
+                          urlContexts: urls.map { Context(url: URL(string: $0)!) }, row: row)
     CONNECT
     precondition(controller.location == expected, "expected \(expected), got \(controller.location)")
     let delegate = Scene(window: Window(rootViewController: controller))
@@ -983,6 +984,7 @@ struct Scene {
     connect([], activity, at: "/window?x=2#state", restore: false) { roundTrip($0, rooted: true) }
     activity.userInfo = nil
     connect([], activity, at: "/", restore: false)
+    connect(row: "/review", at: "/review", restore: false)
     connect(["callback:///done"])
     connect(["exact3:///a", "exact3:///b"])
     UIApplication.shared.delegate = AppDelegate()

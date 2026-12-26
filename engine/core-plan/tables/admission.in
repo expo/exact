@@ -42,6 +42,8 @@ admission! {
         NavigationInitialDetent,
         NavigationHistory,
         TypeSelect,
+        // No native field turns off writing suggestions.
+        WritingSuggestions,
     }
     native_readers {
         (1, [Autocapitalize, Autocomplete, Autocorrect, EnterKeyHint, InputMode, Markup, Maxlength, Multiple, Spellcheck, SmartQuotes, SmartDashes, TextReplacement]),
@@ -260,7 +262,6 @@ admission! {
         ("style.stroke_linecap", Metadata),
         ("style.stroke_linejoin", Metadata),
         ("style.stroke_dasharray", Metadata),
-        ("style.stroke_dashoffset", Metadata),
         ("style.stroke_miterlimit", Metadata),
         ("style.fill_rule", Metadata),
         ("style.clip_rule", Metadata),
@@ -322,6 +323,7 @@ admission! {
         ("resources.each", Metadata),
         ("routes.render.client", Metadata),
         ("routes.render.build", Metadata),
+        ("routes.render.cached", Metadata),
         ("routes.render.request", Metadata),
         ("routes.pages", Metadata),
         ("routes.pages_args", Metadata),

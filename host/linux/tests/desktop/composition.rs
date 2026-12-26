@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "length.rs"]
 mod length;
+#[path = "sideways.rs"]
+mod sideways;
 
 fn note() -> Host<(), impl Http> {
     let plan = contract::compile(
@@ -341,6 +343,40 @@ fn mounted_field(c: &Control, tx: mpsc::Sender<Action>) -> (Native, Widget) {
 
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
+fn seeded_field_font_size_changes_without_an_edit() {
+    let mut frames = replies(note(), [Action::End]);
+    for multiline in [false, true] {
+        let c = frames[0]
+            .controls
+            .iter_mut()
+            .find(|c| c.kind == Kind::Field && c.multiline == multiline)
+            .unwrap();
+        let (tx, rx) = mpsc::channel();
+        let (mut native, editor) = mounted_field(c, tx);
+        let window = Window::builder().child(&native.widget).build();
+        window.present();
+        editor.grab_focus();
+        let mut size = |font| {
+            c.font = font;
+            native.apply(c, 0, &mut Default::default());
+            wait_for_editor_frame(&window);
+            let font = editor.pango_context().font_description().unwrap();
+            (font.is_size_absolute(), font.size())
+        };
+        let theme = size(None);
+        for px in [18, 32] {
+            // The label's size is absolute too, so a field matches the text beside it.
+            let want = (true, px * gtk4::pango::SCALE);
+            assert_eq!(size(Some(px as f32)), want, "multiline={multiline}");
+        }
+        assert_eq!(size(None), theme, "multiline={multiline}");
+        assert!(rx.try_iter().all(|a| !matches!(a, Action::Edit(..))));
+        window.close();
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
 fn seeded_composition_submit_follows_the_current_hint() {
     let mut frames = replies(note(), [Action::End]);
     let field = frames[0]
@@ -423,6 +459,7 @@ fn seeded_sticky_caret_reveals_the_active_line_on_input_only() {
         scroll.apply(&Port {
             extent: (320, 600),
             hide_bars: true,
+            leftward: false,
             joins_press: true,
             quiet: None,
             program: None,
@@ -526,6 +563,7 @@ fn seeded_windowed_caret_tracks_the_displayed_rows_and_ignores_app_writes() {
     let port = |rows| Port {
         extent: (960, 1200),
         hide_bars: true,
+        leftward: false,
         joins_press: true,
         quiet: None,
         program: None,
@@ -675,6 +713,7 @@ fn seeded_candidate_location_follows_composing_fields_through_scroll() {
         scroll.apply(&Port {
             extent: (640, 720),
             hide_bars: true,
+            leftward: false,
             joins_press: true,
             quiet: None,
             program: None,
@@ -1205,6 +1244,7 @@ fn seeded_held_row_keeps_wheel_travel_when_focus_leaves() {
     list.apply(&Port {
         extent: (320, 1600),
         hide_bars: true,
+        leftward: false,
         joins_press: true,
         quiet: None,
         program: None,

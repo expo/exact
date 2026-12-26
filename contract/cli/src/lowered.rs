@@ -7,13 +7,14 @@ use super::*;
 use crate::cx::CompileCx;
 use contract_lower::{ComponentTier, DeclaredView, LowerOptions, LoweredPlan};
 use contract_syntax::ModuleKind;
+use exact_module_schema::local::{bind_provider, clipboard};
 use exact_plan::collection::{Admission, CollectionPlan, SERVED_PAGED_DIGEST};
 use std::collections::BTreeMap;
 
 mod host_checks;
 mod selected;
 pub(crate) use host_checks::word;
-use host_checks::{selection_actions, sidebar_tabs};
+use host_checks::{icon_rows, selection_actions, sidebar_tabs};
 pub(crate) use selected::CheckedSelection;
 use selected::{compile_loaded_lowered_with_holes, declare_inferred_types};
 
@@ -111,11 +112,26 @@ pub(crate) fn compile_path_warned_inline(
     .map(ordinary)
 }
 
-/// Whether an authored test can answer this operation of an Exact package.
-pub fn answers_in_tests(package: &str, request: &str) -> bool {
+/// Whether an authored test can answer this operation of an Exact package. Contract compiles
+/// `writeText` to a command, which a session runs itself.
+pub fn answers_in_tests(package: &str, operation: &str, request: &str) -> bool {
     package.starts_with("@exact/")
-        && package != "@exact/clipboard"
+        && (package, operation) != (clipboard::PACKAGE_ID, clipboard::WRITE_TEXT)
         && request.starts_with("schema:")
+}
+
+/// No package runs without a host, so its calls wait on the session's call carrier.
+/// Unit commands need a private mutation to receive a test reply.
+/// `selected` is the program without the arms of other platforms, when there are any.
+fn carry_package_calls(file: &mut File, selected: Option<&mut File>) {
+    let selected = selected.into_iter().flat_map(|file| &mut file.modules);
+    for m in file.modules.iter_mut().chain(selected) {
+        if answers_in_tests(&m.package, &m.declared, &m.request)
+            && !matches!(m.kind, ModuleKind::Event | ModuleKind::Surface)
+        {
+            bind_provider(m);
+        }
+    }
 }
 
 enum PathMode<'a> {
@@ -153,15 +169,7 @@ fn compile_path_lowered(
     let compiled = loaded.and_then(|mut file| {
         let hostless = cx.authored_test || capture == CaptureSites::Verification;
         if hostless && file.collections().is_empty() {
-            // No package runs without a host, so its calls wait on the session's call carrier.
-            // Unit commands need a private mutation to receive a test reply.
-            for m in &mut file.modules {
-                if answers_in_tests(&m.package, &m.request)
-                    && !matches!(m.kind, ModuleKind::Event | ModuleKind::Surface)
-                {
-                    m.package.insert_str(0, "local/");
-                }
-            }
+            carry_package_calls(&mut file, sources.selected.as_deref_mut());
         }
         let warned = warned.is_some().then_some(&mut own);
         // A language check runs before the selected host admits collections and streams.
@@ -169,8 +177,8 @@ fn compile_path_lowered(
             PathMode::Compile(tier) => (tier, false, None),
             PathMode::Check(checked) => (ComponentTier::Frames, true, Some(&mut checked.holes)),
         };
-        sources.allow_web_options = checking;
         let host = cx.page_target.clone();
+        sources.allow_web_options = checking || cx.authored_test && host.as_deref() == Some("web");
         let target = (capture, surfaces, profile, checking, tier, host.as_deref());
         compile_loaded_lowered_with_holes(
             cx,
@@ -265,7 +273,11 @@ pub(crate) fn compile_publication_in(
     })?;
     let mut own = Vec::new();
     let collect = warned.is_some().then_some(&mut own);
-    let compiled = loaded.and_then(|(file, mut sources)| {
+    let compiled = loaded.and_then(|(mut file, mut sources)| {
+        // Preflight refuses the package calls that any other target cannot run beside a collection.
+        if cx.authored_test && matches!(target, None | Some("web")) {
+            carry_package_calls(&mut file, sources.selected.as_deref_mut());
+        }
         if let Some(snapshot) = &mut cx.diagnostic_sources {
             snapshot.extend(
                 sources
@@ -383,6 +395,7 @@ fn compile_loaded_once(
     crate::search_controls::check(&file, host)
         .and_then(|()| selection_actions(&file, host))
         .and_then(|()| sidebar_tabs(&file, host))
+        .and_then(|()| icon_rows(&file, host))
         .and_then(|()| crate::text_ranges::refuse(&file, host))
         .map_err(|e| vec![sources.resolve(e.into())])?;
     if let Some(host) = host.filter(|h| *h != "web") {
@@ -402,8 +415,8 @@ fn compile_loaded_once(
             return Err(vec![sources.resolve(error.into())]);
         }
     }
-    if let Some(target @ ("ios" | "macos" | "android" | "linux")) = host {
-        if target == "linux" || file.collections().is_empty() {
+    if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web")) = host {
+        if matches!(target, "linux" | "web") || file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
         }
     }
@@ -599,6 +612,7 @@ fn compile_loaded_once(
     }
     let strings = strings::load_with_manifest(&app_root, manifest).map_err(joined)?;
     let checking = holes_out.is_some();
+    let answers = host.or(sources.hostless.then_some("web"));
     let finish = |plan: &mut Plan| -> Result<(), Vec<CompileError>> {
         if matches!(
             host,
@@ -701,7 +715,7 @@ fn compile_loaded_once(
                 return Err(vec![sources.resolve(err.into())]);
             }
         }
-        if let Some(target) = host {
+        if let Some(target) = answers {
             plan.bind_page_target(target)
                 .map_err(|why| invalid_manifest(why.to_owned(), path))?;
         }
@@ -1172,11 +1186,16 @@ fn compile_file_as_shared<'a>(
     }
     let analysis = contract_analyze::check_all(&checked);
     let mut lower_warnings = Vec::new();
-    let platform = exact_plan::page::PLATFORMS
-        .into_iter()
-        .find(|&p| Some(p) == host);
+    let known = |host: Option<&str>| {
+        let mut platforms = exact_plan::page::PLATFORMS.into_iter();
+        platforms.find(|&p| Some(p) == host)
+    };
+    let platform = known(host);
+    let named_host = known(host.or(cx.page_target.as_deref()));
     let mut lower_options = LowerOptions {
         shortcut_platform: platform,
+        named_host,
+        hostless: cx.hostless,
         android_target: host == Some("android"),
         ios_target: host == Some("ios"),
         web_target,
@@ -1270,8 +1289,28 @@ fn compile_file_as_shared<'a>(
             Err(with_lint(symbols::authored_action_hints(file, all)))
         }
     };
+    let calls = std::mem::take(&mut captured.unnamed_calls);
+    let included = |mut error: CompileError| {
+        if let (Some(element), Some(calls)) = (
+            contract_lower::undescribed(&error.id),
+            calls.get(&error.span),
+        ) {
+            let call = |&span| RelatedLocation {
+                span,
+                file: None,
+                note: format!("This call includes the {element}"),
+            };
+            error.related = calls.iter().map(call).collect();
+        }
+        error
+    };
+    let result = result.map_err(|errors| errors.into_iter().map(included).collect());
     if let Some(warned) = warned {
-        warned.extend(lower_warnings.into_iter().map(CompileError::warning));
+        warned.extend(
+            lower_warnings
+                .into_iter()
+                .map(|e| included(CompileError::warning(e))),
+        );
     }
     if let (Some(key), Ok((LoweredPlan::Ordinary(plan), sites))) = (cache_key, &result) {
         if let (Some(cache), Some(reads)) = (cx.cache.as_deref_mut(), captured.reads.take()) {
@@ -1293,11 +1332,4 @@ fn compile_file_as_shared<'a>(
         ret.keep(file, &held, mapped, checked);
     }
     result
-}
-
-/// Lower one-shot module operations onto the test session's call carrier.
-pub fn compile_path_for_authored_test(path: &Path) -> Result<(Plan, SourceMap), CompileError> {
-    let mut cx = CompileCx::empty();
-    cx.authored_test = true;
-    compile_path_mapped_in(&mut cx, path)
 }

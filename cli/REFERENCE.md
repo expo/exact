@@ -4888,12 +4888,14 @@ Its result, when it passes:
 ```text
 exact test: Run Contract tests in fresh sessions.
 
-Usage: exact test [host] [file]...
+Usage: exact test [host] [file]... [--target <string>]...
 
 Reports failures, replies and checkpoints.
 
 Hosts: web; optional (with none, runs hostless).
 Target: <file>, optional. Test or component files or folders (default app.test.contract).
+Arguments:
+  --target <string>  optional. Run as ios, macos, tvos, android, web, linux or windows. Repeatable.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: none. Cancellation: instant.
@@ -4952,6 +4954,10 @@ Its result, when it passes:
             "type": "array"
           },
           "name": {
+            "type": "string"
+          },
+          "platform": {
+            "description": "The platform that --target names.",
             "type": "string"
           },
           "unknown": {

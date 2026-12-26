@@ -183,6 +183,7 @@ pub(crate) struct Motion {
     photo_geometry: bool,
     photo_release: bool,
     percent_knee: bool,
+    cancel_press: bool,
 }
 
 impl Motion {
@@ -404,7 +405,7 @@ impl Motion {
 
     fn admit(plan: &Plan, census: &mut crate::census::Census) -> Self {
         use crate::{diagnostic, plan::bindings, regions};
-        use exact_core_plan::presentation::{has_gesture, percent_knees};
+        use exact_core_plan::presentation::{cancels_presses, has_gesture, percent_knees};
         use exact_core_plan::BindingKey;
         use EventKind as E;
 
@@ -462,6 +463,7 @@ impl Motion {
         }
         motion.surface |= motion.photo_geometry || motion.photo_release;
         motion.percent_knee = motion.surface && percent_knees(plan);
+        motion.cancel_press = motion.surface && plan.strings.iter().any(cancels_presses);
         motion.wasm |= motion.reorder || motion.surface;
         motion
     }
@@ -485,6 +487,8 @@ impl Motion {
                 !plan.disabled_fieldsets().is_empty(),
             );
             for (choice, selected) in [
+                // Inside choices of `surface` and `percent`.
+                ("knee", motion.cancel_press),
                 ("surface", motion.surface),
                 ("photo", motion.photo_geometry),
                 ("sections", sections),

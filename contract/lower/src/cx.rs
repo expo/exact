@@ -28,11 +28,20 @@ pub enum StopMode {
     FirstRefusal,
 }
 
+/// The platform whose shortcut labels a plan without a host gives. No browser reports a keyboard, so
+/// `Mod` is Control as on one that is not Apple's.
+pub const HOSTLESS_KEYBOARD: &str = "linux";
+
 /// Optional controls passed into a lowering run (`LLP 1243.003` D1).
 #[derive(Clone, Default)]
 pub struct LowerOptions {
     /// The explicit publication target, absent for portable plans.
     pub shortcut_platform: Option<&'static str>,
+    /// The host that a check or a build names. Also set for the compile of the whole program,
+    /// which has no publication target.
+    pub named_host: Option<&'static str>,
+    /// The plan runs without a host, so nothing in it may depend on the machine that compiles it.
+    pub hostless: bool,
     /// True only for an explicit Android publication or check.
     pub android_target: bool,
     /// True only for an explicit iOS publication or check.
@@ -81,6 +90,8 @@ pub struct LowerCapture {
     pub reads: Option<LowerReads>,
     /// The task of each `timer_delays` row of the plan, in order.
     pub delays: Vec<contract_syntax::Task>,
+    /// The calls that include each image and dialog that has no name.
+    pub unnamed_calls: BTreeMap<Span, Vec<Span>>,
 }
 
 /// Inputs read during lowering, after source and manifest loading.
@@ -142,17 +153,24 @@ impl LowerReads {
 #[derive(Default)]
 pub(crate) struct LowerCx {
     pub shortcut_platform: Option<&'static str>,
+    pub named_host: Option<&'static str>,
+    pub hostless: bool,
     pub android_target: bool,
     pub ios_target: bool,
     pub web_target: bool,
     pub native_scene: bool,
     pub reserve_literals: bool,
+    /// The alerts whose first text is their name on this target.
+    pub titled_alerts: std::collections::BTreeSet<Span>,
+    pub unnamed_calls: BTreeMap<Span, Vec<Span>>,
     pub style_cache: std::cell::RefCell<StyleValidationCache>,
     /// Resolved icons for this design, and the targets the app ships.
     pub icons: Vec<ResolvedIcon>,
     pub icon_paths: Option<Vec<PathBuf>>,
     /// The files lowering read ([`LowerCapture::reads`]), when recorded.
     pub reads: Option<LowerReads>,
+    /// The manifest's `lang`.
+    pub page_language: Option<String>,
     /// Shipped targets for the app being lowered.
     pub targets: Vec<IconTarget>,
     /// Icons named by literal sources, and whether any `symbol:` source was computed.
@@ -222,6 +240,8 @@ impl LowerCx {
     pub(crate) fn from_options(options: LowerOptions) -> Self {
         Self {
             shortcut_platform: options.shortcut_platform,
+            named_host: options.named_host,
+            hostless: options.hostless,
             android_target: options.android_target,
             ios_target: options.ios_target,
             web_target: options.web_target,
@@ -268,6 +288,7 @@ impl LowerCx {
             design_scan: self.design_scan.take(),
             framing_census: self.framing_census.take(),
             delays: std::mem::take(&mut self.delays),
+            unnamed_calls: std::mem::take(&mut self.unnamed_calls),
         }
     }
 }

@@ -245,7 +245,7 @@ impl SwiftHooks {
             };
             let _ = writeln!(
                 out,
-                "@MainActor @inline(__always) func resetRecycledSelectHook(_ view: SessionView, _ child: UIView) {{ view.resetRecycledSelect(child)\n{reset} }}\n                 extension SessionView {{ @discardableResult func deliverSelectValue(_ id: UInt32, _ value: String, completion: ((Bool) -> Void)? = nil) -> Bool {{ guard let session, let snapshot, let n = snapshot.node(id), snapshot.acceptsTarget(id, generation: n.generation), n.flags & SceneFlag.disabled == 0 else {{ return false }}; let target = ExactSceneTarget(revision: snapshot.header.revision, node: n.node, generation: n.generation); {deliver}\n  }} }}"
+                "@MainActor @inline(__always) func resetRecycledSelectHook(_ view: SessionView, _ child: UIView) {{ (child as? SceneSelect)?.removeOptions()\n{reset} }}\n                 extension SessionView {{ @discardableResult func deliverSelectValue(_ id: UInt32, _ value: String, completion: ((Bool) -> Void)? = nil) -> Bool {{ guard let session, let snapshot, let n = snapshot.node(id), snapshot.acceptsTarget(id, generation: n.generation), n.flags & SceneFlag.disabled == 0 else {{ return false }}; let target = ExactSceneTarget(revision: snapshot.header.revision, node: n.node, generation: n.generation); {deliver}\n  }} }}"
             );
         }
         enum Face {
@@ -264,6 +264,7 @@ impl SwiftHooks {
             (self.select_control, "select", "Select", system, Control),
             (self.switch_control, "switch", "Switch", Some(""), Control),
             (self.file_picker, "file", "FilePicker", None, Picker),
+            (self.color_well, "color", "ColorWell", None, Picker),
             (self.date_picker.day, "date", "DatePicker", None, Picker),
             (self.date_picker.time, "time", "TimePicker", None, Picker),
             (

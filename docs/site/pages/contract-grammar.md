@@ -136,14 +136,14 @@ Write tests (`test`) and top-level properties (`always`, `after` and `never`) in
 ### use
 
 ```text
-use      = "use" ( names | "{" names "}" ) "from" STRING [ "by" "platform" ] NL ;
-names    = use-name { "," use-name } [ "," ] ;
+use      = "use" ( names | "{" names [ "," ] "}" ) "from" STRING [ "by" "platform" ] NL ;
+names    = use-name { "," use-name } ;
 use-name = NAME [ "as" NAME ] ;
 ```
 
 `use Card, Row as ListRow from "./parts.contract"` brings in declarations from another file. The specifier is a relative `.contract` path, a built-in `exact:` module (`exact:content`, `exact:motion`) or a package name. A TypeScript or JSON file cannot be imported (`contract-no-imports`): call its exports as a [source](typescript.md), or read a JSON file with [`data`](#data).
 
-With `by platform` at the end of the line, a build for iOS reads `parts.ios.contract` when it exists beside `parts.contract`. Both files declare each name in the line, with the same props, parameters, results, fields and values (`contract-use-interface`). See [Give a platform its own styles](styles.md#give-a-platform-its-own-styles).
+With `by platform` at the end of the line, a build for iOS reads `parts.ios.contract` when it exists beside `parts.contract`. `parts.contract` must exist, and its path must start with `./` or `../`. Both files declare each name in the line, with the same props, callbacks, slots, parameters, results, fields and values (`contract-use-interface`). See [Use another file on one platform](contract.md#use-another-file-on-one-platform) and [Give a platform its own styles](styles.md#give-a-platform-its-own-styles).
 
 ### type and enum
 
@@ -381,7 +381,7 @@ color-profile = "color-profile" "--" NAME row ;
   Linux and Windows refuse `sound` declarations and these commands, as do iOS and macOS apps with `worlds` or a `collection`, iOS apps with a `canvas` drawer, and the shared and prebuilt iOS hosts. To hear declared sounds on iOS, [build a standalone app](platforms/ios.md#build-a-standalone-simulator-app). Installed Android toolchains and the Windows builder refuse them too, so build the Android app from a source checkout or [install the audio module](../../@main/modules/AUTHORING.md#schedule-short-sounds).
 - `timeline Beat` names an animation clock. The compiler reads `animation-timeline=Beat` as `-exact-clock(Beat)`. All five hosts refuse that clock. The web accepts [CSS scroll and view timelines](../../@main/web/ELEMENTS-AND-STYLES.md) such as `animation-timeline="--feed"`, `animation-timeline="scroll()"` and `animation-timeline="view()"`. On iOS, give the scroller a name with `scroll-timeline="--feed y"` and set `animation-timeline="--feed"` on the animated view.
 - `decoration` [colours a range](#decorations) in a plain `textarea` on iOS.
-- `atom` shows part of a text as an inline label. On iOS and macOS a [`textarea` or a Markdown `text`](#atoms) draws it. So does the web, in a [`textarea`](../../@main/web/DATA.md#edit-plain-text-with-mentions) or a [Markdown `text`](../../@main/web/DATA.md#open-something-from-a-label-in-a-message). It takes `prefix="@"`, or `link="user:"` or `link="relative"` with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. The web takes an atom's colours from `atomFaces` and refuses style rows on the declaration.
+- `atom` shows part of a text as an inline label. On iOS and macOS a [`textarea` or a Markdown `text`](#atoms) draws it, and on Android a Markdown `text`. So does the web, in a [`textarea`](../../@main/web/DATA.md#edit-plain-text-with-mentions) or a [Markdown `text`](../../@main/web/DATA.md#open-something-from-a-label-in-a-message). It takes `prefix="@"`, or `link="user:"` or `link="relative"` with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. The web takes an atom's colours from `atomFaces` and refuses style rows on the declaration.
 - `color-profile` registers an ICC profile with `src="assets/…"` and optional `rendering-intent` (`"relative-colorimetric"`, `"absolute-colorimetric"`, `"perceptual"` or `"saturation"`).
 
 ### decorations
@@ -414,7 +414,7 @@ Other targets require you to omit `decorations`. A single-line `input` and a Mar
 
 ### atoms
 
-In a standalone iOS or Mac app, a `text` or a `textarea` with `markup="markdown"` can show a link or a token as a pill with an icon and a label of its own. Name the declared kinds in `atoms`, and pass `atomFaces` one record for each token that needs more than the link's text.
+In a standalone iOS, Mac or Android app, a `text` with `markup="markdown"` can show a link or a token as a pill with an icon and a label of its own. On iOS and macOS a `textarea` can too. Name the declared kinds in `atoms`, and pass `atomFaces` one record for each token that needs more than the link's text.
 
 ```contract
 atom rank link="rank:" padding-inline="0" background-color="transparent" -exact-icon-size="0.9em" gap="0"
@@ -426,23 +426,23 @@ component App:
     text "Food [1](rank:key)" markup="markdown" atoms="rank" atomFaces=faces
 ```
 
-| `AtomFace` field | On iOS and macOS |
+| `AtomFace` field | On iOS, macOS and Android |
 | --- | --- |
 | `source` | The whole token as the Markdown writes it. Equal tokens share a face. |
 | `label` | The text in the pill. `""` keeps the link's own text. |
 | `icon` | An image source, or `""` for none. A symbol takes the label's colour. A picture keeps its own colours, and the pill holds its place while it loads. |
 | `color`, `backgroundColor` | An sRGB colour, a `light-dark()` pair or a fixed theme colour. `""` keeps the declaration's colour. |
 | `direction` | `"ltr"`, `"rtl"` or `""` for the direction of the line. |
-| `ariaLabel` | What VoiceOver reads in place of `label`. |
+| `ariaLabel` | What a screen reader reads in place of `label`. |
 | `title` | Not used. |
 
 A link with a declared scheme is a pill even without a face, so `atomFaces=[]` is enough for it. A `prefix` token and a `link="relative"` link need one.
 
-The declaration takes `color`, `background-color`, `border`, `border-radius` in px, `text-decoration-line`, `padding-inline`, `gap` and `-exact-icon-size`. Both hosts refuse `outline` and do not use `:hover` or `:checked`.
+The declaration takes `color`, `background-color`, `border`, `border-radius` in px, `text-decoration-line`, `padding-inline`, `gap` and `-exact-icon-size`. All three hosts refuse `outline` and do not use `:hover` or `:checked`.
 
-A line can break before or after a pill but not inside it. A pill wider than its line shortens its label. Copying from a text with `user-select="text"` gives the Markdown source of each pill on iOS and macOS, and its label on the web.
+A line can break before or after a pill but not inside it. A pill wider than its line shortens its label. Copying from a text with `user-select="text"` gives the Markdown source of each pill on iOS, macOS and Android, and its label on the web. On those three hosts a selection takes a pill whole.
 
-In a `textarea` the value stays the Markdown source. An arrow key passes a pill in one step. Backspace selects a pill, and a second Backspace deletes it. The pill stays while you edit the paragraph around it.
+In a `textarea` on iOS and macOS the value stays the Markdown source. An arrow key passes a pill in one step. Backspace selects a pill, and a second Backspace deletes it. The pill stays while you edit the paragraph around it.
 
 For a field in which only the tokens are special, such as a list of recipients, leave out `markup`. `*word*` and `# ` then stay as typed, and a `prefix` token is a pill. Links need `markup="markdown"`.
 
@@ -459,7 +459,7 @@ component Recipients:
 
 #### Press a pill
 
-On the web, iOS and macOS, `atompress` on the `text` or the `textarea` runs an action when a person presses one of its pills. It needs `atoms` on the same element. The press does not reach a `press` around the text.
+`atompress` runs an action when a person presses one of the element's pills: a `text` on the web, iOS, macOS and Android, or a `textarea` on the web, iOS and macOS. It needs `atoms` on the same element. The press does not reach a `press` around the text.
 
 ```contract
 atom who link="who:"
@@ -479,11 +479,11 @@ component App:
 
 The [`AtomEvent`](#event-records) names the pill. `kind` is its declaration and `source` its whole token. `href` is the link's address as the Markdown writes it, or `""` for a `prefix` token. `start` and `end` are the token's place in the Markdown when the person pressed, in UTF-16 units. A press opens nothing by itself, also not a web address. Call `openURL(e.href)` or go to a page in the action.
 
-The `role` of the declaration decides what a pill is. With `role="button"`, which it has when you leave `role` out, or `role="link"`, a person can press it, and VoiceOver reads it as a button or a link of its own. With `role="none"` it cannot be pressed. Give that role to a pill that only shows something.
+The `role` of the declaration decides what a pill is. With `role="button"`, which it has when you leave `role` out, or `role="link"`, a person can press it, and VoiceOver reads it as a button or a link of its own. TalkBack lists each of these pills by name among the actions of its text, but not when the text is inside a `button`. With `role="none"` it cannot be pressed. Give that role to a pill that only shows something.
 
 In a field a press leaves the selection and the focus as they are. For a pill that a person can remove, put the button beside the field: a pill has no part of its own to press. In a `text` on macOS, Tab stops at each of these pills where it [stops at a button](accessibility.md#focus), and Return presses one. Space also presses one whose role is `"button"`.
 
-iOS and macOS refuse `atoms` without `atomFaces`. The other native targets refuse them everywhere. An app that uses `atomFaces` also links the image loader, because an icon can be a picture.
+iOS, macOS and Android refuse `atoms` without `atomFaces`. Android also refuses both on a `textarea`, on a `text` inside another `text`, and in an app whose text needs `text-wrap="balance"`, `text-align="justify"` or `overflow-wrap="anywhere"`. Linux and Windows refuse them everywhere. An app that uses `atomFaces` also links the image loader, because an icon can be a picture.
 
 ### routes
 
@@ -923,7 +923,10 @@ component App:
 - `tag#name` sets the element's `id`.
 - In parentheses, a bare name passes the value of the same name: `input(value, …)` is `input(value=value, …)`. Bare `autofocus` (on any element), `switch` and `multiple` (on `input`), and `document` (on `scroll`) stand for `true`.
 - Use `bind=stateName` or `bind=draft.front` to edit a state or one field of a record in that state. On `textarea`, `select` and `input`, the binding supplies the value and update action. Omit `value`, `checked`, `input` and `change`. An `input` can use a literal type of text, search, email, url, tel, password, checkbox, range, date, time or datetime-local.
-- On iOS and macOS, `bind=selected` on a `list virtualized=true` with one keyed loop keeps the selected keys in a state of the component that holds the list. Give each list its own list of keys or optional list of keys.
+- On iOS and macOS, `bind=selected` on a `list virtualized=true` with one keyed loop keeps the selected keys in a state of the component that holds the list. Give each list its own list of keys, an optional list of keys, or an optional key to select one row at a time.
+- On the web, `bind=pending` on a `dialog` with a literal `id` opens the dialog when an action assigns an item to `pending`, and clears `pending` when the dialog closes. See [Confirm before removing a row](interactions.md#confirm-before-removing-a-row).
+  - Declare an optional state that starts as `none` in the same component, such as `state pending: string? = none`, without `persist`. Give each dialog its own state, and put the dialog outside repeated rows.
+  - iOS, macOS, Android, Linux and Windows refuse `bind` on a `dialog`. There, call `showModal("remove")` with the dialog's `id` in the action that sets `pending`, and clear `pending` in the dialog's `close` action.
 - A `list` accepts `@section` blocks: `@header`, `@sticky`, `@grid(columns=N)` (`1` to `64`, default `2`), `@rows`, `@loading` / `@loading-more`, `@error` / `@error-more`, `@empty` and `@footer` (with optional `when cond` and optional inline `for`). A `virtualized=true` list accepts only `@rows` and `@empty` (`lower-virtualized-list-slot`, `lower-grid-virtualized`).
 - A handler names an action, with or without arguments: `press=save` or `press=remove(item.id)`.
 - `part="title"` names a part from the component's `parts` section.
@@ -1024,6 +1027,7 @@ binding    = NAME | "_" ;
 - An arrow function is only an argument, as in `xs.map(x => x * 2)`. It cannot be stored.
 - Use `Array.from(text).length <= 500` for a 500-scalar limit. It counts Unicode scalars in the original spelling. For example, `𠮷` counts as one scalar and two UTF-16 code units. `text.length` counts code units. Only the single-string form followed by `.length` is supported.
 - Use `firstGraphemes(text, n)` for the first `n` characters as people see them. An accent, a flag and a joined emoji stay whole, where `text.slice(0, 1)` takes one UTF-16 code unit. The text keeps its own spelling. A count of 0 or less gives `""`, and a computed fraction truncates.
+- Use `canonicalLocale(tag)` to compare or store language tags: `EN-us` gives `en-US`, and text that is no language tag gives `""`. It is `Intl.getCanonicalLocales(tag)[0]`, except that an outdated code such as `iw` keeps its spelling, so every host gives the same text.
 - A named argument uses `=`: `Book(title="Dune", rating=4)`. A `:` there is refused (`syntax-named-argument`).
 - `?` alone is a typed hole. The compiler reports the type it expects there and the names that fit (`type-hole`).
 
@@ -1293,7 +1297,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `fieldset`, `legend` | A group of controls and its caption. Put `legend` directly inside `fieldset`. The group’s `disabled` setting applies to every control except those inside its first legend. | All five |
 | `input`, `textarea` | A field. `type` chooses its kind. | All five. [Controls on each host](controls.md) lists the types. |
 | `select`, `option` | A choice from a list. | All five |
-| `details`, `summary` | A section that opens and closes. The `summary` comes first, names the section and opens it. Keep the state with `open` and `toggle`. On the web you can omit both, and the browser keeps it. | Web, iOS, macOS and Linux. On the other hosts, use a `button` that changes a state, and an `if`. |
+| `details`, `summary` | A section that opens and closes. The `summary` comes first, names the section and opens it. Keep the state with `open` and `toggle`. On the web you can omit both, and the browser keeps it. | All five, Windows |
 | `progress` | A progress bar with `value`, or a spinner without it. | All five. `start` with `end` runs on iOS, macOS and Android. |
 
 ### Media and embedded content
@@ -1303,7 +1307,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `image` | A picture or a `symbol:` icon. | All five |
 | `video` | A video. | Web, iOS, macOS, Android |
 | `audio` | A sound with playback events. | Web and standalone iOS and Android apps. Omit `controls` on iOS and Android. Android refuses `currentTime`. For background audio, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
-| `canvas` | A surface that a module or a game draws. | macOS, Android. Web, iOS and Linux need a drawing module or a game. |
+| `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | macOS, Android. Web, iOS and Linux need a drawing module or a game. On iOS and Linux, the app's Rust data crate can draw it instead. Only the web draws [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`. macOS and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Web, Android, Linux and Windows refuse `surfaces`, and Windows refuses `canvas`. |
 | `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS takes a local HTML file or a `data:text/html` URL. Windows and [Linux](platforms/linux.md#show-a-page-in-an-iframe) take all three. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
 
@@ -1420,7 +1424,7 @@ Linux refuses the `::slider-track` in this example. iOS, macOS and Android accep
 | `::slider-track` | A range `input` | `height`, `background-color` | Web, iOS, macOS, Android |
 | `::slider-fill` | A range `input` | `background-color` | Web, iOS, macOS, Android |
 | `::slider-thumb` | A range `input` | `width`, `background-color`, `box-shadow`, `transition` | Web, iOS, macOS, Android |
-| `::color-swatch` | A colour `input` | `border-width`, `border-radius` | Web, iOS, Android |
+| `::color-swatch` | A colour `input` | `border-width`, `border-radius` | Web, iOS, macOS, Android |
 
 Only the web draws `::selection`, the slider parts and `::color-swatch`. The other hosts in the table accept these parts without drawing them.
 
@@ -1430,7 +1434,7 @@ Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`
 | --- | --- |
 | `:hover`, `:focus-visible` | Web. The other hosts accept the block and show the resting style. |
 | `:active` | Web, iOS, Android. macOS accepts the block and shows the resting style. iOS, Android and macOS take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). |
-| `#name:` in one of these three | Web. In `:hover` and `:focus-visible` the other hosts accept it and show the resting style. In `:active` macOS does too, and the others refuse it. |
+| `#name:` in one of these three | Web, and in `:active` iOS and Android, with the rows of the line above. In `:hover` and `:focus-visible` the other hosts accept it and show the resting style. In `:active` macOS does too, and Linux and Windows refuse it. |
 | `:disabled`, `:checked` | All five |
 
 A native control draws its own states, so most state blocks need an element that you style yourself, such as a `button` with `appearance="none"` (`lower-state-target`). Native buttons and list rows still accept `:active`, and native controls accept `:focus-visible` with `outline*` rows. `:hover` and `:focus-visible` require literal rows (`lower-state-literal`), while `:active`, `:disabled` and `:checked` accept expressions on an element (inside a plain `style`, all rows are literals).
@@ -1494,6 +1498,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `cancel` | A file `input` | | | The same as `change` on a file `input` |
 | `submit` | A single-line `input` (not `textarea`) | | | All five |
 | `beforeinput` | A plain text `input` or `textarea` | | `InputEvent` | Web |
+| `compositionstart` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, Android |
 | `compositionend` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, iOS, macOS, Android |
 | `select` | A text field | | `InputEvent` | Web |
 | `select` | A Markdown editor | `selection: MarkdownSelection` | | Web |
@@ -1502,9 +1507,30 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `press` | A button with `-exact-menu="selection"` or `"selection only"` | | `MouseEvent` or [`TextRange`](#replace-a-range-later) | iOS, macOS |
 | `selectionchange` | A `text` | | `Selection` | Web, macOS |
 | `selectionchange` | A [preview column with `data-markdown-source`](../../@main/web/DATA.md#quote-across-a-markdown-preview) | | `Selection` | Web |
-| `atompress` | [Text or a field with `atoms`](#press-a-pill) | | `AtomEvent` | [Web](../../@main/web/DATA.md#open-something-from-a-label-in-a-message), iOS, macOS |
+| `atompress` | [Text or a field with `atoms`](#press-a-pill) | | `AtomEvent` | [Web](../../@main/web/DATA.md#open-something-from-a-label-in-a-message), iOS, macOS, Android (`text`) |
 
 `select` on a text field always passes its record, so its action must take it.
+
+An input method, such as a Japanese keyboard, writes provisional text and confirms it later. `compositionstart` runs once as this begins, with the field as it was, and `compositionend` runs when it ends. After a start, the end always comes, also when the person cancels, the field loses the focus or the app disables it. So a flag that hides suggestions in the meantime is always cleared:
+
+```contract
+component App:
+  state word = ""
+  state composing = false
+  action begin(value: string, e: CompositionEvent):
+    composing = true
+  action finish(value: string, e: CompositionEvent):
+    composing = false
+  action edit(value: string):
+    word = value
+  view:
+    column(gap=8):
+      input(value=word, input=edit, compositionstart=begin, compositionend=finish, aria-label="Word")
+      if !composing && word != "":
+        text(`Suggestions for ${word}`)
+```
+
+On the web and iOS, `input` also runs for each change in between, with `isComposing` true. On Android, macOS and Linux, it runs when the text is confirmed. There is no `compositionupdate`. `compositionstart` carries only the old text, so on its own it leaves an `input` or `textarea` with `value` read-only. Add `input`, `change` or `compositionend`. iOS can set the flag in `input` where `isComposing` is true. To leave Enter or Escape to the input method, read `isComposing` of the `KeyboardEvent`.
 
 `beforeinput` runs before the field changes. The record holds the value and the selection as they are, and `inputType` and `data` name the [edit that the browser proposes](https://www.w3.org/TR/input-events-2/#interface-InputEvent-Attributes). `preventDefault()` stops the edit where `cancelable` is true, which it is not while an input method composes. An app with an undo history of its own can answer the browser’s Undo this way:
 
@@ -1566,7 +1592,7 @@ On macOS, `blur` and `focusout` supply the next control’s ID in `relatedTarget
 | `keyup` | The same | `key: string` | `KeyboardEvent` | All five |
 | `keycapture` | The same | `key: string` | `KeyboardEvent` | All five |
 
-Android accepts these events and does not send them. Linux sends only `keydown`, and only [in an app with a `canvas` drawer](interactions.md#keyboard).
+Android sends `keydown` and `keycapture` only from a focused `canvas` or `view` with `tabindex` and `keydown`, and does not send `keyup`. Linux sends only `keydown`, and only [in an app with a `canvas` drawer](interactions.md#keyboard).
 
 `keydown` goes from the focused element out to the root. `keycapture` goes the other way, before it. Linux accepts these events on fields and on `main`, not on a `view` with `tabindex`.
 
@@ -1575,11 +1601,11 @@ Android accepts these events and does not send them. Linux sends only `keydown`,
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS |
-| `hover` | Any element | `hovered: bool` | | All five |
+| `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) | All five. Only the web, iOS and macOS send the record. The other hosts refuse it. |
 | `contextmenu` | Any element | | `PointerEvent` | All five. Only the web, iOS, macOS and Android send the record. |
-| `dblclick` | Any element | | `TapEvent` | All five. The web and iOS need a matching `gesture`. macOS refuses the record. |
-| `longpress` | Any element | | | All five. The web and iOS need a matching `gesture`. |
-| `swipeleft`, `swiperight` | Any element | | | All five. The web, iOS and macOS need a matching `gesture`. |
+| `dblclick` | Any element | | `TapEvent` | All five. Every host except macOS needs a matching `gesture`. macOS refuses the record. |
+| `longpress` | Any element | | | All five. The web, iOS and Android need a matching `gesture`. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"`. macOS accepts it and does not send it. |
+| `swipeleft`, `swiperight` | Any element | | | All five, with a matching `gesture`. |
 | `wheel` | Any element | | `WheelEvent` | Web, macOS |
 | `pan` | Any element | `dx: number`, `dy: number` | | Web, iOS, macOS, Android. Android refuses it beside `gesture`, `reorderFor`, `heightDragFor` or `transformDragFor`. |
 | `pancancel` | An element with `pan` | | | Web, iOS, macOS, Android |
@@ -1600,7 +1626,11 @@ component App:
 
 `start` and `end` are the offsets that `selectionchange` gives: UTF-16 units of the string, with `end` after the character. The first 生 is 2 to 3 and the second is 6 to 7. Both halves of a glyph give the same range, and 👨‍👩‍👧 is one character. The field is `none` when the pointer is not on a character, when the menu came from the keyboard, and when the element with the handler is not a `text`. iOS and macOS measure it for `contextmenu`, and the other pointer events have `none` there. The other hosts refuse it.
 
-For the web and iOS, add `gesture="tap(taps=2)"`, `gesture="long-press(…)"`, `gesture="swipe(left)"` or `gesture="swipe(right)"`. To read where the tap ended, take a `TapEvent` in the `dblclick` action. Linux accepts the tap as part of a [photo transform gesture](motion.md#gestures).
+Give the element the matching `gesture`: `tap(taps=2)` for `dblclick`, `long-press(…)` for `longpress`, and `swipe(left)` or `swipe(right)` for the swipes. The web and iOS refuse the event without one. Android, Linux and macOS pass `exact check` without one, but do not send the event.
+
+On macOS, `dblclick` is the exception and needs no `gesture`. It works on a button, a box, a text, an image or an SVG, and `exact check macos` refuses it on other elements. If the element has a `gesture` for another event, add the tap to it, as in `gesture="swipe(left); tap(taps=2)"`. macOS does not send `longpress` even with a `gesture`.
+
+macOS refuses a `TapEvent` in `dblclick`. To read where a double click was there, take a `MouseEvent` in `press`. Its `detail` is 2 on the second click. On the web, iOS, Android and Linux, take a `TapEvent` in the `dblclick` action to read where the tap ended, with a `tap(taps=2)` clause in the `gesture`. Linux accepts the tap as part of a [photo transform gesture](motion.md#gestures).
 
 These events end a drag that resizes or moves an element:
 
@@ -1632,16 +1662,16 @@ These events end a drag that resizes or moves an element:
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `dragstart`, `dragend` | A `link` with `draggable` and `dataTransfer` | | | iOS, macOS, Android, Linux |
-| `dragenter`, `dragover`, `dragleave` | Any element | | `DragEvent` | iOS, macOS, Android. Linux needs a drag source in the same app. The web sends `dragenter` and `dragleave` for files over an element with `drop`, and refuses `dragover`. |
-| `drop` | An element with `dropAccept` | | `DragEvent` | iOS, macOS, Android. Linux needs a drag source in the same app. The web accepts it without `dropAccept`, and its record only in an app with a module that picks files. |
+| `dragenter`, `dragover`, `dragleave` | Any element | | `DragEvent` | iOS, macOS, Android. Linux needs a drag source in the same app. The web sends `dragenter` and `dragleave` for a drag that an element with `drop` takes, and refuses `dragover`. |
+| `drop` | An element with `dropAccept` | | `DragEvent` | iOS, macOS, Android. Linux needs a drag source in the same app. On the web `dropAccept` is optional and [names files, text or links](interactions.md#drag-and-drop), and an action that takes the record needs a module that picks files, unless the element takes only text or links. |
 | `reorderdrop` | A vertical virtualized `list` | `item: string`, `before: string?` | `ReorderEvent` | All five |
 | `reorderdrop` | One keyed section in a `grouped` or `inset-grouped` list | `item: string`, `before: string?` | `ReorderEvent` | Web, iOS |
 | `reorderdrop` | A [fully mounted grid of tiles](interactions.md#reorder-a-grid-of-tiles-on-the-web) | `item: string`, `before: string?` | `ReorderEvent` | Web |
-| `delete` | A `list` row (swipe to delete) | | `ListActionEvent` | iOS, macOS, Android. Android refuses the record. |
+| `delete` | A `list` row, or a [card](interactions.md#let-people-swipe-a-card-to-delete-it) in a box that runs down the page (swipe to delete) | | `ListActionEvent` | iOS, macOS, Android. Android refuses the record. A card takes none. |
 
 On iOS and macOS, a button’s `press` or a row’s `delete` in a list keyed by strings can call `action archive(e: ListActionEvent)`. Pass no arguments at the call site. The action receives the row key in `e.keys`.
 
-On macOS, put `dropAccept="x-exact/file"` and a `drop` action on a view to receive regular files from Finder. An app with an `origin` collection cannot receive them. During a drag, `event.types` contains `"Files"`. On drop, `event.files` contains paths to temporary copies in order, such as `app:/tmp/picked/…/0`. A local module needs `fs.read app:/tmp` to read them, and the session removes the copies when it closes.
+On macOS, put `dropAccept="x-exact/file"` and a `drop` action on a view to receive regular files from Finder. An app with an `origin` collection cannot receive them. During a drag, `event.types` contains `"Files"`. On drop, `event.files` has a [`Picked`](#records-and-lists) record for each file, in order. Its `path` names a temporary copy, such as `app:/tmp/picked/…/0`. A local module needs `fs.read app:/tmp` to read them, and the session removes the copies when it closes.
 
 A folder, a symbolic link or an unreadable file prevents the entire drop. While the pointer is over the target, only the first 200 items are checked for folders. A symbolic link, an unreadable file or a larger selection with a folder past item 200 can therefore look accepted and still be refused on release, which sends `dragleave` instead of `drop`.
 
@@ -1679,7 +1709,10 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | `close`, `cancel` | `dialog` | | | All five |
 | `close` | `iframe` | | | macOS, Windows and Linux with a local document, `sandbox="allow-scripts"` and a `message` handler. |
 | `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS |
-| `toggle` | A `details` with `open` | | `ToggleEvent` | Web, iOS, macOS, Linux |
+| `toggle` | A `details` with `open` | | `ToggleEvent` | All five, Windows |
+| `toggle` | An `input type="search"` in a [route's `header`](navigation.md#put-controls-beside-the-search-field) | | `ToggleEvent` | iOS |
+| `toggle` | A row or card [with `delete`](interactions.md#know-when-a-row-shows-delete) | | `ToggleEvent` | Android |
+| `cancel` | An `input type="search"` in a [route's `header`](navigation.md#put-controls-beside-the-search-field) | | | All five, Windows. Only iOS sends it. |
 | `navigate` | The root with `navigationKey` | `location: string` (optional; no call-site arguments) | | All five |
 | `historyswipe` | The root with `navigationKey` | | `HistorySwipeEvent` | macOS |
 | `beforeunload` | Any element | | | Web |
@@ -1689,7 +1722,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
 | `load` | `image`, `iframe` | `ImageLoadEvent` on an `image` (web only) | All five on an `image`. On an `iframe`, Android, web previews, local macOS documents, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
-| `error` | `image`, `video`, `audio` | `message: string` | All five on an `image`. Web, standalone iOS and Android on a `video` or `audio`. Standalone macOS on a `video`. |
+| `error` | `image`, `video`, `audio`, `canvas` | `message: string` | All five on an `image`. Web, standalone iOS and Android on a `video` or `audio`. Standalone macOS on a `video`. iOS and macOS on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. |
 | `play`, `pause`, `ended` | `video`, `audio` | | Web, standalone iOS, Android. Standalone macOS on a `video`. |
 | `loadedmetadata`, `canplay`, `playing`, `waiting`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
 | `timeupdate` | `video`, `audio` | `currentTime: number` | Web, standalone iOS, Android. Standalone macOS on a `video`. |
@@ -1704,7 +1737,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `message` | `canvas`, `iframe` | `data: string` | | macOS and Android accept it on a bare `canvas`. Web, iOS and Linux accept it on a `canvas` with a drawing module or a game. A macOS, Windows or Linux `iframe` needs local HTML or `data:text/html` with `sandbox="allow-scripts"`. A web `iframe` needs `allow-scripts allow-same-origin` and a configured `web_previews` origin. |
+| `message` | `canvas`, `iframe` | `data: string` | | iOS and macOS raise it on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. macOS and Android accept it on a bare `canvas`. Web, iOS and Linux accept it on a `canvas` with a drawing module or a game. A macOS, Windows or Linux `iframe` needs local HTML or `data:text/html` with `sandbox="allow-scripts"`. A web `iframe` needs `allow-scripts allow-same-origin` and a configured `web_previews` origin. An Android `iframe` needs [`messageOrigins`](#take-messages-from-a-web-page), and its action takes a `FrameMessage`. |
 | `navigate` | `iframe` | | `FrameNavigation` | Android. Windows with a web page. macOS with `sandbox=""` |
 | `currententrychange`, `navigatesuccess`, `navigateerror` | `iframe` | | `FrameNavigation` | Android. Windows with a web page |
 | `newwindow` | `iframe` | | `FrameNewWindow` | None yet |
@@ -1713,6 +1746,22 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | `userpromptopened` | `iframe` | | `FrameUserPrompt` | None yet |
 
 On Android, use `iframe id="credits" src="https://example.com/" width=300 height=200 load=loaded`. Omit `sandbox` or set `sandbox=""` to keep scripts off. Set `sandbox="allow-scripts"` to run the page’s JavaScript. The page scrolls inside its box. A failed request shows Android’s error page and leaves `loaded` uncalled. Call `reload("credits")` to try again.
+
+An HTML document in a `data:` URL loads nothing from the web on macOS, Windows and Linux. On Android it can, as in a browser. A [content security policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP) in the document stops its pictures and requests there, but not WebRTC.
+
+To show a whole message in a page that scrolls, let the frame take the height of its document. The scripts of the message stay off.
+
+```contract
+component App
+  state message = "data:text/html,<p>Hello</p><p>A long message.</p>"
+  view
+    scroll height="100%"
+      text "From: someone"
+      iframe src=message sandbox="" title="Message" width="100%" frame-sizing="content-height" max-height=600
+      text "Reply"
+```
+
+`frame-sizing="content-height"` works on Android, and on the web with a [hosted page that permits it](https://developer.chrome.com/blog/responsive-iframes). On Android the document needs no permission, whether it is a `data:text/html` page or an HTTPS page. The frame is 150 points tall until the document has loaded. It then follows the document when its width or its content changes. Leave `height` unset. With `max-height`, a longer document scrolls inside the frame. Heights in the document that depend on the window, such as `100vh`, count as zero. On macOS, Windows and Linux, omit `frame-sizing`: a document of the app sets the height of an `iframe` that has no `height`.
 
 On Android and Windows, an `iframe` can be the page of a browser tab. Give it an `id`, keep its `src` at the first address and move it with commands. A new `src` starts a new page with an empty history.
 
@@ -1753,6 +1802,70 @@ component App
 
 Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On Windows, `exact check` refuses these events on a document of the app. Both platforms leave the other fields empty.
 
+#### Give a tab its own storage
+
+On Android, `partition="persist:work"` gives an `iframe` cookies and storage of its own and keeps them across launches. Every `iframe` with the same name shares them. An `iframe` without a `partition` uses the cookies that the app’s other web pages use.
+
+```contract
+component App
+  state problem = ""
+  action failed(e: FrameNavigation)
+    problem = e.message
+  view
+    column
+      text problem
+      iframe id="work" src="https://example.com/" partition="persist:work" height=300 navigateerror=failed
+      iframe id="home" src="https://example.com/" partition="persist:home" height=300 navigateerror=failed
+```
+
+- A page with a `partition` behaves as a browser tab. It runs scripts and takes no `sandbox`. A link that asks for a new window opens in the same tab.
+- Write the name as a literal after `persist:`, with 1 to 64 of the characters `A-Z a-z 0-9 . _ -`. Android’s WebView has no storage that lasts only for the session, so `exact check android` refuses `partition="work"`.
+- `src` is an HTTPS address.
+- The device needs a WebView with [profiles](https://developer.android.com/reference/androidx/webkit/WebViewFeature#MULTI_PROFILE()). Without them the tab loads nothing and `navigateerror` reports `NotSupportedError`. It never uses the shared storage instead.
+
+#### Take messages from a web page
+
+On Android, name the origins that you trust in `messageOrigins`, with a space between two. The action of `message=` then takes a `FrameMessage`, and `replyMessage(e.id, text)` answers it.
+
+```contract
+component App
+  state asked = ""
+  state from = ""
+  state text = ""
+  action ask(e: FrameMessage)
+    asked = e.id
+    from = e.origin
+    text = e.data
+  action approve
+    replyMessage(asked, "approved")
+    asked = ""
+  view
+    column
+      if asked != ""
+        text `${from} asks: ${text}`
+        button "Approve" press=approve
+      iframe id="shop" src="https://shop.example.com/" partition="persist:shop" height=500 messageOrigins="https://shop.example.com https://pay.example.com" message=ask
+```
+
+The page posts a string to `parent` and listens for `message`, as a [document of the app](platforms/windows.md#show-an-html-document) does:
+
+```html
+<script>
+  addEventListener("message", ({ source, data }) => {
+    if (source !== window) console.log(data); // "approved"
+  });
+  parent.postMessage("Pay 12 euros", "*");
+</script>
+```
+
+- `e.origin` comes from Android, not from the page. If you name more than one origin, compare it before you act on `e.data`.
+- An origin has a scheme and a host in lowercase, a port if it is not the usual one, and no path. HTTP works for `localhost` only.
+- A page of another origin cannot send, and neither can a frame inside the page. A string that the page posts to its own window for another purpose reaches the app too.
+- A message can have 65,536 UTF-16 units. A longer one is dropped.
+- The answer goes to the document that asked. It does nothing once that document is gone, even if the next one has the same address, or after 64 later messages.
+- Without a `partition`, the page also needs `sandbox="allow-scripts"`.
+- The first build of an app that uses `partition` or `messageOrigins` downloads AndroidX WebKit, and needs [Gradle](https://gradle.org/install/) on `PATH`.
+
 On macOS, `navigate=` requires a passive frame with `sandbox=""` and no `message=` or `close=` handler. When someone clicks an HTTP or HTTPS link that targets the same frame, the action receives the link in `e.destination`. The frame blocks the navigation even without `preventDefault()`. The message stays visible and the committed URL in `e.url` stays `about:blank`. To open the link in the default browser, call `openURL` in the action.
 
 ```contract
@@ -1772,6 +1885,7 @@ The fields of each record, in order, with each field's Contract type.
 | `MouseEvent` | `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `clientX: number`, `clientY: number`, `detail: number`, `offsetX: number`, `offsetY: number` |
 | `PointerEvent` | `offsetX: number`, `offsetY: number`, `button: number`, `buttons: number`, `pressure: number`, `pointerType: string`, `pointerId: number`, `clientX: number`, `clientY: number`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `isPrimary: bool`, `characterRange: CharacterRange?` ([web, iOS and macOS](#pointer)) |
 | `CharacterRange` | `start: number`, `end: number` |
+| `HoverEvent` | `x: number`, `y: number`, `width: number`, `height: number`, `pointerType: string` (`"mouse"` or `"pen"`) |
 | `ImageLoadEvent` | `naturalWidth: number`, `naturalHeight: number` (web only) |
 | `TapEvent` | `offsetX: number`, `offsetY: number` |
 | `PanEvent` | `dx: number`, `dy: number`, `clause: number` |
@@ -1779,7 +1893,7 @@ The fields of each record, in order, with each field's Contract type.
 | `KeyboardEvent` | `key: string`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `code: string`, `repeat: bool`, `isComposing: bool` |
 | `InputEvent` | `value: string`, `checked: bool`, `selectionStart: number`, `selectionEnd: number`, `selectionDirection: string` (`"forward"`, `"backward"` or `"none"`), `inputType: string`, `data: string?`, `cancelable: bool`, `isComposing: bool` |
 | `FocusEvent` | `target: string`, `relatedTarget: string?`, `within: bool` ([web only](#focus)) |
-| `CompositionEvent` | `data: string` (the committed text) |
+| `CompositionEvent` | `data: string` (at the start, the selected text that the composition replaces; at the end, the committed text) |
 | `Selection` | `text: string`, `start: number`, `end: number`, `rects: Geometry[]` |
 | `TextRange` | `start: number`, `end: number` ([only from a field](#replace-a-range-later)) |
 | `RangeResult` | `status: enum<"applied", "current", "stale", "composing", "readonly", "invalid">`, `range: TextRange?` |
@@ -1792,7 +1906,7 @@ The fields of each record, in order, with each field's Contract type.
 | `DOMRectReadOnly` | `x: number`, `y: number`, `width: number`, `height: number`, `top: number`, `right: number`, `bottom: number`, `left: number` |
 | `IntersectionObserverEntry` | `isIntersecting: bool`, `intersectionRatio: number` |
 | `KeyboardGeometryEvent` | `height: number` |
-| `DragEvent` | `offsetX: number`, `offsetY: number`, `files: string[]` (on `drop` only), `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `clientX: number`, `clientY: number`, `types: string[]`, `items: DragDataItem[]` |
+| `DragEvent` | `offsetX: number`, `offsetY: number`, `files: Picked[]` (on `drop` only), `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `clientX: number`, `clientY: number`, `types: string[]`, `items: DragDataItem[]` |
 | `DragDataItem` | `index: number`, `type: string`, `data: string` |
 | `ReorderEvent` | `from: string`, `to: string` |
 | `ListActionEvent` | `keys: string[]` |
@@ -1801,6 +1915,7 @@ The fields of each record, in order, with each field's Contract type.
 | `HistorySwipeEvent` | `phase: string`, `direction: string`, `amount: number`, `clientX: number`, `clientY: number` |
 | `MediaSessionActionDetails` | `action: string`, `seekOffset: number`, `seekTime: number`, `fastSeek: bool` |
 | `MIDIMessageEvent` | `input: string`, `data: number[]`, `timeStamp: number`, `beat: number` |
+| `FrameMessage` | `data: string`, `origin: string`, `id: string` |
 | `FrameNavigation` | `url: string`, `destination: string`, `navigationId: number`, `navigationType: string`, `title: string`, `icons: string[]`, `canGoBack: bool`, `canGoForward: bool`, `loading: bool`, `partitioned: bool`, `controller: string`, `error: string`, `message: string`, `recovering: bool` |
 | `FrameNewWindow` | `url: string`, `disposition: string` |
 | `FrameDownload` | `url: string`, `suggestedFilename: string`, `state: string`, `path: string` |
@@ -1837,10 +1952,46 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `focus(id)` | Focuses an element. | All five, Windows |
 | `focus()` | Brings the app's window forward. | iOS, macOS, Android, Linux, Windows |
 | `blur()`, `blur(id)` | Removes focus. | All five. Windows accepts `blur()` without an argument. |
-| `selectText(id)` | Selects a field's text. | Web, iOS, macOS, Linux |
+| `selectText(id)` | Focuses a field and selects its text. | Web, iOS, macOS, Linux |
 | `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Linux. iOS refuses the direction. |
+| `setSelectionRange(…, then=selected(ticket))` | Selects as above, then runs `action selected(ticket: number, outcome: string, start: number, end: number)` once. See [learn what a field selected](#learn-what-a-field-selected). | Web, iOS, macOS |
 | `setRangeText(id, text[, start, end[, mode]])` | Replaces a range of a field. The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Linux |
 | `removeAllRanges()` | Clears the selection. | macOS |
+
+#### Learn what a field selected
+
+`selectionchange` runs only when a selection changes. To learn what became of one `setSelectionRange`, also when the field already had that range, name an action with `then=`:
+
+```contract
+component App:
+  state draft = "A猫B"
+  state request = 0
+  state ready = false
+  action selected(ticket: number, outcome: string, start: number, end: number):
+    if ticket == request:
+      ready = outcome == "selected" && start == 1 && end == 2
+  action selectWord:
+    let next = request + 1
+    request = next
+    ready = false
+    focus("draft")
+    setSelectionRange("draft", 1, 2, then=selected(next))
+  view:
+    column:
+      textarea id="draft" bind=draft aria-label="Draft"
+      button "Select word" press=selectWord
+      button "Next" disabled=!ready
+```
+
+The action runs once for each call. Pass values of your own first, as in `then=selected(next)`, and it gets them back as they were at the call. Then come the outcome and the range:
+
+| `outcome` | Meaning | `start`, `end` |
+| --- | --- | --- |
+| `"selected"` | The field has this range selected now. | UTF-16 offsets. They can differ from the ones you asked for, because an offset past the text moves to its end. |
+| `"composing"` | An input method has marked text in the field, and that text stays. Ask again in the field's `compositionend`. | -1 and -1 |
+| `"unavailable"` | The field is missing, hidden, disabled or behind a dialog, or its text or selection changed before the action could run. On iOS the field also needs the focus. | -1 and -1 |
+
+An edit after the answer arrives as `input`, so set `ready` to false there if the text matters. On the web, an action cannot name itself with `then=`. Linux refuses `then=`.
 
 #### Replace a range later
 
@@ -1897,8 +2048,8 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press` and a dialog's `cancel`. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeinput`, `beforeunload`, `copy` and `paste`. |
-| `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS and macOS on `keydown` and `keycapture`. Web also on `keyup`, `press`, `contextmenu` and pointer events, and on `focusin` and `focusout`, where it matters when an element around this one [reads `within`](#focus). |
+| `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press` and a dialog's `cancel`. On iOS it also keeps the query in the `cancel` handler of a [route's `header`](navigation.md#put-controls-beside-the-search-field) search field. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeinput`, `beforeunload`, `copy` and `paste`. |
+| `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS and macOS on `keydown`, `keyup` and `keycapture`. Android on `keydown` and `keycapture`. Web also on `press`, `contextmenu` and pointer events, and on `focusin` and `focusout`, where it matters when an element around this one [reads `within`](#focus). |
 
 ### Scrolling
 
@@ -1914,15 +2065,15 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `showModal(id)`, `close(id)` | Opens and closes a `dialog`. | All five, Windows |
+| `showModal(id)`, `close(id)` | Opens and closes a `dialog`. On iOS, `close(id)` also [ends the search](navigation.md#put-controls-beside-the-search-field) of a route's `header`. For a search field outside a `header`, or on any other host, use `blur()`. | All five, Windows |
 | `showPopover(id[, source=])`, `hidePopover(id)` | Opens and closes a popover. `source` is the ID of the element it opens beside. | Web, iOS, macOS |
 | `togglePopover(id[, source=])` | Opens a closed popover, or closes an open one. | Web |
 | `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five |
 | `close()` | Closes the window. | iOS, macOS, Android, Linux, Windows |
 | `hideWindow()` | Hides the window. The app needs `keepRunning` or a status item. On Linux it needs a [status item](platforms/linux.md#put-an-icon-in-the-panel). | macOS, Linux, Windows |
 | `setWindowOpacity(value)` | Sets the window's opacity, from 0 to 1. | macOS |
-| `requestFullscreen()` | Shows the web page or the window [full screen](windows.md#show-the-window-full-screen). On the web, call it from a press. | Web, macOS |
-| `exitFullscreen()` | Leaves full screen for the page or the app's element on the web, or for the window on macOS. | Web, macOS |
+| `requestFullscreen()` | Shows the web page or the window [full screen](windows.md#show-the-window-full-screen). On the web, call it from a press. | Web, macOS, Linux, Windows |
+| `exitFullscreen()` | Leaves full screen for the page or the app's element on the web, or for the window on macOS, Linux and Windows. | Web, macOS, Linux, Windows |
 
 ### Links, sharing and files
 
@@ -1961,6 +2112,7 @@ and returns immediately.
 | `postMessage(text, target)` | Sends text to a `canvas` by surface name or an `iframe` by element `id`. | Android and macOS accept a `canvas`. macOS, Windows and Linux accept an `iframe` with a local HTML file or `data:text/html`, `sandbox="allow-scripts"` and a `message` handler. An `iframe` on macOS shows only the app's own documents, so there is no origin to check. iOS refuses every `iframe`. Web, iOS and Linux accept a game surface declared in `worlds`. iOS also accepts a canvas declared in [`surfaces`](../../@main/contract/reference/docs/recipes/gpu-module.md). |
 | `sendGameMessage(surface, topic, payload[, reply])` | Sends a message to a game (`surface` and nonempty `topic` are string literals). | Web, in an app that [mounts a game](../../@main/web/GAME-INPUT.md) |
 | `reload(id[, ignoreCache=])` | Loads an `iframe` again. | Windows and Linux. macOS with a local HTML file or `data:text/html`. Android takes `reload(id)` only. |
+| `replyMessage(id, text)` | Answers a [`FrameMessage`](#take-messages-from-a-web-page) by its `id`. | Android |
 | `navigate(id, url)`, `traverseHistory(id, delta)`, `stopLoading(id)` | Moves an `iframe` to a page, moves through its history (`-1` is back), or stops it loading. Does nothing when no `iframe` has that `id`. Windows moves only an `iframe` whose `src` is a web page. | Android, Windows |
 | `captureScreenshot(id, path[, clip=])`, `openDevTools(id)` | Saves a picture of an `iframe`, or opens its inspector. | None yet |
 

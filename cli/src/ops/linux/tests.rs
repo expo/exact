@@ -935,6 +935,23 @@ fn seeded_linux_reminder_presenters_match_the_sdk() {
                 "{lock} with {part} gave {reason:?}"
             );
         }
+        // A press reads the clipboard beside a reminder.
+        fs::write(
+            root.join("app.json"),
+            r#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/clipboard","@exact/notifications"],"grants":["notifications.deliver","clipboard.read","clipboard.write"]}"#,
+        )
+        .unwrap();
+        let reading = source
+            .replace("component Notes:", "component Notes:\n  mutation pasted as shape ClipboardText\n  action paste:\n    send pasted = readText()")
+            .replace("button \"Remind\"", "button \"Paste\" press=paste\n      button \"Remind\"");
+        let reading = format!("use readText, ClipboardText from \"@exact/clipboard\"\n{reading}");
+        match build(&reading).err() {
+            None => assert!(!collection && !script, "{lock} links a clipboard reader"),
+            Some(reason) => assert!(
+                reason.contains("omit readText from an app with collections or app.ts"),
+                "{lock} gave {reason:?}"
+            ),
+        }
     }
 }
 

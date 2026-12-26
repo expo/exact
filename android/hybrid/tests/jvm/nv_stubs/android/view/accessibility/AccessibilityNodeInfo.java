@@ -27,6 +27,7 @@ public class AccessibilityNodeInfo {
     public static final int MOVEMENT_GRANULARITY_LINE = 4;
 
     public static final class AccessibilityAction {
+        public static final AccessibilityAction ACTION_FOCUS = new AccessibilityAction(AccessibilityNodeInfo.ACTION_FOCUS, null);
         public static final AccessibilityAction ACTION_CLICK = new AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null);
         public static final AccessibilityAction ACTION_LONG_CLICK = new AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, null);
         public static final AccessibilityAction ACTION_ACCESSIBILITY_FOCUS = new AccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null);
@@ -42,6 +43,8 @@ public class AccessibilityNodeInfo {
         private final int id;
         private final CharSequence label;
         public AccessibilityAction(int id, CharSequence label) {
+            // As on Android 10.
+            if ((id & 0xFF000000) == 0 && Integer.bitCount(id) != 1) throw new IllegalArgumentException("Invalid standard action id");
             this.id = id;
             this.label = label;
         }

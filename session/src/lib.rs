@@ -94,7 +94,7 @@ pub use exact_session_api as api;
 
 use api::{send, Code, Op, Refused, Reply, Request};
 use exact_core_engine::{Compiled, CoreEngine, TestStream};
-use exact_engine_api::{Arrival, Call, Calls, Engine, Event, TestClock, Verdict, ViewportSample};
+use exact_engine_api::{Arrival, Call, Engine, Event, TestClock, Verdict, ViewportSample};
 use exact_scene::{Side, Tables, TextColour};
 use exact_style::StyleRead;
 use std::collections::BTreeMap;
@@ -321,7 +321,7 @@ impl Carries for CoreEngine {
     }
 
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {
-        Calls::take_calls(self)
+        CoreEngine::take_test_calls(self)
     }
 
     fn deliver_recorded(
@@ -520,7 +520,7 @@ impl Begun {
     ) -> Live {
         let name = self.dir.file_name().unwrap_or_default().to_string_lossy();
         let new = match self.compile_mode {
-            CompileMode::Authored => state::State::without_sources,
+            mode if mode.is_authored() => state::State::without_sources,
             _ => state::State::new,
         };
         let mut state = new(engine, make, self.app.as_deref(), name.into_owned());
@@ -622,6 +622,11 @@ impl<E: Carries + Resolved + Provenance> SessionEngine for Local<E> {
         }
     }
     fn settle(&mut self, faults: Option<&test_faults::Faults>) -> bool {
+        if let Some(faults) = faults {
+            if let Some(text) = self.state.engine.read_engine().copied_text() {
+                faults.lock().copied = Some(text.to_owned());
+            }
+        }
         // A fixture reply can change state before the presenter stop reaches the driver.
         if faults.is_none()
             || self

@@ -656,11 +656,25 @@ pub(crate) fn opening_views(plan: &crate::plan::Plan, startup: bool) -> String {
     format!("{OPENING}{{{open}{ask}{waits}return {visits}{allowed}.map(e=>e[1]);}}routeAfBc=routeAfOpenBc();turn.listen();")
 }
 
+macro_rules! hides {
+    () => {
+        "{const s=document.documentElement.style;s.opacity=0;addEventListener('load',async()=>{await document.body.exactStart;setTimeout(()=>s.opacity='')})}</script>"
+    };
+}
+
 /// Keeps a guarded page out of sight until its guard is asked. It keeps its layout, for the scroll
 /// position and `autofocus`. After a failed start the page shows when nothing of it is left to run:
 /// after the window's `load` event, the modules of a split document (`exactStart`) and the timer of
 /// `startupBoundary`.
-pub(crate) const GUARDED_HEAD: &str = "<script>{const s=document.documentElement.style;s.opacity=0;addEventListener('load',async()=>{await document.body.exactStart;setTimeout(()=>s.opacity='')})}</script>";
+pub(crate) const GUARDED_HEAD: &str = concat!("<script>", hides!());
+
+/// `GUARDED_HEAD` of a page that a server renders for a request. The server has asked the guard for
+/// the address that it writes into `data-exact-at`, so the page shows there at once. Only the
+/// attribute differs from the published page, whose policy then allows the script.
+pub(crate) const GUARDED_REQUEST_HEAD: &str = concat!(
+    "<script>if(document.currentScript.dataset.exactAt!==location.pathname+location.search)",
+    hides!()
+);
 
 /// The adoption of a published view, which a refused page has lost (`guard_opening`).
 pub(crate) fn unless_refused(adoption: &str, development: bool) -> String {

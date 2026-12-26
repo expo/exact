@@ -1,8 +1,9 @@
-//! The app files that a request from app.ts can send (LLP 1185.002 D4).
+//! The app files that a request from app.ts can send, or write its reply to (LLP 1185.002 D4).
 use crate::{
     app_http::Sender,
     worker::{Owner, Requests},
 };
+use exact_js_ibex::download::{self, StagedFile};
 use exact_js_ibex::upload::{whole, AppFile, FilePart};
 use exact_js_ibex::IbexAppCarrier;
 use std::{
@@ -57,9 +58,16 @@ impl AppFiles {
             };
             return Err(format!("send a file below app:/data/{picked}"));
         }
+        whole(exact_fs::open_data_file(&self.folder()?, name).map_err(|e| e.to_string())?)
+    }
+
+    fn folder(&self) -> Result<PathBuf, String> {
         let folder = self.folder.lock().unwrap().clone();
-        let folder = folder.ok_or("the app has no folder")??;
-        whole(exact_fs::open_data_file(&folder, name).map_err(|e| e.to_string())?)
+        folder.ok_or("the app has no folder")?
+    }
+
+    pub(crate) fn stage(&self, name: &str) -> Result<Box<dyn StagedFile>, String> {
+        download::stage(&self.folder()?, name)
     }
 }
 

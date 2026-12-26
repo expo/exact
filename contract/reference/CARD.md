@@ -11,6 +11,7 @@ atan2(y, x) -> number
 back(router) -> Router
 calendarAdd(day, n, "days"|"months"|"years") -> string?  (YYYY-MM-DD)
 calendarDiff(from, to, "years"|"months"|"days") -> number?
+canonicalLocale(tag) -> string
 cbrt(x) -> number
 ceil(n) -> number
 xs.concat(ys) -> T[]
@@ -32,7 +33,7 @@ formatDate(msOrDay, offset|zone, "medium"|"month-year"|"month-day"|"iso"|"weekda
 formatDateRange(from, to, "medium"|"month-year"|"month-day") -> string
 formatDay(then, now, offset|zone, "day"|"day-time"|"list"|"section") -> string
 formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
-formatDuration(ms, "short" or "long", units) -> string
+formatDuration(ms, "short"|"long", units?) -> string
 formatNumber(n, "compact"|"file"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
 formatShortcut(chord) -> string
 formatTime(ms, offset|zone, "short"|"2-digit") -> string  ("2:13 PM"; min east | IANA name)
@@ -43,6 +44,7 @@ s.includes(x) -> bool  (text|list)
 s.indexOf(x) -> number
 s.isEmpty() -> bool
 xs.join(sep) -> string
+langOf(id) -> string
 s.length -> number  (text|list)
 log(x) -> number
 xs.map(x => U) -> U[]
@@ -58,6 +60,7 @@ push(router, location) -> Router
 querySelectorAll(selector) -> string[]
 range(n) -> number[]
 rangeFrame(id, start, end) -> Geometry  (action)
+relativeTime(ms, unit?) -> string
 replace(router, location) -> Router
 text.replaceAll(find, with) -> string
 reset(r, url) -> Router
@@ -85,7 +88,7 @@ text.trim() -> string
 utcOffsetAt(ms, timeZone) -> number?
 pending(subject)  current(resourceOrCollection)  failed(subject)  failure(subject)  path("route", args…)  localId("field")  empty(field=value, …)  some(expr)  DeclaredShape(field=value, …)  pendingMore(feed)  failedMore(feed)  failureMore(feed)  hasMore(feed)  capped(feed)
 
-tags: attributes; on events. Every tag also takes CSS styles and colour roles (`contract vocab <style>`)
+tags: attributes; on events. Every tag also takes CSS styles and colour roles (`vocab <style>`)
 view box row column main nav article aside section header footer hr table caption thead tbody tfoot tr th td dl dt dd: id testId role title tabindex; on press hover keydown keyup focus blur contextmenu dblclick
 text "…": markup; on selectionchange
 image "…": alt; on load
@@ -170,16 +173,16 @@ a confirmation: Or open with `showModal(id)`. Cancel needs no `press`.
   dialog#remove(role="alertdialog", aria-label="Delete it?"):
     button("Delete", press=remove, destructive=true, commandfor="remove", command="close")
     button("Cancel", commandfor="remove", command="close")
-a timer: `every(ms, act)` repeats. `after(ms, act)` runs once. `vocab timers`: `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
+a timer: `every(ms, act)` repeats, `after(ms, act)` once. `vocab timers`: `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
   state now = 0
   task tick mount:
     every(1000, step)
   action step:
     now = performanceNow()
   text(`${now}`)
-keeping a value: Root `state` ≤16 KB (number, string, bool, option or list). Store records in a source (`files-and-grants`).
+keeping a value: Root `state` ≤16 KB (number, string, bool, option, list). Store records in a source (`files-and-grants`).
   state units = "C" persist
-colour: Keep default accents and controls. Prefer roles over hex: `label`, `secondary-fill`.
+colour: Keep default accents and controls. Prefer roles to hex: `label`, `secondary-fill`.
   main:
     text("Total", color="-exact-secondary-label")
     view(padding=12, background-color="-exact-secondary-background"):
@@ -203,27 +206,27 @@ reading and writing data: Draw rows while `current(x)`; `match` (`Ok`, `Pending`
       text(items.join(", "))
     if failed(items):
       text("Failed")
-a dated record: Log an `"iso"` day key. `formatDay` says Today/Yesterday, `time.utcOffset` is now's: a stored time takes `time.timeZone`. Tests pin `epoch` and `time-zone`.
+a dated record: Log an `"iso"` day key. `formatDay` says Today. `time.utcOffset` is now's: stored times take `time.timeZone`. Tests pin `epoch`, `time-zone`.
   state days = []
   resource time = exactTime()
   action log:
     let at = time.epochAtZero + performanceNow()
     days = days.concat([formatDate(at, time.utcOffset, "iso")])
 a test, and verify: Tests start empty. `clock data`/`settle` land replies/transitions; `reload` keeps storage. `exact verify` walks screens, URLs, replies (`--depth`, `--states`).
-  test "a pick stays":
+  test "it stays":
     tap "pick"
     clock data
     reload
     expect text "n" == "1"
 composing a screen: One primary action: `buttonStyle="filled"`. Put `input(type="search")` in `header`, forms in `grouped-form`. Indent an empty list's `button` under `EmptyState:`.
-  use SummaryCard from "exact:content"
+  use DoneMark from "exact:content"
   column(gap=16, padding=16):
-    SummaryCard(label="Streak", value="12", detail="days", progress=none, symbol=none)
+    DoneMark(caption="Mon", done=true)
     button("Log", buttonStyle="filled")
 
 rules
 - Payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.
-- Text `input`/`change` can pass an `InputEvent` after text.
+- Text `input`/`change` can add an `InputEvent`.
 
 ```contract
 component App:
@@ -243,6 +246,6 @@ component App:
 - `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
 - `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
 - Not in Contract: abs sort reduce contains padStart parseInt.
-idioms (vocab <name>): scroll snap rich-text loading plural choice select screen notfound modal confirm date persist form guard swipe task mutation resource source match for if let fn shape props inject derive action stepper native-stepper gradients menu search keyboard menubar selection-menu text-range ::placeholder glass bar-buttons haptics status-bar toast titlebar share use members camera svg env safe-area var media css cache rtl data pages aria aria-actions
-symbol roles: back close compose add microphone send search copy select-text more delete forward home person messages notifications settings repeat activity bookmark document select reorder list cart sort filter heart reply share ellipsis photo play pause skip-back-15 skip-forward-15 skip-back-30 skip-forward-30 speaker speaker-mute moon pin link checkmark forward-chevron at hashtag follow sign-out quote feeds calendar book layers lock people stop circle alert minus-circle pencil waveform info camera star minus chart sparkles refresh menu adjust chooser download install open-app download-pending package mail emoji translate bag phone smartphone article radio history; with a <role>-fill: bookmark select heart home notifications person play pause stop star alert info bag
+idioms (vocab): scroll snap rich-text loading plural choice select screen notfound modal confirm date persist form guard swipe task mutation resource source match for if let fn shape props inject derive action stepper native-stepper color-picker gradients menu search keyboard menubar icon-menu selection-menu text-range ::placeholder glass bar-buttons haptics status-bar toast titlebar share use members camera svg env safe-area var media css cache rtl data pages aria aria-actions
+symbol roles: back close compose add microphone send search copy select-text more delete forward home person messages notifications settings repeat activity bookmark document select reorder list cart sort filter heart reply share ellipsis photo play pause skip-back-15 skip-forward-15 skip-back-30 skip-forward-30 speaker speaker-mute moon pin link checkmark forward-chevron at hashtag follow sign-out quote feeds calendar book layers lock people stop circle alert minus-circle pencil waveform info camera star minus chart sparkles refresh menu adjust chooser download install open-app download-pending package mail emoji translate bag phone smartphone article radio history; with <role>-fill: bookmark select heart home notifications person play pause stop star alert info bag
 ````

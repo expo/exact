@@ -89,6 +89,13 @@ fn phone_checks_compile_app_ts_for_named_sources() {
     assert!(preview.findings.is_empty(), "{:?}", preview.findings);
     let good =
         b"const rows = [\"a\", \"b\"];\nexport function pick(n: number) { return rows.at(n)!; }\n";
+    let saves = b"import { fetch } from 'exact:http';
+export const grants = `net.fetch https://a.test
+fs.write app:/data`;
+export function pick(_: number) {
+    return String(fetch('https://a.test', { exactBodyTo: 'app:/data/a' }).status);
+}
+";
     for cmd in ["exact check ios", "exact check android"] {
         let refused = check(cmd, bad);
         if exact_js_ts_build::Tools::resolve().is_err() {
@@ -104,12 +111,14 @@ fn phone_checks_compile_app_ts_for_named_sources() {
             error.message.contains("contract-ts-admission") && error.message.contains("app.ts:2:"),
             "{cmd}: {error:?}"
         );
-        let admitted = check(cmd, good);
-        assert_eq!(admitted.exit_code, 0, "{cmd}: {:?}", admitted.findings);
-        assert!(
-            admitted.findings.is_empty(),
-            "{cmd}: {:?}",
-            admitted.findings
-        );
+        for source in [&good[..], &saves[..]] {
+            let admitted = check(cmd, source);
+            assert_eq!(admitted.exit_code, 0, "{cmd}: {:?}", admitted.findings);
+            assert!(
+                admitted.findings.is_empty(),
+                "{cmd}: {:?}",
+                admitted.findings
+            );
+        }
     }
 }

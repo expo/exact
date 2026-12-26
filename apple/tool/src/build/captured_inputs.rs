@@ -42,22 +42,28 @@ impl CapturedInputs {
             || super::sharing::uses_share(plan)
             || crate::selection::alerts(plan)
             || crate::selection::hrefs(plan)
-            || ["Field", "Range", "Stepper", "Switch"]
+            || ["Color", "Field", "Range", "Stepper", "Switch"]
                 .iter()
                 .any(|kind| crate::selection::native(plan, kind))
             || crate::selection::date_picker(plan, false, false)
             || exact_core_link::plan_uses_native_views(plan)
             || exact_core_link::plan_uses_refresh(plan)
             || plan.handlers.iter().any(|h| match h.event {
-                Press | Input | Change | Key | Keycapture | Hover | Submit => true,
+                Press | Input | Change | Key | Keyup | Keycapture | Hover | Submit => true,
                 Intersect | Resize | Scrolldragstart | Load | Error | Message | Atompress => true,
                 event => super::swift_hooks::is_gesture_commit(event),
             });
         (clock || shown || scroll || companion).then_some(Self { clock, shown })
     }
 
-    pub fn emit_worlds(self, header: &mut String, swift: &mut String) {
+    pub fn emit_worlds(self, surfaces: bool, header: &mut String, swift: &mut String) {
         let prefix = self.prefix();
+        if surfaces {
+            *header += &format!(
+                "const uint8_t *{prefix}surface_args(void *, uint32_t, uint32_t, size_t *);\n"
+            );
+            *swift += &format!("let exact_session_surface_args = {prefix}surface_args\n");
+        }
         *header += &format!(
             "bool {prefix}set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n             bool {prefix}take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n"
         );

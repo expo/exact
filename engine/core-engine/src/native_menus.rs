@@ -12,11 +12,10 @@ pub(super) struct Menus {
     pub actions: BTreeSet<u32>,
     /// Rows that open a dialog.
     pub dialogs: BTreeSet<u32>,
-    contexts: BTreeMap<u32, u32>,
     /// Buttons that act on a tap and open their menu on a hold.
     holds: BTreeMap<u32, u32>,
-    /// The menus of a navigation entry that open no other menu.
-    flat: Named,
+    /// The menus of a navigation entry.
+    entries: Named,
 }
 
 /// Menus by the node they belong to and their name. Two of one name leave none.
@@ -106,9 +105,9 @@ impl Dialogs {
         item_at: impl Fn(u32) -> Result<&'a exact_scene::Item, String>,
     ) -> Result<Menus, String> {
         let mut result = Menus::default();
-        let mut nested = BTreeSet::new();
-        let mut flat = BTreeSet::new();
-        let mut parents = BTreeMap::new();
+        let mut menus = BTreeSet::new();
+        // Each submenu, with a menu that opens it.
+        let mut submenus = BTreeSet::new();
         let mut closing = Vec::new();
         for (&node, root) in &self.roots {
             if !exact_core_plan::native_tables::uikit_refuses_popover_root(
@@ -137,26 +136,8 @@ impl Dialogs {
             {
                 return Err(POPOVER_ERR.into());
             }
+            menus.insert(node);
             let children = &item_at(node)?.children;
-            let mut submenus = children
-                .iter()
-                .copied()
-                .filter(|c| self.roots.contains_key(c));
-            let submenu = submenus.next();
-            if let Some(inner) = submenu {
-                let owner = route(reader, node).ok_or(POPOVER_ERR)?;
-                if submenus.next().is_some()
-                    || self.roots[&inner].kind != 3
-                    || self.roots[&inner].id.as_ref() == Some(name)
-                    || result.contexts.insert(owner, node).is_some()
-                {
-                    return Err(POPOVER_ERR.into());
-                }
-                nested.insert(inner);
-            } else {
-                flat.insert(node);
-            }
-            let mut opened = false;
             // A section adds its rows to the menu. Its text is the title.
             let role = |id: u32| {
                 sides
@@ -178,8 +159,10 @@ impl Dialogs {
                     }
                 }
             }
-            for child in rows {
-                if Some(child) == submenu || role(child) == exact_scene::Role::Separator as u32 {
+            for &child in &rows {
+                if self.roots.contains_key(&child)
+                    || role(child) == exact_scene::Role::Separator as u32
+                {
                     continue;
                 }
                 let (p, pressed) = self.parts.get(&child).ok_or(POPOVER_ERR)?;
@@ -204,52 +187,49 @@ impl Dialogs {
                 if action.is_some() {
                     return Err(POPOVER_ERR.into());
                 }
-                let inner = if let Some(inner) = submenu {
-                    if opened || !points_to(p, self.roots[&inner].id.as_ref().ok_or(POPOVER_ERR)?) {
-                        return Err(POPOVER_ERR.into());
-                    }
-                    opened = true;
-                    inner
-                } else {
-                    // A bar menu and its named groups are siblings within one visit.
-                    let owner = route(reader, node).ok_or(POPOVER_ERR)?;
-                    let mut matches = item_at(owner)?.children.iter().copied().filter(|id| {
-                        self.roots
-                            .get(id)
-                            .and_then(|r| r.id.as_ref())
-                            .is_some_and(|id| points_to(p, id))
+                // A submenu is inside its menu or beside it, so each visit and row has its own.
+                let around = parent(reader, node).ok_or(POPOVER_ERR)?;
+                let mut targets = rows
+                    .iter()
+                    .chain(&item_at(around)?.children)
+                    .copied()
+                    .filter(|id| {
+                        let name = self.roots.get(id).and_then(|root| root.id.as_ref());
+                        name.is_some_and(|name| points_to(p, name))
                     });
-                    let target = matches.next().ok_or(POPOVER_ERR)?;
-                    if matches.next().is_some() || parents.insert(target, node).is_some() {
-                        return Err(POPOVER_ERR.into());
-                    }
-                    nested.insert(target);
-                    target
-                };
-                result.openers.insert(child, inner);
-            }
-            if opened != submenu.is_some() {
-                return Err(POPOVER_ERR.into());
+                let target = targets.next().ok_or(POPOVER_ERR)?;
+                if targets.next().is_some() {
+                    return Err(POPOVER_ERR.into());
+                }
+                submenus.insert((target, node));
+                result.openers.insert(child, target);
             }
         }
-        if !nested.is_subset(&flat) || parents.values().any(|id| nested.contains(id)) {
+        let opened: BTreeSet<_> = submenus.iter().map(|&(target, _)| target).collect();
+        if !opened.is_subset(&menus) || submenus.iter().any(|(_, menu)| opened.contains(menu)) {
             return Err(POPOVER_ERR.into());
         }
-        // A sibling group's actions dismiss the opening menu. Link menus
-        // nest their group inside the menu and dismiss the group itself.
+        // UIKit closes the whole menu after a choice, whether the row hides its own menu or the
+        // one that opened it. The row that opens a submenu can be away.
         for (node, child, props) in closing {
-            let owner = parents.get(&node).unwrap_or(&node);
-            if !points_to(props, self.roots[owner].id.as_ref().ok_or(POPOVER_ERR)?) {
+            let hides = |menu| {
+                let name = self.roots[&menu].id.as_ref();
+                name.is_some_and(|name| points_to(props, name))
+            };
+            let mut openers = submenus
+                .range((node, 0)..=(node, u32::MAX))
+                .map(|&(_, menu)| menu)
+                .peekable();
+            if !hides(node) && openers.peek().is_some() && !openers.any(hides) {
                 return Err(POPOVER_ERR.into());
             }
             result.actions.insert(child);
         }
-        if !UIKIT_BAR_MENUS || flat.is_empty() {
+        if !UIKIT_BAR_MENUS {
             return Ok(result);
         }
-        let grouped: BTreeSet<_> = parents.into_values().collect();
         let mut beside = Named::new();
-        for &node in flat.difference(&nested) {
+        for &node in &menus {
             let name = self.roots[&node].id.as_ref().ok_or(POPOVER_ERR)?;
             let add = |menus: &mut Named, at| {
                 let menus = menus.entry(at).or_default();
@@ -257,9 +237,7 @@ impl Dialogs {
                 menu.and_modify(|menu| *menu = None).or_insert(Some(node));
             };
             add(&mut beside, parent(reader, node));
-            if !grouped.contains(&node) {
-                add(&mut result.flat, route(reader, node));
-            }
+            add(&mut result.entries, route(reader, node));
         }
         for (&id, (props, press)) in &self.parts {
             // A button with an action keeps its menu for a hold.
@@ -287,7 +265,7 @@ impl Dialogs {
                 continue;
             }
             // Two boxes of a page can each have a button and a menu of one name. The menu of a bar
-            // button can also be a child of the entry, and only there can its rows open other menus.
+            // button can also be a child of the entry.
             let own = find(&beside, parent(reader, id), name);
             let bar = sides.chrome_items.get(&u64::from(id));
             let bar = bar
@@ -306,7 +284,7 @@ impl Dialogs {
                     && props
                         .string(StringProperty::RoleTokens)
                         .is_some_and(|role| role == "button");
-            if bar.is_none() && (grouped.contains(&menu) || !button) {
+            if bar.is_none() && !button {
                 return Err(POPOVER_ERR.into());
             }
             let openers = if *press {
@@ -331,7 +309,7 @@ impl Menus {
     ) -> Result<Option<u32>, String> {
         let mut entry = route(reader, node);
         loop {
-            if let Some(menu) = find(&self.flat, entry, name) {
+            if let Some(menu) = find(&self.entries, entry, name) {
                 return menu.ok_or_else(|| POPOVER_ERR.into()).map(Some);
             }
             let Some(inner) = entry else {
@@ -344,7 +322,6 @@ impl Menus {
     pub(super) fn resolve(
         &self,
         reader: &ReaderProjection,
-        dialogs: &Dialogs,
         node: u32,
         props: &Properties,
     ) -> Result<Option<exact_scene::ContextMenu>, String> {
@@ -355,12 +332,7 @@ impl Menus {
         if held.is_none() && props.string(StringProperty::Href).is_none() {
             return Err(POPOVER_ERR.into());
         }
-        let local = || {
-            route(reader, node)
-                .and_then(|r| self.contexts.get(&r))
-                .filter(|root| dialogs.roots[root].id.as_ref() == Some(&id))
-        };
-        let root = match held.or_else(local) {
+        let root = match held {
             Some(&root) => root,
             None => self.nearest(reader, node, &id)?.ok_or(POPOVER_ERR)?,
         };

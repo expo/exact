@@ -113,11 +113,20 @@ pub(crate) fn scroll_limit(scene: &Snapshot, owner: &exact_scene::Node) -> f32 {
         .map_or(0., |(extent, _)| (extent.height - owner.height).max(0.))
 }
 
-#[cfg(feature = "pointing")]
 pub(crate) fn scroll_width(scene: &Snapshot, owner: &exact_scene::Node) -> f32 {
     scene
         .row::<exact_scene::ScrollExtent>(owner.node)
         .map_or(0., |(extent, _)| (extent.width - owner.width).max(0.))
+}
+
+/// Change a distance from the left edge of the content into one from its start, or back. Content
+/// that continues to the left starts at the right edge.
+pub(crate) fn from_start(owner: &exact_scene::Node, across: f32, most: f32) -> f32 {
+    if owner.flags & flag::LAYOUTRTL != 0 {
+        most - across
+    } else {
+        across
+    }
 }
 
 /// One painted frame, with what input is aimed at while it is shown.
@@ -422,12 +431,32 @@ fn flush<const HARDWARE: bool>(frame: &mut Frame, batch: &mut Option<&mut Vec<Qu
 
 /// Presentation changes for one node in the current snapshot.
 /// Translation carries descendants. Background replaces an existing fill only.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Effect {
     pub dx: i16,
     pub dy: i16,
     /// Red in the high byte and alpha in the low byte.
     pub background: Option<u32>,
+    /// The node's own opacity, in place of the one in its revision.
+    #[cfg(feature = "frames")]
+    pub opacity: Option<f32>,
+}
+
+#[cfg(feature = "frames")]
+impl Effect {
+    /// `alpha`, unless this effect gives the node an opacity over its `parent`.
+    fn alpha(
+        self,
+        alpha: u32,
+        parent: u32,
+        node: &exact_scene::Node,
+        meta: Option<&TerminalNodeMeta>,
+    ) -> u32 {
+        let styled = meta.is_some_and(|m| m.disabled_styled);
+        self.opacity.map_or(alpha, |own| {
+            (parent as f32 * node.drawn_opacity(own, styled).clamp(0., 1.)).round() as u32
+        })
+    }
 }
 
 pub(crate) fn paint_with<const HARDWARE: bool>(
@@ -660,6 +689,11 @@ fn node<'scene, const HARDWARE: bool>(
     out.visited += 1;
     let record = item.node;
     let (change, fill) = sample(id);
+    #[cfg(feature = "frames")]
+    let blank = Paint::default();
+    // A background can fade in on a box that has no paint of its own.
+    #[cfg(feature = "frames")]
+    let fill = fill.or(change.background.map(|_| &blank));
     let (x, y) = (
         from.origin.0 + record.x + f32::from(change.dx),
         from.origin.1 + record.y + f32::from(change.dy),
@@ -681,6 +715,8 @@ fn node<'scene, const HARDWARE: bool>(
         _ => palette,
     };
     let alpha = palette.opacity(from.alpha, &record, meta);
+    #[cfg(feature = "frames")]
+    let alpha = change.alpha(alpha, from.alpha, &record, meta);
     let ink = || palette.text_ink(snapshot, id).or(from.ink);
     let label_ink = || ink().unwrap_or_else(|| palette.canvas_text());
     let delegated = native.delegate_scoped(id, kind, rect, palette);
@@ -691,7 +727,7 @@ fn node<'scene, const HARDWARE: bool>(
         || (delegated
             && (menu
                 || matches!(kind, Kind::Canvas | Kind::Pressable)
-                || meta.is_some_and(|m| m.has_gesture || m.height_owner)));
+                || meta.is_some_and(|m| m.has_gesture || m.height_owner || m.motion.is_some())));
     // The corners of the node's own shape, and its padding edge if it has a border.
     let (mut radii, mut widths) = (SQUARE, [0; 4]);
     #[cfg(feature = "glass")]
@@ -1013,12 +1049,12 @@ fn node<'scene, const HARDWARE: bool>(
                 .copied()
                 .unwrap_or(0.0)
                 .clamp(0.0, most);
-            #[cfg(feature = "pointing")]
             let wide = scroll_width(snapshot, &record);
             #[cfg(feature = "pointing")]
             let across = view.across.and_then(|all| all.get(&id));
-            #[cfg(feature = "pointing")]
-            let across = across.map_or(0., |x| x.clamp(0., wide));
+            #[cfg(not(feature = "pointing"))]
+            let across = None::<&f32>;
+            let across = from_start(&record, across.map_or(0., |x| x.clamp(0., wide)), wide);
             out.scrollers.push(Scroller {
                 node: id,
                 port: rect.intersect(from.clip.rect),
@@ -1033,10 +1069,10 @@ fn node<'scene, const HARDWARE: bool>(
                 // A native viewport moves its own backgrounds together with its children.
                 below.clip = Clip::to(Rect::default());
             } else {
+                below.origin.0 -= across.round();
                 below.origin.1 -= offset.round();
                 #[cfg(feature = "pointing")]
                 {
-                    below.origin.0 -= across.round();
                     below.edges = (Some(y), y + h + most - offset.round());
                 }
             }

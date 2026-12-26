@@ -34,6 +34,7 @@ impl SwiftHooks {
         self.alert_default = reloadable || selection::alert_default(plan);
         self.menu_commands = reloadable || selection::menu_commands(plan);
         self.shortcuts = self.menu_commands || selection::shortcuts(plan);
+        self.icon_rows = reloadable || selection::icon_rows(plan);
         self.button_hints = reloadable || selection::control_hints(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
         self.in_app_abi = in_app_abi;
@@ -119,6 +120,7 @@ impl SwiftHooks {
         let appearance = shared || fades_disabled(plan);
         self.visual_effects = appearance || selection::visual_effects(plan);
         self.snap = shared || selection::snap(plan);
+        self.scrolls_left = shared || exact_core_plan::lists::scrolls_left(plan);
         self.later_rows = !self.development && exact_core_plan::lists::opens_long_pages(plan);
         // A reloadable host has no pills, so only the app's own faces link their field.
         self.field_atoms = own.config.inline_atoms && exact_core_plan::field_atoms(plan);
@@ -128,6 +130,7 @@ impl SwiftHooks {
         self.hrefs = shared || selection::hrefs(plan);
         self.keyboard_geometry = shared || selection::keyboard_geometry(plan);
         self.field_keys = shared || selection::window_keys(plan);
+        self.key_releases = shared || selection::listens(plan, exact_plan::EventKind::Keyup);
         self.hover = shared || selection::listens(plan, exact_plan::EventKind::Hover);
         self.context_events = shared || selection::context_events(plan);
         self.group_opacity = appearance

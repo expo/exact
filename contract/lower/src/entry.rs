@@ -441,9 +441,10 @@ fn lower_expanded<'a>(
     };
     let mut expands = apart.clone();
     let admits = compile_components && origin.is_none();
+    let describes = crate::labelled_by::describes(options.shortcut_platform);
     let hidden = admits
         && crate::native_scene(profile, capture)
-        && crate::labelled_by::is_hidden(checked.file, full_ex);
+        && crate::labelled_by::is_hidden(checked.file, full_ex, describes);
     let whole = hidden
         .then(|| check_inline(checked, capture).ok())
         .flatten();
@@ -510,11 +511,15 @@ fn lower_expanded<'a>(
     let retry = (ordinary && excluded).then(|| options.clone());
     let undecided =
         |c: &contract_syntax::Component| crate::buttons::undecided(&c.view).next().is_some();
-    let refers = crate::labelled_by::has_reference(&full_ex.root.view);
+    let refers = crate::labelled_by::has_reference(&full_ex.root.view, describes);
     let again = (selective.as_ref())
         .filter(|p| refers || p.called.iter().skip(1).any(undecided))
         .map(|_| options.clone());
     let mut cx = LowerCx::from_options(options);
+    cx.page_language = manifest
+        .and_then(|manifest| manifest.get("lang")?.as_str())
+        .filter(|lang| !lang.is_empty())
+        .map(Into::into);
     let targets = crate::icons::targets(asset_root, manifest);
     if let Some(reads) = &mut cx.reads {
         reads.targets = targets.clone();
@@ -576,11 +581,25 @@ fn lower_expanded<'a>(
             cx.framing_census = census;
         }
     }
+    let (mut unnamed, described) = warnings::refusals_view(checked.file, full_ex);
+    let described = described.into_iter().filter(|(error, _)| {
+        error.id != warnings::described::DIALOG
+            || result.is_ok() && !cx.titled_alerts.contains(&error.span)
+    });
+    let (described, calls): (Vec<_>, _) = described
+        .map(|(error, calls)| (error.clone(), (error.span, calls)))
+        .unzip();
+    cx.unnamed_calls = calls;
     if let Some(cap) = capture_out {
         *cap = cx.take_capture();
     }
-    let unnamed = if let Some(out) = warned {
-        let mut extra_warnings = asset_warnings;
+    let mut extra_warnings = asset_warnings;
+    if warnings::described::refuses(cx.shortcut_platform) {
+        unnamed.extend(described);
+    } else {
+        extra_warnings.extend(described);
+    }
+    if let Some(out) = warned {
         if let Some(w) = crate::var_tokens::fallback_warning(&carried_fallbacks) {
             extra_warnings.push(w);
         }
@@ -599,10 +618,7 @@ fn lower_expanded<'a>(
             extra_warnings,
         ));
         termination::append_warnings(&result, warn_ref, out);
-        warnings::refusals_view(checked.file, &warn_ref.expanded)
-    } else {
-        warnings::refusals_view(checked.file, full_ex)
-    };
+    }
     let (mut plan, mut sites) = finish_lower_result(&cx, result, asset_errors, unnamed)?;
     if let Some(sites) = &mut sites {
         sites.connect_saved_focus(&plan);

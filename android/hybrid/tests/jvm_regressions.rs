@@ -75,11 +75,11 @@ impl Drop for TempDir {
     }
 }
 
-fn native_event_tags() -> [u64; 3] {
+fn native_event_tags<const N: usize>(names: [&str; N]) -> [u64; N] {
     let scene: serde_json::Value =
         serde_json::from_str(include_str!("../../../scene/tables/scene.json")).unwrap();
     let events = scene["native_events"].as_array().unwrap();
-    ["pan", "pan-release", "pan-cancel"].map(|name| {
+    names.map(|name| {
         events
             .iter()
             .find(|row| row[0] == name)
@@ -122,6 +122,12 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     let mut shell_java = Vec::new();
     collect_files(
         &root.join("android/shell/java"),
+        "java",
+        None,
+        &mut shell_java,
+    );
+    collect_files(
+        &root.join("android/hybrid/tests/jvm/webkit_stubs"),
         "java",
         None,
         &mut shell_java,
@@ -204,20 +210,15 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FontWeightAxisTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FrameDocumentTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/FrameTabsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ListPlacementTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/WallClockTest.kt"));
-    full_kt.push(root.join("android/hybrid/tests/jvm/SupabaseTest.kt"));
-    collect_files(
-        &root.join("android/hybrid/tests/fixtures/supabase/modules/supabase/android"),
-        "kt",
-        None,
-        &mut full_kt,
-    );
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoControlsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/DialogSheetTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GradientCanvasTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/LayoutPanTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/AtomsTest.kt"));
     let full_cp = std::env::join_paths([&android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
         kotlinc()
@@ -238,8 +239,24 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         None,
         &mut gestures,
     );
-    gestures.push(root.join("android/hybrid/tests/jvm/stubs/android/graphics/Matrix.java"));
-    gestures.push(root.join("android/hybrid/tests/jvm/stubs/android/widget/OverScroller.java"));
+    collect_files(
+        &root.join("android/hybrid/tests/jvm/stubs/android/text/style"),
+        "java",
+        None,
+        &mut gestures,
+    );
+    gestures.extend(
+        [
+            "android/graphics/Bitmap",
+            "android/graphics/Matrix",
+            "android/graphics/Typeface",
+            "android/widget/OverScroller",
+            "org/json/JSONArray",
+        ]
+        .map(|name| root.join(format!("android/hybrid/tests/jvm/stubs/{name}.java"))),
+    );
+    gestures.push(root.join("android/hybrid/tests/jvm/AtomCanvasTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/FrameFitTest.java"));
     gestures.push(
         root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/images/ImageStore.java"),
     );
@@ -250,9 +267,12 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         &mut gestures,
     );
     gestures.push(root.join("android/hybrid/tests/jvm/KeyboardDismissalTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/PullRefreshTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/KeySurfaceTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasHandoffTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasContactTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PressFeedbackTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/WindowBarsTest.java"));
     let gesture_cp =
         std::env::join_paths([&full_classes, &android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
@@ -264,37 +284,35 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .args(&gestures),
         "javac GestureHandoffTest",
     );
+    let gesture_run_cp = std::env::join_paths([
+        &gesture_classes,
+        &full_classes,
+        &android_jar,
+        &shell_classes,
+        &stdlib,
+    ])
+    .unwrap();
     run_checked(
         jdk.command("java")
             .arg("-cp")
-            .arg(
-                std::env::join_paths([
-                    &gesture_classes,
-                    &full_classes,
-                    &android_jar,
-                    &shell_classes,
-                    &stdlib,
-                ])
-                .unwrap(),
-            )
+            .arg(&gesture_run_cp)
             .arg("exact.android.GestureHandoffTest"),
         "java GestureHandoffTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&gesture_run_cp)
+            .arg("exact.android.AtomCanvasTest")
+            .args(native_event_tags(["atom-press"]).map(|n| n.to_string())),
+        "java AtomCanvasTest",
     );
 
     #[cfg(all(exact_native, exact_android_placement))]
     shown::exercise(
         jdk.command("java")
             .arg("-cp")
-            .arg(
-                std::env::join_paths([
-                    &gesture_classes,
-                    &full_classes,
-                    &android_jar,
-                    &shell_classes,
-                    &stdlib,
-                ])
-                .unwrap(),
-            )
+            .arg(&gesture_run_cp)
             .arg("exact.android.CanvasHandoffTest"),
     );
 
@@ -321,6 +339,8 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                             "ExactVideoControlsStub.kt"
                                 | "PlaybackServiceStub.kt"
                                 | "ImageDataStub.kt"
+                                // It needs the page of an iframe.
+                                | "FrameTabsStub.kt"
                         )
                 })
             }));
@@ -360,8 +380,8 @@ object PlainStubParityTest {
         check(!MATERIAL_BACKDROPS)
         check(!EXACT_PAGE)
         check(!EXACT_WALL_CLOCK) { "stub build must compile with EXACT_WALL_CLOCK=false" }
-        check(!SCROLL_SNAP)
-        check(!LIST_REVEALS && !FIELD_COMMANDS)
+        check(!SCROLL_SNAP && !PULL_REFRESH)
+        check(!LIST_REVEALS && !FIELD_COMMANDS && !DISCLOSURES)
         check(!CANVAS_SCROLL)
         val measurer = TextMeasurer(1f)
         val price = SceneNode(1).apply { kind = KIND_TEXT }
@@ -527,6 +547,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/ProgressStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/TogglesStubKt.class")).unwrap();
+    fs::remove_file(stub_classes.join("exact/android/KeySurfaceStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/SliderStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/MaterialBackdropStubKt.class")).unwrap();
     for class in ["PlacementStubKt", "PlacementStub", "PlacementNative"] {
@@ -535,11 +556,14 @@ object PlainStubParityTest {
     fs::remove_file(stub_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
     let android = stub_classes.join("exact/android");
     fs::remove_file(android.join("StatusBarStubKt.class")).unwrap();
+    fs::remove_file(android.join("DisclosureStubKt.class")).unwrap();
     fs::remove_file(android.join("BorderPatternStubKt.class")).unwrap();
     fs::remove_file(android.join("BoxShadowStubKt.class")).unwrap();
     fs::remove_file(android.join("ImageBlurStubKt.class")).unwrap();
     fs::remove_file(android.join("HitSlopStubKt.class")).unwrap();
     fs::remove_file(android.join("ElementActionsStubKt.class")).unwrap();
+    fs::remove_file(android.join("NodeViewsStubKt.class")).unwrap();
+    fs::remove_file(android.join("SpinbuttonStubKt.class")).unwrap();
     fs::remove_file(android.join("PressFeedbackStubKt.class")).unwrap();
     fs::remove_file(android.join("CaretStubKt.class")).unwrap();
     fs::remove_file(android.join("CompositionStubKt.class")).unwrap();
@@ -557,7 +581,9 @@ object PlainStubParityTest {
     fs::remove_file(android.join("ContextPressStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactExternalLinkStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactGradientsStubKt.class")).unwrap();
+    fs::remove_file(android.join("AtomsStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
+    fs::remove_file(android.join("PullRefreshStubKt.class")).unwrap();
     fs::remove_file(android.join("TextDecorationStubKt.class")).unwrap();
     fs::remove_file(android.join("TextSelectionStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactControlsStubKt.class")).unwrap();
@@ -592,6 +618,8 @@ object PlainStubParityTest {
                 "prepareRings",
                 "trackRing",
                 "TogglesStubKt",
+                "KeySurfaceStubKt",
+                "takesKeys",
                 "isToggle",
                 "pressToggle",
                 "trackToggle",
@@ -608,11 +636,15 @@ object PlainStubParityTest {
                 "ImageBlurStubKt",
                 "HitSlopStubKt",
                 "ElementActionsStubKt",
+                "NodeViewsStubKt",
+                "SpinbuttonStubKt",
                 "PressFeedbackStubKt",
                 "FieldCommandsStubKt",
                 "CompositionStubKt",
                 "CompositionNative",
                 "sampleComposition",
+                "beforeComposition",
+                "startComposition",
                 "ListRevealsStubKt",
                 "MaterialBackdropStubKt",
                 "RoundedClipsStubKt",
@@ -623,6 +655,8 @@ object PlainStubParityTest {
                 "SceneOverflowStubKt",
                 "SceneOverflowIndex",
                 // Kotlin keeps the inline stub file name in its source map.
+                // Only a class reference has the name's length before it.
+                "\0\u{19}exact/android/AtomsStubKt",
                 "dispatchWheel",
                 "holdForWheel",
                 "getScaledVerticalScrollFactor",
@@ -648,6 +682,10 @@ object PlainStubParityTest {
             "ProgressKt.class",
             "ToggleOwner.class",
             "ToggleHit.class",
+            "KeyCanvas.class",
+            "KeyFocus.class",
+            "KeyHit.class",
+            "KeyNative.class",
             "SliderOwner.class",
             "SelectionOwner.class",
         ] {
@@ -675,6 +713,7 @@ object PlainStubParityTest {
             "ImageBlurHost.class",
             "HitSlopHost.class",
             "ElementActionOwner.class",
+            "PullRefreshHost.class",
             "PressHost.class",
             "PressFeedback.class",
             "ContextNode.class",
@@ -1084,12 +1123,15 @@ object PlainStubParityTest {
     fs::remove_file(stub_video_classes.join("exact/android/ProgressStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/PlayerReportsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/TogglesStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/KeySurfaceStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SliderStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneCommandsKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/LayoutPanStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ScrollSnapStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/PullRefreshStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ExactGradientsStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/AtomsStubKt.class")).unwrap();
     let stub_video_facade =
         stub_video_classes.join("exact/android/ExactNativeViewHostStubKt.class");
     if stub_video_facade.exists() {
@@ -1140,8 +1182,16 @@ object PlainStubParityTest {
             .arg(&run_cp)
             .arg("exact.android.AndroidHybridRegressionTest")
             .arg(root.join("android/hybrid/app/proguard-rules.pro"))
-            .args(native_event_tags().map(|n| n.to_string())),
+            .args(native_event_tags(["pan", "pan-release", "pan-cancel"]).map(|n| n.to_string())),
         "java AndroidHybridRegressionTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&run_cp)
+            .arg("exact.android.AtomsTest")
+            .args(native_event_tags(["atom-press"]).map(|n| n.to_string())),
+        "java AtomsTest",
     );
     assert!(
         stdout.contains("AndroidHybridRegressionTest passed"),
@@ -1152,7 +1202,6 @@ object PlainStubParityTest {
         "exact.android.AppHttpRequestTest",
         "exact.android.HttpTransportTest",
         "exact.android.ListPlacementTest",
-        "exact.local.supabase.SupabaseTest",
     ] {
         run_checked(
             jdk.command("java").arg("-cp").arg(&run_cp).arg(suite),

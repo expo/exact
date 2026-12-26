@@ -419,7 +419,7 @@ fn backdrop_requires_a_dialog_and_a_host_that_paints_it() {
     background-color="light-dark(#00000066, #00000099)"
 component App:
   view:
-    dialog class=Editor:
+    dialog class=Editor aria-label="Editor":
       input aria-label="Draft"
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
@@ -689,32 +689,7 @@ component App:
 }
 
 #[test]
-fn a_button_with_a_symbol_names_its_titles_except_on_apple_hosts() {
-    let path = std::path::Path::new("reveal.contract");
-    let refusing = |button: &str| {
-        let source = format!("component App:\n  state shown = true\n  view:\n{button}");
-        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
-        let mut hosts = vec!["web", "ios", "macos", "android", "linux", "windows"];
-        hosts.retain(
-            |host| match contract::check_plan_target(&plan, host, Some(&map), path) {
-                Ok(()) => false,
-                Err(errors) => {
-                    assert_eq!((errors.len(), errors[0].span.line), (1, 4), "{errors:?}");
-                    assert!(errors[0].message.contains("a `width` instead of"));
-                    true
-                }
-            },
-        );
-        hosts
-    };
-    let button = "    button -exact-sizing-titles=[\"Hide\", \"Reveal character\"]:\n      image \"symbol:sf/book.closed\"\n      text (shown ? \"Hide\" : \"Reveal character\")\n";
-    assert_eq!(refusing(button), ["ios", "macos"]);
-    let alone = button.replace("      image \"symbol:sf/book.closed\"\n", "");
-    assert!(refusing(&alone).is_empty());
-}
-
-#[test]
-fn only_web_and_ios_stack_the_two_texts_of_a_native_button() {
+fn only_web_and_apple_hosts_stack_the_two_texts_of_a_native_button() {
     let path = std::path::Path::new("grade.contract");
     let check = |button: &str| {
         let source = format!(
@@ -732,7 +707,7 @@ fn only_web_and_ios_stack_the_two_texts_of_a_native_button() {
         });
         (exact_core_plan::button_subtitles(&plan), refusals)
     };
-    let stacks = (true, [0, 0, 1, 1, 1, 1]);
+    let stacks = (true, [0, 0, 0, 1, 1, 1]);
     for button in [
         "    button press=grade flex-direction=\"column\":\n      text \"Good\"\n      text next\n",
         "    button press=grade flex-direction=(next == \"\" ? \"row\" : \"column\"):\n      text \"Good\"\n      if next != \"\":\n        text next\n",
@@ -746,6 +721,25 @@ fn only_web_and_ios_stack_the_two_texts_of_a_native_button() {
         "    button press=grade appearance=\"none\" flex-direction=\"column\":\n      text \"Good\"\n      text next\n",
     ] {
         assert_eq!(check(button), (false, [0; 6]), "{button}");
+    }
+    // What the hosts would stack in another way is no native button's face.
+    for (direction, second, refused) in [
+        (
+            "(next == \"\" ? \"column\" : \"column-reverse\")",
+            "",
+            "`flex-direction` is `row` or `column`",
+        ),
+        (
+            "\"column\"",
+            " display=\"none\"",
+            "`text` takes no `display`",
+        ),
+    ] {
+        let source = format!(
+            "component App:\n  state next = \"10 minutes\"\n  action grade:\n    next = \"\"\n  view:\n    button press=grade buttonStyle=\"bordered\" flex-direction={direction}:\n      text \"Good\"\n      text next{second}\n"
+        );
+        let error = contract::compile(&source).unwrap_err().to_string();
+        assert!(error.contains(refused), "{error}");
     }
     let menu = "    column:\n      button \"More\" popovertarget=\"more\"\n      column id=\"more\" popover=\"auto\" role=\"menu\":\n        button press=grade flex-direction=\"column\":\n          text \"Good\"\n          text next\n";
     assert_eq!(

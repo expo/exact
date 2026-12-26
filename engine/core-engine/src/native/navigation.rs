@@ -6,6 +6,9 @@ mod items;
 const LEADING_TITLES: bool = cfg!(any(not(exact_core_product), exact_leading_titles))
     && !cfg!(any(exact_host_appkit, exact_android_canvas));
 
+const TITLE_SEGMENTS: bool =
+    cfg!(any(not(exact_core_product), exact_title_segments)) && !cfg!(exact_android_canvas);
+
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct NavProps {
     pub(crate) facts: u32,
@@ -404,7 +407,10 @@ impl Navigation {
             let subtitle = shape.as_ref().and_then(|s| s.subtitle).unwrap_or(0);
             let title_mode = if large {
                 1
-            } else if LEADING_TITLES && heading.is_some_and(|h| self.nodes[&h].props.leading_title)
+            } else if LEADING_TITLES
+                // The segments take the title's place.
+                && !(TITLE_SEGMENTS && shape.as_ref().is_some_and(|s| s.segments.is_some()))
+                && heading.is_some_and(|h| self.nodes[&h].props.leading_title)
             {
                 2
             } else {
@@ -446,6 +452,9 @@ impl Navigation {
                             ),
                             encode_chrome_spec("", "", ""),
                         );
+                    }
+                    if let Some(list) = shape.segments.filter(|_| TITLE_SEGMENTS) {
+                        self.publish_segments(sides, list, r.node, header);
                     }
                     for (ids, flags) in [(&shape.leading, 0), (&shape.trailing, 1)] {
                         for (ordinal, &id) in ids.iter().enumerate() {

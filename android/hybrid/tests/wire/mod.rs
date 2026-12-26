@@ -65,6 +65,8 @@ pub struct Node {
     /// The buttons whose presses the element offers.
     pub actions: Vec<u32>,
     pub press: Option<(u8, [f32; 2], u32)>,
+    /// The control whose press the row shows, or zero for the node itself.
+    pub press_control: u32,
     pub backdrop: f32,
     pub solid: u32,
     pub radii: [f32; 4],
@@ -147,6 +149,9 @@ pub struct Mirror {
     pub glyph_lines: HashMap<u32, String>,
     #[cfg(all(exact_native, exact_gradients))]
     pub gradients: Option<gradients::GradientTail>,
+    /// The removals and the rows of the last `ATOM` tail: node, dark scheme and runs with pills.
+    #[cfg(all(exact_native, exact_inline_atoms))]
+    pub atoms: Option<(Vec<u32>, Vec<(u32, bool, String)>)>,
     #[cfg(all(exact_native, exact_android_placement))]
     pub placements: HashMap<u32, [u32; 5]>,
     #[cfg(all(exact_native, exact_dialogs))]
@@ -418,7 +423,9 @@ impl Mirror {
                     has_hints = r.u8();
                     context
                 });
-                node.press = (has_hints & 0xf0 == 0x10).then(|| {
+                let named = has_hints & 0xf0 == 0x30;
+                node.press_control = if named { r.u32() } else { 0 };
+                node.press = (named || has_hints & 0xf0 == 0x10).then(|| {
                     let flags = has_hints & 0x0f;
                     let press = (flags, [r.f32(), r.f32()], r.u32());
                     has_hints = r.u8();
@@ -715,6 +722,18 @@ impl Mirror {
                     .expect("valid EXGR gradient tail");
                 self.gradients = Some(tail);
                 r.at += consumed;
+            }
+        }
+        #[cfg(all(exact_native, exact_inline_atoms))]
+        {
+            self.atoms = None;
+            if bytes[r.at..].starts_with(b"ATOM") {
+                r.u32();
+                let removals = (0..r.u32()).map(|_| r.u32()).collect();
+                let rows = (0..r.u32())
+                    .map(|_| (r.u32(), r.u8() != 0, r.string()))
+                    .collect();
+                self.atoms = Some((removals, rows));
             }
         }
         #[cfg(all(exact_native, exact_dialogs))]

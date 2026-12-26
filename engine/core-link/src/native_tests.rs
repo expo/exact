@@ -330,6 +330,7 @@ component Row
         r#"navigate(tab, "https://example.com/")"#,
         "traverseHistory(tab, -1)",
         "stopLoading(tab)",
+        r#"replyMessage(tab, "yes")"#,
     ] {
         let name = command.split('(').next().unwrap();
         for target in android_targets() {
@@ -537,23 +538,22 @@ component App:
 }
 
 #[test]
-fn links_without_a_refresh_presenter_refuse_either_attribute_and_suggest_a_button() {
+fn a_link_without_a_target_refuses_either_refresh_attribute_and_suggests_a_button() {
     for owner in [
         "scroll height=120 refresh=reload",
         "list height=120 refreshing=false",
     ] {
         let plan = feedback_plan(owner);
-        let [canvas, hybrid] = android_targets();
-        for target in [Some(canvas), Some(hybrid), None] {
-            let error =
-                emit_for(&plan, false, false, false, target, false, false).expect_err(owner);
-            if target.is_none() {
-                assert!(error.contains("Table::Refresh"), "{error}");
-            }
-            assert!(
-                error.contains("Remove `refresh` and `refreshing`") && error.contains("button"),
-                "{error}"
-            );
+        for target in android_targets() {
+            emit_for(&plan, false, false, false, Some(target), false, false).expect(owner);
+        }
+        let error = emit_for(&plan, false, false, false, None, false, false).expect_err(owner);
+        for word in [
+            "Table::Refresh",
+            "Remove `refresh` and `refreshing`",
+            "button",
+        ] {
+            assert!(error.contains(word), "{error}");
         }
     }
 }
@@ -965,6 +965,125 @@ fn android_frames_admit_only_served_pages_and_commands() {
     ] {
         let error = check(&source.replace(from, to)).unwrap_err();
         assert!(error.contains(key) && error.contains("iframe"), "{error}");
+    }
+}
+
+const TAB: &str = r#"component App
+  state last = ""
+  action heard(e: FrameMessage)
+    last = e.origin
+    replyMessage(e.id, "yes")
+  view
+    iframe id="tab" src="https://example.com/" partition="persist:work" messageOrigins="https://pay.example.com" message=heard
+"#;
+
+#[test]
+fn android_takes_a_kept_partition_and_messages_from_named_origins() {
+    let plan = |src: &str| contract::compile(src).unwrap();
+    let check = |src: &str| require_presenters(&plan(src), Some(android_targets()[0]));
+    let partition = r#"partition="persist:work""#;
+    let origins = r#"messageOrigins="https://pay.example.com""#;
+    let sandbox = r#"sandbox="allow-scripts""#;
+    let hears = format!(" {origins} message=heard");
+    let alone = TAB
+        .replace(&hears, "")
+        .replace("    replyMessage(e.id, \"yes\")\n", "");
+    let plain = alone.replace(partition, sandbox);
+    for (src, tabs) in [
+        (TAB, true),
+        (&alone, true),
+        (&TAB.replace(partition, sandbox), true),
+        (
+            &TAB.replace(
+                "pay.example.com",
+                "pay.example.com:8443 http://localhost:3000 http://localhost",
+            ),
+            true,
+        ),
+        (&plain, false),
+    ] {
+        check(src).unwrap();
+        assert_eq!(crate::reader::tabs(&plan(src)), tabs, "{src}");
+    }
+    for name in [
+        "work",
+        "persist:",
+        "persist:a b",
+        "persist:../a",
+        "persist:é",
+    ] {
+        let error = check(&TAB.replace("persist:work", name)).unwrap_err();
+        assert!(
+            error.contains(r#"partition="persist:work""#),
+            "{name}: {error}"
+        );
+    }
+    let long = "a".repeat(65);
+    assert!(check(&TAB.replace("work", &long)).is_err());
+    check(&TAB.replace("work", &long[1..])).unwrap();
+    for origin in [
+        "",
+        "*",
+        "https://*.example.com",
+        "https://pay.example.com/",
+        "https://pay.example.com/pay",
+        "https://Pay.example.com",
+        "https://pay.example.com:443",
+        "https://user@pay.example.com",
+        "http://pay.example.com",
+        "http://localhost.example.com",
+        "http://localhost:3000@example.com",
+        "https://a.example,https://b.example",
+        "https://ok.example.com pay.example.com",
+        "null",
+    ] {
+        let result = check(&TAB.replace("https://pay.example.com", origin));
+        let error = result.expect_err(origin);
+        assert!(
+            error.contains("each origin in `messageOrigins`"),
+            "{origin}: {error}"
+        );
+    }
+    let silent = TAB.replace(" message=heard", "");
+    let data = TAB.replace("https://example.com/", "data:text/html,Hello");
+    let data = data.replace(partition, sandbox);
+    let broken = TAB.replace("https://example.com/", r"https://example.com/\n");
+    for (src, says) in [
+        (TAB.replace("\"persist:work\"", "last"), "as a literal"),
+        (
+            TAB.replace("\"https://pay.example.com\"", "last"),
+            "as a literal",
+        ),
+        (silent, "Add `message=` or remove `messageOrigins`"),
+        (TAB.replace(partition, "sandbox=\"\""), "runs no script"),
+        (data, "Use an HTTPS address on one line."),
+        (broken, "Use an HTTPS address on one line."),
+    ] {
+        let error = check(&src).unwrap_err();
+        assert!(error.contains(says) && error.contains("iframe"), "{error}");
+    }
+}
+
+#[test]
+fn other_hosts_refuse_a_partition_and_message_origins_by_name() {
+    use exact_plan::EventKind::{Load, Message, Navigate};
+    let only = TAB.replace(r#"partition="persist:work""#, r#"sandbox="allow-scripts""#);
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (src, name) in [(TAB, "`partition`"), (&only, "`messageOrigins`")] {
+        let plan = contract::compile(src).unwrap();
+        let web = |moves| Some(crate::reader::Web { allows: &[], moves });
+        for (host, web) in [
+            ("macOS", None),
+            ("Windows", web(true)),
+            ("Linux", web(false)),
+        ] {
+            let heard = [Load, Navigate, Message];
+            let read = crate::reader::documents(&plan, app, false, host, &heard, web);
+            let error = read.unwrap_err();
+            assert!(error.contains(name) && error.contains(host), "{error}");
+        }
+        let error = crate::reader::bundled_entry(&plan).unwrap_err();
+        assert!(error.contains(name), "{error}");
     }
 }
 

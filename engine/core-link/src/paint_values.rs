@@ -225,7 +225,8 @@ pub fn plan_uses_translate(p: &Plan) -> bool {
 }
 
 /// Whether `p` declares any tactile press-feedback style binding (`press_opacity`,
-/// `press_opacity_to`, `press_scale`, `press_background_color`) whose value is not statically a no-op.
+/// `press_opacity_to`, `press_scale`, `press_background_color`) whose value is not statically a
+/// no-op, on a control or on a child that a control names.
 pub fn plan_uses_press_feedback(p: &Plan) -> bool {
     press_feedback_bindings(p).next().is_some()
 }
@@ -262,7 +263,10 @@ pub fn press_feedback_bindings(p: &Plan) -> impl Iterator<Item = BindingsId> + '
                 _ => true,
             }
     });
-    active.map(|(index, _)| BindingsId(index as u32))
+    let named = exact_core_plan::pressed_rows(p).map(|(id, _)| id);
+    active
+        .map(|(index, _)| BindingsId(index as u32))
+        .chain(named)
 }
 
 /// Check both entry and exit animations for a potentially active binding.
@@ -407,6 +411,11 @@ pub(super) fn parse(
         if number.is_some_and(|n| n.is_ok_and(f32::is_finite)) {
             return Some(PaintOp::vector_metric(i, 0));
         }
+    }
+    // The catalogue also reads the units of a literal `stroke-dashoffset`, and names one it cannot.
+    #[cfg(any(not(exact_core_product), exact_vectors))]
+    if let (PaintField::VectorMetric(9), Some(_)) = (f, baked) {
+        return Some(PaintOp::vector_metric(9, 0));
     }
     if matches!(f, PaintField::VectorMetric(_)) {
         return match super::super::parse_scalar_open(p, b, v)? {
@@ -610,10 +619,7 @@ fn parse_row(
 }
 
 fn presents(p: &Plan) -> bool {
-    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
     exact_core_plan::dialog_commands_required(p)
         || exact_core_plan::needs_dialogs(p)
-        || p.routes
-            .iter()
-            .any(|r| matches!(r.presentation, Sheet | ModalOnCompact))
+        || exact_core_plan::route_sheets(p)
 }

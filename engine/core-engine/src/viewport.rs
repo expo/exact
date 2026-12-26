@@ -483,15 +483,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Some(at) => Some(at.ms()),
             None => self.read_live_now(),
         };
-        let width_changed = ROUTES
+        let mut width_changed = ROUTES
             && (routing::width_class(next) != routing::width_class(self.window.viewport)
                 || routing::split_thresholds_crossed(&self.plan, self.window.viewport, next));
         // An inspector uses the column rectangle even within one width class.
         #[cfg(exact_host_appkit)]
-        let width_changed = width_changed
-            || (ROUTES
-                && next.width != self.window.viewport.width
-                && self.inspector_column().is_some());
+        if ROUTES && next.width != self.window.viewport.width && self.inspector_column().is_some() {
+            width_changed = true;
+        }
         if let Some(session) = &mut self.session {
             #[cfg(not(exact_core_no_std))]
             if let Some(now) = live_now {
@@ -521,6 +520,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             published = epoch != session.reader().epoch()
                 || (insets.is_some() && session.reads_safe_geometry());
+            width_changed |= self.requests_changed();
             if width_changed {
                 self.reproject(self.window.split_geometry_at(next));
             }
@@ -686,7 +686,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let next_split_geom =
             routing::viewport_geometry_from_fold(next, &core_env.fold, sample_in.preferences);
         let prev_split_geom = self.window.split_geometry();
-        let split_changed = ROUTES
+        let mut split_changed = ROUTES
             && (next_split_geom != prev_split_geom
                 || routing::width_class(next) != routing::width_class(self.window.viewport)
                 || routing::split_thresholds_crossed(&self.plan, self.window.viewport, next));
@@ -755,6 +755,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 || ((core_env.safe_area != prev_env.safe_area
                     || core_env.regions != prev_env.regions)
                     && session.reads_safe_geometry());
+            split_changed |= self.requests_changed();
             if split_changed {
                 self.reproject(next_split_geom);
             }
@@ -1354,17 +1355,15 @@ pub(super) fn publish_overflow<const SELECT: u32>(
     publish(sides, content_width, content_height);
     // The host clamps the offset to its trailing edge. The request goes out once there is
     // something to scroll and then stays the same, so later content leaves the reader in place.
-    // Right to left, the content lies before the offsets a host can reach, so nothing goes out.
     #[cfg(exact_native)]
     if SELECT & exact_core_plan::CARRIED != 0
         && content_width > width
-        && row
-            .layout
-            .is_some_and(|l| l.direction != exact_core_plan::Direction::Rtl)
         && exact_core_plan::lists::scroll_opens_at_end(&row.properties)
         && (SELECT & exact_core_plan::WINDOWS == 0 || core.list_total_count(row.id).is_none())
     {
-        let end = exact_scene::ScrollPosition::new(node, 1, f32::MAX, 0.);
+        let left = style.is_some_and(|s| s.scrolls_left());
+        let end = if left { f32::MIN } else { f32::MAX };
+        let end = exact_scene::ScrollPosition::new(node, 1, end, 0.);
         side(sides, end);
     }
     Ok(())

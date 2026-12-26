@@ -534,6 +534,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "cut" => Handler("cut"),
         "paste" => Handler("paste"),
         "beforeinput" => Handler("beforeinput"),
+        "compositionstart" => Handler("compositionstart"),
         "compositionend" => Handler("compositionend"),
         "selectionchange" => Handler("selectionchange"),
         "reachstart" => Handler("reachstart"),
@@ -703,6 +704,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "autocapitalize" => Prop(Autocapitalize),
         "autocorrect" => Prop(Autocorrect),
         "spellcheck" => Prop(Spellcheck),
+        "writingsuggestions" => Prop(WritingSuggestions),
         "-exact-smart-quotes" => Prop(SmartQuotes),
         "-exact-smart-dashes" => Prop(SmartDashes),
         "-exact-text-replacement" => Prop(TextReplacement),
@@ -770,6 +772,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // @ref LLP 1020.002 D1, §9 — a top-level guest's own storage, and
         // `WKWebView`'s words under the platform's key (`frames.rs`).
         "partition" => Prop(Partition),
+        "messageOrigins" => Prop(MessageOrigins),
         "apple.allowsBackForwardNavigationGestures" => {
             Prop(AppleAllowsBackForwardNavigationGestures)
         }

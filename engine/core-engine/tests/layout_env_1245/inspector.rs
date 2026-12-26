@@ -680,7 +680,7 @@ fn mounted_presentation_controls_both_the_scene_and_the_pane_bounds() {
     let source = r#"
 routes nav:
   home "/":
-    checkout "/checkout" ROUTE detents="STOPS"
+    checkout "/checkout" ROUTE
 component App:
   view:
     main navigationBack="back" width="100%" height="100%":
@@ -689,7 +689,7 @@ component App:
           column navigationKey=`${e.id}` testId="storefront":
             text "Store"
         if e.name == "checkout":
-          column navigationKey=`${e.id}` navigationPresentation="REQUEST" position="absolute" inset=0 testId="checkout":
+          column navigationKey=`${e.id}` navigationPresentation=(e.name == "checkout" ? "REQUEST" : "") position="absolute" inset=0 testId="checkout":
             text "Checkout"
 "#;
     for (route, stops, request, width, expected) in [
@@ -697,11 +697,17 @@ component App:
         ("modal-on-compact", "large", "push", 402., Push),
         ("modal-on-compact", "large", "modal", 980., Sheet),
         ("modal", "fit-content,large", "fullscreen", 402., FullScreen),
+        ("fullscreen", "", "push", 402., Push),
+        ("", "", "modal", 402., Sheet),
+        ("", "", "modal", 980., Sheet),
+        ("", "", "fullscreen", 402., FullScreen),
+        ("", "", "push", 402., Push),
     ] {
+        let detents = format!("detents=\"{stops}\"");
+        let detents = if stops.is_empty() { "" } else { &detents };
         let plan = compile(
             &source
-                .replace("ROUTE", route)
-                .replace("STOPS", stops)
+                .replace("ROUTE", &format!("{route} {detents}"))
                 .replace("REQUEST", request),
         );
         let mut engine =

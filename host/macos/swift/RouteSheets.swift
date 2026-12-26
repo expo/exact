@@ -124,7 +124,7 @@ final class AppRouteSheets {
             contentRect: CGRect(origin: .zero, size: size),
             styleMask: style, backing: .buffered, defer: true)
           let previous = host.pointerRoot
-          host.shortcutInput.cancel()
+          host.cancelQueuedKeys()
           windows.append(sheet)
           sheet.sizing = height
           sheet.widthRequest = width
@@ -266,7 +266,7 @@ final class MacRouteSheet: NSWindow {
   }
 
   func end(live: Bool) {
-    host?.shortcutInput.cancel()
+    host?.cancelQueuedKeys()
     if let host, host.pointerRoot === pane { host.pointerInput.cancel() }
     sizing = MacRouteHeight()
     widthRequest = MacFormWidth()
@@ -291,7 +291,7 @@ final class MacRouteSheet: NSWindow {
   }
 
   override func resignKey() {
-    if let host, host.routeSheets.front === self { host.shortcutInput.cancel() }
+    if let host, host.routeSheets.front === self { host.cancelQueuedKeys() }
     super.resignKey()
     guard let host = inputHost else { return }
     host.pointerInput.end(host)

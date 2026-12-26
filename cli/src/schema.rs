@@ -57,12 +57,17 @@ pub fn input(op: &OpSpec) -> Value {
             ArgKind::Integer => "integer",
             ArgKind::Path | ArgKind::String => "string",
         };
-        let kind = if a.required {
+        let kind = if a.many {
+            json!(["array", "null"])
+        } else if a.required {
             json!(kind)
         } else {
             json!([kind, "null"])
         };
         let mut arg = json!({ "type": kind, "description": a.help });
+        if a.many {
+            arg["items"] = json!({ "type": "string" });
+        }
         if let Some((min, max)) = a.range {
             (arg["minimum"], arg["maximum"]) = (json!(min), json!(max));
         }

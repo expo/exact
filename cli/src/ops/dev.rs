@@ -318,12 +318,12 @@ fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
     }
     if host == Some("macos") {
         let cache = dev_cache(app, "dev-macos");
-        if let Err(err) = build::build_dev_generation_observing(app, &cache, None, None) {
-            return Outcome::refused(macos_refusals(app, err));
-        }
-        let text =
-            "exact dev --once: macOS dev host build passed. To open the app, leave out --once.\n";
-        return dev_result(host, None, 1, None, false, text.into());
+        let product = match build::build_dev_generation_observing(app, &cache, None, None) {
+            Ok(product) => product.bundle,
+            Err(err) => return Outcome::refused(macos_refusals(app, err)),
+        };
+        let text = format!("exact dev --once: macOS dev host build passed. To open the app, leave out --once.\nApp: {}\n", product.display());
+        return dev_result(host, None, 1, None, false, text);
     }
 
     let out_dir = dev_cache(app, "dev-web").join(format!("once-{}", run_id()));
@@ -341,7 +341,7 @@ fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
         return Outcome::refused(envelope.findings);
     }
 
-    let text = "exact dev --once: web build passed\n";
+    let text = "exact dev --once: web build passed. For its files, run `exact build web`.\n";
     dev_result(host, None, 1, None, false, text.into())
 }
 
@@ -361,7 +361,7 @@ fn stamp_ios_once(
         let _ = interactive::write_remembered(app, &sim.udid);
     }
     let target = simulator_label(sim);
-    let text = format!("exact dev --once: iOS build passed for {target}. To install and open the app, leave out --once.\n");
+    let text = format!("exact dev --once: iOS build passed for {target}. It keeps no app: one under .exact/dev-ios is from an earlier run. To install and open this one, leave out --once.\n");
     dev_result(Some("ios"), None, 1, Some(sim), false, text)
 }
 

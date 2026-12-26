@@ -102,6 +102,10 @@ pub const DYNAMIC: Links = Links {
     native: Some(&NativeTables::DYNAMIC),
 };
 
+/// The columns of [`DYNAMIC`] for a host that shows status items outside its windows.
+pub const STATUS_COLUMNS: &exact_core_plan::ColumnLink =
+    &DYNAMIC.columns.unwrap().with_status_items();
+
 #[cfg(not(exact_core_product))]
 const fn test_columns(authored: bool) -> exact_core_plan::ColumnLink {
     let mut columns = *DYNAMIC.columns.unwrap();
@@ -151,7 +155,6 @@ pub const fn ios_target() -> Links {
 /// Dynamic links rejecting platform colour roles for literal-colour product admission
 /// (`LLP 1252` D2.2).
 pub(crate) const DYNAMIC_LITERAL_COLOURS: Links = Links {
-    property_mask: DYNAMIC.property_mask | exact_core_plan::LITERAL_COLOURS,
     styles: Some(&StyleUnit {
         metric: Some(style::metric_literal_colours),
         parse: style::ios_literal,

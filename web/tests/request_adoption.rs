@@ -117,6 +117,12 @@ fn told() -> String {
     replace(FIXTURE, &[(left, why), ("      if open:\n", head)])
 }
 
+/// The browser stores the answer for its next visit.
+fn kept() -> String {
+    let item = "as shape Product else empty()";
+    replace(FIXTURE, &[(item, &format!("{item} keep"))])
+}
+
 /// Enough view on the other route for a page to load that view by itself.
 fn split() -> String {
     let rows: String = (0..90)
@@ -160,6 +166,70 @@ fn body(url: &str, name: &str) -> String {
     .to_string()
 }
 
+/// The browser adopts the markup of its own first view, so every fact of the reader must start as
+/// it does on the published page.
+#[test]
+fn the_facts_of_a_reader_start_as_on_the_published_page() {
+    let facts = r#"  resource window = exactViewport() as shape Window
+  resource page = exactPage() as shape Page
+  resource local = exactTime()
+  resource frame = exactGeometry("box") as shape Reading
+  resource chain = exactNativeChain("box") as shape Hierarchy
+  action again"#;
+    let texts = r#"        text `${window.width} ${window.height} ${window.prefersColorScheme} ${pending(window)}` id="box"
+        text `${page.platform} ${page.visibilityState} ${pending(page)} ${current(page)}`
+        text `${local.timeZone} ${local.utcOffset} ${local.direction} ${pending(local)} ${current(local)}`
+        text (match frame.frame { case some(f) => `${f.width}`, case none => `no frame ${pending(frame)} ${current(frame)}` })
+        text (match chain.entries { case some(e) => `${e.length}`, case none => `no chain ${pending(chain)} ${current(chain)}` })
+        SaveButton()
+"#;
+    let types = "type Window = {\n  width: number,\n  height: number,\n  prefersColorScheme: string,\n}\ntype Page = {\n  platform: string,\n  visibilityState: string,\n}\ntype Frame = {\n  width: number,\n}\ntype Reading = {\n  frame: Frame?,\n}\ntype Link = {\n  number: number?,\n}\ntype Hierarchy = {\n  entries: Link[]?,\n}\ntype Stock";
+    let source = replace(
+        FIXTURE,
+        &[
+            ("type Stock", types),
+            ("  action again", facts),
+            ("        SaveButton()\n", texts),
+        ],
+    );
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(app.join("app.contract"), source).unwrap();
+    let manifest = include_str!("request-adoption/app.json");
+    fs::write(app.join("app.json"), manifest).unwrap();
+    let out = temp.path().join("out");
+    let built = build(&Build {
+        app: app.clone(),
+        out: out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(built.exit_code, 0, "{built:?}");
+    let server = request::prepare(&app).unwrap_or_else(|errors| panic!("{errors:?}"));
+    // The published page shows a resource without an answer like this.
+    let answer = request::render_interactive(&server, "/products/7", LIMITS, |get| {
+        let empty = match get.url.contains("/product/") {
+            true => json!({"name": "", "price": 0}),
+            false => json!({"left": 0}),
+        };
+        Ok(request::Upstream {
+            status: 200,
+            headers: vec![],
+            body: Cursor::new(empty.to_string().into_bytes()),
+        })
+    })
+    .unwrap();
+    assert_eq!((answer.status, &answer.refusal), (200, &None));
+    let view = |html: &str| {
+        let start = html.find("<main").unwrap();
+        html[start..start + html[start..].find("<script").unwrap()].to_owned()
+    };
+    let published = fs::read_to_string(out.join("routes/1.html")).unwrap();
+    assert!(view(&published).contains("no frame"));
+    assert_eq!(view(&answer.html), view(&published));
+}
+
 #[test]
 fn publish_request_adoption() {
     let temp = tempfile::tempdir().unwrap();
@@ -176,6 +246,11 @@ fn publish_request_adoption() {
         ("shared", mutation(FIXTURE)),
         ("split", split()),
         ("told", told()),
+        ("kept", kept()),
+        (
+            "platform",
+            include_str!("request-adoption/platform.contract").to_owned(),
+        ),
     ] {
         let app = temp.path().join(name);
         fs::create_dir(&app).unwrap();
@@ -204,13 +279,21 @@ fn publish_request_adoption() {
             ("failed", "Lamp 7", 0),
             ("broken", "Lamp 7", 0),
             ("wide", "Lamp 7", 0),
+            ("private", "Lamp 7", 0),
+            ("linked", "Lamp 7", 0),
+            ("bare", "Lamp 7", 0),
         ] {
-            let answer = request::render_interactive(&server, "/products/7", LIMITS, |get| {
+            let url = match page {
+                "linked" => "/products/7?utm_source=mail",
+                "bare" => "/products/7?",
+                _ => "/products/7",
+            };
+            let answer = request::render_interactive(&server, url, LIMITS, |get| {
                 let (status, body) = match page {
-                    "failed" if get.url.contains("/stock/") => {
+                    "failed" if get.url.ends_with("/stock/7") => {
                         (503, json!({"reason": "Sold out"}).to_string())
                     }
-                    "broken" if get.url.contains("/stock/") => {
+                    "broken" if get.url.ends_with("/stock/7") => {
                         (200, "<title>internal detail</title>".into())
                     }
                     "wide" if get.url.contains("/access/") => {
@@ -218,15 +301,23 @@ fn publish_request_adoption() {
                     }
                     _ => (200, body(get.url, value)),
                 };
+                let headers = match page {
+                    "private" => vec![("cache-control".into(), "no-store".into())],
+                    _ => vec![],
+                };
                 Ok(request::Upstream {
                     status,
-                    headers: vec![],
+                    headers,
                     body: Cursor::new(body.into_bytes()),
                 })
             })
             .unwrap();
             assert_eq!((answer.status, &answer.refusal), (200, &None));
-            assert_eq!(answer.left_out.len(), left_out);
+            // The browser asks for the three resources that depend on the window.
+            assert_eq!(
+                answer.left_out.len(),
+                left_out + 3 * usize::from(name == "platform")
+            );
             assert!(!answer.html.contains("internal detail"));
             fs::write(out.join(format!("{name}-{page}.html")), answer.html).unwrap();
         }

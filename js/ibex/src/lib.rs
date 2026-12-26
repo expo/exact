@@ -35,6 +35,7 @@ pub use capsec::{
 };
 pub use carrier::{IbexAppCarrier, IbexCarrierWorker, LocalCall, LocalRequest};
 mod clock;
+pub mod download;
 mod faults;
 mod host;
 mod runtime;

@@ -409,14 +409,16 @@ component App:
         Value::list(vec![]),
     );
     // The reader that opened the call leaves after the second sample. The other keeps the call.
-    for (sequence, value, press, shown) in [
-        (1, "heavy", "join", "heavy and heavy"),
-        (2, "light", "close", " and light"),
+    for (sequence, value, landed, press, shown) in [
+        (1, "heavy", "heavy and ", "join", "heavy and heavy"),
+        (2, "light", "light and light", "close", " and light"),
     ] {
         let bytes = Value::str(value).to_bytes();
         let verdict = session.publish_local_sample(ticket, sequence, &bytes, 10);
         assert_eq!(verdict, Some(Verdict::Accepted));
         mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        let both = mirror.by_test_id("both").unwrap();
+        assert_eq!(mirror.nodes[&both].text, landed);
         let button = mirror.by_test_id(press).unwrap();
         let generation = mirror.nodes[&button].generation;
         assert!(session.press(mirror.revision, button, generation, 11));

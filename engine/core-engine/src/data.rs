@@ -28,6 +28,19 @@ impl Capability {
     }
 }
 
+/// The text of a committed clipboard command.
+pub(crate) fn clipboard_text<'a>(
+    plan: &exact_plan::Plan,
+    name: &str,
+    args: &'a [exact_plan::Value],
+) -> Option<&'a str> {
+    match (plan.module_named(name), args) {
+        (None, [value]) => value.as_str(),
+        (Some(_), [exact_plan::Value::Record(fields)]) if fields.len() == 1 => fields[0].as_str(),
+        _ => None,
+    }
+}
+
 /// Products without sources link no delivery, release or replay handlers: `DATA` gates each.
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
@@ -86,6 +99,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (verdict, writes) = self.land_reply(cap, Some(reply), None, false);
         self.record(Cause::Deliver(cap.record.ticket()), verdict, writes)
     }
+
+    /// Whether `body` gives the declared value to a request that is out. Nothing is kept of it.
+    #[cfg(feature = "ssr")]
+    pub fn reads_body(&self, cap: &Capability, body: &[u8]) -> bool {
+        let session = self.session.as_ref();
+        self.http_owner(cap).is_some() && session.is_some_and(|s| s.reads_http(cap.record, body))
+    }
+
     pub fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict> {
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
         let stream = if DATA { self.stream_state(cap) } else { None };
@@ -270,7 +291,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .update_host_facts(next.clone())
                 .map_err(|_| "host facts refused; check the observing resources")?;
             if changed {
-                self.view.status.changed(false);
+                self.publish_turn(false);
             }
         }
         self.host.facts = Some(Box::new(next));
@@ -351,7 +372,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let changed = if let Some(session) = self.session.as_mut() {
             let changed = session.set_window_page(page)?;
             if changed {
-                self.view.status.changed(false);
+                self.publish_turn(false);
             }
             changed
         } else {
@@ -397,14 +418,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let plan = &self.plan;
             let copy = |name: &str| exact_core_plan::clipboard_command(plan, name);
             for (name, args) in session.drain_matching_commands(copy) {
-                let text = match (plan.module_named(&name), args.as_slice()) {
-                    (None, [value]) => value.as_str(),
-                    (Some(_), [exact_plan::Value::Record(fields)]) if fields.len() == 1 => {
-                        fields[0].as_str()
-                    }
-                    _ => None,
-                };
-                if let Some(text) = text {
+                if let Some(text) = clipboard_text(plan, &name, &args) {
                     write(text);
                 }
             }
@@ -439,6 +453,41 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Drains queued `postMessage(text, target)` commands in FIFO order (`LLP 1221.000` D4.3).
     pub fn take_surface_messages(&mut self) -> Vec<crate::SurfaceMessage> {
         core::mem::take(&mut self.window.surface_messages)
+    }
+
+    /// The arguments that a mounted canvas passes its surface now: for each its name, its type
+    /// and its value, each a little-endian `u32` length and that many bytes.
+    #[cfg(not(exact_core_no_std))]
+    pub fn surface_args(&self, node: u32, generation: u32) -> Option<Vec<u8>> {
+        let session = self.session.as_ref()?;
+        let slot = session.shown_target(&self.view.numbers, node, generation)?;
+        let surfaces = self.plan.surfaces.iter();
+        let surfaces = surfaces.map(|s| self.plan.str(s.name).to_owned()).collect();
+        let shown = session.evaluate_canvas_surfaces(&[slot], &surfaces);
+        let (.., names, values) = shown.into_iter().find(|(canvas, ..)| *canvas == slot)?;
+        let mut out = Vec::new();
+        for (name, value) in names.iter().zip(&values) {
+            let number;
+            let (kind, value): (&str, &[u8]) = match value {
+                Value::Number(n) => {
+                    number = n.to_le_bytes();
+                    ("number", &number)
+                }
+                Value::Bool(_) => ("boolean", &[]),
+                Value::Option(_) => ("value that may be absent", &[]),
+                Value::List(_) => ("list", &[]),
+                Value::Record(_) => ("record", &[]),
+                value => match value.as_str() {
+                    Some(text) => ("string", text.as_bytes()),
+                    None => ("unit", &[]),
+                },
+            };
+            for field in [name.as_bytes(), kind.as_bytes(), value] {
+                out.extend((field.len() as u32).to_le_bytes());
+                out.extend(field);
+            }
+        }
+        Some(out)
     }
 
     /// Pops the oldest queued `postMessage(text, target)` command in FIFO order.
@@ -792,7 +841,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// `stream` is the state of a shared provider call, which no resource's ticket tells.
-    fn admit(&self, cap: &Capability, stream: Option<TicketState>) -> Result<(), Verdict> {
+    pub(crate) fn admit(
+        &self,
+        cap: &Capability,
+        stream: Option<TicketState>,
+    ) -> Result<(), Verdict> {
         if cap.info.session != self.view.scene.session() {
             return Err(Verdict::WrongSession);
         }

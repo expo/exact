@@ -56,6 +56,8 @@ pub struct WindowIo {
     pub intent_url: String,
     pub intent_target: String,
     pub nav_bytes: Vec<u8>,
+    #[cfg(exact_apple_world)]
+    pub surface_args: Vec<u8>,
     #[cfg(not(exact_core_product))]
     pub(crate) wake_guard: Option<WakeBox>,
 }
@@ -155,6 +157,21 @@ pub unsafe fn write_export_nav_out<E: Engine>(
         let io = s.window_io();
         io.nav_bytes = nav;
         io.nav_bytes.as_slice()
+    });
+    borrowed_bytes(value, len)
+}
+
+#[cfg(exact_apple_world)]
+#[doc(hidden)]
+pub unsafe fn write_surface_args_out<E: Engine>(
+    s: &mut SessionState<E>,
+    args: Option<Vec<u8>>,
+    len: *mut usize,
+) -> *const u8 {
+    let value = args.map(|args| {
+        let io = s.window_io();
+        io.surface_args = args;
+        io.surface_args.as_slice()
     });
     borrowed_bytes(value, len)
 }
@@ -503,18 +520,24 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::Focus(node) => (2, node),
         HostCommand::SelectText(node) => (60, node),
         HostCommand::RemoveAllRanges => (66, 0),
-        HostCommand::TextRange(node, range) => fixed(
-            67..=73,
-            node,
-            &[
+        HostCommand::TextRange(node, range) => {
+            let words = [
+                node,
                 range.generation,
                 range.revision as u32,
                 (range.revision >> 32) as u32,
                 range.offsets[0],
                 range.offsets[1],
                 range.mode as u32,
-            ],
-        ),
+            ];
+            match range.ticket() {
+                0 => fixed(67..=73, node, &words[1..]),
+                ticket => {
+                    parts.extend((67..=73).zip(words));
+                    (102, ticket)
+                }
+            }
+        }
         #[cfg(any(not(exact_core_product), exact_text_ranges))]
         HostCommand::CommitRange(commit) => {
             let ([node, mount, edits], [start, end]) = (commit.text, commit.offsets);
@@ -833,6 +856,32 @@ macro_rules! window_entries {
                 text_out,
                 text_len_out,
             )
+        }
+
+        /// The arguments that a shown canvas passes its surface, readable until the next call.
+        ///
+        /// # Safety
+        /// The session is exclusive. Non-null output pointers are writable.
+        #[cfg(exact_apple_world)]
+        #[cfg_attr($export, export_name = concat!($prefix, "surface_args"))]
+        pub unsafe extern "C" fn exact_session_surface_args(
+            raw: *mut c_void,
+            node: u32,
+            generation: u32,
+            len: *mut usize,
+        ) -> *const u8 {
+            let s = &mut *raw.cast::<$session>();
+            #[cfg(exact_core_product)]
+            let args = s
+                .engine()
+                .ok()
+                .and_then(|loaded| loaded.engine.surface_args(node, generation));
+            #[cfg(not(exact_core_product))]
+            let args = {
+                let _ = (node, generation);
+                None
+            };
+            $crate::window::write_surface_args_out(s, args, len)
         }
 
         /// # Safety

@@ -610,6 +610,41 @@ live_world! {
         let haptics = session.take_haptics();
         unsafe { copy_output(out_buf, out_cap, &haptics) }
     }
+
+    /// Passes a surface the arguments that its canvas has now; see `exact_world_surface.h`.
+    ///
+    /// # Safety
+    /// `handle` must be null or live; `args` must be readable for `args_len` bytes.
+    #[cfg(feature = "surface")]
+    unsafe fn exact_world_set_args(&session, args: *const u8, args_len: usize) {
+        if !args.is_null() {
+            // SAFETY: Caller guarantees `args` is readable for `args_len` bytes.
+            session.set_args(unsafe { std::slice::from_raw_parts(args, args_len) });
+        }
+    }
+
+    /// Takes the oldest message that a surface sent; see `exact_world_surface.h`.
+    ///
+    /// # Safety
+    /// `handle` must be null or live; `out_buf` must be writable for `out_cap` bytes, and
+    /// `out_len` for one element.
+    #[cfg(feature = "surface")]
+    unsafe fn exact_world_take_message(
+        &session,
+        out_buf: *mut u8,
+        out_cap: usize,
+        out_len: *mut usize,
+    ) -> bool {
+        if out_buf.is_null() || out_len.is_null() || out_cap < exact_gpu_surface::MAX_MESSAGE_BYTES {
+            return false;
+        }
+        let Some(text) = session.take_message() else {
+            return false;
+        };
+        // SAFETY: Caller guarantees that both are writable, and the text fits the capacity.
+        unsafe { *out_len = copy_output(out_buf, out_cap, text.as_bytes()) };
+        true
+    }
 }
 
 /// Copies the oldest refusal the world reported that the view has not taken

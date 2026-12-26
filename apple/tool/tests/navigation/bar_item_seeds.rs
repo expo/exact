@@ -56,6 +56,16 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "missing leading heading",
         ),
         (
+            "if row.flags & chromeSegmentFlag != 0 { segments.append(id) }",
+            "",
+            "missing title segments",
+        ),
+        (
+            "(2048 | chromeSegmentFlag)",
+            "2048",
+            "a tab became a bar button",
+        ),
+        (
             "arranged ? nil : row",
             "row",
             "arrangement kept a second heading beside its large title",
@@ -91,8 +101,8 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "a toolbar must hide when only spacers are left",
         ),
         (
-            "nav.setNavigationBarHidden(hidden, animated: animated)",
-            "nav.setNavigationBarHidden(hidden, animated: false)",
+            "setBarHidden(nav, hidden, animated: animated)",
+            "setBarHidden(nav, hidden)",
             "pop left the Back button over the root",
         ),
         (

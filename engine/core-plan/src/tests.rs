@@ -2,6 +2,8 @@ use super::*;
 use exact_plan::{Code, Opcode, Stdlib, Value};
 use std::{collections::BTreeSet, path::Path};
 
+#[path = "admission_drawing_tests.rs"]
+mod admission_drawing_tests;
 #[path = "admission_tests.rs"]
 mod admission_tests;
 #[path = "code_pool_tests.rs"]
@@ -408,6 +410,7 @@ routes nav:
     item "/i/:id: uint" ?flag: bool = false & offset: int = 0 & sort: Sort = Top & q: string = "" Item window=reuse
       when ok else redirect home
     page "/p/:slug" render=build pages=["intro"] Page
+    cached "/cached/:slug" render=cached pages=["intro"] Page
   redirect "/old/:id: uint" -> item status=301
 component App
   state ok = true
@@ -587,7 +590,7 @@ component App:
         assert_eq!(popover.used.get(key), Some(&1), "{key}");
         keys.insert(key.into());
     }
-    let local_keys = admission_tests::local_drawing_rows();
+    let local_keys = admission_drawing_tests::local_drawing_rows();
     keys.extend(local_keys.map(String::from));
     let mut positive = BTreeSet::new();
     let stale: Vec<_> = support::keys().filter(|key| !keys.contains(*key)).collect();
@@ -637,7 +640,12 @@ component App:
             };
             classified.count(k.clone(), 1, supported);
         }
-        for key in ["style.r", "style.stroke_width", "style.stroke_opacity"] {
+        for key in [
+            "style.r",
+            "style.stroke_width",
+            "style.stroke_opacity",
+            "style.stroke_dashoffset",
+        ] {
             if cfg!(any(not(exact_core_product), exact_vectors)) {
                 assert!(matches!(lookup(key), Some(Lower::Paint(_))), "{key}");
             } else {
@@ -682,11 +690,15 @@ component App:
                 "style.background_image",
                 "style.field_sizing",
                 "style.layout_transition",
-                "style.rotate",
-                "style.rotate_axis",
             ] {
                 assert!(expected.remove(key), "{key}");
                 assert!(lookup(key).is_none(), "{key}");
+            }
+            // A GTK window turns a box, and the portable preview does not.
+            for key in ["style.rotate", "style.rotate_axis"] {
+                let turns = host == AdmissionHost::Gtk;
+                assert_eq!(lookup(key).is_some(), turns, "{key}");
+                assert!(turns || expected.remove(key), "{key}");
             }
         } else {
             assert!(matches!(
@@ -756,10 +768,8 @@ component App:
         if host == AdmissionHost::UIKit {
             assert!(expected.insert("prop.decorations".into()));
         }
-        if apple {
-            assert!(expected.insert("prop.atomFaces".into()));
-        }
         if apple || host == AdmissionHost::AndroidCanvas {
+            assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
         }
         if host != AdmissionHost::AppKit {
@@ -767,7 +777,9 @@ component App:
             assert!(lookup("stdlib.rangeFrame").is_none());
             let reads = |key: &str| match host {
                 AdmissionHost::UIKit => true,
-                AdmissionHost::AndroidCanvas => key == "handlers.event.resize",
+                AdmissionHost::AndroidCanvas => {
+                    matches!(key, "handlers.event.resize" | "handlers.event.toggle")
+                }
                 _ => false,
             };
             for key in apple_keys.into_iter().filter(|key| !reads(key)) {
@@ -822,6 +834,8 @@ fn image_errors_require_a_provider_and_an_image_target() {
     let mut driver = images;
     driver.property_mask |= IMAGE_ERRORS;
     let iframe = contract::compile(&source.replace("image \"", "iframe src=\"")).unwrap();
+    let canvas = source.replace("image \"", "canvas surface=meter() aria-label=\"");
+    let canvas = contract::compile(&canvas).unwrap();
     for (host, links) in [
         (AdmissionHost::UIKit, DYNAMIC),
         (AdmissionHost::AppKit, DYNAMIC),
@@ -838,6 +852,13 @@ fn image_errors_require_a_provider_and_an_image_target() {
         assert_eq!(
             inspect(&iframe).missing.get("handlers.error-target"),
             Some(&1)
+        );
+        let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
+        assert_eq!(
+            inspect(&canvas)
+                .missing
+                .contains_key("handlers.error-target"),
+            !apple
         );
     }
     for (host, links) in [

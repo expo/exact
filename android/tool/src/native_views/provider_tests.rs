@@ -1,4 +1,4 @@
-use super::stage_package;
+use super::{android_plan, stage_package};
 
 #[test]
 fn a_reminder_asks_for_its_permission_beside_a_position() {
@@ -197,6 +197,40 @@ component App:
     assert_eq!(copies, 1);
     let calls = std::fs::read_to_string(out.join("calls.kt")).unwrap();
     assert!(calls.contains("override fun close() { device.close(); recorder.close() }"));
+}
+
+#[test]
+fn only_an_app_that_reads_the_clipboard_links_its_reader() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/clipboard/tests/paste");
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("paste");
+    stage_package(&app, &out);
+    let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
+    assert!(read("ReadText.kt").contains("ClipboardManager"));
+    // The host runs a presentation only for a press in the foreground.
+    let press = r#""local/@exact/clipboard/readText" -> setOf<String>()"#;
+    assert!(read("calls.kt").contains(press));
+    assert!(!read("calls.kt").contains("writeText"));
+
+    let writer = dir.path().join("writer");
+    std::fs::create_dir(&writer).unwrap();
+    std::fs::copy(app.join("app.json"), writer.join("app.json")).unwrap();
+    std::fs::write(
+        writer.join("app.contract"),
+        r#"use writeText from "@exact/clipboard"
+component App:
+  action copy:
+    writeText(text="one")
+  view:
+    button "Copy" press=copy
+"#,
+    )
+    .unwrap();
+    let plan = android_plan(&writer);
+    assert!(exact_module_schema::local::provider_ids(&plan)
+        .next()
+        .is_none());
 }
 
 #[test]

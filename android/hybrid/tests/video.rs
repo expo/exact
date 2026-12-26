@@ -134,7 +134,7 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
 #[cfg(unix)]
 #[test]
 fn the_build_stages_every_kind_of_sound_for_an_app_with_an_audio() {
-    let recipe = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/build.sh")).unwrap();
+    let recipe = include_str!("../package-apk.sh");
     let (_, rest) = recipe
         .split_once("\"$has_pictures\" \"$has_video\" \"$has_fonts\" \"$has_audio\" \"$has_sounds\" <<'PYEOF'\n")
         .unwrap();
@@ -178,7 +178,7 @@ fn the_build_stages_every_kind_of_sound_for_an_app_with_an_audio() {
         assert!(recipe.contains(&stored), "aapt2 compresses {name}");
     }
     assert!(include_str!("../plan-features.sh").contains("\n    --has-audio \\\n"));
-    assert!(recipe.contains("\"$has_audio:--cfg exact_audio\""));
+    assert!(include_str!("../build.sh").contains("\"$has_audio:--cfg exact_audio\""));
     assert_eq!(run(&assets, "with", "1", "0"), (true, sounds.into()));
     assert_eq!(run(&assets, "without", "0", "0"), (true, String::new()));
     // A short sound is a WAV file.
@@ -705,7 +705,7 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
         root.join("app/src/main/java/exact/android/video/ExactVideoControls.kt"),
     )
     .unwrap();
-    let build_sh = ["build.sh", "plan-features.sh"]
+    let build_sh = ["build.sh", "plan-features.sh", "package-apk.sh"]
         .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
         .concat();
     let canvas_kt =

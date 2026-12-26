@@ -1232,6 +1232,7 @@ pub(crate) fn attach_effect_hosts(
     } else if !canvas {
         hooks.vector_colours = exact_vector::uikit_system_colors(plan);
     }
+    hooks.vector_motion = enabled(exact_vector::uikit_moves);
     if !canvas && reloadable {
         hooks.background_colours = crate::build::system_colours::all();
     } else if !canvas {
@@ -1248,7 +1249,9 @@ pub(crate) fn attach_effect_hosts(
     sources.swift(hooks.box_shadow, "shadow/BoxShadowHost");
     sources.swift(hooks.alpha_shadow, "shadow/AlphaShadows");
     sources.swift(hooks.transform, "transform/TransformHost");
-    sources.swift(hooks.transform, "transform/TransitionTiming");
+    let timing = hooks.transform || hooks.vector_motion;
+    sources.swift(timing, "transform/TransitionTiming");
+    sources.swift(hooks.vector_motion, "vectors/Timing");
     sources.swift(hooks.scroll_edge, "scroll-edge/ScrollEdgeHost");
 }
 

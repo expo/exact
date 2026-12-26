@@ -8,6 +8,7 @@ let macosHasHrefs = false
 let macosHasLinks = false
 let macosHasRouter = false
 let macosHasDialogs = true
+let macKeyFlags = SceneFlag.fieldKey
 func appHasDialogSurfaces(_ host: SessionView) -> Bool { false }
 let macosHasTestIdentifiers = false
 let macosHasHeading = true
@@ -227,6 +228,7 @@ final class SessionView: NSView {
 
 func macTabRank(_ s: Snapshot, _ id: UInt32) -> Int? { nil }
 func macRetainsFocus(_ s: Snapshot, _ id: UInt32) -> Bool { false }
+func focusMacList(_ row: SceneControlView) {}
 func forwardBoxWheelToScrollOwner(_ v: NSView, _ e: NSEvent) -> Bool { false }
 func removeAppMaterialFromBox(_ box: SceneBoxView, savingFor host: SessionView? = nil) {}
 func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? { nil }
@@ -248,6 +250,7 @@ func isAppBackdropSubview(_ v: NSView) -> Bool { v is TestBackdrop }
 func isFormControlSceneKind(_ kind: UInt32) -> Bool { false }
 func macHeaderCovered(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func macTabRanksChanged(_ r: Revision, _ before: Snapshot) -> Bool { false }
+func macListStopsChanged(_ r: Revision, _ before: Snapshot) -> Bool { false }
 func restoreMacCovers(_ h: SessionView, _ s: Snapshot, _ r: Revision, _ i: inout [UInt32]) {}
 func refreshShownAuthority(_ s: UnsafeMutableRawPointer, _ snap: Snapshot) {}
 func syncAppDialogs(_ h: SessionView, _ s: Snapshot, _ r: Revision) {}
@@ -280,8 +283,7 @@ func appDialogRowsChanged(_ r: Revision) -> Bool { !r.dialogs.isEmpty }
 func appRemovesDialog(_ row: ExactSceneRemoval) -> Bool { row.table == SceneTable.sheet.rawValue }
 func isExternallyHostedAppDialog(_ h: SessionView, _ id: UInt32) -> Bool { false }
 func placeNewMacNativeView(_ v: NSView, _ f: CGRect, _ id: UInt32, _ s: Snapshot) -> Bool { false }
-@MainActor func applyAppBoxShadow(_ b: SceneBoxView, _ id: UInt32, _ s: Snapshot, _ h: SessionView)
-{
+@MainActor func applyAppBoxShadow(_ b: NSView, _ id: UInt32, _ s: Snapshot, _ h: SessionView) {
   h.shadows.sync(b, id, s, h)
 }
 @MainActor func macScrollDocumentContainer(_ v: NSView) -> NSView? {
@@ -411,6 +413,13 @@ func macHasMaterial(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 func applyAppMaterialOnBox(
   _ b: SceneBoxView, _ id: UInt32, _ s: Snapshot, _ h: SessionView, closed: Bool
 ) {}
+func tintMacButton(_ f: MacButtonFace, _ s: Snapshot, _ id: UInt32) {}
+func retintMacButtons(_ h: SessionView, _ s: Snapshot, _ r: Revision) {}
+struct MacButtonStack {
+  var title: String { "" }
+  init?(_ h: SessionView, _ s: Snapshot, _ id: UInt32, _ spec: MacButtonFaceSpec?) { return nil }
+  func show(_ f: MacButtonFace, _ s: Snapshot, _ fonts: inout MacUpdateFonts) {}
+}
 func configureMacButtonSymbol(
   _ f: MacButtonFace, _ sym: UInt32?, leading: Bool, _ s: Snapshot, _ h: SessionView
 ) {}

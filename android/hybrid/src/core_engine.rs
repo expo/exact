@@ -47,7 +47,7 @@ pub fn check_colour_boot_admission(
 ) -> Result<(), String> {
     if !has_dynamic_colours && exact_core_link::plan_uses_android_palette(plan) {
         return Err(
-            "Android colour roles, accent-color, button faces, progress, toggles and sliders require --cfg exact_dynamic_colours on android/hybrid"
+            "Android colour roles, accent-color, button faces, progress, toggles, sliders and pull to refresh require --cfg exact_dynamic_colours on android/hybrid"
                 .into(),
         );
     }
@@ -136,6 +136,16 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     } else if !(native && cfg!(exact_android_slider)) && exact_core_plan::needs_slider(plan) {
         "a range input requires --cfg exact_native --cfg exact_android_slider"
     } else if cfg!(target_os = "android")
+        && !cfg!(exact_pull_refresh)
+        && link::plan_uses_refresh(plan)
+    {
+        "refresh and refreshing require --cfg exact_pull_refresh"
+    } else if cfg!(target_os = "android")
+        && !(native && cfg!(exact_own_spinbutton))
+        && exact_core_plan::own_spinbutton(plan)
+    {
+        "a spinbutton requires --cfg exact_native --cfg exact_own_spinbutton"
+    } else if cfg!(target_os = "android")
         && !cfg!(exact_android_selection)
         && exact_core_plan::uses_text_selection(plan)
     {
@@ -156,6 +166,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         link::check_android_commands(plan, cfg!(exact_field_commands), cfg!(exact_list_reveals))
     {
         error
+    } else if !(native && cfg!(exact_key_routes)) && exact_core_plan::routes_keys(plan) {
+        "a canvas or box with tabindex and keydown requires --cfg exact_native --cfg exact_key_routes"
     } else if !cfg!(exact_dialogs)
         && (link::plan_uses_dialogs(plan) || link::plan_uses_route_sheets(plan))
     {
@@ -168,12 +180,18 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android transforms require --cfg exact_native --cfg exact_transforms"
     } else if !(native && cfg!(exact_gradients)) && link::plan_uses_gradient(plan) {
         "Android linear backgrounds require --cfg exact_native --cfg exact_gradients"
+    } else if !(native && cfg!(exact_inline_atoms)) && exact_core_plan::atom_faces(plan) {
+        "Android atomFaces require --cfg exact_native --cfg exact_inline_atoms"
+    } else if !(native && cfg!(exact_atom_press)) && exact_core_plan::atom_press(plan) {
+        "Android atompress requires --cfg exact_native --cfg exact_atom_press"
+    } else if let Err(error) = link::check_canvas_atoms(plan, cfg!(exact_tier2_text)) {
+        error
     } else if !(native && cfg!(exact_backdrop_blur)) && link::plan_uses_progressive_blur(plan) {
         "Android progressive-blur requires --cfg exact_native --cfg exact_backdrop_blur"
     } else if !(native && cfg!(exact_hrefs)) && link::plan_uses_hrefs(plan) {
         "Android external links require --cfg exact_native --cfg exact_hrefs"
-    } else if !(native && cfg!(exact_composition)) && link::plan_uses_composition_end(plan) {
-        "Rebuild the Android host with compositionend or use submit on a single-line input."
+    } else if !(native && cfg!(exact_composition)) && link::plan_uses_composition(plan) {
+        "Rebuild the Android host with compositionstart and compositionend."
     } else if !(native && cfg!(exact_geometry_observers)) && link::plan_uses_resize(plan) {
         "Android resize requires --cfg exact_native --cfg exact_geometry_observers"
     } else if !(native && cfg!(exact_field_sizing)) && link::plan_uses_growing_textarea(plan) {
@@ -253,11 +271,13 @@ fn from_plan(
         engine.install_field_policy();
         engine.install_field_submit();
     }
+    #[cfg(all(
+        exact_native,
+        any(exact_native_views, exact_own_spinbutton, exact_key_routes)
+    ))]
+    engine.install_key_receiver();
     #[cfg(all(exact_native, exact_native_views))]
-    {
-        engine.install_key_receiver();
-        engine.install_hover_receiver();
-    }
+    engine.install_hover_receiver();
     Ok(engine)
 }
 

@@ -11,6 +11,9 @@ use wire::Mirror;
 
 mod wire;
 
+#[cfg(exact_app_download)]
+#[path = "app_http/download.rs"]
+mod download;
 #[cfg(exact_app_upload)]
 #[path = "app_http/upload.rs"]
 mod upload;
@@ -61,7 +64,7 @@ fn open(answer: impl Fn(Step) -> Option<Vec<u8>> + Send + Sync + 'static) -> App
     boot(&plan, SOURCE, &["save"], &[], Box::new(answer))
 }
 
-/// The app may request from one origin, and `files` adds its `fs.read` lines.
+/// The app may request from one origin, and `files` adds its `fs` lines.
 fn boot(
     plan: &exact_plan::Plan,
     source: &str,

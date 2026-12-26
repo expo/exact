@@ -149,6 +149,11 @@ impl Splice {
     }
 }
 
+/// The free entries of an item table of `len` items, so that the next insertion copies none.
+pub(super) fn spare(len: usize) -> usize {
+    (len / 4).max(16)
+}
+
 /// A region ends when the changes in length cancel. Only the final region
 /// can resize the projection, and then it visits through the shifted tail.
 fn install_splices(
@@ -220,6 +225,10 @@ fn install_splices(
     // writing any destination, then reuse each range to index its new rows.
     for (range, run) in &mut regions {
         if range.len() != run.len() {
+            let len = items.len() - range.len() + run.len();
+            if len > items.capacity() {
+                items.reserve_exact(len - items.len() + spare(len));
+            }
             items.splice(range.clone(), core::mem::take(run));
             range.end = items.len();
         } else {
@@ -227,7 +236,7 @@ fn install_splices(
         }
     }
     if items.capacity() > 64 && items.len() * 2 + 32 < items.capacity() {
-        items.shrink_to(items.len() + (items.len() / 4).max(16));
+        items.shrink_to(items.len() + spare(items.len()));
     }
     (placed, visits(None, regions))
 }
@@ -885,7 +894,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         events.sort_unstable();
-        #[cfg(test)]
+        #[cfg(all(test, debug_assertions))]
         if self.defects.misnumbered {
             let reused = events.iter().filter_map(|(_, r, part)| {
                 let (si, j) = (*part)?;
@@ -1087,7 +1096,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 ids.clear();
                 ids.reserve(order.len() as usize);
                 ids.extend((0..order.len()).filter_map(|i| order.get(i)));
-                #[cfg(test)]
+                #[cfg(all(test, debug_assertions))]
                 if self.defects.misnumbered {
                     seed_misnumbered(
                         &reader,
@@ -1323,7 +1332,8 @@ fn stage_children(
     Ok(out)
 }
 
-#[cfg(test)]
+/// Only a development build of the core lets a test give a node a wrong number.
+#[cfg(all(test, debug_assertions))]
 fn seed_misnumbered(
     reader: &exact_core::scene_delta::ReaderProjection,
     staged: &mut StagedNumbers,

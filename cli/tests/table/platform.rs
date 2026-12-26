@@ -25,8 +25,7 @@ component App:
 const GUARDED: &str = r#"if page.platform == "web":
   button "Web" appearance="none" class=Hot press=load
 if page.platform == "ios":
-  scroll height=120 refresh=load refreshing=busy:
-    text "Pull"
+  input type="time" value="" aria-label="Start"
 text `${loads}`"#;
 
 const GUARDED_NAMES: &str = "  state loads = 0
@@ -47,7 +46,7 @@ style Hot:
 #[test]
 fn a_host_admits_its_own_arms_and_no_others() {
     let guarded = app(GUARDED_NAMES, GUARDED) + HOT;
-    let pull = "host.android.pull-to-refresh";
+    let time = "host.android.unpresented-control.time";
     for command in [
         "exact check android",
         "exact build android --profile app-drop --plan",
@@ -58,7 +57,7 @@ fn a_host_admits_its_own_arms_and_no_others() {
         let out = run_app(command, &guarded);
         assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
     }
-    // The same attributes where Android shows them are refused where they are written.
+    // The same control where Android shows it is refused where it is written.
     let reachable = guarded.replace("== \"ios\"", "!= \"ios\"");
     for command in [
         "exact check android",
@@ -66,12 +65,12 @@ fn a_host_admits_its_own_arms_and_no_others() {
     ] {
         let out = run_app(command, &reachable);
         assert_eq!(out.exit_code, 1, "{command}");
-        assert_eq!(finding_sites(&out, pull)[0], ("app.contract", 14));
+        assert_eq!(finding_sites(&out, time)[0], ("app.contract", 14));
     }
     // A condition that can change keeps both arms, and so does the check without a host.
     let changing = guarded.replace("== \"ios\"", "== \"ios\" || busy");
     let out = run_app("exact check android", &changing);
-    assert!(finding(&out, pull).is_some(), "{:?}", out.findings);
+    assert!(finding(&out, time).is_some(), "{:?}", out.findings);
 }
 
 #[test]
@@ -217,17 +216,15 @@ fn a_shared_component_takes_the_platform_that_the_root_provides() {
     let rows = "
 component Rows(press: action):
   inject:
-    pulls: bool
+    picks: bool
   view:
-    if pulls:
-      scroll height=120 refresh=press refreshing=false:
-        text \"Pull\"
-    else:
-      button \"Load\" press=press
+    if picks:
+      input type=\"time\" value=\"\" aria-label=\"Start\"
+    button \"Load\" press=press
 ";
     let provided = |value: &str| {
         let body = "Rows(press=load)\ntext `${loads}`";
-        let names = format!("{GUARDED_NAMES}  provide:\n    pulls = {value}\n");
+        let names = format!("{GUARDED_NAMES}  provide:\n    picks = {value}\n");
         app(&names, body) + rows
     };
     for host in HOSTS {
@@ -236,7 +233,7 @@ component Rows(press: action):
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
     let out = run_app("exact check android", &provided("loads > 0"));
-    assert!(finding(&out, "host.android.pull-to-refresh").is_some());
+    assert!(finding(&out, "host.android.unpresented-control.time").is_some());
 }
 
 #[test]
@@ -453,7 +450,7 @@ Frame():
         )
         .replace("      if page.platform == \"ios\":\n", "")
         .replace(
-            "        scroll height=120 refresh=load refreshing=busy:\n          text \"Pull\"\n",
+            "        input type=\"time\" value=\"\" aria-label=\"Start\"\n",
             "",
         )
         .replace(
@@ -475,4 +472,38 @@ Frame():
     let html = String::from_utf8_lossy(&guarded[OsStr::new("index.html")]);
     assert!(html.contains("wide") && !html.contains("narrow"), "{html}");
     assert!(guarded == web, "{html}");
+}
+
+#[test]
+fn a_native_host_says_what_a_drag_does_to_a_press_when_it_refuses_cancel_press() {
+    let source = r#"component App:
+  state result = ""
+  action show:
+    result = "Answer"
+  action grade:
+    result = "Good"
+  view:
+    column gesture="swipe(right, cancel-press=knee)" swiperight=grade:
+      button "Show" press=show
+      text result
+"#;
+    let files = [("app.contract", source.as_bytes())];
+    for (host, does) in [
+        (
+            "ios",
+            "On iOS a swipe cancels the press when it runs its handler.",
+        ),
+        ("macos", "after a few pixels"),
+        ("android", "after a few pixels"),
+        ("linux", "after a few pixels"),
+    ] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        let key = "prop.gesture.cancel-press";
+        assert_eq!(finding_sites(&out, key), [("app.contract", 8)], "{host}");
+        let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
+        assert!(
+            hint.starts_with("Omit `cancel-press`.") && hint.contains(does),
+            "{host}: {hint}"
+        );
+    }
 }

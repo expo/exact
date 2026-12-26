@@ -11,7 +11,10 @@ gradle -p android/hybrid/tests/material \
     --project-cache-dir "$PWD/target/android/gradle" testDebugUnitTest
 ```
 
+The hourly unit `android-hybrid-jvm` runs the same command.
+
 `MinContentTest` measures text here too, because it needs Android's own line breaker.
+`WindowEdgesTest` runs here on API 29 because the window's own decor decides which insets reach the page.
 
 `build.sh` always uses the stub. A host that selects the controls also needs
 these inputs:

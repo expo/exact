@@ -123,7 +123,9 @@ extension SessionView {
         || (whole && !revision.nodes.contains { $0.node == hov })
     }
     var transitions = MacTransitions(self, snapshot, revision)
-    var focusTopologyChanged = whole || !removed.isEmpty || macTabRanksChanged(revision, snapshot)
+    var focusTopologyChanged =
+      whole || !removed.isEmpty || macTabRanksChanged(revision, snapshot)
+      || macListStopsChanged(revision, snapshot)
     var inertRoots = [UInt32]()
     var accessibilityRoots = [UInt32]()
     var reorderedParents = [UInt32]()
@@ -270,7 +272,10 @@ extension SessionView {
     restoreMacCovers(self, snapshot, revision, &inertRoots)
     let positions = ScrollPositionWrites(revision, snapshot)
     captureAppListRows(self, revision)
+    let covered = macosHasRouter ? snapshot.entries.map(\.node).filter(snapshot.inert) : []
     accessibilityRoots += try snapshot.apply(revision)
+    // A view that changed under another page took its inert state.
+    inertRoots += covered.filter { snapshot.node($0) != nil && !snapshot.inert($0) }
     // A delta can leave rows from any earlier revision in the snapshot.
     snapshot.seenTables = (whole ? 0 : snapshot.seenTables) | tables
     fades.retire(self, snapshot, removed, whole) { appRowRecycleContainsOld(recyclePlan, $0) }
@@ -591,8 +596,10 @@ extension SessionView {
         fitRouteContent(self, targetParent, id)
       }
       if node.kind == SceneKind.field.rawValue { fieldMaterials.place(view, node, snapshot) }
-      if let box = view as? SceneBoxView, attachedOrMoved || whole || touched.contains(id) {
-        applyAppBoxShadow(box, id, snapshot, self)
+      if view is SceneBoxView || isMacScrollView(view),
+        attachedOrMoved || whole || touched.contains(id)
+      {
+        applyAppBoxShadow(view, id, snapshot, self)
         if !appOuterShadowCarriers(self, id).isEmpty {
           inOrder = false
           if !whole && attachedOrMoved { markDirtyParent(targetParent) }
@@ -631,6 +638,8 @@ extension SessionView {
     syncAppMenuCommands(
       self, snapshot, revision, whole: whole, changed: touched.union(resnapRoots), removed: removed,
       reordered: reordered)
+    // The items of the page go after those of the sidebar.
+    syncMacSidebar(self, snapshot, revision)
     if macosHasNavChrome {
       syncAppToolbarChrome(
         self, snapshot, revision, whole: whole, changed: touched, removed: removed,
@@ -639,11 +648,11 @@ extension SessionView {
     if macosHasSceneAdmission {
       applyAppColourScopes(
         self, snapshot, revision, whole: whole, changed: touched, removed: removed)
+      if !whole { retintMacButtons(self, snapshot, revision) }
       syncAppCaretRevision(self, revision, focusTopologyChanged || reordered)
       if !whole { syncAppSmoothing(self, snapshot, revision, mounted: newlyMountedIds) }
     }
     syncMacTabs(self, snapshot, placementIds)
-    syncMacSidebar(self, snapshot, revision)
     syncMacWorkspace(self, snapshot, whole, touched, removed, revision)
     if macosHasScroll { for restore in readers { restore() } }
     positions.apply(self, revision, touched, mounted: newlyMountedIds)
@@ -946,7 +955,7 @@ extension SessionView {
     return caption
   }
 
-  private func captionText(_ text: String) -> String {
+  func captionText(_ text: String) -> String {
     let scalars = text.unicodeScalars
     guard
       scalars.first?.properties.isWhitespace == true
@@ -1071,6 +1080,7 @@ extension SessionView {
       guard let linkText else {
         textView.syncMacIdentifier(identifier ?? "")
         MacParagraph.configure(self, textView, snapshot, id, !inert && !disabled, pointerNone)
+        headMacText(textView, snapshot, id)
         return z
       }
       configureBoxCommon(linkText, paint: nil)
@@ -1149,10 +1159,13 @@ extension SessionView {
           let bezel = faceSpec?.bezel
           let drawBezel = paint == nil && !hasBackdrop && bezel != .borderless
           if drawBezel && bezel == .accent { dimBox = false }
+          let stack = MacButtonStack(self, snapshot, id, faceSpec)
           let face = control.applyNativeButton(
-            title: caption.title, font: font, ink: snapshot.row(owner, .textcolour),
+            title: stack?.title ?? caption.title, font: font, ink: snapshot.row(owner, .textcolour),
             drawBezel: drawBezel, bezels: buttonBezels, spec: faceSpec,
             isRtl: (node.flags & SceneFlag.layoutRtl) != 0, disabled: dim)
+          stack?.show(face, snapshot, &fonts)
+          tintMacButton(face, snapshot, id)
           configureMacButtonSymbol(face, caption.symbol, leading: caption.leading, snapshot, self)
         } else {
           control.clearNativeButton()
@@ -1186,6 +1199,7 @@ extension SessionView {
           } catch { presentRefusal(String(describing: error)) }
           (view as? SceneLinkTextView)?.textView.needsDisplay = true
           view.needsDisplay = true
+          if isMacScrollView(view) { applyAppBoxShadow(view, id, snapshot, self) }
         }
       }
     }
@@ -1207,7 +1221,7 @@ func mapAppKitRole(_ role: SceneRole, pressable: Bool, named: () -> Bool = { tru
 typealias MacAXRole = (NSAccessibility.Role, NSAccessibility.Subrole?)
 private func axGroup(_ raw: String) -> MacAXRole { (.group, .init(rawValue: raw)) }
 private let axRoles: [SceneRole: MacAXRole] = [
-  .button: (.button, nil), .heading: (.staticText, nil), .text: (.staticText, nil),
+  .button: (.button, nil), .heading: (headingRole(.staticText), nil), .text: (.staticText, nil),
   .textbox: (.textField, nil), .searchbox: (.textField, .searchField), .list: (.list, nil),
   .listbox: (.list, nil), .listitem: (.row, nil), .row: (.row, nil),
   .treeitem: (.row, .outlineRow), .tree: (.outline, nil), .table: (.table, nil),
@@ -1255,3 +1269,6 @@ struct MacUpdateFonts {
 
 // An app whose tabs can be a sidebar links the concrete overload.
 @inline(__always) private func syncMacSidebar<T>(_: T, _: Snapshot, _: Revision) {}
+
+// An app with a heading links the concrete overload.
+@inline(__always) private func headMacText<T>(_: T, _: Snapshot, _: UInt32) {}

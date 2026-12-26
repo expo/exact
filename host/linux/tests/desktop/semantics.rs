@@ -204,6 +204,7 @@ fn seeded_scroll_content_follows_the_document_allocation() {
         port.apply(&Port {
             extent: (width, height),
             hide_bars: true,
+            leftward: false,
             joins_press: false,
             quiet: None,
             rows: None,
@@ -233,6 +234,7 @@ fn seeded_keyboard_focus_clears_pinned_controls_without_pulling_pointer_focus() 
     scroll.apply(&Port {
         extent: (320, 640),
         hide_bars: true,
+        leftward: false,
         joins_press: true,
         quiet: None,
         program: None,
@@ -1063,7 +1065,7 @@ fn seeded_pressable_owns_its_face_and_keyboard_focus() {
     }
 }
 
-fn button_window(input: Sender<Action>) -> WindowState {
+pub(super) fn button_window(input: Sender<Action>) -> WindowState {
     let root = gtk4::Overlay::new();
     let window = Window::builder().child(&root).build();
     let fixed = Fixed::new();
@@ -1080,6 +1082,7 @@ fn button_window(input: Sender<Action>) -> WindowState {
         #[cfg(feature = "tray")]
         tray: None,
         gesture: None,
+        motion: None,
         reorder: None,
         receipt: Rc::default(),
         name: String::new(),

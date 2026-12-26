@@ -32,7 +32,7 @@ use super::swift_link::{self, SwiftFlags};
 use super::{haptics, strings, SwiftFiles};
 use crate::{selection, Failure, Result};
 use exact_plan::{
-    EventKind::{Change, Hover, Input},
+    EventKind::{Change, Hover, Input, Keyup},
     Plan,
 };
 use std::path::{Path, PathBuf};
@@ -275,7 +275,7 @@ impl Host {
             material => "apple/glass/GlassHost.swift",
             box_shadow => "apple/shadow/BoxShadowHost.swift",
             transform => "apple/transform/TransformHost.swift",
-            hover => "apple/swift/Hover.swift with HOVER",
+            hover => "apple/hover/Hover.swift with HOVER",
             visual_effects => "apple/swift/NativeAppearance.swift with VISUAL_STYLE",
             test_identifiers => "apple/accessibility/TestIdentifiers.swift with TEST_IDENTIFIERS",
             scene_content => "the SceneContent view of apple/swift/App.swift",
@@ -328,6 +328,8 @@ impl Host {
         hooks.smart_typing = hooks.field && selection::smart_typing(plan);
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
         hooks.line_room = selection::line_room(plan);
+        hooks.scrolls_left = exact_core_plan::lists::scrolls_left(plan);
+        hooks.key_releases = hooks.field_keys && selection::listens(plan, Keyup);
         let carrier = CapturedInputs::CLOCK_SHOWN;
         hooks.captured_shown = carrier.shown;
         hooks.captured_clock = hooks.clock;
@@ -360,6 +362,7 @@ impl Host {
         files.swift(hooks.button, "glass/ButtonConfiguration");
         files.swift(hooks.alerts, "swift/AlertUpdate");
         files.swift(hooks.line_room, "fonts/LineRoom");
+        files.swift(hooks.key_releases, "keyboard/KeyRelease");
         if let Some(pan) = hooks.layout_pan {
             pan.companions(files);
         }
@@ -402,7 +405,7 @@ impl Host {
             player: self.command_drain,
             ..commands
         };
-        let answers = commands.reveal_results || commands.text_ranges;
+        let answers = commands.reveal_results || commands.selection_results || commands.text_ranges;
         sharing::emit(Some(carrier), commands, files, header, swift);
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);

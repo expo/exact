@@ -3,16 +3,18 @@ package android.graphics;
 public class Paint {
     public static final int ANTI_ALIAS_FLAG = 1;
 
-    public enum Cap { ROUND }
+    public enum Cap { ROUND, SQUARE }
     public enum Join { ROUND }
     public void setStrokeCap(Cap cap) {}
     public void setStrokeJoin(Join join) {}
+    public void setShadowLayer(float radius, float x, float y, int color) {}
     public Shader setShader(Shader shader) { return null; }
 
     public enum Style { FILL, STROKE, FILL_AND_STROKE }
 
     private int color = 0xFF000000;
     private float strokeWidth = 0f;
+    private float size;
     private Style style = Style.FILL;
     private Xfermode xfermode = null;
 
@@ -20,6 +22,23 @@ public class Paint {
         public float ascent = -16, descent = 4, leading;
     }
     public FontMetrics getFontMetrics() { return new FontMetrics(); }
+    public static class FontMetricsInt { public int ascent, descent; }
+    public int getFontMetricsInt(FontMetricsInt out) {
+        out.ascent = -16;
+        out.descent = 4;
+        return 20;
+    }
+    public float ascent() { return -16; }
+    public float descent() { return 4; }
+    /** Every letter is 10 pixels wide and a capital 8 tall. */
+    public float measureText(String text) { return text.length() * 10f; }
+    public void getTextBounds(String text, int start, int end, Rect out) { out.set(0, -8, 10 * (end - start), 0); }
+    public float getTextSize() { return size; }
+    public void setTextSize(float value) { size = value; }
+    public Typeface setTypeface(Typeface face) { return face; }
+    public float getLetterSpacing() { return 0; }
+    public void setUnderlineText(boolean value) {}
+    public void setStrikeThruText(boolean value) {}
 
     public Paint() {}
     public Paint(int flags) {}

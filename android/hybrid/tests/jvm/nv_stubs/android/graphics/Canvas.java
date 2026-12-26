@@ -111,6 +111,8 @@ public class Canvas {
         ops.add(new DrawOp("rotate", degrees, px, py, 0, 0, 255, false, false));
     }
 
+    public void scale(float sx, float sy) { scale(sx, sy, 0, 0); }
+
     public void scale(float sx, float sy, float px, float py) {
         ops.add(new DrawOp("scale", sx, sy, px, py, 0, 255, false, false));
     }
@@ -122,6 +124,22 @@ public class Canvas {
 
     public void drawRect(RectF rect, Paint p) {
         drawRect(rect.left, rect.top, rect.right, rect.bottom, p);
+    }
+
+    /** `l` and `t` are the first angle and the sweep. */
+    public void drawArc(float l, float t, float r, float b, float start, float sweep, boolean centre, Paint p) {
+        ops.add(new DrawOp("drawArc", start, sweep, 0, 0, p.getColor(), 255, false, p.getStyle() == Paint.Style.STROKE));
+    }
+
+    /** `l` and `t` are the middle, and `r` is the radius. */
+    public void drawCircle(float x, float y, float radius, Paint p) {
+        ops.add(new DrawOp("drawCircle", x, y, radius, 0, p.getColor(), 255, false, false));
+    }
+
+    public void drawText(String text, float x, float y, Paint p) {}
+    public void drawBitmap(Bitmap bitmap, Rect from, RectF to, Paint p) {}
+    public void drawRoundRect(RectF box, float rx, float ry, Paint p) {
+        drawRoundRect(box.left, box.top, box.right, box.bottom, rx, ry, p);
     }
 
     public void drawRoundRect(float l, float t, float r, float b, float rx, float ry, Paint p) {

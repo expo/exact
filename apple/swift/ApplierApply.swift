@@ -219,6 +219,7 @@ extension SessionView {
     let recycle = prepareRowRecycle(snapshot, revision, removed)
     if rootsChanged { containers.insert(-1) }
     #if SCROLL || NOTES
+      var leftward = LeftwardScrolls(self, snapshot, revision, replaced)
       func scrollPort(_ view: UIView?) -> UIScrollView? {
         guard let scroll = view as? UIScrollView, !(scroll is UITextView) else { return nil }
         return scroll
@@ -398,7 +399,10 @@ extension SessionView {
       }
     }
     #if REPORTS
-      resetRenewedViews(touched)
+      let renewed = resetRenewedViews(touched)
+      #if SCROLL || NOTES
+        leftward.restart(renewed)
+      #endif
     #endif
     #if COLOUR_SCOPES
       // Raster preparation can change the mount list after the scene moves are known.
@@ -434,7 +438,7 @@ extension SessionView {
         if stableTree && !gated && translated.contains(id) { continue }
       #endif
       let prev = trackViews ? views[id] : nil
-      let border = retainedBorder(id, whole: whole)
+      let border = whole ? 0 : scrollBorder(views[id])
       joining(joins && !arriving.contains(id)) {
         update(id, skipAccess: gated) { view in
           #if APPEARANCE
@@ -451,7 +455,7 @@ extension SessionView {
           replaced.append(id)
         }
       }
-      if border != retainedBorder(id, whole: whole) {
+      if border != (whole ? 0 : scrollBorder(views[id])) {
         geometry.append(id)
         geometry += snapshot.children(id)
       }
@@ -652,6 +656,11 @@ extension SessionView {
       syncScrollExtents(&scrolls, removals: removals, snapshot: snapshot) {
         resizeScroll($0, $1, listSizeHook(self, $0, $1, $2))
       }
+      leftward.restore(self, snapshot) { id, scroll in
+        #if VIEWPORT && SCROLL
+          positions[id] = positions[id].map { .init(horizontal: .init(scroll), vertical: $0) }
+        #endif
+      }
       syncListSelection(self, touched, ancestors)
     #endif
     let movedSubtrees = snapshot.subtree(movedChildren)
@@ -759,10 +768,12 @@ extension SessionView {
         navChanged || !replaced.isEmpty || !revision.chrome.isEmpty || nativeScrollChanged
         || removals.contains { $0.table == SceneTable.chrome.rawValue }
       itemRoutes.formUnion(readoutRoutes)
-      // A wrapper can change groups without changing any button row.
+      // A wrapper can change groups, or the name of a tab list, without changing any button row.
       if !chromeChanged,
-        !reordered.isEmpty || !revision.roles.isEmpty
-          || removals.contains(where: { $0.table == SceneTable.authored.rawValue })
+        !reordered.isEmpty || !revision.roles.isEmpty || !revision.labels.isEmpty
+          || removals.contains(where: {
+            $0.table == SceneTable.authored.rawValue || $0.table == SceneTable.label.rawValue
+          })
       {
         for route in ancestors where entryByNode[route] != nil {
           if let header = chrome(route)?.header, header != 0,
@@ -1175,7 +1186,6 @@ extension SessionView {
     if border != 0 { drawn = drawn.offsetBy(dx: -border, dy: -border) }
     return (resolved, drawn)
   }
-  private func retainedBorder<T>(_: T, whole: Bool) -> CGFloat { 0 }
   private func joining<T>(_ enabled: Bool, _ body: () -> T) -> T {
     let previous = joinsLayout
     joinsLayout = enabled
@@ -1268,7 +1278,7 @@ extension SessionView {
       }
       if framing { worked("framed", id) }
       if framing && !placed {
-        var backing = labelFrame(self, id, object, frame)
+        var backing = runFrame(object, labelFrame(self, id, object, frame))
         let scale = traitCollection.displayScale
         if object is UILabel, scale > 0 {
           // A fractional backing height resamples the glyph raster even
@@ -1378,6 +1388,7 @@ private func chromeReadoutRoute<T>(_: T, _: UInt32, _: Snapshot) -> UInt32? {
 private func chromeReadoutInert<T>(_: T, _: UInt32, _: Snapshot) -> Bool? { nil }
 private func textBoxType(_: some UIView, _: UInt32, _ type: UIView.Type) -> UIView.Type { type }
 private func labelFrame(_: some UIView, _: UInt32, _: UIView, _ f: CGRect) -> CGRect { f }
+private func runFrame<T: UIView>(_: T, _ box: CGRect) -> CGRect { box }
 private func addTextBoxFrames(_: some UIView, _: SceneRevision, _: inout [UInt32]) {}
 private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
 private func retireBoxShadowHook(_: some UIView, _: UInt32) {}

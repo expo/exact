@@ -24,6 +24,19 @@ pub struct Record {
     pub rows: Vec<Row>,
 }
 
+impl Record {
+    /// The shapes whose dashes follow a bound outline or offset. Core Animation cuts them as they
+    /// change. The host cuts other dashes into their outline once.
+    pub(crate) fn live_dashes(&self) -> std::collections::BTreeSet<u16> {
+        let bound = self.rows.iter().filter_map(|row| match row.what {
+            Dynamic::Path(n) | Dynamic::Radius(n) | Dynamic::DashOffset(n) => Some(n),
+            _ => None,
+        });
+        let shape = |n: u16| self.nodes.get(usize::from(n))?.shape.as_ref();
+        bound.filter(|&n| shape(n).is_some_and(|s| s.stroke != Paint::None && !s.dashes.is_empty())).collect()
+    }
+}
+
 /// `preserveAspectRatio`'s alignment: `none`, or x and y each min, mid or max.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Align {
@@ -186,6 +199,7 @@ pub enum Dynamic {
     Radius(u16),
     StrokeWidth(u16),
     StrokeOpacity(u16),
+    DashOffset(u16),
 }
 
 impl Dynamic {
@@ -198,6 +212,17 @@ impl Dynamic {
             Self::Radius(_) => 4,
             Self::StrokeWidth(_) => 5,
             Self::StrokeOpacity(_) => 6,
+            Self::DashOffset(_) => 7,
+        }
+    }
+
+    /// The shape that a bound outline or stroke metric changes.
+    fn shape(self) -> Option<u16> {
+        match self {
+            Self::Fill | Self::Stroke | Self::Color => None,
+            Self::Path(n) | Self::Radius(n) | Self::StrokeWidth(n) | Self::StrokeOpacity(n) | Self::DashOffset(n) => {
+                Some(n)
+            }
         }
     }
 }
@@ -248,6 +273,23 @@ pub struct Outline {
     pub transform: [f32; 6],
     pub even_odd: bool,
     pub geometry: Geometry,
+}
+
+/// What a transition moves on one shape layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Moving {
+    Fill,
+    Stroke,
+    Outline,
+    DashOffset,
+}
+
+/// How a bound value of a shape moves to its next value.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Motion {
+    pub node: u16,
+    pub what: Moving,
+    pub timing: exact_motion::NativeTiming,
 }
 
 pub type Clips = std::collections::BTreeMap<u16, Vec<Outline>>;
@@ -415,7 +457,8 @@ pub(crate) fn try_encode_into(r: &Record, o: &mut Vec<u8>) -> Result<(), String>
         o.extend((label.len() as u16).to_le_bytes());
         o.extend(label.as_bytes());
     }
-    for n in &r.nodes {
+    let live = r.live_dashes();
+    for (i, n) in r.nodes.iter().enumerate() {
         if n.parent == Some(u16::MAX) {
             return Err(
                 "node parent 0xffff collides with the root sentinel; simplify the svg to at most 65,535 nodes".into()
@@ -425,13 +468,15 @@ pub(crate) fn try_encode_into(r: &Record, o: &mut Vec<u8>) -> Result<(), String>
         let s = n.shape.as_ref();
         let kind = s.map_or(0, |shape| shape.geometry.wire_kind());
         let stroke = s.is_some_and(|s| s.stroke != Paint::None);
+        let dashed = stroke && s.is_some_and(|s| !s.dashes.is_empty());
         let bits = n.transform.is_some() as u8
             | ((n.opacity != 1.0) as u8) << 1
             | (s.is_some_and(|s| s.even_odd) as u8) << 2
             | (stroke as u8) << 3
-            | ((stroke && s.is_some_and(|s| !s.dashes.is_empty())) as u8) << 4
+            | (dashed as u8) << 4
             | (s.is_some_and(|s| s.fill_opacity != 1.0) as u8) << 5
-            | ((stroke && s.is_some_and(|s| s.stroke_opacity != 1.0)) as u8) << 6;
+            | ((stroke && s.is_some_and(|s| s.stroke_opacity != 1.0)) as u8) << 6
+            | (live.contains(&(i as u16)) as u8) << 7;
         o.extend([kind, bits]);
         if let Some(t) = n.transform {
             push_f32s(o, &t);
@@ -463,9 +508,7 @@ pub(crate) fn try_encode_into(r: &Record, o: &mut Vec<u8>) -> Result<(), String>
     for row in &r.rows {
         o.extend(row.site.to_le_bytes());
         o.push(row.what.tag());
-        if let Dynamic::Path(node) | Dynamic::Radius(node) | Dynamic::StrokeWidth(node) | Dynamic::StrokeOpacity(node) =
-            row.what
-        {
+        if let Some(node) = row.what.shape() {
             if r.nodes.get(node as usize).is_none_or(|n| n.shape.is_none()) {
                 return Err("invalid path row target".into());
             }
@@ -506,6 +549,37 @@ pub(crate) fn append_gradients(o: &mut Vec<u8>, gradients: &[Gradient]) -> Resul
                 push_f32s(o, &[stop.offset, stop.opacity]);
                 paint(o, stop.paint);
             }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn append_motions(o: &mut Vec<u8>, motions: &[Motion]) -> Result<(), String> {
+    if !motions.is_empty() {
+        o[0] |= 64;
+        o.extend(u16::try_from(motions.len()).map_err(|_| "too many transitions")?.to_le_bytes());
+        for Motion { node, what, timing: t } in motions {
+            o.extend(node.to_le_bytes());
+            o.extend([*what as u8, t.curve as u8]);
+            push_f32s(o, &[t.duration, t.delay]);
+            match t.curve {
+                5 => push_f32s(o, &[t.stiffness, t.damping, t.mass]),
+                6 => push_f32s(o, &t.points),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Appends (shape, `pathLength`) and sets flag 128.
+pub(crate) fn append_path_lengths(o: &mut Vec<u8>, lengths: &[(u16, f32)]) -> Result<(), String> {
+    if !lengths.is_empty() {
+        o[0] |= 128;
+        o.extend(u16::try_from(lengths.len()).map_err(|_| "too many path lengths")?.to_le_bytes());
+        for (node, units) in lengths {
+            o.extend(node.to_le_bytes());
+            push_f32s(o, &[*units]);
         }
     }
     Ok(())
@@ -569,6 +643,8 @@ pub fn estimate_path_length(g: &Geometry) -> f32 {
     }
 }
 
+const TOO_MANY_DASHES: &str = "stroke-dasharray exceeds maximum 1,000 computed dashes";
+
 fn check_dash_budget_parts(len: f32, count: usize, period: f32, bad: bool) -> Result<(), &'static str> {
     if count == 0 {
         Ok(())
@@ -579,9 +655,19 @@ fn check_dash_budget_parts(len: f32, count: usize, period: f32, bad: bool) -> Re
     } else if period < RUNTIME_MIN_DASH_PERIOD {
         Err("stroke-dasharray period is below minimum 0.25 user units")
     } else if !len.is_finite() || (len / period) * (count as f32) > RUNTIME_MAX_COMPUTED_DASHES as f32 {
-        Err("stroke-dasharray exceeds maximum 1,000 computed dashes")
+        Err(TOO_MANY_DASHES)
     } else {
         Ok(())
+    }
+}
+
+/// Counts the dashes along an outline of `path_length` dash units, whatever its length in user units.
+pub(crate) fn check_dash_count(path_length: f32, dashes: &[f32]) -> Result<(), &'static str> {
+    let count = path_length / dashes.iter().sum::<f32>() * dashes.len() as f32;
+    if count <= RUNTIME_MAX_COMPUTED_DASHES as f32 {
+        Ok(())
+    } else {
+        Err(TOO_MANY_DASHES)
     }
 }
 
@@ -705,6 +791,9 @@ fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'st
                 s.miter = f32r(&mut at)?;
                 if !(1.0..=RUNTIME_MAX_MITER_LIMIT).contains(&s.miter) {
                     return Err("miter limit out of [1, 10]");
+                }
+                if bits & 128 != 0 {
+                    return Err("moving dashes need a baked record");
                 }
                 if bits & 16 != 0 {
                     dash_count = usize::from(u8r(&mut at)?);

@@ -111,13 +111,7 @@ type Mapped = (exact_plan::Plan, contract::SourceMap);
 
 /// Only a missing collection port selects the collection compiler.
 fn ordinary(app: &Path, mode: CompileMode) -> Result<Option<Mapped>, contract::CompileError> {
-    let entry = crate::test_driver::entry(app);
-    let compiled = match mode {
-        CompileMode::Development => contract::compile_path_mapped(&entry),
-        CompileMode::Authored => contract::compile_path_for_authored_test(&entry),
-        CompileMode::Verification => contract::compile_path_for_verification(&entry),
-    };
-    match compiled {
+    match mode.compile(&test_driver::entry(app)) {
         Err(error) if error.id == "lower-collection-port" => Ok(None),
         other => other.map(Some),
     }
@@ -129,8 +123,7 @@ pub(super) fn suite_source(
 ) -> Result<PortCompiled, contract::CompileError> {
     match ordinary(app, mode)? {
         Some((plan, map)) => Ok(PortCompiled::Ordinary(plan, map)),
-        None => contract::compile_path_collection_mapped(&test_driver::entry(app))
-            .map(PortCompiled::Collection),
+        None => mode.compile_ported(&test_driver::entry(app)),
     }
 }
 

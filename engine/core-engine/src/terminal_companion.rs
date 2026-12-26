@@ -73,7 +73,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .update_terminal_surface(sample)
             .map_err(|e| format!("terminal surface update failed: {e:?}"))?;
         if changed {
-            self.view.status.changed(false);
+            self.publish_turn(false);
         }
         Ok(changed)
     }
@@ -246,6 +246,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             };
             let frame = reader.host_frame(row);
             let paint = reader.paint(site.declaration, row, [frame[2], frame[3]]);
+            let declaration = (&*self.plan, site.declaration);
+            if self.view.moves
+                && crate::terminal_motion::read(session, row.id, declaration, paint.as_ref())
+                    != prev.motion
+            {
+                return true;
+            }
             let control = self.view.sites.control(site);
             let colour = paint.as_ref().and_then(|p| p.placeholder);
             if preferences(row, control, colour) != prev.preferences
@@ -683,11 +690,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if self.session.is_none() {
             return;
         }
-        let routed = self.router_changed(changed);
-        if routed {
-            self.reproject(self.window.split_geometry());
-        }
-        self.view.status.changed(routed);
+        self.publish_turn(self.router_changed(changed));
     }
 
     /// Drain only editor requests. Dialog effects still belong to the modal presenter.
@@ -885,6 +888,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         Some(paint.as_ref().and_then(|p| p.translate).unwrap_or_default());
                 }
             }
+            let moves = site_info.filter(|_| self.view.moves);
+            meta.motion = moves.and_then(|(_, site)| {
+                let declaration = (&*self.plan, site.declaration);
+                crate::terminal_motion::read(session, slot_id, declaration, paint.as_ref())
+            });
             meta.object_fit = paint.as_ref().map_or(0, |p| p.object_fit);
             meta.glass_tint = paint.as_ref().and_then(|p| p.glass_tint);
             (meta.tint, meta.tint_role) = tint(row, paint.as_ref(), meta.image_source.as_deref());

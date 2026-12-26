@@ -79,6 +79,21 @@ fn a_neutral_value_and_a_stepper_link_only_where_used() {
 }
 
 #[test]
+fn a_color_well_links_only_with_a_color_input() {
+    let config = MacosAppConfig::defaults_for("Tint");
+    for kind in ["color", "date", "email"] {
+        let source =
+            format!("component App:\n  view:\n    input type=\"{kind}\" aria-label=\"Tint\"\n");
+        let plan = contract::compile(&source).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (_, swift) = emit_links(&selected);
+        for class in ["class SceneColorWellView", "struct ColorChoice"] {
+            assert_eq!(swift.contains(class), kind == "color", "{kind} {class}");
+        }
+    }
+}
+
+#[test]
 fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
     for (binding, child, needed, ordered) in [
         ("", "text \"No keys\"", false, false),
@@ -400,7 +415,7 @@ fn element_reveal_only_links_with_a_scroll_command() {
         assert_eq!(selected.host_commands, enabled);
         assert_eq!(selected.reveal, enabled);
         let (_, swift) = emit_links(&selected);
-        assert_eq!(swift.contains("macRevealOrigin("), enabled);
+        assert_eq!(swift.contains("func revealOffset("), enabled);
         let product =
             exact_core_link::emit_appkit(&plan, false, false, true, selected.scene_admission)
                 .unwrap();
@@ -438,7 +453,7 @@ fn a_reveal_that_names_an_action_is_answered_where_nothing_scrolls() {
         let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Reveal"), true);
         let (_, swift) = emit_links(&selected);
         assert_eq!(swift.contains("final class RevealResults"), observer);
-        assert_eq!(swift.contains("macRevealOrigin("), observer);
+        assert_eq!(swift.contains("func revealOffset("), observer);
     }
 }
 

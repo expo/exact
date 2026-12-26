@@ -20,7 +20,7 @@ mod appkit;
 pub use appkit::appkit_workspace_refusal;
 pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes, appkit_scale_pairs};
 mod atoms;
-pub use atoms::check_atoms;
+pub use atoms::{check_atoms, check_canvas_atoms};
 mod decorations;
 pub use decorations::check_uikit_decorations;
 mod development;
@@ -35,7 +35,7 @@ pub(crate) use exact_core_plan::literal_value;
 use layout::driver;
 pub use layout::layout_link;
 mod links;
-pub use links::{android_accounts, dynamic, dynamic_images, ios_target, DYNAMIC};
+pub use links::{android_accounts, dynamic, dynamic_images, ios_target, DYNAMIC, STATUS_COLUMNS};
 #[cfg(not(exact_core_product))]
 pub use links::{authored, lenient};
 use links::{
@@ -52,8 +52,8 @@ pub use native::{
     emit_uikit_development, enable_plan_updates, length_refusals, linked_styles, paint_refusal,
     refused_filter, uikit_filter_repair, uikit_paint_repair, unlinked_uikit_paint, AppkitGaps,
     IosArchive, PaintGap, PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal,
-    ProductGaps, ANDROID_FILTER_REPAIR, ANDROID_STYLES, COMPUTED, FILTER_VALUE,
-    UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
+    ProductGaps, ANDROID_FILTER_REPAIR, ANDROID_STYLES, COMPOSITION_START_REPAIR, COMPUTED,
+    FILTER_VALUE, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod post_stream;
@@ -69,7 +69,9 @@ use style_entries::style_entries;
 mod terminal;
 pub mod tier2;
 
-pub use development::{appkit_development, development, dynamic_window, split_readers};
+pub use development::{
+    appkit_development, development, dynamic_window, split_readers, DATA as DEVELOPMENT_SOURCES,
+};
 pub use fonts::*;
 pub use predicates::*;
 pub use style::paint_values::*;
@@ -617,7 +619,13 @@ fn link_product<const EMIT: bool>(
     if host == AdmissionHost::UIKit && plan::field_decorations(p) {
         own += &decorations::field(p)?;
     }
-    if matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) && plan::atom_faces(p) {
+    let canvas = host == AdmissionHost::AndroidCanvas;
+    if (canvas || matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit))
+        && plan::atom_faces(p)
+    {
+        if canvas {
+            atoms::check_canvas_atoms(p, tier2)?;
+        }
         own += &atoms::field(p)?;
     }
     if !own.is_empty() {
@@ -653,7 +661,8 @@ fn link_product<const EMIT: bool>(
         plan::SCROLL_ACTIONS,
         p.handlers
             .iter()
-            .any(|h| matches!(h.event, Scroll | Scrollend | Scrolldragstart)),
+            .any(|h| matches!(h.event, Scroll | Scrollend | Scrolldragstart))
+            || plan::presentation::has_swipe_toggles(p),
     );
     select(plan::DELIVERED, delivers);
     select(plan::PAINT_ORDER, plan::needs_paint_order(used));
@@ -680,7 +689,9 @@ fn link_product<const EMIT: bool>(
                 .into_iter()
                 .any(has)
             || host == AdmissionHost::AppKit
-                && (has("command.saveFile.text") || plan::document_commands_required(p)),
+                && (has("command.saveFile.text")
+                    || plan::document_commands_required(p)
+                    || plan::lists::uses_selection(p)),
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));
     let decoder = native::decoder_link(p, property_mask, reach);

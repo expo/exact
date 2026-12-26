@@ -230,6 +230,63 @@ world_game=plant-life
 
 #[cfg(unix)]
 #[test]
+fn app_modules_compile_each_route_once_and_name_only_jars_that_exist() {
+    let script = include_str!("../build.sh");
+    let part = |from: &str, to: &str| {
+        let part = &script[script.find(from).expect(from)..];
+        &part[..part.find(to).expect(to) + to.len()]
+    };
+    let host = part(
+        "if [ -f \"$nv_stage/src/ExactProtocol.kt\" ]; then\n    if",
+        "\nfi\n",
+    );
+    let modules = part(
+        "    if [ \"$has_native_views$has_local_calls$has_frame_tabs\" != \"000\" ]; then",
+        "\n    fi\n",
+    );
+    let probe = format!(
+        r#"set -eu
+root=/checkout
+android_jar=android.jar
+kotlin_stdlib=stdlib.jar
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+nv_stage="$stage/nv"
+mkdir -p "$nv_stage/src"
+touch "$nv_stage/src/ExactProtocol.kt" "$nv_stage/src/release.kt"
+compile_kotlin() {{ printf '%s\n' "$@" >> "$stage/compiled"; }}
+for used in 000 001 010 011 100 101 110 111; do
+    has_native_views=${{used%??}}
+    has_local_calls=${{used#?}}
+    has_local_calls=${{has_local_calls%?}}
+    has_frame_tabs=${{used#??}}
+    : > "$stage/compiled"
+    set --
+{host}
+    printf '%s\n' "$@" >> "$stage/compiled"
+{modules}
+    if [ "$(grep -cxF "$nv_stage/src/ExactProtocol.kt" "$stage/compiled")" != 1 ] ||
+        grep -q exact-native-api.jar "$stage/compiled"; then
+        echo "views, calls, tabs $used:" >&2
+        cat "$stage/compiled" >&2
+        exit 1
+    fi
+done
+"#
+    );
+    let out = std::process::Command::new("/bin/sh")
+        .args(["-c", &probe])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
     use std::process::Command;
 
@@ -242,7 +299,7 @@ fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
     };
     let prepare = block("out_dir=$storage");
     let stage = block("out_dir=$(CDPATH");
-    let (_, publish) = script
+    let (_, publish) = include_str!("../package-apk.sh")
         .rsplit_once("host_tool exact-android-tool \"$@\"\n")
         .unwrap();
     let tmp = std::env::temp_dir().join(format!("exact-hybrid-out-test-{}", std::process::id()));
@@ -712,14 +769,18 @@ has_fonts=0
 has_font_typography=0
 has_text_box=0
 has_text_decoration=0
+has_atoms=0
+has_atom_press=0
 has_scene_admission=0
 material_sp=0
 has_tier2=0
 force_tier2=0
+has_atoms=0
+has_atom_press=0
 has_markdown=0
 host_tool() {{ :; }}
 delivery_assets() {{ :; }}
-printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 image_data=0 tap_positions=0 field_length=0 viewport_scheme=0 "$1" "$2" "$4" > "$stage/providers.meta"
+printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 image_data=0 tap_positions=0 field_length=0 viewport_scheme=0 shared_streams=0 "$1" "$2" "$4" > "$stage/providers.meta"
 {metadata}
 if [ "$3" = font ]; then
     mkdir -p "$stage/assets/fonts"
@@ -740,11 +801,15 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data rou
 "#
     );
     let select = |profile, root, gestures, assets, backdrop| {
-        std::process::Command::new("/bin/sh")
+        let out = std::process::Command::new("/bin/sh")
             .args(["-c", &probe, "build", root, gestures, assets, backdrop])
             .env("profile", profile)
             .output()
-            .unwrap()
+            .unwrap();
+        // With a trap on EXIT, the sh of macOS ends with 0 after an unset variable.
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!said.contains("unbound variable"), "{said}");
+        out
     };
     let plain = "material_backdrop=0";
     let glass = "material_backdrop=1";
@@ -875,7 +940,7 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data rou
 
 #[cfg(unix)]
 #[test]
-fn gesture_keyboard_and_tap_position_sources_follow_their_own_flags() {
+fn gesture_keyboard_disclosure_and_tap_position_sources_follow_their_own_flags() {
     let script = include_str!("../build.sh");
     let (_, choices) = script.split_once("case \"$base\" in").unwrap();
     let choices = choices.split_once("esac").unwrap().0;
@@ -909,15 +974,33 @@ echo "$f"
             "keyboard/KeyboardDismissal.kt",
         ),
         (
+            "PullRefreshStub.kt",
+            "has_pull_refresh",
+            "scroll/PullRefresh.kt",
+        ),
+        (
+            "KeySurfaceStub.kt",
+            "has_key_routes",
+            "keyboard/KeySurface.kt",
+        ),
+        (
+            "DisclosureStub.kt",
+            "has_disclosures",
+            "fields/Disclosure.kt",
+        ),
+        (
             "RouteSheetsStub.kt",
             "has_route_sheets",
             "dialogs/RouteSheets.kt",
         ),
+        ("NodeViewsStub.kt", "has_keyboard", "order/NodeViews.kt"),
+        ("NodeViewsStub.kt", "has_frames", "order/NodeViews.kt"),
     ] {
         for (value, expected) in [("0", base), ("1", alternate)] {
             let output = std::process::Command::new("/bin/sh")
                 .args(["-c", &select])
                 .env("base", base)
+                .envs([("has_keyboard", "0"), ("has_frames", "0")])
                 .env(flag, value)
                 .output()
                 .unwrap();
@@ -939,25 +1022,17 @@ fn only_a_fixed_build_without_a_latest_value_stream_omits_the_sharing_of_its_cal
     let block = &script[from.unwrap()..];
     let block = &block[..block.find("\nfi\n").unwrap() + 4];
     let probe = format!("set -eu\ncargo_feature_flags= rustflags=\n{block}echo \"$rustflags\"\n");
-    let stage = tempfile::tempdir().unwrap();
-    std::fs::create_dir(stage.path().join("src")).unwrap();
-    for (sample, profile, omits) in [
-        ("", "release", true),
-        ("emit(out.finish(), false)", "release", true),
-        ("emit(out.finish(), true)", "release", false),
-        ("emit(out.finish(), true)", "web", false),
-        ("", "host-dev", false),
+    for (shares, profile, omits) in [
+        ("0", "release", true),
+        ("1", "release", false),
+        ("0", "web", true),
+        ("1", "web", false),
+        ("0", "host-dev", false),
     ] {
-        if !sample.is_empty() {
-            std::fs::write(stage.path().join("src/calls.kt"), sample).unwrap();
-        }
         let output = std::process::Command::new("/bin/sh")
             .args(["-c", &probe])
             .envs([("has_native_views", "1"), ("has_local_calls", "1")])
-            .envs([
-                ("profile", profile),
-                ("nv_stage", stage.path().to_str().unwrap()),
-            ])
+            .envs([("profile", profile), ("shared_streams", shares)])
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
@@ -965,7 +1040,7 @@ fn only_a_fixed_build_without_a_latest_value_stream_omits_the_sharing_of_its_cal
         assert_eq!(
             flags.contains("exact_no_shared_streams"),
             omits,
-            "{sample} {profile}"
+            "{shares} {profile}"
         );
     }
 }
@@ -980,12 +1055,13 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
         .unwrap()..];
     let block = &block[..block.find("if [ \"$profile\" = host-dev ]").unwrap()];
     let probe = format!("set -eu\nrustflags=\n{block}echo $rustflags\n");
-    for (calls, http, upload, flags) in [
-        ("0", "0", "0", ""),
-        ("1", "0", "0", "--cfg exact_local_calls"),
+    for (calls, http, upload, download, flags) in [
+        ("0", "0", "0", "0", ""),
+        ("1", "0", "0", "0", "--cfg exact_local_calls"),
         (
             "0",
             "1",
+            "0",
             "0",
             "--cfg exact_app_http --cfg exact_no_module_calls --cfg exact_local_calls",
         ),
@@ -993,13 +1069,22 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
             "1",
             "1",
             "0",
+            "0",
             "--cfg exact_app_http --cfg exact_local_calls",
         ),
         (
             "1",
             "1",
             "1",
+            "0",
             "--cfg exact_app_upload --cfg exact_app_http --cfg exact_local_calls",
+        ),
+        (
+            "1",
+            "1",
+            "0",
+            "1",
+            "--cfg exact_app_download --cfg exact_app_http --cfg exact_local_calls",
         ),
     ] {
         let output = std::process::Command::new("/bin/sh")
@@ -1008,6 +1093,7 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
                 ("has_local_calls", calls),
                 ("has_app_http", http),
                 ("has_app_upload", upload),
+                ("has_app_download", download),
             ])
             .output()
             .unwrap();
@@ -1055,6 +1141,8 @@ printf '%s' "$rustflags""#
         "--has-select",
         "--has-toggles",
         "--has-slider",
+        "--has-pull-refresh",
+        "--has-own-spinbutton",
         "--has-text-selection",
         "--has-resize",
         "",
@@ -1068,6 +1156,8 @@ printf '%s' "$rustflags""#
             "--cfg exact_select_control ",
             "--cfg exact_android_toggles --cfg exact_control_label ",
             "--cfg exact_android_slider --cfg exact_slider_text ",
+            "--cfg exact_pull_refresh ",
+            "--cfg exact_own_spinbutton --cfg exact_slider_text ",
             "--cfg exact_android_selection ",
             "--cfg exact_geometry_observers ",
             ""
@@ -1162,11 +1252,11 @@ test "$4 $5" = "--pg-conf $nv_stage/src/layouts.pro"
         .success());
 }
 
-/// The script of `build.sh` that packages what `assets` in `app.json` lists.
+/// The script of `package-apk.sh` that packages what `assets` in `app.json` lists.
 #[cfg(unix)]
 #[test]
 fn the_build_stages_the_files_that_an_app_lists() {
-    let script = include_str!("../build.sh");
+    let script = include_str!("../package-apk.sh");
     let (_, listed) = script
         .split_once("# The files that `assets` in app.json lists")
         .unwrap();

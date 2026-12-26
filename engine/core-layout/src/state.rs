@@ -37,6 +37,7 @@ impl CoreLayoutDriver {
             default_viewport: _,
             intrinsic,
             reservations,
+            face_rooms,
             names_titles: _,
             viewport_space,
             viewport_space_before,
@@ -134,7 +135,7 @@ impl CoreLayoutDriver {
         );
         let _ = writeln!(
             out,
-            "intrinsic {intrinsic:?} reservations {reservations:?} viewport {viewport_space:?} kept {} tables {tables:?} kept {} text_runs {} styles kept {}",
+            "intrinsic {intrinsic:?} reservations {reservations:?} faces {face_rooms:?} viewport {viewport_space:?} kept {} tables {tables:?} kept {} text_runs {} styles kept {}",
             viewport_space_before.is_some(),
             tables_before.is_some(),
             text_runs.len(),
@@ -210,6 +211,8 @@ pub(crate) struct PublishedDelta {
     pub(crate) shrunk: i32,
     pub(crate) interior: Option<Rc<LayoutInterior>>,
     pub(crate) participates: bool,
+    /// Whether the children were published moved by `NodeMeta::travel_left`.
+    pub(crate) left: bool,
 }
 
 const _: () = assert!(core::mem::size_of::<Option<PublishedDelta>>() <= 40);
@@ -237,6 +240,14 @@ pub(crate) struct RootMeta {
 }
 
 impl super::NodeMeta {
+    /// How far a scroll container's content continues to the left of its start, in 1/64 px.
+    pub(crate) fn travel_left(&self) -> Option<i32> {
+        let Some(LayoutInterior::Scroll(bounds)) = self.interior.as_deref() else {
+            return None;
+        };
+        let travel = bounds.overflow_width.saturating_sub(bounds.width);
+        (travel > 0 && self.style.scrolls_left()).then_some(travel)
+    }
     pub(crate) fn root(
         space: Option<Constraints>,
         viewport: Option<NodeKey>,
