@@ -258,7 +258,7 @@ fn prepared(
                 .collect();
             rejoined =
                 crate::svg::coerce_lengths(tag, in_svg, &joined).unwrap_or_else(|| joined.clone());
-            match crate::box_transform::lower(tag, in_svg, &rejoined) {
+            match crate::box_transform::lower(tag, in_svg, &rejoined, false) {
                 Ok(Some(rows)) => {
                     reboxed = rows;
                     &reboxed
@@ -526,8 +526,12 @@ impl Read {
                     let coerced = crate::svg::coerce_lengths(tag, in_svg, a);
                     // A box's `transform` as the rows lowering checks
                     // instead (`box_transform::lower`); refused, the build's.
-                    let boxed =
-                        crate::box_transform::lower(tag, in_svg, coerced.as_deref().unwrap_or(a));
+                    let boxed = crate::box_transform::lower(
+                        tag,
+                        in_svg,
+                        coerced.as_deref().unwrap_or(a),
+                        false,
+                    );
                     // An element lowering refuses before its rows (its SVG
                     // content model and attribute placement, its class's rows
                     // with its own, `svg::check_svg_with`; an animation's
@@ -710,8 +714,10 @@ impl Read {
                             .chain(a.iter().filter(|a| a.name != "class"))
                             .cloned()
                             .collect();
-                        matches!(crate::box_transform::lower(tag, in_svg, &joined), Ok(None))
-                            && matches!(crate::grouped::style(tag, &plain), Ok(None))
+                        matches!(
+                            crate::box_transform::lower(tag, in_svg, &joined, false),
+                            Ok(None)
+                        ) && matches!(crate::grouped::style(tag, &plain), Ok(None))
                     });
                     if !judged {
                         for name in class_names(a) {

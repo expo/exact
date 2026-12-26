@@ -50,7 +50,7 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             r#"`border-radius="-exact-concentric"` gives a corner the radius of the box around it less the distance between the two edges, so both arcs have one centre. The nearest box with a round corner counts, also the card of a grouped list. `border-radius="max(6px, -exact-concentric)"` sets a least radius. iOS, macOS, Android, Linux and Windows support it. On the web and in the terminal, write the difference, such as `border-radius=16` in a card with `border-radius=24 padding=8`."#,
         ),
         "intersect" | "intersect-margin" => Some(
-            "The web, macOS and standalone iOS apps deliver `intersect`. Use it on a virtualized row or a keyed marker as in `contract vocab responsive-columns`. IntersectionObserver reports on mount and on entry or exit at threshold 0, relative to the nearest scroller or the viewport. The optional final IntersectionObserverEntry has isIntersecting (bool) and intersectionRatio (number). `intersect-margin` sets rootMargin with one to four literal px or % lengths and defaults to 0px. For paging without per-row visibility, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. Use `scroll=` for offsets.",
+            "The web, macOS and standalone iOS apps deliver `intersect`. Use it on any element. For paging, use a keyed marker as in `contract vocab responsive-columns`. It reports once on mount, then on every entry and exit at threshold 0, relative to the nearest scroller or the viewport. An element that only touches the edge counts as visible, with ratio 0; a margin such as \"0px -1px\" excludes it. The optional final IntersectionObserverEntry has isIntersecting (bool) and intersectionRatio (number). `intersect-margin` sets rootMargin with one to four literal px or % lengths and defaults to 0px. For paging without per-row visibility, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. Use `scroll=` for offsets.",
         ),
         "-exact-accessibility-default-focus" => Some(
             "Where VoiceOver starts when a window opens on iOS or macOS. The first marked element in the window's opening scene is suggested once. Keyboard focus stays where it is.",
@@ -169,10 +169,6 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
     ("reachend", "`list virtualized=true` with one direct `for`"),
     ("text-transform", "any tag but `input` and `textarea`"),
     (
-        "transform",
-        "SVG elements, including `svg` and SVG `text`, with the whole property; a box takes a `translate`, `rotate`, `scale` list in that order, which lowers to those rows",
-    ),
-    (
         "selectionchange",
         "`text`, plain text `input`, `textarea` or a web `column` with `data-markdown-source`",
     ),
@@ -230,7 +226,7 @@ pub fn collection_edge_refusal(event: &str) -> String {
 
 /// What `transform` is on a box (LLP 1055.000 D5), printed by `contract
 /// vocab` and, with a clause naming the value's own fault, as the refusal.
-pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is the individual `translate`, `rotate` and `scale` properties: a value made of those functions, each at most once, in that order (CSS applies the rows translate, then rotate, then scale: CSS Transforms 2 §6.1) lowers to the rows it equals, so `transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`, `transform=\"scale(0.8)\"` is `scale=0.8`, and `transform=\"translate(10px) rotate(45deg) scale(1.5)\"` is all three; `none` is no row. The rest of the property is deferred on a box and accepted only on SVG elements: `matrix`, a skew, a 3D function, a function repeated, functions in another order (`scale(2) translate(10px)` is not `translate(10px) scale(2)`), and a bound string the compiler cannot read";
+pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is `none` or CSS's list of at most 8 2D functions, applied after the box's `translate`, `rotate` and `scale`: `translate`, `translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate`, `skew`, `skewX`, `skewY` and `matrix`, in any order, as a literal or a choice between literals. Lengths take `px`, angles `deg`, `rad`, `grad` or `turn`, and commas separate arguments. A list of `translate`, `rotate` and `scale`, each at most once and in that order, is those properties (`transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`) and draws on every host. The web alone draws any other list, and a list that `transition` or `keyframes` animate as `transform`";
 
 /// Shared by the tag and attribute lookups (LLP 1115.000 D15).
 macro_rules! button_default {
@@ -510,11 +506,11 @@ pub fn codec(row: StyleId) -> String {
 }
 
 /// What a `transition` names (`transition-property`, LLP 1002): `all`,
-/// `border-color`, `filter` (the web plays it), and each property the
+/// `border-color`, `filter` and `transform` (the web plays them), and each property the
 /// engine moves, a path's `d` among them (LLP 1055.000 D15).
 pub fn transition_properties() -> Vec<&'static str> {
     use exact_motion::Property;
-    let mut names = vec!["all", "border-color", "filter"];
+    let mut names = vec!["all", "border-color", "filter", "transform"];
     names.extend(
         Property::ALL
             .into_iter()

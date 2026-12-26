@@ -25,7 +25,7 @@ internal fun prepareTab(
         return "Android System WebView on this device lacks $it. Update it."
     }
     if (page.partition.isNotEmpty()) {
-        val profile = ProfileStore.getInstance().getOrCreateProfile("exact.${page.partition}")
+        val profile = ProfileStore.getInstance().getOrCreateProfile(page.profile)
         WebViewCompat.setProfile(web, profile.name)
     }
     if (page.origins.isNotEmpty()) {
@@ -38,6 +38,13 @@ internal fun prepareTab(
     }
     return null
 }
+
+/** WebView writes cookies about every 30 seconds, and the system can end a paused app before that. */
+internal fun saveTab(page: FrameDocument) {
+    if (page.partition.isNotEmpty()) ProfileStore.getInstance().getProfile(page.profile)?.cookieManager?.flush()
+}
+
+private val FrameDocument.profile get() = "exact.$partition"
 
 // The page writes `parent.postMessage(text, "*")` and listens for `message`, as a document of the
 // app does. In a top-level page `parent` is its own window.

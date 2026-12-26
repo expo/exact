@@ -24,6 +24,20 @@ fn warnings(src: &str) -> Vec<String> {
 const NATIVE: &str = "On iOS, macOS, Android, Linux and Windows";
 
 #[test]
+fn a_list_that_the_device_bounds_has_no_warning() {
+    let source = r#"type Box = { width: number }
+type View = { anyPointer: string[], segments: Box[] }
+component App:
+  resource view = exactViewport() as shape View
+  view:
+    column:
+      text (view.anyPointer.includes("coarse") ? "Touch" : "Mouse")
+      text (view.segments.some(s => s.width > 300) ? "Wide" : "Narrow")
+"#;
+    assert_eq!(warnings(source), [""; 0]);
+}
+
+#[test]
 fn the_row_count_is_where_a_scan_for_each_row_passes_the_limit() {
     let app = |body: &str| {
         format!(

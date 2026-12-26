@@ -1858,7 +1858,7 @@ output = '''
 [[operation]]
 verb = "clock"
 summary = "Advance the session clock."
-description = """Advance virtual time by +<ms> or settle to the next deadline. Unavailable with open ios --live."""
+description = """Advance by +<ms> or settle to the next deadline. Web also keeps real time. Not with ios --live."""
 handler = "exact_session::cli::clock"
 hosts = ["web", "ios"]
 engine = true

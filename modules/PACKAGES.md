@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 20 standard packages, named `@exact/<name>`. Their
+Exact includes 21 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -89,13 +89,15 @@ Check each package's entry for browser requirements.
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported` |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
+| [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
 | [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
 
 Contract imports operations, result shapes, the `Map` view from
 `@exact/maps`, the iOS and web `barcode-scanner` view from
-`@exact/barcode-scanner`, the macOS `Browser` view from `@exact/webview`, the
+`@exact/barcode-scanner`, the web `shader` surface from `@exact/shader`, the macOS
+`Browser` view from `@exact/webview`, the
 `audioLevel` stream from `@exact/media`, the `networkChanges` stream from
 `@exact/device` and, on the web, the `pushEvents` stream from
 `@exact/notifications`.
@@ -179,6 +181,12 @@ of `web`, `ios`, `macos`, `android`, `linux` and `windows` listed under
 `host`, even if the host's settings are empty. Run `exact check web`, for
 example, to check only the web.
 
+A package can be for some platforms only. Import it in a platform's own
+file, such as `links.ios.contract`, and choose the file with
+[`by platform`](../docs/site/pages/styles.md#give-a-platform-its-own-styles).
+List the package in `packages` once. Each target links it, and checks its
+requirements, only if the files of that target use it.
+
 If the entry file has another name or none of those hosts is configured,
 plain `exact check` can miss a required grant. Name the target you plan
 to build. With no target, `exact check --strict` also checks the preview
@@ -187,7 +195,7 @@ used by `exact open` and `exact test`.
 | Diagnostic | Cause |
 |---|---|
 | `manifest-package-unlisted` | Contract imports a package that `packages` does not list. |
-| `manifest-package-unused` | `packages` lists a package that no Contract file imports. |
+| `manifest-package-unused` | `packages` lists a package that the app's files use on no platform. |
 | `manifest-grant-missing` | A called operation needs a grant that `grants` does not list. |
 | `manifest-config-missing` | A called operation needs a `config` value that is missing or empty. |
 | `manifest-usage-description-missing` | An Apple target needs a usage description under `apple.permissions`. |
@@ -1514,6 +1522,27 @@ The document picker passes the selected files to
 `action picked(files: Picked[])`. To respond when a person cancels the
 picker, add `cancel=stop` to the input and declare `action stop` without
 parameters. The Photos library needs a separate picker.
+
+### `@exact/shader`
+
+Web only. `shader` draws one WGSL fragment shader in a `canvas`. Other targets
+refuse the package by name. It needs no grant. The
+[shader recipe](../contract/reference/docs/recipes/gpu-shader.md) has a complete
+app, the uniforms and what each argument accepts.
+
+```contract
+use shader, ShaderState from "@exact/shader"
+
+component App:
+  resource fx = exactSurface("fog") as shape ShaderState
+  view:
+    column:
+      canvas id="fog" surface=shader(src="assets/fog.wgsl", renderScale=0.5) width="100%" height=240 aria-hidden=true
+      text fx.error
+```
+
+`ShaderState` is `{ ready: bool, error: string }`. `ready` is true once the canvas
+has drawn, and `error` says why it cannot.
 
 ### `@exact/sign-in`
 

@@ -177,6 +177,9 @@ pub fn payload_control(tag: &str, attrs: &[Attr]) -> Option<&'static str> {
         // Its `navigate=` is the guest's (LLP 1020.002 D2), and so is a `message=` with origins.
         "iframe" if attrs.iter().any(|a| a.name == "messageOrigins") => Some("iframe origins"),
         "iframe" => Some("iframe"),
+        "button" => (attrs.iter().rev().find(|a| a.name == "-exact-menu"))
+            .filter(|a| matches!(&a.value, Expr::Str(menu, _) if menu == "selection"))
+            .map(|_| "selection"),
         "input" if input_control(tag, attrs).is_none() => Some("field"),
         "textarea" if attrs.iter().any(|a| a.name == "atoms") => Some("markdown"),
         "textarea" => Some(match attrs.iter().find(|a| a.name == "markup") {

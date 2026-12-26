@@ -25,8 +25,8 @@ impl Resident {
         crate::selection::app_sources(bytes)
     }
     pub fn check(session: &str, app: &Path) -> Result<()> {
-        let (manifest, plan, _) = Self::source_plan(session, app)?;
-        check_swift(app, &manifest, &plan)
+        let (manifest, plan, map) = Self::source_plan(session, app)?;
+        check_swift(app, &manifest, &plan, &map)
     }
     pub(super) fn validate(session: &str, app: &Path) -> Result<()> {
         let valid = session
@@ -39,7 +39,7 @@ impl Resident {
     }
     pub fn preflight(session: &str, app: &Path) -> Result<Option<PathBuf>> {
         let (manifest, plan, map) = Self::source_plan(session, app)?;
-        check_swift(app, &manifest, &plan)?;
+        check_swift(app, &manifest, &plan, &map)?;
         let (_, mut admission) = Self::admission(app, &manifest, &plan, &map)?;
         let names = exact_core_plan::app_sources(&plan);
         if names.is_empty() {
@@ -60,7 +60,7 @@ impl Resident {
     }
     pub fn preflight_interactive(session: &str, app: &Path) -> Result<InteractivePreview> {
         let (manifest, plan, map) = Self::source_plan(session, app)?;
-        let host = match check_swift(app, &manifest, &plan) {
+        let host = match check_swift(app, &manifest, &plan, &map) {
             Ok(()) => {
                 let (draws, admission) = Self::admission(app, &manifest, &plan, &map)?;
                 admission.finish()?;
@@ -318,6 +318,7 @@ pub(super) fn check_swift(
     app: &Path,
     manifest: &contract::Manifest,
     plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
 ) -> Result<()> {
     use exact_apple_stamp::plist::{bundle_id_override, sanitize_bundle_stem};
     exact_apple_stamp::clipboard_writer(plan, &manifest.json).map_err(Failure::check)?;
@@ -336,7 +337,7 @@ pub(super) fn check_swift(
             });
         }
     }
-    let unused = classify::unused_local_packages(app, manifest, &packages);
+    let unused = classify::unused_local_packages(app, manifest, &packages, map.used_elsewhere());
     reject_loose_swift(app, app, unused)?;
     check_link_fields(app, manifest)
 }

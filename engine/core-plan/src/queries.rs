@@ -24,7 +24,10 @@ pub const FRAME_EVENTS: [EventKind; 5] = [
 pub fn frame_command(name: &str, arity: usize) -> bool {
     matches!(
         (name, arity),
-        ("navigate" | "traverseHistory" | "reload" | "replyMessage", 2) | ("stopLoading", 1)
+        (
+            "navigate" | "traverseHistory" | "reload" | "replyMessage",
+            2
+        ) | ("stopLoading", 1)
     )
 }
 
@@ -257,7 +260,12 @@ fn uses_midi(plan: &Plan) -> bool {
 /// time: a host may link it with no clock receiver.
 pub fn never_wakes(plan: &Plan) -> bool {
     let fetched = |name| plan.fetch_named(name).is_some();
-    let activity = |name| matches!(name, "startActivity" | "updateActivity" | "endActivity");
+    let activity = |name| {
+        matches!(
+            name,
+            "startActivity" | "updateActivity" | "endActivity" | exact_plan::COMMIT_TEXT_RANGE
+        )
+    };
     let quiet_read =
         |name| fetched(name) || (exact_plan::runner_owned_source(name) && !activity(name));
     let actions_quiet = plan.actions.iter().all(|row| {

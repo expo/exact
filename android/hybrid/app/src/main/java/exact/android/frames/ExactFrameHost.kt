@@ -119,7 +119,7 @@ internal class ExactFrameHost(
 
     fun pause(paused: Boolean) {
         for (mount in mounts.values) if (!mount.page.gone) {
-            if (paused) mount.web.onPause() else mount.web.onResume()
+            if (paused) mount.pause() else mount.web.onResume()
         }
     }
 
@@ -268,6 +268,11 @@ internal class ExactFrameHost(
             replies[number] = reply
             val message = "$idAtMount.$number\n$origin\n${page.source}\n$text"
             report(scene.revision, idAtMount, target.generation, 22, message)
+        }
+
+        fun pause() {
+            web.onPause()
+            if (refusal == null) saveTab(page)
         }
 
         fun current() = scene.nodes[idAtMount]?.inputToken === token

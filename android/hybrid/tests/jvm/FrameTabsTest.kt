@@ -44,9 +44,12 @@ internal object FrameTabsTest {
         }
 
         val work = show("work", "")!!
-        check(WebViewCompat.profile == "exact.work" && ProfileStore.names == setOf("exact.work"))
+        check(WebViewCompat.profile == "exact.work" && ProfileStore.profiles.keys == setOf("exact.work"))
         check(work.url == PAGE && WebViewCompat.listener == null)
         check(work.settings.domStorageEnabled && !work.settings.supportMultipleWindows())
+        host.pause(true)
+        host.pause(false)
+        check(ProfileStore.profiles.getValue("exact.work").cookieManager.flushes == 1)
         // Another name is another page.
         val home = show("home", "")!!
         check(home !== work && work.url == null && WebViewCompat.profile == "exact.home")
@@ -62,7 +65,7 @@ internal object FrameTabsTest {
             val refused = show(partition, origins)!!
             command(1, text = PAGE)
             command(2)
-            check(refused.url == null && WebViewCompat.profile == null && "exact.other" !in ProfileStore.names)
+            check(refused.url == null && WebViewCompat.profile == null && "exact.other" !in ProfileStore.profiles)
             val said = taken()
             check(said.size == 3 && said.all { "\nNotSupportedError\n" in it.second && feature in it.second }) { "$feature: $said" }
             WebViewFeature.missing = ""

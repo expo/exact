@@ -58,22 +58,6 @@ extension SessionView {
   view.effectiveUserInterfaceLayoutDirection == .rightToLeft
 }
 
-/// The selected text of a group, whose range is in its document. Each paragraph comes with its
-/// place there.
-func copiedText(
-  _ text: String, _ range: NSRange, _ paragraphs: () -> [(NSAttributedString, Int)]
-) -> String {
-  let result = NSMutableString(string: text)
-  for (text, start) in paragraphs().reversed() {
-    let cut = NSIntersectionRange(range, NSRange(location: start, length: text.length))
-    guard cut.length > 0 else { continue }
-    let source = atomSource(text, NSRange(location: cut.location - start, length: cut.length))
-    let place = NSRange(location: cut.location - range.location, length: cut.length)
-    result.replaceCharacters(in: place, with: source)
-  }
-  return result as String
-}
-
 /// Turns each pill to the direction of the whole paragraph that its text has become a part of.
 @MainActor func directAtoms(_ text: NSMutableAttributedString, _ view: UIView?) {
   let all = NSRange(location: 0, length: text.length)

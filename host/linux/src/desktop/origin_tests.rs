@@ -3,14 +3,17 @@ use futures_channel::mpsc::UnboundedReceiver;
 
 pub(in crate::desktop) type Pages = UnboundedReceiver<Result<Frame, String>>;
 
+#[track_caller]
 pub(in crate::desktop) fn page(frames: &mut Pages) -> Frame {
-    glib::MainContext::new().block_on(async {
+    let next = glib::MainContext::new().block_on(async {
         let limit = glib::timeout_future(Duration::from_secs(8));
         match select(frames.next(), limit).await {
-            Either::Left((Some(frame), _)) => frame.unwrap(),
-            _ => panic!("collection worker did not present a frame"),
+            Either::Left((frame, _)) => frame,
+            _ => None,
         }
-    })
+    });
+    let frame = next.expect("collection worker did not present a frame");
+    frame.unwrap()
 }
 
 pub(in crate::desktop) fn target(frame: &Frame, name: &str) -> Option<Target> {
@@ -21,10 +24,11 @@ pub(in crate::desktop) fn target(frame: &Frame, name: &str) -> Option<Target> {
         .map(|c| c.target)
 }
 
+#[track_caller]
 pub(in crate::desktop) fn wait_for(
     input: &Sender<Action>,
     pages: &mut Pages,
-    ready: fn(&Frame) -> bool,
+    ready: impl Fn(&Frame) -> bool,
 ) -> Frame {
     loop {
         let frame = page(pages);
@@ -35,7 +39,7 @@ pub(in crate::desktop) fn wait_for(
     }
 }
 
-fn device(
+pub(in crate::desktop) fn device(
     root: &std::path::Path,
     source: &str,
     entry: LaunchUrl,
@@ -73,15 +77,10 @@ pub(in crate::desktop) fn channels(
     (channels, pages)
 }
 
-fn launch(
+pub(in crate::desktop) fn compiled(
     root: &std::path::Path,
     source: &str,
-    entry: LaunchUrl,
-) -> (
-    Sender<Action>,
-    Pages,
-    std::thread::JoinHandle<Result<(), String>>,
-) {
+) -> (api::App, exact_plan::collection::CollectionPlan) {
     let fixture =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/fixtures/local");
     std::fs::copy(fixture.join("app.json"), root.join("app.json")).unwrap();
@@ -100,10 +99,22 @@ fn launch(
     }
     .unwrap();
     let bytes = api::encode(&app, &plan).unwrap();
-    let (app, envelope) = decode(&bytes, app.provider(&plan)).unwrap();
+    decode(&bytes, app.provider(&plan)).unwrap()
+}
+
+fn launch(
+    root: &std::path::Path,
+    source: &str,
+    entry: LaunchUrl,
+) -> (
+    Sender<Action>,
+    Pages,
+    std::thread::JoinHandle<Result<(), String>>,
+) {
+    let (app, envelope) = compiled(root, source);
     entry.check(envelope.plan()).unwrap();
     #[cfg(feature = "commands")]
-    let commands = app.provider(&plan) != api::Provider::Origin;
+    let commands = app.provider(envelope.plan()) != api::Provider::Origin;
     let (channels, pages) = channels(
         entry,
         #[cfg(feature = "commands")]
@@ -1132,4 +1143,325 @@ component Notebook:
             wait_for(input, pages, |f| target(f, "Count 2").is_some());
         },
     );
+}
+
+/// Sends an action and shows the frame that answers it.
+#[cfg(feature = "context-menus")]
+#[track_caller]
+fn after(
+    input: &Sender<Action>,
+    pages: &mut Pages,
+    action: Action,
+    ready: impl Fn(&Frame) -> bool,
+) -> Frame {
+    input.send(action).unwrap();
+    let frame = wait_for(input, pages, ready);
+    input.send(Action::Presented(frame.receipt.id)).unwrap();
+    frame
+}
+
+#[cfg(feature = "context-menus")]
+const ROW_MENUS: &str = r#"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+component Notebook:
+  state added = 0
+  state asked = "none"
+  state locked = false
+  action add:
+    write notes.add(Note(title=`Note ${added}`))
+    added = added + 1
+  action ask(title: string):
+    asked = title
+    if locked:
+      preventDefault()
+  action lock:
+    locked = true
+  action rename:
+    asked = asked + " renamed"
+  view:
+    column:
+      button "Add" press=add
+      button "Lock" press=lock
+      button "Options" popovertarget="tools"
+      text (pending(notes) ? "Reading" : `Added ${added}`)
+      text `Asked ${asked}`
+      text (locked ? "Locked" : "Open")
+      list virtualized=true height=96 estimated-item-height=48:
+        for note in notes:
+          button note.title height=48 press=lock contextmenu=ask(note.title) contextPopover="tools"
+      column id="tools" popover="auto" role="menu" position="absolute":
+        button "Rename" role="menuitem" press=rename popovertarget="tools" popovertargetaction="hide"
+"#;
+
+#[cfg(feature = "context-menus")]
+#[test]
+fn seeded_collection_rows_have_context_menus_after_scrolling() {
+    let root = tempfile::tempdir().unwrap();
+    device(
+        root.path(),
+        ROW_MENUS,
+        LaunchUrl::default(),
+        |input, pages| {
+            let open = |f: &Frame| target(f, "Rename").is_some();
+            let rows = |f: &Frame| -> Vec<(Target, String)> {
+                let row = |c: &&Control| c.name.starts_with("Note ");
+                let rows = f.controls.iter().filter(row);
+                rows.map(|c| (c.target, c.name.clone())).collect()
+            };
+            let mut frame = after(input, pages, Action::Wake, |f| {
+                target(f, "Added 0").is_some()
+            });
+            for _ in 0..20 {
+                input
+                    .send(Action::Press(target(&frame, "Add").unwrap()))
+                    .unwrap();
+            }
+            frame = after(input, pages, Action::Wake, |f| {
+                target(f, "Added 20").is_some() && rows(f).len() > 3
+            });
+            assert!(!open(&frame));
+            let list = |f: &Frame| f.controls.iter().find(|c| c.port.is_some()).unwrap().target;
+
+            // The first row leaves the list and returns under a new generation.
+            let (first, title) = rows(&frame)[0].clone();
+            let shows = |f: &Frame| rows(f).iter().any(|(_, name)| *name == title);
+            for (offset, shown) in [(480., false), (0., true)] {
+                let at = exact_engine_api::ScrollPosition {
+                    offset,
+                    maximum: 864.,
+                };
+                let scroll = Action::Scroll(list(&frame), at);
+                frame = after(input, pages, scroll, |f| shows(f) == shown);
+            }
+            let again = rows(&frame);
+            let (row, _) = again.iter().find(|(_, name)| *name == title).unwrap();
+            assert_ne!(*row, first);
+
+            input.send(Action::Context(first, [9, 9, 0, 0])).unwrap();
+            frame = after(input, pages, Action::Size(539, 480), |f| f.size.0 == 539);
+            assert!(!open(&frame) && target(&frame, "Asked none").is_some());
+
+            let asked = format!("Asked {title}");
+            frame = after(input, pages, Action::Context(*row, [9, 200, 0, 0]), open);
+            assert!(target(&frame, &asked).is_some());
+
+            let item = frame.controls.iter().find(|c| c.name == "Rename").unwrap();
+            let choose = Action::Menu(item.target, item.menu.clone().unwrap(), None);
+            frame = after(input, pages, choose, |f| !open(f));
+            assert!(target(&frame, &format!("{asked} renamed")).is_some());
+
+            // A button of the page opens the same menu, and a click outside closes it.
+            let options = frame.controls.iter().find(|c| c.name == "Options").unwrap();
+            let show = Action::Menu(options.target, options.menu.clone().unwrap(), None);
+            frame = after(input, pages, show, open);
+            let (visit, serial) = frame.layers.shown();
+            let outside = Action::Dismiss(visit, serial, 0);
+            frame = after(input, pages, outside, |f| !open(f));
+
+            let lock = Action::Press(target(&frame, "Lock").unwrap());
+            frame = after(input, pages, lock, |f| target(f, "Locked").is_some());
+            let (row, title) = rows(&frame)[1].clone();
+            let asked = format!("Asked {title}");
+            frame = after(input, pages, Action::Context(row, [9, 200, 0, 0]), |f| {
+                target(f, &asked).is_some()
+            });
+            assert!(!open(&frame), "`preventDefault()` keeps the menu closed");
+        },
+    );
+}
+
+#[cfg(feature = "context-menus")]
+const CHANGING_MENUS: &str = r#"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+component Notebook:
+  state name = "Options"
+  state first = true
+  state pressed = "none"
+  action rename:
+    name = "Choices"
+  action turn:
+    first = !first
+  action ask:
+    pressed = "asked"
+  action keep:
+    pressed = "keep"
+  action remove:
+    pressed = "remove"
+  action cover:
+    showModal("cover")
+  view:
+    column:
+      button "Notes" -exact-menu="status" popovertarget="item"
+      column id="item" popover="auto" role="menu" position="absolute":
+        if first:
+          button "Keep" press=keep
+        else:
+          button "Remove" press=remove
+        button "Again" press=keep
+      button name popovertarget="tools" press=rename
+      column contextPopover="tools":
+        if first:
+          text "Note" contextmenu=ask
+        else:
+          text "Other"
+      column id="tools" popover="auto" role="menu" position="absolute":
+        button "Close" popovertarget="tools" popovertargetaction="hide"
+      button "Turn" press=turn
+      button "Cover" press=cover
+      text `Pressed ${pressed}`
+      dialog id="cover":
+        text "Cover"
+      list virtualized=true height=96 estimated-item-height=48:
+        for note in notes:
+          text note.title height=48
+"#;
+
+/// A collection without the worker, which would hold input while a frame is on its way.
+#[cfg(feature = "context-menus")]
+struct Shown {
+    view: Display,
+    session: Started<Local>,
+    size: (u32, u32),
+}
+
+#[cfg(feature = "context-menus")]
+impl Shown {
+    fn open(root: &std::path::Path, channels: &worker::Channels) -> Self {
+        let (app, envelope) = compiled(root, CHANGING_MENUS);
+        let font = text::Font {
+            row: 20.,
+            round: true,
+            theme: Some(pango::FontDescription::from_string("Sans 12")),
+        };
+        let size = (540, 480);
+        let session = startup::Startup::new(channels, size)
+            .connect(&app, envelope, root.join("data/Origin"), font, false)
+            .unwrap()
+            .unwrap();
+        let mut shown = Self {
+            view: Display::default(),
+            session,
+            size,
+        };
+        let engine = &mut shown.session.engine.0;
+        engine.open(channels.entry.url()).unwrap();
+        engine.resize(viewport(size));
+        shown.settle();
+        shown
+    }
+
+    fn settle(&mut self) {
+        self.session.pump();
+        let engine = &mut self.session.engine.0;
+        while engine.run() != Verdict::Idle {}
+        self.view.update(engine).unwrap();
+        if let Some(revision) = self.view.revision.take() {
+            engine.acknowledge(Acknowledgement {
+                session: self.view.scene.header.session,
+                generation: self.view.scene.header.generation,
+                revision,
+            });
+        }
+    }
+
+    fn input(&mut self, action: Action) {
+        let engine = &mut self.session.engine.0;
+        self.view.input(engine, &mut self.size, action).unwrap();
+        self.settle();
+    }
+
+    fn find(&self, name: &str) -> Option<Target> {
+        let (scene, nodes) = (&self.view.scene, &self.view.companion.nodes);
+        let node = nodes
+            .keys()
+            .copied()
+            .find(|n| scene.name(*n).as_deref() == Some(name))?;
+        let generation = scene.item(node)?.node.generation;
+        Some(Target {
+            visit: 0,
+            node,
+            generation,
+        })
+    }
+
+    fn press(&mut self, name: &str) {
+        self.input(Action::Press(self.find(name).unwrap()));
+    }
+
+    /// Run `actions` while the last frame is still on its way to the screen.
+    fn behind(&mut self, actions: impl IntoIterator<Item = Action>) {
+        self.view.held = true;
+        for action in actions {
+            self.input(action);
+        }
+        self.view.held = false;
+        self.settle();
+    }
+}
+
+#[cfg(feature = "context-menus")]
+#[test]
+fn seeded_a_collection_menu_opens_for_what_its_action_left() {
+    let root = tempfile::tempdir().unwrap();
+    let (channels, _pages) = channels(
+        LaunchUrl::default(),
+        #[cfg(feature = "commands")]
+        true,
+    );
+    let mut shown = Shown::open(root.path(), &channels);
+    let menus = |shown: &Shown| shown.view.menus.stack.len();
+
+    // The press renames its own button.
+    shown.press("Options");
+    assert!(shown.find("Choices").is_some());
+    assert_eq!(menus(&shown), 1);
+    shown.input(Action::Dismiss(0, 0, 0));
+
+    let context = |t| Action::Context(t, [9, 9, 0, 0]);
+    let note = shown.find("Note").unwrap();
+    shown.input(context(note));
+    assert_eq!(menus(&shown), 1);
+    assert!(shown.find("Pressed asked").is_some());
+    shown.input(Action::Dismiss(0, 0, 0));
+
+    // The engine has replaced the element, so its action is dropped.
+    let turn = Action::Press(shown.find("Turn").unwrap());
+    shown.behind([turn, context(note)]);
+    assert!(shown.find("Other").is_some());
+    assert_eq!(menus(&shown), 0);
+}
+
+#[cfg(all(feature = "context-menus", feature = "tray"))]
+#[test]
+fn seeded_a_status_row_presses_only_the_button_that_it_showed() {
+    let root = tempfile::tempdir().unwrap();
+    let (channels, _pages) = channels(
+        LaunchUrl::default(),
+        #[cfg(feature = "commands")]
+        true,
+    );
+    let mut shown = Shown::open(root.path(), &channels);
+    let status = |t: Target| Action::Status(t.node, t.generation);
+    let keep = shown.find("Keep").unwrap();
+    let turn = Action::Press(shown.find("Turn").unwrap());
+    shown.behind([turn, status(keep)]);
+    assert_ne!(shown.find("Remove"), Some(keep));
+    assert!(shown.find("Pressed none").is_some());
+
+    // A dialog in the page does not reach the menu of the panel.
+    #[cfg(feature = "commands")]
+    {
+        shown.press("Cover");
+        assert_eq!(shown.view.companion.open_modals, ["cover"]);
+    }
+    shown.input(status(shown.find("Again").unwrap()));
+    assert!(shown.find("Pressed keep").is_some());
 }

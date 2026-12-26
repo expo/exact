@@ -416,3 +416,76 @@ fn seeded_a_relaunched_window_paints_the_saved_state_first() {
     let window = Window::launch(&source, ONE, Some(data.path()));
     assert_eq!(window.pixel(38, 10), liked);
 }
+
+const SECTION: &str = r##"component App
+  state open = false
+  state draft = ""
+  action changed(e: ToggleEvent)
+    open = e.newState == "open"
+  state saved = false
+  action edit(value: string)
+    draft = value
+  action shut
+    open = false
+  action save(value: string)
+    saved = value == "a"
+  view
+    column width="100%" height="100%" background-color="#ffffff"
+      button appearance="none" press=shut width=60 height=30 background-color=(saved ? "#112233" : "#ccddee")
+        text "Shut" font-size=12
+      details open=open toggle=changed width="100%"
+        summary display="flex" height=30 background-color=(open ? "#22aa44" : "#aa2244")
+          text "Note" font-size=12
+        input value=draft input=edit change=save aria-label="Draft" width="100%" height=30 background-color="#eeeeee"
+"##;
+
+#[test]
+fn seeded_a_section_that_closes_returns_the_focus_and_keeps_its_draft() {
+    let mut window = Window::open(SECTION, ONE);
+    let key = |symbol, text| keyboard::Key {
+        symbol,
+        text,
+        shift: false,
+        control: false,
+        reserved: false,
+    };
+    let (open, closed) = (0x22aa44, 0xaa2244);
+    assert_eq!(window.pixel(200, 45), closed);
+    window.click(200., 45.);
+    assert_eq!(window.pixel(200, 45), open);
+    let summary = window.host.focused;
+    // A held key opens and closes it once.
+    window.host.stroke(key(0x20, Some(' ')), 0, false);
+    window.next();
+    assert_eq!(window.pixel(200, 45), closed);
+    window.host.stroke(key(0x20, Some(' ')), 0, true);
+    window.host.stroke(key(0xff0d, None), 0, false);
+    window.next();
+    assert_eq!(window.pixel(200, 45), open);
+
+    window.host.press(100., 75., true);
+    window.host.press(100., 75., false);
+    window.host.stroke(key(97, Some('a')), 0, false);
+    window.next();
+    let field = window.host.editor.as_ref().unwrap().target;
+    // The state closes the section while its field has the focus.
+    let shut = window.host.frame.controls.iter().find(|c| c.name == "Shut");
+    let shut = shut.unwrap().target;
+    window.host.input.send(Action::Press(shut)).unwrap();
+    window.next();
+    assert_eq!(window.pixel(200, 45), closed);
+    assert_eq!(window.host.focused, summary);
+    assert!(window.host.editor.is_none());
+    // The edit ends with the focus, and the app hears of the change.
+    assert_eq!(window.pixel(57, 2), 0xccddee);
+    window.next();
+    assert_eq!(window.pixel(57, 2), 0x112233);
+
+    window.host.stroke(key(0xff0d, None), 0, false);
+    window.next();
+    window.host.focus(Some(Hit::Control(field)));
+    let editor = window.host.editor.as_mut().unwrap();
+    assert_eq!(editor.value, "a");
+    assert!(editor.replay(false), "the undo is lost");
+    assert_eq!(editor.value, "");
+}

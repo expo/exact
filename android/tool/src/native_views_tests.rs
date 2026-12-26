@@ -135,7 +135,7 @@ fn resolves_two_namespaces_without_parsing_kotlin_and_only_grants_selected_permi
         let dir = app.join("modules").join(slug);
         std::fs::create_dir_all(dir.join("android")).unwrap();
         std::fs::write(dir.join("module.contract"),
-            "module:\n  async read(z: string, a: number) -> unit\n  async unused() -> number\n  async verify(key: Id<Meter>) -> Id<Meter>\n  present open() -> string\n  stream live: string lossless(3)\n  stream newest: string latest-value\n  stream find(z: string, a: number): string latest-value\n  view meter-box:\n    prop label: string\n").unwrap();
+            "module:\n  async read(z: string, a: number) -> unit\n  async unused() -> number\n  async verify(key: Id<Meter>) -> Id<Meter>\n  present open() -> string\n  stream live: string lossless(3)\n  stream newest: string latest-value\n  stream find(z: string, a: number): string latest-value\n  view meter-box:\n    prop label: string\n    command select(key: Id<Meter>) once\n").unwrap();
         std::fs::write(
             dir.join("android/Meter.kt"),
             format!(
@@ -201,9 +201,13 @@ component App:
         .contains(r#""local/two/open" -> setOf<String>("android.permission.CAMERA")"#));
     assert!(body.contains("`unused`(context)"));
     let verify = body.split_once("\"verify\" -> {").unwrap().1;
-    assert!(verify.contains("val a0: String = args.text()"));
-    assert!(verify.contains("val value: String = exact.local.one.`verify`(context, a0)"));
-    assert!(verify.contains("out.text(value)"));
+    assert!(body.contains("value class ExactId_Meter(val value: String)"));
+    assert!(verify.contains("val a0: ExactId_Meter = ExactId_Meter(args.text())"));
+    assert!(verify.contains("val value: ExactId_Meter = exact.local.one.`verify`(context, a0)"));
+    assert!(verify.contains("out.text(value.value)"));
+    // A view reads the arguments of a command by name, as strings.
+    let select = body.split_once("\"meter-box.select\" -> {").unwrap().1;
+    assert!(select.contains("val a0: String = args.text()"));
     assert!(body.contains("`live`(context) { sample: String ->"));
     // The arguments arrive in the order of their names and leave in the declared order.
     let find = body.split_once("\"find\" -> {").unwrap().1;
@@ -1204,15 +1208,19 @@ fn passkeys_through_generated_calls() {
     run_generated_calls("passkeys", "account", "exact.android.PasskeysTestKt");
 }
 
-#[test]
-#[ignore = "requires the Android SDK, Gradle, Kotlin and Java 17 or newer"]
-fn push_through_generated_calls() {
-    // build.sh gives the tool these when it links libraries.
+/// build.sh gives the tool these when it links libraries. The tests of one process share them.
+fn set_link_inputs() {
     let jdk = tools::Jdk::resolve(&["java"]);
     std::env::set_var("KOTLIN_STDLIB", tools::kotlin(&jdk).1);
     std::env::set_var("EXACT_ANDROID_JAR", tools::android_jar(36, true));
     std::env::set_var("EXACT_AAPT2", crate::hybrid_sdk(false).unwrap().0.aapt2);
     std::env::set_var("EXACT_ANDROID_PACKAGE", "dev.exact.alarm");
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Gradle, Kotlin and Java 17 or newer"]
+fn push_through_generated_calls() {
+    set_link_inputs();
     let doubles = &["android", "firebase"];
     run_with_doubles(
         "notifications",
@@ -1225,11 +1233,7 @@ fn push_through_generated_calls() {
 #[test]
 #[ignore = "requires the Android SDK, Gradle and Java 17 or newer"]
 fn only_an_iframe_with_a_tab_setting_links_webkit() {
-    let jdk = tools::Jdk::resolve(&["java"]);
-    std::env::set_var("KOTLIN_STDLIB", tools::kotlin(&jdk).1);
-    std::env::set_var("EXACT_ANDROID_JAR", tools::android_jar(36, true));
-    std::env::set_var("EXACT_AAPT2", crate::hybrid_sdk(false).unwrap().0.aapt2);
-    std::env::set_var("EXACT_ANDROID_PACKAGE", "dev.exact.tab");
+    set_link_inputs();
     for (setting, linked) in [
         (r#"sandbox="allow-scripts""#, false),
         (r#"partition="persist:work""#, true),
@@ -1237,7 +1241,7 @@ fn only_an_iframe_with_a_tab_setting_links_webkit() {
         let source = format!(
             "component App\n  view\n    iframe src=\"https://example.com/\" {setting}\n"
         );
-        let (dir, plan, _) = compile_app(r#"{"app":{"id":"dev.exact.tab","name":"Tab"}}"#, &source);
+        let (dir, plan, _) = compile_app(r#"{"app":{"id":"dev.exact.alarm","name":"Tab"}}"#, &source);
         let out = dir.path().join("staged");
         stage_android_native_views(&plan, &dir.path().join("app"), &out).unwrap();
         let holds = std::fs::read_dir(&out).into_iter().flatten().any(|file| {
@@ -1253,6 +1257,27 @@ fn only_an_iframe_with_a_tab_setting_links_webkit() {
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn rust_through_generated_calls() {
     run_generated_calls("../android-runtime", "notes", "exact.android.RustTestKt");
+    a_swapped_id_does_not_compile();
+}
+
+fn a_swapped_id_does_not_compile() {
+    let dir = tempfile::tempdir().unwrap();
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/android-runtime/tests");
+    let staged = dir.path().join("notes");
+    stage_package(&tests.join("notes"), &staged);
+    let provider = staged.join("provider_clock/Clock.kt");
+    let source = std::fs::read_to_string(&provider).unwrap();
+    let swapped = source.replace("Moved(card, destination,", "Moved(destination, card,");
+    assert_ne!(source, swapped);
+    std::fs::write(&provider, swapped).unwrap();
+    let jdk = tools::Jdk::resolve(&["java"]);
+    let output = compile_generated_calls(&jdk, &staged, &[tests.join("android")])
+        .output()
+        .unwrap();
+    let reason = String::from_utf8_lossy(&output.stderr);
+    let mismatch = "actual type is 'ExactId_Deck', but 'ExactId_Card' was expected";
+    assert!(reason.contains(mismatch), "{reason}");
 }
 
 fn run_generated_calls(package: &str, app: &str, main: &str) {
@@ -1267,25 +1292,16 @@ fn run_with_doubles(package: &str, app: &str, main: &str, doubles: &[&str]) {
         .join("../../modules/packages")
         .join(package)
         .join("tests");
-    let host = root.join("../hybrid/app/src/main/java/exact/android");
     let staged = dir.path().join(app);
     let app = fixtures.join(app);
     stage_package(&app, &staged);
     build_for_java(&android_plan(&app), &app, dir.path());
     let jdk = tools::Jdk::resolve(&["java"]);
     let sdk = tools::android_jar(36, true);
-    let (kotlinc, stdlib) = tools::kotlin(&jdk);
+    let stdlib = tools::kotlin(&jdk).1;
     let classes = dir.path().join("classes");
-    let mut compile = kotlinc();
-    compile
-        .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
-        .arg(std::env::join_paths([&sdk, &stdlib]).unwrap())
-        .arg("-d")
-        .arg(&classes)
-        .arg(staged)
-        .arg(host.join("nativeviews/ExactNativeApi.kt"))
-        .arg(host.join("localcalls/ExactLocalCalls.kt"))
-        .args(doubles.iter().map(|name| fixtures.join(name)));
+    let doubles: Vec<_> = doubles.iter().map(|name| fixtures.join(name)).collect();
+    let compile = compile_generated_calls(&jdk, &staged, &doubles);
     let mut run = jdk.command("java");
     run.current_dir(dir.path())
         .arg("-Djava.library.path=libraries")
@@ -1300,4 +1316,26 @@ fn run_with_doubles(package: &str, app: &str, main: &str, doubles: &[&str]) {
             tools::diagnostic(&output.stderr)
         );
     }
+}
+
+/// Compiles staged modules with the host's interfaces and `doubles` into `classes` beside them.
+fn compile_generated_calls(
+    jdk: &tools::Jdk,
+    staged: &std::path::Path,
+    doubles: &[std::path::PathBuf],
+) -> std::process::Command {
+    let host = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../hybrid/app/src/main/java/exact/android");
+    let (kotlinc, stdlib) = tools::kotlin(jdk);
+    let mut compile = kotlinc();
+    compile
+        .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+        .arg(std::env::join_paths([&tools::android_jar(36, true), &stdlib]).unwrap())
+        .arg("-d")
+        .arg(staged.with_file_name("classes"))
+        .arg(staged)
+        .arg(host.join("nativeviews/ExactNativeApi.kt"))
+        .arg(host.join("localcalls/ExactLocalCalls.kt"))
+        .args(doubles);
+    compile
 }
