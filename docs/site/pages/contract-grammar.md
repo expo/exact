@@ -1439,7 +1439,7 @@ An element accepts `@media` with `min-width` or `max-width`. Put `prefers-reduce
 
 Each physical side in the table has a logical spelling. Replace `top` with `block-start`, `bottom` with `block-end`, `left` with `inline-start` and `right` with `inline-end` throughout a value, including after `span-`. Keep `span-all` as written. In a right-to-left document, `inline-start` is right and `inline-end` is left. Physical sides stay fixed.
 
-The web follows the document direction. On native hosts, give each button a fixed direction, such as `direction="ltr"`, when the root direction comes from state. Linux menus take a literal area and follow the root view’s direction. On iOS and macOS the first word gives an anchored panel its preferred side in the root view’s direction. The system centers the panel on that side and places menus itself. Omit the property or use `center` or `none` for the system default on Apple devices. Android centers the panel on the screen.
+The web follows the document direction. On native hosts, give each button a fixed direction, such as `direction="ltr"`, when the root direction comes from state. Linux menus take a literal area and follow the root view’s direction. On iOS and macOS the first word gives an anchored panel its preferred side in the root view’s direction. The system centers the panel on that side and places menus itself. Omit the property or use `center` or `none` for the system default on Apple devices. Android uses the literal area of a panel with a `position-anchor` and centers every other panel on the screen.
 
 | Side | Values |
 | --- | --- |
@@ -1451,7 +1451,7 @@ The web follows the document direction. On native hosts, give each button a fixe
 | Over the button | `center` |
 | Not set | `none` |
 
-On the web, iOS, macOS and Linux, use [`anchor-name` and `position-anchor`](interactions.md#popovers) to choose another box in place of the button. `span-right` starts the popover at the anchor’s left edge and extends it to the right. The other `span-` values follow the same pattern.
+On the web, iOS, macOS, Linux and Android, use [`anchor-name` and `position-anchor`](interactions.md#popovers) to choose another box in place of the button. `span-right` starts the popover at the anchor’s left edge and extends it to the right. The other `span-` values follow the same pattern.
 
 ## Events
 

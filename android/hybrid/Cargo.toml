@@ -105,6 +105,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_audio_reports)',
   'cfg(exact_dialogs)',
   'cfg(exact_popovers)',
+  'cfg(exact_popover_anchor)',
   'cfg(exact_route_sheets)',
   'cfg(exact_date_input)',
   'cfg(exact_select_control)',
