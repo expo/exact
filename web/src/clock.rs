@@ -12,6 +12,15 @@ const HOOKS: [&str; 4] = [
 ];
 const START: &str = "if(document.prerendering)document.addEventListener('prerenderingchange',startClock,{once:true});else startClock();";
 
+/// The timer that a deadline of the app sets. A development session finds the next deadline by it.
+pub(crate) fn deadline(development: bool) -> &'static str {
+    choose(
+        development,
+        "(globalThis.exactDeadline??setTimeout)",
+        "setTimeout",
+    )
+}
+
 pub(crate) fn enabled(plan: &Plan) -> bool {
     !plan.timers.is_empty()
 }
@@ -205,6 +214,11 @@ pub(crate) fn wire(
         .replace(HOOKS[3], retire(frames))
         .replace(HOOKS[1], &prepare);
     let mut helper = String::from(include_str!("clock.js"));
+    helper.patch("setTimeout", deadline(plan.facts.development))?;
+    if plan.facts.development {
+        const WAIT: &str = "Math.min(2147483647,Math.ceil(t.at-n))";
+        helper.patch(WAIT, &format!("{WAIT},Math.ceil(t.at-n)"))?;
+    }
     if instances {
         helper.before("const t=T.reduce", "if(clockRunning)return;")?;
         helper.patch(
@@ -291,12 +305,16 @@ fn elapsed_runtime(plan: &Plan, mut runtime: String) -> Result<String, String> {
             return Ok(runtime);
         }
     }
-    let clock = if plan.facts.development {
-        "globalThis.exactClock?.now()??(globalThis.exactSessionCold?0:performance.now())"
-    } else {
-        "globalThis.exactClock?.now()??performance.now()"
-    };
-    runtime.push_str(&format!("function sessionElapsed(){{const now={clock};return document.prerendering?0:now-(r._exactClockOrigin??=now);}}if(document.prerendering)document.addEventListener('prerenderingchange',sessionElapsed,{{once:true}});else sessionElapsed();\n"));
+    // An interactive session counts only what `exact clock` moved, as the engine does.
+    let moved = pick(
+        plan.facts.development,
+        "if(globalThis.exactSessionCold&&!globalThis.exactClock)return (globalThis.exactSessionMoved?.()??0)-$movedAtLoad;",
+    );
+    runtime.push_if(
+        plan.facts.development,
+        "const $movedAtLoad=globalThis.exactSessionMoved?.()??0;",
+    );
+    runtime.push_str(&format!("function sessionElapsed(){{{moved}const now=globalThis.exactClock?.now()??performance.now();return document.prerendering?0:now-(r._exactClockOrigin??=now);}}if(document.prerendering)document.addEventListener('prerenderingchange',sessionElapsed,{{once:true}});else sessionElapsed();\n"));
     Ok(runtime)
 }
 

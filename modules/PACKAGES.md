@@ -181,6 +181,12 @@ of `web`, `ios`, `macos`, `android`, `linux` and `windows` listed under
 `host`, even if the host's settings are empty. Run `exact check web`, for
 example, to check only the web.
 
+A package can be for some platforms only. Import it in a platform's own
+file, such as `links.ios.contract`, and choose the file with
+[`by platform`](../docs/site/pages/styles.md#give-a-platform-its-own-styles).
+List the package in `packages` once. Each target links it, and checks its
+requirements, only if the files of that target use it.
+
 If the entry file has another name or none of those hosts is configured,
 plain `exact check` can miss a required grant. Name the target you plan
 to build. With no target, `exact check --strict` also checks the preview
@@ -189,7 +195,7 @@ used by `exact open` and `exact test`.
 | Diagnostic | Cause |
 |---|---|
 | `manifest-package-unlisted` | Contract imports a package that `packages` does not list. |
-| `manifest-package-unused` | `packages` lists a package that no Contract file imports. |
+| `manifest-package-unused` | `packages` lists a package that the app's files use on no platform. |
 | `manifest-grant-missing` | A called operation needs a grant that `grants` does not list. |
 | `manifest-config-missing` | A called operation needs a `config` value that is missing or empty. |
 | `manifest-usage-description-missing` | An Apple target needs a usage description under `apple.permissions`. |

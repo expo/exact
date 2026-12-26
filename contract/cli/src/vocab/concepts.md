@@ -1894,8 +1894,9 @@ component App
 build for iOS reads `sections.ios.contract` when it exists beside the named file, and
 `sections.contract` when it does not. The suffix is `ios`, `macos`, `tvos`, `android`, `web`,
 `linux` or `windows`; a check without a target reads the named file. Only the chosen file's own
-`use` lines load, so another target needs no stub for a `local/` package it does not use. The
-named file must exist. Both files declare each name of the line. A component keeps its props,
+`use` lines load, so another target needs no stub for a `local/` package it does not use. List a
+package that one platform's file uses in `packages` as usual: the other targets accept it and link
+nothing for it. The named file must exist. Both files declare each name of the line. A component keeps its props,
 callbacks and slot, and may add a prop that has a default. A style keeps its parameters, a `fn`
 its parameters and result, a type its fields and an enum its values; a style's rows, a `fn`'s
 body and the content of `data` can differ. Put the types and functions that both files need in a

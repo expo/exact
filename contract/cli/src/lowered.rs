@@ -1189,10 +1189,11 @@ fn compile_file_as_shared<'a>(
     }
     let analysis = contract_analyze::check_all(&checked);
     let mut lower_warnings = Vec::new();
+    let platform = exact_plan::page::PLATFORMS
+        .into_iter()
+        .find(|&p| Some(p) == host);
     let lower_options = LowerOptions {
-        shortcut_platform: exact_plan::page::PLATFORMS
-            .into_iter()
-            .find(|&p| Some(p) == host),
+        shortcut_platform: platform,
         android_target: host == Some("android"),
         ios_target: host == Some("ios"),
         web_target,
@@ -1279,7 +1280,7 @@ fn compile_file_as_shared<'a>(
         }
         Err(all) => {
             if warned.is_some() {
-                lower_warnings = contract_lower::warnings(&checked);
+                lower_warnings = contract_lower::warnings(&checked, platform);
             }
             Err(with_lint(symbols::authored_action_hints(file, all)))
         }

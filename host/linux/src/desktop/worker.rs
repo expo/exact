@@ -128,9 +128,9 @@ pub(super) struct Frame {
     pub epoch: u64,
     #[cfg(feature = "tray")]
     pub status: Vec<tray::Item>,
-    /// Show or hide the window. Such a frame carries nothing else.
+    /// Such a frame carries nothing else.
     #[cfg(feature = "tray")]
-    pub asked: Option<bool>,
+    pub asked: Option<tray::Ask>,
     pub title: Option<String>,
     pub url: String,
     pub live: Vec<(Target, bool, String)>,
@@ -306,7 +306,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 host.report(port);
             }
             #[cfg(feature = "tray")]
-            if let asked @ Some(_) = host.take_window() {
+            while let asked @ Some(_) = host.take_ask() {
                 let _ = frames.unbounded_send(Ok(Frame {
                     asked,
                     ..Default::default()
@@ -445,11 +445,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     .map(|(r, v)| (r.as_slice(), v.as_slice()))
                     .unwrap_or_default();
                 // One item stands for the app, whatever its number of windows.
+                #[cfg(all(feature = "tray", feature = "commands"))]
+                let first = port.as_ref().is_none_or(windows::Port::first);
+                #[cfg(all(feature = "tray", not(feature = "commands")))]
+                let first = true;
                 #[cfg(feature = "tray")]
-                let statuses = match &port {
-                    Some(port) if port.first() => host.statuses(),
-                    _ => &[],
-                };
+                let statuses = if first { host.statuses() } else { &[] };
                 #[cfg(feature = "tray")]
                 cache.icons(statuses.iter().flat_map(|s| tray::pictures(scene, s)));
                 let (photos, sizes) = {

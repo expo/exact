@@ -409,7 +409,7 @@ An element with a `contextmenu` action can lie inside another one. Only the acti
 
 Without a bound menu, macOS runs the `contextmenu` action and offers the system text menu with Look Up and Translate. What the reader has selected in the paragraph stays selected, and the menu is for that text. To suppress that menu, call `preventDefault()` before any branch in the action. AppKit needs the decision before the action can run, even when you name a popover that might be absent. Selectable text without a `contextmenu` action and a `contextPopover` of its own keeps the system text menu on macOS, even inside a row that has them.
 
-On Linux, a right click on selectable text runs the closest `contextmenu` action and opens the bound menu. The text menu does not open, even without a bound menu. A text field keeps its own edit menu unless the field itself has a `contextmenu` action or names a menu. A window that shows a collection refuses both, and so does an app that uses Rust queries, live activities or a game.
+On Linux, a right click on selectable text runs the closest `contextmenu` action and opens the bound menu. The text menu does not open, even without a bound menu. A text field keeps its own edit menu unless the field itself has a `contextmenu` action or names a menu. An app that uses Rust queries, live activities or a game cannot use either.
 
 On iOS, a long press on selectable text opens the text selection menu. Keep `user-select="text"` and put **Save sentence** on a separate button. On any other element, a long press or the secondary button of a trackpad runs the nearest `contextmenu` action. It does not press a button under the finger. As in a browser, a long press gives `button` -1, `buttons` 0 and `pointerType` `"touch"`.
 
@@ -1007,6 +1007,27 @@ component Task:
       if open:
         text "Two people have it open." position="absolute" left=left top=top
 ```
+
+### Give a button its own hit shape
+
+A button takes a press anywhere in its box. To keep the corners out, put the button in a box with a `border-radius` and `overflow="hidden"`. On the web, iOS, Android and macOS, a press outside the rounded edge then goes to what lies below. The clip would also cut off a shadow, so draw the shadow on a box around it. That box is square, so give it `pointer-events="none"`, and give the button `pointer-events="auto"`.
+
+```contract
+component App:
+  state sent = 0
+  action send:
+    sent = sent + 1
+  view:
+    column gap=24 padding=40:
+      column width="4rem" height="4rem" border-radius="2rem" pointer-events="none" box-shadow="0 4px 8px rgba(0,0,0,0.3)":
+        box width="4rem" height="4rem" border-radius="2rem" overflow="hidden" background-color="AccentColor":
+          button "Go" appearance="none" pointer-events="auto" width="4rem" height="4rem" press=send
+      button appearance="none" width="100%" display="flex" flex-direction="row" justify-content="space-between" press=send:
+        text "Sent"
+        text `${sent}`
+```
+
+The second button does the opposite. It fills its row, so the empty space between its two texts takes the press too. For a capsule, set `border-radius` to half the shorter side. Linux and Windows refuse `box-shadow`, so leave it out there.
 
 ### Track one hold
 
