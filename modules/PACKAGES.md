@@ -528,6 +528,10 @@ If the person does not allow it, the call fails and `failure(pasted)?.code` is
 Linux, a read fails after five seconds when the app that copied the text does
 not answer, and the app can open a dialog, copy or read again meanwhile.
 
+On some Macs the iOS simulator cannot show the question, and the call fails
+at once. After the first try, open Settings in the simulator, choose Apps,
+your app and Paste from Other Apps, and select Allow.
+
 All six targets refuse a Contract import of `writePng` with
 `contract-module-bytes` because Contract cannot pass its `bytes` argument.
 On the web, [call it from `app.ts`](#call-a-package-from-typescript) with a

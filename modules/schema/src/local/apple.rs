@@ -684,7 +684,7 @@ pub fn apple_provider(
     | passkeys::PACKAGE_ID) = provider_interface(id)
     {
         let schema = match package {
-            clipboard::PACKAGE_ID => clipboard_provider(plan, id, clipboard_schema()),
+            clipboard::PACKAGE_ID => clipboard_provider(plan, id, clipboard_schema(), target),
             contacts::PACKAGE_ID => contacts_provider(plan, id, contacts_schema()),
             device::PACKAGE_ID => device_provider(plan, id, device_schema()),
             dictionary::PACKAGE_ID => dictionary_provider(plan, id),

@@ -10,6 +10,13 @@ extension NSPasteboard {
   }
 }
 
+/// Offers text and gives none, as macOS does when the person does not allow a read.
+final class Withholder: NSObject, NSPasteboardItemDataProvider {
+  func pasteboard(
+    _: NSPasteboard?, item _: NSPasteboardItem, provideDataForType _: NSPasteboard.PasteboardType
+  ) {}
+}
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     guard let window, let host = sessionView else { fatalError("Missing window") }
@@ -25,10 +32,10 @@ extension ExactMacAppDelegate {
       guard let node = host.testIds.first(where: { $0.value == id })?.key else { return nil }
       return host.snapshot?.text(node)
     }
-    func until(_ expected: String) {
+    func until(_ expected: String, at id: String = "status") {
       let deadline = Date().addingTimeInterval(15)
-      while label("status") != expected {
-        require(Date() < deadline, "\(label("status") ?? "nil") is not \(expected)")
+      while label(id) != expected {
+        require(Date() < deadline, "\(label(id) ?? "nil") is not \(expected)")
         _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
     }
@@ -84,7 +91,9 @@ extension ExactMacAppDelegate {
     for (items, expected) in [
       ([], "No text"),
       ([[.string: ""]], "No text"),
-      ([[.fileURL: "file:///tmp/film.mov"]], "No text"),
+      ([[.fileURL: "file:///tmp/film.mov", .string: "film.mov"]], "No text"),
+      ([[.URL: "file:///tmp/film.mov"]], "No text"),
+      ([[.string: "", .URL: "https://example.org/titled"]], "https://example.org/titled"),
       ([[.png: ""], [.string: "npm run build\n"]], "npm run build\n"),
       ([[.URL: "https://example.org/only"]], "https://example.org/only"),
       ([[.string: accepted]], accepted),
@@ -98,5 +107,32 @@ extension ExactMacAppDelegate {
       openFromClipboard()
       until(expected)
     }
+
+    let withholder = Withholder()
+    let offer = NSPasteboardItem()
+    offer.setDataProvider(withholder, forTypes: [.string])
+    board.clearContents()
+    board.writeObjects([offer])
+    openFromClipboard()
+    until("PermissionDenied", at: "code")
+
+    // The read waits behind this work, and its page goes away meanwhile.
+    let busy = DispatchSemaphore(value: 0)
+    let queue = DispatchQueue.global(qos: .userInitiated)
+    let workers = 200
+    for _ in 0..<workers { queue.async { busy.wait() } }
+    let calls = AppModuleHost.attached(to: host)!
+    let before = NSPasteboard.reads
+    openFromClipboard()
+    func run(_ seconds: Double) {
+      let end = Date().addingTimeInterval(seconds)
+      while Date() < end { _ = RunLoop.main.run(mode: .default, before: end) }
+    }
+    run(0.5)
+    require(calls.requests.count == 1 && NSPasteboard.reads == before, "the read did not wait")
+    for call in calls.requests.values { call.cancel() }
+    for _ in 0..<workers { busy.signal() }
+    run(1)
+    require(NSPasteboard.reads == before, "a cancelled call read the clipboard")
   }
 }

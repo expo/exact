@@ -1,11 +1,13 @@
 import ExactAppModules
 import ExactModules
 import Foundation
+import os
 
 #if os(macOS)
   import AppKit
 #else
   import UIKit
+  import UniformTypeIdentifiers
 #endif
 
 /// Answers `readText`. The host writes through `ExactClipboard.swift`.
@@ -13,43 +15,59 @@ final class ExactClipboardModule: ExactModule {
   func readText(
     context call: CallContext, args _: ExactClipboard_ReadTextArgs
   ) async throws -> ClipboardText {
+    let cancelled = OSAllocatedUnfairLock(initialState: false)
     // The read waits for the app that copied the text, and on iOS for the person's permission.
-    let text = try await withCheckedThrowingContinuation { reply in
-      DispatchQueue.global(qos: .userInitiated).async {
-        reply.resume(with: Result { try firstText() })
+    let text = try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { reply in
+        DispatchQueue.global(qos: .userInitiated).async {
+          reply.resume(
+            with: Result {
+              // The person would be asked for a page that is gone.
+              if cancelled.withLock({ $0 }) {
+                throw ModuleCallError.cancelled(requestId: call.requestId)
+              }
+              return try firstText()
+            })
+        }
       }
+    } onCancel: {
+      cancelled.withLock { $0 = true }
+    }
+    guard (text?.utf8.count ?? 0) <= 1 << 20 else {
+      throw ModuleCallError.custom(
+        code: "PAYLOAD_TOO_LARGE", message: "The clipboard holds more than 1 MiB of text")
     }
     return ClipboardText(text: text)
   }
 }
 
-/// The first text that is not empty. An item's types can be read without permission, so text
-/// that is offered and then withheld was denied.
+/// The first text that is not empty, or the first web address of an app that offers it only as a
+/// URL. A copied file has a type of its own, and can also offer its name or contents as text.
+///
+/// The types can be read without permission, so text that is offered and then withheld was denied.
 private func firstText() throws -> String? {
+  let withheld = ModuleCallError.permissionDenied(detail: "The clipboard's text was withheld")
   #if os(macOS)
-    var texts: [String] = []
     var denied = false
-    for item in NSPasteboard.general.pasteboardItems ?? [] {
-      // Some apps offer a web address only as a URL. `availableType` would also take a file's URL.
-      guard let type = [.string, .URL].first(where: item.types.contains) else { continue }
-      if let text = item.string(forType: type) { texts.append(text) } else { denied = true }
+    for item in NSPasteboard.general.pasteboardItems ?? []
+    where !item.types.contains(.fileURL) {
+      for type in [NSPasteboard.PasteboardType.string, .URL] where item.types.contains(type) {
+        guard let text = item.string(forType: type) else {
+          denied = true
+          continue
+        }
+        if !text.isEmpty, type == .string || URL(string: text)?.isFileURL != true { return text }
+      }
     }
+    if denied { throw withheld }
+    return nil
   #else
     let board = UIPasteboard.general
-    // Without text to read, iOS has nothing to ask the person.
-    guard board.hasStrings else { return nil }
-    let texts = board.strings ?? []
-    let denied = texts.isEmpty
+    let files = board.itemSet(withPasteboardTypes: [UTType.fileURL.identifier]) ?? []
+    // iOS asks the person at the first read, so read nothing when there is no text.
+    guard board.hasStrings, files.count < board.numberOfItems else { return nil }
+    // These include the address of an item that has only a URL.
+    guard let texts = board.strings, !texts.isEmpty else { throw withheld }
+    return texts.first { !$0.isEmpty }
   #endif
-  guard let text = texts.first(where: { !$0.isEmpty }) else {
-    if denied {
-      throw ModuleCallError.permissionDenied(detail: "The clipboard's text was withheld")
-    }
-    return nil
-  }
-  guard text.utf8.count <= 1 << 20 else {
-    throw ModuleCallError.custom(
-      code: "PAYLOAD_TOO_LARGE", message: "The clipboard holds more than 1 MiB of text")
-  }
-  return text
 }

@@ -5,8 +5,7 @@ fn only_an_app_that_reads_links_the_clipboard_reader() {
     let fixture = root().join("modules/packages/clipboard/tests/paste");
     let source = fs::read_to_string(fixture.join("app.contract")).unwrap();
     assert_eq!(source.matches("send pasted = readText()").count(), 2);
-    let writes = fixture.with_file_name("copy").join("app.contract");
-    let writes = fs::read_to_string(writes).unwrap();
+    let writes = source.replace("send pasted = readText()", "writeText(text=\"copied\")");
     let app = tempfile::tempdir().unwrap();
     let entry = app.path().join("app.contract");
     let compile = |source: &str, target: Target| {
@@ -37,4 +36,12 @@ fn only_an_app_that_reads_links_the_clipboard_reader() {
         let refusal = resolve(&plan, app.path(), target).err().unwrap();
         assert!(refusal.contains("clipboard.read"), "{refusal}");
     }
+    // An app with collections has no Swift that answers a call.
+    fs::copy(fixture.join("app.json"), app.path().join("app.json")).unwrap();
+    let (writer, plan) = (compile(&writes, Target::Ios), compile(&source, Target::Ios));
+    let refuses_the_read = |plan| {
+        let refusals = crate::admit_ios_plan(plan, app.path(), true).unwrap_err();
+        refusals.iter().any(|r| r.message.contains("readText"))
+    };
+    assert!(refuses_the_read(&plan) && !refuses_the_read(&writer));
 }

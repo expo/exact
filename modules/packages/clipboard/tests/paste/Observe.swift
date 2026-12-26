@@ -21,7 +21,8 @@ final class Observe: XCTestCase {
     ).firstMatch
     XCTAssertTrue(
       button.waitForExistence(timeout: 15),
-      "missing \(answer)\n\(system.debugDescription)\n\(app.debugDescription)", line: line)
+      "missing \(answer). A simulator on some Macs cannot show this question.\n"
+        + "\(system.debugDescription)\n\(app.debugDescription)", line: line)
     button.tap()
   }
 
@@ -43,6 +44,21 @@ final class Observe: XCTestCase {
 
     paste("Allow Paste")
     shows("status", "npm run build")
+
+    // Some apps offer a web address only as a URL.
+    let link = URL(string: "https://example.org/only")!
+    board.setItemProviders(
+      [NSItemProvider(object: link as NSURL)], localOnly: false, expirationDate: nil)
+    paste("Allow Paste")
+    shows("status", "https://example.org/only")
+
+    // iOS would give the address of a copied file, or the contents of a text file, as text.
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("note.txt")
+    try! "inside the file".write(to: file, atomically: true, encoding: .utf8)
+    board.setItemProviders(
+      [NSItemProvider(contentsOf: file)!], localOnly: false, expirationDate: nil)
+    app.buttons["paste"].tap()
+    shows("status", "No text")
 
     board.string = String(repeating: "é", count: 1 << 19) + "a"
     paste("Allow Paste")
