@@ -712,6 +712,7 @@ has_fonts=0
 has_font_typography=0
 has_text_box=0
 has_text_decoration=0
+has_text_language=0
 has_scene_admission=0
 material_sp=0
 has_tier2=0

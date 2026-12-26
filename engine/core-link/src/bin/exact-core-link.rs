@@ -70,6 +70,7 @@ const QUERIES: &[&str] = &[
     "--has-status-bar-style",
     "--has-text-box",
     "--has-text-decoration",
+    "--has-text-language",
     "--has-text-selection",
     "--has-tier2",
     "--has-toggles",
@@ -158,6 +159,7 @@ fn main() {
                 "--has-font-typography" => exact_core_link::plan_uses_android_typography(&plan),
                 "--has-text-selection" => exact_core_plan::uses_text_selection(&plan),
                 "--has-text-decoration" => exact_core_link::plan_uses_text_decoration(&plan),
+                "--has-text-language" => exact_core_plan::text_language(&plan),
                 "--has-text-box" => bindings.iter().any(|b| b.is_style(StyleId::TextBoxTrim)),
                 flag if flag.starts_with("--has-sounds=") => {
                     let path = std::path::Path::new(flag.split_once('=').unwrap().1);

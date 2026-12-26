@@ -12,6 +12,9 @@ import java.util.TreeMap
 
 internal const val INLINE_PARAGRAPHS = true
 
+/** The room of a run's language tag, which zeros fill (`exact_schema::Language`). */
+private const val LANGUAGE_BYTES = 11
+
 internal class PlanTextMeasurer(density: Float, fonts: ExactFontRegistry?, shaper: Any?) :
     TextMeasurer(density, fonts, shaper) {
     fun measureRuns(
@@ -30,6 +33,13 @@ internal class PlanTextMeasurer(density: Float, fonts: ExactFontRegistry?, shape
     ) {
         if (runs == null || text.isEmpty()) {
             measure(text, fontSize, fontWeight, fontFamily, italic, lineHeight, spacingDp, tabularNums, maxWidth, maxLines, out)
+            return
+        }
+        if (TEXT_LANGUAGE && runs.size == LANGUAGE_BYTES) {
+            val language = ByteBuffer.wrap(runs).language()
+            measureText(
+                text, fontSize, fontWeight, fontFamily, italic, lineHeight, spacingDp, tabularNums, maxWidth, maxLines, out, language,
+            )
             return
         }
         val paint = paintFor(fontSize, fontWeight, fontFamily, italic, tabularNums, spacingDp)
@@ -59,11 +69,18 @@ internal class PlanTextMeasurer(density: Float, fonts: ExactFontRegistry?, shape
             val family = buf.short.toInt() and 0xFFFF
             val italic = buf.get().toInt() != 0
             val tabular = buf.get().toInt() != 0
-            val paint = paintFor(size, weight, family, italic, tabular, buf.float)
+            val spacing = buf.float
+            val language = if (TEXT_LANGUAGE) buf.language() else ""
+            val paint = paintFor(size, weight, family, italic, tabular, spacing, language)
             if (end > start) result.setSpan(InlineStyle(paint), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             start = end
         }
         return result
+    }
+
+    private fun ByteBuffer.language(): String {
+        val bytes = ByteArray(LANGUAGE_BYTES).also { get(it) }
+        return String(bytes, Charsets.US_ASCII).trimEnd('\u0000')
     }
 }
 
@@ -73,6 +90,7 @@ internal class InlineStyle(val style: LabelPaint, private val background: Int = 
         paint.letterSpacing = style.letterSpacing
         paint.typeface = style.typeface
         paint.fontFeatureSettings = style.fontFeatureSettings
+        if (TEXT_LANGUAGE) paint.textLocales = style.textLocales
     }
 
     override fun updateDrawState(paint: TextPaint) {

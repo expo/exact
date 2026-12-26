@@ -231,7 +231,7 @@ fn overflow_wrap(code: u8) -> OverflowWrap {
 }
 
 /// Convert a core `ComputedStyle` into a Tier-2 `exact_layout::TextStyle`.
-pub(crate) fn text_style(kind: LayoutKind, style: &ComputedStyle) -> TextStyle {
+pub(crate) fn text_style(kind: LayoutKind, style: &ComputedStyle, lang: Lang) -> TextStyle {
     let size = font_size(kind, style).points();
     let weight = match (style.text.weight, style.text.start.weight) {
         (0, 0) => 400,
@@ -272,13 +272,14 @@ pub(crate) fn text_style(kind: LayoutKind, style: &ComputedStyle) -> TextStyle {
         text_align,
         letter_spacing: letter_spacing(f32::from_bits(typo.spacing)),
         line_height,
+        lang,
         ..TextStyle::default()
     }
 }
 
 /// Build a `TextStyle` for one styled span inside a multi-run Tier-2 paragraph. The core has
 /// given the run what it inherits, so an unset property here is its initial value.
-fn run_text_style(base: &TextStyle, run: &OwnedTextRun) -> TextStyle {
+fn run_text_style(base: &TextStyle, run: &OwnedTextRun, lang: Lang) -> TextStyle {
     let size = run.size;
     let font = if run.face.family != 0 || run.face.slant != 0 {
         face_font_id(run.face, size)
@@ -300,6 +301,7 @@ fn run_text_style(base: &TextStyle, run: &OwnedTextRun) -> TextStyle {
         overflow_wrap: overflow_wrap(run.overflow_wrap),
         letter_spacing: letter_spacing(run.letter_spacing),
         line_height,
+        lang,
         ..base.clone()
     }
 }
@@ -499,6 +501,16 @@ pub(crate) fn encode_glyph_lines(
 }
 
 impl CoreLayoutDriver {
+    fn language(&self, language: exact_core::style_ir::Language) -> Lang {
+        match &self.inline {
+            Some(inline) if exact_core::style_ir::TEXT_LANGUAGE => {
+                let language = exact_schema::Language::from_bytes(language.bytes());
+                inline.shaper.borrow_mut().language(language.tag())
+            }
+            _ => Lang::default(),
+        }
+    }
+
     pub(crate) fn is_tier2_text(&self, kind: LayoutKind, style: &ComputedStyle) -> bool {
         use exact_core::style_ir::{StylePropId, StyleValue};
         let Some(inline) = &self.inline else {
@@ -559,7 +571,9 @@ impl CoreLayoutDriver {
             return;
         }
         if kind == LayoutKind::Text {
-            self.job.txn_set_text_style(key, text_style(kind, style));
+            let lang = self.language(style.typography().language);
+            self.job
+                .txn_set_text_style(key, text_style(kind, style, lang));
             self.job
                 .txn_set_paragraph_limit(key, core::num::NonZeroU32::new(style.typography().clamp));
             Self::set_transformed_text(&mut self.job, key, text, style.text_transform());
@@ -602,7 +616,7 @@ impl CoreLayoutDriver {
         if !self.is_tier2_text(kind, style) {
             return;
         }
-        let base_ts = text_style(kind, style);
+        let base_ts = text_style(kind, style, self.language(style.typography().language));
         self.job
             .txn_set_paragraph_limit(key, core::num::NonZeroU32::new(style.typography().clamp));
         if let Some((runs, children)) = self
@@ -611,8 +625,9 @@ impl CoreLayoutDriver {
             .zip(self.inline.as_ref().and_then(|i| i.run_children.get(&id)))
         {
             for (&child, run) in children.iter().zip(runs.iter()) {
+                let lang = self.language(run.language);
                 self.job
-                    .txn_set_text_style(child, run_text_style(&base_ts, run));
+                    .txn_set_text_style(child, run_text_style(&base_ts, run, lang));
             }
         }
         self.job.txn_set_text_style(key, base_ts);
@@ -632,7 +647,7 @@ impl CoreLayoutDriver {
         if !self.is_tier2_text(kind, style) {
             return;
         }
-        let base_ts = text_style(kind, style);
+        let base_ts = text_style(kind, style, self.language(style.typography().language));
         self.job.txn_set_text_style(key, base_ts.clone());
         self.job
             .txn_set_paragraph_limit(key, core::num::NonZeroU32::new(style.typography().clamp));
@@ -653,6 +668,7 @@ impl CoreLayoutDriver {
         if !self.job.tree().text(key).is_empty() {
             self.job.txn_set_text(key, String::new());
         }
+        let langs: Vec<_> = runs.iter().map(|run| self.language(run.language)).collect();
         let inline = self.inline.as_mut().unwrap();
         let previous = inline.run_children.get(&id);
         if self.txn_active && previous.map_or(0, Vec::len) != runs.len() {
@@ -671,9 +687,9 @@ impl CoreLayoutDriver {
                     .txn_insert_shared(Some(key), inline.inline_box.clone()),
             );
         }
-        for (&child, run) in children.iter().zip(runs.iter()) {
+        for ((&child, run), lang) in children.iter().zip(runs.iter()).zip(langs) {
             self.job
-                .txn_set_text_style(child, run_text_style(&base_ts, run));
+                .txn_set_text_style(child, run_text_style(&base_ts, run, lang));
             if self.job.tree().text(child) != run.text {
                 self.job.txn_set_text(child, run.text.clone());
             }
@@ -774,7 +790,8 @@ impl CoreLayoutDriver {
         } else {
             Direction::Ltr
         };
-        let style = text_style(meta.kind, &meta.style);
+        let lang = self.language(meta.style.typography().language);
+        let style = text_style(meta.kind, &meta.style, lang);
         let mut shaper = inline.shaper.borrow_mut();
         let items = exact_text::items::Items::plain(&meta.text);
         let settings = exact_text::lines::Settings {
@@ -859,7 +876,8 @@ impl CoreLayoutDriver {
                 && records.len() == 1
                 && records[0].used.raw() as f32 / 64. > width;
             let ellipsis = (clamped_truncated || single_line_overflow).then(|| {
-                let style = text_style(meta.kind, &meta.style);
+                let lang = self.language(meta.style.typography().language);
+                let style = text_style(meta.kind, &meta.style, lang);
                 let input = exact_text::shaping::block_ellipsis(&style, env_rev);
                 let run = shaper_rc.borrow_mut().shape(&input.request());
                 run.glyphs.first().map(|g| ClampedEllipsis {

@@ -102,6 +102,7 @@ class SceneNode(var id: Int) : ControlNode() {
 
     var lineHeight: Float = 0f
     var letterSpacing: Float = 0f
+    var language: String = ""
     var textAlign: Int = 0
     val tabularNums: Boolean get() = (textFlags and 1) != 0
     var opacity: Float = 1f
@@ -215,6 +216,7 @@ class SceneNode(var id: Int) : ControlNode() {
         borderColorTop = 0; borderColorRight = 0; borderColorBottom = 0; borderColorLeft = 0
         radiusTL = 0f; radiusTR = 0f; radiusBR = 0f; radiusBL = 0f
         letterSpacing = 0f
+        if (TEXT_LANGUAGE) language = ""
         textColor = 0; fontSize = 0f; fontWeight = 400; fontFamily = 0; textFlags = 0; maxLines = 0; lineHeight = 0f
         textAlign = 0; opacity = 1f; objectFit = FIT_FILL
         clipEnabled = false; clipX = 0f; clipY = 0f; clipW = 0f; clipH = 0f
@@ -239,13 +241,13 @@ class SceneNode(var id: Int) : ControlNode() {
     }
 }
 
-internal fun SceneNode.readTextStyle(buf: ByteBuffer) {
+internal fun SceneNode.readTextStyle(buf: ByteBuffer, scene: SceneState) {
     textColor = buf.int
     fontSize = buf.float
     fontWeight = buf.short.toInt() and 0xFFFF
     lineHeight = buf.float
     val alignment = buf.get().toInt()
-    textAlign = alignment and 0x3F
+    textAlign = alignment and 0x1F
     textFlags = (buf.get().toInt() and 0xFF) or ((alignment and 0x40) shl 2)
     opacity = buf.float
     objectFit = buf.get().toInt() and 0xFF
@@ -256,6 +258,7 @@ internal fun SceneNode.readTextStyle(buf: ByteBuffer) {
         else -> 0
     }
     letterSpacing = if (alignment and 0x80 != 0) buf.float else 0f
+    if (TEXT_LANGUAGE) language = if (alignment and 0x20 != 0) scene.readUtf8(buf) else ""
 }
 
 internal fun accessibilityClassNameOf(node: SceneNode): String = when (node.role) {
