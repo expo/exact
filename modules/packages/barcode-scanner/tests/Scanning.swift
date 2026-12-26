@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreImage
 import ExactAppModules
 import ExactModules
@@ -48,12 +49,15 @@ struct Scanning {
     window.addSubview(scanner.view)
     try await until("the camera did not start in a window") { camera.running }
 
+    check(camera.facing == .environment, "the first camera is not the back camera")
+
     camera.show(picture)
     check(events.count == 1, "a code outside the view was reported")
     let code = events[0].value
     let box = code["boundingBox"] as! [String: Double]
-    let corners = (code["cornerPoints"] as! [[String: Double]]).map {
-      [$0["x"]! < 80, $0["y"]! < 120]
+    let clockwise = [[true, true], [false, true], [false, false], [true, false]]
+    func corners(_ code: [String: Any]) -> [[Bool]] {
+      (code["cornerPoints"] as! [[String: Double]]).map { [$0["x"]! < 80, $0["y"]! < 120] }
     }
     check(
       events[0].name == "detect" && code["format"] as? String == "qr_code"
@@ -61,7 +65,7 @@ struct Scanning {
         && abs(box["y"]! + box["height"]! / 2 - 120) < 3,
       "the code has the wrong name or place: \(code)")
     check(
-      corners == [[true, true], [false, true], [false, false], [true, false]],
+      corners(code) == clockwise,
       "the corners do not run clockwise from the top left")
     check(values() == ["ticket 42"], "the code has the wrong value")
 
@@ -77,6 +81,38 @@ struct Scanning {
     camera.show(picture)
     check(
       values() == ["ticket 42", "ticket 43"], "a code that came back was not reported")
+
+    // The right code of the picture is on the left of its mirror.
+    try scanner.setProps(["facing": "user"])
+    try await until("the camera did not switch") { camera.facing == .user }
+    check(camera.running && camera.stops == 0, "the switch stopped the camera")
+    scanner.view.frame.size.width = 160
+    camera.show(picture, mirrored: true)
+    check(
+      events.count == 1 && corners(events[0].value) == clockwise,
+      "the corners of a mirrored code do not run clockwise from the top left")
+    check(values() == ["ticket 43"], "the mirrored picture reported the wrong code")
+    scanner.view.frame.size.width = 320
+    try scanner.setProps([:])
+    try await until("the camera did not switch back") { camera.facing == .environment }
+    camera.show(picture)
+    check(values() == ["ticket 42", "ticket 43"], "a new camera did not report its codes")
+
+    let known = Array(ScannerFormats.names.keys)
+    let context = CallContext(
+      sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: .app, userActivation: false,
+      foreground: true)
+    let supported = try await module.getSupportedFormats(
+      context: context, args: ExactBarcodeScanner_GetSupportedFormatsArgs())
+    check(supported == BarcodeFormat.allCases, "the list of formats is wrong: \(supported)")
+    for format in supported {
+      check(
+        !ScannerFormats.types(of: [format], among: known).isEmpty, "\(format) finds no code")
+    }
+    check(
+      ScannerFormats.types(of: [.qrCode, .aztec], among: [.qr, .ean13]) == [.qr]
+        && ScannerFormats.types(of: [.aztec], among: [.qr]).isEmpty,
+      "a format that the camera cannot read was searched")
 
     try scanner.setProps(["torch": "true", "active": "false"])
     check(!camera.running, "the camera ran while the view was not active")

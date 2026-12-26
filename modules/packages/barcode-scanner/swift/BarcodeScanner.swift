@@ -13,8 +13,10 @@ private final class Scanner: ExactBarcodeScanner_BarcodeScanner {
   private lazy var camera = ScannerCamera(preview: picture.preview)
   private var sightings = Sightings()
   private var active = false
+  private var facing = FacingMode.environment
   private var torch = false
-  private var running = false
+  /// The camera that was asked for, or nil.
+  private var running: FacingMode?
   /// Tells the answer of this start from the answer of an earlier one.
   private var start = 0
 
@@ -29,6 +31,7 @@ private final class Scanner: ExactBarcodeScanner_BarcodeScanner {
 
   override func update(_ props: Props) throws {
     active = props.active ?? true
+    facing = props.facing ?? .environment
     torch = props.torch ?? false
     sightings.formats = Set(props.formats ?? BarcodeFormat.allCases)
     sync()
@@ -40,13 +43,12 @@ private final class Scanner: ExactBarcodeScanner_BarcodeScanner {
   }
 
   private func sync() {
-    let wanted = active && picture.window != nil
-    if running, wanted { camera.set(formats: sightings.formats, torch: torch) }
+    let wanted = active && picture.window != nil ? facing : nil
+    if running != nil, wanted != nil { camera.set(formats: sightings.formats, torch: torch) }
     guard wanted != running else { return }
     running = wanted
     start += 1
-    guard wanted else { return camera.stop() }
-    sightings.forget()
+    guard let wanted else { return camera.stop() }
     Task { [weak self, start] in
       let allowed = await ScannerCamera.allowed()
       guard let self, start == self.start else { return }
@@ -54,12 +56,13 @@ private final class Scanner: ExactBarcodeScanner_BarcodeScanner {
         return refuse(.denied, "Allow the camera for this app in Settings to scan a code.")
       }
       camera.set(formats: sightings.formats, torch: torch)
-      if !camera.start() { refuse(.missing, "This device has no back camera.") }
+      sightings.forget()
+      if !camera.start(wanted) { refuse(.missing, "This device has no camera.") }
     }
   }
 
   private func found(_ codes: [Sighting]) {
-    guard running else { return }
+    guard running != nil else { return }
     let shown = codes.filter { picture.bounds.contains(CGPoint(x: $0.box.midX, y: $0.box.midY)) }
     for code in sightings.arrivals(shown, at: ProcessInfo.processInfo.systemUptime) {
       try? emitDetect(code)
@@ -67,7 +70,7 @@ private final class Scanner: ExactBarcodeScanner_BarcodeScanner {
   }
 
   private func refuse(_ reason: ScannerReason, _ message: String) {
-    guard running else { return }
+    guard running != nil else { return }
     try? emitUnavailable(ScannerRefusal(reason: reason, message: message))
   }
 }

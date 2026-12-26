@@ -400,8 +400,8 @@ fn compile_loaded_once(
             return Err(vec![sources.resolve(error.into())]);
         }
     }
-    if let Some(target @ ("ios" | "macos" | "android" | "linux")) = host {
-        if target == "linux" || file.collections().is_empty() {
+    if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web")) = host {
+        if matches!(target, "linux" | "web") || file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
         }
     }

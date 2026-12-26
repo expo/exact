@@ -11,6 +11,8 @@ import QuartzCore
   var found: (([Sighting]) -> Void)?
   var failed: ((String) -> Void)?
   private(set) var running = false
+  private(set) var facing: FacingMode?
+  private(set) var stops = 0
   private(set) var torch = false
 
   init(preview: CALayer) { Self.last = self }
@@ -19,17 +21,24 @@ import QuartzCore
 
   func set(formats: Set<BarcodeFormat>, torch: Bool) { self.torch = torch }
 
-  func start() -> Bool {
+  func start(_ facing: FacingMode) -> Bool {
+    self.facing = facing
     running = Self.fitted
     return running
   }
 
-  func stop() { running = false }
+  func stop() {
+    running = false
+    stops += 1
+  }
 
-  func show(_ image: CIImage) {
-    let height = image.extent.height
+  /// The preview layer mirrors the coordinates of the front camera and keeps the order of corners.
+  func show(_ image: CIImage, mirrored: Bool = false) {
+    let (width, height) = (image.extent.width, image.extent.height)
     // Core Image has its origin at the bottom left.
-    func flip(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x, y: height - p.y) }
+    func flip(_ p: CGPoint) -> CGPoint {
+      CGPoint(x: mirrored ? width - p.x : p.x, y: height - p.y)
+    }
     let codes = CIDetector(ofType: CIDetectorTypeQRCode, context: nil)?.features(in: image) ?? []
     found?(
       codes.compactMap { feature in
@@ -39,7 +48,9 @@ import QuartzCore
         let box = code.bounds
         return Sighting(
           format: .qrCode, value: value,
-          box: CGRect(x: box.minX, y: height - box.maxY, width: box.width, height: box.height),
+          box: CGRect(
+            x: mirrored ? width - box.maxX : box.minX, y: height - box.maxY, width: box.width,
+            height: box.height),
           corners: [code.topLeft, code.bottomLeft, code.bottomRight, code.topRight].map(flip))
       })
   }

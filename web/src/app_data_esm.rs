@@ -1079,7 +1079,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     let mut providers = Vec::new();
     for name in &module.exports {
         if let Some(row) = plan.module_named(name) {
-            let extension = quote(plan.str(row.extension));
+            let extension = quote(crate::modules::row_name(plan, row));
             let operation = quote(plan.str(row.declared));
             providers.push(format!(
                 "[{}]:(...a)=>$modHost.call({extension},{operation},a).then(answer)",

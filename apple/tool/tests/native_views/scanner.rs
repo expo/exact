@@ -12,12 +12,20 @@ fn scanner_asks_when_active_and_reports_a_refusal() -> Result<()> {
     )
 }
 
+/// The plan of an app in `tests`, with its calls bound to the iOS provider.
+fn plan(app: &Path) -> exact_plan::Plan {
+    let source = app.join("app.contract");
+    let built = contract::compile_path_for_build(&source, Default::default(), Some("ios"));
+    built.unwrap().compiled.0.unwrap().0
+}
+
 #[test]
 fn barcode_scanner_links_its_provider_and_purpose_only_when_placed() {
-    let dir = repo_root().join("modules/packages/barcode-scanner/tests/ticket");
-    let mut placed = contract::compile_path(&dir.join("app.contract")).unwrap();
+    let tests = repo_root().join("modules/packages/barcode-scanner/tests");
+    let dir = tests.join("ticket");
+    let mut placed = plan(&dir);
     let packages = local::ios(&placed, &dir).unwrap();
-    assert!(packages.views && packages.selected() && !packages.calls);
+    assert!(packages.views && packages.selected() && packages.calls);
     assert_eq!(
         packages.purposes.into_iter().collect::<Vec<_>>(),
         [(
@@ -25,6 +33,9 @@ fn barcode_scanner_links_its_provider_and_purpose_only_when_placed() {
             "Scan the code on a ticket.".into()
         )]
     );
+    let listing = tests.join("formats");
+    let packages = local::ios(&plan(&listing), &listing).unwrap();
+    assert!(packages.calls && !packages.views && packages.purposes.is_empty());
     let hello = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     assert!(!local::ios(&hello, &dir).unwrap().selected());
     assert!(local::macos(&placed, &dir).is_err());
@@ -39,8 +50,8 @@ fn barcode_scanner_links_its_provider_and_purpose_only_when_placed() {
 const SEEDS: &[(&str, &str, &str, &str)] = &[
     (
         "BarcodeScanner.swift",
-        "active && picture.window != nil",
-        "active",
+        "active && picture.window != nil ?",
+        "active ?",
         "the camera ran outside a window",
     ),
     (
@@ -62,9 +73,33 @@ const SEEDS: &[(&str, &str, &str, &str)] = &[
         "a refused permission was silent",
     ),
     (
+        "BarcodeScanner.swift",
+        "facing = props.facing ?? .environment",
+        "facing = .environment",
+        "the camera did not switch",
+    ),
+    (
+        "Sightings.swift",
+        "area > 0",
+        "area > .infinity",
+        "the corners of a mirrored code do not run clockwise from the top left",
+    ),
+    (
+        "Formats.swift",
+        ".codabar: .codabar, ",
+        "",
+        "the list of formats is wrong",
+    ),
+    (
+        "Formats.swift",
+        "available.filter {",
+        "names.keys.filter {",
+        "a format that the camera cannot read was searched",
+    ),
+    (
         "Sightings.swift",
         ".dropFirst().reversed()",
-        ".dropFirst()",
+        ".dropFirst().map(\\.self)",
         "the corners do not run clockwise from the top left",
     ),
     (
@@ -92,26 +127,33 @@ const SEEDS: &[(&str, &str, &str, &str)] = &[
 #[ignore = "runs the scanner view on an owned iOS simulator"]
 fn scanner_reports_the_codes_of_a_picture_once() -> Result<()> {
     let package = repo_root().join("modules/packages/barcode-scanner");
-    let app = package.join("tests/ticket");
-    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
     let temp = tempfile::tempdir()?;
     let out = temp.path();
     let sdk = run(
         "xcrun",
         &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
     )?;
-    local::ios(&plan, &app)?.attach(
-        &local::Build {
-            out,
-            cache: out,
-            resources: out,
-            sdk: &sdk,
-            sdk_name: "iphonesimulator",
-            triple: "arm64-apple-ios17.0-simulator",
-            has_exact_modules: false,
-        },
-        &mut vec![],
-    )?;
+    let attach = |app: &str, out: &Path| -> Result<()> {
+        let app = package.join("tests").join(app);
+        local::ios(&plan(&app), &app)?.attach(
+            &local::Build {
+                out,
+                cache: out,
+                resources: out,
+                sdk: &sdk,
+                sdk_name: "iphonesimulator",
+                triple: "arm64-apple-ios17.0-simulator",
+                has_exact_modules: false,
+            },
+            &mut vec![],
+        )?;
+        Ok(())
+    };
+    // An app that only lists the formats compiles without the view.
+    let listing = out.join("formats");
+    fs::create_dir(&listing)?;
+    attach("formats", &listing)?;
+    attach("ticket", out)?;
     let compile = |name: &str, seed: Option<(&str, &str, &str)>| -> Result<std::path::PathBuf> {
         let dir = out.join(name);
         fs::create_dir(&dir)?;
@@ -120,7 +162,12 @@ fn scanner_reports_the_codes_of_a_picture_once() -> Result<()> {
             package.join("tests/FileCamera.swift"),
             package.join("tests/Scanning.swift"),
         ];
-        for file in ["BarcodeScanner.swift", "Sightings.swift"] {
+        for file in [
+            "BarcodeScanner.swift",
+            "Sightings.swift",
+            "Formats.swift",
+            "SupportedFormats.swift",
+        ] {
             let mut text = fs::read_to_string(package.join("swift").join(file))?;
             if let Some((_, from, to)) = seed.filter(|s| s.0 == file) {
                 assert_eq!(text.matches(from).count(), 1, "{from}");
