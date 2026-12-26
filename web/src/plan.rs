@@ -733,6 +733,7 @@ impl<'p> Plan<'p> {
         out.facts
             .tx_constant_derives
             .clone_from(&source.facts.tx_constant_derives);
+        out.expansions = source.expansions;
         out.locations = source.locations;
         out
     }
