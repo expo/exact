@@ -211,3 +211,44 @@ fn seeded_text_commands_require_the_command_presenter() {
         assert_eq!(app.provider(&loaded), expected, "{command}");
     }
 }
+
+/// The desktop admits `maxlength`, and text entered for a person keeps it.
+#[test]
+fn seeded_maxlength_limits_an_entered_text() {
+    let plan = contract::compile(
+        r#"component App
+  state draft = "ab"
+  action write(value: string)
+    draft = value
+  action assign
+    draft = "assigned"
+  view
+    column
+      input value=draft input=write maxlength=5 aria-label="Title" testId="field"
+      textarea maxlength=3 aria-label="Body" testId="area"
+      button press=assign testId="assign"
+        text "Assign"
+"#,
+    )
+    .unwrap();
+    let root = tempfile::tempdir().unwrap();
+    exact_linux_api::describe(root.path(), &plan, false).unwrap();
+    let links = exact_linux_api::desktop_links();
+    let mut host: Host = Host::boot_product(plan, "/", (), (), (440, 520), links).unwrap();
+    host.frame().unwrap();
+    let field = host.find("field").unwrap();
+    let enter = |host: &mut Host, text: &str, kept: &str| {
+        host.enter(field, text.into()).unwrap();
+        host.frame().unwrap();
+        assert_eq!(host.field_text(field), kept);
+    };
+    enter(&mut host, "abcd🙂", "abcd");
+    enter(&mut host, "axyzbcd", "axbcd");
+    host.press(host.find("assign").unwrap()).unwrap();
+    host.frame().unwrap();
+    enter(&mut host, "assigne", "assigne");
+    enter(&mut host, "assignez", "assigne");
+    let area = host.find("area").unwrap();
+    host.enter(area, "a\nbc".into()).unwrap();
+    assert_eq!(host.field_text(area), "a\nb");
+}
