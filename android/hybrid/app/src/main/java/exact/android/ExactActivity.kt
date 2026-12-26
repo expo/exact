@@ -1362,6 +1362,11 @@ open class ExactActivity : AudioActivity() {
         if (WEB_FRAMES) scene.frames?.sync()
     }
 
+    internal fun endComposition() {
+        dialogHost.topFields()?.endComposition()
+        fieldHost.endComposition()
+    }
+
     /** Synchronize only live editable nodes, in `O(#editable * depth)` (`LLP 1246.000` D4). */
     private fun syncNativeFields() {
         if (::fieldHost.isInitialized) {

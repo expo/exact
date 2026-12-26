@@ -1,5 +1,8 @@
 package exact.android
 
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.InputMethodManager
+
 /** What Return or leaving a field sends, in this order. A step runs only when the app took the one before it. */
 internal class FieldEnd(
     val value: String, val edit: Boolean = false, val change: Boolean = false, val submit: Boolean = false,
@@ -53,6 +56,21 @@ internal fun ExactFieldHost.flushChangeDraft(id: Int, binding: ExactFieldHost.Fi
     binding.lastDispatchedText = value
     binding.pendingTextPosts += 1
     onDispatchText(id, rev, gen, value, secureAtCapture, binding)
+}
+
+/**
+ * A press elsewhere ends the composition, as it does on a page, where the field also loses the focus.
+ * The press then finds the whole text, and what it writes into the field applies.
+ */
+internal fun ExactFieldHost.endComposition() {
+    val binding = bindings.values.firstOrNull { it.view.isFocused } ?: return
+    val edit = binding.view
+    if (edit.inImeBatchEdit || BaseInputConnection.getComposingSpanStart(edit.text ?: return) < 0) return
+    if (FIELD_LENGTH) edit.commitComposition() else edit.clearComposingText()
+    if (FIELD_COMPOSITION) binding.sampleComposition()
+    edit.onCompositionChanged?.invoke()
+    // The keyboard would write the word it remembers after the one that stays.
+    edit.context.getSystemService(InputMethodManager::class.java)?.restartInput(edit)
 }
 
 internal fun ExactFieldHost.commitAndEnd(id: Int, binding: ExactFieldHost.FieldBinding, target: SceneNode, submit: Boolean) {
