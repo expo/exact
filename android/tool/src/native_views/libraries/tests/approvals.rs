@@ -278,6 +278,7 @@ fn seeded_only_a_service_of_a_module_changes_the_release_class() {
             name: name.into(),
             attributes: Default::default(),
             metadata: Default::default(),
+            properties: Default::default(),
             filters: Vec::new(),
         };
         release_source("Marker", &[AndroidComponent(component)])
@@ -448,5 +449,84 @@ fn seeded_an_aidl_file_may_only_name_compiled_classes() {
         let error = check(aidl).unwrap_err();
         let entry = format!("lib.aar!/aidl/sdk/Event.aidl: {reason}");
         assert!(error.contains(&entry), "{error}");
+    }
+}
+
+#[test]
+fn seeded_the_app_approves_why_a_service_has_a_special_use() {
+    let subtype = |value: &str| {
+        format!(
+            r#"<property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="{value}"/>"#
+        )
+    };
+    let service = |types: &str, children: &str| {
+        format!(
+            r#"<service android:name="sdk.Track" android:exported="false" android:foregroundServiceType="{types}">{children}</service>"#
+        )
+    };
+    let reason = subtype("Keeps the user's &quot;ride&quot; &amp; map, &lt;live&gt;: 5% – é");
+    let library = service("location|specialUse", &reason);
+    // The refusal prints the approval, and the app keeps the one text of its two libraries.
+    let error = approved("", &[("sdk", &library)]).unwrap_err();
+    let merged = approved(&printed(&error), &[("sdk", &library), ("jobs", &library)]).unwrap();
+    assert_eq!(merged.matches(&library).count(), 1, "{merged}");
+
+    let other = service("location|specialUse", &subtype("Another use"));
+    let silent = service("location|specialUse", "");
+    // The text enters the app only with a library that declares it.
+    let parts = [("jobs", silent.as_str()), ("sdk", &library)];
+    assert!(approved(&library, &parts).unwrap().contains(&library));
+    assert!(approved(&library, &parts[..1]).unwrap().contains(&silent));
+    for (app, second) in [
+        (&other, &library),
+        (&silent, &library),
+        // Two libraries that disagree cannot share one approval.
+        (&library, &other),
+    ] {
+        let error = approved(app, &[("sdk", &library), ("jobs", second)]).unwrap_err();
+        assert!(
+            error.contains("Approve application/service sdk.Track"),
+            "{error}"
+        );
+    }
+
+    let mut refused = vec![
+        service("location", &reason),
+        service("specialUse", &reason.repeat(2)),
+        service(
+            "specialUse",
+            &reason.replace("/>", "><meta-data/></property>"),
+        ),
+        service("specialUse", &reason.replace("value=", "resource=")),
+        library.replace(
+            r#" android:foregroundServiceType="location|specialUse""#,
+            "",
+        ),
+    ];
+    for value in [
+        "",
+        "@string/reason",
+        " ?reason",
+        r"two\nlines",
+        "two&#10;lines",
+        "${reason}",
+        "EXACT_APP_NAME",
+    ] {
+        refused.push(service("specialUse", &subtype(value)));
+    }
+    for xml in refused {
+        let error = approved(&xml, &[("sdk", &xml)]).unwrap_err();
+        let problem = "SUBTYPE needs one literal value and the service type specialUse.";
+        assert_eq!(error.matches(problem).count(), 2, "{xml}: {error}");
+    }
+    for child in [
+        r#"<property android:name="sdk.other" android:value="1"/>"#,
+        r#"<layout android:name="sdk.other"/>"#,
+    ] {
+        let xml = service("specialUse", child);
+        let error = approved(&xml, &[("sdk", &xml)]).unwrap_err();
+        let tag = &child[1..child.find(' ').unwrap()];
+        let problem = format!("Its child {tag} sdk.other is not supported.");
+        assert!(error.contains(&problem), "{error}");
     }
 }

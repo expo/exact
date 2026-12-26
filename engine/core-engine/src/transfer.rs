@@ -107,9 +107,7 @@ pub(super) fn payload(
     }
     let files = match (external, event) {
         #[cfg(all(exact_native, exact_mac_file_drops))]
-        (true, EventKind::Drop) => {
-            crate::input::controls::picked_values(data, true, |path, _, _, _| Value::str(path))?
-        }
+        (true, EventKind::Drop) => crate::input::controls::picked_files(data, true)?,
         _ => Value::list(vec![]),
     };
     let items = if !external && event == EventKind::Drop {

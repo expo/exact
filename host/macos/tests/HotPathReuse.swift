@@ -12,6 +12,8 @@ func macButtonBezel(_ style: UInt32) -> MacButtonFaceSpec.Bezel {
   style == .max ? .accent : .push
 }
 
+func newMacButtonCell() -> NSButtonCell { NSButtonCell(textCell: "") }
+func fitMacStack(_ cell: NSButtonCell) -> Bool { false }
 @MainActor func macApplyButtonAccent(_ face: MacButtonFace, _ accent: Bool, _ disabled: Bool) {
   face.applyAccent(accent, disabled: disabled)
 }

@@ -481,8 +481,8 @@ fn build_at(
         own.config.date_picker = hooks.date_picker.any();
         own.config.sizing_titles = exact_core_plan::sizing_titles(&plan);
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
-        own.config.uikit.button_subtitles = enabled(exact_core_plan::button_subtitles);
-        sources.swift(own.config.uikit.button_subtitles, "glass/ButtonSubtitle");
+        own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
+        sources.swift(own.config.button_subtitles, "glass/ButtonSubtitle");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.appearance_acceptance, "tool/tests/appearance/Checks");
@@ -735,6 +735,10 @@ fn build_at(
                 || main_thread_paint
                 || flags.nav_chrome,
             &mut sources,
+        );
+        sources.swift(
+            navigation && appearance && hooks.native_tab_bar,
+            "tabs/ListPlace",
         );
         let plan_paints = selection::emits_paint(&plan);
         flags.box_paint = plan_paints || reloadable || hooks.notes_acceptance;

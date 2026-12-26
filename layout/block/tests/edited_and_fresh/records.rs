@@ -612,6 +612,42 @@ fn an_edit_stays_in_a_grid_whose_items_name_their_rows() {
     assert_eq!(few, many);
 }
 
+/// A layer that automatic margins centre over the first item of a list. After a resize, an edit
+/// that keeps an item's size stays in it as where the layer has no margins.
+#[test]
+fn an_edit_stays_beside_a_layer_with_automatic_margins() {
+    let words = |n| text(style(Display::Block), n);
+    let page = |width| BoxStyle {
+        size: [px(width), px(4000.)],
+        ..flex(FlexDirection::Column)
+    };
+    let work = |margin| {
+        let layer = BoxStyle {
+            position: Position::Absolute,
+            inset: [px(0.); 4],
+            margin: [margin; 4],
+            ..sized(px(20.), px(5.))
+        };
+        let around = BoxStyle {
+            position: Position::Relative,
+            ..style(Display::Block)
+        };
+        let mut items: Vec<_> = (0..20).map(|_| block(vec![words(3)])).collect();
+        items.insert(0, node(layer, vec![]));
+        let edits = [
+            Edit::Style(0, page(290.)),
+            Edit::Text(4, 9),
+            Edit::Text(6, 2),
+            Edit::Style(0, page(280.)),
+            Edit::Text(4, 10),
+            Edit::Text(6, 4),
+            Edit::Text(4, 9),
+        ];
+        assert_fresh(node(page(300.), vec![node(around, items)]), &edits)[0].clone()
+    };
+    assert_eq!(work(LengthValue::Auto), work(px(0.)));
+}
+
 /// A box keeps its size at a share of the box around it, whose own width is its content's. A
 /// text as wide as the last one is laid out alone.
 #[test]
@@ -1124,4 +1160,62 @@ fn a_row_records_no_limit_that_the_content_of_an_item_is_over() {
     grown.0.flex_grow = 1.;
     let tree = node(sized(px(100.), LengthValue::Auto), vec![row(vec![grown])]);
     assert_fresh(tree, &[998, 997].map(|words| Edit::Text(5, words)));
+}
+
+/// While the row of 130px has a height of its own, nothing around it follows a height, and the boxes
+/// around keep their layouts once they are stretched. With a minimum height instead, a stretched
+/// column gives the row its height, and from that the box with a ratio its width: 100px, as in
+/// Chromium. The column is as high as before, so the edit has to look at the boxes further up
+/// that kept a layout, also where they were asked at a definite height for an earlier one.
+#[test]
+fn an_edit_shows_where_boxes_further_up_kept_their_content_height() {
+    let [row, block] = [flex(FlexDirection::Row), style(Display::Block)];
+    let given = BoxStyle {
+        size: [px(390.), px(130.)],
+        ..row.clone()
+    };
+    let least = BoxStyle {
+        size: [px(390.), LengthValue::Auto],
+        min_size: [LengthValue::Auto, px(130.)],
+        ..row.clone()
+    };
+    let limited = BoxStyle {
+        max_size: [LengthValue::Auto, px(50.)],
+        ..row.clone()
+    };
+    let ratio = BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(2., 1.)),
+        ..block.clone()
+    };
+    let high = BoxStyle {
+        min_size: [LengthValue::Auto, px(130.)],
+        ..column()
+    };
+    let page = |width| BoxStyle {
+        size: [px(width), LengthValue::Auto],
+        ..block.clone()
+    };
+    for above in [
+        vec![&row, &row],
+        vec![&row, &row, &row],
+        vec![&row, &column(), &row],
+        vec![&high, &row],
+        vec![&grid(Display::Grid, 1), &block, &row],
+    ] {
+        let inner = node(limited.clone(), vec![node(ratio.clone(), vec![])]);
+        let mut tree = node(column(), vec![node(least.clone(), vec![inner])]);
+        for style in above.iter().rev() {
+            tree = node((*style).clone(), vec![tree]);
+        }
+        let at = above.len() + 2;
+        let edits = [
+            Edit::Style(at, given.clone()),
+            Edit::Style(0, page(100.)),
+            Edit::Style(at, least.clone()),
+        ];
+        let tree = node(page(320.), vec![tree]);
+        assert_fresh(tree.clone(), &edits);
+        let after = turns(&ConstraintSpace::default(), &tree, &edits, Lay::Edited).0;
+        assert_eq!(after[3][at + 1].2.width, units(100));
+    }
 }

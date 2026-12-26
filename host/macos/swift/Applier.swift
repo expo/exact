@@ -123,7 +123,9 @@ extension SessionView {
         || (whole && !revision.nodes.contains { $0.node == hov })
     }
     var transitions = MacTransitions(self, snapshot, revision)
-    var focusTopologyChanged = whole || !removed.isEmpty || macTabRanksChanged(revision, snapshot)
+    var focusTopologyChanged =
+      whole || !removed.isEmpty || macTabRanksChanged(revision, snapshot)
+      || macListStopsChanged(revision, snapshot)
     var inertRoots = [UInt32]()
     var accessibilityRoots = [UInt32]()
     var reorderedParents = [UInt32]()
@@ -270,7 +272,10 @@ extension SessionView {
     restoreMacCovers(self, snapshot, revision, &inertRoots)
     let positions = ScrollPositionWrites(revision, snapshot)
     captureAppListRows(self, revision)
+    let covered = macosHasRouter ? snapshot.entries.map(\.node).filter(snapshot.inert) : []
     accessibilityRoots += try snapshot.apply(revision)
+    // A view that changed under another page took its inert state.
+    inertRoots += covered.filter { snapshot.node($0) != nil && !snapshot.inert($0) }
     // A delta can leave rows from any earlier revision in the snapshot.
     snapshot.seenTables = (whole ? 0 : snapshot.seenTables) | tables
     fades.retire(self, snapshot, removed, whole) { appRowRecycleContainsOld(recyclePlan, $0) }
@@ -643,6 +648,7 @@ extension SessionView {
     if macosHasSceneAdmission {
       applyAppColourScopes(
         self, snapshot, revision, whole: whole, changed: touched, removed: removed)
+      if !whole { retintMacButtons(self, snapshot, revision) }
       syncAppCaretRevision(self, revision, focusTopologyChanged || reordered)
       if !whole { syncAppSmoothing(self, snapshot, revision, mounted: newlyMountedIds) }
     }
@@ -949,7 +955,7 @@ extension SessionView {
     return caption
   }
 
-  private func captionText(_ text: String) -> String {
+  func captionText(_ text: String) -> String {
     let scalars = text.unicodeScalars
     guard
       scalars.first?.properties.isWhitespace == true
@@ -1152,10 +1158,13 @@ extension SessionView {
           let bezel = faceSpec?.bezel
           let drawBezel = paint == nil && !hasBackdrop && bezel != .borderless
           if drawBezel && bezel == .accent { dimBox = false }
+          let stack = MacButtonStack(self, snapshot, id, faceSpec)
           let face = control.applyNativeButton(
-            title: caption.title, font: font, ink: snapshot.row(owner, .textcolour),
+            title: stack?.title ?? caption.title, font: font, ink: snapshot.row(owner, .textcolour),
             drawBezel: drawBezel, bezels: buttonBezels, spec: faceSpec,
             isRtl: (node.flags & SceneFlag.layoutRtl) != 0, disabled: dim)
+          stack?.show(face, snapshot, &fonts)
+          tintMacButton(face, snapshot, id)
           configureMacButtonSymbol(face, caption.symbol, leading: caption.leading, snapshot, self)
         } else {
           control.clearNativeButton()

@@ -57,7 +57,6 @@ impl Intrinsic {
         let basis = item
             .base
             .filter(|_| c.main == 0 && (item.basis_from_length || sized))
-            .filter(|_| !replaced || !s.has_intrinsic_bounds(1 - child_inline_axis))
             .map(|v| v + item.metrics.edges[item.axis]);
         let reads_offer =
             [s.min_size[0], s.max_size[0]].contains(&LengthValue::Keyword(SizeKeyword::FitContent));
@@ -508,6 +507,23 @@ fn wraps_to_one_column(s: &BoxStyle) -> bool {
         && s.flex_basis == LengthValue::Auto
 }
 
+/// Whether the content width of an image among the items of the container follows from its own
+/// width, or else from a height in pixels or its natural size. The height of a row that stretches
+/// it, which can also come from the boxes around the row, would set its width.
+fn image_width_is_simple(s: &BoxStyle, container: &BoxStyle) -> bool {
+    let in_row = !container.flex_direction.is_column();
+    let stretched = matches!(
+        s.alignment_in(container),
+        AlignItems::Stretch | AlignItems::Normal
+    );
+    s.size[0].is_nonneg_finite_px()
+        || (s.size[0] == LengthValue::Auto || s.size[0].is_percentage())
+            && [s.min_size[1], s.max_size[1]] == [LengthValue::Auto; 2]
+            && (s.size[1].is_nonneg_finite_px()
+                || s.size[1] == LengthValue::Auto && !(in_row && stretched))
+            && !(in_row && s.flex_basis != LengthValue::Auto)
+}
+
 /// The intrinsic widths of a simple flex subtree. The minimum is exact where it is over
 /// `enough`. Where it is not, it is between the exact one and `enough`.
 #[allow(clippy::too_many_arguments)]
@@ -612,7 +628,7 @@ fn simple_flex_intrinsic(
             || cs.uses_intrinsic_keyword(0) && !cs.fits_content()
             || cs.has_intrinsic_bounds(0)
             || cs.flex_item_keywords != FlexItemKeywords::default()
-            || cs.leaf_sizing.is_replaced() && !cs.has_given_sizes()
+            || cs.leaf_sizing.is_replaced() && !image_width_is_simple(cs, s)
             || cs.gutter_extent(0) != ZERO
             || cinfo.has_text
             || cinfo.deps.nan_lengths != 0
@@ -681,7 +697,7 @@ fn simple_flex_intrinsic(
                     return None;
                 }
                 let src = tree.leaf_source(ch).flatten()?;
-                if !is_simple_leaf(cs, src.as_ref()) {
+                if !cs.leaf_sizing.is_replaced() && !is_simple_leaf(cs, src.as_ref()) {
                     return None;
                 }
                 // An automatic minimum is at most the item's own size.
@@ -690,7 +706,16 @@ fn simple_flex_intrinsic(
                 if let Some(kw) = known_x {
                     MinMaxSizes::fixed(kw)
                 } else if cs.leaf_sizing.is_replaced() {
-                    return None;
+                    cold_path();
+                    // Under a flex basis, the minimum also reads the image's own width.
+                    if csize.is_some() {
+                        return None;
+                    }
+                    let edges = cpad[0] + cpad[2] + cs.border.top + cs.border.bottom;
+                    let height = resolve_border_axis(cs.size[1], None, cs.box_sizing, edges, calc)?;
+                    let known = [None, height.map(|height| height - edges)];
+                    let [width, _] = measure_image(src.as_ref(), known)?;
+                    MinMaxSizes::fixed(clamp_c(width + cedges))
                 } else {
                     let (src, memos) = (src.as_ref(), &mut *cold.leaf_memos);
                     let enough = match cmax {
@@ -778,6 +803,17 @@ fn simple_flex_intrinsic(
             let mut border = clamp_c(value);
             if is_row {
                 border = border.max(auto_floor);
+            }
+            // A percentage lets an image shrink to its minimum (CSS Sizing 3 §5.2.2).
+            if i == 0
+                && cs.leaf_sizing.is_replaced()
+                && (cs.size[0].reads_basis(calc) || cs.max_size[0].reads_basis(calc))
+            {
+                // One that cannot shrink stays at its flex base size. A percentage basis that
+                // refers to no width is `content`, and the item's own width is not the base size.
+                let own = csize.filter(|_| cs.flex_basis == LengthValue::Auto);
+                let base = cbasis.or(own).filter(|_| sum && cs.flex_shrink == 0.);
+                border = base.map_or(cmin, |base| clamp_c(base).max(auto_floor));
             }
             let outer = i64::from(border.raw()) + cm_x;
             sums[i] = if sum {

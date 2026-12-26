@@ -226,7 +226,7 @@ fn finder_drop_registers_a_destination_without_a_drag_source() {
 component App:
   state names = ""
   action receive(e: DragEvent):
-    names = e.files.join(",")
+    names = e.files.map(f => f.name).join(",")
   view:
     column dropAccept="x-exact/file" drop=receive:
       text names

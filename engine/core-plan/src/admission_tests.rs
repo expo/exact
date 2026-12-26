@@ -1069,6 +1069,39 @@ component App
 
 #[cfg(exact_native)]
 #[test]
+fn a_native_drop_target_takes_one_type_of_the_app() {
+    for (accepted, gap) in [
+        ("x-exact/card", None),
+        ("x-exact/card, x-exact/note", Some(&1)),
+        ("x-exact/card ", Some(&1)),
+        ("X-Exact/card", Some(&1)),
+        ("files", Some(&1)),
+        ("image/*, .csv", Some(&1)),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state got = false
+  action take:
+    got = true
+  view:
+    column dropAccept="{accepted}" drop=take:
+      text `${{got}}`
+"#
+        ))
+        .unwrap();
+        for host in [
+            AdmissionHost::UIKit,
+            AdmissionHost::AppKit,
+            AdmissionHost::AndroidCanvas,
+        ] {
+            let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
+            assert_eq!(missing.get("value.prop.dropAccept"), gap, "{accepted}");
+        }
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
 fn a_canvas_asks_for_a_text_keyboard_or_none_and_a_view_for_no_keyboard() {
     let missing = |tag, mode| {
         let plan = contract::compile(&format!(
@@ -1360,4 +1393,74 @@ component App:
             .for_page_target("android")
             .is_err()
     );
+}
+
+#[test]
+fn an_android_host_links_the_key_route_for_a_tab_stop_that_hears_keys() {
+    // The key route, and the canvas that opens the software keyboard.
+    for (body, links) in [
+        ("canvas tabindex=0 keydown=hear", (true, false)),
+        (
+            "canvas tabindex=0 keydown=hear inputmode=\"text\"",
+            (true, true),
+        ),
+        ("view tabindex=0 keydown=hear", (true, false)),
+        ("view keydown=hear", (false, false)),
+        ("canvas tabindex=0", (false, false)),
+        (
+            "input keydown=hear tabindex=0 inputmode=\"text\" aria-label=\"A\"",
+            (false, false),
+        ),
+    ] {
+        let plan = |stop: &str| {
+            contract::compile(&format!(
+            "component App:\n  state last = \"\"\n  action hear(k: string):\n    last = k{stop}\n  view:\n    column:\n      {body}\n"
+        ))
+        .unwrap()
+        };
+        let quiet = plan("");
+        assert_eq!(
+            (routes_keys(&quiet), canvas_keyboard(&quiet)),
+            links,
+            "{body}"
+        );
+        // The route carries `stopPropagation()` for any key.
+        let stops = plan("\n    stopPropagation()");
+        assert_eq!(
+            (routes_keys(&stops), canvas_keyboard(&stops)),
+            (true, links.1),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn routes_render_cached_is_admitted_on_native_hosts() {
+    let plan = contract::compile(
+        r#"routes nav
+  home "/" render=cached Home
+component App
+  view
+    main navigationKey=`${top(nav).id}`
+      outlet
+component Home
+  view
+    text "Home"
+"#,
+    )
+    .unwrap();
+    for host in [
+        AdmissionHost::Portable,
+        AdmissionHost::UIKit,
+        AdmissionHost::AppKit,
+        AdmissionHost::AndroidCanvas,
+    ] {
+        let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+        assert!(
+            !report.missing.contains_key("routes.render.cached"),
+            "unexpected refusal on host: {:?}",
+            report.missing
+        );
+        assert_eq!(report.used.get("routes.render.cached"), Some(&1));
+    }
 }

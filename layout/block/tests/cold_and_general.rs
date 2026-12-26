@@ -23,6 +23,8 @@ mod floats;
 mod grid_heights;
 #[path = "cold_and_general/grid_placement.rs"]
 mod grid_placement;
+#[path = "cold_and_general/image_widths.rs"]
+mod image_widths;
 #[path = "cold_and_general/implicit_column.rs"]
 mod implicit_column;
 #[path = "cold_and_general/keyword_heights.rs"]

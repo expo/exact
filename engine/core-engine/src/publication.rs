@@ -95,8 +95,6 @@ pub(super) struct Sites<const SELECT: u32> {
     pub selectable_paragraphs: bool,
     #[cfg(not(exact_core_no_std))]
     pub focus_bubbles: bool,
-    #[cfg(not(exact_core_no_std))]
-    pub moves: bool,
     #[cfg(exact_native)]
     pub hover: bool,
     #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
@@ -768,6 +766,19 @@ impl<const SELECT: u32> Sites<SELECT> {
                 (flags, (columns.state)(&row.properties))
             }
             _ => (flags, (0, 0)),
+        };
+        // Android gives keys to an element with `tabindex`, not to every button and link.
+        #[cfg(all(exact_native, exact_android_canvas, exact_key_routes))]
+        let flags = {
+            use exact_scene::flag::{DISABLED, FIELDKEY, FOCUSABLE};
+            let own = carried_ref.and(self.columns).map_or(0, |columns| {
+                (columns.flags)(&row.properties, 0, [FOCUSABLE, DISABLED])
+            });
+            if own & FOCUSABLE == 0 {
+                flags & !FIELDKEY
+            } else {
+                flags
+            }
         };
         #[cfg(exact_native)]
         let flags = if flags & exact_scene::flag::EDITABLE != 0

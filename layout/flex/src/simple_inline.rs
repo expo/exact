@@ -6,6 +6,7 @@
 mod abs;
 mod entry;
 mod grower;
+mod images;
 mod leaf_cross;
 mod line;
 mod patch;
@@ -29,8 +30,8 @@ use patch::{resolve_flex_child_container, try_patch_prev_flex};
 use record::record_flex_child_obs;
 use support::{
     block_has_only_abs_children, breaks_at_new_width, child_layout_space, content_minimum,
-    fill_minimum, held_max_content_width, is_fit_content, leaf_widths, ratio_minimum,
-    ratio_transfer, reads_incoming_percent, reads_main, root_container_is_simple,
+    fill_minimum, held_max_content_width, is_fit_content, leaf_widths, measure_item_leaf,
+    ratio_minimum, ratio_transfer, reads_incoming_percent, reads_main, root_container_is_simple,
     row_item_content_width, sides_along, stands_at_its_size, validate_flex_children,
     ContainerMetrics, OptU, PrebuiltGuard, SimpleBox, SimpleItem, SimpleLine, ALLOW_BLOCK,
     ALLOW_GRID, ALLOW_LEAF, ALLOW_ORDER, MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
@@ -526,7 +527,7 @@ fn solve_simple_flex_items(
                 it.nat_w
             } else if let Some(known_w_border) = cross_known {
                 let known_w = (known_w_border - edges[0]).max(ZERO);
-                let (_, _, nat_h, bl) = measure_leaf_cached(
+                let (_, _, nat_h, bl) = measure_item_leaf(
                     tree,
                     ch,
                     src.as_ref(),
@@ -577,7 +578,7 @@ fn solve_simple_flex_items(
                     let (height, baseline) = if fit_w >= max_w {
                         (nat_h, bl)
                     } else {
-                        let (_, _, height, baseline) = measure_leaf_cached(
+                        let (_, _, height, baseline) = measure_item_leaf(
                             tree,
                             ch,
                             src.as_ref(),
@@ -657,7 +658,7 @@ fn solve_simple_flex_items(
         let g = factor(cs.flex_grow);
         if g > 0. {
             if max[a].is_some() || hyp != base {
-                cur.grow_clamped = true;
+                cur.grow_clamped += 1;
             }
             cur.grow_total += g;
         }
@@ -707,7 +708,11 @@ fn solve_simple_flex_items(
     for line in lines.iter_mut() {
         let capacity = i64::from(used_main.raw()) - line.extras;
         let free = capacity - (line.hyp_sum - line.extras);
-        if line.unmeasured || free > 0 && line.grow_total > 0. || free < 0 && line.any_shrink {
+        if line.unmeasured
+            || free > 0 && line.grow_total > 0.
+            || free < 0 && line.any_shrink
+            || m.has_image
+        {
             let items = &mut items[line.start..line.end];
             line::resolve_line(
                 line, items, capacity, m, space.env, ctx, cold, budget, depth,
@@ -718,6 +723,7 @@ fn solve_simple_flex_items(
     // Pass 3: Measure cross sizes per line (and build nested containers that weren't prebuilt).
     let mut cross_sum = 0i64;
     for (li, line) in lines.iter_mut().enumerate() {
+        proved &= !line.reads_height;
         let mut line_cross = ZERO;
         let mut main_used = 0i64;
         for idx in line.start..line.end {
@@ -1106,7 +1112,8 @@ fn solve_simple_flex_items(
                     keeps_run,
                     a,
                     b,
-                    single_line,
+                    (&*line, single_line),
+                    i64::from(used_main.raw()) - line.hyp_sum,
                     c_inner,
                     c_definite,
                     it,

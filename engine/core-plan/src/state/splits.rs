@@ -9,8 +9,10 @@
 //! page covers another: the page below leaves the flow of its outlet here too.
 use super::State;
 
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
+use core::cell::Cell;
 use exact_core::style_ir::{Display, StyleOperand, StylePropId, StyleValue};
 use exact_core::{CoreFault, SlotId, Turn};
 use exact_core_eval::routes::{
@@ -200,12 +202,19 @@ impl SavedPane {
     }
 }
 
+/// The presentation that each mounted page requests, by its visit.
+#[derive(Clone, Default)]
+pub(super) struct Requests {
+    by_visit: BTreeMap<u64, StackPresentation>,
+    /// Whether `by_visit` has changed since the host's entries were projected from it.
+    changed: Cell<bool>,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct PaneStyleState {
     pub(super) saved: BTreeMap<SlotId, SavedPane>,
-    pub(super) requests: Option<BTreeMap<u64, StackPresentation>>,
-    /// Counts the turns that changed `requests`.
-    request_changes: u32,
+    /// Present only when the plan has pages that request their presentation.
+    pub(super) requests: Option<Box<Requests>>,
     pub(super) modal_bounds: BTreeMap<u32, (i32, i32)>,
     /// Whether the router holds more than one visit, so that a page can cover another.
     deep: bool,
@@ -244,20 +253,25 @@ impl PaneStyleState {
 
 impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
     pub fn presentation_request(&self, visit: u64) -> Option<StackPresentation> {
-        self.state
-            .as_ref()?
-            .split_saved_styles
-            .requests
-            .as_ref()?
-            .get(&visit)
-            .copied()
+        self.requests()?.by_visit.get(&visit).copied()
     }
 
-    /// A count that differs once a turn has changed what a mounted page requests.
-    pub fn presentation_request_changes(&self) -> u32 {
-        self.state
-            .as_ref()
-            .map_or(0, |state| state.split_saved_styles.request_changes)
+    /// Whether a turn has changed what a mounted page requests since the host last called
+    /// `presentation_requests_projected`.
+    pub fn presentation_requests_changed(&self) -> bool {
+        self.requests()
+            .is_some_and(|requests| requests.changed.get())
+    }
+
+    pub fn presentation_requests_projected(&self) {
+        if let Some(requests) = self.requests() {
+            requests.changed.set(false);
+        }
+    }
+
+    fn requests(&self) -> Option<&Requests> {
+        let state = self.state.as_ref()?;
+        state.split_saved_styles.requests.as_deref()
     }
 
     fn ignored_edges(&self, slot: SlotId) -> u8 {
@@ -743,7 +757,7 @@ pub(super) fn route_columns(
         PropId::NavigationSplit as u16,
         PropId::NavigationPresentation as u16,
     );
-    if let Some(map) = requests {
+    if let Some(requests) = requests {
         let mut next = BTreeMap::new();
         for &(slot, visit) in &sites.keyed {
             if let Some(text) = sites.presentations.get(&slot) {
@@ -761,10 +775,9 @@ pub(super) fn route_columns(
                 }
             }
         }
-        if *map != next {
-            *map = next;
-            let changes = &mut state.split_saved_styles.request_changes;
-            *changes = changes.wrapping_add(1);
+        if requests.by_visit != next {
+            requests.by_visit = next;
+            requests.changed.set(true);
         }
     }
     let projected = project_stacks_with_presentation_requests(
@@ -773,7 +786,7 @@ pub(super) fn route_columns(
         routes.presentations(),
         routes.splits(),
         geom,
-        |visit| requests.as_ref()?.get(&visit).copied(),
+        |visit| requests.as_ref()?.by_visit.get(&visit).copied(),
     );
     // An outlet can unmount while its modal group is still on the stack.
     let modal_bounds = &mut state.split_saved_styles.modal_bounds;

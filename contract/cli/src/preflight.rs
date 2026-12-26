@@ -289,6 +289,16 @@ impl PackageRequirements {
         module.iter().map(|row| &row.operation).chain(interface)
     }
 
+    /// Whether the package's declaration refuses the slice on the target.
+    pub(crate) fn refuses(&self, slice: &str, target: &str) -> bool {
+        let Self::Module(module) = self else {
+            return false;
+        };
+        let slice = module.slices.get(slice);
+        module.target_refusals.contains_key(target)
+            || slice.is_some_and(|slice| slice.target_refusals.contains_key(target))
+    }
+
     fn config(&self) -> &LegacyConfig {
         match self {
             Self::Module(module) => &module.config,
@@ -421,9 +431,10 @@ pub(crate) fn selected_targets<'a>(manifest: &Value, target: Option<&'a str>) ->
     )
 }
 
-/// Says that the `host` in the app's `app.json` names platforms and leaves out `target`.
-pub fn undeclared_host(app: &Path, target: &str) -> Option<String> {
-    let (manifest, ..) = Manifest::inspect(app);
+/// Says that the `host` in the `app.json` that `entry` compiles with names platforms and leaves
+/// out `target`.
+pub fn undeclared_host(entry: &Path, target: &str) -> Option<String> {
+    let (manifest, ..) = Manifest::inspect(&crate::app_root(entry).ok()?);
     let named = selected_targets(&manifest.json, None);
     (!named.is_empty() && !named.contains(&target)).then(|| {
         format!(

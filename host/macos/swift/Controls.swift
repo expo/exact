@@ -499,7 +499,7 @@ func macControlSize(_ raw: UInt32) -> NSControl.ControlSize {
 /// AppKit owns caption layout and highlighting. The enclosing control stays
 /// the only hit target, responder and accessibility element.
 final class MacButtonFace: SceneBitmapView {
-  let cell = NSButtonCell(textCell: "")
+  let cell = newMacButtonCell()
   var reported: (UInt32, UInt32, String, NSSize)?
   var selectedBezel = false
   var titleInk: ExactSceneTextColour?
@@ -525,7 +525,7 @@ final class MacButtonFace: SceneBitmapView {
   // The push bezel has a fixed height even when the button has ample space.
   // Use the cell's own metrics so a later smaller caption can restore it.
   func fitBezel() {
-    guard cell.isBordered else { return }
+    guard cell.isBordered, !fitMacStack(cell) else { return }
     if cell.bezelStyle != .push { cell.bezelStyle = .push }
     let bezel = NSRect(origin: .zero, size: cell.cellSize)
     func reachesEdge(_ rect: NSRect) -> Bool {

@@ -352,7 +352,7 @@ On Android, Back on the first screen of any tab leaves the app.
 
 On the web, Back and Forward put the page and each `scroll`, `list` or `overflow="auto"` box where the reader left it. Write `scroll-restoration="manual"` on a box that your app places itself, such as a carousel with a bound `scrollLeft`.
 
-Within the same web document, Back and Forward also return focus to the control that had it, such as the link that opened the next page. If that control is gone, hidden or disabled, focus moves to the page's first heading.
+Within the same web document, Back and Forward also return focus to the control that had it, such as the link that opened the next page. If that control is gone, hidden or disabled, focus moves to the page's first heading. An action that goes back can focus another control instead with `focus` or `selectText`, as [Sheets](#sheets) shows.
 
 To link to a part of a page, give the part an `id`, as in `h2 "Install" id="install"`, and write `link "Install" href="/guide#install"`. On a standalone web page or an embedded app with document history, the link scrolls the window and any scroll box around the part, if the part is there when the page opens. For a part that appears later, such as with its data, read `fragment(top(nav))` in the view. The page then scrolls when the part appears, unless the reader clicks, types or scrolls first.
 
@@ -464,6 +464,54 @@ Three other route options change the presentation.
 - `inspector` is a column at the trailing edge, beside the page it belongs to. macOS and iOS 26 or later show the column when that page is the second column of a `split` and the window has room. Everywhere else the route is a sheet, as with `modal`. Nest it under the route of that page.
 
 [Recipe: edit in a sheet](../../@main/contract/reference/docs/recipes/edit-sheet.md) fills a form from a row and saves it.
+
+### Return a choice from a sheet
+
+On iOS, macOS, Android, Linux and Windows, a screen can open a picker and get the person's choice back. Name the action that receives it in `push`, and pass the value to `back`:
+
+```contract
+routes nav:
+  card "/" Card:
+    decks "/decks" modal Decks
+
+component App:
+  view:
+    main width="100%" height="100%":
+      outlet
+
+component Card:
+  state deck = "Inbox"
+  action choose(name: string):
+    deck = name
+  action pick:
+    nav = push(nav, path("decks"), result=choose)
+  view:
+    button `Deck: ${deck}` press=pick testId="deck"
+
+component Decks:
+  action travel:
+    nav = back(nav, result="Travel")
+  action cancel:
+    nav = back(nav)
+  view:
+    column gap=8 padding=16:
+      h2 "Choose a deck"
+      button "Travel" press=travel testId="travel"
+      button "Cancel" press=cancel testId="cancel"
+```
+
+The screen that opened the picker gets the choice and keeps its other state. A plain `back(nav)` returns nothing. If the picker was opened by its address or an ordinary link, `back` with a `result` only goes back. The picker route can also omit `modal`.
+
+The compiler checks these rules:
+
+- Both screens are components named in `routes`, and `push` names the picker with `path(...)`.
+- The receiving action belongs to the screen that calls `push`. It takes one parameter with a type, and each of its statements assigns that screen's own state. It cannot read route parameters (path or query), injected values or route resources, even through a derive.
+- A `push` or `back` with `result` is the only statement in its action.
+- A screen can call `back` with a `result` only if some `push` to it has one. The value has the type of the receiving action's parameter, and every such `push` uses the same type (`route-result`).
+
+`exact check web` refuses `result`. For an app that also runs on the web, put the choices in a [`dialog`](interactions.md#dialogs-menus-and-sheets) on the same screen. Each button there calls the action directly, as in `button "Travel" press=choose("Travel") commandfor="decks" command="close"`.
+
+If that leaves the app with a single route, add `render=build` to it, as in `card "/" Card render=build`. Without it, `exact check web` refuses the route (`web.static-required`).
 
 ### Close, Cancel and Done with the system's words
 

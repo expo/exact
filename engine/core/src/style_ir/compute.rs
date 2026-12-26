@@ -179,7 +179,11 @@ impl StyleSite {
                     } else if let StyleValue::Rem(bits) = v {
                         style.named = column.tracks_body();
                         let resolved = range::em_length(body.points(), f32::from_bits(bits))?;
-                        StyleValue::Points(resolved.to_bits())
+                        if prop.border_width_side().is_some() {
+                            StyleValue::Factor(resolved.to_bits())
+                        } else {
+                            StyleValue::Points(resolved.to_bits())
+                        }
                     } else if let StyleValue::Inset(inset) = v {
                         if style.inset_hidden {
                             continue;

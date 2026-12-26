@@ -98,22 +98,29 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
 
-    /// A hook can evaluate write arguments outside the admitted plan.
-    pub fn needs_geometry(&self, used: &crate::Counts) -> bool {
+    /// What this turn can read from the last layout. A hook can evaluate write arguments
+    /// outside the admitted plan, so it can read all of it.
+    pub fn layout_reads(&self, plan: LayoutReads) -> LayoutReads {
         let hooked = self.state.as_ref().is_some_and(|s| s.action_hook.is_some());
-        hooked || used.contains_key("stdlib.frame") || used.contains_key("stdlib.measure")
+        LayoutReads {
+            any: plan.any || hooked,
+            langs: plan.langs || hooked,
+        }
     }
 
     /// Install each element's border box `[x, y, width, height]` and viewport override
-    /// from one publication for `measure(id)` and `frame(id)` during action evaluation.
+    /// from one publication for `measure(id)` and `frame(id)` during action evaluation, and
+    /// each element's `lang` for `langOf(id)`.
     pub fn set_action_frames(
         &mut self,
         layout: BTreeMap<String, [f64; 4]>,
         transformed: BTreeMap<String, [f64; 4]>,
+        langs: Vec<(String, Option<String>)>,
     ) {
         if let Some(state) = self.state.as_mut() {
             state.geometry_frames.frames = layout;
             state.geometry_frames.transformed = transformed;
+            state.geometry_frames.langs = langs;
         }
     }
 

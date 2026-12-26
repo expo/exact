@@ -466,7 +466,7 @@ fn build_staged(
             .map_err(|e| BuildError::new("contract-ts-grants", e.message))?
         {
             if let Some(fetch) = &mut built.fetch {
-                *fetch = export.fetch;
+                *fetch = filter_native_fetch_grants(export.fetch);
                 // These lines select the host's file sender, so only an app that names it carries them.
                 if !fetch.is_empty() && built.bundle_mjs.contains("exactBodyFrom") {
                     fetch.extend(export.files);
@@ -480,6 +480,22 @@ fn build_staged(
         }
     }
     Ok(built)
+}
+
+/// Drop web-only `net.fetch self` lines when collecting native `exact:http` grants.
+/// Native hosts have no document origin; if `self` was the only line, `fetch` becomes
+/// empty and `native.rs` refuses with the missing `net.fetch` error.
+fn filter_native_fetch_grants(lines: Vec<String>) -> Vec<String> {
+    lines
+        .into_iter()
+        .filter(|line| {
+            let mut tokens = line.split_whitespace();
+            !matches!(
+                (tokens.next(), tokens.next(), tokens.next()),
+                (Some("net.fetch"), Some("self"), None)
+            )
+        })
+        .collect()
 }
 
 pub fn build_with_default_tools(req: &BuildRequest<'_>) -> Result<BuiltBundle, BuildError> {
