@@ -1,7 +1,7 @@
 //! Declared, opt-in web replies (LLP 1016.000 and 1264.002 D4).
 use crate::events::Template;
 use crate::projection::{nodes, props};
-use crate::resource::sources::{keyed, tracks_inputs};
+use crate::resource::sources::{keyed, shares_answers, tracks_inputs};
 use crate::routes::select_template;
 use crate::{census::Census, plan::Plan};
 use base64::Engine;
@@ -18,6 +18,24 @@ pub(crate) const AUTHOR_OPTIONS: [&str; 6] = [
     "source-selection",
     "tables",
 ];
+
+/// The lines of a styled Markdown field. An author's sheet overrides the layer.
+const LINES: &str = "@layer{\
+[data-exact-editor]:empty::before{display:inline-block}\
+[data-exact-line]{--exact-bars:calc(14px*var(--exact-quote,0));\
+padding-inline-start:calc(var(--exact-bars) + 40px*var(--exact-level,0));\
+background:var(--exact-bar,none 0)/var(--exact-bars) 100% no-repeat,\
+var(--exact-rule,none) 0/100% 1px no-repeat content-box}\
+[data-exact-level]{--exact-hang:1.5em;text-indent:calc(-1*var(--exact-hang))}\
+[data-exact-line=ordered]{--exact-hang:2.5em}\
+[data-exact-line]:not([data-exact-quote])>[data-exact-marker]{opacity:.62}\
+[data-exact-marker]::after{content:'\\9';tab-size:var(--exact-hang)}\
+[data-exact-quote]{opacity:.62;--exact-bar:repeating-linear-gradient(90deg,currentColor 0 3px,transparent 3px 14px) 0}\
+[data-exact-quote]:dir(rtl){--exact-bar:repeating-linear-gradient(-90deg,currentColor 0 3px,transparent 3px 14px) 100%}\
+[data-exact-line=done]>:not([data-exact-marker]){text-decoration:line-through}\
+[data-exact-line=fence],[data-exact-line=code]{background-color:color-mix(in srgb,currentColor 8%,transparent)}\
+[data-exact-line=rule]{--exact-rule:linear-gradient(currentColor,currentColor)}\
+[data-exact-line=rule]>span{color:transparent}}";
 
 #[derive(Default, Clone)]
 pub(crate) struct Replies {
@@ -104,7 +122,11 @@ impl Replies {
     }
 
     pub fn enabled(&self) -> bool {
-        self.editor || !self.streams.is_empty() || !self.sites.is_empty()
+        self.reads() || !self.streams.is_empty()
+    }
+    /// Whether the page runs the live Markdown reader, whose Wasm its policy admits.
+    pub fn reads(&self) -> bool {
+        self.editor || !self.sites.is_empty()
     }
     pub fn streams(&self, name: StrId) -> bool {
         self.streams.contains_key(&name)
@@ -252,6 +274,10 @@ pub fn editor(plan: &Plan, site: usize, tag: &str, attrs: &mut Vec<String>) -> S
         if atoms || markup {
             attrs.push("'data-exact-editor':''".into());
         }
+        let replies = &plan.facts.replies;
+        if markup && (replies.styled || replies.upgrades()) {
+            plan.facts.part_rules.borrow_mut().insert(LINES.into());
+        }
         if plan.facts.replies.handle_sites.contains(&site) {
             return ",handles:true".into();
         }
@@ -316,7 +342,8 @@ pub(crate) fn reopen(plan: &Plan, mut runtime: String) -> Result<String, String>
     }
     let mut rows = String::new();
     for (index, row) in plan.resources.iter().enumerate() {
-        if row.args.len != 0 && plan.facts.replies.streams(row.name) {
+        let fixed = |arg| crate::bindings::settled(plan, plan.arg(arg).expr, None);
+        if plan.facts.replies.streams(row.name) && !row.args.iter().all(fixed) {
             let none = crate::resource::sources::resource(plan, row)?;
             rows.push_str(&format!("{index}:[()=>{none},{}],", row.context));
         }
@@ -352,7 +379,7 @@ fn sections(plan: &Plan, script: &str) -> String {
 /// The script that tells whether the value of a resource is current.
 pub(crate) fn current(plan: &Plan) -> String {
     let source = include_str!("current.js");
-    let source = select_template(source, "shared", plan.shares_answers());
+    let source = select_template(source, "shared", shares_answers(plan));
     select_template(&source, "stream", reads_current(plan))
 }
 
@@ -389,7 +416,7 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             replies.streams.values().any(|s| s.socket_url.is_none()),
         ));
     }
-    if replies.editor || !replies.sites.is_empty() {
+    if replies.reads() {
         let preview = replies
             .sites
             .iter()
