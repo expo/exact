@@ -48,6 +48,23 @@ final class Observe: XCTestCase {
     app.typeKey(XCUIKeyboardKey.upArrow, modifierFlags: [])
     expect("Box x|y|ArrowUp|")
     expect("Log")
+    // An element that hears only the release takes the focus as well.
+    point("release-box").tap()
+    press("b")
+    expect("Up b|")
+    point("release-canvas").tap()
+    press("c")
+    expect("Up b|c|")
+    // A focused canvas leaves a shake to the button with Command-Z.
+    point("terminal").tap()
+    press("q")
+    expect("Log q|")
+    CFNotificationCenterPostNotification(
+      CFNotificationCenterGetDarwinNotifyCenter(),
+      CFNotificationName("com.apple.UIKit.SimulatorShake" as CFString), nil, nil, true)
+    XCTAssertTrue(app.alerts["Clear"].waitForExistence(timeout: 5), app.debugDescription)
+    app.alerts.buttons["Undo"].tap()
+    expect("Log")
   }
 
   @MainActor func testSoftwareKeys() {

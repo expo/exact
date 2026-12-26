@@ -187,6 +187,7 @@ mod stack_depth;
 mod stale_answer;
 mod static_data_pages;
 mod status_bar;
+mod status_place;
 mod stepper;
 mod style_hosts;
 mod style_snapshot;

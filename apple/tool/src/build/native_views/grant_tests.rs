@@ -415,6 +415,44 @@ component App:
 }
 
 #[test]
+fn the_granted_service_types_reach_the_property_list_and_are_pinned() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let speakers = root().join("modules/packages/local-network/tests/speakers");
+    let entry = app.join("app.contract");
+    fs::copy(speakers.join("app.contract"), &entry).unwrap();
+    let written = fs::read_to_string(speakers.join("app.json")).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_str(&written).unwrap();
+    fs::write(app.join("app.json"), &written).unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let build = |manifest: &serde_json::Value| {
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        ios(&plan, app).unwrap()
+    };
+    let mut keys = std::collections::BTreeMap::from([(
+        "NSBonjourServices".to_string(),
+        serde_json::json!(["_own._tcp", "_speaker._tcp"]),
+    )]);
+    let first = build(&manifest);
+    first.list_service_types(&mut keys);
+    let all = serde_json::json!(["_light._udp", "_own._tcp", "_speaker._tcp"]);
+    assert_eq!(keys["NSBonjourServices"], all);
+    let text = &first.purposes["NSLocalNetworkUsageDescription"];
+    assert_eq!(text, "Finds the speakers in your home.");
+
+    manifest["grants"].as_array_mut().unwrap().pop();
+    let fewer = build(&manifest);
+    assert!(
+        first.receipt.is_some() && first.receipt != fewer.receipt,
+        "an update could add a type"
+    );
+}
+
+#[test]
 fn passkeys_name_their_domain_in_the_entitlements_and_pin_it() {
     use exact_module_schema::local::passkeys;
     let dir = tempfile::tempdir().unwrap();

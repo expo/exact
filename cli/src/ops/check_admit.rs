@@ -468,6 +468,11 @@ pub(super) fn push_admission_missing(
         })) {
             let hint = "Keep `user-select=\"text\"` and put the action on a separate button on iOS. macOS and the web support both on the same paragraph.";
             (format!("On iOS, a context menu (`contextmenu` or `contextPopover`) and `user-select=\"text\"` need the same long press to open the context menu and the edit menu. {hint}"), Some(hint.into()))
+        } else if let Some(refusal) = (key == "theme.contextual")
+            .then(|| exact_core_plan::modes::refusal(ctx.plan))
+            .flatten()
+        {
+            (refusal, None)
         } else {
             let hint = guidance_for(key, count, sites).or_else(|| binding_repair(key).map(String::from));
             let mut msg = format!("{host} host does not admit `{key}` ({uses})");

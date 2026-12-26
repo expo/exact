@@ -202,13 +202,15 @@ fn needs_ink_edges(plan: &Plan, mounts: &Mounts) -> bool {
     })
 }
 
+/// `reload` is the host of a plan that can change. It has images and hover only if it links them.
 pub(super) fn text_sources(
     sources: &mut Vec<PathBuf>,
     text_styles: bool,
     typography: bool,
     plan: &Plan,
-    reloadable: bool,
+    reload: Option<&swift_hooks::SwiftHooks>,
 ) -> (bool, bool) {
+    let reloadable = reload.is_some();
     if text_styles {
         let sizing = swift(typography, "TextMeasureTypography", "TextMeasureLabel");
         let measuring = ["TextStyle", "TextMeasurement", "FittingWidth", sizing];
@@ -218,7 +220,7 @@ pub(super) fn text_sources(
     let mounts = Mounts::new(plan, &mut cache);
     let pressed = exact_core_plan::atom_press(plan);
     let rooms = reloadable || exact_core_plan::pads_runs(plan);
-    let symbols = reloadable || exact_core_plan::symbol_runs(plan);
+    let symbols = reload.is_some_and(|h| h.images) || exact_core_plan::symbol_runs(plan);
     if typography {
         let markdown = reloadable || selection::markdown_labels(plan);
         let trim = reloadable || plan.bindings.iter().any(|b| b.is_style(TextBoxTrim));
@@ -242,8 +244,12 @@ pub(super) fn text_sources(
         sources.swift(trim, "swift/TextBox");
         sources.swift(reloadable || selection::line_room(plan), "fonts/LineRoom");
     }
-    let hovered = reloadable || selection::appkit::hovered_runs(plan);
-    let inline = hovered || symbols || pressed || exact_core_link::plan_uses_inline_controls(plan);
+    let hovered = reload.is_some_and(|h| h.hover) || selection::appkit::hovered_runs(plan);
+    let inline = reloadable
+        || hovered
+        || symbols
+        || pressed
+        || exact_core_link::plan_uses_inline_controls(plan);
     let text = exact_schema::NodeType::Text as u8;
     let standalone = reloadable
         || plan.nodes.iter().any(|node| {

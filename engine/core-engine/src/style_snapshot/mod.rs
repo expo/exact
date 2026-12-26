@@ -212,6 +212,8 @@ pub(super) struct EvalState {
     pub(super) mutation_failures: Vec<Value>,
     pub(super) routes: Option<Rc<Routes>>,
     pub(super) now_ms: f64,
+    /// The mode of the window, as the tuple that a token's slices count.
+    pub(super) mode: u32,
     pub(super) index: Rc<PlanIndex>,
     pub(super) cached_derives: RefCell<Vec<Option<Value>>>,
     scratch: RefCell<Vec<Scratch>>,
@@ -234,6 +236,7 @@ impl EvalState {
             mutation_failures: vec![Value::NONE; plan.mutations.len()],
             routes,
             now_ms,
+            mode: 0,
             index: Rc::clone(index),
             cached_derives: RefCell::new(vec![None; plan.derives.len()]),
             scratch: RefCell::new(Vec::new()),
@@ -921,6 +924,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .then(|| Routes::for_window(authored, self.window.rooted).map(Rc::new))
             .transpose()?;
         let mut eval = EvalState::new(&index, routes, session.now());
+        eval.mode = session.mode();
         for (i, slot) in eval.slots.iter_mut().enumerate() {
             *slot = session.slot(SlotsId(i as u32)).cloned().unwrap_or_default();
         }

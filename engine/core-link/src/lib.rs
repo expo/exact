@@ -133,6 +133,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         shared_derives: exact_core_eval::shares(plan),
         run_room: exact_core_plan::pads_runs(plan),
         text_language: exact_core_plan::text_language(plan),
+        theme_modes: !plan.axes.is_empty(),
     }
 }
 
@@ -333,6 +334,9 @@ fn link_product<const EMIT: bool>(
     }
     if reach == Reach::Development || exact_core_plan::text_language(p) {
         out.push_str(exact_plan::code_links::TEXT_LANGUAGE);
+    }
+    if any || !p.axes.is_empty() {
+        out.push_str(exact_plan::code_links::THEME_MODES);
     }
     let labels = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
     if labels && (reach == Reach::Development || exact_core_plan::pads_runs(p)) {
@@ -632,9 +636,15 @@ fn link_product<const EMIT: bool>(
         }
         own += &atoms::field(p)?;
     }
-    if !own.is_empty() {
+    let placed =
+        host == AdmissionHost::AppKit && plan::native_tables::plan_uses_menu_placement(p, "status");
+    if !own.is_empty() || placed {
         let base = if panels { "TAB_COLUMNS" } else { "COLUMNS" };
-        own = format!("Some(&exact_core_plan::ColumnLink {{ {own}..exact_core_plan::{base} }})");
+        own = format!("exact_core_plan::ColumnLink {{ {own}..exact_core_plan::{base} }}");
+        own = match placed {
+            true => format!("Some(&const {{ {own}.with_status_items() }})"),
+            false => format!("Some(&{own})"),
+        };
     }
     let columns = match (columns, panels) {
         _ if !own.is_empty() => own.as_str(),

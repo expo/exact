@@ -66,7 +66,7 @@ pub fn needs_gestures(plan: &Plan) -> bool {
 pub fn uses_ime(plan: &Plan) -> bool {
     use exact_core_plan::vocab::NodeType::TextInput;
     plan.nodes.iter().any(|n| n.node_type == TextInput as u8)
-        || exact_core_plan::canvas_keyboard(plan)
+        || exact_core_plan::canvas_keyboard(plan, &[exact_plan::EventKind::Key])
 }
 
 pub fn reads_viewport_scheme(plan: &Plan) -> bool {
