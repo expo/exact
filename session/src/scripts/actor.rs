@@ -1,11 +1,10 @@
 //! The session actor of `app.ts` (LLP 1192 D1) in a test. It keeps its module between calls, on
 //! the thread that also runs the other functions, so one of those keeps it waiting as on a
 //! device. A request belongs to the actor and outlives the call that made it.
-use super::{failed, HttpRequest, HttpTransport, Local, Reply, Step, Transport};
-use exact_engine_api::Kind;
+use super::{HttpRequest, HttpTransport, Local, Reply, Step, Transport};
 use exact_js_api::{EngineConfig, ExecutionMode};
 use exact_js_ibex::actor::http::{Fetch, FetchReply};
-use exact_js_ibex::{carrier::HostlessCarrier, IbexActorRuntime};
+use exact_js_ibex::{IbexActorRuntime, IbexAppCarrier};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver, SyncSender};
 use std::sync::Arc;
@@ -13,7 +12,6 @@ use std::sync::Arc;
 pub(super) enum Input {
     Call {
         key: u64,
-        kind: Kind,
         source: String,
         args: Vec<u8>,
     },
@@ -53,25 +51,19 @@ impl Actor {
     }
 
     /// `local` answers a module operation at once.
-    pub fn run(&mut self, app: &HostlessCarrier, input: Input, local: Option<&Local>) -> Turn {
+    pub fn run(&mut self, app: &IbexAppCarrier, input: Input, local: Option<&Local>) -> Turn {
         let mut turn = Turn::default();
         let instance = self.vm.instance();
         match input {
-            Input::Call {
-                key, kind, source, ..
-            } if kind != Kind::OneShot && app.sends_http() => {
-                let why = "Use a one-shot call for actor HTTP";
-                turn.replies.push((key, failed(&source, why)));
-            }
-            Input::Call {
-                key, source, args, ..
-            } => match (self.vm).start_local_call(&instance, app.app(), &source, &args) {
-                Ok(ticket) => drop(self.calls.insert(ticket.id, key)),
-                Err(fault) => {
-                    let reply = Reply::Called(Err(fault.to_call_failure(&source)));
-                    turn.replies.push((key, reply));
+            Input::Call { key, source, args } => {
+                match (self.vm).start_local_call(&instance, app, &source, &args) {
+                    Ok(ticket) => drop(self.calls.insert(ticket.id, key)),
+                    Err(fault) => {
+                        let reply = Reply::Called(Err(fault.to_call_failure(&source)));
+                        turn.replies.push((key, reply));
+                    }
                 }
-            },
+            }
             Input::Fetched(reply) => self.vm.complete_fetch(reply),
             Input::Reset => self.vm.retire(),
         }

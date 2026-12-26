@@ -129,7 +129,7 @@ impl Script {
                         args,
                     } => Step::Replied(carrier.reply((&target, kind), &source, &args)),
                     Command::Actor(input) => {
-                        Step::Turned(actor.run(&carrier, input, local.as_deref()))
+                        Step::Turned(actor.run(carrier.app(), input, local.as_deref()))
                     }
                 });
             }
@@ -353,13 +353,7 @@ impl Scripts {
             let epoch = self.actor.epoch;
             (self.actor.issued).insert(call.ticket(), (epoch, source.clone()));
             self.actor.calls.insert(key, call.clone());
-            let kind = call.issued.capability.kind();
-            let input = Input::Call {
-                key,
-                kind,
-                source,
-                args,
-            };
+            let input = Input::Call { key, source, args };
             Job::Actor(Some(call), input)
         } else {
             Job::Function(call, source, args)
