@@ -444,11 +444,10 @@ impl Shapes {
             .map(|i| format!("const p{i}=s[{}];", 6 + i))
             .collect::<String>();
         let result = pick(handler.event == exact_plan::EventKind::Hover, "return ");
+        let stop = crate::active::events::stop(handler.event);
         self.function(
             Some(handler.action),
-            format!(
-                "(e,s,k){{e.stopPropagation();{result}turn(({mode_arg})=>{{{params}{body}}})}}"
-            ),
+            format!("(e,s,k){{{stop}{result}turn(({mode_arg})=>{{{params}{body}}})}}"),
         )
     }
     // A shared row receives the site record, the instance key and the ordered
