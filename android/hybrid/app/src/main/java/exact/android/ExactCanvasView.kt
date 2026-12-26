@@ -868,13 +868,13 @@ class ExactCanvasView(
                 if (INLINE_ATOMS) layAtoms(node, it)
                 primitives.overflows(scene, node, it, ink())
             }, drawGlyphs = {
-                scene.tier2.draw(canvas, scene, node, density, isDarkMode)
+                scene.tier2.draw(canvas, scene, node, density, isDarkMode, this)
             }) { textWidth ->
                 when {
-                    INLINE_PARAGRAPHS && node.children.isNotEmpty() -> primitives.drawParagraph(canvas, scene, node, textWidth, ink())
+                    INLINE_PARAGRAPHS && node.children.isNotEmpty() -> primitives.drawParagraph(canvas, scene, node, textWidth, ink(), this)
                     node.text.isNotEmpty() -> {
+                        if (TEXT_SELECTION) scene.drawHighlight(this, canvas, node, shaped = false)
                         if (INLINE_ATOMS) layAtoms(node, textWidth)
-                        if (TEXT_SELECTION) scene.drawHighlight(this, canvas, node)
                         primitives.drawTextFast(canvas, node, textWidth, ink())
                     }
                 }
@@ -884,7 +884,7 @@ class ExactCanvasView(
         if (EXIT_MOTION && node.isEditable && scene.exits.recording) scene.exits.drawField(fieldHost, canvas, node)
         if (node.isScrollable) {
             // Clip the stretched viewport on the parent canvas so its corners stay fixed.
-            val clipSave = if (hasRadius && node.clipEnabled) {
+            val clipSave = if (hasRadius && (node.clipEnabled || EXIT_MOTION && scene.exits.cuts(node))) {
                 canvas.save().also { primitives.clipChildren(canvas, node, wPx, hPx, hasRadius) }
             } else -1
             // A box inside the list is recorded unstretched, as the stretch moves its blur with it.
@@ -916,7 +916,7 @@ class ExactCanvasView(
             if (clipSave >= 0) canvas.restoreToCount(clipSave)
             if (more) postInvalidateOnAnimation()
         } else if ((node.children.isNotEmpty() || EXIT_MOTION && scene.exits.holds(node.id)) && node.kind != KIND_SVG) {
-            val clipSave = if (node.clipEnabled) {
+            val clipSave = if (node.clipEnabled || EXIT_MOTION && scene.exits.cuts(node)) {
                 canvas.save().also { primitives.clipChildren(canvas, node, wPx, hPx, hasRadius) }
             } else -1
             drawChildren(

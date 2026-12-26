@@ -637,6 +637,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("TextLanguageStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollClipStubKt.class")).unwrap();
     fs::remove_file(android.join("TextSelectionStubKt.class")).unwrap();
+    fs::remove_file(android.join("ShapedSelectionStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactControlsStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactFrameHostStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactFrameHost.class")).unwrap();
@@ -678,6 +679,7 @@ object PlainStubParityTest {
                 "trackToggle",
                 "SliderStubKt",
                 "TextSelectionStubKt",
+                "ShapedSelectionStubKt",
                 "ContextPressStubKt",
                 "startActionMode",
                 "setOnKeyListener",
