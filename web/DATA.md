@@ -165,6 +165,8 @@ A browser opens its share sheet only [shortly after a press](https://developer.m
 
 ### Offline data on the web
 
+This section covers the app's data. The site itself opens without a connection with [`"host": {"web": {"offline": true}}`](REFERENCE.md#open-without-a-connection) in `app.json`.
+
 Run `exact check web app.contract --json` in the app directory before porting a collection. The unqualified check accepts both Notes declarations. Host admission depends on where the rows live.
 
 | Target | [Local fixture](../apps/notes/fixtures/local/app.contract) (local rows) | [Notes release](../apps/notes/release/app.contract) (account rows) |
