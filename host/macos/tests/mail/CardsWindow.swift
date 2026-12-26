@@ -1,8 +1,8 @@
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
-    guard let host = sessionView, macCoreOffMain == expectsWorker else {
-      fatalError("missing cards or wrong engine")
+    guard let window, let host = sessionView, macCoreOffMain == expectsWorker else {
+      fatalError("missing card window or wrong engine")
     }
     func find(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
     func check(_ ok: Bool, _ message: @autoclosure () -> String) {
@@ -51,6 +51,7 @@ extension ExactMacAppDelegate {
     }
 
     until("the cards") { find("A review") != nil }
+    if !window.isKeyWindow { window.becomeKey() }
     let cards = ["A short story", "An essay", "A poem"]
     let closed = edge(cards[0])
     let width = view("\(cards[0])-delete").frame.width
