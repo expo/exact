@@ -61,6 +61,8 @@ fn viewport_project_covers_segments_preferences_overflow_fallback_and_refusals()
             ("anyPointer", kinds_ty),
             ("anyHover", str_ty),
             ("visualViewport", seen_ty),
+            ("differentiateWithoutColor", bool_ty),
+            ("showBorders", bool_ty),
         ],
     );
     let bad_seen = b.record("BadSeen", &[("pageTop", num)]);
@@ -85,14 +87,16 @@ fn viewport_project_covers_segments_preferences_overflow_fallback_and_refusals()
             points: [800.0, 600.0],
             safe_area: [10.0, 20.0, 30.0, 40.0],
             keyboard_height: 250.0,
-            preferences: 1 | 2 | (1 << 2) | 16 | (3 << 17) | (1 << 31),
+            preferences: 1 | 2 | (1 << 2) | 16 | (3 << 17) | (1 << 19) | (1 << 31),
             fold,
             ios_accessibility_text_size: Some(true),
         };
         let Value::Record(fields) = viewport::project(&plan, full_ty, &sample).unwrap() else {
             panic!("expected record");
         };
-        assert_eq!(fields.len(), 30);
+        assert_eq!(fields.len(), 32);
+        assert_eq!(fields[30], Value::Bool(true));
+        assert_eq!(fields[31], Value::Bool(false));
         // The tests run on a host with a mouse. A phone has only a finger.
         assert_eq!(viewport::any_input(true), ("coarse", "none"));
         assert_eq!(fields[27], Value::list(vec![Value::str("fine")]));

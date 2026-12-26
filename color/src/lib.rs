@@ -8,6 +8,7 @@
 
 pub mod calc;
 mod derived;
+pub mod dial;
 mod legacy;
 mod mix;
 mod srgb_lut;

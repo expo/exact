@@ -1239,7 +1239,8 @@ struct TextAreaProbeMain {
     s.hints[singleID] = ordinary
     check(
       host.applyTextInputHints(singleID, single) && !single.isSecureTextEntry
-        && single.autocapitalizationType == .sentences, "ordinary text traits did not return")
+        && single.autocapitalizationType == .sentences && single.smartQuotesType == .default
+        && single.smartDashesType == .default, "ordinary text traits did not return")
   }
 
   private static func checkSmartTyping(_ host: SessionView, _ s: Snapshot, _ input: TextInputView) {
@@ -1262,6 +1263,7 @@ struct TextAreaProbeMain {
   private static func checkControlledReply(
     _ host: SessionView, _ s: Snapshot, _ single: ReplyField
   ) {
+    check(single.becomeFirstResponder(), "the field did not focus for a controlled reply")
     single.forwardEdits = true
     defer { single.forwardEdits = false }
     // UIKit must see the replacement in the live editor. Only the typed keys go to the app.

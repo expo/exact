@@ -869,6 +869,7 @@ impl Turn<'_> {
             };
             text.with_str(|text| match text {
                 "collapsed" => Some(0),
+                "none" | "placeholder" => None,
                 _ => (text.trim().parse::<f64>().ok())
                     .filter(|w| w.is_finite() && *w > 0.)
                     .map(|w| ((w + 0.5) as u32).max(1)),

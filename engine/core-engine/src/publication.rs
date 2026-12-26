@@ -425,7 +425,13 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let margins = extended.map(|e| e.field_margins()).unwrap_or_default();
                 crate::native::field(sides, node, margins, site, control, row, linked)?;
                 #[cfg(exact_field_decorations)]
-                crate::native::decorations::publish(sides, node, &row.properties, self.columns)?;
+                crate::native::decorations::publish(
+                    &self.plan,
+                    sides,
+                    node,
+                    &row.properties,
+                    self.columns,
+                )?;
                 #[cfg(exact_inline_atoms)]
                 self.atoms.publish_field(
                     &self.plan,
@@ -678,7 +684,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             _ => 0,
         };
         let mut listeners = 0;
-        let mut drag_start = false;
+        let mut drags = false;
         if SELECT & exact_core_plan::SCROLL_ACTIONS != 0
             && kind == Kind::Scroll
             && site.declaration != exact_core_plan::lists::VIEW
@@ -686,14 +692,15 @@ impl<const SELECT: u32> Sites<SELECT> {
             let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
             for id in declaration.handlers.iter() {
                 match self.plan.handler(id).event {
-                    exact_plan::EventKind::Scrolldragstart => drag_start = true,
+                    exact_plan::EventKind::Scrolldragstart
+                    | exact_plan::EventKind::Scrolldragend => drags = true,
                     exact_plan::EventKind::Scroll => listeners |= exact_scene::flag::SCROLLCHANGES,
                     exact_plan::EventKind::Scrollend => {
                         listeners |= exact_scene::flag::SCROLLCOMPLETION
                     }
                     #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
                     exact_plan::EventKind::Toggle
-                        if exact_core_plan::presentation::has_swipe(&self.plan, &declaration) =>
+                        if exact_core_plan::swipes::has_swipe(&self.plan, &declaration) =>
                     {
                         listeners |= exact_scene::flag::SCROLLCOMPLETION
                     }
@@ -884,7 +891,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 sides,
                 &host,
                 site.clips,
-                drag_start,
+                drags,
                 extended,
                 &item,
                 computed_style.as_deref(),

@@ -41,6 +41,9 @@ pub(crate) struct Asked {
     /// The size is 0 if it shrank none.
     #[cfg(exact_text_fit)]
     pub shrunk: Cell<[i32; 2]>,
+    /// The height of the settled box in 1/64 px, for the next measurement alone.
+    #[cfg(exact_text_fit)]
+    pub height: Cell<Option<i32>>,
 }
 
 pub(crate) struct CoreLeaf {
@@ -321,6 +324,8 @@ impl CoreLeaf {
                 m.has_natural_size = natural.is_some();
                 if native {
                     m.contributions[0].min_content = LayoutUnit::ZERO;
+                    let reported = self.extras.as_ref().and_then(|e| e.native_baseline);
+                    m.baseline = reported.map(|b| b.min(m.size[1]));
                 }
                 m.ratio = self.ratio();
                 return Ok(m);
@@ -635,8 +640,19 @@ impl super::CoreLayoutDriver {
             self.asked.clone(),
         );
         leaf.set_authored_ratio(style);
+        if cfg!(any(not(exact_core_product), exact_native)) && kind == LayoutKind::NativeView {
+            if let Some(extras) = &mut leaf.extras {
+                let meta = self.nodes.find(&super::slot_key(id));
+                extras.native_baseline = meta.and_then(|meta| meta.native_baseline);
+            }
+        }
         if let Some(runs) = self.text_runs.get(&id).filter(|_| label) {
             let typography = self.typography.and_then(|_| style.measurement_typography());
+            #[cfg(exact_text_fit)]
+            let leaf = match fit::shrinking(leaf, typography, Some(runs.clone()), style) {
+                Ok(shrinking) => return shrinking,
+                Err(leaf) => leaf,
+            };
             Rc::new(TypographicLeaf {
                 base: leaf,
                 typography,

@@ -420,19 +420,150 @@ fn a_divider_moves_beside_a_visit_that_asks_for_its_width() {
 /// The web's test of the same name expects these widths too.
 #[test]
 fn two_panes_share_the_room_for_the_widths_they_ask_for() {
-    let source = VISITS.replace(
-        r#"e.name == "home" && e.id != 0 ? "180""#,
-        r#"e.name == "home" ? "700""#,
-    );
-    for (bounds, expected) in [
-        ("", [700, 323, 1]),
-        (" minPane=200 maxPane=400", [400, 384, 240]),
+    for (asked, split, expected) in [
+        ("700", "width=320", [700, 323, 1]),
+        ("700", "width=320 minPane=200 maxPane=400", [400, 384, 240]),
+        ("none", "width=599", [599, 424, 1]),
     ] {
-        let mut h = beside(&source.replace("width=320", &format!("width=320{bounds}")));
+        let source = VISITS.replace("width=320", split).replace(
+            r#"e.name == "home" && e.id != 0 ? "180""#,
+            &format!(r#"e.name == "home" ? "{asked}""#),
+        );
+        let mut h = beside(&source);
         for target in ["home-1", "detail-2"] {
             h.apply(&Op::Press(target));
             h.apply(&Op::Present);
         }
         assert_eq!(columns(&mut h), expected);
     }
+}
+
+/// `splitCollapsed` says whether the window has room for the split, not whether the app shows
+/// the column.
+#[test]
+fn a_pane_that_collapses_itself_leaves_split_collapsed_alone() {
+    let source = SIDEBAR.replace(
+        "button \"Sidebar\"",
+        "text (splitCollapsed(nav, \"home\") ? \"narrow\" : \"wide\") testId=\"room\"\n            button \"Sidebar\"",
+    );
+    let plan = contract::compile(&source).unwrap();
+    let inputs = test_host(Viewport {
+        width: 320.,
+        height: 640.,
+        font: 16.,
+    });
+    let links = exact_core_link::development(&plan, inputs.column, false);
+    let mut h = Host::new(&contract::compile(SIDEBAR).unwrap());
+    h.engine = CoreEngine::selected(&plan, 7, inputs, links).unwrap();
+    let mut h = wide_detail(h);
+    let mut seen = Vec::new();
+    for (width, press) in [(1024., true), (1024., true), (500., false), (1024., true)] {
+        h.engine.resize(Viewport {
+            width,
+            height: 768.,
+            font: 16.,
+        });
+        if press {
+            h.apply(&Op::Press("turn"));
+        }
+        let columns = columns(&mut h).len();
+        let room = h.node("room");
+        seen.push((
+            columns,
+            h.scene.row::<exact_scene::Text>(room).unwrap().1.clone(),
+        ));
+    }
+    let expected = [(1, "wide"), (2, "wide"), (1, "narrow"), (1, "wide")];
+    assert_eq!(seen, expected.map(|(n, room)| (n, room.to_owned())));
+}
+
+/// An app whose panes only decline the split, or mark its empty side, keeps no requests to
+/// compare on each turn.
+#[test]
+fn only_a_pane_that_asks_for_a_width_has_its_request_kept() {
+    let page = r#"(e.name == "home" && e.id != 0 ? "180" : "none")"#;
+    for (value, kept) in [
+        (r#""none""#, false),
+        (r#""280""#, true),
+        (r#""collapsed""#, true),
+        (page, true),
+    ] {
+        let source = VISITS
+            .replace(r#" navigationSplit="102""#, "")
+            .replace(page, value);
+        let h = beside(&source);
+        let session = h.engine.session.as_ref().unwrap();
+        let (routes, _) = session.route().unwrap();
+        assert_eq!(
+            session.split_panes(routes).requests.is_some(),
+            kept,
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn a_terminal_that_refreshes_or_reloads_keeps_the_columns_its_pane_asks_for() {
+    let source = SIDEBAR
+        .replace(
+            "component App:",
+            "source load() -> Delivery:\n  url \"https://split.example/\"\ncomponent App:",
+        )
+        .replace(
+            "exactDelivery() as shape Delivery",
+            "load() as shape Delivery else empty(staged=false)",
+        )
+        .replace("  resource page = exactPage() as shape Page\n", "")
+        .replace(
+            r#"page.visibilityState == "hidden" || delivery.staged"#,
+            "pending(delivery) && size == 0",
+        );
+    let plan = contract::compile(&source).unwrap();
+    let inputs = test_host(Viewport {
+        width: 1024.,
+        height: 768.,
+        font: 16.,
+    });
+    let mut h = Host::new(&plan);
+    let links = exact_core_link::terminal();
+    h.engine = CoreEngine::open_terminal(plan.clone(), 7, inputs.platform, inputs.viewport, links)
+        .unwrap();
+    let boot = h
+        .engine
+        .open_terminal_with_surface("/detail", Default::default())
+        .unwrap();
+    assert!(
+        !h.engine.requests_changed(),
+        "the entries follow the first request"
+    );
+    assert_eq!(columns(&mut h), [1024]);
+    let work = h.engine.take_work().remove(0);
+    let reply = exact_engine_api::Reply::Response {
+        status: 200,
+        headers: Vec::new(),
+        body: r#"{"staged":false}"#.into(),
+    };
+    h.engine.deliver(&work.capability, reply);
+    assert_eq!(columns(&mut h), [320, 704]);
+
+    assert_eq!(h.engine.refresh_terminal_sources(&["load"]), Ok(true));
+    assert!(h.engine.view.status.routed());
+    assert_eq!(columns(&mut h), [1024]);
+    slide(&mut h, 280.);
+    assert_eq!(columns(&mut h), [280, 744]);
+
+    let (engine, ..) = h
+        .engine
+        .reload_terminal_plan(plan, 8, &boot, Default::default())
+        .unwrap();
+    let mut reloaded = Host {
+        engine,
+        scene: Default::default(),
+        last: None,
+    };
+    assert!(
+        !reloaded.engine.requests_changed(),
+        "the entries follow the carried request"
+    );
+    assert_eq!(columns(&mut reloaded), [280, 744]);
 }

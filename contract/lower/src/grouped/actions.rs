@@ -134,9 +134,10 @@ fn ends_in(node: &Node, chevron: &impl Fn(&Node) -> bool) -> bool {
     }
 }
 
-/// Only a standard destination gets an implied accessory. Custom rows keep
-/// their authored layout, including any conditional disclosure.
-pub(super) fn setting_row(cx: Option<&crate::cx::LowerCx>, node: &Node) -> Option<Node> {
+/// Only a standard destination gets an implied accessory: a title, or the title and value of a
+/// `dl`. Custom rows keep their authored layout, including any conditional disclosure.
+pub(super) fn setting_row(class: super::ClassRows<'_>, node: &Node) -> Option<Node> {
+    let cx = class.cx;
     use contract_syntax::{Attr, Expr};
     let Node::Element {
         tag,
@@ -150,8 +151,9 @@ pub(super) fn setting_row(cx: Option<&crate::cx::LowerCx>, node: &Node) -> Optio
         return None;
     };
     let span = *span;
-    let disclosure =
-        tag == "link" && attrs.iter().any(|a| a.name == "href") && action_cell(cx, children);
+    let disclosure = tag == "link"
+        && attrs.iter().any(|a| a.name == "href")
+        && (action_cell(cx, children) || super::pair::ends(node, class));
     let setting = tag == "label"
         || (tag == "row"
             && children

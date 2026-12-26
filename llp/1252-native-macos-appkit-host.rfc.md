@@ -682,8 +682,12 @@ name. When a draft turns Close into Cancel, put one button in each arm
 of an `if`. In a header that is not the navigation bar, the buttons are
 drawn on the page, and one without a title would be empty. So the role
 needs the same proof as `requires="navigation-bar"`, in an app that
-declares `routes`. Other hosts have no system words for a toolbar button
-and refuse the role by name.
+declares `routes`. Other hosts have no system words for a toolbar button.
+There the button is an ordinary one with its own title, or with the
+words of `-exact-fallback-title`. A role with neither is refused by
+name. The fallback is an attribute of its own because a title would
+replace UIKit’s symbol. It never reaches the Apple plan, and an
+`aria-label` never becomes a visible title.
 
 #### Search in a native header
 
@@ -1831,6 +1835,20 @@ A read of `exactViewport().screenReader` selects the window preference report,
 so an account collection refuses it like any other viewport read.
 Sample `NSWorkspace.isVoiceOverEnabled` before opening and observe changes at
 a fixed size. Geometry reports preserve the last known value.
+
+The same report carries the display settings: Reduce Motion, Reduce
+Transparency, Increase Contrast and Differentiate Without Color from
+`NSWorkspace`, and Show Borders from `AccessibilitySettings` on macOS 26.1 and
+later. Report only the settings that the app reads. The first four share one
+notification, so one observer serves them. An app that reads none links no
+observer. Their values are independent: a change of one keeps the others, the
+colour scheme and the screen reader. Check them with
+`appkit_reports_each_display_setting_that_the_app_reads`.
+
+While Show Borders is on, give each card of grouped rows an outline in a layer
+of its own. A card of one row has no separator to extend, and an outline must
+not move a row or repeat a separator. Check cards of one and several rows with
+`grouped_card_lines_follow_visible_rows_and_author_edges`.
 
 When VoiceOver runs, compare visible text in live regions after each accepted
 revision. A new region establishes a baseline, except that an alert inserted

@@ -82,7 +82,10 @@ internal class ReminderProvider(private val declared: List<ReminderChannel> = em
         group: String?,
         groupSummary: Boolean?,
         requestPermission: Boolean?,
+        at: Double?,
+        daily: String?,
     ) {
+        require(at == null && daily == null) { "Android shows a reminder when the call runs" }
         require(id.isNotBlank()) { "Use a reminder id that is not blank" }
         require(tapUrl?.startsWith("/") != false) { "Use a path of the app for tapUrl" }
         require(group?.isNotBlank() != false) { "Use a group that is not blank" }

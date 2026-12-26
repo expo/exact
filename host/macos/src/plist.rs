@@ -74,7 +74,9 @@ pub(crate) fn render_plan_plist(
             string_entry(&mut menus, key, value);
         }
     }
-    render(config, has_bundled_fonts, &menus)
+    let mut config = config.clone();
+    packages.list_service_types(&mut config.info_keys);
+    render(&config, has_bundled_fonts, &menus)
 }
 
 fn render(config: &MacosAppConfig, has_bundled_fonts: bool, menus: &str) -> Result<String, String> {

@@ -249,7 +249,7 @@ fn a_top_level_const_can_read_the_consts_above_it() {
             .build(&parsed.program)
             .semantic;
         let link = |_: &str, _: Vec<String>| Ok("./m1.mjs".to_owned());
-        transpile_and_admit(&semantic, GrantedCapabilities::default(), link, None).map(|m| m.0)
+        transpile_and_admit(&semantic, Default::default(), link, None).map(|m| m.0)
     };
     let source = "const A = 40;\nexport const B = 7500, C = A * B;\nexport const D = Object.freeze({c: C, d: `${A}`});";
     assert!(admit(source).unwrap().contains("C = A * B"));
@@ -266,4 +266,57 @@ fn a_top_level_const_can_read_the_consts_above_it() {
     }
     let refused = admit("export const A = [1];\nexport const C = A;").unwrap_err();
     assert!(refused.contains("mutable collection"), "{refused}");
+}
+
+#[test]
+fn seeded_grants_take_the_same_expressions_as_every_other_host() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+    write("app.json", r#"{"app":{"id":"example.now","name":"Now"}}"#);
+    write(
+        "app.contract",
+        "component App:\n  resource at = now() as shape number\n  view:\n    text \"Demo\"\n",
+    );
+    let plan = contract::compile_path(&root.join("app.contract")).unwrap();
+    let mut admit = |constants: &str| {
+        let source =
+            format!("{constants}\nexport function now(): number {{ return Date.now(); }}\n");
+        write("app.ts", &source);
+        prepare(
+            &root,
+            &root.join("app.ts"),
+            source.into(),
+            &["now".into()],
+            &plan,
+            &mut |p| p.canonicalize(),
+            None,
+        )
+        .map(|_| ())
+        .map_err(|refused| match refused {
+            Refused::App(why) => why,
+            Refused::Tools(error) => error.to_string(),
+        })
+    };
+    for constants in [
+        "export const grants = [\"clock\", \"crypto.random\"].join(\"\\n\");",
+        "const api = \"https://a.test\";\nexport const grants = `clock\\n` + [`net.fetch ${api}`].join();",
+        "export const grants = [\"clock\"].join();\nconst again = grants;",
+    ] {
+        assert_eq!(admit(constants), Ok(()), "{constants}");
+    }
+    // No other constant can call `join`, and one that `grants` names is no exception.
+    for (constants, reason) in [
+        (
+            "export const lines = [\"clock\"].join();",
+            "stateful initializer",
+        ),
+        (
+            "const lines = [\"clock\"].join();\nexport const grants = lines;",
+            "standalone export const",
+        ),
+    ] {
+        let refused = admit(constants).unwrap_err();
+        assert!(refused.contains(reason), "{constants}: {refused}");
+    }
 }

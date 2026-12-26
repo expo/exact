@@ -116,6 +116,19 @@ keptPersist(0, req1, {{ status: 200, body: JSON.stringify({{ title: 'A' }}), cc:
 keptPersist(0, req1, {{ status: 200, body: JSON.stringify({{ title: 'Star' }}), cc: 'max-age=60', vary: 'Accept, *' }});
 if (store.has(keptKey(0, req1))) throw Error('Vary: * failed to scrub stale entry');
 
+// A refusal removes the entry of its request and shows the first value again.
+keptPersist(0, req1, {{ status: 200, body: JSON.stringify({{ title: 'Mens' }}), cc: '', vary: '' }});
+keptPersist(0, req2, {{ status: 200, body: JSON.stringify({{ title: 'Womens' }}), cc: '', vary: '' }});
+const refused = {{ value: ['first'], answered: 'mens', decode: v => [v.title] }};
+keptHydrate(0, refused, req1);
+keptRefuse(0, req1, refused);
+if (refused.value[0] !== 'first' || refused.answered !== null) throw Error('a refused answer still shows');
+if (store.has(keptKey(0, req1)) || !store.has(keptKey(0, req2))) throw Error('a refusal must remove its own entry');
+const excluded = {{ value: ['other'] }};
+keptHydrate(1, excluded, req1);
+keptRefuse(1, req1, excluded);
+if (excluded.value[0] !== 'other') throw Error('a refusal changed an excluded resource');
+
 // B4: Stale plan digest eviction & 512 KiB total quota cap + 256 KiB single-entry cap.
 store.set('exact:kept:v1:000000000000:0:deadbeef', JSON.stringify({{ t: 1, b: '{{}}' }}));
 keptPersist(0, req1, {{ status: 200, body: 'x'.repeat(262145), cc: '', vary: '' }});

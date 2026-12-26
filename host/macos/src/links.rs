@@ -274,7 +274,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     ]);
     swift_sources!(swift; selected.selection_actions => [
         include_str!("../swift/SelectionActions.swift")
-    ]);
+    ] else "@inline(__always) func macMenuOnly(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }\n");
     crate::links_desktop::emit_selection(selected, &mut swift);
     swift_sources!(swift; selected.growing_textarea => [include_str!("../swift/GrowingEditor.swift")]);
     emit_field_and_tier2_links(selected, &mut swift);
@@ -1129,7 +1129,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
             "for row in revision.glyph_lines { set.insert(row.node) }";
         "makeMacGlyphTextView() -> NSView" => ["{ MacGlyphTextView(frame: .zero) }"], "SceneTextView(frame: .zero)";
         "isMacGlyphTextView(_ view: NSView) -> Bool" => ["{ view is MacGlyphTextView }"], "false";
-        "configureMacGlyphTextView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ pointerNone: Bool) -> Bool" => [r#"{
+        @MainActor "configureMacGlyphTextView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ pointerNone: Bool) -> Bool" => [r#"{
   guard let glyphView = view as? MacGlyphTextView else { return false }
   let ink = snapshot.textInk(id)
   var inks: [ExglWire.Ink] = []
@@ -1352,6 +1352,10 @@ func configureMacVectorView(
     case (6, let node?): vecView.setStrokeOpacity(node, CGFloat(val.stroke_opacity))
 "#),
         optional(selected.vector_dashes, r#"    case (7, let node?): vecView.setDashOffset(node, CGFloat(val.dash_offset))
+    case (8, let node?):
+      vecView.setDashes(node, row == nil ? "" : stringBytes {
+        exact_snapshot_side_text(snapshot.raw, SceneTable.vectorpaint.rawValue, UInt64(val.node), $0)
+      })
 "#),
         r#"    default: break
     }

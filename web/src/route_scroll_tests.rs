@@ -169,7 +169,7 @@ component App:
             .unwrap();
     assert!(
         emitted.contains(
-            "still=routePagesLeft?.has(page)&&page.closest('[inert]');\nif(saved||!restore&&!still)place(window,"
+            "still=routePagesLeft?.has(page)&&page.closest('[inert]')&&nav.stack.some(([id])=>id===routePageVisit);\nif(saved||!restore&&!still)place(window,"
         ),
         "expected inert document-scroller guard before place(window, left, top)"
     );

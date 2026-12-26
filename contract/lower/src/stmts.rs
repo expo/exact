@@ -282,6 +282,65 @@ impl Lowerer<'_> {
         })
     }
 
+    /// The slot that holds the person's choice to hide this split's pane.
+    pub(super) fn pane_slot(
+        &mut self,
+        call: &str,
+        split: &Expr,
+        span: Span,
+    ) -> Result<exact_plan::SlotsId, LowerError> {
+        let index = match split {
+            Expr::Str(route, _) => self.types.shapes.route_splits.get(route).copied(),
+            _ => None,
+        };
+        let Some(index) = index else {
+            let message = format!("{call} needs the literal name of a declared split");
+            return crate::error::err("type-argument", message, span);
+        };
+        if let Some(sites) = &mut self.sites {
+            sites.pane_choice.get_or_insert_with(|| (call.into(), span));
+        }
+        // The system's own controls hide any list, so one call gives every split its choice.
+        if self.b.plan().pane_slots().next().is_none() {
+            let boolean = self.ty_id(&Ty::Bool)?;
+            let shown = self.b.constant(&exact_plan::Value::Bool(false));
+            for row in 0..self.types.shapes.route_splits.len() {
+                let name = format!("{}{row}", exact_plan::Plan::PANE_HIDDEN);
+                self.b.slot(&name, boolean, shown);
+                if let Some(sites) = &mut self.sites {
+                    sites.slots.push(crate::Declared {
+                        name,
+                        span,
+                        instance: 0,
+                        component: None,
+                    });
+                }
+            }
+        }
+        let mut slots = self.b.plan().pane_slots();
+        let slot = slots.find(|(row, _)| *row == index).unwrap().1;
+        Ok(slot)
+    }
+
+    /// The panes that an action shows or hides are among its writes.
+    pub(super) fn pane_writes(
+        &mut self,
+        body: &[Stmt],
+        writes: &mut Vec<exact_plan::SlotsId>,
+    ) -> Result<(), LowerError> {
+        let calls = std::cell::RefCell::new(Vec::new());
+        contract_syntax::inline::any_command(body, &|name, args| {
+            if let ("showPane" | "hidePane", [split]) = (name, args) {
+                calls.borrow_mut().push((name.to_owned(), split.clone()));
+            }
+            false
+        });
+        for (name, split) in calls.into_inner() {
+            writes.push(self.pane_slot(&name, &split, split.span())?);
+        }
+        Ok(())
+    }
+
     /// Unit effects share a private receiver. Parallel mode preserves
     /// multiple sends in one turn, even to the same operation.
     pub(crate) fn local_write(
@@ -520,6 +579,12 @@ impl Lowerer<'_> {
                     expr::compile_or_none(self, asm, Some(arg), scope, locals)?;
                 }
                 self.emit_command(asm, action, name, flat.len(), *span)?;
+            }
+            Stmt::Command { name, args, span }
+                if matches!(name.as_str(), "showPane" | "hidePane") =>
+            {
+                let slot = self.pane_slot(name, &args[0], *span)?;
+                asm.bool(name == "hidePane").store_slot(slot);
             }
             Stmt::Command { name, args, span } if name == "sendGameMessage" => {
                 let [surface, topic, payload, rest @ ..] = args.as_slice() else {

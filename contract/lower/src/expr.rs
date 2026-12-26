@@ -684,6 +684,10 @@ fn compile_call(
         asm.field(0);
         return Ok(Ty::Bool);
     }
+    if let ("paneHidden", false, [_, split]) = (name, l.fns.contains_key(name), args) {
+        asm.load_slot(l.pane_slot(name, split, span)?);
+        return Ok(Ty::Bool);
+    }
     if name == "path" && !l.fns.contains_key(name) {
         return l.compile_path(asm, args, span, scope, locals);
     }
@@ -941,6 +945,10 @@ fn compile_call(
         l.format_fields.file_sizes |= f == Stdlib::FormatNumber
             && matches!(args.get(1), Some(Expr::Str(style, _)) if style == "file");
         l.push_format_locale(asm)?;
+    }
+    if f == Stdlib::Graphemes {
+        // The plan's check of the call reads this row.
+        l.ty_id(&Ty::from_roster(f.returns()))?;
     }
     asm.call(f);
     while *locals > base {

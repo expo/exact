@@ -464,6 +464,20 @@ fn network_changes_tell_a_reconnect_from_no_change_and_end_with_their_reader() {
 
 #[test]
 #[ignore = "needs the macOS SDK"]
+fn a_search_follows_the_services_and_leaves_nothing_behind() {
+    let package = modules_root().join("packages/local-network");
+    mac_probe(
+        "local-network",
+        &exact_pkg_local_network::schema(),
+        &[
+            package.join("swift/LocalNetwork.swift"),
+            package.join("tests/Search.swift"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "needs the macOS SDK"]
 fn a_passkey_ceremony_answers_in_webauthn_json() {
     let package = modules_root().join("packages/passkeys");
     mac_probe(

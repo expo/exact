@@ -39,8 +39,13 @@ enum Seek {
 }
 
 fn physical_max(index: &SizeIndex, port: &exact_core::layout_seam::ScrollPort) -> f64 {
+    (extent(index, port) - f64::from(port.height)).max(0.0)
+}
+
+/// The height of all rows, mounted or not, and of the padding around them.
+fn extent(index: &SizeIndex, port: &exact_core::layout_seam::ScrollPort) -> f64 {
     let [top, _, bottom, _] = port.padding.map(f64::from);
-    (index.total_height() + top + bottom - f64::from(port.height)).max(0.0)
+    index.total_height() + top + bottom
 }
 
 fn row_width(port: &exact_core::layout_seam::ScrollPort) -> f64 {
@@ -725,6 +730,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let l = self.list(id)?;
         let maximum = physical_max(&l.index.borrow(), &self.core.scroll_port(id)?);
         Some((l.observed_offset, maximum))
+    }
+
+    /// The height of the content of a virtual list.
+    pub fn window_extent(&self, id: SlotId) -> Option<f64> {
+        let index = &self.list(id)?.index;
+        Some(extent(&index.borrow(), &self.core.scroll_port(id)?))
     }
 
     /// Whether a mounted row of the window was rendered again since its height was last

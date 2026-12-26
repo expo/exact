@@ -974,6 +974,18 @@ pub(crate) fn anchor_scope(plan: &Plan, id: NodesId) -> bool {
     false
 }
 
+/// CSS has no HTML attribute for `speak-as`, so a rule reads the one that carries the word.
+pub(crate) fn speech(plan: &Plan) {
+    use exact_kernel_style::PropId;
+    if crate::plan::has_prop(plan.view_bindings(), PropId::AccessibilitySpeakAs) {
+        let mut rules = plan.facts.part_rules.borrow_mut();
+        rules.extend(
+            ["normal", "spell-out", "literal-punctuation"]
+                .map(|word| format!("[data-exact-speak-as={word}]{{speak-as:{word}}}")),
+        );
+    }
+}
+
 pub(crate) fn anchors(plan: &Plan, root: &str) -> Option<String> {
     use exact_kernel_style::PropId;
     if !named_positions(plan) && !crate::plan::has_prop(plan.view_bindings(), PropId::AnchorName) {
