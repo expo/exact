@@ -400,6 +400,7 @@ pub(crate) fn project_plan<'p>(
             None,
         );
     }
+    page.cold.inert = crate::control::Inert::for_plan(plan);
     if crate::control::admission::outside(plan) {
         page.cold.leave(context.census.large);
     } else {
