@@ -1,4 +1,5 @@
-//! Copy a frame on the media callback, outside the window and engine threads.
+//! Copy a frame outside the window and engine threads: on the media callback while the video
+//! plays, on the player's worker while it is paused.
 //! The CPU painter applies the same fit, clipping and stacking as for a picture.
 use super::{AudioEvent, State};
 use display::Picture;
@@ -19,22 +20,50 @@ use windows::{
     },
 };
 
+/// The most pixels of a video, and of a copy.
+const PIXELS: u32 = 8_388_608;
+const SIDE: u32 = 8192;
+
+/// Copies a frame for one caller at a time.
+#[derive(Default)]
+pub(super) struct Reader(Mutex<Option<Readback>>);
+
+impl Reader {
+    /// The current frame, as large as `room` shows it.
+    pub fn still(&self, player: &MediaPlayer, room: (u32, u32)) -> Result<Picture> {
+        let size = dimensions(player)?;
+        let side = f64::from(SIDE) / f64::from(size.0.max(size.1));
+        let most = (f64::from(PIXELS) / f64::from(size.0 * size.1)).sqrt();
+        copy(
+            &mut self.0.lock().unwrap(),
+            player,
+            fit(size, room, most.min(side)),
+        )
+    }
+}
+
 pub(super) fn attach(
     player: &MediaPlayer,
     load: u64,
     mailbox: Arc<Mutex<State>>,
     wake: Arc<dyn Fn() + Send + Sync>,
     finish: Arc<dyn Fn(AudioEvent) + Send + Sync>,
-) -> Result<()> {
+) -> Result<Arc<Reader>> {
     player.SetIsVideoFrameServerEnabled(true)?;
     player.SetIsMuted(true)?;
-    let reader = Mutex::new(None);
+    let reader = Arc::new(Reader::default());
+    let shared = reader.clone();
     player.VideoFrameAvailable(&TypedEventHandler::<MediaPlayer, IInspectable>::new(
         move |sender, _| {
             let Some(player) = sender.as_ref() else {
                 return Ok(());
             };
-            let Ok(mut slot) = reader.try_lock() else {
+            let paused = mailbox.lock().unwrap().arrived(load);
+            if paused {
+                wake();
+                return Ok(());
+            }
+            let Ok(mut slot) = shared.0.try_lock() else {
                 return Ok(());
             };
             let state = mailbox.lock().unwrap();
@@ -43,13 +72,8 @@ pub(super) fn attach(
             }
             let epoch = state.epoch();
             drop(state);
-            let mut copy = || -> Result<Picture> {
-                if slot.is_none() {
-                    *slot = Some(Readback::open(dimensions(player)?)?);
-                }
-                slot.as_ref().unwrap().read(player)
-            };
-            let result = copy();
+            let result = dimensions(player)
+                .and_then(|size| copy(&mut slot, player, fit(size, (960, 540), 1.)));
             drop(slot);
             let mut state = mailbox.lock().unwrap();
             if epoch != state.epoch() || !state.wants_frame(load) {
@@ -70,19 +94,65 @@ pub(super) fn attach(
             Ok(())
         },
     ))?;
-    Ok(())
+    Ok(reader)
 }
 
+/// The size of the video's own frames.
 pub(super) fn dimensions(player: &MediaPlayer) -> Result<(u32, u32)> {
     let session = player.PlaybackSession()?;
     let w = session.NaturalVideoWidth()?;
     let h = session.NaturalVideoHeight()?;
-    if w == 0 || h == 0 || w > 8192 || h > 8192 || w * h > 8_388_608 {
+    if w == 0 || h == 0 || w > SIDE || h > SIDE || w * h > PIXELS {
         return Err(Error::empty());
     }
-    let scale = (960. / w as f64).min(540. / h as f64).min(1.);
-    let fit = |n| ((n as f64 * scale).round() as u32).max(1);
-    Ok((fit(w), fit(h)))
+    Ok((w, h))
+}
+
+/// The largest size of the same shape that `room` holds, up to `most` times as large.
+fn fit((w, h): (u32, u32), room: (u32, u32), most: f64) -> (u32, u32) {
+    let scale = (f64::from(room.0) / f64::from(w))
+        .min(f64::from(room.1) / f64::from(h))
+        .min(most);
+    let side = |n| ((f64::from(n) * scale).round() as u32).max(1);
+    (side(w), side(h))
+}
+
+fn copy(slot: &mut Option<Readback>, player: &MediaPlayer, size: (u32, u32)) -> Result<Picture> {
+    // The device stays when only the size changes, and goes with a copy that failed.
+    let last = match slot.take() {
+        Some(last) if (last.width, last.height) == size => last,
+        Some(last) => Readback::open(last.context, size)?,
+        None => Readback::open(context()?, size)?,
+    };
+    let picture = last.read(player)?;
+    *slot = Some(last);
+    Ok(picture)
+}
+
+fn context() -> Result<ID3D11DeviceContext> {
+    let mut context = None;
+    // SAFETY: use the default adapter and request one interface output.
+    unsafe {
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            None,
+            None,
+            Some(&mut context),
+        )?;
+    }
+    let context: ID3D11DeviceContext = context.ok_or_else(Error::empty)?;
+    // SAFETY: MediaPlayer and the copies share this device.
+    unsafe {
+        let _ = context
+            .cast::<ID3D11Multithread>()?
+            .SetMultithreadProtected(true);
+    }
+    Ok(context)
 }
 
 struct Readback {
@@ -94,31 +164,9 @@ struct Readback {
 }
 
 impl Readback {
-    fn open((width, height): (u32, u32)) -> Result<Self> {
-        let mut device = None;
-        let mut context = None;
-        // SAFETY: use the default adapter and request both interface outputs.
-        unsafe {
-            D3D11CreateDevice(
-                None,
-                D3D_DRIVER_TYPE_HARDWARE,
-                HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                None,
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                None,
-                Some(&mut context),
-            )?;
-        }
-        let device = device.ok_or_else(Error::empty)?;
-        let context = context.ok_or_else(Error::empty)?;
-        // SAFETY: MediaPlayer and the copy callback share this device.
-        unsafe {
-            let _ = context
-                .cast::<ID3D11Multithread>()?
-                .SetMultithreadProtected(true);
-        }
+    fn open(context: ID3D11DeviceContext, (width, height): (u32, u32)) -> Result<Self> {
+        // SAFETY: the context belongs to a live device.
+        let device = unsafe { context.GetDevice()? };
         let texture = |desc: D3D11_TEXTURE2D_DESC| {
             let mut output = None;
             // SAFETY: the descriptor is complete and there is no initial data.

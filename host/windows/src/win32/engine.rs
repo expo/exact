@@ -347,13 +347,11 @@ pub(super) fn engine<C: crate::Sources>(
                 if tracks.next().is_some() {
                     return Err("Windows supports one active media element.".into());
                 }
-                let video = C::VIDEO
-                    && track.is_some_and(|t| {
-                        companion
-                            .nodes
-                            .get(&t.node)
-                            .is_some_and(|meta| meta.semantic_tag.as_deref() != Some("audio"))
-                    });
+                let video = track.map(|t| t.node).filter(|node| {
+                    let meta = companion.nodes.get(node);
+                    C::VIDEO && meta.is_some_and(|m| m.semantic_tag.as_deref() != Some("audio"))
+                });
+                let video = video.map(|node| display.box_size(node));
                 let timed = C::MEDIA_TIME || C::MEDIA_RATE;
                 let admission = targets.buttons.media().filter(|_| timed);
                 let pressed = display.host.pointer_pressed();
