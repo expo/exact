@@ -36,12 +36,14 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-transform-drag-ineligible"
         | "lower-row-delete-button"
         | "lower-delete-row"
+        | "lower-byte-bound"
+        | "lower-shared-then"
         | "lower-sound-undeclared"
         | "lower-stale-answer"
         | "lower-symbol-tint"
         | "lower-unheard-failure"
         | "lower-symbol-unknown" => 0,
-        "lower-symbol-alias" | MORE => 2,
+        "lower-symbol-alias" | "lower-dialog-unnamed" | "lower-image-unnamed" | MORE => 2,
         _ => 1,
     }
 }

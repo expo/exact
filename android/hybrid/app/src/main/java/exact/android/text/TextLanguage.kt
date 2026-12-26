@@ -9,7 +9,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 internal const val TEXT_LANGUAGE = true
 
-open class LanguageNode : ContextNode() {
+open class LanguageNode : AtomNode() {
     /** The tag of the nearest `lang`, or an empty string for the system's choice. */
     var language: String = ""
 }
@@ -56,7 +56,7 @@ abstract class LanguageMeasurer {
         var at = from
         while (at < text.length) {
             val run = (text as? Spanned)?.getSpans(at, at + 1, InlineStyle::class.java)?.firstOrNull()
-            val end = if (run == null) text.length else text.getSpanEnd(run)
+            val end = (text as? Spanned)?.nextSpanTransition(at, text.length, InlineStyle::class.java) ?: text.length
             val locale = (run?.style ?: paint).textLocale
             val rules = breaks.getOrPut(locale) { Breaks(locale) }
             if (rules.text !== text) {

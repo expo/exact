@@ -36,8 +36,10 @@ open class SelectionOwner : SliderOwner() {
     internal var held: TextSelection? = null
 }
 
-/** A range of UTF-16 offsets in one text. Neither end splits a character or crosses the other. */
-internal class SelectedText private constructor(var text: String, var start: Int, var end: Int) {
+/** A range of UTF-16 offsets in one text. Neither end splits a character or an atom, or crosses the other. */
+internal class SelectedText private constructor(
+    var text: String, var start: Int, var end: Int, private val atom: ((Int) -> IntRange?)?,
+) {
     private val characters = BreakIterator.getCharacterInstance().also { it.setText(text) }
     private val wordStart: Int
     private var wordEnd: Int
@@ -49,7 +51,12 @@ internal class SelectedText private constructor(var text: String, var start: Int
         wordEnd = end
     }
 
-    private fun edge(offset: Int, back: Boolean): Int = when {
+    private fun edge(offset: Int, back: Boolean): Int {
+        if (INLINE_ATOMS) atom?.invoke(offset)?.let { return if (back) it.first else it.last }
+        return character(offset, back)
+    }
+
+    private fun character(offset: Int, back: Boolean): Int = when {
         characters.isBoundary(offset) -> offset
         back -> characters.preceding(offset)
         else -> characters.following(offset)
@@ -57,7 +64,7 @@ internal class SelectedText private constructor(var text: String, var start: Int
 
     fun move(first: Boolean, offset: Int) {
         val next = edge(offset, first)
-        if (first) start = minOf(next, characters.preceding(end)) else end = maxOf(next, characters.following(start))
+        if (first) start = minOf(next, edge(end - 1, back = true)) else end = maxOf(next, edge(start + 1, back = false))
     }
 
     /** Add what lies between the pressed word and [offset]. */
@@ -73,7 +80,10 @@ internal class SelectedText private constructor(var text: String, var start: Int
 
     /** Stay on the same characters while the text changes behind them. */
     fun follow(next: String): Boolean {
-        if (next == text) return true
+        if (next == text) {
+            if (INLINE_ATOMS) snap()
+            return true
+        }
         if (!next.regionMatches(0, text, 0, end)) return false
         text = next
         characters.setText(next)
@@ -82,15 +92,21 @@ internal class SelectedText private constructor(var text: String, var start: Int
         return true
     }
 
+    /** Another face can turn selected text into an atom. */
+    private fun snap() {
+        start = edge(start, back = true)
+        end = edge(end, back = false)
+    }
+
     override fun toString() = text.substring(start, end)
 
     companion object {
-        fun word(text: String, offset: Int): SelectedText? {
+        fun word(text: String, offset: Int, atom: ((Int) -> IntRange?)? = null): SelectedText? {
             if (offset !in text.indices) return null
             val words = BreakIterator.getWordInstance().also { it.setText(text) }
             val end = words.following(offset)
             val start = words.previous()
-            return if (text.substring(start, end).isBlank()) null else SelectedText(text, start, end)
+            return if (text.substring(start, end).isBlank()) null else SelectedText(text, start, end, atom)
         }
     }
 }
@@ -175,6 +191,7 @@ internal class TextSelection(
         }
         if (!on || turned) return null
         val edges = node.fieldHints
+        if (INLINE_ATOMS) canvas.layAtoms(node, (node.width - (edges?.left ?: 0f) - (edges?.right ?: 0f)).coerceAtLeast(0f) * density)
         var left = (edges?.left ?: 0f) * density
         var top = (edges?.top ?: 0f) * density
         val layout = canvas.primitives.linesOf(node, canvas.ink()) { x, y -> left += x; top += y }
@@ -211,8 +228,9 @@ internal class TextSelection(
         val before = at > layout.getLineStart(line) &&
             (at >= layout.getLineVisibleEnd(line) || point[0] < layout.getPrimaryHorizontal(at) != layout.isRtlCharAt(at - 1))
         // A press between two words takes the nearer one.
-        range = SelectedText.word(node.text, if (before) at - 1 else at)
-            ?: SelectedText.word(node.text, if (before) at else at - 1) ?: return
+        val atom = if (INLINE_ATOMS) node::atomAround else null
+        range = SelectedText.word(node.text, if (before) at - 1 else at, atom)
+            ?: SelectedText.word(node.text, if (before) at else at - 1, atom) ?: return
         scene.selection?.clear()
         scene.selection = this
         dragging = true
@@ -378,7 +396,7 @@ internal class TextSelection(
             redraw()
         } else {
             canvas.context.getSystemService(ClipboardManager::class.java)
-                .setPrimaryClip(ClipData.newPlainText(null, range.toString()))
+                .setPrimaryClip(ClipData.newPlainText(null, if (INLINE_ATOMS) node.atomSource(range.start, range.end) else "$range"))
             clear()
         }
         return true
@@ -394,7 +412,7 @@ internal class TextSelection(
 
 /** Remember a press on a selectable text. It selects a word unless the finger moves or lifts first. */
 internal fun SceneState.holdText(canvas: ExactCanvasView, hit: CanvasHitResult, event: MotionEvent) {
-    val node = nodes[hit.textId]?.takeIf { hit.pressableId == 0 && hit.gestures.isEmpty() && it.text.isNotBlank() } ?: return
+    val node = nodes[hit.textId]?.takeIf { (hit.pressableId == 0 || INLINE_ATOMS && hit.atom != null) && hit.gestures.isEmpty() && it.text.isNotBlank() } ?: return
     held = TextSelection(this, canvas, node, event).also(TextSelection::startWaiting)
 }
 

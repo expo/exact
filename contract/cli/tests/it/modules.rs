@@ -904,3 +904,38 @@ fn a_missing_secret_grant_is_reported_at_the_import() {
     let refused = ("secret-name-missing".into(), "app.ts".into(), 2);
     assert_eq!(secret_site(&path, None), Some(refused));
 }
+
+/// Only a module's operation takes named arguments, so a call with one names what is missing.
+#[test]
+fn an_operation_that_no_use_names_is_reported_with_the_line_to_change() {
+    let app = crate::diagnostics::App::new("module-use-missing");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"com.example.meter","name":"Meter"},"packages":["local/meter"]}"#,
+    );
+    app.write(
+        "modules/meter/module.contract",
+        "module:\n  async readMeter() -> number\n  async keepFile(name: string) -> bool\n",
+    );
+    let view = "component App:\n  mutation read as shape number\n  mutation kept as shape bool\n  action keep:\n    send kept = keepFile(name=\"a\")\n  view:\n    button \"Keep\" press=keep\n";
+    let refused = |head: &str| {
+        let path = app.write("app.contract", &format!("{head}{view}"));
+        contract::compile_path(&path).unwrap_err()
+    };
+    let other = refused("use readMeter from \"local/meter\"\n");
+    assert_eq!(other.id, "contract-use-missing", "{other}");
+    assert!(
+        other
+            .message
+            .contains("change line 1 to `use readMeter, keepFile from \"local/meter\"`"),
+        "{other}"
+    );
+    let none = refused("");
+    assert_eq!(none.id, "type-named-argument", "{none}");
+    for part in [
+        "`keepFile` is not a name of this file",
+        "`use keepFile from \"local/name\"`",
+    ] {
+        assert!(none.message.contains(part), "missing {part:?}: {none}");
+    }
+}

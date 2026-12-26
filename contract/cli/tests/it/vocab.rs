@@ -93,6 +93,7 @@ fn event_records_and_recipe_words_answer_in_one_lookup() {
         "ScrollEvent",
         "TapEvent",
         "PanEvent",
+        "HoverEvent",
         "ImageLoadEvent",
         "sequence",
         "keyframes",
@@ -100,6 +101,7 @@ fn event_records_and_recipe_words_answer_in_one_lookup() {
     for expected in [
         "TapEvent: an event record, its fields offsetX: number, offsetY: number",
         "PanEvent: an event record, its fields dx: number, dy: number, clause: number",
+        "HoverEvent: an event record, its fields x: number, y: number, width: number, height: number, pointerType: string",
         "ScrollEvent: an event record, its fields scrollLeft: number, scrollTop: number",
         "\n  `scroll=act` calls `action act(scrollLeft: number, scrollTop: number)`",
         "ImageLoadEvent: an event record, its fields naturalWidth: number, naturalHeight: number",
@@ -1336,4 +1338,23 @@ fn safe_area_concepts_are_names_and_unknown_switches_are_errors() {
         assert!(answer.contains("safe-area-inset"), "{answer}");
     }
     assert_eq!(vocab(&["--no-such-concept"]).status.code(), Some(2));
+}
+
+#[test]
+fn an_image_stands_among_the_runs_of_a_paragraph_or_of_an_element_in_it() {
+    let compile = |attributes: &str, inside: &str| {
+        contract::compile(&format!(
+            "component App\n  view\n    text{attributes}\n      text \"Uses \"\n      text\n        {inside}\n        text \"chip\"\n"
+        ))
+    };
+    compile("", "image \"symbol:star\" width=12 height=12").unwrap();
+    for (attributes, inside) in [
+        (" columns=2", "image \"symbol:star\" width=12 height=12"),
+        ("", "view"),
+    ] {
+        assert!(
+            compile(attributes, inside).is_err(),
+            "{attributes} {inside}"
+        );
+    }
 }

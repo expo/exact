@@ -17,8 +17,12 @@ final class Observe: XCTestCase {
     XCTAssertTrue(shows("Alerts on"), app.debugDescription)
     // The stepper is one adjustable element. Its right half adds a step.
     let more = CGVector(dx: 0.75, dy: 0.5)
-    app.descendants(matching: .any)["Count"].coordinate(withNormalizedOffset: more).tap()
-    XCTAssertTrue(shows("Count 2"), app.debugDescription)
+    let plus = app.descendants(matching: .any)["Count"].coordinate(withNormalizedOffset: more)
+    plus.tap()
+    XCTAssertTrue(shows("Count 2, saved 2"), app.debugDescription)
+    // Held past its last step, it saves 5 once.
+    plus.press(forDuration: 3)
+    XCTAssertTrue(shows("Count 5, saved 7"), app.debugDescription)
     app.buttons["Day"].tap()
     let ninth = NSPredicate(format: "label CONTAINS 'January 9' OR label CONTAINS '9 January'")
     let day = app.descendants(matching: .any).matching(ninth).firstMatch

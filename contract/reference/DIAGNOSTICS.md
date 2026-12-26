@@ -3282,6 +3282,7 @@ component App:
 ### `type-named-argument`
 
 ```text
+`…` is not a name of this file, and only a module's operation takes named arguments here. If a module of the app declares `…`, add it to the names of that module's `use` line, as in `use … from "local/name"`. A function of the app's own code takes its arguments in order, without names
 named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`; another call's arguments are positional
 ```
 
@@ -4598,7 +4599,7 @@ component A:
 ```
 
 ```text
-3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, openURL, openWindow, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, captureScreenshot, openDevTools, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI
+3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, openURL, openWindow, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, captureScreenshot, openDevTools, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
 ```
 
 ### `type-unknown-component`
@@ -6257,6 +6258,36 @@ component App:
 4:39 [lower-button-style-attr] a native button draws its own glass: no `glassInteractive` on it (put a `glassGroup` on its parent); write a custom `button` (without `appearance="auto"`) there
 ```
 
+### `lower-byte-bound`
+
+```contract
+type Post = {
+  title: string, // 1 to 120 bytes.
+}
+type Posted = { ok: bool }
+source post(args: Post) -> Posted:
+  url "https://desk.example/post"
+  method "POST"
+  body json
+component App:
+  state title = ""
+  mutation posted as shape Posted
+  action write(v: string):
+    title = v
+  action publish:
+    send posted = post(Post(title=title))
+  view:
+    column:
+      input value=title input=write maxlength=120 aria-label="Title"
+      button "Post" press=publish
+      if failed(posted):
+        text "Not posted. Try again."
+```
+
+```text
+15:29 warning [lower-byte-bound] the server takes at most 120 bytes for `Post.title`, and nothing here counts the bytes of what a person types. `maxlength` counts letters, and one letter can take 3 bytes. The server refuses a longer text every time, and the app sees only `failed(posted)`, so trying again never helps. Set `maxlength=40`, which always fits, or refuse more than 120 bytes before the `send`: `fn byteLength(text: string) -> number = 2 * encodeURIComponent(text).replaceAll("%", "").length - encodeURIComponent(text).length`
+```
+
 ### `lower-change-task`
 
 ```text
@@ -6799,14 +6830,14 @@ component App:
   action remove(id: string):
     notes = notes.filter(n => n.id != id)
   view:
-    section:
+    row:
       for n in notes key=n.id:
-        row delete=remove(n.id):
+        column delete=remove(n.id):
           text n.title
 ```
 
 ```text
-12:13 warning [lower-delete-row] `delete=` is a list row's swipe to delete, and this element is no row of a `list`, so it does nothing here: put it on a row of a grouped list's `section`, or on a row of a `list` whose rows go down the page. The web, Linux and Windows refuse it there (docs/recipes/list-rows.md)
+12:16 warning [lower-delete-row] `delete=` is swipe to delete, for a row of a `list` or a card in a box whose children go down the page, and this element is neither, so it does nothing here: put it on a row of a grouped list's `section` or of a `list`, or on a child of a `column` or `scroll`. The web, Linux and Windows refuse it there (docs/recipes/list-rows.md)
 ```
 
 ### `lower-details`
@@ -6834,6 +6865,19 @@ component App:
 
 ```text
 3:5 warning [lower-dialog-role] `role="dialog"` on a `box` names a dialog without making one: the box is drawn as written, with no Escape, no focus kept inside it (Tab reaches the page behind) and no iOS sheet. A modal you lay out (a form, an editor) is a sheet, a route with `navigationPresentation="modal"`: UIKit's sheet on iOS, closed by Escape on the web, the page under it inert. A confirmation of text and buttons is `dialog role="alertdialog"`, opened with `showModal(id)` (docs/recipes/navigation-stack.md)
+```
+
+### `lower-dialog-unnamed`
+
+```contract
+component App:
+  view:
+    dialog:
+      h2 "Settings"
+```
+
+```text
+3:5 warning [lower-dialog-unnamed] This dialog has no accessible name. A heading alone does not name the dialog. Give the heading id="dialog-title" and the dialog aria-labelledby="dialog-title", or set aria-label on the dialog
 ```
 
 ### `lower-dl-content`
@@ -7420,6 +7464,18 @@ image source `…` on native hosts: …. To fix it, rewrite the named construct 
 image source `…` on native hosts: …. To fix it, …
 ```
 
+### `lower-image-unnamed`
+
+```contract
+component App:
+  view:
+    image "/harbour.png"
+```
+
+```text
+3:5 warning [lower-image-unnamed] This image has no text alternative. Describe the image with `alt="…"` or mark it as decorative with `alt=""`
+```
+
 ### `lower-input-type`
 
 ```contract
@@ -7655,7 +7711,7 @@ component App:
 ```
 
 ```text
-8:5 warning [lower-list-section] this `list` holds a `section` but has no `listStyle`, so it is neither a grouped list nor a list of cells: its rows are drawn as written, with none of the platform's separators or pressed-row highlight, and a row's `delete=` does nothing. Sections are a grouped list's: write `listStyle="inset-grouped"` (`"grouped"`, or `"plain"` for a plain list's look) on the list and put each of its children in a `section`, or drop the `section` so each child of the list is a cell; rows of your own drawing say `listStyle="none"` (docs/recipes/list-rows.md)
+8:5 warning [lower-list-section] this `list` holds a `section` but has no `listStyle`, so it is neither a grouped list nor a list of cells: its rows are drawn as written, with none of the platform's separators or pressed-row highlight. Sections are a grouped list's: write `listStyle="inset-grouped"` (`"grouped"`, or `"plain"` for a plain list's look) on the list and put each of its children in a `section`, or drop the `section` so each child of the list is a cell; rows of your own drawing say `listStyle="none"` (docs/recipes/list-rows.md)
 ```
 
 ### `lower-list-virtualized`
@@ -8594,6 +8650,44 @@ component A:
 3:18 [lower-share-picture] `files=["#card"]` names no element: nothing in the view has `id="card"`, so there is no element to draw. Give the element to share `id="card"`
 ```
 
+### `lower-shared-then`
+
+```contract
+type Reply = { ok: bool }
+source reserve(id: string) -> Reply:
+  url "https://tools.example/reserve"
+  method "POST"
+  body json
+source cancel(id: string) -> Reply:
+  url "https://tools.example/cancel"
+  method "POST"
+  body json
+component App:
+  state note = ""
+  mutation reserved as shape Reply then answered
+  mutation cancelled as shape Reply then answered
+  action hold:
+    send reserved = reserve("t1")
+  action drop:
+    send cancelled = cancel("t1")
+  action answered:
+    if match reserved { case some(r) => r.ok, case none => false }:
+      note = "Reserved"
+    elif match cancelled { case some(r) => r.ok, case none => false }:
+      note = "Cancelled"
+  view:
+    column:
+      button "Reserve" press=hold
+      button "Cancel" press=drop
+      if failed(reserved) || failed(cancelled):
+        text "No connection. Try again."
+      text note
+```
+
+```text
+19:8 warning [lower-shared-then] `answered` runs after an answer to `reserved` and after one to `cancelled`, and each keeps its last answer. Once this is true for `reserved`, a later answer to `cancelled` takes this branch too. Write an action for each after `then`, and put what they share in a third action that both call
+```
+
 ### `lower-single-tab`
 
 ```text
@@ -8903,7 +8997,7 @@ component App:
 ```contract
 component A:
   view:
-    image "symbol:x" width="2em"
+    image "symbol:x" width="2em" alt="Close"
 ```
 
 ```text
@@ -8923,7 +9017,7 @@ symbol `sf/…` is blank on … too: write `symbol:…`, the role, which draws o
 ```contract
 component App:
   view:
-    image "symbol:add" -exact-tint-color="light-dark(#123456,#abcdef)"
+    image "symbol:add" -exact-tint-color="light-dark(#123456,#abcdef)" alt="Add"
 ```
 
 ```text

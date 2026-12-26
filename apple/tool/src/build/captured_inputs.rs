@@ -49,7 +49,7 @@ impl CapturedInputs {
             || exact_core_link::plan_uses_native_views(plan)
             || exact_core_link::plan_uses_refresh(plan)
             || plan.handlers.iter().any(|h| match h.event {
-                Press | Input | Change | Key | Keycapture | Hover | Submit => true,
+                Press | Input | Change | Key | Keyup | Keycapture | Hover | Submit => true,
                 Intersect | Resize | Scrolldragstart | Load | Error | Message | Atompress => true,
                 event => super::swift_hooks::is_gesture_commit(event),
             });

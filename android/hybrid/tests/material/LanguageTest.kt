@@ -105,6 +105,14 @@ class LanguageTest {
         assertEquals(Locale.getDefault(), measurer.paintFor(40f, 400, 0, false, false, 0f).textLocale)
     }
 
+    @Test
+    fun aRunOfAMarkdownTextIsDrawnInTheLanguageOfTheText() {
+        val run = ByteBuffer.allocate(28).order(ByteOrder.LITTLE_ENDIAN).putInt(1).putFloat(40f).putInt(400)
+        val node = SceneNode(1).also { it.language = "ja" }
+        run.rewind()
+        assertEquals(Locale.JAPANESE, TextRun(run).paint(node, measurer, Color.BLACK).textLocale)
+    }
+
     /** Japanese lines can begin with a small kana. Lines without a language cannot. */
     @Test
     fun theLongestWordFollowsTheLanguageOfEachRun() {

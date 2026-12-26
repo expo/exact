@@ -575,10 +575,6 @@ async function rotate(url) {
     return [++count, r.status, r.headers["content-type"], new Uint8Array(r.body)[255]].join("/");
 }
 async function session(url) {
-    if (url === "overlap") {
-        try { await rotate("https://api.example.test/blob"); return "sent"; }
-        catch (e) { return e.message; }
-    }
     if (!rotation) rotation = rotate(url).finally(() => { rotation = undefined; });
     try { return await rotation; } catch (e) { return e.reason || e.message; }
 }
@@ -611,14 +607,6 @@ export { session };"#;
     let second = start(&mut actor, allowed);
     assert!(actor.take_replies().is_empty());
     let answer = |s: &str| Reply::Called(Ok(Value::str(s).to_bytes()));
-    let overlap = start(&mut actor, "overlap");
-    assert_eq!(
-        actor.take_replies(),
-        [(
-            overlap,
-            answer("Await the pending actor fetch before starting another")
-        )]
-    );
     assert!(actor.take_fetch().is_none());
     actor.complete_fetch(pending.send(transport.clone()));
     let ok = answer("1/201/application/octet-stream/255");
@@ -659,4 +647,189 @@ export { session };"#;
     assert!(actor.take_replies().is_empty());
     actor.complete_fetch(actor.take_fetch().unwrap().send(transport));
     assert_eq!(actor.take_replies(), [(fresh, ok)]);
+}
+
+/// Answers with the last part of the path, or with as many bytes as it says. Below `/cookies/`
+/// it adds 200 cookies.
+struct Echo;
+
+impl HttpTransport for Echo {
+    fn resolve_ips(&self, _: &str) -> Result<Vec<IpAddr>, String> {
+        Ok(vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))])
+    }
+    fn send_hop(
+        &self,
+        req: &HttpRequest,
+        _: IpAddr,
+        _: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+    ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
+        let name = req.url.rsplit('/').next().unwrap();
+        let body = match name.strip_prefix("bytes-") {
+            Some(length) => vec![b'x'; length.parse().unwrap()],
+            None => name.into(),
+        };
+        let cookie = ("set-cookie".to_owned(), "c".repeat(200));
+        let cookies = if req.url.contains("/cookies/") {
+            200
+        } else {
+            0
+        };
+        Ok(HttpResponse {
+            status: 200,
+            headers: vec![cookie; cookies],
+            body: Box::new(std::io::Cursor::new(body)),
+        })
+    }
+}
+
+/// An actor whose `get(name)` answers with the length and first byte of the reply to `name`.
+fn getter(
+    config: EngineConfig,
+) -> (
+    exact_js_ibex::IbexActorRuntime,
+    impl Fn(&mut exact_js_ibex::IbexActorRuntime, &str) -> exact_js_ibex::actor::ActorTicket,
+) {
+    use exact_js_api::ExecutionMode;
+    let mut plan = PlanBuilder::new(0, 0);
+    let text = plan.primitive(TypeKind::String);
+    plan.source("get", &[text], text);
+    let source = r#"import { fetch } from "exact:http";
+const kept = [];
+async function get(name) {
+    try {
+        const { body } = await fetch("https://api.example.test/" + name, {});
+        if (name.startsWith("bytes")) kept.push(body);
+        return name + ":" + body.byteLength + String.fromCharCode(new Uint8Array(body)[0]);
+    } catch (e) { return e.name + ": " + e.message; }
+}
+export { get };"#;
+    let range = source.rfind("export").unwrap()..source.len();
+    let names = [("get".into(), "get".into())];
+    let input = exact_js_ibex_compile::BundleInput::admit(source, range.clone(), &names)
+        .unwrap()
+        .with_http();
+    let code = exact_js_ibex_compile::compile_bundle("app.bundle.mjs", &input, Some(range))
+        .unwrap()
+        .with_fetch_grants(&["net.fetch https://api.example.test".into()]);
+    let app = IbexAppCarrier::from_plan(plan.finish().unwrap(), code.bytes, config.clone())
+        .unwrap()
+        .with_http_transport(Arc::new(Echo))
+        .unwrap();
+    let mode = ExecutionMode::StatefulActor;
+    let mut actor = exact_js_ibex::IbexActorRuntime::new(config, 0, mode, []).unwrap();
+    actor.enable_http();
+    let start = move |actor: &mut exact_js_ibex::IbexActorRuntime, name: &str| {
+        let args = Value::list(vec![Value::str(name)]).to_bytes();
+        let instance = actor.instance();
+        actor
+            .start_local_call(&instance, &app, "get", &args)
+            .unwrap()
+    };
+    (actor, start)
+}
+
+#[test]
+fn seeded_actor_has_eight_requests_out_and_takes_their_replies_in_any_order() {
+    let (mut actor, start) = getter(Default::default());
+    let answer = |s: &str| Reply::Called(Ok(Value::str(s).to_bytes()));
+    let send = |fetch: exact_js_ibex::actor::http::Fetch| fetch.send(Arc::new(Echo));
+    let names = ["a", "bb", "ccc", "d", "ee", "fff", "g", "hh"];
+    let mut out: Vec<_> = names
+        .iter()
+        .map(|name| {
+            let ticket = start(&mut actor, name);
+            (*name, ticket, actor.take_fetch().unwrap())
+        })
+        .collect();
+    let ninth = start(&mut actor, "ninth");
+    let full = "TypeError: dataActor has 8 requests out. Await one before starting another";
+    assert_eq!(actor.take_replies(), [(ninth, answer(full))]);
+    assert!(actor.take_fetch().is_none());
+
+    // A reply settles its own request, and its place can be taken again.
+    let (_, last, fetch) = out.pop().unwrap();
+    actor.complete_fetch(send(fetch));
+    assert_eq!(actor.take_replies(), [(last, answer("hh:2h"))]);
+    let ticket = start(&mut actor, "iiii");
+    out.push(("iiii", ticket, actor.take_fetch().unwrap()));
+    while let Some((name, ticket, fetch)) = out.pop() {
+        actor.complete_fetch(send(fetch));
+        let expected = format!("{name}:{}{}", name.len(), &name[..1]);
+        assert_eq!(actor.take_replies(), [(ticket, answer(&expected))]);
+    }
+
+    // Retiring the actor ends all of them, and none of their replies reaches the next one.
+    let old = [start(&mut actor, "a"), start(&mut actor, "bb")];
+    let late: Vec<_> = std::iter::from_fn(|| actor.take_fetch())
+        .map(send)
+        .collect();
+    assert_eq!(late.len(), 2);
+    actor.retire();
+    let ended = actor.take_replies();
+    assert_eq!(
+        ended.iter().map(|(t, _)| t).collect::<Vec<_>>(),
+        [&old[0], &old[1]]
+    );
+    let fresh = start(&mut actor, "ccc");
+    late.into_iter()
+        .for_each(|reply| actor.complete_fetch(reply));
+    assert!(actor.take_replies().is_empty());
+    actor.complete_fetch(send(actor.take_fetch().unwrap()));
+    assert_eq!(actor.take_replies(), [(fresh, answer("ccc:3c"))]);
+}
+
+#[test]
+fn an_actor_reply_that_does_not_fit_beside_another_fails_alone() {
+    let run = |names: [&str; 3]| {
+        let config = EngineConfig {
+            memory_limit_bytes: 4 << 20,
+            ..Default::default()
+        };
+        let (mut actor, start) = getter(config);
+        for name in names {
+            start(&mut actor, name);
+        }
+        let fetches: Vec<_> = std::iter::from_fn(|| actor.take_fetch()).collect();
+        for fetch in fetches {
+            actor.complete_fetch(fetch.send(Arc::new(Echo)));
+        }
+        actor.take_replies().into_iter().map(|(_, reply)| reply)
+    };
+    let answers = |all: [&str; 3]| all.map(|s| Reply::Called(Ok(Value::str(s).to_bytes())));
+    let kept = run(["bytes-2500000", "bytes-2400000", "small"]);
+    let one_refused = answers([
+        "bytes-2500000:2500000x",
+        "RangeError: response exceeds VM heap headroom",
+        "small:5s",
+    ]);
+    assert_eq!(kept.collect::<Vec<_>>(), one_refused);
+    // The module drops these bodies, so the second has room once the first is reclaimed.
+    let dropped = run(["a/bytes-2500000", "b/bytes-2400000", "small"]);
+    let expected = answers([
+        "a/bytes-2500000:2500000x",
+        "b/bytes-2400000:2400000x",
+        "small:5s",
+    ]);
+    assert_eq!(dropped.collect::<Vec<_>>(), expected);
+    // Near the limit there can be room for the body but not for the objects around it.
+    let [_, too_large, _] = one_refused;
+    for path in ["bytes", "cookies/bytes"] {
+        let beside = |size: usize| -> Vec<_> {
+            run(["bytes-2500000", &format!("{path}-{size}"), "small"]).collect()
+        };
+        let (mut fits, mut refused) = (1_000_000, 2_000_000);
+        while refused - fits > 1 {
+            let size = (fits + refused) / 2;
+            if beside(size)[1] == too_large {
+                refused = size;
+            } else {
+                fits = size;
+            }
+        }
+        for size in (fits - 4096..=fits).step_by(32) {
+            let answers = beside(size);
+            let alive = |reply: &Reply| matches!(reply, Reply::Called(Ok(_)));
+            assert!(answers.iter().all(alive), "{size} of {fits}: {answers:?}");
+        }
+    }
 }

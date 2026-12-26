@@ -145,6 +145,12 @@ pub(in super::super) fn keyboard_record(
     ])
 }
 
+/// The keyboard record of a release, which a host marks with a last line `up`.
+#[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
+pub(in super::super) fn released_key(payload: &str) -> Option<&str> {
+    payload.strip_suffix("\nup")
+}
+
 /// Parse the wire keyboard record (`chord[\ncode\nrepeat[\nisComposing]]`).
 #[cfg(exact_native)]
 pub(in super::super) fn parse_keyboard_event(payload: &str) -> Option<(String, exact_plan::Value)> {

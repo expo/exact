@@ -22,6 +22,8 @@ pub type Handler = fn(&Request) -> Outcome;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Arg {
     String(String),
+    /// The values of an argument that may stand more than once, in order.
+    Strings(Vec<String>),
     /// As given; the parser has checked it names a file under `cwd`.
     Path(PathBuf),
     Integer(i64),
@@ -81,6 +83,15 @@ impl Request {
         }
     }
 
+    /// The values of an argument that may stand more than once.
+    pub fn strings(&self, name: &str) -> &[String] {
+        match self.arg(name) {
+            None => &[],
+            Some(Arg::Strings(values)) => values,
+            Some(other) => panic!("`--{name}` is declared {other:?}, not a repeated string"),
+        }
+    }
+
     /// A path argument, read from `cwd`.
     pub fn path(&self, name: &str) -> Option<PathBuf> {
         match self.arg(name)? {
@@ -103,6 +114,7 @@ impl Request {
             _ if private_argument(name) => Value::Null,
             None => Value::Null,
             Some(Arg::String(s)) => Value::from(s.as_str()),
+            Some(Arg::Strings(all)) => Value::from(all.as_slice()),
             Some(Arg::Path(p)) => Value::from(p.to_string_lossy().into_owned()),
             Some(Arg::Integer(i)) => Value::from(*i),
         };

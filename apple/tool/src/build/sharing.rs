@@ -243,6 +243,7 @@ pub(super) fn emit(
         sources.swift(!commands.share_html, "excerpt/Plain");
     }
     sources.swift(commands.reveal, "swift/Reveal");
+    sources.swift(commands.reveal, "reveal/RevealOffset");
     let results = commands.reveal && commands.reveal_results;
     sources.swift(results, "scene/RevealResults");
     sources.swift(results, "swift/RevealFollowing");

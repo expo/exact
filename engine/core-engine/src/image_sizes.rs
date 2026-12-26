@@ -30,7 +30,7 @@ pub struct VectorNodeRow {
     pub fill: (u32, u32, u32),
     pub stroke: (u32, u32, u32),
     #[cfg(exact_vectors)]
-    pub metrics: [u32; 3],
+    pub metrics: [u32; 4],
 }
 
 type ImageRows = (Vec<ImageNodeRow>, Vec<VectorNodeRow>);

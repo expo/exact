@@ -55,6 +55,20 @@ impl SourceLinks {
         }
     }
 
+    /// Answer the viewport and the host's facts with these projections. A document opens with
+    /// values of its own, because its reader's window is unknown.
+    pub const fn with_projections(
+        &self,
+        viewport: exact_core_data::viewport::Project,
+        host_facts: exact_core_data::host_facts::Project,
+    ) -> Self {
+        Self {
+            viewport: Some(viewport),
+            host_facts: Some(host_facts),
+            ..*self
+        }
+    }
+
     pub const fn with_split_reads(&self) -> Self {
         Self {
             viewport: Some(exact_core_data::viewport::project_splits),

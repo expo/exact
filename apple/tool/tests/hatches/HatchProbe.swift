@@ -171,7 +171,7 @@ final class DialogHost {
 /// No keyboard opens in this harness.
 func openKeyboardMinY(in host: UIView) -> CGFloat? { nil }
 
-@MainActor func drainHapticCommands(_ view: SessionView) { view.hapticDrains += 1 }
+@MainActor func drainLinkedCommands(_ view: SessionView) { view.hapticDrains += 1 }
 
 func groupedPaint(_: SessionView, _: UInt32) -> Bool { false }
 func presentsTransforms(_: SessionView) -> Bool { true }
@@ -297,7 +297,6 @@ final class SessionView: UIView {
   func resetRecycledButton(_ view: UIView) {}
   func resetRecycledVector(_ id: UInt32, _ view: UIView) {}
   func resetRecycledInput(_ id: UInt32, _ view: UIView) {}
-  func resetPooledLayerScope(_ layer: CALayer) {}
 
   func refuse(_ message: String) {
     failure = UILabel()

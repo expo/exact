@@ -804,6 +804,20 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     if host {
         init.push_str(&module_host(plan, census));
     }
+    let shared = shared_streams(plan);
+    let share = optional(!shared.is_empty(), || {
+        init.push_str(&crate::events::compact_script(include_str!(
+            "shared-streams.js"
+        )));
+        let open = "$modReady.then(h=>h.call(ext,op,args,signal,command,take))".into();
+        // A test can answer the call while any of its readers waits.
+        let entry = "{capability,live:()=>!signal.aborted}";
+        let open = crate::test_hooks::operation_call(plan, "ext", "args", open, entry);
+        format!(
+            "if({})return moduleShare(entry,(signal,take)=>{open});",
+            shared.join("||")
+        )
+    });
     let [key, sent] = if plan.has_send_keys() {
         ["key,", ",key"]
     } else {
@@ -811,10 +825,35 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     };
     format!(
         "{init}function moduleSend({key}idx,ext,op,args,command){{send(idx,[ext,op,command],args{sent});}}\
-        function moduleStart(entry){{const {{module:[ext,op,command],args}}=entry.request,{{capability}}=entry;const signal=(entry.controller??=new AbortController()).signal;\
+        function moduleStart(entry){{const {{module:[ext,op,command],args}}=entry.request,{{capability}}=entry;const signal=(entry.controller??=new AbortController()).signal;{share}\
         {call}.then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)complete(capability,{{kind:'Refused',message:String(e?.message??e)}});}});}}\
         addEventListener('pagehide',e=>{{if(!e.persisted){stop}}});"
     )
+}
+
+/// A test for each stream that several resources read, so that they share the calls they have in
+/// common.
+fn shared_streams(plan: &Plan) -> Vec<String> {
+    let read = |row: &&exact_plan::ModulesRow| {
+        let source = plan.sources[row.source.0 as usize].name;
+        let readers = plan.resources.iter().filter(|r| r.source == source);
+        exact_core_plan::shares_stream(plan, row) && readers.count() > 1
+    };
+    let test = |row: &exact_plan::ModulesRow| {
+        let (ext, op) = (plan.str(row.extension), plan.str(row.declared));
+        format!("ext==={}&&op==={}", quote(ext), quote(op))
+    };
+    plan.modules.iter().filter(read).map(test).collect()
+}
+
+/// Keep the resources that a turn refreshes until it sends their requests. The gates empty
+/// `forced`, and a gate that opens again asks as a refresh does.
+pub(crate) fn note_refreshes(plan: &Plan, runtime: String) -> String {
+    if !plan.facts.modules.enabled() || shared_streams(plan).is_empty() {
+        return runtime;
+    }
+    let gates = crate::resource::sources::gate_call(&runtime);
+    runtime.replace(gates, &format!("moduleRefreshed=new Set(forced);{gates}"))
 }
 
 fn module_host(plan: &Plan, census: &crate::census::Census) -> String {

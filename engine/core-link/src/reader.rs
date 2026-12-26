@@ -40,8 +40,8 @@ pub fn page_address(text: &str) -> Option<String> {
 /// How a host shows web pages in an `iframe`, beside the documents of the app.
 #[derive(Clone, Copy)]
 pub struct Web {
-    /// It keeps the cookies and storage of a page with `allow-same-origin`.
-    pub keeps: bool,
+    /// The words of `sandbox` that it knows beside `allow-scripts`.
+    pub allows: &'static [&'static str],
     /// It tells the app where a page goes, with the events of `FRAME_EVENTS` after `load`.
     pub moves: bool,
 }
@@ -109,16 +109,12 @@ pub fn documents(
             if navigates && vetoes(plan, node) {
                 return Err(refuse(FOLLOWS));
             }
-            let known =
-                |token| token == "allow-scripts" || web.keeps && token == "allow-same-origin";
+            let known = |token| token == "allow-scripts" || web.allows.contains(&token);
             if messages || closes || !sandbox.is_some_and(|s| s.split_ascii_whitespace().all(known))
             {
-                let keeps = match web.keeps {
-                    true => ", with allow-same-origin to keep its cookies,",
-                    false => ",",
-                };
+                let words = [&["allow-scripts"], web.allows].concat().join(", ");
                 return Err(refuse(&format!(
-                    r#"with a web page needs sandbox="" or sandbox="allow-scripts"{keeps} and no `message=` or `close=`. Only a document of the app exchanges messages"#
+                    r#"with a web page needs sandbox="", which can hold {words}, and no `message=` or `close=`. Only a document of the app exchanges messages"#
                 )));
             }
             continue;

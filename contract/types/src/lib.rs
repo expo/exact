@@ -699,6 +699,15 @@ pub(crate) fn source_argument(
             _ => false,
         }
     }
+    if let Expr::NamedArg(_, _, span) = arg {
+        if !shapes.declared_sources.contains_key(source) {
+            return err(
+                "type-named-argument",
+                format!("`{source}` is not a name of this file, and only a module's operation takes named arguments here. If a module of the app declares `{source}`, add it to the names of that module's `use` line, as in `use {source} from \"local/name\"`. A function of the app's own code takes its arguments in order, without names"),
+                *span,
+            );
+        }
+    }
     let t = infer(arg, scope, shapes)?;
     if let Some(declared) = declared::argument(arg, index, source, &t, scope, shapes) {
         return Ok(declared);

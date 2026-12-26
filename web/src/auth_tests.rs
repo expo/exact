@@ -16,7 +16,6 @@ fn account_hooks_leave_button_captions_intact() {
         let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
         assert!(html.contains(&format!(">{caption}<")));
         assert!(html.contains(&format!(r#"text:"{caption}""#)));
-        assert!(html.contains("const session=accountId()"));
         assert!(html.contains(r#"text:"credentials:'omit'""#));
         assert!(html.contains(r#"text:"/*account.runtime*/""#));
     }

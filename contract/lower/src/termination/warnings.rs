@@ -3,7 +3,7 @@ use crate::{LowerError, Sites};
 use contract_syntax::Span;
 use contract_types::Checked;
 use exact_plan::{bytecode, Code, DerivesId, Opcode, Plan, RegionKind, Stdlib, StrId, TypeKind};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 const INCOMPLETE_REMEDY: &str = " This is a fault in the analysis, not in the app. Report this diagnostic with its source location.";
 
@@ -32,8 +32,8 @@ pub struct Stop {
     pub sentence: String,
     /// About how many rows it takes, where the plan shows it.
     pub rows: Option<u64>,
-    /// How many times the limit the worst case is, where every size has a maximum.
-    pub times: Option<u64>,
+    /// The list steps of the worst case, where every size has a maximum.
+    pub steps: Option<u64>,
     /// The derive whose steps are charged again for each item of a list.
     pub repeated: Option<String>,
 }
@@ -118,6 +118,12 @@ pub(super) fn format_for(
     let mut names = Names::default();
     let mut row_findings = HashSet::new();
     let mut step_findings = HashSet::new();
+    let derives: HashMap<_, _> = (estimates.iter())
+        .filter_map(|estimate| match (estimate.site, &estimate.steps) {
+            (Site::Derive(id), Bound::AtMost(n)) => Some((id, *n)),
+            _ => None,
+        })
+        .collect();
     for estimate in estimates {
         visits.count(1);
         let unbounded_steps = !estimate.holds_for_all_admitted_values();
@@ -158,9 +164,8 @@ pub(super) fn format_for(
                     " In the worst case {site} takes more list steps than the compiler can count. The limit is 65,536."
                 ),
                 Bound::AtMost(n) => format!(
-                    " In the worst case {site} takes {} list steps, {} times the limit of 65,536.",
-                    grouped(*n),
-                    grouped(n.div_ceil(LIST_STEP_LIMIT))
+                    " In the worst case {site} takes {} list steps. The limit is 65,536.",
+                    grouped(*n)
                 ),
                 bound => {
                     let (inputs, contains_incomplete) =
@@ -181,6 +186,8 @@ pub(super) fn format_for(
                 message.insert_str(0, &stop.sentence);
                 if let Some(derive) = &stop.repeated {
                     message.push_str(&repeated_note(derive));
+                } else if let Some(steps) = stop.steps {
+                    message.push_str(&reread_note(plan, estimate.site, steps, &derives));
                 }
             }
             let limit_edit = match estimate.steps {
@@ -295,8 +302,8 @@ fn stop(plan: &Plan, estimate: &SiteBound, visits: &mut Visits) -> Stop {
     Stop {
         sentence,
         rows,
-        times: match estimate.steps {
-            Bound::AtMost(n) => Some(n.div_ceil(LIST_STEP_LIMIT)),
+        steps: match estimate.steps {
+            Bound::AtMost(n) => Some(n),
             _ => None,
         },
         repeated: estimate.repeated.map(|id| called(plan, id)),
@@ -326,7 +333,7 @@ fn about(n: u64) -> u64 {
 }
 
 /// `n` with a comma between each three digits.
-fn grouped(n: u64) -> String {
+pub fn grouped(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, digit) in digits.chars().enumerate() {
@@ -377,6 +384,60 @@ fn repeated_note(derive: &str) -> String {
     let (first, rest) = derive.split_at(1);
     let first = first.to_uppercase();
     format!(" {first}{rest} is charged again for each item, because it is read inside a function that runs for each item, such as the one in `items.filter(…)`. Pass its value as an argument of a `fn` that does the filtering, so that it is charged once.")
+}
+
+/// The derives that one evaluation of `site` always reads more than once, where the readings
+/// after the first take at least half of its `steps` or put it over the limit. An evaluation
+/// keeps a component's derive after the first reading, and still charges every reading in full.
+fn reread_note(plan: &Plan, site: Site, steps: u64, derives: &HashMap<DerivesId, u64>) -> String {
+    let bodies: Vec<Code> = match site {
+        Site::Derive(id) => vec![plan.derive(id).body],
+        Site::Action(id) => vec![plan.action(id).body],
+        Site::RenderNode(id) => (plan.node(id).bindings.iter())
+            .map(|binding| plan.binding(binding).expr)
+            .collect(),
+        _ => Vec::new(),
+    };
+    let again = |body: Code| {
+        let (mut reads, mut branch) = (BTreeMap::new(), 0);
+        for step in bytecode::instructions(plan.code(body)).flatten() {
+            match step.op {
+                // The steps up to the target run for some values or items only.
+                Opcode::Jump
+                | Opcode::JumpIfFalse
+                | Opcode::JumpIfNone
+                | Opcode::Map
+                | Opcode::Filter => branch = branch.max(step.args[0] as usize),
+                Opcode::LoadDerive if step.pc >= branch => {
+                    let id = DerivesId(step.args[0] as u32);
+                    // A `match` reads its subject under a name of the compiler's.
+                    let ours = plan.str(plan.derive(id).name).starts_with("__match");
+                    if plan.derive(id).unsettled && !ours {
+                        *reads.entry(id.0).or_insert(0) += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let costs = reads.into_iter().filter_map(|(id, times)| {
+            let cost = derives.get(&DerivesId(id)).filter(|cost| **cost > 0)?;
+            (times > 1).then(|| (id, times, cost.saturating_mul(times - 1)))
+        });
+        costs.collect::<Vec<_>>()
+    };
+    let total = |reads: &Vec<(u32, u64, u64)>| -> u64 { reads.iter().map(|r| r.2).sum() };
+    let Some(reads) = bodies.into_iter().map(again).max_by_key(total) else {
+        return String::new();
+    };
+    let saved = total(&reads);
+    if saved == 0 || saved < steps / 2 && steps.saturating_sub(saved) > LIST_STEP_LIMIT {
+        return String::new();
+    }
+    let read = |(id, times, _): &(u32, u64, u64)| {
+        format!("{} {times} times", called(plan, DerivesId(*id)))
+    };
+    let names: Vec<_> = reads.iter().map(read).collect();
+    format!(" It reads {}, and each reading is charged in full. Pass each value once, as an argument of a `fn` that does the rest.", names.join(" and "))
 }
 
 fn suggestions(remedies: super::Remedies, rows: Option<u64>) -> Vec<&'static str> {
@@ -511,6 +572,10 @@ fn authored(plan: &Plan, name: StrId) -> &str {
 fn called(plan: &Plan, derive: DerivesId) -> String {
     let id = plan.derive(derive).name;
     let name = authored(plan, id);
+    let bound = name.strip_prefix("__let_").or(name.strip_prefix("__arm_"));
+    if let Some(name) = bound {
+        return format!("`{name}`");
+    }
     match name.strip_prefix("@argument:") {
         Some(name) => format!("argument `{name}`"),
         // A component that is compiled once is before the name: `Card::title`.

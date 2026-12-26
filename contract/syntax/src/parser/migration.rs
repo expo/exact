@@ -64,6 +64,12 @@ impl<'src> Parser<'src> {
 
     /// Read the authored digits for type suffixes, wire assertions and name diagnostics.
     pub(super) fn number_spelling(&mut self, span: Span) -> &'src str {
+        let line = self.authored_line(span).expect("a token has a line");
+        &line[span.col as usize - 1..span.end_col as usize - 1]
+    }
+
+    /// The authored line that `span` starts on.
+    pub(super) fn authored_line(&mut self, span: Span) -> Option<&'src str> {
         if self.lines.is_empty() {
             self.lines = self.source.lines().collect();
             #[cfg(test)]
@@ -71,7 +77,7 @@ impl<'src> Parser<'src> {
                 self.spelling_work.indexes += 1;
             }
         }
-        &self.lines[span.line as usize - 1][span.col as usize - 1..span.end_col as usize - 1]
+        self.lines.get(span.line as usize - 1).copied()
     }
 
     pub(super) fn retired_view(&mut self, span: Span, replacement: &str) {

@@ -120,6 +120,69 @@ impl crate::CoreLayoutDriver {
         SIZING_TITLES && self.names_titles
     }
 
+    /// Keep the last face that a button's host reported and how much of it is not the title.
+    pub(crate) fn set_face_room(&mut self, symbol: SlotId, room: Option<(f32, i32)>) {
+        let Some(rooms) = self.face_rooms.first_mut() else {
+            return;
+        };
+        let old = match room {
+            Some(room) => rooms.insert(symbol, room),
+            None => rooms.remove(&symbol),
+        };
+        if self.txn_active && old != room {
+            self.undo.push(crate::DriverUndo::FaceRoom(symbol, old));
+        }
+    }
+
+    /// The width that a button needs for the largest title it can show beside its symbol, and how
+    /// much of that is not the title.
+    ///
+    /// The host measures the shown title and the symbol as one face and rounds that to pixels.
+    /// What the last face had besides its title stays as it was while a new one agrees within a
+    /// point, so a change of the title moves nothing beside the button.
+    pub(crate) fn fit_face(
+        &self,
+        face: f32,
+        old: Option<(f32, i32)>,
+        [shown, named]: [&str; 2],
+        size: FontSize,
+        style: &ComputedStyle,
+    ) -> Option<(f32, i32)> {
+        // In a column, the title and the symbol each have the whole width.
+        let ButtonChrome { column, gap, .. } = ButtonChrome::for_title(style, 0, 0);
+        if face <= 0. || column {
+            return None;
+        }
+        let units =
+            |p: f32| LayoutUnit::from_f64(f64::from(p), Rounding::Ceil).map_or(0, |u| u.raw());
+        let measurer = self.measurer.borrow();
+        let typography = self.typography.and_then(|_| style.measurement_typography());
+        let font = MeasureFont {
+            size,
+            typography: typography.as_ref(),
+            runs: None,
+        };
+        let width = |title: &str| {
+            let measured = measurer.unwrapped(title, font, i32::MAX);
+            measured.map_or(0, |(m, exact)| {
+                m.width.max(exact.map_or(0, |[w, ..]| units(w)))
+            })
+        };
+        let title = width(shown);
+        let largest = titles(named).map(width).fold(title, i32::max);
+        let blank = shown.is_empty();
+        let reported = units(face) - title + if blank { gap } else { 0 };
+        let room = match old {
+            // The button shows another title than the one its host measured.
+            Some((last, room)) if last == face => room,
+            // A symbol alone does not tell the platform's own distance from a title.
+            Some((_, room)) if blank && reported < room || (room - reported).abs() < 64 => room,
+            _ => reported,
+        };
+        let needed = LayoutUnit::from_raw(room.saturating_add(largest));
+        Some((needed.to_f64() as f32, room))
+    }
+
     pub(crate) fn set_leaf_reservation(
         &mut self,
         id: SlotId,

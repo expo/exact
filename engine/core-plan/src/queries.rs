@@ -111,6 +111,19 @@ pub fn needs_dialogs(plan: &Plan) -> bool {
         })
 }
 
+/// Whether a page can open as a sheet, as its route declares or as the page itself requests.
+pub fn route_sheets(plan: &Plan) -> bool {
+    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
+    let declared = |r: &exact_plan::RoutesRow| matches!(r.presentation, Sheet | ModalOnCompact);
+    plan.routes.iter().any(declared)
+        || plan.router.is_some()
+            && plan.bindings.iter().any(|b| {
+                let mut sheet = false;
+                b.is_prop(PropId::NavigationPresentation)
+                    && (!crate::closed_words(plan, &b, |word| sheet |= word == "modal") || sheet)
+            })
+}
+
 /// Name the command or status field that requires a linked update checker.
 pub fn delivery_check_key(plan: &Plan) -> Option<&'static str> {
     if any_command(plan, |name, _| name == crate::DELIVERY_CHECK) {

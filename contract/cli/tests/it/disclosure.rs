@@ -112,15 +112,16 @@ fn a_host_without_the_element_names_what_to_write() {
         let path = std::path::Path::new("app.contract");
         contract::CompileSession::new().check_path_source_for_target(path, NOTE, Some(host))
     };
-    for host in ["android", "windows"] {
-        let report = check(host);
-        let refusal = &report.diagnostics[0].error;
+    let tv = check("tvos");
+    let terminal = contract::compile_terminal(NOTE).unwrap_err();
+    for refusal in [&tv.diagnostics[0].error, &terminal] {
         let instead = "a `button` with `aria-expanded=open`";
-        assert_eq!(refusal.id, "lower-details", "{host}");
+        assert_eq!(refusal.id, "lower-details");
         assert!(refusal.message.contains(instead), "{}", refusal.message);
     }
-    assert!(check("web").ok);
-    assert!(check("linux").ok);
+    for host in ["web", "linux", "android", "windows"] {
+        assert!(check(host).ok, "{host}");
+    }
 }
 
 /// The symbols that `source` draws for `host`, before and after a press on its summary.
@@ -141,8 +142,8 @@ fn symbols(source: &str, host: &str) -> Result<[Option<String>; 2], String> {
     let label = id(&r, "label");
     let shown = |r: &Runner<NoData>| {
         let children = r.kernel().node(label).unwrap().children().to_vec();
-        // iOS draws it at the far edge.
-        let at = if host == "ios" {
+        // These draw it at the far edge.
+        let at = if matches!(host, "ios" | "android" | "windows") {
             children.last()
         } else {
             children.first()
@@ -162,7 +163,21 @@ fn a_native_summary_shows_the_symbol_unless_its_author_lays_it_out() {
         "sf/arrowtriangle.forward.fill",
         "sf/arrowtriangle.down.fill",
     ];
-    for (host, drawn) in [("macos", chevrons), ("ios", chevrons), ("linux", arrows)] {
+    let material = [
+        "icon||0 0 24 24|M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6Z|",
+        "icon||0 0 24 24|M12 8l-6 6 1.41 1.41L12 10.83l4.59 4.58L18 14Z|",
+    ];
+    let winui = [
+        "icon|chevron.down|0 0 16 16|M3.35 5.65 8 10.3l4.65-4.65.7.7L8 11.7 2.65 6.35Z|",
+        "icon|chevron.up|0 0 16 16|M3.35 10.35 8 5.7l4.65 4.65.7-.7L8 4.3 2.65 9.65Z|",
+    ];
+    for (host, drawn) in [
+        ("macos", chevrons),
+        ("ios", chevrons),
+        ("linux", arrows),
+        ("android", material),
+        ("windows", winui),
+    ] {
         let drawn = drawn.map(|s| Some(format!("symbol:{s}")));
         assert_eq!(symbols(NOTE, host), Ok(drawn), "{host}");
         let laid_out = NOTE.replace("testId=\"label\"", "testId=\"label\" display=\"flex\"");

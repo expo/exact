@@ -70,7 +70,7 @@ pub struct ActorOperation(ActorInstance, u64);
 enum Input<'a> {
     Start(&'a str, &'a [u8], &'a CallSignature),
     Module,
-    Fetched(Box<dyn FnOnce(&mut Vm, &mut http::Exchange)>),
+    Fetched(Box<dyn FnOnce(&mut Vm, &mut http::Exchanges)>),
 }
 
 struct Pending {
@@ -97,7 +97,7 @@ struct Realm {
     local: Option<Rc<RefCell<Host>>>,
     _binding: Option<turn_host::BoundCall>,
     pending: Vec<Pending>,
-    http: Option<Arc<std::sync::Mutex<http::Exchange>>>,
+    http: Option<Arc<std::sync::Mutex<http::Exchanges>>>,
 }
 
 pub struct IbexActorRuntime {
@@ -241,8 +241,8 @@ impl IbexActorRuntime {
         let vm = engine.pooled_vm.as_mut().unwrap();
         // Keep these roots below the contiguous roots for pending calls.
         let rows = Rows::new(vm);
-        if let Some(exchange) = &http {
-            exchange.lock().unwrap().open(vm);
+        if let Some(exchanges) = &http {
+            exchanges.lock().unwrap().open(vm);
         }
         let exports = vm.push_root(initial);
         self.realm = Some(Realm {

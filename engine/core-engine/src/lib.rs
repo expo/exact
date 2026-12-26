@@ -172,6 +172,8 @@ pub use refusal::ActionRefusal;
 use state::*;
 pub use viewport::KeyboardPolicy;
 use viewport::{after, layout_refusal, release_room, sample};
+#[cfg(all(feature = "painted-motion", not(exact_core_no_std)))]
+mod painted_motion;
 mod routing;
 pub use routing::{checked as session_routes, link as link_routes};
 #[cfg(not(exact_core_no_std))]

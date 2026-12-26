@@ -468,7 +468,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         writeln!(out, "  @inline(__always) func isPoolableView(_ vt: UIView.Type) -> Bool {{ vt == {label}.self || vt == PlatformBox.self || vt == PlatformControl.self }}").unwrap();
         methods! { out, "@inline(__always) ";
             self.colour_scopes, "canPoolLayer(_ layer: CALayer) -> Bool" =>
-                "guard let s = layer as? ScopedPaintLayer else { return false }; s.traitOwner = nil; return true",
+                "guard let s = layer as? ScopedPaintLayer else { return false }; s.traitOwner = nil; s.paintedTraits = nil; return true",
                 "type(of: layer) == CALayer.self";
             self.appearance, "detachRecycledLayer(_ id: UInt32) -> CALayer?" => "layers.removeValue(forKey: id)", "nil";
             self.appearance, "adoptRecycledLayer(_ id: UInt32, _ layer: CALayer)" => "layers[id] = layer";

@@ -339,9 +339,25 @@ export async function engine({
   /*percent{*/// The module takes a knee as a number. The default one stands until a press measures the element.
   const withKnee = (dsl, width) => dsl.replace(/(\bknee\s*=)([^,)%]*)%/g, (text, name, percent) =>
     percent > 0 && percent <= 100 ? name + (percent * width / 100 || 64) : text);
-  /*}else{*//*}percent*/const gestureProgram = {
+  /*}else{*//*}percent*//*knee{*/// The module does not know `cancel-press`. Each node keeps the swipes that have it, by program,
+  // with the test of whether the swipe commits at `x`.
+  const CANCEL = /,\s*cancel-press\s*=\s*knee\b|\bcancel-press\s*=\s*knee\b\s*,?/g;
+  const knees = new Map();
+  const keepKnees = (node, dsl, first) => {
+    const swipes = new Map();
+    // Clauses take programs in order. A combinator takes none.
+    const clauses = dsl.split(/[;,](?![^(]*\))/).filter(c => !/^\s*(simultaneous|exclusive|sequence|require-failure)\b/.test(c));
+    for (const [i, clause] of clauses.entries()) {
+      if (clause.search(CANCEL) < 0) continue;
+      const side = clause.match(/\(\s*(\w+)\s*[,)]/)?.[1];
+      const knee = clause.match(/\bknee\s*=\s*([^\s,)]+)/)?.[1] ?? w.m_gesture(0);
+      swipes.set(first + i, x => (/^(both|either)$/.test(side) ? Math.abs(x) : /^(left|negative)$/.test(side) ? -x : x) >= knee);
+    }
+    knees.set(node, swipes);
+  };
+  /*}else{*//*}knee*/const gestureProgram = {
     registerDsl(node, dsl) {
-      return w.m_gp_register_dsl?.(node, put(dsl ?? '')) ?? 0;
+      return w.m_gp_register_dsl?.(node, put(dsl/*knee{*/?.replace(CANCEL, '')/*}else{*//*}knee*/ ?? '')) ?? 0;
     },
     registerSwipe(node, direction = 0, knee = 64, resistance = 0.2, committedTarget = null) {
       return w.m_gp_register_swipe?.(node, direction, knee, resistance, committedTarget != null ? 1 : 0, committedTarget ?? 0) ?? 0;
@@ -376,7 +392,8 @@ export async function engine({
       return d < 0 ? null : d;
     },
     cancelNode(node) {
-      return gpResult(w.m_gp_cancel_node?.(node));
+      /*knee{*/knees.delete(node);
+      /*}else{*//*}knee*/return gpResult(w.m_gp_cancel_node?.(node));
     },
     attachProgram(el, programId, { onEvent, onPresent, onHaptic, onCommit, ancestorScrollAxes, cancelNodeOnDetach, handleBinding } = {}) {
       const id = handleBinding?.node ?? viewId(el);
@@ -403,16 +420,18 @@ export async function engine({
         return rtl ? [right, left] : [left, right];
       };
       let deadlineTimer = null;
-      const dispatchBatch = ({ status, events }, move) => {
+      const dispatchBatch = ({ status, events }, move/*knee{*/, sample/*}else{*//*}knee*/) => {
         for (const ev of events) {
           const targetEl = views.get(ev.node) ?? (ev.node === id ? el : null);
           if (ev.type === 'lifecycle') {
             if (ev.kind === 'began') {
-              if (move?.isTrusted && ev.node === id) el.setPointerCapture(move.pointerId);
+              /*knee{*/// A captured pointer sends its click here, and not to a button inside. The knee captures it.
+              const waits = knees.get(ev.node)?.has(ev.programId);
+              /*}else{*//*}knee*/if (move?.isTrusted && ev.node === id/*knee{*/ && !waits/*}else{*//*}knee*/) el.setPointerCapture(move.pointerId);
               /*surface{*/
               // The surface inside another one can be the first to hear of the other's drag.
               const surface = ev.node === id ? el : targetEl;
-              if (surface) surface.$began = true;
+              if (surface/*knee{*/ && !waits/*}else{*//*}knee*/) surface.$began = true;
               /*}else{*//*}surface*/
               api.animate?.({ op: 'animate', id: ev.node, property: ev.property, delay: 0, duration: 0, values: [] });
             } else if (targetEl && (ev.kind === 'ended' || ev.kind === 'cancelled')) {
@@ -425,7 +444,12 @@ export async function engine({
             onEvent?.(ev, { ancestorScrollAxes });
           } else if (ev.type === 'present') {
             if (targetEl) applyLiveProp(targetEl, ev.property, ev.value);
-            onPresent?.(ev);
+            /*knee{*/// The release can be the first sample past the knee. Its click can land outside the element.
+            if (sample?.isTrusted && targetEl && knees.get(ev.node)?.get(ev.programId)?.(ev.value[0])) {
+              if (move && ev.node === id) el.setPointerCapture(move.pointerId);
+              if (targetEl.$press?.pointer === sample.pointerId) takeClick(targetEl);
+            }
+            /*}else{*//*}knee*/onPresent?.(ev);
           } else if (ev.type === 'haptic') {
             onHaptic?.(ev);
           } else if (ev.type === 'commit') {
@@ -494,7 +518,8 @@ export async function engine({
             const sized = withKnee(dsl, box.offsetWidth);
             if (sized === box.$sized) continue;
             gestureProgram.cancelNode(key);
-            gestureProgram.registerDsl(key, box.$sized = sized);
+            /*knee{*/const first = /*}else{*//*}knee*/gestureProgram.registerDsl(key, box.$sized = sized);/*knee{*/
+            keepKnees(key, sized, first);/*}else{*//*}knee*/
           }
           /*}else{*//*}percent*//*surface{*/if (e.isPrimary) {
             el.$press = e.isTrusted && {pointer, x: e.clientX, y: e.clientY};
@@ -525,7 +550,7 @@ export async function engine({
         }
         /*}else{*//*}tap*/
         const batch = gestureProgram.pointer(pointer, phase, point.clientX ?? 0, point.clientY ?? 0, timeS, chain, lead, trail);
-        dispatchBatch(batch, phase === 1 ? e : null);
+        dispatchBatch(batch, phase === 1 ? e : null/*knee{*/, e/*}else{*//*}knee*/);
         /*surface{*/
         // An unsteady press moves a little.
         if (e.isTrusted && el.$began && pointer === el.$press?.pointer &&
@@ -587,7 +612,8 @@ export async function engine({
       if (id == null) return null;
       const pid = gestureProgram.registerDsl(id, /*percent{*/(el.$sized = withKnee(dsl, 0)) || /*}else{*//*}percent*/dsl);
       if (!pid) return null;
-      const bindsHeight = /\b(?:height-drag|detents\s*\(\s*height\b)/.test(dsl);
+      /*knee{*/keepKnees(id, el.$sized ?? dsl, pid);
+      /*}else{*//*}knee*/const bindsHeight = /\b(?:height-drag|detents\s*\(\s*height\b)/.test(dsl);
       if (bindsHeight) {
         gpHeightNodes.add(id);
         if (heights.has(id)) observeHeight(id, heights.get(id));

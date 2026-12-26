@@ -57,8 +57,8 @@ a retired actor's result with a source-named failure. Ordinary replies pass
 through unchanged. The engine decides whether the caller can still receive
 the answer. A provider operation belongs to the actor instance so that losing
 one caller does not strand others waiting on the same promise. The same
-ownership covers the actor's outstanding HTTP request. A reset cancels
-the task and retires its promise even if the network reply is in transit.
+ownership covers the actor's outstanding HTTP requests. A reset cancels
+their tasks and retires their promises even if a network reply is in transit.
 
 `exact test` runs the actor too, on the one thread of the session's
 TypeScript functions. A test step plays the network, so a held request leaves

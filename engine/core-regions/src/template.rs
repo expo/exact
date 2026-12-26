@@ -1,7 +1,7 @@
 //! Document-ordered nodes and regions in the lexical frame that owns them.
 use super::Budget;
 use alloc::rc::Rc;
-use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
+use alloc::{boxed::Box, string::String, vec, vec::Vec};
 use core::cell::{Cell, OnceCell, RefCell};
 use exact_core::keyed::{
     instances::{Context, Instances, LocalWrites},
@@ -105,6 +105,8 @@ pub struct Occurrence<'a> {
     pub writes: &'a LocalWrites<Value>,
     pub keyed: &'a Keyed,
     pub index: usize,
+    /// The bytes that a whole render charged before the occurrence. They share its limit.
+    pub charged: usize,
 }
 
 /// What an earlier render kept of a keyed region's occurrences, by index.
@@ -197,7 +199,13 @@ impl<'a> ScopePath<'a> {
         Some((link.context, arm, link.caller))
     }
 
-    fn site(self, region: u32, node: String, context: &Context<Value>, depth: u16) -> SoleSite {
+    fn site(
+        self,
+        region: u32,
+        (node, path, before, charged): (String, String, u32, usize),
+        context: &Context<Value>,
+        depth: u16,
+    ) -> SoleSite {
         let mut frames = Vec::new();
         for link in core::iter::successors(self.chain, |link| link.up) {
             frames.push(link.frame.clone());
@@ -206,8 +214,10 @@ impl<'a> ScopePath<'a> {
         SoleSite {
             region,
             depth,
-            path: format!("{node}/0"),
+            path,
             node,
+            before,
+            charged,
             frames,
             context: context.clone(),
             call: self.call.map(|link| link.use_id),
@@ -260,14 +270,18 @@ pub struct Link<'a> {
     frame: Enclosing,
     up: Option<&'a Link<'a>>,
 }
-/// A keyed region that is a node's only content, met inside an occurrence: its region,
-/// the path of its site, its enclosing frames from the outermost, and its context.
+/// A keyed region whose rows stand among a node's children, met inside an occurrence: its
+/// region, the path of its site, its enclosing frames from the outermost, and its context.
 #[derive(Clone)]
 pub struct SoleSite {
     pub region: u32,
     /// Levels below the interval parent, including the node holding these rows.
     pub depth: u16,
     pub node: String,
+    /// How many of the node's children stand before the rows.
+    pub before: u32,
+    /// The bytes that the enclosing render charged before the rows.
+    pub charged: usize,
     pub path: String,
     pub frames: Vec<Enclosing>,
     pub context: Context<Value>,
@@ -281,6 +295,8 @@ impl SoleSite {
             depth: 0,
             path: "/0".into(),
             node: String::new(),
+            before: 0,
+            charged: 0,
             frames: Vec::new(),
             context: Context::default(),
             call: None,
@@ -296,12 +312,16 @@ impl SoleSite {
             .is_some_and(|arg| store::literal(&p.code_at(p.arg(arg).expr)).is_some())
     }
 }
-/// Renders a keyed region that is a node's only content, so that its caller can keep it:
-/// the node's children and the bytes they charge.
+/// Renders a keyed region among a node's children, so that its caller can keep it: its rows
+/// and the bytes they charge. A window is its node's only content.
 pub trait Sole {
     /// A window has its own renderer. Ordinary rows stay with a parent
     /// that supplies a panel gate or a component scope.
     fn keeps(&self, plan: &Plan, region: u32, needs_parent: bool) -> bool;
+    /// Whether the rows of a region it keeps can stand beside other children of their node.
+    fn beside(&self, _region: u32) -> bool {
+        false
+    }
     fn tracks_owned(&self) -> bool;
     /// A window can check bindings that read cells in the row frame before rendering its children.
     fn row_style(&mut self, _region: u32) -> Option<&mut Option<RowStyle>> {

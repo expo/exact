@@ -477,8 +477,9 @@ impl Chooser {
                 owner.finish(&token, result.map(Some));
             });
         };
+        let stop = gio::Cancellable::new();
         if options.multiple {
-            dialog.open_multiple(Some(parent), Some(&cancel), move |answer| {
+            dialog.open_multiple(Some(parent), Some(&stop), move |answer| {
                 selected(answer.map(|files| {
                     if files.n_items() as usize > MAX_BATCH {
                         return Err("Choose at most 64 files.");
@@ -495,10 +496,19 @@ impl Chooser {
                 }));
             });
         } else {
-            dialog.open(Some(parent), Some(&cancel), move |answer| {
+            dialog.open(Some(parent), Some(&stop), move |answer| {
                 selected(answer.map(|f| f.path().map(|p| vec![p]).ok_or(UNREADABLE)));
             });
         }
+        // GTK asks the display to name the parent, and when it handles the answer it uses the
+        // parent and the dialog without a check that they are still there. So get the answer now,
+        // and let nothing stop the dialog before GTK has handled it.
+        WidgetExt::display(parent).sync();
+        glib::idle_add_local_full(glib::Priority::LOW, move || {
+            let stop = stop.clone();
+            cancel.connect_cancelled_local(move |_| stop.cancel());
+            glib::ControlFlow::Break
+        });
     }
 }
 

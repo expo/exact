@@ -1,10 +1,14 @@
 package exact.android
 
 import android.graphics.Canvas
+import android.text.Spannable
+import android.text.TextPaint
 import java.util.TreeMap
 
 internal const val INLINE_PARAGRAPHS = false
 internal typealias PlanTextMeasurer = TextMeasurer
+
+internal inline fun placeLines(text: Spannable, paint: TextPaint, density: Float, end: () -> Int) {}
 
 internal fun SceneState.paragraphText(node: SceneNode): String = node.text
 

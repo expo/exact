@@ -864,7 +864,12 @@ pub(crate) fn expression_scoped(
         && artwork::dynamic(plan, &plan.node(exact_plan::NodesId(site as u32)))
     {
         plan.facts.live_rows.borrow_mut().symbols = true;
-        return artwork::live_source(plan, site, code, scope, retained()?);
+        let alt = pick(
+            undescribed(plan, site) && artwork::address(plan, site, code),
+            "alt:'',",
+        );
+        let source = artwork::live_source(plan, site, code, scope, retained()?)?;
+        return Ok(format!("{alt}{source}"));
     }
     if id == PropId::ImageSource && tag == "svg" {
         plan.facts.live_rows.borrow_mut().artwork = true;
@@ -955,6 +960,19 @@ pub(crate) fn expression_scoped(
     Ok(out)
 }
 
+/// Whether an image has no name of its own. The compiler accepts one only where nothing reads it,
+/// such as in a named button. HTML asks for an empty `alt` there.
+fn undescribed(plan: &Plan, site: usize) -> bool {
+    use PropId::*;
+    ![
+        AccessibilityLabel,
+        AccessibilityLabelledBy,
+        AccessibilityElementsHidden,
+    ]
+    .into_iter()
+    .any(|id| has_prop(plan, site, id))
+}
+
 // An explicit loading hint wins. High priority defaults to eager loading (LLP 1240.006 D2).
 fn image_attributes(
     plan: &Plan,
@@ -964,6 +982,9 @@ fn image_attributes(
     attr: impl Fn(&mut String, &str, &dyn Display),
 ) -> String {
     let mut out = String::with_capacity(source.len() + 64);
+    if tag == "img" && undescribed(plan, site) {
+        attr(&mut out, "alt", &"");
+    }
     if !has_prop(plan, site, PropId::Loading) {
         let high = literal(plan, site, PropId::Fetchpriority).as_deref() == Some("high");
         attr(&mut out, "loading", &choose(high, "eager", "lazy"));
@@ -1030,19 +1051,6 @@ pub(crate) fn dialog(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
             _ => false,
         }
     })
-}
-
-pub(crate) fn dialog_named(plan: &Plan, site: usize) -> bool {
-    let given = |id| {
-        binding(plan, site, id).is_some_and(|b| {
-            crate::mode::literal(plan, b.expr).is_none_or(|s| !s.trim().is_empty())
-        })
-    };
-    given(PropId::AccessibilityLabel)
-        || given(PropId::AccessibilityLabelledBy)
-        || given(PropId::Title)
-        // Only a compiler-marked alert title generates a label reference.
-        || alert_parts(plan, site, "title").next().is_some()
 }
 
 fn alert_parts<'a>(

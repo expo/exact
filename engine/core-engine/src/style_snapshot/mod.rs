@@ -257,6 +257,20 @@ impl EvalState {
         self.resource_is_placeholder = placeholders;
     }
 
+    /// The published page shows the clock and the page's facts as pending until its script reads
+    /// them. The engine holds the same values, but as answers.
+    fn unread_host_facts(&mut self) {
+        let plan = &self.index.plan;
+        for (i, unread) in static_resources(plan).1.into_iter().enumerate() {
+            if unread && exact_plan::runner_owned_source(plan.str(plan.resources[i].source)) {
+                self.pending_resources[i] = true;
+                self.resource_is_placeholder[i] = true;
+                self.current_resources[i] = false;
+                self.cached_derives.get_mut().fill(None);
+            }
+        }
+    }
+
     fn init_slots(&mut self, include: impl Fn(usize, &exact_plan::SlotsRow) -> bool) {
         let plan = &self.index.plan;
         for (i, s) in plan.slots.iter().enumerate() {
@@ -956,6 +970,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if sending || waits {
                 return Err("The request still has pending work".into());
             }
+            eval.unread_host_facts();
             if eval.failed_resources.iter().any(Option::is_some) {
                 eval.cached_derives.get_mut().fill(None);
                 eval.failure_reads = Some(Box::new(FailureReads {
@@ -1126,6 +1141,7 @@ impl RequestPlan {
         column: exact_core_plan::StyleColumn,
     ) -> Result<Self, String> {
         let mut links = exact_core_link::development(&view.plan, column, false);
+        links.data = Some(&const { helpers::DOCUMENT_SOURCES });
         routing::link::<true>(&mut links);
         Ok(Self {
             graph: Admitted::document_graph(&view.plan, links)?,

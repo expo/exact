@@ -1037,12 +1037,7 @@ fn lower_ops(
                 Opcode::Field if std::mem::take(&mut projected_record) => None,
                 Opcode::Field => {
                     let record = pop(&mut stack)?;
-                    if record.failure
-                        && id == 1
-                        && plan.mutations.is_empty()
-                        && plan.resource_pages.is_empty()
-                        && !plan.facts.replies.has_streams()
-                    {
+                    if record.failure && id == 1 && !crate::resource::sources::has_messages(plan) {
                         return Err("resource failure message is host-specific".into());
                     }
                     let printed = record.project(plan, id);

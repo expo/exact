@@ -345,9 +345,7 @@ impl Backend for Device {
                 self.session.engine.0.deliver(&capability, reply);
             });
         }
-        self.session.pump();
-        while self.session.engine.0.run() != Verdict::Idle {}
-        self.session.post_released();
+        turn(&mut self.session);
         #[cfg(any(feature = "script", feature = "notifications"))]
         if let Some(calls) = &mut self.calls {
             use exact_engine_api::Calls;
@@ -402,6 +400,13 @@ impl Backend for Device {
         });
         drain(closing, events)
     }
+}
+
+/// Deliver the store's answers, run the engine, and post the edits and reads that it released.
+fn turn(session: &mut Started<Local>) {
+    session.pump();
+    while session.engine.0.run() != Verdict::Idle {}
+    session.post_released();
 }
 
 pub(super) fn drain<

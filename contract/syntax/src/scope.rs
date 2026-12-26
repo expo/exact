@@ -193,8 +193,13 @@ impl Scope {
     }
 
     /// A resource's or a `send`'s source: a module name in scope takes its
-    /// program-unique name; any other is the data seam's, left as written.
-    fn rename_source(&self, name: &mut String) {
+    /// program-unique name; any other is the data seam's, left as written. Only a module's
+    /// operation takes named arguments, so a call with one that another file declares lacks
+    /// its `use`.
+    fn rename_source(&self, name: &mut String, args: &[Expr], span: Span) {
+        if matches!(args.first(), Some(Expr::NamedArg(..))) {
+            let _ = self.resolve(Kind::Call, name, span);
+        }
         if let Some(to) = self
             .get(Kind::Call, name)
             .filter(|to| self.modules.contains(*to))
@@ -550,7 +555,8 @@ impl<'a> Rewriter<'a> {
         }
         for res in resources {
             self.source(&res.source, res.span);
-            self.scope.rename_source(&mut res.source);
+            self.scope
+                .rename_source(&mut res.source, &res.args, res.span);
             // Over a list, the arguments and the key read the element.
             let inner = match &mut res.each {
                 Some(each) => {
@@ -683,6 +689,10 @@ impl<'a> Rewriter<'a> {
         for ((mut owner, field), value) in std::mem::take(&mut vn.field_defaults) {
             self.scope.rename(Kind::Call, &mut owner, value.span)?;
             vn.field_defaults.insert((owner, field), value);
+        }
+        for ((mut owner, field), most) in std::mem::take(&mut vn.byte_bounds) {
+            self.scope.rename(Kind::Call, &mut owner, Span::default())?;
+            vn.byte_bounds.insert((owner, field), most);
         }
         for ((mut comp, fname), frag) in std::mem::take(&mut vn.fragments) {
             self.scope.rename(Kind::Component, &mut comp, frag.span)?;
@@ -928,7 +938,7 @@ impl<'a> Rewriter<'a> {
                         visit(name);
                     }
                     self.source(name, *span);
-                    self.scope.rename_source(name);
+                    self.scope.rename_source(name, &[], *span);
                     if self.targets.is_some()
                         && name == "focus"
                         && args.len() == 1
@@ -952,7 +962,7 @@ impl<'a> Rewriter<'a> {
                     ..
                 } => {
                     self.source(source, *span);
-                    self.scope.rename_source(source);
+                    self.scope.rename_source(source, args, *span);
                     self.exprs(args)?;
                     if let Some(key) = key {
                         self.expr(key)?;

@@ -435,6 +435,12 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
             .any(|row| !bypasses_request(plan, row));
     let admission = pick(requests, "if(!r.isConnected)return 'OwnerGone';");
     let mut runtime = replace_once(template, "/*resource.mount*/", admission)?;
+    if template.contains("/*request.decode*/") {
+        runtime.patch(
+            "['shape',source+': '+",
+            &format!("['shape',source+': {}'+", misfit(plan)),
+        )?;
+    }
     if plan.fetches.is_empty() || !failures(plan).payload {
         return Ok(runtime);
     }
@@ -511,6 +517,21 @@ pub(crate) fn failures<'a>(plan: &'a Plan) -> &'a Failures {
         });
         readers
     })
+}
+
+/// Whether a view may read a failure's message. Without writes, pages and streams, a page can
+/// take the resource script, which has none.
+pub(crate) fn has_messages(plan: &Plan) -> bool {
+    !plan.mutations.is_empty()
+        || !plan.resource_pages.is_empty()
+        || plan.facts.replies.has_streams()
+}
+
+/// What the engine says before it names the place where an answer leaves its declared type.
+/// A page that reads no failure has no use for the words.
+pub(crate) fn misfit(plan: &Plan) -> &'static str {
+    let read = failures(plan).payload && has_messages(plan);
+    pick(read, "the answer does not fit its type: ")
 }
 
 fn replace_section(runtime: &mut String, from: &str, to: &str, body: &str) -> Checked<()> {
@@ -659,6 +680,9 @@ pub(crate) fn wire(
             app,
             crate::admission::auth::declared(plan),
         )?;
+        if app {
+            runtime.patch("/*misfit*/", misfit(plan))?;
+        }
     } else if context {
         runtime.push_str(pages::SCALAR);
     }

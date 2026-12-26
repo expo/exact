@@ -124,6 +124,7 @@ mod shorthands;
 mod sites;
 mod sounds;
 mod spelling;
+mod state_looks;
 mod states;
 mod static_data;
 mod stmts;
@@ -140,6 +141,7 @@ mod tables;
 mod tagged_enums;
 pub mod tags;
 pub mod termination;
+mod text_children;
 mod theme;
 mod timers;
 pub use timers::timer_interval;
@@ -219,6 +221,7 @@ pub use theme::packages::{banded as package_band_line, unband as package_unband}
 /// What a design is checked against (LLP 1121 D2): the schema's roles.
 pub use theme::retained::DesignScan;
 pub use theme::rows;
+pub use warnings::described::undescribed;
 pub use warnings::{visits::walks_visits, warnings, MAX_WARNINGS};
 
 use contract_syntax::{Attr, Expr, File, FnDecl, Node, Owner, Span};

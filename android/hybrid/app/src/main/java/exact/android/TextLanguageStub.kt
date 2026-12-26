@@ -7,7 +7,7 @@ import android.text.TextPaint
 import java.nio.ByteBuffer
 
 internal const val TEXT_LANGUAGE = false
-typealias LanguageNode = ContextNode
+typealias LanguageNode = AtomNode
 typealias LanguageMeasurer = Any
 
 internal var SceneNode.language: String

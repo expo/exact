@@ -576,11 +576,25 @@ fn lower_expanded<'a>(
             cx.framing_census = census;
         }
     }
+    let (mut unnamed, described) = warnings::refusals_view(checked.file, full_ex);
+    let described = described.into_iter().filter(|(error, _)| {
+        error.id != warnings::described::DIALOG
+            || result.is_ok() && !cx.titled_alerts.contains(&error.span)
+    });
+    let (described, calls): (Vec<_>, _) = described
+        .map(|(error, calls)| (error.clone(), (error.span, calls)))
+        .unzip();
+    cx.unnamed_calls = calls;
     if let Some(cap) = capture_out {
         *cap = cx.take_capture();
     }
-    let unnamed = if let Some(out) = warned {
-        let mut extra_warnings = asset_warnings;
+    let mut extra_warnings = asset_warnings;
+    if warnings::described::refuses(cx.shortcut_platform) {
+        unnamed.extend(described);
+    } else {
+        extra_warnings.extend(described);
+    }
+    if let Some(out) = warned {
         if let Some(w) = crate::var_tokens::fallback_warning(&carried_fallbacks) {
             extra_warnings.push(w);
         }
@@ -599,10 +613,7 @@ fn lower_expanded<'a>(
             extra_warnings,
         ));
         termination::append_warnings(&result, warn_ref, out);
-        warnings::refusals_view(checked.file, &warn_ref.expanded)
-    } else {
-        warnings::refusals_view(checked.file, full_ex)
-    };
+    }
     let (mut plan, mut sites) = finish_lower_result(&cx, result, asset_errors, unnamed)?;
     if let Some(sites) = &mut sites {
         sites.connect_saved_focus(&plan);

@@ -90,6 +90,19 @@ fn access_actions() {
 }
 
 #[test]
+#[ignore = "adjusts the app's own spinbutton in an AppKit window as VoiceOver does"]
+fn own_spinbutton() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "OwnSpinbutton",
+            include_str!("spinbutton.contract"),
+            include_str!("SpinbuttonWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "joins an element's actions and hides those of buttons that no window shows"]
 fn access_shown() {
     for worker in [false, true] {

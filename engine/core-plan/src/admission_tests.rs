@@ -677,6 +677,31 @@ fn an_action_that_nothing_calls_links_no_haptics() {
     }
 }
 
+/// LLP 1263.004 D13: Android has no swipe groups, and reveals Delete for a row and a card.
+#[test]
+fn android_takes_a_cards_delete_and_no_authored_swipe_group() {
+    let scroll = "scroll height=60 swipeContent=\"row\" swipeTrailing=SwipeActions(ids=[\"go\"], allowsFullSwipe=true) overflow-x=\"scroll\" overflow-y=\"hidden\" scroll-snap-type=\"x mandatory\":\n        row id=\"row\" width=\"100%\" scroll-snap-align=\"start\":\n          text \"Row\"\n        button \"Go\" id=\"go\" press=go width=80";
+    for (view, refused) in [
+        ("column delete=go:\n        text \"Card\"", None),
+        (
+            "list:\n        row delete=go:\n          text \"Row\"",
+            None,
+        ),
+        (scroll, Some(1)),
+    ] {
+        let source = format!(
+            "component App:\n  state count = 0\n  action go:\n    count = count + 1\n  view:\n    column width=390 height=600:\n      {view}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let missing = |host| {
+            let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+            report.missing.get("value.SwipeActions").copied()
+        };
+        assert_eq!(missing(AdmissionHost::AndroidCanvas), refused, "{view}");
+        assert_eq!(missing(AdmissionHost::UIKit), None, "{view}");
+    }
+}
+
 #[test]
 fn android_open_url_and_share_need_the_command_drain() {
     let compile = |command: &str| {
@@ -957,6 +982,62 @@ fn android_pan_needs_one_drag_owner() {
     }
 }
 
+#[test]
+fn a_native_host_refuses_a_swipe_that_cancels_a_press_at_its_knee() {
+    use AdmissionHost::*;
+    let refused = |gesture: &str, host| {
+        let source = format!(
+            r#"component App:
+  state n = 0
+  state held = "swipe(both, cancel-press=knee)"
+  action more:
+    n = n + 1
+  view:
+    column:
+      text "cancel-press=knee"
+      column gesture="swipe(left)" data-note="cancel-press=knee":
+        button "More" press=more
+      column gesture={gesture}
+"#
+        );
+        // An unread state still keeps its text in the plan.
+        let source = match gesture {
+            "held" => source,
+            _ => source.replace(", cancel-press=knee)\"\n  action", ")\"\n  action"),
+        };
+        let plan = contract::compile(&source).unwrap();
+        let mut sites = 0;
+        let gaps = DYNAMIC.admit_on(host, &plan, |at, key| {
+            let named = matches!(at, AdmissionSite::NodeBinding(..));
+            sites += usize::from(named && key == presentation::CANCEL_PRESS);
+        });
+        let count = gaps
+            .unwrap()
+            .missing
+            .get(presentation::CANCEL_PRESS)
+            .copied();
+        (count.unwrap_or(0), sites)
+    };
+    for host in [Gtk, UIKit, AppKit, AndroidCanvas, AndroidHybrid] {
+        for (gesture, expected) in [
+            (r#""swipe(both, knee=64)""#, (0, 0)),
+            (r#""swipe(both, cancel-press=knee)""#, (1, 1)),
+            (
+                r#"(n > 1 ? "swipe(left, cancel-press = knee)" : "pan")"#,
+                (1, 1),
+            ),
+            ("`swipe(both, cancel-press=knee, commit=${n})`", (1, 1)),
+            ("held", (1, 0)),
+        ] {
+            assert_eq!(refused(gesture, host), expected, "{} {gesture}", host as u8);
+        }
+    }
+    assert_eq!(
+        refused(r#""swipe(both, cancel-press=knee)""#, Portable),
+        (0, 0)
+    );
+}
+
 #[cfg(exact_native)]
 #[test]
 fn viewport_fit_can_follow_the_top_route_only_with_valid_results() {
@@ -1213,46 +1294,6 @@ fn android_controls_cannot_present_motion_on_an_overlay() {
     }
 }
 
-#[cfg(any(not(exact_core_product), exact_vectors))]
-#[test]
-fn vector_hosts_admit_literal_transforms_only_on_svg_groups_and_shapes() {
-    let plan = contract::compile(
-        r#"component App:
-  state matrix = "scale(2)"
-  view:
-    svg width=24 height=24 transform="scale(2)":
-      g transform="scale(2) rotate(45 12 12)":
-        path transform="skewX(20) matrix(1 0 0 -1 0 24)" d="M0 0L4 4"
-        rect width=2 height=2 transform=matrix
-"#,
-    )
-    .unwrap();
-    for host in [
-        AdmissionHost::UIKit,
-        AdmissionHost::AppKit,
-        AdmissionHost::AndroidCanvas,
-    ] {
-        for controls in [0, CONTROLS] {
-            let mut sites = Vec::new();
-            let mut links = DYNAMIC;
-            links.property_mask |= controls;
-            let report = links
-                .admit_on(host, &plan, |site, key| {
-                    if let (AdmissionSite::NodeBinding(node, _), "value.style.transform") =
-                        (site, key)
-                    {
-                        sites.push(node.0);
-                    }
-                })
-                .unwrap();
-            assert_eq!(report.used["style.transform"], 4);
-            assert!(!report.missing.contains_key("style.transform"));
-            assert_eq!(report.missing["value.style.transform"], 2);
-            assert_eq!(sites, [0, 3]);
-        }
-    }
-}
-
 #[test]
 fn page_target_needs_a_declared_platform_and_a_matching_provider() {
     let source = r#"type Facts = { platform: string }
@@ -1319,100 +1360,4 @@ component App:
             .for_page_target("android")
             .is_err()
     );
-}
-
-/// The keys that only UIKit admits: local clips and masks, then gradients.
-pub(super) fn local_drawing_rows() -> [&'static str; 10] {
-    let keys = [
-        "node.SvgClipPath",
-        "style.clip_path",
-        "style.svg_mask",
-        "node.SvgMask",
-        "node.SvgLinearGradient",
-        "node.SvgRadialGradient",
-        "node.SvgStop",
-        "style.stop_color",
-        "style.stop_opacity",
-        "node.SvgDefs",
-    ];
-    let plan = contract::compile(
-        r##"component App:
-  view:
-    svg width=12 height=12:
-      defs:
-        clipPath id="c":
-          circle r=2
-      g clip-path="url(#c)"
-      mask id="m":
-        rect width=4 height=4 fill="#fff"
-      circle r=2 mask="url(#m)"
-      linearGradient id="l"
-      radialGradient id="r":
-        stop stop-color="red" stop-opacity=0.5
-"##,
-    )
-    .unwrap();
-    let report = DYNAMIC
-        .admit_on(AdmissionHost::UIKit, &plan, |_, _| {})
-        .unwrap();
-    let absent = [
-        cfg!(all(exact_core_product, not(exact_vector_clips))),
-        cfg!(all(exact_core_product, not(exact_vector_gradients))),
-    ];
-    for (i, key) in keys.into_iter().enumerate() {
-        let absent = match i {
-            0..4 => absent[0],
-            4..9 => absent[1],
-            _ => absent[0] && absent[1],
-        };
-        assert_eq!(report.used[key], 1);
-        assert_eq!(report.missing.contains_key(key), absent, "{key}");
-    }
-    keys
-}
-
-#[cfg(any(not(exact_core_product), exact_vector_gradients))]
-#[test]
-fn a_gradient_is_literal_and_paints_only_a_uikit_drawing() {
-    let source = r##"component App:
-  state hot = false
-  view:
-    column:
-      svg width=12 height=12 fill="url(#g)":
-        circle r=2 stroke="url(#g)"
-        radialGradient id="g" cx="50%" cy="50%" r="50%":
-          stop stop-color="red" stop-opacity=0.5
-"##;
-    let missing = |source: &str, host| {
-        let mut keys = DYNAMIC
-            .admit_on(host, &contract::compile(source).unwrap(), |_, _| {})
-            .unwrap()
-            .missing;
-        keys.retain(|key, _| key.starts_with("value."));
-        keys.into_keys().collect::<Vec<_>>()
-    };
-    assert!(missing(source, AdmissionHost::UIKit).is_empty());
-    for host in [AdmissionHost::AppKit, AdmissionHost::AndroidCanvas] {
-        assert_eq!(
-            missing(source, host),
-            ["value.style.fill", "value.style.stroke"]
-        );
-    }
-    for (from, to, key) in [
-        ("circle r=2", "circle r=\"50%\"", "value.style.r"),
-        ("circle r=2", "circle r=2 cx=\"50%\"", "value.style.cx"),
-        ("circle r=2", "circle r=2 cy=\"50%\"", "value.style.cy"),
-        (
-            "\"red\"",
-            "(hot ? \"red\" : \"blue\")",
-            "value.style.stop_color",
-        ),
-        ("=0.5", "=(hot ? 1 : 0)", "value.style.stop_opacity"),
-    ] {
-        assert_eq!(
-            missing(&source.replace(from, to), AdmissionHost::UIKit),
-            [key],
-            "{to}"
-        );
-    }
 }

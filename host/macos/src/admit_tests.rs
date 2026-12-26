@@ -52,6 +52,40 @@ fn macos_refuses_dblclick_where_a_native_view_keeps_the_mouse() {
 }
 
 #[test]
+fn macos_presents_an_own_spinbutton_that_hears_the_arrow_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    for (attributes, admitted) in [
+        ("tabindex=0 keydown=adjust", true),
+        ("keydown=adjust", false),
+        ("tabindex=0", false),
+    ] {
+        let source = format!(
+            "component App:\n  state n = 1\n  action adjust(key: string):\n    n = key == \"ArrowUp\" ? n + 1 : n - 1\n  view:\n    column role=\"spinbutton\" {attributes} aria-label=\"Boxes\" aria-valuenow=n:\n      text `${{n}}`\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let refused = admit_plan(&plan, dir.path(), false)
+            .err()
+            .unwrap_or_default();
+        assert_eq!(refused.is_empty(), admitted, "{attributes}: {refused:?}");
+        let cfg = crate::MacosAppConfig::defaults_for("boxes");
+        let group = contract::compile(&source.replace("spinbutton", "group")).unwrap();
+        for (plan, linked) in [(&plan, admitted), (&group, false)] {
+            let selected = crate::build::select_for_plan(plan, &cfg, true);
+            let (_, links) = crate::build::emit_links(&selected);
+            assert_eq!(links.contains("class MacSpinbuttonBox"), linked);
+        }
+        for refusal in refused {
+            let key = refusal.key.as_deref();
+            assert_eq!(key, Some("host.macos.unpresented-role.spinbutton"));
+            assert!(refusal
+                .guidance
+                .unwrap()
+                .contains("`ArrowUp` and `ArrowDown`"));
+        }
+    }
+}
+
+#[test]
 fn macos_refuses_a_pan_event_after_bound_arguments() {
     let src = r#"component App:
   state x = 0
