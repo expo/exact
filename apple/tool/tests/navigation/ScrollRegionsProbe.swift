@@ -98,7 +98,6 @@ final class TrackingRootView: UIView {
 @MainActor func usesDocumentRegions(_ view: SessionView) -> Bool { view.readsRegions }
 
 final class SessionView: UIView {
-  func portBorder(_ scroll: UIScrollView) -> CGFloat { scrollBorder(scroll) }
   var readsRegions = true
   var session: UnsafeMutableRawPointer? = UnsafeMutableRawPointer.allocate(
     byteCount: 8, alignment: 8)
