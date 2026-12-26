@@ -125,6 +125,19 @@ fn project_segment(plan: &Plan, ty: TypesId, seg: SegmentRect) -> Option<Value> 
     })
 }
 
+/// A native window has no page zoom, so what is visible is the window itself.
+fn project_visual(plan: &Plan, ty: TypesId, [width, height]: [f32; 2]) -> Option<Value> {
+    project_record::<5>(plan, ty, |name, _| {
+        Some(Value::Number(match name {
+            "width" => width.into(),
+            "height" => height.into(),
+            "offsetLeft" | "offsetTop" => 0.0,
+            "scale" => 1.0,
+            _ => return None,
+        }))
+    })
+}
+
 fn project_segments(plan: &Plan, list_ty: TypesId, fold: &ViewportFold) -> Option<Value> {
     let list = plan.type_(list_ty);
     if list.kind != TypeKind::List {
@@ -142,6 +155,15 @@ fn project_segments(plan: &Plan, list_ty: TypesId, fold: &ViewportFold) -> Optio
     Some(Value::List(Items::from(&stack[..active.len()])))
 }
 
+/// `anyPointer` and `anyHover` of a phone or tablet (`touch`), or of a computer.
+pub const fn any_input(touch: bool) -> (&'static str, &'static str) {
+    if touch {
+        ("coarse", "none")
+    } else {
+        ("fine", "hover")
+    }
+}
+
 pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
     let record = plan.type_(ty);
     if record.kind != TypeKind::Record {
@@ -155,6 +177,7 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
     } else {
         "continuous"
     };
+    let (any_pointer, any_hover) = any_input(cfg!(any(target_os = "ios", target_os = "android")));
     let display = if cfg!(target_os = "ios") {
         "standalone"
     } else {
@@ -165,6 +188,9 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
         let name = plan.str(field.name);
         if name == "segments" {
             return project_segments(plan, field.ty, &sample.fold);
+        }
+        if name == "visualViewport" {
+            return project_visual(plan, field.ty, sample.points);
         }
         let value = match name {
             "width" => Value::Number(width.into()),
@@ -193,6 +219,8 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
             "verticalViewportSegments" => Value::Number(f64::from(sample.fold.rows.max(1))),
             "pointer" => Value::str("fine"),
             "hover" => Value::str("hover"),
+            "anyPointer" => Value::List(Items::from(&[Value::str(any_pointer)][..])),
+            "anyHover" => Value::str(any_hover),
             "update" => Value::str("fast"),
             "accessibilityTextSize" => match plan.type_(field.ty).kind {
                 TypeKind::Bool => Value::Bool(sample.ios_accessibility_text_size.unwrap_or(false)),

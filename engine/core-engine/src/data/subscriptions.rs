@@ -78,20 +78,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // The value that a new reader takes can ask for more work. Readers that send each other
         // on without end continue at the next take.
         for round in 0..16 {
-            let mut landing = Vec::new();
+            // One entry for each stream, in the order in which their first readers asked.
+            let mut landing = Vec::<(usize, Vec<_>, Value)>::new();
             for call in self.issued_calls(activated && round == 0) {
                 match self.join_stream(&call.0) {
                     None => out.push(call),
-                    Some(latest) => landing.extend(latest.map(|v| (call.0.capability, v))),
+                    Some(None) => {}
+                    Some(Some((stream, latest))) => {
+                        let reader = call.0.capability;
+                        match landing.iter_mut().find(|(at, ..)| *at == stream) {
+                            Some((_, readers, _)) => readers.push(reader),
+                            None => landing.push((stream, vec![reader], latest)),
+                        }
+                    }
                 }
             }
             if landing.is_empty() {
                 break;
             }
-            for (reader, value) in landing {
-                let landed = self.land_sample(vec![reader.clone()], &value, None);
+            for (_, readers, value) in landing {
+                let landed = self.land_sample(&readers, &value, None);
                 if landed == Verdict::CommitRefused {
-                    self.refuse_sample(&reader, None);
+                    for reader in &readers {
+                        self.refuse_sample(reader, None);
+                    }
                 }
             }
         }
@@ -126,9 +136,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         None
     }
 
-    /// `None` leaves the call to the provider. A resource that joins a running call can take its
-    /// latest value.
-    fn join_stream(&mut self, call: &Call<Capability>) -> Option<Option<Value>> {
+    /// `None` leaves the call to the provider. A resource that joins a running call can take the
+    /// latest value of that stream.
+    fn join_stream(&mut self, call: &Call<Capability>) -> Option<Option<(usize, Value)>> {
         let plan = SHARED.then_some(&self.plan)?;
         (plan.module_named(&call.source)).filter(|m| exact_core_plan::shares_stream(plan, m))?;
         let session = self.session.as_ref()?;
@@ -138,8 +148,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let reader = (resource, call.capability.clone());
         let streams = &mut self.calls.streams;
-        let same = |s: &&mut Shared| s.source == call.source && s.args == call.args;
-        let Some(stream) = streams.shared.iter_mut().find(same) else {
+        let same = |s: &Shared| s.source == call.source && s.args == call.args;
+        let Some(at) = streams.shared.iter().position(same) else {
             streams.shared.push(Shared {
                 source: call.source.clone(),
                 args: call.args.clone(),
@@ -150,11 +160,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             });
             return None;
         };
+        let stream = &mut streams.shared[at];
         // A resource that asks its own stream again refreshes it for every reader.
         let joins = stream.open(session) && stream.readers.iter().all(|(r, _)| *r != resource);
         stream.readers.push(reader);
         if joins {
-            return Some(stream.latest.clone());
+            return Some(stream.latest.clone().map(|latest| (at, latest)));
         }
         let old = core::mem::replace(&mut stream.call, call.capability.clone());
         streams.ended.push(old.ticket());
@@ -252,7 +263,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::Dropped;
         }
         let arrival = self.begin_arrival();
-        let verdict = self.land_sample(readers, &value, arrival);
+        let verdict = self.land_sample(&readers, &value, arrival);
         if let Some(at) = shared.filter(|_| verdict == Verdict::Accepted) {
             let stream = &mut self.calls.streams.shared[at];
             (stream.sequence, stream.latest) = (sequence, Some(value));
@@ -265,10 +276,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.record_reply(reader, Some(Reply::Called(Err(failure))), arrival, false);
     }
 
-    /// Commit one value for each reader. When some accept it, one that cannot fails alone.
+    /// Commit one value for every reader in one turn, so that nothing sees it at one of them and
+    /// not yet at another. If that turn is refused, each reader takes it alone. When some accept
+    /// it, one that cannot fails alone.
     fn land_sample(
         &mut self,
-        readers: Vec<Capability>,
+        readers: &[Capability],
         value: &Value,
         arrival: Option<Arrival>,
     ) -> Verdict {
@@ -276,13 +289,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let armed = (self.timing.arm.owner())
             .and(self.session.as_ref())
             .map(|session| session.due_for_clock(live));
+        let now = arrival.map(Arrival::ms);
         let (mut verdict, mut refused) = (Verdict::Cancelled, Vec::new());
-        for reader in readers {
+        let together = SHARED && readers.len() > 1 && {
+            let admitted = readers.iter().filter(|r| self.admit(r, None).is_ok());
+            let admitted: Vec<_> = admitted.map(|r| r.record).collect();
+            !admitted.is_empty()
+                && (self.session.as_mut()).is_some_and(|s| {
+                    s.publish_shared_value(&admitted, value.clone(), now)
+                        .is_ok()
+                })
+        };
+        if together {
+            verdict = Verdict::Accepted;
+        }
+        for reader in readers.iter().filter(|_| !together) {
             // The turn of one reader can close the next.
-            let admitted = self.admit(&reader, None);
+            let admitted = self.admit(reader, None);
             let landed = admitted.and_then(|()| {
                 let session = self.session.as_mut().expect("admitted session");
-                let now = arrival.map(Arrival::ms);
                 (session.publish_module_value(reader.record, value.clone(), now))
                     .map_err(|_| Verdict::CommitRefused)
             });
@@ -302,7 +327,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return verdict;
         }
         for reader in refused {
-            self.refuse_sample(&reader, arrival);
+            self.refuse_sample(reader, arrival);
         }
         // Keep an unchanged host wake. A superseded wake must not consume its replacement.
         let session = self.session.as_ref().expect("admitted session");

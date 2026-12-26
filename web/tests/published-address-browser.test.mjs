@@ -293,3 +293,48 @@ component Card:
   expect(await page.getByTestId('page').evaluate(view =>
     [...view.querySelectorAll('*')].filter(node => !node.built).map(node => node.textContent))).toEqual([]);
 });
+
+for (const shell of [false, true])
+  published(`path() links open beside and at an escaped route${shell ? ' in a client shell' : ''}`, `escaped-${shell}`, `routes nav:
+  root "/"
+    signin "/sign-in"
+    user "/users/:id"
+    studio "/a%20b/studio/search"
+    space "/a b/:id/detail"
+    accent "/é/x"
+  redirect "/old%20page" -> studio
+component App:
+  view:
+    column:
+      text \`\${top(nav).name} \${top(nav).params.id}\` testId="page"
+      link "Home" href=path("root")
+      link "Sign in" href=path("signin")
+      link "User" href=path("user", "a b")
+      link "Studio" href=path("studio")
+      link "Space" href=path("space", "x")
+      link "Accent" href=path("accent")
+      link "Old" href="/old%20page"
+`, '/', async page => {
+    const shows = async (path, text) => {
+      await page.waitForURL(url => url.pathname === path);
+      await page.waitForFunction(text => document.querySelector('[data-testid=page]')?.textContent.trim() === text, text);
+    };
+    for (const [link, path, text] of [
+      ['Sign in', '/sign-in', 'signin'],
+      ['User', '/users/a%20b', 'user a b'],
+      ['Studio', '/a%20b/studio/search', 'studio'],
+      ['Space', '/a%20b/x/detail', 'space x'],
+      ['Accent', '/%C3%A9/x', 'accent'],
+      // The page server follows no redirect, so only the shell's own reader is asked for one.
+      ...(shell ? [['Old', '/a%20b/studio/search', 'studio']] : []),
+    ]) {
+      const anchor = page.getByRole('link', {name: link, exact: true});
+      if (link !== 'Old') expect(await anchor.getAttribute('href')).toBe(path);
+      await anchor.click();
+      await shows(path, text);
+      await page.reload();
+      await shows(path, text);
+      await page.getByRole('link', {name: 'Home', exact: true}).click();
+      await shows('/', 'root');
+    }
+  }, [], shell ? {'app.json': JSON.stringify({app: {id: 'test.paths', name: 'Paths'}, web_routes: {client_shell: true}})} : {});

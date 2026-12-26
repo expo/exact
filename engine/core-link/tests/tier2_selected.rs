@@ -1254,7 +1254,7 @@ component App:
                 true,
                 host,
                 Some(true),
-                false,
+                exact_core_link::Reach::Plan,
                 &mut exact_core_link::ProductGaps::default(),
             )
             .unwrap();

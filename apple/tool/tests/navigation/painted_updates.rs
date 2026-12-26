@@ -190,6 +190,7 @@ fn live_and_cold_paint_states_have_the_same_native_result() -> Result<()> {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     check_search_title_after_inline_header(&mut device)?;
     check_search_between_bottom_actions(&mut device)?;
+    check_bottom_toolbar_of_a_default_viewport(&mut device)?;
     device.delete()
 }
 
@@ -297,6 +298,42 @@ fn paint_only_changes_reconcile_the_affected_outlet() -> Result<()> {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     device.delete()
+}
+
+/// The default viewport ends above the toolbar, which stays at the bottom of the safe area.
+fn check_bottom_toolbar_of_a_default_viewport(device: &mut Simulator) -> Result<()> {
+    let source = r#"routes nav:
+  home "/"
+  notfound
+component App:
+  state count = 0
+  action grade:
+    count = count + 1
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          text `Graded ${count}`
+          row role="toolbar" toolbarPlacement="bottom" aria-label="Actions":
+            button "Grade" press=grade
+"#;
+    let options = Options {
+        simulator: true,
+        development: true,
+        reference: false,
+    };
+    let source = fixture("toolbar-only", source);
+    let product = build::build_app_from(options, "toolbar-only", &source)?;
+    let read = json!({"check-toolbar":"yes", "wait-for-clock":"settle"});
+    let record = walk(device, &product, "/", &[read], "")?;
+    let state = last(&record);
+    assert_eq!(state["toolbarHidden"], false, "{state}");
+    let below = state["belowStack"].as_f64().unwrap();
+    assert!(
+        below.abs() < 1.,
+        "{below} points below the toolbar: {state}"
+    );
+    Ok(())
 }
 
 fn check_search_between_bottom_actions(device: &mut Simulator) -> Result<()> {

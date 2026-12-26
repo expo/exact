@@ -514,20 +514,24 @@ fn a_line_gap_links_only_for_an_app_with_its_own_fonts_or_reload() {
 }
 
 #[test]
-fn only_computed_after_selects_the_delay_reader() {
+fn only_a_computed_delay_selects_the_delay_reader() {
     for simulator in [false, true] {
         assert!(archive_recipes(simulator)
             .iter()
             .all(|args| args.iter().any(|s| s.contains("exact_literal_timers"))));
     }
-    for (delay, computed) in [("250", false), ("ms", true)] {
+    for (timer, computed) in [
+        ("after(250, stop)", false),
+        ("after(ms, stop)", true),
+        ("every(ms, stop)", true),
+    ] {
         let plan = contract::compile(&format!(
             r#"component App:
   state ms = 250
   action stop:
     ms = 0
   task retry when ms > 0:
-    after({delay}, stop)
+    {timer}
   view:
     text "Retry"
 "#

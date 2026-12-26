@@ -182,6 +182,17 @@ pub fn selection(p: &Plan, node: &exact_plan::NodesRow) -> Option<exact_plan::Ac
     (p.str(action.name).starts_with("@__bind_list_") && action.writes.len == 2).then_some(h.action)
 }
 
+/// Whether the row element of this loop can be disabled.
+#[cfg(exact_list_selection)]
+pub(crate) fn refuses_rows(p: &Plan, region: u32) -> bool {
+    let list = p.regions[region as usize].parent;
+    let refuses =
+        |(_, b): (_, BindingsRow)| option(&b, PropId::Disabled) || option(&b, PropId::Inert);
+    (0..p.nodes.len() as u32)
+        .map(NodesId)
+        .any(|id| crate::sites::enclosing(p, id) == list && binding_sites(p, id).any(refuses))
+}
+
 pub fn uses_window(p: &Plan) -> bool {
     p.bindings.iter().any(|b| sets_virtualized(p, &b, true))
 }

@@ -3,16 +3,42 @@ use sha2::{Digest, Sha256};
 
 pub const EXPRESSION_RECORD: &str = "linked-expressions.json";
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LinkedValues {
     pub bodies: Vec<Vec<u8>>,
     pub styles: Vec<String>,
+    /// What a build that takes any expression records in place of bodies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub any_expression: Option<AnyExpression>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnyExpression {
+    /// The evaluator's instructions and functions. A later compiler can write one that the
+    /// build lacks.
+    pub instructions: Vec<String>,
+    /// The kinds of element, attribute, event, command and declaration in the build's plan.
+    /// Its native code covers no others.
+    pub kinds: Vec<String>,
 }
 
 impl LinkedValues {
-    pub fn collect(plan: &exact_plan::Plan, images: bool) -> std::result::Result<Self, String> {
-        let bodies = linked_bodies(plan, images)?;
+    pub fn collect(
+        plan: &exact_plan::Plan,
+        images: bool,
+        any_expression: bool,
+    ) -> std::result::Result<Self, String> {
+        let (bodies, any_expression) = if any_expression {
+            let open = AnyExpression {
+                instructions: exact_core_link::Reach::instructions(plan),
+                kinds: exact_core_link::kinds(plan)?,
+            };
+            (Vec::new(), Some(open))
+        } else {
+            (linked_bodies(plan, images)?, None)
+        };
         let mut styles = std::collections::BTreeSet::new();
         each_style(plan, |_, key| {
             styles.insert(key);
@@ -20,6 +46,36 @@ impl LinkedValues {
         Ok(Self {
             bodies,
             styles: styles.into_iter().collect(),
+            any_expression,
+        })
+    }
+
+    pub fn is_sorted(&self) -> bool {
+        let open = self.any_expression.as_ref();
+        self.bodies.is_sorted()
+            && self.styles.is_sorted()
+            && open.is_none_or(|open| open.instructions.is_sorted() && open.kinds.is_sorted())
+    }
+
+    /// Whether the build evaluates the expression with this wire body.
+    fn evaluates(&self, body: &[u8]) -> bool {
+        let Some(AnyExpression { instructions, .. }) = &self.any_expression else {
+            return self
+                .bodies
+                .binary_search_by(|b| b.as_slice().cmp(body))
+                .is_ok();
+        };
+        exact_plan::bytecode::instructions(body).all(|step| {
+            step.is_ok_and(|step| {
+                let call = (step.op == exact_plan::Opcode::Call)
+                    .then(|| exact_plan::Stdlib::from_wire(step.args[0] as u8));
+                let name = match call {
+                    None => exact_core_link::instruction(step.op, None),
+                    Some(None) => return false,
+                    Some(f) => exact_core_link::instruction(step.op, f),
+                };
+                instructions.binary_search(&name).is_ok()
+            })
         })
     }
 }
@@ -34,7 +90,7 @@ fn each_style(
 }
 
 /// Only builds with a bootstrap can serve as delivery evidence.
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BuildRecord<L = LinkedValues> {
     pub version: u32,
@@ -91,6 +147,20 @@ impl BuildRecord {
         })
     }
 
+    /// The kinds in `plan` that the build has no code for. Only a build that takes any
+    /// expression names its own. In another, new content also brings a missing expression.
+    pub fn missing_kinds(
+        &self,
+        plan: &exact_plan::Plan,
+    ) -> std::result::Result<Vec<String>, String> {
+        let Some(open) = &self.links.any_expression else {
+            return Ok(Vec::new());
+        };
+        let mut kinds = exact_core_link::kinds(plan)?;
+        kinds.retain(|kind| open.kinds.binary_search(kind).is_err());
+        Ok(kinds)
+    }
+
     /// Count repeated references separately and retain their offsets for diagnostics.
     pub fn each_missing(
         &self,
@@ -107,12 +177,7 @@ impl BuildRecord {
             &usage,
             |_| true,
             |offset, key| {
-                if self
-                    .links
-                    .bodies
-                    .binary_search_by(|b| b.as_slice().cmp(&key))
-                    .is_err()
-                {
+                if !self.links.evaluates(&key) {
                     missing(offset);
                 }
             },
@@ -585,6 +650,9 @@ pub(super) fn archive_command(
 #[path = "../../../../delivery/tests/common/mod.rs"]
 mod signed;
 
+#[cfg(test)]
+#[path = "any_expression_tests.rs"]
+mod any_expression_tests;
 #[cfg(test)]
 #[path = "delivery_tests.rs"]
 mod tests;

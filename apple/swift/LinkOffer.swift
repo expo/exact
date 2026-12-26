@@ -293,8 +293,8 @@ final class LinkLift {
   }
 
   func finish() {
-    guard phase == .dragging else { return }
+    let moved = phase == .dragging
     phase = .ended
-    if end { post(.dragend) }
+    if moved && end { post(.dragend) }
   }
 }

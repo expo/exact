@@ -110,26 +110,31 @@ impl Subject {
         .map_err(|error| explained(ids::SESSION_REFUSED, error))
     }
 
-    pub fn source(&self, app: &Path) -> Result<Option<crate::authored::Sources>, Diagnostic> {
+    pub fn source(&self, r: &Request) -> Result<Option<crate::authored::Sources>, Diagnostic> {
         self.file
             .as_deref()
             .zip(self.selected.as_ref())
-            .map(|(file, selected)| snapshot(app, file, &selected.source_revision))
+            .map(|(file, selected)| snapshot(r, file, &selected.source_revision))
             .transpose()
     }
 
-    pub fn check_source(&self, app: &Path) -> Result<(), Diagnostic> {
-        self.source(app).map(|_| ())
+    pub fn check_source(&self, r: &Request) -> Result<(), Diagnostic> {
+        self.source(r).map(|_| ())
     }
 }
 
+/// The sources of the page this request asks its host about.
+pub(super) fn sources(r: &Request) -> Result<crate::authored::Sources, String> {
+    crate::authored::Sources::read(&r.cwd, crate::target_of(r.host))
+}
+
 pub(super) fn snapshot(
-    app: &Path,
+    r: &Request,
     file: &str,
     revision: &str,
 ) -> Result<crate::authored::Sources, Diagnostic> {
     let refused = |error| explained(ids::SESSION_REFUSED, error);
-    let sources = crate::authored::Sources::read(app).map_err(refused)?;
+    let sources = sources(r).map_err(refused)?;
     sources.verify(revision, file).map_err(refused)?;
     Ok(sources)
 }
@@ -138,7 +143,7 @@ pub(super) fn subject(r: &Request, client: &Client) -> Result<Subject, Diagnosti
     if let Some(target) = &r.target {
         return Ok(Subject::named(target));
     }
-    if r.host == Some("ios") {
+    if r.host.is_some_and(crate::is_ios) {
         return Err(explained(ids::SESSION_NO_TARGET, "give a test id on ios"));
     }
     match ask_selection(r, client, Query::Current)? {
@@ -179,7 +184,7 @@ fn target_query(request: &Request) -> Result<(String, Target), Diagnostic> {
             };
             Ok((name.into(), target))
         }
-        (None, Some(point)) if request.host == Some("web") => {
+        (None, Some(point)) if request.host.is_some_and(crate::is_web) => {
             let parsed = point.split_once(',').and_then(|(x, y)| {
                 let x: f64 = x.trim().parse().ok()?;
                 let y: f64 = y.trim().parse().ok()?;

@@ -116,7 +116,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 #[cfg(not(exact_literal_timers))]
                 Some(ActionError::TaskInterval) => {
-                    return "TaskInterval: use a finite delay of at most 4294967295 ms".into();
+                    return "TaskInterval: use a finite delay of at most 4294967295 ms, and at least 1 ms for `every`"
+                        .into();
                 }
                 _ => {}
             }

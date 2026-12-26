@@ -58,6 +58,33 @@ fn seeded_ios_location_recording_is_ios_only() {
 }
 
 #[test]
+fn seeded_launch_needs_the_app_its_provider_and_ios() {
+    const LAUNCH: &str = "app.launch";
+    let app = App::new();
+    let doc = |grants: &[&str]| serde_json::json!({"packages":["local/scanner"], "grants":grants});
+    let plain = provider_release(
+        &app,
+        "notifications.deliver",
+        &doc(&["notifications.deliver"]),
+    );
+    let linked = provider_release(&app, LAUNCH, &doc(&[LAUNCH])).unwrap();
+    assert!(plain.unwrap().check(&linked).is_err());
+    let missing = provider_release(&app, LAUNCH, &doc(&[])).unwrap_err();
+    assert!(missing.contains(&format!("Add {LAUNCH} ")), "{missing}");
+    let grants = ["notifications.deliver", LAUNCH];
+    let unused = provider_release(&app, grants[0], &doc(&grants)).unwrap_err();
+    assert!(unused.contains(&format!("Remove {LAUNCH} ")), "{unused}");
+    provider_release(&app, LAUNCH, &doc(&[LAUNCH])).unwrap();
+    for path in ["macos/Scanner.swift", "android/Scanner.kt", "web/index.js"] {
+        app.file(&format!("modules/scanner/{path}"), "");
+    }
+    for target in [Target::Macos, Target::Android, Target::Web] {
+        let error = load(&app.0, "local/scanner", target).unwrap_err();
+        assert!(error.contains("app.launch is iOS only"), "{error}");
+    }
+}
+
+#[test]
 fn seeded_ios_location_refusals_explain_both_safe_configurations() {
     let app = App::new();
     for requires in ["geolocation", BOTH] {

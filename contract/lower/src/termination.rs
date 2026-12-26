@@ -1097,10 +1097,26 @@ impl<'a> Pass<'a> {
                 if let Some(value) = field.and_then(|field| self.routed(ty, field)) {
                     return value;
                 }
+                if let Some(value) = field.and_then(|field| self.sampled(value.input, field)) {
+                    return value;
+                }
                 self.project(value, field.map_or(Form::Unknown, |f| Form::Typed(f.ty)))
             }
             _ => self.project(value, Form::Unknown),
         }
+    }
+
+    /// A list of the viewport: at most two kinds of pointer, and the four segments a host samples.
+    fn sampled(&mut self, of: Input, field: &FieldsRow) -> Option<Value> {
+        let Input::Reply(id) = of else { return None };
+        let source = self.plan.str(self.plan.resources[id.0 as usize].source);
+        let most = match (source, self.plan.str(field.name)) {
+            ("exactViewport", "anyPointer") => 2,
+            ("exactViewport", "segments") => 4,
+            _ => return None,
+        };
+        let size = self.graph.number(most);
+        Some(Value::measured(size, Form::Typed(field.ty), of))
     }
 
     /// The router's `tabs`, each named by a route, or the visits in one of them.

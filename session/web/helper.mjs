@@ -13,11 +13,13 @@ let browser,cdp,exited,server,context,page,documentId,stopping=false,closing=fal
 let at={applied:0,presented:0},generation=1;
 let launched,launchScript;
 let awaitingEdit,selectedFrame,launchRevision=initialRevision,gesture;
+// How far `exact clock web` has moved this page from real time, and the script that says so to a new document.
+let moved=0,clockScript;
 let parkedDecisions=new Map(),restoring=Promise.resolve(),recoveryDocument;
 const session=randomBytes(6).readUIntBE(0,6),emit=value=>process.stdout.write(JSON.stringify(value)+'\n');
-const call=(method,params={})=>cdp.send(method,params,page);
-async function evaluate(expression,contextId){
-  const result=await call('Runtime.evaluate',{expression,contextId,awaitPromise:true,returnByValue:true});
+const call=(method,params={},timeoutMs)=>cdp.send(method,params,page,timeoutMs);
+async function evaluate(expression,contextId,timeoutMs){
+  const result=await call('Runtime.evaluate',{expression,contextId,awaitPromise:true,returnByValue:true},timeoutMs);
   if(result.exceptionDetails)throw Error(result.exceptionDetails.text+': '+JSON.stringify(result.exceptionDetails.exception));
   return result.result.value;
 }
@@ -152,7 +154,135 @@ function holdRequests(){
     return calls===true||calls.includes(name)?call(name,run,entry):exactCase.run(name,run);
   };
 }
-async function fresh(){
+const FIRE_LIMIT='The clock step exceeded the limit of 4096 timer fires. Split the advance into smaller `clock +N` steps.';
+// `Date` at the time that `now` answers.
+function movableDate(now){
+  return new Proxy(Date,{
+    apply:target=>new target(now()).toString(),
+    construct:(target,args,ctor)=>Reflect.construct(target,args.length?args:[now()],ctor),
+    get:(target,key)=>key==='now'?now:target[key],
+  });
+}
+// Runs in the page of an interactive session, before its first script. Time is real time plus
+// `offset`. While `exact clock web` runs the timers that are due, time stands at each deadline.
+function followClock(offset,fireLimit,movableDate){
+  if(self!==top)return;
+  const {setTimeout:later,clearTimeout:cancel,Date:wall}=self,real=performance.now.bind(performance);
+  // A page's own id of a timer is the browser's first id for it.
+  const tasks=new Map(),{port1,port2}=new MessageChannel();
+  let held;
+  // Let the page run what is ready. A browser delays each timer that another one sets by 4 ms. A message is no timer.
+  const turn=()=>new Promise(resolve=>{port1.onmessage=()=>later(resolve);port2.postMessage(0);});
+  const now=()=>held?held.at:real()+offset;
+  function arm(id,task){
+    cancel(task.wake);
+    task.wake=later(()=>{if(!held)fire(id,task);},Math.max(0,Math.ceil(task.at-now())));
+  }
+  function fire(id,task){
+    if(task.every){
+      const next=task.at+task.every,time=now();
+      task.at=next>time?next:time+task.every;
+      arm(id,task);
+    }
+    else tasks.delete(id);
+    task.run();
+  }
+  function set(run,delay,every){
+    const task={run,every,at:now()+delay},id=later(()=>{if(!held)fire(id,task);},delay);
+    task.wake=id;
+    tasks.set(id,task);
+    return id;
+  }
+  self.setTimeout=(run,delay,...args)=>delay>0?set(()=>run(...args),Number(delay)):later(run,delay,...args);
+  self.setInterval=(run,delay,...args)=>{const every=Math.max(1,Number(delay)||0);return set(()=>run(...args),every,every);};
+  self.clearTimeout=self.clearInterval=id=>{cancel(tasks.get(id)?.wake??id);tasks.delete(id);};
+  performance.now=now;
+  // A held time is rounded up, so that a timer never reads a date before its deadline.
+  self.Date=movableDate(()=>held?Math.ceil(held.date+held.at-held.from):wall.now()+offset);
+  self.exactSessionMoved=()=>held?offset+Math.ceil(held.at-held.from):offset;
+  // `wait` can be longer than the browser's longest timer, `delay`.
+  self.exactDeadline=(run,delay,wait=delay)=>{
+    const id=set(run,Math.max(0,delay)),task=tasks.get(id);
+    task.at=now()+Math.max(0,wait);
+    task.deadline=true;
+    return id;
+  };
+  function first(eligible=()=>true){
+    let found;
+    for(const [id,task] of tasks)if(eligible(task)&&(!found||task.at<found[1].at))found=[id,task];
+    return found;
+  }
+  function follow(next){
+    offset=next;
+    held=undefined;
+    for(const [id,task] of [...tasks].sort(([,a],[,b])=>a.at-b.at))arm(id,task);
+  }
+  self.exactSessionClock={
+    follow,
+    // The whole milliseconds to the app's next deadline, or null.
+    next(){
+      const task=first(task=>task.deadline)?.[1];
+      return task?Math.max(0,Math.ceil(task.at-now())):null;
+    },
+    // Run the timers of the next `by` milliseconds in order. A refusal leaves the clock at its timer.
+    async advance(start,by){
+      offset=start;
+      const from=now(),host=document.body.sessionHost;
+      held={at:from,from,date:wall.now()+offset};
+      let refused;
+      try{
+        for(let fired=0;;fired++){
+          const [id,task]=first()??[];
+          if(!task||task.at-from>by)break;
+          if(fired===4096){refused=fireLimit;break;}
+          held.at=Math.max(held.at,task.at);
+          const calls=new Set(host.calling()),before=host.refusal();
+          try{fire(id,task);}catch(error){refused=String(error?.message??error);break;}
+          const limit=real()+5000;
+          do await turn();
+          while(host.calling().some(call=>!calls.has(call))&&real()<limit);
+          const error=host.refusal();
+          if(error!==before){refused=String(error?.message??error);break;}
+        }
+      }finally{follow(start+(refused===undefined?by:Math.ceil(held.at-from)));}
+      return {moved:offset,refused};
+    },
+  };
+}
+// A document that opens later starts at this time too.
+async function carryClock(next){
+  if(clockScript)await call('Page.removeScriptToEvaluateOnNewDocument',{identifier:clockScript});
+  moved=next;
+  ({identifier:clockScript}=await call('Page.addScriptToEvaluateOnNewDocument',
+    {source:`(${followClock})(${moved},${JSON.stringify(FIRE_LIMIT)},${movableDate})`}));
+}
+async function moveClock(by){
+  const step=by===null?'settle':'+'+by;
+  by??=await evaluate('exactSessionClock.next()');
+  if(by===null)return moved;
+  const start=moved;
+  // A timer can open another document. That one starts at the end of the step.
+  await carryClock(start+by);
+  let stepped;
+  // Each of 4096 timers can start a call that takes seconds.
+  try{stepped=await evaluate(`exactSessionClock.advance(${start},${by})`,undefined,600_000);}
+  catch(error){
+    if(!documentMoved(error))throw error;
+    await settleTraversal();
+    return moved;
+  }
+  if(stepped.refused!==undefined){
+    await carryClock(stepped.moved);
+    throw new InputRefusal('clock',step,stepped.refused,false);
+  }
+  return moved;
+}
+// The browser can put back a document that left before the clock moved.
+function returnToClock({sessionId,method,params}){
+  if(authored||sessionId!==page||method!=='Page.frameNavigated'||params.type!=='BackForwardCacheRestore'||params.frame.parentId)return;
+  restoring=restoring.then(()=>evaluate(`exactSessionClock.follow(${moved})`)).catch(()=>{});
+}
+async function fresh(carried=0){
   if(context)await cdp.send('Target.disposeBrowserContext',{browserContextId:context});
   ({browserContextId:context}=await cdp.send('Target.createBrowserContext'));
   const {targetId}=await cdp.send('Target.createTarget',{url:'about:blank',browserContextId:context});
@@ -163,11 +293,13 @@ async function fresh(){
   const held=!!process.env.EXACT_SESSION_HOLD_PRESENTATION;
   await call('Page.addScriptToEvaluateOnNewDocument',{source:`(${coldDocument})(${held},${authored})`+
     (authored?`;(${holdRequests})()`:'')});
+  clockScript=undefined;
+  if(!authored)await carryClock(carried);
   booted=false;documentId=undefined;at={applied:0,presented:0};gesture=undefined;
   awaitingEdit=undefined;selectedFrame=undefined;parkedDecisions=new Map();recoveryDocument=undefined;
 }
 // This script runs before the first initializer in the case's private origin.
-function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[]},origin){
+function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[]},origin,movableDate,fireLimit){
   if(location.origin!==origin||self!==top)return;
   Object.assign(exactRequests,{accounts,calls:waits});
   const {setTimeout:later,clearTimeout:cancel}=self,tasks=new Map(),calls=new Map();
@@ -213,7 +345,7 @@ function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[]},origi
           time=until;
           return report();
         }
-        if(fired===4096)return report({refused:'The clock step exceeded the limit of 4096 timer fires. Split the advance into smaller `clock +N` steps.'});
+        if(fired===4096)return report({refused:fireLimit});
         fired++;
         time=Math.max(time,due.at);
         tasks.delete(due.id);
@@ -226,11 +358,7 @@ function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[]},origi
     },
   };
   const now=()=>epoch+exactClock.now();
-  self.Date=new Proxy(Date,{
-    apply:target=>new target(now()).toString(),
-    construct:(target,args,ctor)=>Reflect.construct(target,args.length?args:[now()],ctor),
-    get:(target,key)=>key==='now'?now:target[key],
-  });
+  self.Date=movableDate(now);
   for(const [key,windowOnly,text] of stored){
     (windowOnly?sessionStorage:localStorage).setItem(key,text);
   }
@@ -265,7 +393,7 @@ async function configure(launch){
 }
 async function install(launch){
   const origin='http://127.0.0.1:'+server.address().port;
-  const source=`(${initialize})(${JSON.stringify(launch)},${JSON.stringify(origin)})`;
+  const source=`(${initialize})(${JSON.stringify(launch)},${JSON.stringify(origin)},${movableDate},${JSON.stringify(FIRE_LIMIT)})`;
   launched=launch;
   ({identifier:launchScript}=await call('Page.addScriptToEvaluateOnNewDocument',{source}));
 }
@@ -611,9 +739,10 @@ async function beginReplacement(name,edit,revision){
   if(replacement||awaitingEdit)throw Error('Settle the previous offer before reopening');
   if(name!=='reopen-a'&&name!=='reopen-b')throw Error('The replacement publication has no slot');
   const next=await serve(join(dir,name));
-  replacement={server,context,page,documentId,booted,at,generation,launchRevision,parkedDecisions,recoveryDocument,edit};
+  replacement={moved,clockScript,server,context,page,documentId,booted,at,generation,launchRevision,parkedDecisions,recoveryDocument,edit};
   server=next;context=undefined;generation++;launchRevision=revision;
-  try{await fresh();}
+  // A replay moves the clock again.
+  try{await fresh(edit?moved:0);}
   catch(error){await decideReplacement(false);throw error;}
 }
 async function reopenEdit(name,revision,id){
@@ -642,7 +771,7 @@ async function decideReplacement(accept){
     await stopServing(before.server);
   }else{
     const rejected={context,server};
-    ({server,context,page,documentId,booted,at,generation,launchRevision,parkedDecisions,recoveryDocument}=before);
+    ({moved,clockScript,server,context,page,documentId,booted,at,generation,launchRevision,parkedDecisions,recoveryDocument}=before);
     replacement=undefined;
     awaitingEdit=undefined;
     selectedFrame=undefined;
@@ -1048,6 +1177,7 @@ async function act(record,receipt){
     }
     case 'style_trace': return {style_trace:await evaluate(`${surface}.styleTrace(${JSON.stringify(value.test_id)},${JSON.stringify(value.property)})`)};
     case 'style': return {style:await evaluate(`${surface}.style(${JSON.stringify(value.test_id)},${JSON.stringify(value.property)})`)};
+    case 'clock': return {clocked:{now_ms:await moveClock(value.by_ms)}};
     case 'press': await inputBox('press',value);break;
     case 'type': {
       await inputBox('type',value.test_id);
@@ -1221,7 +1351,7 @@ async function startBrowser(){
   browser=spawn(executable,['--headless=new',...steady,'--remote-debugging-pipe',`--user-data-dir=${join(dir,profile)}`,'--no-sandbox','--no-first-run','--disable-background-networking','--disable-renderer-backgrounding','--disable-background-timer-throttling','about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe']});
   exited=new Promise((resolve,reject)=>{browser.once('exit',resolve);browser.once('error',reject);});
   cdp=new Cdp(browser.stdio[3],browser.stdio[4]);
-  cdp.listeners.push(restoreEdit);
+  cdp.listeners.push(restoreEdit,returnToClock);
 }
 try{
   server=await serve(join(dir,initialSite));

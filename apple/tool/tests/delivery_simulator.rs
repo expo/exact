@@ -1219,3 +1219,76 @@ fn an_update_draws_the_shapes_of_its_own_plan() {
     assert_eq!(sequence(&record["a"]), Some(2), "{record}");
     journey.stop(&second);
 }
+
+#[test]
+#[ignore = "builds two releases and launches each twice on a Simulator"]
+fn a_release_that_links_any_expression_opens_an_update_with_new_ones() {
+    let base = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - 120;
+    let keys = Keys::new();
+    let update =
+        exact_apple_tool::root().join("engine/core-products/fixtures/any-expression.contract");
+    let release = keys.release(
+        2,
+        base + 20,
+        &contract::compile_path(&update).unwrap().encode(),
+    );
+    let origin = Origin::start(BTreeMap::from([release.blob.clone()]));
+    for any in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("app.contract");
+        write_bootstrap(
+            dir.path(),
+            &keys.root(base),
+            &format!("http://127.0.0.1:{}/metadata.json", origin.port),
+            base,
+        );
+        fs::write(
+            &source,
+            r#"component App:
+  state count = 1
+  action more:
+    count = 2
+  view:
+    column:
+      button "More" aria-label="More" press=more
+      text (count == 1 ? "Embedded" : "Pressed")
+"#,
+        )
+        .unwrap();
+        if any {
+            let app = json!({
+                "app": {"id": "org.example.any-expression", "name": "Any"},
+                "host": {"ios": {"updates": {"expressions": "any"}}},
+            });
+            fs::write(dir.path().join("app.json"), app.to_string()).unwrap();
+        }
+        let app = build::build_app_core_from(OPTIONS, "any-expression", &source).unwrap();
+        let device = Simulator::fresh_named("any-expression").unwrap();
+        device.install(&app).unwrap();
+        let mut journey = Journey {
+            device,
+            app,
+            evidence: dir.path().to_owned(),
+            launches: 0,
+        };
+        origin.serve(release.json());
+        let first = journey.launch();
+        first.screen("Embedded");
+        journey.until("sequence 2 activated", 30, |r| sequence(&r["a"]) == Some(2));
+        journey.stop(&first);
+        origin.serve(Vec::new());
+        let second = journey.launch();
+        if any {
+            second.screen("$3.49 Milk + Bread 1");
+            second.screen("4.2 MB 1 hr 1 min");
+        } else {
+            second.screen("Embedded");
+            assert_eq!(journey.record()["q"], 1);
+        }
+        journey.stop(&second);
+    }
+}

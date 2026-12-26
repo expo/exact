@@ -19,6 +19,8 @@ component App:
   action away:
     tried = tried + 1
     hideWindow()
+  action leave:
+    close()
   action more:
     waiting = waiting + 1
   action mute:
@@ -38,6 +40,7 @@ component App:
       text `Back ${page.restores} ${page.visibilityState}`
       button "Hide" press=away
       button "Off" press=disable
+      button "Leave" press=leave testId="leave"
 "#;
 
 /// A panel on the session bus.
@@ -369,6 +372,21 @@ fn second_window(panel: &Panel) {
     panel.until("the first window", |_| windows() == 1);
 }
 
+/// Run an app in this thread and its panel in another.
+fn with_panel(operate: fn(&glib::MainContext), run: impl FnOnce()) {
+    gtk4::init().unwrap();
+    let panel = std::thread::spawn(move || {
+        let context = glib::MainContext::new();
+        let run = || context.with_thread_default(|| operate(&context)).unwrap();
+        // The app would run on without its panel.
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err() {
+            std::process::exit(101);
+        }
+    });
+    run();
+    panel.join().unwrap();
+}
+
 #[test]
 #[ignore = "requires a GTK display and a session bus"]
 fn seeded_a_status_item_keeps_the_app_without_its_window() {
@@ -389,17 +407,9 @@ fn seeded_a_status_item_keeps_the_app_without_its_window() {
     let ink = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="currentColor" d="M0 0h16v16H0z"/></svg>"#;
     std::fs::write(assets.join("ink.svg"), ink).unwrap();
     let app = api::describe(root.path(), &plan, false).unwrap();
-    gtk4::init().unwrap();
-    let panel = std::thread::spawn(|| {
-        let context = glib::MainContext::new();
-        let run = || context.with_thread_default(|| operate(&context)).unwrap();
-        // The app would run on without its panel.
-        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err() {
-            std::process::exit(101);
-        }
+    with_panel(operate, || {
+        windows::run::<false, _>(app, plan, LaunchUrl::default(), false, |_| Ok(())).unwrap();
     });
-    windows::run::<false, _>(app, plan, LaunchUrl::default(), false, |_| Ok(())).unwrap();
-    panel.join().unwrap();
 }
 
 #[test]
@@ -420,7 +430,10 @@ fn seeded_the_page_leaves_a_status_item_to_the_panel() {
     host.press_placed(item, button.generation + 1).unwrap();
     assert_eq!(host.take_window(), None);
     host.press_placed(item, button.generation).unwrap();
-    assert_eq!(host.take_window(), Some(true));
+    assert_eq!(backend::Backend::take_ask(&mut host), Some(Ask::Show));
+    host.press(host.find("leave").unwrap()).unwrap();
+    assert_eq!(backend::Backend::take_ask(&mut host), Some(Ask::Close));
+    assert_eq!(backend::Backend::take_ask(&mut host), None);
 
     let own = APP.replace(
         "    column:\n",
@@ -444,4 +457,118 @@ fn seeded_icon_pixels_are_straight_and_start_with_alpha() {
     let close = |(a, b): (&u8, i16)| (i16::from(*a) - b).abs() <= 2;
     assert!(first.iter().zip([128, 255, 128, 0]).all(close), "{first:?}");
     assert_eq!(drawn[0].2[21 * 4..22 * 4], [0; 4]);
+}
+
+#[cfg(feature = "origin")]
+const NOTES: &str = r#"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+component Notebook:
+  state added = 0
+  action add:
+    write notes.add(Note(title=`Note ${added}`))
+    added = added + 1
+  action show:
+    focus()
+  action away:
+    hideWindow()
+  action blink:
+    hideWindow()
+    focus()
+  action leave:
+    close()
+  view:
+    column:
+      button -exact-menu="status" aria-label="Notes" title=`${added} added` popovertarget="tools" press=show:
+        image "symbol:star-fill" width=16 height=16
+      column id="tools" popover="auto" role="menu" position="absolute":
+        button "Add" press=add popovertarget="tools" popovertargetaction="hide"
+        button "Leave" press=leave popovertarget="tools" popovertargetaction="hide"
+      text (pending(notes) ? "Reading" : `Added ${added}`)
+      button "Hide" press=away
+      button "Blink" press=blink
+      list virtualized=true height=96 estimated-item-height=48:
+        for note in notes:
+          text note.title height=48
+"#;
+
+#[cfg(feature = "origin")]
+#[test]
+fn seeded_a_collection_has_a_status_item() {
+    use crate::desktop::origin::tests::{device, target, wait_for};
+    let root = tempfile::tempdir().unwrap();
+    device(root.path(), NOTES, LaunchUrl::default(), |input, pages| {
+        let send = |action| input.send(action).unwrap();
+        let first = wait_for(input, pages, |f| target(f, "Added 0").is_some());
+        assert!(target(&first, "Notes").is_none() && target(&first, "Add").is_none());
+        let item = &first.status[0].status;
+        assert_eq!(item.tip, "0 added");
+        let row = |at: usize| item.menu[at].clone().unwrap();
+        send(Action::Presented(first.receipt.id));
+
+        send(Action::Status(row(0).node, row(0).generation + 1));
+        send(Action::Status(row(0).node, row(0).generation));
+        let added = wait_for(input, pages, |f| {
+            f.controls.iter().any(|c| c.name.starts_with("Note "))
+        });
+        assert!(target(&added, "Added 1").is_some());
+        assert_eq!(added.status[0].status.tip, "1 added");
+        send(Action::Presented(added.receipt.id));
+
+        let mut asked = |ask| wait_for(input, pages, move |f| f.asked == Some(ask));
+        send(Action::Press(target(&added, "Hide").unwrap()));
+        asked(Ask::Hide);
+        send(Action::Status(item.button.node, item.button.generation));
+        asked(Ask::Show);
+        send(Action::Press(target(&added, "Blink").unwrap()));
+        asked(Ask::Hide);
+        asked(Ask::Show);
+        send(Action::Status(row(1).node, row(1).generation));
+        asked(Ask::Close);
+    });
+}
+
+#[cfg(feature = "origin")]
+fn operate_collection(context: &glib::MainContext) {
+    let mut panel = Panel::new(context);
+    panel.open();
+    panel.put_away();
+    panel.click("Add");
+    panel.until("the new note's tip", |p| p.tip() == "1 added");
+    panel.window(false);
+    panel.quit();
+    panel.window(true);
+    panel.until("the note", |_| on_gtk(|w| says(w, "Added 1")));
+    panel.open();
+    panel.put_away();
+    panel.click("Leave");
+}
+
+#[cfg(feature = "origin")]
+#[test]
+#[ignore = "requires a GTK display and a session bus"]
+fn seeded_a_status_item_keeps_a_collection_without_its_window() {
+    let root = tempfile::tempdir().unwrap();
+    let (app, envelope) = origin::tests::compiled(root.path(), NOTES);
+    let options = Options::collection(&app.id, true, envelope.plan(), false);
+    let store = root.path().join("data");
+    with_panel(operate_collection, || {
+        window(app.name.clone(), options, move |font, channels| {
+            origin::run(
+                store,
+                app,
+                envelope,
+                Default::default(),
+                font,
+                channels,
+                false,
+                #[cfg(feature = "notifications")]
+                None,
+            )
+        })
+        .unwrap();
+    });
 }

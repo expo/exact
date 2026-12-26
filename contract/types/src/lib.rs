@@ -269,9 +269,9 @@ pub struct Shapes {
     pub(crate) id_prints: Arc<std::sync::Mutex<std::collections::BTreeSet<Span>>>,
     /// Set by a read of `PointerEvent.characterRange` (`selection::drop_unread_character`).
     pub(crate) reads_character: Arc<AtomicBool>,
-    /// Set by a read of the built-in `ExactTime.firstDayOfWeek`; `None` when the app
+    /// Set by reads of the built-in `ExactTime`'s optional fields; `None` when the app
     /// declares the record itself.
-    pub(crate) reads_first_day: Option<Arc<AtomicBool>>,
+    pub(crate) reads_clock: Option<Arc<selection::ClockReads>>,
     track_list_maxima: bool,
     shadows_array: bool,
     collections: Option<Box<collections::Collections>>,
@@ -312,11 +312,7 @@ impl Shapes {
         if selection::is_character(shape, name) {
             self.reads_character.store(true, Ordering::Relaxed);
         }
-        if let Some(read) =
-            (self.reads_first_day.as_ref()).filter(|_| selection::is_first_day(shape, name))
-        {
-            read.store(true, Ordering::Relaxed);
-        }
+        selection::read_clock(self, shape, name);
         records::field(self, shape, name)
     }
 }
@@ -1099,7 +1095,7 @@ fn check_with_sites(
     let holes = sink.holes;
     if sink.errors.is_empty() {
         selection::drop_unread_character(&mut types.shapes);
-        selection::drop_unread_first_day(&mut types.shapes);
+        selection::drop_unread_clock(&mut types.shapes);
         (
             Ok(Checked {
                 file,

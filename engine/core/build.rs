@@ -9,6 +9,7 @@ mod product;
 
 fn main() {
     let [inline_sides, ..] = product::style_readers();
+    product::marked("exact_run_room", product::code_links::RUN_ROOM);
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
     let enabled = |name: &str| env::var_os(format!("CARGO_CFG_EXACT_{name}")).is_some();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();

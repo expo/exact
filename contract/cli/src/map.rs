@@ -211,6 +211,11 @@ impl SourceMap {
         (&self.sites, &self.sources)
     }
 
+    /// The packages that `app.json` lists and only the files of other targets use.
+    pub fn used_elsewhere(&self) -> &std::collections::BTreeSet<String> {
+        &self.sources.used_elsewhere
+    }
+
     /// The full plan and its locations for target checks, when a literal
     /// argument let the compiler omit an arm from the published plan.
     pub fn unpruned(&self) -> Option<&(exact_plan::Plan, SourceMap)> {

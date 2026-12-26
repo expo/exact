@@ -293,6 +293,9 @@ pub enum FieldAction {
     Dialog(Box<DialogInput>),
     /// A pointer crossing on a shown control, including a non-pressable group.
     Hover(bool),
+    /// A secondary click or a menu key on a shown element of any kind.
+    #[cfg(feature = "context-input")]
+    ContextMenu,
 }
 
 /// A completed pointer press in layout pixels. Keyboard and assistive activation use Press.

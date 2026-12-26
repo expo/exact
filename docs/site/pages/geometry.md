@@ -36,8 +36,8 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 | `rangeFrame(id, start, end)` | The box around some of a text field's characters | Web. macOS answers only for the current selection. |
 | `querySelectorAll(selector)` | The `id`s of the elements that carry a word you declared | Web |
 | `scrollMetrics(id)` | Where a scroller is and how much it holds. See [Is there more below?](#is-there-more-below) | Web |
-
-`elementFromPoint` and `elementsFromPoint` are in the language, and every host refuses them. To find the row under a finger, put the handler on the row.
+| `elementFromPoint(x, y)` | The `id` of the element in front at a point. See [What is under the pointer?](#what-is-under-the-pointer) | Web |
+| `elementsFromPoint(x, y)` | The `id`s of all elements at a point, front to back | Web |
 
 `frame`, `measure` and `rangeFrame` return a `Geometry`:
 
@@ -79,6 +79,30 @@ component App:
 ```
 
 The answer is `none` when nothing on the screen with that `id` scrolls. A virtualized list answers with its whole height, the rows it has measured and its estimate for the rest. To follow the position while it changes, use the `scroll` event.
+
+## What is under the pointer?
+
+Put a handler on the element itself when you can: it then runs only for that element, on every host. When a drag crosses many elements, ask for the one under the pointer. This works on the web:
+
+```contract
+component App:
+  state picked = "none"
+  action pick(e: PointerEvent):
+    if e.buttons == 1:
+      picked = (match elementFromPoint(e.clientX, e.clientY) { case some(id) => id, case none => picked })
+  view:
+    column gap=8:
+      row pointerdown=pick pointermove=pick testId="cells":
+        for n in range(5) key=n:
+          view id=`cell-${n}` width=32 height=32 background-color=(picked == `cell-${n}` ? "Highlight" : "ButtonFace")
+      text picked testId="picked"
+```
+
+- `elementFromPoint` returns the `id` of the front element, or of the nearest element around it that has an `id`. A press on the text in a row gives the `id` of the row. It returns `none` when no element there has one.
+- `elementsFromPoint` returns the `id`s of all elements at the point, front to back, with the elements around them. It leaves out elements without an `id`.
+- `x` and `y` are `clientX` and `clientY` of a pointer event: CSS pixels from the top left of the window.
+- Both see what a pointer would hit. They pass over an element with `pointer-events="none"` and the parts that a scroller cuts off. While a modal dialog is open, they see only the dialog.
+- In an app that is embedded in another page, `elementFromPoint` returns `none` where an element of that page is in front.
 
 ## Place a panel beside a button
 

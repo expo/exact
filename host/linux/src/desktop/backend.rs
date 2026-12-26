@@ -56,9 +56,8 @@ pub(super) trait Backend {
     fn statuses(&self) -> &[crate::host::status::Status] {
         &[]
     }
-    /// The app asked to show or hide its window.
     #[cfg(feature = "tray")]
-    fn take_window(&mut self) -> Option<bool> {
+    fn take_ask(&mut self) -> Option<tray::Ask> {
         None
     }
     #[cfg(feature = "commands")]
@@ -177,8 +176,16 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
         self.statuses()
     }
     #[cfg(feature = "tray")]
-    fn take_window(&mut self) -> Option<bool> {
-        self.take_window()
+    fn take_ask(&mut self) -> Option<tray::Ask> {
+        if self.take_close() {
+            return Some(tray::Ask::Close);
+        }
+        let shows = self.take_window()?;
+        Some(if shows {
+            tray::Ask::Show
+        } else {
+            tray::Ask::Hide
+        })
     }
     #[cfg(feature = "commands")]
     fn revoke(&mut self) -> Result<(), String> {

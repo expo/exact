@@ -302,6 +302,7 @@ pub(crate) struct Facts {
     pub(crate) app_module: crate::app_data::esm::AppModule,
     pub(crate) motion: crate::motion::Motion,
     pub(crate) media: crate::media::Media,
+    pub(crate) web_tools: OnceCell<Result<crate::webmcp::Offered, String>>,
     pub(crate) development: bool,
     pub(crate) test_hooks: bool,
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
@@ -778,11 +779,14 @@ impl<'p> Plan<'p> {
             .chain(self.sequences.iter().filter_map(|s| s.ended))
     }
 
-    pub(crate) fn mutation_actions(&self) -> impl Iterator<Item = ActionsId> + '_ {
+    /// The actions that a turn runs without an event of the page or a timer: those of the
+    /// mutations' replies and of the tools that the page offers.
+    pub(crate) fn eventless_actions(&self) -> impl Iterator<Item = ActionsId> + '_ {
         self.mutations
             .iter()
             .filter_map(|m| m.then)
             .chain(self.mutation_failures.iter().map(|row| row.action))
+            .chain(crate::webmcp::actions(self))
     }
 
     pub(crate) fn mutation_arms(&self, index: usize) -> impl Iterator<Item = ActionsId> {

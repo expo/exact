@@ -17,6 +17,17 @@ fn viewport_project_covers_segments_preferences_overflow_fallback_and_refusals()
     );
     let segs_ty = b.list(seg_ty);
     let capped_segs_ty = b.list_with_maximum(seg_ty, std::num::NonZeroU32::new(1));
+    let kinds_ty = b.list(str_ty);
+    let seen_ty = b.record(
+        "Seen",
+        &[
+            ("scale", num),
+            ("offsetTop", num),
+            ("offsetLeft", num),
+            ("height", num),
+            ("width", num),
+        ],
+    );
     let full_ty = b.record(
         "Viewport",
         &[
@@ -46,8 +57,13 @@ fn viewport_project_covers_segments_preferences_overflow_fallback_and_refusals()
             ("accessibilityTextSize", bool_ty),
             ("gpuTier", str_ty),
             ("segments", segs_ty),
+            ("anyPointer", kinds_ty),
+            ("anyHover", str_ty),
+            ("visualViewport", seen_ty),
         ],
     );
+    let bad_seen = b.record("BadSeen", &[("pageTop", num)]);
+    let bad_seen_ty = b.record("BadVisual", &[("visualViewport", bad_seen)]);
     let empty_ty = b.record("Empty", &[]);
     let capped_ty = b.record("Capped", &[("segments", capped_segs_ty)]);
     let bad_field_ty = b.record("BadField", &[("unknownField", num)]);
@@ -75,7 +91,14 @@ fn viewport_project_covers_segments_preferences_overflow_fallback_and_refusals()
         let Value::Record(fields) = viewport::project(&plan, full_ty, &sample).unwrap() else {
             panic!("expected record");
         };
-        assert_eq!(fields.len(), 26);
+        assert_eq!(fields.len(), 29);
+        // The tests run on a host with a mouse. A phone has only a finger.
+        assert_eq!(viewport::any_input(true), ("coarse", "none"));
+        assert_eq!(fields[26], Value::list(vec![Value::str("fine")]));
+        assert_eq!(fields[27], Value::str("hover"));
+        let seen = [1., 0., 0., 600., 800.].map(Value::Number);
+        assert_eq!(fields[28], Value::record(seen.to_vec()));
+        assert!(viewport::project(&plan, bad_seen_ty, &sample).is_none());
         assert_eq!(fields[0], Value::Number(800.0));
         assert_eq!(fields[8], Value::str("on"));
         assert_eq!(fields[9], Value::Bool(true));

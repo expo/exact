@@ -13,6 +13,7 @@ struct MacInlineRuns: Hashable {
     let decoration: UInt32
     let light, dark, link: UInt32?
     let pill: MacRunPill
+    let room: RunRoom
   }
 
   private var runs: [Run] = []
@@ -39,7 +40,8 @@ struct MacInlineRuns: Hashable {
       guard let node = snapshot.node(child), node.kind == SceneKind.text.rawValue,
         standalone || !snapshot.displayNone(child)
       else { continue }
-      let link = snapshot.role(child) == .link ? child : parentLink
+      let pressed = node.flags & SceneFlag.pressable != 0 || snapshot.role(child) == .link
+      let link = pressed ? child : parentLink
       // The paragraph paints its own background as a box.
       let pill = standalone ? .none : macRunPill(snapshot, child, in: parentPill)
       let nested = standalone ? [] : snapshot.children(child)
@@ -51,9 +53,11 @@ struct MacInlineRuns: Hashable {
       guard !source.isEmpty else { continue }
       let row: ExactSceneTextStyle? = snapshot.row(child, .textstyle)
       let style = row.map(snapshotTextStyleExtra)
-      let ink: ExactSceneTextColour? = snapshot.row(child, .textcolour)
+      let own: ExactSceneTextColour? = snapshot.row(child, .textcolour)
+      let ink = own.map { ($0.light, $0.dark) } ?? (link == nil ? nil : snapshot.textInk(child))
       let spacing = style?.spacing ?? 0
       let markdown = standalone ? direct : macMarkdownRuns(host, snapshot, child, source, &fonts)
+      let room = standalone ? RunRoom() : readRoom(snapshot, child)
       var spans = markdown.makeIterator()
       openAtoms(&atoms, host, snapshot, child, source, content)
       var remaining = 0
@@ -73,9 +77,7 @@ struct MacInlineRuns: Hashable {
           runs.append(
             Run(
               font: font, spacing: spacing, decoration: span?.decoration ?? style?.decoration ?? 0,
-              light: ink?.light ?? (link == nil ? nil : 0x0066_CCFF),
-              dark: ink?.dark ?? (link == nil ? nil : 0x409C_FFFF), link: link,
-              pill: pill))
+              light: ink?.0, dark: ink?.1, link: link, pill: pill, room: room))
         }
         remaining -= scalar.utf16.count
         let byte = scalar.value
@@ -119,11 +121,12 @@ struct MacInlineRuns: Hashable {
       attrs[.foregroundColor] = (dark ? run.dark : run.light).map(packedNSColor) ?? fallback
       if macosHasLinks, let link = run.link { attrs[Self.linkKey] = link }
       if let pill = macPillRun(run.pill, run.font) { attrs[MacPillRun.key] = pill }
+      markRoom(&attrs, run.room)
       result.setAttributes(attrs, range: NSRange(location: start, length: run.length))
       start += run.length
     }
     markAtoms(result, joined)
-    return result
+    return placeRooms(result)
   }
 
   var hasLinks: Bool { runs.contains { $0.link != nil } }
@@ -140,6 +143,10 @@ struct MacInlineRuns: Hashable {
 @inline(__always) private func joinAtoms<T, U>(_ text: T, _: U, _: () -> [Int]) -> T { text }
 @inline(__always) private func shownText<T>(_ text: T) -> T { text }
 @inline(__always) private func markAtoms<T>(_: NSMutableAttributedString, _: T) {}
+
+// A paragraph with padding inside it links the concrete overloads.
+@inline(__always) private func markRoom<T>(_: inout T, _: RunRoom) {}
+@inline(__always) private func placeRooms<T>(_ text: T) -> T { text }
 
 extension SceneTextView {
   /// The places of the runs with `key` in a shortened line. A pill also needs to know whether each

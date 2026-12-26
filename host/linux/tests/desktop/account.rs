@@ -206,9 +206,34 @@ fn seeded_collection_field_handlers_require_a_matching_presenter() {
     }
     let misplaced = compile("column gap=8:", "column gap=8 focus=done:");
     assert!(origin::describe(dir, misplaced, true).is_err());
-    let context = compile("column gap=8:", "column gap=8 contextPopover=\"actions\":");
-    let refusal = origin::describe(dir, context, false).err().unwrap();
-    assert!(refusal.contains("context menus"), "{refusal}");
+    for menu in [
+        "column gap=8 contextmenu=done:",
+        "column gap=8 contextPopover=\"actions\":",
+    ] {
+        let envelope = compile("column gap=8:", menu);
+        let (app, plan) = origin::describe(dir, envelope, false).unwrap();
+        assert_eq!(app.provider(&plan).runner(), "exact-linux-origin-commands");
+        assert!(origin::decode(&encode(&app, &plain).unwrap()).is_err());
+    }
+}
+
+#[test]
+fn seeded_an_account_may_have_a_status_item() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/release");
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    std::fs::copy(root.join("app.json"), dir.join("app.json")).unwrap();
+    let source = std::fs::read_to_string(root.join("app.contract")).unwrap();
+    let item = r#"column gap=8 -exact-menu-remove="status-quit":
+      button "Notes" -exact-menu="status" title="Notes" popovertarget="item"
+      column id="item" popover="auto" role="menu" position="absolute":
+        button "Sign out" press=signOut"#;
+    let file = dir.join("app.contract");
+    std::fs::write(&file, source.replacen("column gap=8:", item, 1)).unwrap();
+    let compiled = contract::compile_path_collection_mapped(&file).unwrap();
+    let (app, plan) = package::describe(dir, compiled.envelope, login(dir), false).unwrap();
+    assert_eq!(app.provider(&plan).runner(), "exact-linux-account-commands");
+    package::decode(&encode(&app, &plan).unwrap()).unwrap();
 }
 
 #[test]
@@ -236,8 +261,8 @@ fn seeded_collection_commands_require_a_matching_presenter() {
     assert!(origin::decode(&encode(&app, &plain).unwrap()).is_err());
     assert!(origin::decode(&encode(&ordinary, &plan).unwrap()).is_err());
     let item = menu.replace("-exact-menu=\"file\"", "-exact-menu=\"status\"");
-    let refusal = compile(&item).err().unwrap();
-    assert!(refusal.contains("no status item"), "{refusal}");
+    let (app, plan) = compile(&item).unwrap();
+    assert_eq!(app.provider(&plan).runner(), "exact-linux-origin-commands");
     for base in [&source, &menu] {
         let controls = base.replace(
             "button \"Done\"",
@@ -254,7 +279,7 @@ fn seeded_collection_commands_require_a_matching_presenter() {
         assert!(app
             .provider(&plan)
             .protocol()
-            .ends_with("/origin-commands-v6"));
+            .ends_with("/origin-commands-v7"));
         origin::decode(&encode(&app, &plan).unwrap()).unwrap();
     }
     for source in [&source, &menu] {
@@ -267,7 +292,7 @@ fn seeded_collection_commands_require_a_matching_presenter() {
         assert!(app
             .provider(&plan)
             .protocol()
-            .ends_with("/origin-commands-v6"));
+            .ends_with("/origin-commands-v7"));
         origin::decode(&encode(&app, &plan).unwrap()).unwrap();
     }
     for dialog in [
@@ -281,7 +306,7 @@ fn seeded_collection_commands_require_a_matching_presenter() {
         assert!(app
             .provider(&plan)
             .protocol()
-            .ends_with("/origin-commands-v6"));
+            .ends_with("/origin-commands-v7"));
         origin::decode(&encode(&app, &plan).unwrap()).unwrap();
         assert!(origin::decode(&encode(&ordinary, &plan).unwrap()).is_err());
     }
@@ -332,7 +357,7 @@ fn seeded_device_routes_keep_the_origin_boundary() {
     assert!(linked
         .provider(&routes)
         .protocol()
-        .ends_with("/origin-commands-v6"));
+        .ends_with("/origin-commands-v7"));
     origin::decode(&encode(&linked, &routes).unwrap()).unwrap();
     app.payload = Some(Payload::Device(link));
     assert!(origin::decode(&encode(&app, &plan).unwrap()).is_err());
@@ -344,9 +369,9 @@ fn seeded_collection_markdown_picks_an_editor_before_the_first_visit() {
         (
             "fixtures/local",
             Provider::OriginCommands,
-            "/origin-commands-v6",
+            "/origin-commands-v7",
         ),
-        ("release", Provider::AccountCommands, "/account-commands-v6"),
+        ("release", Provider::AccountCommands, "/account-commands-v7"),
     ] {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../apps/notes")

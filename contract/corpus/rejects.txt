@@ -341,26 +341,6 @@ component Card:
   view:
     text (shown ? "Hint" : "Hidden")
 ---
-== lower-timer-literal
-component A:
-  state n = 1
-  action tick:
-    n = n + 1
-  task t mount:
-    every(n, tick)
-  view:
-    text "a"
----
-== lower-timer-computed
-component App:
-  state delay = 250
-  action retry:
-    delay = delay * 2
-  task backoff mount:
-    after(delay, retry)
-  view:
-    text delay.toString()
----
 == analyze-task-delay-clock
 component App:
   state count = 0

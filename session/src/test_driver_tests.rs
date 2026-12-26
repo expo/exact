@@ -176,7 +176,7 @@ fn verification_replay_opens_the_origin_notes_collection() {
         call(&client, Op::DragOffer("add".into())).unwrap(),
         Answer::DragOffer(Err(_))
     ));
-    let sources = crate::authored::Sources::read(&app).unwrap();
+    let sources = crate::authored::Sources::read(&app, None).unwrap();
     let source_revision = sources.publication_contract_revision().unwrap();
     let refusal = client
         .call(Op::MountedAtRevision {

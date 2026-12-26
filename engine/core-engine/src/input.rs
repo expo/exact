@@ -28,6 +28,8 @@ pub(super) fn field_kind(action: &FieldAction) -> EventKind {
     match action {
         Focus => EventKind::Focus,
         Hover(_) => EventKind::Hover,
+        #[cfg(feature = "context-input")]
+        ContextMenu => EventKind::Contextmenu,
         Dialog(input) if input.command.is_none() => EventKind::Cancel,
         Dialog(_) => EventKind::Press,
         Control(ControlEdit::Adjust { commit: false, .. }) => EventKind::Input,
@@ -371,11 +373,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let accepts = |scene: &Snapshot, t: &Target| {
             scene.accepts_target_with(t, |node| self.scene_inert(scene, node))
         };
-        #[cfg(all(feature = "form-controls", exact_dynamic_host, not(exact_native)))]
+        #[cfg(all(
+            any(feature = "form-controls", feature = "context-input"),
+            exact_dynamic_host,
+            not(exact_native)
+        ))]
         if let Event::Field { action, .. } = input {
-            // Receiving a crossing or a control action need not grant a press.
+            // Receiving a crossing, a secondary click or a control action need not grant a press.
             use exact_engine_api::{ControlEdit, FieldAction};
             let kind = match action {
+                #[cfg(feature = "context-input")]
+                FieldAction::ContextMenu => None,
                 FieldAction::Hover(_) => None,
                 FieldAction::Control(ControlEdit::Adjust { .. }) => Some(Kind::Range),
                 FieldAction::Dialog(d) if d.command.is_none() => Some(Kind::Box),
@@ -1147,23 +1155,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::Dropped;
         };
         #[cfg(all(exact_canvas_pans, exact_dialogs, not(exact_core_no_std)))]
-        if event == EventKind::Cancel
-            && self.view.dialogs.live_request == Some(request)
-            && !self.begin_pan_request(false)
+        if let Some((_, popover)) = self
+            .view
+            .dialogs
+            .live_request
+            .filter(|&(live, _)| event == EventKind::Cancel && live == request)
         {
-            return Verdict::Dropped;
-        }
-        #[cfg(all(exact_canvas_pans, exact_dialogs, not(exact_core_no_std)))]
-        if event == EventKind::Cancel && self.view.dialogs.live_request == Some(request) {
+            if !self.begin_pan_request(false) {
+                return Verdict::Dropped;
+            }
             self.view.dialogs.live_request = None;
-            if !self
-                .with_input_scene(|scene| {
-                    scene
-                        .row::<exact_scene::Dialog>(target.node)
-                        .is_some_and(|(row, _)| row.commanded != 0 && row.closedby != 0)
-                })
-                .unwrap_or(false)
-            {
+            if !self.takes_live_request(target.node, popover) {
                 return Verdict::Dropped;
             }
         }

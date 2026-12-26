@@ -405,17 +405,12 @@ pub(super) fn bundle(
 // Contract has already checked the entity and the enum member. Use the browser's string codec
 // even when the value is nested in a list or option.
 fn wire_type(schema: &ModuleSchema, ty: &TypeRef) -> TypeRef {
-    let mut wire = ty.clone();
+    let mut wire = ty.wire();
     let mut leaf = &mut wire;
     while let TypeRef::Option { inner } | TypeRef::List { item: inner, .. } = leaf {
         leaf = inner;
     }
-    let text = match leaf {
-        TypeRef::Id { .. } => true,
-        TypeRef::Named { name } => schema.enums.iter().any(|e| e.name == *name),
-        _ => false,
-    };
-    if text {
+    if matches!(leaf, TypeRef::Named { name } if schema.enums.iter().any(|e| e.name == *name)) {
         *leaf = TypeRef::String { max_bytes: None };
     }
     wire

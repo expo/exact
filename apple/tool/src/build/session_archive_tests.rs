@@ -135,6 +135,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             assert!(!args.iter().any(|arg| arg.contains("exact_select_control")));
             assert!(!args.iter().any(|arg| arg.contains("exact_switch_control")));
             assert!(!args.iter().any(|arg| arg.contains("exact_wall_clock")));
+            assert!(!args.iter().any(|arg| arg.contains("exact_page")));
             assert!(args
                 .iter()
                 .any(|arg| arg.contains("exact_no_system_spacing")));
@@ -179,6 +180,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             background_layers: false,
             localized: mask & 8192 != 0,
             wall_clock: mask & 8 != 0,
+            page: mask & 16 != 0,
         };
         let (_, _, args) = selected.recipe(
             "row/session",
@@ -263,6 +265,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         assert_eq!(flags.contains("exact_press_detail"), selected.press_detail);
         assert_eq!(flags.contains("exact_localized"), selected.localized);
         assert_eq!(flags.contains("exact_wall_clock"), selected.wall_clock);
+        assert_eq!(flags.contains("exact_page"), selected.page);
         assert_eq!(
             flags.contains("exact_bundle_version"),
             selected.bundle_version

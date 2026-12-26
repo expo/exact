@@ -1105,7 +1105,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 && opt_out(&b) == Some(false)
                 && !(uikit
                     && links.native.is_some_and(|n| n.selection_groups)
-                    && selectable_group(p, node_id, &b, leaf))
+                    && selectable_group(p, node_id, &b, leaf)
+                    && (p.node(node_id).node_type != NodeType::Text as u8
+                        || runs::native_paragraph(
+                            &opt_outs.mounts,
+                            node_id,
+                            uikit,
+                            &mut glyph_sites,
+                        )))
                 && !((apple || host == AdmissionHost::AndroidCanvas)
                     && links.native.is_some_and(|n| n.selectable_paragraphs)
                     && selection_binding(p, &b)
@@ -1113,9 +1120,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     && (is_leaf(i)
                         || host == AppKit
                             && !split
-                                .get_or_insert_with(|| sites::split_paragraphs(&opt_outs.mounts))
+                                .get_or_insert_with(|| runs::split_paragraphs(&opt_outs.mounts))
                                 .contains(&node_id))
-                    && sites::native_paragraph(&opt_outs.mounts, node_id, uikit, &mut glyph_sites))
+                    && runs::native_paragraph(&opt_outs.mounts, node_id, uikit, &mut glyph_sites))
             {
                 mark(location, &format!("value.{bname}"), true);
             }

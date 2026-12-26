@@ -1,4 +1,5 @@
 //! Selection in a list whose rows stay unmounted outside its window.
+use super::super::section_tests::Dice;
 use super::*;
 
 #[test]
@@ -379,5 +380,361 @@ fn selection_drag_sets_membership_without_opening_the_row() {
             )))
         );
         assert_eq!(s.slot(SlotsId(1)), Some(&Value::Number(-1.)));
+    }
+}
+
+/// The bound keys of every mounted list, by the name of its owner.
+fn owned(s: &Session) -> Vec<(String, String)> {
+    let state = s.state.as_ref().unwrap();
+    let mut all: Vec<_> = WindowReader::lists(WindowReader::new(Some(state)))
+        .map(|(_, list)| {
+            let list_node = s.plan.regions[list.site.region as usize].parent.unwrap();
+            let setter = crate::lists::selection(&s.plan, &s.plan.node(list_node)).unwrap();
+            let keys = s.plan.action(setter).writes.iter().next().unwrap();
+            let context = &list.site.context;
+            let (address, value) = context.owner_slot(s.plan.write(keys).slot.0).unwrap();
+            let Value::List(keys) = &*value else {
+                panic!("{value:?}")
+            };
+            let keys: Vec<_> = keys.iter().map(|key| key.as_str().unwrap()).collect();
+            (address.to_owned(), keys.join(","))
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+fn keys_of(s: &Session) -> Vec<String> {
+    owned(s).into_iter().map(|(_, keys)| keys).collect()
+}
+
+const DECKS: &str = r#"routes nav:
+  cards "/" ?deck: string = "" Cards
+component App:
+  action another:
+    nav = push(nav, path("cards", deck="second"))
+  action back:
+    nav = back(nav)
+  view:
+    main:
+      outlet
+component Cards(visitId: string, deck: string):
+  state selected: string[] = []
+  state cards = ["A", "B", "C", "D"]
+  action drop:
+    cards = ["B", "C", "D"]
+  action restore:
+    cards = ["C", "B", "A", "D"]
+  action pick:
+    selected = ["A", "gone", "C"]
+  view:
+    column:
+      button "Pick" press=pick testId=`pick-${visitId}`
+      button "Drop" press=drop testId=`drop-${visitId}`
+      button "Restore" press=restore testId=`restore-${visitId}`
+      list virtualized=true bind=selected height=160:
+        for id in cards key=id:
+          button id height=40 testId=`${visitId}-${id}`
+"#;
+
+fn press(s: &mut Session, name: &str) {
+    let target = s
+        .target(name)
+        .unwrap_or_else(|| panic!("{name} is missing"));
+    s.dispatch(target, EventKind::Press, None).unwrap();
+}
+
+#[test]
+fn each_visit_owns_its_selection_and_its_anchor() {
+    // A native navigation root and a plain one.
+    let native = "main navigationKey=`${top(nav).id}` width=\"100%\" height=\"100%\":";
+    for root in ["main:", native] {
+        two_visits(&DECKS.replace("main:", root));
+    }
+}
+
+fn two_visits(source: &str) {
+    let mut s = selection_session(source);
+    select_row(&mut s, "0-A", 0);
+    s.action(ActionsId(0), &[]).unwrap();
+    assert_eq!(keys_of(&s), ["A", ""], "a new visit starts empty");
+    select_row(&mut s, "1-B", 0);
+    select_row(&mut s, "1-D", 8);
+    assert_eq!(keys_of(&s), ["A", "B,D"]);
+    // Only the visit whose cards changed drops its key and its anchor.
+    press(&mut s, "drop-0");
+    assert_eq!(keys_of(&s), ["", "B,D"]);
+    press(&mut s, "restore-0");
+    select_row(&mut s, "0-A", 0);
+    press(&mut s, "restore-1");
+    assert_eq!(keys_of(&s), ["A", "B,D"]);
+    select_row(&mut s, "1-C", 1);
+    assert_eq!(keys_of(&s), ["A", "C,B,A,D"]);
+    press(&mut s, "pick-1");
+    assert_eq!(keys_of(&s), ["A", "C,A"], "in the order of the rows");
+    s.action(ActionsId(1), &[]).unwrap();
+    assert_eq!(keys_of(&s), ["A"], "back");
+    let row = |s: &Session, name: &str| {
+        let row = s.reader().get(s.target(name).unwrap()).unwrap();
+        let selected = crate::vocab::PropId::AccessibilitySelected as u16;
+        row.properties.flag(selected) == Some(true)
+    };
+    assert!(row(&s, "0-A") && !row(&s, "0-B"));
+    select_row(&mut s, "0-C", 1);
+    assert_eq!(
+        keys_of(&s),
+        ["C,B,A"],
+        "Shift-click starts at this visit's anchor"
+    );
+}
+
+#[test]
+fn a_visit_opens_with_its_first_keys_in_the_order_of_its_rows() {
+    let source = DECKS.replace(
+        "selected: string[] = []",
+        r#"selected: string[] = ["D", "gone", "A", "A"]"#,
+    );
+    let mut s = selection_session(&source);
+    assert_eq!(keys_of(&s), ["A,D"]);
+    s.action(ActionsId(0), &[]).unwrap();
+    assert_eq!(keys_of(&s), ["A,D", "A,D"]);
+}
+
+#[test]
+fn each_use_of_a_component_owns_its_selection() {
+    let deck = r#"component Deck(name: string):
+  state selected: string[] = []
+  view:
+    list virtualized=true bind=selected height=160:
+      for id in ["A", "B", "C"] key=id:
+        button id height=40 testId=`${name}-${id}`
+"#;
+    for view in [
+        // One use, two uses that share a body, and a use for each row.
+        "      Deck(name=\"x\")\n      Deck(name=\"y\")\n",
+        "      for name in [\"x\", \"y\"] key=name:\n        Deck(name=name)\n",
+        "      if shown:\n        Deck(name=\"x\")\n        Deck(name=\"y\")\n",
+    ] {
+        let source =
+            format!("component App:\n  state shown = true\n  view:\n    column:\n{view}{deck}");
+        let mut s = selection_session(&source);
+        for (row, flags) in [("x-A", 0), ("y-B", 0), ("x-C", 1), ("y-C", 8)] {
+            select_row(&mut s, row, flags);
+        }
+        let selected = |name: &str| {
+            let row = s.reader().get(s.target(name).unwrap()).unwrap();
+            let selected = crate::vocab::PropId::AccessibilitySelected as u16;
+            row.properties.flag(selected) == Some(true)
+        };
+        let rows = ["x-A", "x-B", "x-C", "y-A", "y-B", "y-C"].map(selected);
+        assert_eq!(rows, [true, true, true, false, true, true], "{view}");
+    }
+}
+
+/// Scroll until this row is built.
+fn show(s: &mut Session, list: SlotId, row: &str) {
+    for step in 0..99 {
+        if s.target(row).is_some() {
+            return;
+        }
+        settle(s, list, f64::from(step) * 80.);
+    }
+    panic!("{row} is not built");
+}
+
+#[test]
+fn a_range_leaves_out_disabled_rows_that_are_not_built() {
+    let source = r#"component App:
+  state selected: number[60] = []
+  state locked = [4, 41]
+  action lock(id: number):
+    locked = locked.concat([id])
+  view:
+    list virtualized=true bind=selected height=100 testId="rows":
+      for i in range(1000) key=i:
+        ROW
+"#;
+    for row in [
+        "button `${i}` disabled=locked.includes(i) height=20 testId=`row-${i}`",
+        "button `${i}` inert=locked.includes(i) height=20 testId=`row-${i}`",
+    ] {
+        let mut s = selection_session(&source.replace("ROW", row));
+        let list = s.target("rows").unwrap();
+        let keys = |s: &Session| -> Vec<f64> {
+            let Some(Value::List(keys)) = s.slot(SlotsId(0)) else {
+                panic!("no keys")
+            };
+            keys.iter().map(|k| k.as_number().unwrap()).collect()
+        };
+        select_row(&mut s, "row-2", 0);
+        show(&mut s, list, "row-45");
+        assert!(s.target("row-4").is_none());
+        select_row(&mut s, "row-45", 1);
+        let wanted = |off: &[u32]| -> Vec<f64> {
+            let rows = (2..=45).filter(|i| !off.contains(i));
+            rows.map(f64::from).collect()
+        };
+        assert_eq!(keys(&s), wanted(&[4, 41]), "{row}");
+        // The anchor stays when it is locked later. Another selected row drops out.
+        for id in [2., 3.] {
+            s.action(ActionsId(0), &[Value::Number(id)]).unwrap();
+        }
+        select_row(&mut s, "row-45", 1);
+        assert_eq!(keys(&s), wanted(&[3, 4, 41]), "{row}");
+        // Disabled rows do not count toward the bound of sixty keys.
+        show(&mut s, list, "row-64");
+        select_row(&mut s, "row-64", 1);
+        assert_eq!(keys(&s).len(), 60, "{row}");
+        show(&mut s, list, "row-65");
+        select_row(&mut s, "row-65", 1);
+        assert_eq!(keys(&s).len(), 60, "{row}: a longer range changes nothing");
+        assert_eq!(keys(&s).last(), Some(&64.), "{row}");
+        // An anchor that is not selected any more stays out like another row.
+        for (row, flags) in [("row-64", 0), ("row-65", 8), ("row-65", 8)] {
+            select_row(&mut s, row, flags);
+        }
+        s.action(ActionsId(0), &[Value::Number(65.)]).unwrap();
+        select_row(&mut s, "row-63", 1);
+        assert_eq!(keys(&s), [63., 64.], "{row}");
+    }
+}
+
+/// Two rows that each own a selection, used at random, against the same component as the root of
+/// an app.
+#[test]
+fn an_owned_selection_does_what_a_root_selection_does() {
+    let deck = r#"  state selected: string[4] = ["c", "gone", "a"]
+  state cards = ["a", "b", "c", "d", "e"]
+  state locked = "b"
+  derive rows = selected.length == 2 ? cards.concat(["z"]) : cards
+  action rotate:
+    cards = cards.slice(1).concat(cards.slice(0, 1))
+  action drop:
+    cards = cards.slice(1)
+  action refill:
+    cards = ["e", "a", "b", "c", "d"]
+  action pick:
+    selected = ["e", "gone", "a"]
+  action both:
+    selected = ["d", "b"]
+    cards = ["b", "c", "d"]
+  action clear:
+    selected = []
+  action lock:
+    locked = cards.at(1) ?? ""
+  view:
+    column:
+      text selected.join(",") testId=`keys-${name}`
+      button "1" press=rotate testId=`rotate-${name}`
+      button "2" press=drop testId=`drop-${name}`
+      button "3" press=refill testId=`refill-${name}`
+      button "4" press=pick testId=`pick-${name}`
+      button "5" press=both testId=`both-${name}`
+      button "6" press=clear testId=`clear-${name}`
+      button "7" press=lock testId=`lock-${name}`
+      list virtualized=true bind=selected height=300:
+        for id in rows key=id:
+          button id disabled=(locked == id) height=40 testId=`${id}-${name}`
+"#;
+    let read = |s: &Session, name: &str| {
+        let keys = s.target(&format!("keys-{name}")).unwrap();
+        let keys = s.reader().get(keys).unwrap().text.try_string().unwrap();
+        let rows = ["a", "b", "c", "d", "e", "z"].map(|id| {
+            let row = s.target(&format!("{id}-{name}"))?;
+            let selected = crate::vocab::PropId::AccessibilitySelected as u16;
+            s.reader().get(row).unwrap().properties.flag(selected)
+        });
+        (keys, rows)
+    };
+    let (mut many, mut dice) = (BTreeSet::new(), Dice(7));
+    for seed in 0..10 {
+        // In every other run the rows do not depend on the keys.
+        let own = "selected.length == 2 ? cards.concat([\"z\"]) : cards";
+        let deck = deck.replace(own, if seed % 2 == 0 { own } else { "cards" });
+        let mut pair = selection_session(&format!(
+            "component App:\n  view:\n    column:\n      for name in [\"x\", \"y\"] key=name:\n        Deck(name=name)\ncomponent Deck(name: string):\n{deck}"
+        ));
+        let root = |name| {
+            let app = format!("component App:\n{deck}").replace("${name}", name);
+            (name, selection_session(&app))
+        };
+        let mut alone = [root("x"), root("y")];
+        for step in 0..60 {
+            let (name, one) = &mut alone[dice.below(2)];
+            let edits = ["rotate", "drop", "refill", "pick", "both", "clear", "lock"];
+            let rows = ["a", "b", "c", "d", "e", "z"];
+            let what = match dice.below(3) {
+                0 => edits[dice.below(edits.len())],
+                _ => rows[dice.below(rows.len())],
+            };
+            // Six and seven stand for a drag that clears or sets the row.
+            let flags = [0, 1, 8, 9, 6, 7][dice.below(6)];
+            let press = |s: &mut Session| {
+                let Some(target) = s.target(&format!("{what}-{name}")) else {
+                    return false;
+                };
+                if flags / 2 == 3 {
+                    return matches!(s.set_row_selected(target, flags == 7, None), Some(Ok(_)));
+                }
+                let mouse = |_: &_| mouse_record(flags, 0., 0., 1., [0.; 2]);
+                s.dispatch_press_at(target, None, &mouse).is_ok()
+            };
+            assert_eq!(press(one), press(&mut pair), "{seed} {step} {what}");
+            for (name, one) in &alone {
+                let state = read(one, name);
+                assert_eq!(
+                    state,
+                    read(&pair, name),
+                    "{seed} {step} {what} {flags} {name}"
+                );
+                many.insert(state.0);
+            }
+        }
+    }
+    assert!(many.len() > 30, "only {} selections were seen", many.len());
+}
+
+#[test]
+fn a_resource_reads_the_ordered_keys_of_its_own_visit() {
+    let p = plan(
+        r#"type Result = { count: number }
+routes nav:
+  cards "/" ?deck: string = "" Cards
+component App:
+  action another:
+    nav = push(nav, path("cards", deck="second"))
+  view:
+    main:
+      outlet
+component Cards(visitId: string, deck: string):
+  state selected: number[] = [2, 7, 0, 0]
+  resource summary = read(deck, selected) as shape Result
+  view:
+    list virtualized=true bind=selected height=120:
+      for i in [0, 1, 2] key=i:
+        button "Open" height=40 testId=`${visitId}-${i}`
+"#,
+    );
+    let size = Constraints::new(120 * 64, 160 * 64);
+    let mut s = boot_selected(&p, 1, size, "/", 0., crate::DYNAMIC).unwrap();
+    let asked = |s: &mut Session, deck: &str, keys: &[f64]| {
+        let calls = s.take_calls();
+        let args = calls
+            .iter()
+            .map(|c| Value::from_bytes(&c.call.args).unwrap());
+        let keys = keys.iter().copied().map(Value::Number).collect();
+        let wanted = Value::list(vec![Value::str(deck), Value::list(keys)]);
+        assert_eq!(args.collect::<Vec<_>>(), [wanted]);
+    };
+    asked(&mut s, "", &[0., 2.]);
+    s.action(ActionsId(0), &[]).unwrap();
+    asked(&mut s, "second", &[0., 2.]);
+    for (row, flags, deck, keys) in [
+        ("1-1", 8, "second", &[0., 1., 2.][..]),
+        ("0-1", 0, "", &[1.]),
+        ("0-2", 1, "", &[1., 2.]),
+    ] {
+        select_row(&mut s, row, flags);
+        asked(&mut s, deck, keys);
     }
 }

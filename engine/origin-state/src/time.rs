@@ -16,6 +16,7 @@ pub const FIELDS: &[&str] = &[
     "locale",
     "formatLocale",
     "resolvedLocale",
+    "direction",
     "timeZone",
     "seed",
     "firstDayOfWeek",

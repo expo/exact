@@ -43,6 +43,7 @@ path = "tests/unmount_reclamation.rs"
 unexpected_cfgs = { level = "warn", check-cfg = [
     'cfg(exact_android_canvas)',
     'cfg(exact_android_image_sizes)',
+    'cfg(exact_apple_canvas)',
     'cfg(exact_button_metrics)',
     'cfg(exact_button_subtitles)',
     'cfg(exact_canvas_images)',

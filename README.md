@@ -158,13 +158,13 @@ To build Hello from this checkout, run the CLI through Cargo. For your own site,
 cargo run -p exact-cli --bin exact -- --static-web build apps/hello --out target/site/hello
 ```
 
-Run the fast verification gate before opening a pull request:
+Run the blocking units that your change selects:
 
 ```sh
 scripts/gate
 ```
 
-`scripts/gate` runs the blocking units a change selects within 30 s (`loop/tables/units/`). Longer, cross-platform, and device suites run in `scripts/hourly`.
+`scripts/gate` has a budget of 30 s (`loop/tables/units/`). It runs on `main` after changes land, and a landing does not wait for it. Longer, cross-platform, and device suites run in `scripts/hourly`.
 
 ## Submitting an authoring diary
 

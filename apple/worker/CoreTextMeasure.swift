@@ -195,7 +195,7 @@ final class WorkerCoreTextMeasurer {
     let offer: Float = unbounded ? .infinity : offer
 
     // Fast single-run cached path (covers >99.9% of list row text).
-    if !holdsAtom(runs, bytes) && runs.count == 1 {
+    if !holdsAtom(runs, bytes) && !holdsRoom(runs, bytes) && runs.count == 1 {
       let run = runs[0]
       let start = Int(run.text_offset)
       let len = Int(run.text_count)
@@ -311,7 +311,7 @@ final class WorkerCoreTextMeasurer {
     let combined = CFAttributedStringCreateMutable(kCFAllocatorDefault, 0)!
     var maxAscender: CGFloat = 0
     var maxNaturalLH: CGFloat = 0
-    for run in runs {
+    for (index, run) in runs.enumerated() {
       let start = Int(run.text_offset)
       let len = Int(run.text_count)
       guard len > 0, start + len <= bytes.count else { continue }
@@ -319,13 +319,13 @@ final class WorkerCoreTextMeasurer {
       let ctFont = resolveFont(run.style)
       let (lh, asc) = Self.fontMetrics(ctFont, sharedLH)
       (maxNaturalLH, maxAscender) = (max(maxNaturalLH, lh), max(maxAscender, asc))
-      let part = atomRun(
-        attributed(rawText, ctFont, run.style.spacing, lineHeight: sharedLH) as NSAttributedString)
+      let source = attributed(rawText, ctFont, run.style.spacing, lineHeight: sharedLH)
+      let part = atomRun(roomRun(source as NSAttributedString, index))
       CFAttributedStringReplaceAttributedString(
         combined, CFRange(location: CFAttributedStringGetLength(combined), length: 0), part)
     }
     let text = atomAdvances(
-      workerParagraph(self, combined, paragraph.whitespace) as NSAttributedString)
+      placeRooms(workerParagraph(self, combined, paragraph.whitespace) as NSAttributedString))
     let width = preserveNoWrap ? .infinity : fittingWidth(offer, text, paragraph.wrap, &breaks)
     var metrics = measureMultilineAttr(
       combined: text, width: width, clamp: clamp, fixedLH: sharedLH, gap: gap,
@@ -528,3 +528,8 @@ func measureWorkerCoreText(
 @inline(__always) private func holdsAtom<T>(_: T, _: UnsafeBufferPointer<UInt8>) -> Bool { false }
 @inline(__always) private func atomRun<T>(_ run: T) -> T { run }
 @inline(__always) private func atomAdvances<T>(_ paragraph: T) -> T { paragraph }
+
+// A paragraph with padding inside it links the concrete overloads.
+@inline(__always) private func holdsRoom<T>(_: T, _: UnsafeBufferPointer<UInt8>) -> Bool { false }
+@inline(__always) private func roomRun<T>(_ run: T, _: Int) -> T { run }
+@inline(__always) private func placeRooms<T>(_ paragraph: T) -> T { paragraph }

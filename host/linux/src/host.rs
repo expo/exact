@@ -1279,7 +1279,7 @@ impl<
         self.follow_page(changed)
     }
 
-    #[cfg(feature = "place")]
+    #[cfg(any(feature = "place", feature = "kept-window"))]
     fn follow_page(&mut self, changed: Result<bool, impl std::fmt::Debug>) -> Result<(), String> {
         if changed.map_err(|e| format!("window state: {e:?}"))? {
             self.settle()?;

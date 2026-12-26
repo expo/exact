@@ -43,9 +43,20 @@ fn ask(session: &mut Session, now: &Cell<f64>, wait: f64) -> Option<Asked> {
     work.pop()
 }
 
+fn go_away(session: &mut Session) {
+    let raw = (session as *mut Session).cast();
+    assert_eq!(
+        unsafe { crate::page::exact_session_window_visibility(raw, false, true) },
+        1
+    );
+}
+
 fn come_back(session: &mut Session) {
     let raw = (session as *mut Session).cast();
-    assert!(unsafe { core_product::exact_session_refresh_wall_clock(raw) });
+    assert_eq!(
+        unsafe { crate::page::exact_session_window_visibility(raw, false, false) },
+        1
+    );
 }
 
 #[test]
@@ -60,6 +71,7 @@ fn a_return_to_the_app_asks_at_once_for_a_live_read_that_failed() {
         let engine = &mut session.engine().unwrap().engine;
         assert_eq!(engine.deliver(&lost.capability, reply), Verdict::Accepted);
     }
+    go_away(&mut session);
     come_back(&mut session);
     assert!(ask(&mut session, &now, 0.).is_some(), "no 16 s wait");
 }
@@ -81,9 +93,11 @@ fn a_return_to_the_app_replaces_an_ask_that_the_server_held() {
         held.headers.last(),
         Some(&("Prefer".into(), "wait=7".into()))
     );
-    now.set(now.get() + 60_000.);
-    come_back(&mut session);
+    go_away(&mut session);
     let engine = &mut session.engine().unwrap().engine;
     assert_eq!(engine.take_cancelled(), [held.capability.ticket()]);
-    assert!(ask(&mut session, &now, 0.).is_some(), "the old one is gone");
+    now.set(now.get() + 60_000.);
+    assert!(session.engine().unwrap().engine.take_work().is_empty());
+    come_back(&mut session);
+    assert!(ask(&mut session, &now, 0.).is_some(), "it asks again");
 }

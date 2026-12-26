@@ -39,6 +39,7 @@ exact close
 ```
 
 - **Act:** [`press`](../../@main/cli/REFERENCE.md#press), [`type`](../../@main/cli/REFERENCE.md#type), [`back`](../../@main/cli/REFERENCE.md#back), [`scroll`](../../@main/cli/REFERENCE.md#scroll) and [`clock`](../../@main/cli/REFERENCE.md#clock) move the app forward and report the requests each turn released.
+- **Move time:** `exact clock +5000` moves the session's engine by five seconds and runs the timers that come due, in order. `exact clock settle` goes to the next deadline: a task, a live read or the limit of a request. Name `web` or `ios` to move that app instead. An open web page also follows real time, so its timers run while you look at it. `exact clock web +5000` skips ahead from there. `Date`, relative times and the page's own timers move with it, and the page keeps the new time after a reload. CSS transitions and animations keep the browser's time.
 - **Read:** [`show`](../../@main/cli/REFERENCE.md#show) prints the screen's or a node's text, [`style`](../../@main/cli/REFERENCE.md#style) a style value, and [`wait`](../../@main/cli/REFERENCE.md#wait) blocks until a node shows a text or a state holds.
 - **Answer the network:** [`requests`](../../@main/cli/REFERENCE.md#requests) lists the requests the app is waiting on, and [`answer`](../../@main/cli/REFERENCE.md#answer) replies to one with a body file or a failure.
 - **Explain:** [`why`](../../@main/cli/REFERENCE.md#why) names the turn and source line that set a state, node, request or style. [`record`](../../@main/cli/REFERENCE.md#record) prints what turns did, and [`inspect`](../../@main/cli/REFERENCE.md#inspect), [`provenance`](../../@main/cli/REFERENCE.md#provenance) and [`lookup`](../../@main/cli/REFERENCE.md#lookup) map nodes to source.
@@ -143,6 +144,8 @@ Give each tool a title under `intents.tools` in `app.json`. Here is the complete
 
 The `doors` list on each entry selects which exports include that tool. It defaults to `["apple", "android", "web"]` for `reads` and `writes`. A `destroys` tool can use only `["apple"]`. A tool with no entry has no doors.
 
+A site built with `exact --static-web build` offers its `web` tools to the browser's assistant through [WebMCP](https://webmachinelearning.github.io/webmcp/). Chrome has it behind `chrome://flags/#enable-webmcp-testing`. A call runs the action as a press does and answers an object with its `outcome`, the `value` of `returns` and a `message`. An argument of the wrong type is refused and changes nothing. A page over plain `http` has no tools, except on `localhost`.
+
 ### Export the tool list
 
 `exact-agent-mcp manifest <app-dir>` prints the routes, query parameters (`query_params`), shapes and `tools` the app declares, as JSON. Add `--projection <name>` for the form one kind of caller takes:
@@ -155,7 +158,7 @@ exact-agent-mcp manifest /path/to/my-app --projection webmcp
 | --- | --- |
 | `manifest` | Everything the app declares. This is the default. |
 | `public` | The routes, query parameters, tools with the `web` door and shapes those tools use. It leaves out `destroys` tools. |
-| `webmcp` | The same tools as a list. The `tool` field of each entry has its [WebMCP](https://webmachinelearning.github.io/webmcp/) name, description and input schema. |
+| `webmcp` | The same tools as a list. The `tool` field of each entry has its [WebMCP](https://webmachinelearning.github.io/webmcp/) name, description, schemas and hints, as the site registers it. |
 | `apple` | The tools with the `apple` door. |
 | `android` | The tools with the `android` door. It leaves out `destroys` tools. |
 | `mcp` | The five tools and three resources of an [operations server](#serve-operations-from-a-rust-program), and counts of what the app declares. |

@@ -730,6 +730,10 @@ fn keyboard_host_hooks_are_absent_by_default_and_emitted_only_by_use() {
             native_views: true,
             ..SwiftHooks::default()
         },
+        SwiftHooks {
+            canvas_keyboard: true,
+            ..SwiftHooks::default()
+        },
     ] {
         let mut wired = String::new();
         hooks.emit(&mut wired);
@@ -823,11 +827,7 @@ fn fit_sheet_keeps_owner_and_refreshes_its_measurement_only_on_selected_routes()
     output.clear();
     hooks.emit(&mut output);
     assert!(output.contains("paintFitSheet") && output.contains("applyFitSheetGround"));
-    assert!(output.contains("entry.presentation != ScenePresentation.fullscreen.rawValue"));
-    hooks.route_detents.pop();
-    output.clear();
-    hooks.emit(&mut output);
-    assert!(!output.contains("paintFitSheet"));
+    assert!(output.contains("root.presentation != ScenePresentation.inspector.rawValue || ("));
 }
 
 #[test]

@@ -828,3 +828,26 @@ fn text_with_a_press_works_without_an_address() {
         false,
     );
 }
+
+#[test]
+#[ignore = "hit-tests a rounded button in an offscreen AppKit window"]
+fn a_rounded_clip_shapes_where_a_button_is_pressed() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"HitShape","id":"org.example.hit-shape"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("../../../../apple/tool/tests/accessibility/hit-shape.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-hit-shape"),
+        "HitShape",
+        include_str!("HitShape.swift"),
+        false,
+    );
+}

@@ -1,5 +1,5 @@
-apps	101
-plans	121
+apps	102
+plans	122
 fixtures	16
 plan	apple-alerts	app	0	0
 default	plan	apple-appearance	app	3	3	style.scroll_margin_left=1 style.scroll_padding_left=1 style.scroll_padding_right=1
@@ -94,6 +94,7 @@ native	plan	web-fixture/long-list	app	1	1	value.prop.href=1
 plan	web-fixture/navigation-shell	app	0	0
 plan	web-fixture/nodes	app	0	0
 plan	web-fixture/nodes	live.contract	0	0
+plan	web-fixture/package-call	app	3	3	completion.modules=1 modules.send=1 send.modules=1
 plan	web-fixture/pages	app	0	0
 plan	web-fixture/products	app	0	0
 plan	web-fixture/reach	app	0	0
@@ -179,11 +180,12 @@ used	completion.exactSurface	4
 used	completion.exactTime	3
 used	completion.exactViewport	14
 used	completion.fetches	94
+used	completion.modules	1
 used	completion.sources	81
 used	completion.startActivity	2
 used	completion.timers.change	7
 used	completion.timers.frame	2
-used	completion.timers.interval_ms	9
+used	completion.timers.interval_ms	11
 used	completion.updateActivity	1
 used	fetches.body	20
 used	fetches.headers	12
@@ -191,6 +193,7 @@ used	fetches.method	27
 used	fetches.params	45
 used	fetches.pointer	12
 used	field_defaults.kind.bool	1
+used	field_defaults.kind.option	1
 appkit	used	handlers.error-target	2
 used	handlers.event.beforeunload	2
 used	handlers.event.blur	9
@@ -227,20 +230,23 @@ used	handlers.event.swipeleft	2
 used	handlers.event.swiperight	1
 used	handlers.event.timeupdate	2
 used	handlers.event.transformrelease	1
-used	header.app_id	116
+used	header.app_id	117
 used	header.locale	1
 used	header.router	50
 used	header.snapshot_entry	3
 used	header.snapshot_refresh	1
-used	header.surface	121
+used	header.surface	122
 used	layout.image-paint-order	57
 used	layout.positioned-paint-order	84
+used	modules.request	1
+used	modules.send	1
+used	modules.substitute	1
 used	mutations.assigned	2
-used	mutations.mode.newest	38
+used	mutations.mode.newest	39
 used	mutations.mode.parallel	3
 used	mutations.mode.queue	4
 used	mutations.refreshes	15
-used	mutations.then	17
+used	mutations.then	18
 used	navigation.tab-panel	4
 used	node.Audio	1
 used	node.Canvas	11
@@ -255,7 +261,7 @@ used	node.Svg	37
 used	node.SvgCircle	9
 used	node.SvgPath	48
 used	node.SvgRect	2
-used	node.Text	2940
+used	node.Text	2941
 used	node.TextInput	103
 used	node.Video	2
 used	node.View	1690
@@ -264,11 +270,11 @@ used	nodes.arm	4811
 used	nodes.surface	11
 used	opcode.Add	523
 used	opcode.BindLocal	3754
-used	opcode.Bool	1280
+used	opcode.Bool	1284
 used	opcode.Call	3792
 used	opcode.CappedResource	1
 used	opcode.Command	390
-used	opcode.Concat	2544
+used	opcode.Concat	2546
 used	opcode.Div	468
 used	opcode.DropLocal	4918
 used	opcode.Eq	1493
@@ -294,7 +300,7 @@ used	opcode.LoadItem	1626
 used	opcode.LoadLocal	6885
 used	opcode.LoadParam	734
 used	opcode.LoadResource	887
-used	opcode.LoadSlot	3014
+used	opcode.LoadSlot	3017
 used	opcode.Lt	121
 used	opcode.Map	113
 used	opcode.MoreResource	2
@@ -302,7 +308,7 @@ used	opcode.Mul	433
 used	opcode.NativeProps	49
 used	opcode.Ne	390
 used	opcode.Neg	160
-used	opcode.None	742
+used	opcode.None	743
 used	opcode.Not	865
 used	opcode.Number	13367
 used	opcode.PendingMoreResource	2
@@ -313,17 +319,17 @@ used	opcode.Record	332
 used	opcode.Refresh	29
 used	opcode.Rem	16
 used	opcode.RetryResource	2
-used	opcode.Return	37934
-used	opcode.Send	79
+used	opcode.Return	37945
+used	opcode.Send	80
 used	opcode.Some	128
-used	opcode.StoreSlot	2203
-used	opcode.Str	27568
+used	opcode.StoreSlot	2205
+used	opcode.Str	27572
 used	opcode.Sub	434
 used	opcode.Unit	921
 used	opcode.Unwrap	937
-used	pool.code	278068
+used	pool.code	278139
 used	pool.data	834
-used	pool.strings	14063
+used	pool.strings	14097
 used	prop.accessibilityBusy	3
 used	prop.accessibilityChecked	24
 used	prop.accessibilityControls	25
@@ -428,8 +434,8 @@ used	prop.step	2
 used	prop.systemBarsHidden	2
 used	prop.tabBarMinimize	1
 used	prop.tabIndex	19
-used	prop.testId	2691
-used	prop.text	2929
+used	prop.testId	2692
+used	prop.text	2930
 used	prop.textReplacement	2
 used	prop.timeFormat	10
 used	prop.title	2
@@ -478,11 +484,12 @@ used	routes.render.request	3
 used	routes.tab	53
 used	send.endActivity	2
 used	send.fetches	30
-used	send.scheduled	30
+used	send.modules	1
+used	send.scheduled	31
 used	send.sources	44
 used	send.startActivity	2
 used	send.updateActivity	1
-used	slots.init	597
+used	slots.init	599
 used	slots.late	1
 used	slots.owner	71
 used	stdlib.at	190
@@ -648,11 +655,11 @@ used	style.y	2
 used	style.z_index	5
 used	surfaces.mode.named	4
 used	surfaces.mode.positional	7
-used	table.actions	840
+used	table.actions	843
 used	table.activity_slots	16
 used	table.args	907
 used	table.arms	1845
-used	table.bindings	32605
+used	table.bindings	32607
 used	table.component_def_frames	8
 used	table.component_defs	19
 used	table.component_use_actions	41
@@ -661,18 +668,18 @@ used	table.component_uses	147
 used	table.derives	835
 used	table.fetch_parts	89
 used	table.fetches	84
-used	table.field_defaults	1
-used	table.fields	1697
+used	table.field_defaults	2
+used	table.fields	1711
 used	table.handlers	1211
 used	table.hatches	6
 used	table.icons	8
 used	table.list_maxima	152
 used	table.locales	3
-used	table.modules	27
+used	table.modules	28
 used	table.mutation_failures	3
 used	table.mutation_refreshes	16
-used	table.mutations	45
-used	table.nodes	6192
+used	table.mutations	46
+used	table.nodes	6193
 used	table.params	307
 used	table.query_params	5
 used	table.redirects	2
@@ -684,33 +691,33 @@ used	table.route_sheet_options	2
 used	table.route_sheet_sizes	3
 used	table.route_splits	1
 used	table.routes	232
-used	table.slots	597
+used	table.slots	599
 used	table.source_params	168
-used	table.sources	179
-used	table.stack_members	968
-used	table.stacks	968
+used	table.sources	180
+used	table.stack_members	976
+used	table.stacks	976
 used	table.surface_args	28
 used	table.surfaces	11
 used	table.texts	5
 used	table.theme	8
-used	table.timers	18
-used	table.types	1170
+used	table.timers	20
+used	table.types	1179
 used	table.views	14
-used	table.writes	1847
+used	table.writes	1850
 used	timers.change	7
 used	timers.frame	2
 used	timers.gate	15
 used	timers.gated	15
-used	timers.interval_ms	9
+used	timers.interval_ms	11
 used	timers.key	13
 used	timers.keyed	13
-used	timers.once	12
+used	timers.once	14
 used	types.kind.bool	59
 used	types.kind.list	249
-used	types.kind.number	91
-used	types.kind.option	107
-used	types.kind.record	548
-used	types.kind.string	112
+used	types.kind.number	92
+used	types.kind.option	109
+used	types.kind.record	551
+used	types.kind.string	115
 used	types.kind.unit	4
 native	used	value.prop.href	2
 appkit	used	value.style.transition	1
@@ -728,7 +735,10 @@ missing	handlers.event.durationchange	1	2
 missing	handlers.event.ended	1	2
 missing	handlers.event.ratechange	1	2
 missing	handlers.event.timeupdate	1	2
+missing	completion.modules	1	1
+missing	modules.send	1	1
 missing	node.Audio	1	1
+missing	send.modules	1	1
 missing	stdlib.elementsFromPoint	1	1
 portable	appkit	missing	prop.navigationDetent	1	1
 native	missing	prop.navigationDetent	1	1

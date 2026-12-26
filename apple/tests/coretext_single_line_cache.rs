@@ -479,7 +479,7 @@ print("Verified \(checked) CoreText width-toggle parity cases + cache hit invari
     );
     seed(
         "CoreTextMeasure.swift",
-        "!holdsAtom(runs, bytes) && runs.count == 1",
+        "!holdsAtom(runs, bytes) && !holdsRoom(runs, bytes) && runs.count == 1",
         "runs.count == 1",
     );
     seed(

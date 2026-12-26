@@ -413,7 +413,10 @@ fn a_parallel_then_refuses_an_action_that_cannot_take_the_reply() {
         .replace("(revision, id)", "(revision)")
         .replace("${id}:", "");
     let e = contract::lean::lean(&alone, "App").unwrap_err();
-    assert!(e.message.contains("`then` on a `parallel`"), "{e}");
+    assert!(
+        e.message.contains("`then` action that takes the answer"),
+        "{e}"
+    );
 }
 
 #[test]

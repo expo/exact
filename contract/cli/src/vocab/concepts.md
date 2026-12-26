@@ -734,8 +734,8 @@ More: docs/recipes/list-rows.md (search, filter, the long-press menu)
 names: every, after, timer, interval, setInterval, setTimeout, debounce
 
 `every(ms, action)` repeats, `after(ms, action)` fires once and `every(frame, action)`
-ticks each frame. The action takes no parameters. Use literal milliseconds except
-for a gated or keyed `after`. `mount` starts at launch, `when cond` runs while
+ticks each frame. The action takes no parameters. A computed `ms` is read when the
+task arms or its `key=` changes. `mount` starts at launch, `when cond` runs while
 `cond` holds and `key=x` restarts the task when `x` changes.
 
 ```contract
@@ -761,10 +761,11 @@ More: docs/recipes/timers.md, docs/recipes/timer-in-a-component.md
 ## mutation: send a write and observe its reply
 names: send, mutate, post, put, patch, request
 
-A reply calls the action in `then`. A failed request calls `on failed(e):` instead. Both
-rerun the reads in `refreshes`. `added` keeps its last reply (`none` at first) until the
-next one, so test `pending(added)` before you read it. A new send replaces the pending
-request. Use `queue` for one at a time or `parallel` for replies in arrival order (`then act` takes each: `act(reply)`).
+`then` calls an action, which can take the reply (`r: Reply`). A failed request calls
+`on failed(e):` instead. Both rerun the reads in `refreshes`. `added` keeps its last
+reply (`none` at first) until the next one, so test `pending(added)` before you read it.
+A new send replaces the pending request. `queue` sends one at a time. `parallel` gives
+each reply to `then`, in arrival order.
 
 ```contract
 type Reply = {
@@ -1893,8 +1894,9 @@ component App
 build for iOS reads `sections.ios.contract` when it exists beside the named file, and
 `sections.contract` when it does not. The suffix is `ios`, `macos`, `tvos`, `android`, `web`,
 `linux` or `windows`; a check without a target reads the named file. Only the chosen file's own
-`use` lines load, so another target needs no stub for a `local/` package it does not use. The
-named file must exist. Both files declare each name of the line. A component keeps its props,
+`use` lines load, so another target needs no stub for a `local/` package it does not use. List a
+package that one platform's file uses in `packages` as usual: the other targets accept it and link
+nothing for it. The named file must exist. Both files declare each name of the line. A component keeps its props,
 callbacks and slot, and may add a prop that has a default. A style keeps its parameters, a `fn`
 its parameters and result, a type its fields and an enum its values; a style's rows, a `fn`'s
 body and the content of `data` can differ. Put the types and functions that both files need in a

@@ -399,7 +399,9 @@ component Wrap:
       text "code" testId="word" font-family="monospace" font-variant-numeric="tabular-nums"@
       text "all" letter-spacing="1px" text-decoration="underline" text-transform="uppercase"@
       text "a  b" white-space="pre"@
-      text "pill" background-color="red" border-radius=4@"#;
+      text "pill" background-color="red" border-radius=4 padding="0 4px"@
+      text "start" padding-inline-start=4@
+      text "tap" role="button" press=go"#;
     let called = r#"      text "Read "@
       Mark(url="https://example.org/")"#;
     let slotted = r#"      Wrap():
@@ -408,22 +410,33 @@ component Wrap:
     for runs in [looped, called, slotted] {
         let plain = runs.replace('@', "");
         exact_core_link::emit_appkit(&compile(&plain), false, false, true, false).unwrap();
-        // UIKit selects these runs from a box around the paragraph.
-        assert!(exact_core_link::emit_uikit(&compile(&plain), false, false, true, false).is_err());
+        // UIKit draws the runs in one label, and selects them as a group of one paragraph.
+        let plan = compile(&plain);
+        exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
+        assert!(exact_core_link::emit_uikit(&plan, false, false, false, false).is_err());
+        assert!(exact_core_plan::uses_selection_group(&plan, true));
+        assert!(!exact_core_plan::uses_selection_group(&plan, false));
+        assert!(!exact_core_plan::uses_selectable_paragraph(&plan, UIKit));
         for more in [
             r#" user-select="none""#,
             r#" overflow-wrap="anywhere""#,
             r#" display="none""#,
             r#" border="1px solid red""#,
-            r#" role="button""#,
+            r#" role="heading""#,
         ] {
             if runs == called {
                 assert!(refused(&with(&plain, more)), "Mark {more}");
             }
             for (at, _) in runs.match_indices('@') {
                 let run = [&runs[..at], more, &runs[at + 1..]].concat();
-                let run = run.replace('@', "");
-                assert!(refused(&compile(&run)), "{run}");
+                let plan = compile(&run.replace('@', ""));
+                assert!(refused(&plan), "{run}");
+                // A label cannot leave a run out of its selection, or draw what the glyph renderer
+                // has to.
+                let uikit = exact_core_link::emit_uikit(&plan, false, false, true, false);
+                if more.contains("none\"") && more.contains("select") || more.contains("wrap") {
+                    assert!(uikit.is_err(), "{run}");
+                }
             }
         }
         for beside in [
@@ -431,7 +444,7 @@ component Wrap:
             r#"    text "Beside" overflow-wrap="anywhere""#,
             "      time datetime=0 format=\"date-medium\":\n        text \"Unknown\"",
             "      text \"Own\":\n        text \"run\"",
-            "      text \"Tap\" role=\"button\" press=go",
+            "      text \"Tap\" role=\"button\" press=go tabindex=0",
             "      text \"Scroll\" wheel=go",
             "      text \"Reset\" font=\"inherit\"",
             "      text \"Tall\" line-height=\"20px\"",
@@ -448,6 +461,13 @@ component Wrap:
         "component App:\n  view:\n    text \"Own\" user-select=\"text\":\n      text \"run\"\n",
     );
     assert!(refused(&owner.unwrap()));
+    // The label of the paragraph draws the words of an element inside it.
+    let inner = contract::compile(
+        "component App:\n  view:\n    text:\n      text user-select=\"text\":\n        text \"run\" color=\"red\"\n",
+    )
+    .unwrap();
+    assert!(refused(&inner));
+    assert!(exact_core_link::emit_uikit(&inner, false, false, true, false).is_err());
 }
 
 #[test]
@@ -495,7 +515,7 @@ fn uikit_selection_groups_share_only_inherited_paragraphs() {
         exact_core_link::admit_ios(&plan, false).unwrap();
         exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
         assert!(exact_core_link::emit_uikit(&plan, false, false, false, false).is_err());
-        assert!(exact_core_plan::uses_selection_group(&plan));
+        assert!(exact_core_plan::uses_selection_group(&plan, true));
         let declared: Vec<_> = exact_core_plan::presentation::resolve(&plan)
             .iter()
             .filter_map(|(_, row)| row.selection)
@@ -510,7 +530,7 @@ fn uikit_selection_groups_share_only_inherited_paragraphs() {
         let plain = compile(&format!(
             "component App:\n  view:\n    text \"Hello\" user-select=\"{value}\"\n"
         ));
-        assert!(!exact_core_plan::uses_selection_group(&plain));
+        assert!(!exact_core_plan::uses_selection_group(&plain, true));
         assert!(exact_core_plan::presentation::resolve(&plain).is_empty());
     }
     for body in [

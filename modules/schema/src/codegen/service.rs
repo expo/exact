@@ -147,7 +147,10 @@ pub(super) fn fields(
         let read = match field.ty {
             TypeRef::Bool => "as_bool()",
             TypeRef::Float { .. } => "as_f64()",
-            TypeRef::Id { .. } | TypeRef::String { .. } => "as_str().map(str::to_owned)",
+            TypeRef::Id { ref entity } => {
+                &format!("as_str().map(|id| {}(id.to_owned()))", id_type(entity))
+            }
+            TypeRef::String { .. } => "as_str().map(str::to_owned)",
             _ => {
                 return Err(format!(
                     "unsupported {host} argument {}.{}. Use bool, number, string or Id<T>",

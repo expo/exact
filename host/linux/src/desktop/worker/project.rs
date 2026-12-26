@@ -243,7 +243,7 @@ pub(super) fn project<const MOTION: bool>(
             {
                 in_port = true;
                 if meta.sticky {
-                    if let Some(&(owner, _, _)) = groups.get(&id) {
+                    if let Some(&(owner, _, _, _)) = groups.get(&id) {
                         let parent = scene.parent(node).and_then(|p| scene.item(p)).unwrap();
                         let travel = (parent.node.height - item.node.y - item.node.height).max(0.);
                         sticky = Some(scroll::Sticky { owner, top, travel });
@@ -460,6 +460,7 @@ pub(super) fn project<const MOTION: bool>(
         }
         let mut ancestor = scene.parent(node).filter(|_| !root);
         let mut parent = None;
+        let mut in_button = false;
         let mut hidden = authored.state & state::HIDDEN != 0;
         if let Some(icon) = &graphic {
             if name.is_empty() {
@@ -475,8 +476,9 @@ pub(super) fn project<const MOTION: bool>(
         }
         let mut offset = dialog.as_ref().filter(|_| !root).map(|d| d.rect);
         while let Some(id) = ancestor {
-            if let Some(&(owner, origin, concealed)) = groups.get(&id) {
+            if let Some(&(owner, origin, concealed, within)) = groups.get(&id) {
                 hidden |= concealed;
+                in_button = within;
                 parent = Some(owner);
                 offset = Some(origin);
                 break;
@@ -487,13 +489,16 @@ pub(super) fn project<const MOTION: bool>(
             ancestor = scene.parent(id);
         }
         if group {
-            groups.insert(node, (target, rect, hidden));
+            let within = in_button || kind == Kind::Pressable;
+            groups.insert(node, (target, rect, hidden, within));
             // Shift the port while keeping children relative to its original origin.
             if let Some((_, amount)) = host.nav.expand.iter().find(|(id, _)| *id == node) {
                 rect.y -= amount;
                 rect.h += amount;
             }
         }
+        // The text of a button cannot be selected, so a press on it reaches the button.
+        meta.pointer_ignored |= in_button && kind == Kind::Text;
         if let Some(origin) = offset {
             rect.x -= origin.x;
             rect.y -= origin.y;
@@ -589,6 +594,7 @@ pub(super) fn project<const MOTION: bool>(
             parent,
             role,
             symbol,
+            rtl: flags & flag::LAYOUTRTL != 0,
             graphic,
             photo,
             hidden,

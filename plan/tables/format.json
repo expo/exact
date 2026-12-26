@@ -1256,7 +1256,7 @@
     },
     {
       "name": "mutation_failures", "format_extension": true, "failure_extension": true,
-      "_comment": "LLP 1172.013 E11. In mutation order, one action taking Failure and optionally the local send key. A parallel mutation with `then` has two rows. The second names that action, which takes the reply and optionally the key. The first names the failure action, or the same action when there is none.",
+      "_comment": "LLP 1172.013 E11. In mutation order, one action taking Failure and optionally the local send key. A mutation whose `then` action takes the reply has two rows, and each parallel one with `then` does. The second names that action, which takes the reply and, under parallel, optionally the key. The first names the failure action, or the same action when there is none.",
       "fields": [
         {"name": "mutation", "codec": "idx:mutations"},
         {"name": "action", "codec": "idx:actions"}
@@ -1264,7 +1264,7 @@
     },
     {
       "name": "timer_delays", "format_extension": true, "timer_extension": true,
-      "_comment": "LLP 1172.013 E11. In timer order, one delay expression for each gated or keyed after with interval_ms zero.",
+      "_comment": "LLP 1172.013 E11. In timer order, one delay expression for each gated or keyed after or every with interval_ms zero.",
       "fields": [
         {"name": "timer", "codec": "idx:timers"},
         {"name": "delay", "codec": "code"}

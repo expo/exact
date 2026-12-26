@@ -253,6 +253,7 @@ impl Host {
             || commands.share
             || commands.open_url
             || commands.player
+            || commands.key_surface
             || owner.element_scroll
             || scheme;
 
@@ -372,6 +373,8 @@ impl Host {
         let submit = selection::field_submit(plan);
         let separator = selection::separator_keys(plan);
         files.swift(separator, "swift/Separator");
+        files.swift(selection::key_box(plan), "keyboard/KeySurface");
+        files.focus(selection::key_box(plan));
         let disclosures = selection::disclosures(plan);
         files.swift(disclosures, "swift/Disclosure");
         files.swift(disclosures && hooks.field, "swift/HiddenEditor");

@@ -61,13 +61,14 @@ extension SceneScrollView: MacResizeReader {
 extension SceneTextView: MacReadingText {
   func readingLine(at point: CGPoint) -> (() -> CGFloat?) {
     guard point.y > 0, let label else { return { 0 } }
-    let (lines, origins) = textLines(label, readerText(label))
+    let text = readerText(label)
+    let (lines, origins) = textLines(label, text)
     // Only the descenders of the last line can remain below the top edge.
     guard let i = origins.firstIndex(where: { $0.y >= point.y }) ?? lines.indices.last
     else { return { 0 } }
     let offset = CTLineGetStringIndexForPosition(
       lines[i], CGPoint(x: point.x - origins[i].x, y: 0))
-    let source = label.text as NSString
+    let source = text.string as NSString
     guard offset != kCFNotFound, source.length > 0 else { return { 0 } }
     let index = source.rangeOfComposedCharacterSequence(at: min(offset, source.length - 1)).location
     return {

@@ -22,6 +22,9 @@ pub(super) fn virtual_frame(base: f64, k: u64) -> f64 {
 
 #[derive(Clone)]
 pub(super) struct TimerSlot {
+    /// The interval that a computed delay had when the timer armed.
+    #[cfg(not(exact_literal_timers))]
+    computed_ms: f64,
     gate: Vec<Step>,
     key: Vec<Step>,
     pub(super) armed: bool,
@@ -35,8 +38,20 @@ pub(super) struct TimerSlot {
     pub(super) rearmed_live: bool,
 }
 
+impl TimerSlot {
+    fn interval(&self, row: &exact_plan::TimersRow) -> f64 {
+        #[cfg(not(exact_literal_timers))]
+        if row.interval_ms == 0 && !row.frame {
+            return self.computed_ms;
+        }
+        row_interval(row)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct TimerUpdate {
+    #[cfg(not(exact_literal_timers))]
+    computed_ms: f64,
     index: usize,
     armed: bool,
     key: Option<Value>,
@@ -66,6 +81,8 @@ pub(super) fn init<const DATA: bool>(
     for row in root {
         let immediate = !(row.gated || row.keyed || row.change);
         slots.push(TimerSlot {
+            #[cfg(not(exact_literal_timers))]
+            computed_ms: 0.0,
             gate: expression(row.gated, row.gate)?,
             key: expression(row.keyed, row.key)?,
             armed: immediate,
@@ -160,6 +177,8 @@ pub(super) fn transition<const DATA: bool>(
     if slot.armed == on && slot.current_key == key {
         return Ok(None);
     }
+    #[cfg(not(exact_literal_timers))]
+    let mut computed_ms = 0.0;
     let next_ms = if !on {
         f64::INFINITY
     } else if row.change && row.interval_ms == 0 {
@@ -180,11 +199,13 @@ pub(super) fn transition<const DATA: bool>(
             let Value::Number(ms) = run(&delay, p, scope).map_err(ActionError::Trap)? else {
                 return Err(ActionError::TaskInterval);
             };
-            // Rounding up keeps a timer from firing early (LLP 1172.013 step 7).
+            // Rounding up keeps a timer from firing early. A one-shot below 1 is a deadline
+            // that has passed. An interval below 1 is a fault (LLP 1172.013 step 7).
             let whole = crate::vocab::float::ceil(ms).max(1.0);
-            if !ms.is_finite() || whole > u32::MAX as f64 {
+            if !ms.is_finite() || whole > u32::MAX as f64 || !row.once && ms < 1.0 {
                 return Err(ActionError::TaskInterval);
             }
+            computed_ms = whole;
             whole
         } else {
             interval
@@ -192,6 +213,8 @@ pub(super) fn transition<const DATA: bool>(
         now_ms + interval
     };
     Ok(Some(TimerUpdate {
+        #[cfg(not(exact_literal_timers))]
+        computed_ms,
         index,
         armed: on,
         key,
@@ -207,6 +230,10 @@ pub(super) fn apply(timers: &mut [TimerSlot], updates: Vec<TimerUpdate>) {
 }
 
 fn apply_update(slot: &mut TimerSlot, u: TimerUpdate) {
+    #[cfg(not(exact_literal_timers))]
+    {
+        slot.computed_ms = u.computed_ms;
+    }
     slot.armed = u.armed;
     slot.current_key = u.key;
     slot.next_ms = u.next_ms;
@@ -281,15 +308,11 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
         ((index, None), Context::default())
     };
     let row = &session.plan.timers[index];
-    let (once, is_frame, interval, action) = (
-        row.once || row.change,
-        row.frame,
-        row_interval(row),
-        row.action,
-    );
+    let (once, is_frame, action) = (row.once || row.change, row.frame, row.action);
     let old_change_key = state.change_key;
     let slot = slot_mut(state, &key).ok_or(ActionError::MissingRouter)?;
     let nominal = slot.next_ms;
+    let interval = slot.interval(row);
     let old_key = slot.current_key.clone();
     let next_k = slot.frame_k.saturating_add(1);
     let next_ms = if once {
@@ -327,7 +350,8 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
                     slot.next_ms = beat_after(nominal, interval, done.max(cutoff));
                 } else {
                     slot.rearmed_live = true;
-                    slot.next_ms = done + interval;
+                    // A changed key can bring another interval.
+                    slot.next_ms = done + slot.interval(&session.plan.timers[index]);
                 }
             }
         }
@@ -343,7 +367,7 @@ pub(super) fn reschedule_live(
     cutoff: f64,
 ) {
     if !(row.once || row.change) && slot.armed {
-        let interval = row_interval(row);
+        let interval = slot.interval(row);
         slot.next_ms = if slot.rearmed_live {
             done + interval
         } else {
@@ -513,6 +537,8 @@ pub(super) fn reconcile<const DATA: bool>(
                         Instance {
                             order: 0,
                             slot: TimerSlot {
+                                #[cfg(not(exact_literal_timers))]
+                                computed_ms: 0.0,
                                 gate: code(t.gated, t.gate).map_err(malformed)?,
                                 key: code(t.keyed, t.key).map_err(malformed)?,
                                 armed: immediate,

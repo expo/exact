@@ -64,6 +64,10 @@ pub(super) fn compile_loaded_lowered_with_holes(
             refused,
         );
         (cx.cache, cx.retention) = kept;
+        // The compile for the target gives this advice, or not when the target refuses `delete=`.
+        if let Some(warned) = warned.as_deref_mut().filter(|_| cx.page_target.is_some()) {
+            warned.retain(|warning| warning.id != "lower-row-delete-button");
+        }
         let selected = cx.selected.take().expect("only this function takes it");
         if checking {
             if whole.is_ok() && refused.data_words.is_empty() {

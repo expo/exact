@@ -68,7 +68,7 @@ pub struct Account {
 pub fn links(plan: &Plan) -> exact_core_plan::Links {
     exact_core_plan::Links {
         data: exact_core_link::development(plan, exact_core_plan::StyleColumn::Neutral, true).data,
-        ..desktop_links()
+        ..window_links(plan)
     }
 }
 

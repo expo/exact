@@ -1,6 +1,7 @@
-use crate::dynamic;
+use crate::{dynamic, dynamic_images, APPKIT_LITERAL_COLOURS};
 use exact_core_plan::{
-    tabs, Links, SourceLinks, StyleColumn, DYNAMIC_SOURCES, FULL_THEME, IMAGES, IMAGE_ERRORS, TABS,
+    tabs, Links, SourceLinks, StyleColumn, StyleUnit, DYNAMIC_SOURCES, FULL_THEME, IMAGES,
+    IMAGE_ERRORS, TABS,
 };
 use exact_plan::Plan;
 
@@ -53,11 +54,37 @@ pub(super) const fn dynamic_theme(
 /// Dynamic windows on Apple, Linux and Windows present split routes.
 pub const fn dynamic_window(column: StyleColumn, images: bool) -> Links {
     let links = if images {
-        crate::dynamic_images(column)
+        dynamic_images(column)
     } else {
         dynamic(column)
     };
     split_readers(links, false)
+}
+
+/// A Mac development archive reads the values of the plan it opens with the readers that
+/// decide what a release links. Its session is in the web column, as a release's is.
+pub const fn appkit_development(images: bool) -> Links {
+    const fn read(base: Links) -> StyleUnit {
+        let release = APPKIT_LITERAL_COLOURS.styles.unwrap();
+        StyleUnit {
+            metric: release.metric,
+            parse: release.parse,
+            ..*base.styles.unwrap()
+        }
+    }
+    const PLAIN: Links = dynamic(StyleColumn::Web);
+    const PICTURES: Links = dynamic_images(StyleColumn::Web);
+    if images {
+        Links {
+            styles: Some(&const { read(PICTURES) }),
+            ..PICTURES
+        }
+    } else {
+        Links {
+            styles: Some(&const { read(PLAIN) }),
+            ..PLAIN
+        }
+    }
 }
 
 /// A window can load a different plan on the next launch. Only per-app

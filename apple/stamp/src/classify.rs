@@ -278,7 +278,7 @@ pub(crate) fn classify_and_compile(
     let mut stock_copy = false;
     let (host, template, flavor) = if let Some(dev) = req.development_host {
         let template = dev.manifest.select_template(req.sdk)?;
-        let unused = unused_local_packages(req.app_dir, &manifest, &packages);
+        let unused = unused_local_packages(req.app_dir, &manifest, &packages, map.used_elsewhere());
         stock_copy = writer == Ok(true)
             && template.supports_copy_text(req.sdk)
             && packages.is_empty()
@@ -422,6 +422,9 @@ pub(crate) fn classify_and_compile(
         if exact_core_link::plan_uses_video(full) && !linked("exact/video", "video") {
             standalone("video_unsupported", "video playback");
         }
+        if manifest.runs_at_launch() {
+            standalone("app_launch_unsupported", "app.launch support");
+        }
         let mut unsupported = |kind: &str, feature: &str| {
             let detail = format!(
                 "The host pack's {part} lacks {feature} support. Update the pack or build from source."
@@ -555,10 +558,12 @@ pub fn check_protocols(
 
 /// Listing a local package only makes it available. Ignore the modules directory
 /// only when the plan selects no packages and the manifest accounts for every entry.
+/// `elsewhere` names the packages that only other targets use.
 pub fn unused_local_packages(
     root: &Path,
     manifest: &contract::Manifest,
     selected: &BTreeMap<&str, &str>,
+    elsewhere: &BTreeSet<String>,
 ) -> bool {
     if !selected.is_empty() {
         return false;
@@ -571,7 +576,7 @@ pub fn unused_local_packages(
     };
     let Some(ids) = ids else { return false };
     let mut declared = BTreeSet::new();
-    for id in ids {
+    for id in ids.into_iter().filter(|id| !elsewhere.contains(*id)) {
         let Ok(name) = local::slug(id) else {
             return false;
         };

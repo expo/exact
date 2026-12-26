@@ -303,7 +303,7 @@ draft retain byte-identical outputs across all fourteen files.
 The saves product has 39,250 schedules. It retains the engine's mode, send,
 assignment, reply-order and landing axes and the input, refresh and lifetime
 cross. A continuation-presence axis admits real parallel source with no `then`;
-parallel with `then` is outside the public language. The reverse-order coordinate applies to independent mutations and parallel
+the product does not generate a parallel `then`, whose action must take the reply. The reverse-order coordinate applies to independent mutations and parallel
 sends; one serialized queue has no second request to reverse. Deferred queue histories
 retain waiting sends instead of forcing a landing. Executed histories witness
 that distinction and automatic scheduling, rather than counting scenario names.

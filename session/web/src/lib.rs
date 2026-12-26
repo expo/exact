@@ -142,7 +142,7 @@ impl Web {
         helper: &Path,
         test: Option<Arc<AtomicBool>>,
     ) -> Result<Self, String> {
-        let sources = Sources::read(app)?;
+        let sources = Sources::read(app, Some("web"))?;
         let source = sources
             .text("app.contract")
             .ok_or("Read the launched source; restore app.contract")?;
@@ -219,7 +219,7 @@ impl Web {
             design: source_revision,
             host: "web".into(),
             platform: Some("web".into()),
-            refuses: vec!["clock".into()],
+            refuses: Vec::new(),
         };
         let mut host = Self {
             launch_key: build.key.clone(),
@@ -1196,6 +1196,7 @@ impl Web {
             place,
             &self.design.source_overlays(),
             self.design.selected_design(),
+            Some("web"),
             None,
         );
         let edit = match edit {

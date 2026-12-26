@@ -145,6 +145,10 @@ fn viewport_unprovided_fields_and_embedded_mounts_are_refused() {
             "height",
             "devicePixelRatio",
             "pointer",
+            "hover",
+            "anyPointer",
+            "anyHover",
+            "visualViewport",
             "accessibilityTextSize",
             "arrangementAvailable",
             "screenReader",
@@ -212,6 +216,33 @@ fn viewport_unprovided_fields_and_embedded_mounts_are_refused() {
             "{diagnostic}"
         );
         assert!(diagnostic.contains("standalone document"), "{diagnostic}");
+    }
+}
+
+#[test]
+fn page_facts_with_another_shape_are_refused() {
+    for (field, remedy) in [
+        ("hover: bool", "declare viewport.hover as string"),
+        ("anyHover: bool", "declare viewport.anyHover as string"),
+        (
+            "anyPointer: string",
+            "declare viewport.anyPointer as string[]",
+        ),
+        (
+            "visualViewport: number",
+            "Declare viewport.visualViewport as a record",
+        ),
+        (
+            "visualViewport: Seen",
+            "Invalid viewport.visualViewport field `scale`",
+        ),
+    ] {
+        let name = field.split(':').next().unwrap();
+        let source = format!("type Seen = {{ scale: string }}\ntype Window = {{ {field} }}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n  view:\n    text (viewport.{name} == viewport.{name} ? \"Probe\" : \"Missing\")\n");
+        let (_, result) = publish("shape", &source, false, false);
+        let found = format!("{:?}", result.findings);
+        assert_ne!(result.exit_code, 0, "{field}");
+        assert!(found.contains(remedy), "{field}: {found}");
     }
 }
 

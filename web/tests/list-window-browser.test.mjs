@@ -1247,7 +1247,7 @@ test.serial('seed leaves an unchanged window tail spent after exit',async()=>{
 for(const [name,anchor,replacement,failure] of [
   ['start-uses-tail','w.slots.get(start?0:len-1)','w.slots.get(len-1)','the leading laid-out edge reports once'],
   ['indexed-first','||rect.bottom<=top','','the first visible key comes from its rect'],
-  ['unseen-is-visible','isIntersecting:entry.isIntersecting','isIntersecting:true','an off-port tail does not intersect'],
+  ['unseen-is-visible','target.run({isIntersecting,','target.run({isIntersecting:true,','an off-port tail does not intersect'],
 ])test('seed refuses '+name,async()=>{
   changeDocument('element-release-visibility-events','-'+name,html=>once(html,anchor,replacement));
   expect(await rejectionMessage(withPage('element','release',laidOutVisibility,'-visibility-events-'+name))).toMatch(failure);

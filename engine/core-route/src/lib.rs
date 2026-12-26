@@ -140,8 +140,9 @@ fn typed_params<'a>(
 }
 
 /// Validate the open route patterns in a plan whose enumerated pages have already
-/// been checked against their concrete output paths (LLP 1235 D1).
-pub fn check_open_patterns(plan: &Plan) -> Result<(), exact_location::Refusal> {
+/// been checked against their concrete output paths (LLP 1235 D1). Returns whether any two
+/// share a URL.
+pub fn check_open_patterns(plan: &Plan) -> Result<bool, exact_location::Refusal> {
     let enums = enum_lists(plan);
     let mut params = vec![Vec::new(); plan.routes.len()];
     for p in typed_params(plan, &enums) {

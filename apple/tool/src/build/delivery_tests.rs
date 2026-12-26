@@ -649,7 +649,7 @@ fn expression_records_match_the_apple_builder_fixtures() {
             let Ok(links) = exact_core_link::emit_uikit(&plan, true, true, true, true) else {
                 continue;
             };
-            let keys = LinkedValues::collect(&plan, true).unwrap();
+            let keys = LinkedValues::collect(&plan, true, false).unwrap();
             launch_link_tests::check_expression_record(&links, &keys.bodies);
             check_style_record(&links, &keys);
             checked += 1;
@@ -723,7 +723,7 @@ component App:
     let build = |source: &str| {
         let plan = contract::compile(source).unwrap();
         let links = exact_core_link::emit_uikit(&plan, false, true, true, false).unwrap();
-        let keys = LinkedValues::collect(&plan, false).unwrap();
+        let keys = LinkedValues::collect(&plan, false, false).unwrap();
         check_style_record(&links, &keys);
         (links, keys.styles)
     };

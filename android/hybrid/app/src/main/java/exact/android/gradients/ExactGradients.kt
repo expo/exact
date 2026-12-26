@@ -1,5 +1,6 @@
 package exact.android
 
+import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
@@ -72,6 +73,32 @@ internal class ExactGradients {
     fun isOpaque(id: Int): Boolean = entries.isNotEmpty() && entries[id]?.isOpaque == true
 
     fun isPainted(id: Int): Boolean = entries.isNotEmpty() && entries[id]?.painted == true
+
+    /** The colour at the bottom of a node on [surface], which is opaque or transparent. */
+    fun bottomColor(id: Int, surface: Int): Int {
+        val entry = entries[id] ?: return surface
+        if (surface == 0 && !entry.isOpaque) return surface
+        val top = if (entry.endY < entry.startY) entry.colors.first() else entry.colors.last()
+        val alpha = top ushr 24
+        fun mix(shift: Int) =
+            (((top ushr shift and 0xFF) * alpha + (surface ushr shift and 0xFF) * (255 - alpha)) / 255) shl shift
+        return (0xFF shl 24) or mix(16) or mix(8) or mix(0)
+    }
+
+    /** Goes on with the gradient of [node], from [above] pixels over it to [end], both from its top. */
+    fun drawBeyond(canvas: Canvas, node: SceneNode, density: Float, above: Int, end: Int) {
+        val width = node.width * density
+        val height = node.height * density
+        if (above <= 0 && end <= height) return
+        val paint = paintFor(node.id, width, height) ?: return
+        // An opaque gradient can lie under the node, and fills its round corners and its cut last row.
+        val under = isOpaque(node.id)
+        val upper = if (under) maxOf(node.radiusTL, node.radiusTR) * density else 0f
+        val lower = if (under) maxOf(node.radiusBL, node.radiusBR) * density + 1f else 0f
+        if (above > 0) canvas.drawRect(0f, -above.toFloat(), width, upper, paint)
+        if (end > height) canvas.drawRect(0f, height - lower, width, end.toFloat(), paint)
+        paint.shader = null
+    }
 
     internal fun paintFor(id: Int, wPx: Float, hPx: Float): Paint? {
         if (entries.isEmpty() || wPx <= 0f || hPx <= 0f) return null

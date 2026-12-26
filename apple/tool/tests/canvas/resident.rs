@@ -8,6 +8,7 @@ use exact_session_host::{Answered, Host, Record};
 use exact_session_ios::Ios;
 use serde_json::Value;
 
+mod keys;
 mod wake;
 use std::{
     fs,

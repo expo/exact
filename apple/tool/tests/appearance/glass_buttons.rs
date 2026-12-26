@@ -53,6 +53,20 @@ const SEEDS: &[Seed] = &[
         expected: "handler did not re-run on live configuration update",
     },
     Seed {
+        name: "no_pointer_highlight",
+        file: CONFIGURATION,
+        find: "      isPointerInteractionEnabled = true",
+        replace: "",
+        expected: "an iPad button must have a pointer highlight",
+    },
+    Seed {
+        name: "reused_pointer_highlight",
+        file: CONFIGURATION,
+        find: "if isPointerInteractionEnabled { isPointerInteractionEnabled = false }",
+        replace: "",
+        expected: "a reused button kept its pointer highlight",
+    },
+    Seed {
         name: "no_disabled_fill",
         file: CONFIGURATION,
         find: "if keepFill { config.background.backgroundColor = config.baseBackgroundColor }",

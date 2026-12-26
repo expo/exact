@@ -1,5 +1,10 @@
 import UIKit
 
+@MainActor var shownInSheet = true
+@MainActor func sheetEntry(_ host: SessionView, _ id: UInt32) -> ExactSceneEntry? {
+  shownInSheet ? ExactSceneEntry(visit: 2, node: id, outlet: 1, column: 0) : nil
+}
+
 // The harness links Chrome without the rest of the text presenter.
 func textWeight(_ value: UInt32) -> UIFont.Weight {
   value == 500 ? .medium : .bold
@@ -185,6 +190,73 @@ extension ChromeBarItemsMain {
     snap.chromeItems[22] = row
     snap.store.texts[button] = previous
     snap.subtitles[31] = subtitle
+    session.applyNavigationChrome(changed: true, coverage: [])
+  }
+
+  static func checkGround(_ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem) {
+    let own = snap.chromes[20]!
+    let page = session.controllers[2]!
+    let bar = page.navigationController!.navigationBar
+    let paper = page.view.backgroundColor
+    let (standard, edge) = (bar.standardAppearance, bar.scrollEdgeAppearance)
+    let material = standard.copy()
+    material.backgroundEffect = UIBlurEffect(style: .systemMaterial)
+    bar.standardAppearance = material
+    bar.scrollEdgeAppearance = nil
+    func faces(_ colour: UIColor, _ style: UIUserInterfaceStyle = .light)
+      -> [UINavigationBarAppearance?]
+    {
+      bar.overrideUserInterfaceStyle = style
+      if #available(iOS 17, *) { bar.updateTraitsIfNeeded() }
+      page.view.backgroundColor = colour
+      session.refreshBarGround(page, 20)
+      return [
+        item.standardAppearance, item.compactAppearance, item.scrollEdgeAppearance,
+        item.compactScrollEdgeAppearance,
+      ]
+    }
+    func white(_ face: UINavigationBarAppearance?) -> CGFloat? {
+      var white: CGFloat = -1
+      let ink = face?.titleTextAttributes[.foregroundColor] as? UIColor
+      ink?.getWhite(&white, alpha: nil)
+      return ink == nil || ink == .label ? nil : white
+    }
+    let black = faces(.black)
+    var onPage = [2, 3]
+    if #available(iOS 26, *) { onPage = [0, 1, 2, 3] }
+    check(
+      black.indices.allSatisfy { white(black[$0]) == (onPage.contains($0) ? 1 : nil) },
+      "a dark sheet must have a light title")
+    check(
+      black[0]?.backgroundEffect != nil && black[2]?.backgroundEffect == nil,
+      "a light title must keep the bar clear at the top")
+    check(faces(.red).allSatisfy { $0 == nil }, "a readable title must keep the system's colour")
+    check(faces(.black, .dark).allSatisfy { $0 == nil }, "a dark bar already has a light title")
+    let paperWhite = faces(.white, .dark)
+    check(onPage.allSatisfy { white(paperWhite[$0]) == 0 }, "a light sheet needs a dark title")
+    for system in [UIColor.systemBackground, .systemGroupedBackground, .clear] {
+      check(faces(system).allSatisfy { $0 == nil }, "a system sheet must keep the system's bar")
+    }
+    snap.chromes[20]?.title_mode = 0
+    snap.chromes[20]?.mode = 4
+    for (colour, ink) in [(UIColor.black, CGFloat(1)), (.red, nil)] as [(UIColor, CGFloat?)] {
+      check(
+        faces(colour).allSatisfy { $0?.backgroundColor == colour && white($0) == ink },
+        "an opaque bar must take the sheet's colour")
+    }
+    check(
+      faces(.black, .dark).allSatisfy { $0?.backgroundColor == .black && white($0) == nil },
+      "an opaque bar kept the title of the other scheme")
+    shownInSheet = false
+    check(
+      faces(.black).allSatisfy { $0?.backgroundColor != .black },
+      "a page outside a sheet coloured its bar")
+    shownInSheet = true
+    snap.chromes[20] = own
+    _ = faces(paper ?? .clear, .unspecified)
+    page.view.backgroundColor = paper
+    bar.standardAppearance = standard
+    bar.scrollEdgeAppearance = edge
     session.applyNavigationChrome(changed: true, coverage: [])
   }
 
@@ -658,6 +730,7 @@ extension ChromeBarItemsMain {
         && item.scrollEdgeAppearance == nil && item.compactScrollEdgeAppearance == nil,
       "clearing heading weight kept a styled appearance")
     checkBackground(session, snap, item)
+    checkGround(session, snap, item)
     checkButtonOwners()
     checkLeadingTitle(session, snap, item)
   }

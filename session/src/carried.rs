@@ -851,6 +851,7 @@ pub(crate) fn ask<E: crate::Carries + crate::Resolved + crate::Provenance>(
             moved |= crate::scripts::run(state, carried, faults);
         }
         if let Some(faults) = faults {
+            state.subscribe_asked(faults);
             state.record_met(faults);
         }
         let asked = state.take_asked();

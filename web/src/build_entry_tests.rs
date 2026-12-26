@@ -167,6 +167,39 @@ fn test_hooks_reach_only_the_development_build_that_asks() {
     assert!(!fragment.out.exists());
 }
 
+/// `exact clock web` moves a development page. A published one has no way in.
+#[test]
+fn only_a_development_page_lets_a_session_move_its_clock() {
+    let source = r#"source slow() -> number:
+  url "https://api.example.com/slow"
+  timeout 20000
+source fresh() -> number:
+  url "https://api.example.com/fresh"
+  live
+component App:
+  state at = 0
+  resource late = slow() as shape number
+  resource count = fresh() as shape number
+  action stamp:
+    at = performanceNow()
+  task soon mount:
+    after(300, stamp)
+  view:
+    button `${at} ${late} ${count}` press=stamp
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    for (development, deadlines) in [(true, 3), (false, 0)] {
+        request.development = development;
+        request.out.set_extension(development.to_string());
+        let built = build_unmeasured(&request);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let text = published(&request.out);
+        // A task, a live read and the limit of a request.
+        assert_eq!(text.matches("exactDeadline").count(), deadlines);
+        assert_eq!(text.contains("exactSessionMoved"), development);
+    }
+}
+
 /// A stored page would hide the edits of a development session (LLP 1172.011 E13).
 #[test]
 fn only_a_build_to_publish_installs_the_offline_worker() {

@@ -508,7 +508,7 @@ pub(super) fn dynamic(
     );
     let mut retire = "hidden=true;".to_owned();
     if !timers.is_empty() {
-        bridge.push_str(&crate::admission::clock::handoff(timers));
+        bridge.push_str(&crate::admission::clock::handoff(plan, timers));
         retire.push_str(crate::admission::clock::retire(
             timers.iter().any(|&i| plan.timers[i].frame),
         ));

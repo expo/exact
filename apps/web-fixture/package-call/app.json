@@ -1,0 +1,6 @@
+{
+  "name": "Package call",
+  "app": { "id": "org.example.package-call", "name": "Package call" },
+  "packages": ["@exact/location"],
+  "grants": ["geolocation"]
+}

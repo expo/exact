@@ -482,6 +482,13 @@ fn solve_simple_flex_items(
                     defer,
                     cold.leaf_memos,
                 )?;
+                // The general solver holds a longer `fit-content` to the row.
+                let outer = i64::from((max_w + edges[0]).raw()) + it.margin_sum(0);
+                if is_fit_content(cs.size[0])
+                    && c_inner[0].is_some_and(|row| outer > i64::from(row.raw()))
+                {
+                    return None;
+                }
                 it.set_measured_unconstrained(true);
                 it.nat_min_w = min_w;
                 it.nat_w = max_w;
@@ -525,7 +532,12 @@ fn solve_simple_flex_items(
                 )?;
                 if let Some(col_inner_w) = c_inner[0] {
                     cold_path();
-                    let offer_border = unit(i64::from(col_inner_w.raw()) - it.margin_sum(0));
+                    let offer_border =
+                        if cs.size[0] == LengthValue::Keyword(SizeKeyword::MaxContent) {
+                            max_w + edges[0]
+                        } else {
+                            unit(i64::from(col_inner_w.raw()) - it.margin_sum(0))
+                        };
                     // The fit-content width reads min-content only when max-content overflows.
                     if it.min_deferred() && offer_border < max_w + edges[0] {
                         min_w = fill_minimum(it, tree, space.env, cold.leaf_memos)?;

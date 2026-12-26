@@ -323,31 +323,7 @@ fn a_view_of_two_nodes_is_told_to_wrap_both() {
 }
 
 #[test]
-fn computed_timer_refusals_suggest_forms_that_compile() {
-    for (word, id, suggestion) in [
-        (
-            "every",
-            "lower-timer-literal",
-            "`every` needs a literal interval",
-        ),
-        (
-            "after",
-            "lower-timer-computed",
-            "Give `task retry` a `when` or `key=`",
-        ),
-    ] {
-        let source = app(
-            &format!("  state delay = 250\n  task retry mount\n    {word}(delay, go)\n"),
-            "text \"waiting\"",
-        );
-        let error = contract::compile(&source).unwrap_err();
-        assert_eq!(error.id, id);
-        assert!(error.message.starts_with(suggestion), "{}", error.message);
-        contract::compile(&source.replace("(delay, go)", "(1000, go)")).unwrap();
-        if word == "after" {
-            contract::compile(&source.replace("mount", "when on")).unwrap();
-        }
-    }
+fn a_ladder_of_gated_delays_compiles() {
     contract::compile(&app(
         "  state waiting = true\n  state attempt = 1\n  action again\n    attempt = attempt + 1\n  task retry1 when waiting && attempt == 1\n    after(250, again)\n  task retry2 when waiting && attempt == 2\n    after(500, again)\n  task retry3 when waiting && attempt >= 3\n    after(1000, again)\n",
         "text attempt.toString()",

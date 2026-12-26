@@ -116,7 +116,7 @@ prop.popovertarget	As prop.native-tables, in a native catalogue	As prop.native-t
 prop.popovertargetaction	As prop.native-tables, in a native catalogue	As prop.native-tables
 value.prop.viewportFit	A native viewport needs auto, contain or cover in every branch	Choose one of those values with a closed binding.
 value.prop.enterKeyHint	The selected native field needs a supported return-key hint in every branch	Choose a supported return-key keyword with a closed binding.
-value.prop.inputMode	The selected native field needs a supported keyboard mode in every branch	Choose a supported input-mode keyword with a closed binding.
+value.prop.inputMode	The selected native field needs a supported keyboard mode in every branch. A canvas takes only text or none, and a view takes no mode.	Choose a supported input-mode keyword with a closed binding. For another keyboard, use a field in place of a canvas.
 value.prop.autocapitalize	The selected native field needs a supported capitalization hint in every branch	Choose a supported capitalization keyword with a closed binding.
 value.prop.autocomplete	The selected native field needs a supported autofill field and qualifiers in every branch	Choose supported autofill tokens with a closed binding.
 value.prop.closedby	A native dialog needs none, closerequest or any in every branch	Choose one of those values with a closed binding.

@@ -13,7 +13,8 @@ use super::{compiler_call, digest, name_error, unknown, ByLocal, Import, Loader,
 use crate::CompileError;
 use crate::RelatedLocation;
 use contract_syntax::scope::{Elsewhere, Kind, Missing, Scope};
-use exact_module_schema::local::{maps, standard_view, MAPS, MAPS_PROVIDER};
+use exact_module_schema::local::{maps, shader, standard_view, MAPS, MAPS_PROVIDER};
+use exact_plan_analysis::surface_record::SHADER;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -675,6 +676,11 @@ impl Loader<'_, '_> {
                 continue;
             };
             let provider = match id.as_str() {
+                shader::PACKAGE_ID => {
+                    let surface = (Kind::Call, shader::SURFACE.to_owned());
+                    names.insert(surface, SHADER.to_owned());
+                    continue;
+                }
                 MAPS => MAPS_PROVIDER,
                 name if name.starts_with("local/") => name,
                 name => match standard_view(name) {

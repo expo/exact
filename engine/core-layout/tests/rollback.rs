@@ -586,13 +586,13 @@ fn every_prefix_of_a_generated_turn_rolls_back_whole() {
     let mut failures = Vec::new();
     for sequence in 1..=SEQUENCES {
         let bits = sequence.wrapping_mul(0xd1b5_4a32_d192_ed03);
-        let pages = sequence % 2 == 0;
+        let draws = [generated::Draw::Boxes, generated::Draw::Pages];
         match generated::sequence(
             bits,
             generated::Seed::None,
             TURNS,
             true,
-            pages,
+            draws[sequence as usize % 2],
             &mut coverage,
         ) {
             Ok(counts) => (0..6).for_each(|i| total[i] += counts[i]),
@@ -621,7 +621,7 @@ fn every_prefix_of_a_generated_turn_rolls_back_whole() {
             generated::Seed::LeftEdit,
             TURNS,
             true,
-            false,
+            generated::Draw::Boxes,
             &mut Default::default(),
         )
         .err()

@@ -205,7 +205,7 @@ fn grouped_inline_run<const SELECT: u32>(mounts: &Mounts<'_, SELECT>, node: &Nod
     use NodeType::{Control, List, Pressable, ScrollView, TextInput, View};
     let boundary = |id, _, _| {
         let n = &p.node(id);
-        selection_boundary(p, n).is_some()
+        selection_boundary(p, id, true).is_some()
             || match NodeType::from_wire(n.node_type) {
                 Some(View) => crate::sites::press_handler(p, n),
                 Some(ScrollView | List | Pressable | Control | TextInput) => true,
@@ -216,7 +216,7 @@ fn grouped_inline_run<const SELECT: u32>(mounts: &Mounts<'_, SELECT>, node: &Nod
     mounts
         .ancestors_until(node.parent, node.arm, Some(&text), boundary)
         .into_iter()
-        .any(|at| selection_boundary(p, &p.node(at)) == Some(true))
+        .any(|at| selection_boundary(p, at, true) == Some(true))
 }
 
 fn passive(p: &Plan, node: &NodesRow) -> bool {
@@ -255,13 +255,16 @@ pub fn uses_text_selection(p: &Plan) -> bool {
     p.bindings.iter().any(|b| selection_binding(p, &b))
 }
 
-/// A single paragraph uses the native text view. Only an enclosing box
-/// needs an interaction shared by several labels.
-pub fn uses_selection_group(p: &Plan) -> bool {
+/// A single paragraph uses the native text view. An enclosing box needs an interaction shared by
+/// several labels, and so does UIKit's label with the runs of a paragraph.
+pub fn uses_selection_group(p: &Plan, uikit: bool) -> bool {
     uses_text_selection(p)
-        && p.nodes
-            .iter()
-            .any(|n| selection_boundary(p, &n) == Some(true))
+        && (0..p.nodes.len()).any(|i| selection_boundary(p, NodesId(i as u32), uikit) == Some(true))
+}
+
+/// Whether this paragraph is a label with the runs of its elements in UIKit.
+fn labels_runs(p: &Plan, id: NodesId) -> bool {
+    p.node(id).node_type == NodeType::Text as u8 && reads_runs(p, id) && !crate::leaf_test(p)(id)
 }
 
 pub fn uses_selectable_paragraph(p: &Plan, host: AdmissionHost) -> bool {
@@ -286,21 +289,27 @@ pub fn selectable_group(
 ) -> bool {
     let node = p.node(id);
     selection_binding(p, b)
-        && node.node_type == NodeType::View as u8
         && passive(p, &node)
         && !leaf(id)
+        && (node.node_type == NodeType::View as u8
+            || labels_runs(p, id) && !crate::tier2::needs_tier2_text(p))
 }
 
 /// Explicit exclusions and inner groups stop traversal. A selectable
 /// paragraph already has its own native presenter.
-pub(super) fn selection_boundary(p: &Plan, node: &NodesRow) -> Option<bool> {
-    node_bindings(p, node).find_map(|b| {
+pub(super) fn selection_boundary(p: &Plan, id: NodesId, uikit: bool) -> Option<bool> {
+    let node = p.node(id);
+    node_bindings(p, &node).find_map(|b| {
         if !b.is_style(StyleId::UserSelect) {
             return None;
         }
         match b.direct_text(p) {
             Some("none") => Some(false),
-            Some("text") if node.node_type == NodeType::View as u8 => Some(true),
+            Some("text")
+                if node.node_type == NodeType::View as u8 || uikit && labels_runs(p, id) =>
+            {
+                Some(true)
+            }
             _ => None,
         }
     })
@@ -313,6 +322,7 @@ pub fn selectable_text<const SELECT: u32>(p: &Plan, id: NodesId, host: Admission
         node.node_type == NodeType::Text as u8
             && requests_text_selection(p, &node)
             && paragraph_handlers(p, &node, host == AdmissionHost::AppKit && PARAGRAPH_MENUS)
+            && !(host == AdmissionHost::UIKit && labels_runs(p, id))
     }
 }
 

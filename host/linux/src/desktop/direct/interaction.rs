@@ -87,6 +87,12 @@ pub(super) struct Editor {
 }
 
 impl Editor {
+    /// Keep the text and its undo while another control has the focus.
+    fn leave(&mut self) {
+        self.history.typing = false;
+        self.compose = Default::default();
+        self.mark = None;
+    }
     pub(super) fn select(&mut self, anchor: usize, cursor: usize) -> bool {
         let changed = (self.anchor, self.cursor) != (anchor, cursor);
         self.compose.cancel();
@@ -217,6 +223,9 @@ impl Model {
             .retain(|t, _| controls.iter().any(|c| c.target == *t && c.port.is_some()));
         let available = |target| controls.iter().find(|c| c.target == target && c.enabled);
         self.drafts.retain(|t, e| {
+            if self.frame.folded.contains_key(&t.node) {
+                return true;
+            }
             let saved = (e.target, e.value.as_str());
             let pending = self.frame.edit < e.sent;
             (e.history.retained()
@@ -238,8 +247,14 @@ impl Model {
                     edit.cursor = c.title.len();
                     edit.anchor = edit.cursor;
                 }
-            } else {
-                self.editor = None;
+            } else if let Some(mut edit) = self.editor.take() {
+                if self.frame.folded.contains_key(&edit.target.node) {
+                    let _ = self
+                        .input
+                        .send(Action::Editor(edit.target, edit.session, false));
+                    edit.leave();
+                    self.drafts.insert(edit.target, edit);
+                }
             }
         }
         let retained = |hit: &Hit| match hit {
@@ -258,6 +273,13 @@ impl Model {
                     (c.target.node, c.target.generation) == (t.node, t.generation)
                         && c.enabled
                         && (c.target == t || c.kind != Kind::Field)
+                })
+                .or_else(|| {
+                    // Content that closes gives the focus to the button that opens it again.
+                    let opener = self.frame.folded.get(&t.node)?;
+                    controls
+                        .iter()
+                        .find(|c| c.target.node == *opener && c.enabled)
                 })
                 .map(|c| Hit::Control(c.target)),
             hit => Some(hit).filter(retained),
@@ -566,6 +588,14 @@ impl Model {
             }
         }
     }
+    /// A held key opens or closes a section once.
+    fn discloses(&self, hit: Hit) -> bool {
+        use exact_scene::state::{COLLAPSED, EXPANDED};
+        self.frame
+            .controls
+            .iter()
+            .any(|c| hit == Hit::Control(c.target) && c.state & (EXPANDED | COLLAPSED) != 0)
+    }
     pub fn activate(&mut self, hit: Hit) {
         self.clicks = Default::default();
         match hit {
@@ -625,9 +655,7 @@ impl Model {
             if e.history.retained()
                 || keep_draft(e.sent, self.frame.edit, self.suspended == Some(e.target))
             {
-                e.history.typing = false;
-                e.compose = Default::default();
-                e.mark = None;
+                e.leave();
                 self.drafts.insert(e.target, e);
             }
         }
@@ -1102,7 +1130,7 @@ impl Model {
                     && self.choose_beside(k.symbol >= 0xff53) => {}
             0xff09 | 0xfe20 => return self.step(k.shift || k.symbol == 0xfe20),
             0xff0d | 0xff8d | 0x20 if k.symbol != 0x20 || self.editor.is_none() => {
-                if let Some(h) = self.focused {
+                if let Some(h) = self.focused.filter(|h| !repeat || !self.discloses(*h)) {
                     self.activate(h)
                 }
                 return;

@@ -86,6 +86,14 @@ final class AppModuleHost {
     objc_getAssociatedObject(owner, key) as? AppModuleHost
   }
 
+  /// Give the modules of one owner to another that has none yet.
+  static func move(from owner: AnyObject, to next: AnyObject) {
+    guard let host = attached(to: owner), attached(to: next) == nil else { return }
+    host.owner = next
+    objc_setAssociatedObject(next, key, host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    objc_setAssociatedObject(owner, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+
   static func detach(from owner: AnyObject) {
     guard let host = attached(to: owner), !host.closed else { return }
     host.close()

@@ -1,3 +1,4 @@
+use super::signing::signed_stamp;
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 

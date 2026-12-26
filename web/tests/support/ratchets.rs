@@ -41,6 +41,7 @@ pub fn assert_route_source(limits: &toml::Value) {
         "routes.rs",
         "route-session.js",
         "route-ancestor.js",
+        "route-page.js",
         "route-path.js",
         "route-valid.js",
         "region-capture.js",

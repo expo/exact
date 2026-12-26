@@ -160,6 +160,25 @@ private fun aRecordKeepsItsDeclaredOrder() {
     session.close()
 }
 
+/** The provider has a type for each kind of ID. The wire has the string. */
+private fun anIdCrossesAsItsString() {
+    val session = Session("ids")
+    val moved = Arguments(session.call("move", module = "clock") {
+        list(listOf("01"), 1) { card ->
+            record(2) {
+                text(card)
+                text("d1")
+            }
+        }
+    }.bytes())
+    moved.record(4) {
+        check(moved.text() == "01" && moved.text() == "d1" && moved.option { moved.text() } == null)
+        check(moved.list(9) { moved.text() } == listOf("01", "010"))
+    }
+    moved.end()
+    session.close()
+}
+
 fun main() {
     // A failed check must also end the program while a provider's thread runs.
     Thread.setDefaultUncaughtExceptionHandler { _, failure ->
@@ -167,6 +186,7 @@ fun main() {
         Runtime.getRuntime().halt(1)
     }
     aRecordKeepsItsDeclaredOrder()
+    anIdCrossesAsItsString()
     aProviderKeepsItsStateForOneSession()
     aCancelledCallLeavesTheThreadToTheNext()
     aPanicEndsTheProvider()

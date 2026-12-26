@@ -47,6 +47,7 @@ pub const RECIPES: &[(&str, &str)] = &[
     recipe!("foldables"),
     recipe!("functions"),
     recipe!("gpu-module"),
+    recipe!("gpu-shader"),
     recipe!("grouped-form"),
     recipe!("ios-driving"),
     recipe!("keyboard-and-focus"),

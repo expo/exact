@@ -219,7 +219,13 @@ pub(super) fn native_flags<const SELECT: u32>(
                 EventKind::Contextmenu => flags |= flag::NATIVECONTEXTMENU,
                 #[cfg(any(exact_host_appkit, exact_key_routes))]
                 EventKind::Keycapture => flags |= flag::FIELDKEY | flag::KEYCAPTURE,
-                EventKind::Key => flags |= flag::FIELDKEY,
+                EventKind::Key => {
+                    flags |= flag::FIELDKEY;
+                    #[cfg(any(not(exact_core_product), exact_key_routes))]
+                    if site.node_type == NodeType::Canvas as u8 && opens_keyboard(&row.properties) {
+                        flags |= flag::FIELDEDITABLE;
+                    }
+                }
                 EventKind::Focus => flags |= flag::FIELDFOCUS,
                 EventKind::Blur => flags |= flag::FIELDBLUR,
                 _ => {}
@@ -227,6 +233,13 @@ pub(super) fn native_flags<const SELECT: u32>(
         }
     }
     (flags, preview)
+}
+
+/// A focused canvas asks for the software keyboard with `inputmode="text"`.
+#[cfg(all(exact_native, any(not(exact_core_product), exact_key_routes)))]
+fn opens_keyboard(props: &exact_core::scene_delta::Properties) -> bool {
+    crate::carried::owned_text(props, PropId::InputMode)
+        .is_some_and(|mode| mode.eq_ignore_ascii_case("text"))
 }
 
 #[cfg(exact_native)]

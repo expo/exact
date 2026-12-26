@@ -59,6 +59,10 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String) -> Result<String, String> {
     let script = crate::routes::select_template(include_str!("live_reads.js"), "writes", writes);
     let script = script
         .replace("/*request*/", request)
+        .replace(
+            "/*deadline*/",
+            crate::admission::clock::deadline(plan.facts.development),
+        )
         .replace("/*live*/", &crate::resource::comma(reads(plan)));
     runtime.push_str(&crate::events::compact_script(&script));
     Ok(runtime)

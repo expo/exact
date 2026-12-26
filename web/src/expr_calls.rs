@@ -129,7 +129,8 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::FormatDecimal => Lowered("$units({0},{1})"),
         F::T => Lowered("$t({0},{1},{2})"),
         F::PerformanceNow => Elsewhere("the elapsed time sampled once for an admitted timer action"),
-        F::Frame | F::Measure | F::RangeFrame | F::ElementFromPoint | F::ElementsFromPoint | F::ScrollMetrics => Refused(GEOMETRY),
+        F::Frame | F::Measure | F::RangeFrame | F::ScrollMetrics => Refused(GEOMETRY),
+        F::ElementFromPoint | F::ElementsFromPoint => Elsewhere("the elements under a point, read in an action"),
         F::QuerySelectorAll => Elsewhere("a mounted data selector scoped to the action root"),
         F::SharedFiles => Refused("a received share's files, which the web host does not receive"),
     }

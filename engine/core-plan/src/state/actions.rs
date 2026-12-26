@@ -73,9 +73,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     ) -> Result<(ActionsId, Vec<Value>, Context<Value>), ActionError> {
         #[cfg(exact_list_selection)]
         if const { SELECT & crate::WINDOWS != 0 } {
-            if let Some(selection) = self.row_selection(target).filter(|row| row.editing()) {
-                let (action, args) = selection.press(mouse());
-                return Ok((action, args, Context::default()));
+            if let Some(row) = self.row_selection(target).filter(|row| row.editing()) {
+                return Ok(self.press_row(&row, mouse()));
             }
         }
         let (action, mut args, context) = self.invocation(target, EventKind::Press, None)?;

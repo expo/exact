@@ -35,6 +35,7 @@ paths = [
   "modules/packages/local-auth/tests/unlock",
   "modules/packages/maps/tests/places/Observe.swift",
   "modules/rust-runtime",
+  "plan/build/product.rs",
   "scene/tables/scene.json",
   "session/ios/src",
   "session/ios/tests/nested_paging/placements.contract",

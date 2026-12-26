@@ -361,8 +361,12 @@ pub(super) fn link(
     if sources.stage.files.contains_key(READER) {
         features.push_str(r#"", "clipboard-read"#);
     }
-    if api::context_menus(plan) {
+    let menus = data.collection.is_some() && api::menus(plan);
+    if api::context_menus(plan) || menus {
         features.push_str(r#"", "context-menus"#);
+    }
+    if api::status_item(plan) {
+        features.push_str(r#"", "tray"#);
     }
     for (name, needed) in [("camera", sources.camera), ("clipboard", sources.clipboard)] {
         if needed {

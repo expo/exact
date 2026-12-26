@@ -112,6 +112,11 @@ pub fn web_path_key(path: &str, pattern: bool) -> Option<Cow<'_, str>> {
     Some(Cow::Owned(key))
 }
 
+/// Print a pattern's literal as [canonical] spells it, with its own escapes kept.
+pub(crate) fn push_literal(part: &str, out: &mut String) {
+    encode_into(out, part, path_escape);
+}
+
 /// Encode a route parameter that survives standard URL canonicalization.
 pub fn encode_route_segment(value: &str) -> Result<String, Refusal> {
     if matches!(value, "" | "." | "..") {

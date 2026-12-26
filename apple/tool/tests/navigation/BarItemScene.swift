@@ -216,6 +216,7 @@ final class SessionView: UIView {
     _ id: UInt32, ordering: Bool, tail: Bool, framing: Bool,
     lastView: inout [ObjectIdentifier: UIView], lastLayer: inout [ObjectIdentifier: CALayer]
   ) -> Bool { false }
+  var viewport: CGSize { bounds.size }
   var viewportOutlet: UInt32? = 1
   var navigation: [UInt32: UINavigationController] = [:]
   var controllers: [UInt64: UIViewController] = [:]

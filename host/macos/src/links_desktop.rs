@@ -225,7 +225,13 @@ struct MacExportCommand {
             concat!(include_str!("../../../apple/fonts/AtomPress.swift"), include_str!("../swift/AtomPress.swift"))
         } else {
             include_str!("../../../apple/fonts/NoAtomPress.swift")
-        },
+        }
+    ]);
+    swift_sources!(swift; selected.run_room => [include_str!("../../../apple/fonts/RunRoom.swift")] else r#"struct RunRoom: Hashable {}
+@inline(__always) func readRoom(_: Snapshot, _: UInt32) -> RunRoom { RunRoom() }
+"#);
+    swift_sources!(swift; selected.archive_plan.inline_atoms || selected.run_room => [
+        include_str!("../../../apple/fonts/ShownWords.swift"),
         optional(selected.text_selection && selected.native_hints, include_str!("../swift/AtomReader.swift"))
     ]);
     swift_sources!(swift; selected.inline_paragraphs || selected.origin => [

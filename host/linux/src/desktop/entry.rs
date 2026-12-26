@@ -131,18 +131,22 @@ impl Package {
     }
 }
 
+pub(super) fn print_protocol(provider: api::Provider) {
+    let tray = if cfg!(feature = "tray") {
+        api::TRAY
+    } else {
+        ""
+    };
+    println!("{}{tray}", provider.protocol());
+}
+
 pub(super) fn package_for<const MOTION: bool>(
     provider: api::Provider,
 ) -> Result<Option<(Package, bool, LaunchUrl)>, String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (entry, args) = LaunchUrl::split(&args)?;
     if args.len() == 1 && args[0] == "--protocol" {
-        let tray = if cfg!(feature = "tray") {
-            api::TRAY
-        } else {
-            ""
-        };
-        println!("{}{tray}", provider.protocol());
+        print_protocol(provider);
         return Ok(None);
     }
     let dev = args.len() == 1 && args[0] == "--dev";
