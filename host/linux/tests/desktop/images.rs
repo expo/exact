@@ -63,6 +63,40 @@ component App:
 }
 
 #[test]
+fn seeded_label_images_are_known_in_a_shared_row() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("assets")).unwrap();
+    let sample = app("apple-images").0.join("assets/sample.png");
+    std::fs::copy(&sample, root.path().join("assets/a.png")).unwrap();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../contract/reference/docs/patterns/dashboard/label_images.contract");
+    // Four calls are enough for the compiler to keep one row and give it each call's content.
+    for (calls, shared) in [(1, false), (4, true)] {
+        let calls = "      IconLabels(items=stats)\n".repeat(calls);
+        let source = format!(
+            r#"use IconLabel, IconLabels from "./parts.contract"
+
+component App:
+  derive stats = [IconLabel(symbol="symbol:book", title="Learned"), IconLabel(symbol="assets/a.png", title="Due")]
+  view:
+    column:
+{calls}"#
+        );
+        let mut session = contract::CompileSession::new();
+        session.set_contract_overlay(&path, source);
+        let plan = match session.check_target(&path, Some("linux"), &mut Default::default()) {
+            Ok(contract::PortCompiled::Ordinary(plan, _)) => plan,
+            Ok(_) => panic!("no collection"),
+            Err(errors) => panic!("{errors:?}"),
+        };
+        assert_eq!(!plan.component_use_frames.is_empty(), shared);
+        let info = describe(root.path(), &plan, false).unwrap();
+        assert!(info.images.files.contains_key("assets/a.png"));
+        assert!(!info.images.remote());
+    }
+}
+
+#[test]
 fn seeded_viewport_stays_live_without_a_network_provider() {
     let source = r#"type Viewport = { width: number, height: number, devicePosture: string }
 component App:

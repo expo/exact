@@ -4,7 +4,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
-import { publishedPage } from './support/browser.mjs';
+import { publishedPage, scriptIn } from './support/browser.mjs';
 
 const parts = resolve(import.meta.dir, '../../contract/reference/docs/patterns/dashboard/parts.contract');
 const app = `use IconLabel, IconLabels, GroupBox from "./parts.contract"
@@ -55,6 +55,8 @@ test('titles line up, and the link in a group takes the focus', async () => {
   const browser = await suiteBrowser();
   try {
     const page = await publishedPage(join(temp, 'app'), join(temp, 'site'), browser);
+    expect(await page.locator('script').count()).toBe(0);
+    expect(scriptIn(join(temp, 'site'), '**/*.{js,mjs,wasm}')).toBeUndefined();
     for (const [id, width, gap] of [['ltr', 22.64, 8.36], ['rtl', 22.64, 8.36], ['set', 28, 0]]) {
       const read = await rows(page, id);
       expect(read.map(r => r.lines.length > 1)).toEqual([false, false, true]);
