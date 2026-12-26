@@ -400,6 +400,7 @@ component Wrap:
       text "all" letter-spacing="1px" text-decoration="underline" text-transform="uppercase"@
       text "a  b" white-space="pre"@
       text "pill" background-color="red" border-radius=4 padding="0 4px"@
+      text "start" padding-inline-start=4@
       text "tap" role="button" press=go"#;
     let called = r#"      text "Read "@
       Mark(url="https://example.org/")"#;
@@ -460,6 +461,13 @@ component Wrap:
         "component App:\n  view:\n    text \"Own\" user-select=\"text\":\n      text \"run\"\n",
     );
     assert!(refused(&owner.unwrap()));
+    // The label of the paragraph draws the words of an element inside it.
+    let inner = contract::compile(
+        "component App:\n  view:\n    text:\n      text user-select=\"text\":\n        text \"run\" color=\"red\"\n",
+    )
+    .unwrap();
+    assert!(refused(&inner));
+    assert!(exact_core_link::emit_uikit(&inner, false, false, true, false).is_err());
 }
 
 #[test]

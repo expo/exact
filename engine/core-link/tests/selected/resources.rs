@@ -225,6 +225,7 @@ fn padding_of_an_inline_element_alone_selects_the_room_beside_its_text() {
             let product = emit(&plan, false, false, true, false).unwrap();
             assert_eq!(product.contains(marker), selected, "{source}");
         }
+        assert_eq!(exact_core_link::archive_code(&plan).links(marker), selected);
         assert!(!exact_core_link::emit(&plan).unwrap().contains(marker));
     }
 }

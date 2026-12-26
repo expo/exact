@@ -92,6 +92,19 @@ func placeRooms(_ text: NSAttributedString) -> NSAttributedString {
   return result
 }
 
+/// The text of a label at the same offsets, for the system's own reading. It shows nothing in the
+/// place of a sign that holds room.
+func shownWords(_ text: NSAttributedString) -> String {
+  let words = NSMutableString(string: text.string)
+  text.enumerateAttribute(runRoomKey, in: NSRange(location: 0, length: words.length)) {
+    sign, range, _ in
+    guard sign != nil else { return }
+    let joiners = String(repeating: "\u{2060}", count: range.length)
+    words.replaceCharacters(in: range, with: joiners)
+  }
+  return words as String
+}
+
 func holdRooms(_ text: NSMutableAttributedString) {
   let placed = placeRooms(text)
   // A text must not be set to itself.

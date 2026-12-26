@@ -243,6 +243,8 @@ impl<M: GridMeasure> TextMeasurer for Grid<M> {
     }
 }
 /// `white-space` values that suppress soft wrapping, in the kernel's wire order.
+#[cfg(any(exact_host_appkit, exact_run_room))]
+const WHITE_SPACE_PRE_WRAP: u8 = 1;
 const WHITE_SPACE_NOWRAP: u8 = 2;
 const WHITE_SPACE_PRE: u8 = 4;
 /// The grid measurer hostless fixtures link as their text measurer.

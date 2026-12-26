@@ -13,14 +13,6 @@ func inlineTextType(_ host: SessionView, _ node: ExactSceneNode, _ type: UIView.
   return type is UILabel.Type && holds ? InlineLabel.self : type
 }
 
-/// Whether a control of the paragraph takes a touch at this point.
-@MainActor func holdsControl(_ label: UILabel, _ point: CGPoint, _ event: UIEvent?) -> Bool {
-  (label as? InlineLabel)?.control(at: point, event) != nil
-}
-
-// A selectable paragraph links the concrete overload.
-@inline(__always) private func selectionHit<T>(_: T, _: CGPoint, _: UIEvent?) -> UIView? { nil }
-
 // Pills that hear a press link the concrete overloads.
 @inline(__always) private func holdsAtomControls<T>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func layAtoms<T>(_: some UIView, _: T) -> [CGRect] { [] }
@@ -94,13 +86,8 @@ final class InlineLabel: TypographyLabel {
     didSet { setNeedsLayout() }
   }
 
-  // UIKit probes the whole paragraph for accessibility. Only control glyphs take touches, and in a
-  // selectable paragraph the rest of its text.
+  // UIKit probes the whole paragraph for accessibility. Only control glyphs take touches.
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-    control(at: point, event) ?? selectionHit(self, point, event)
-  }
-
-  fileprivate func control(at point: CGPoint, _ event: UIEvent?) -> UIView? {
     guard isUserInteractionEnabled, !isHidden, alpha > 0.01 else { return nil }
     for child in subviews.reversed()
     where child is InlineControl || child is InlineLabel || isAtomControl(child) {

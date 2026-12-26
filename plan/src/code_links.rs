@@ -104,10 +104,12 @@ pub struct Archive {
     pub send_keys: bool,
     /// Keep a repeatable result for later readers in the same pass.
     pub shared_derives: bool,
+    /// Keep room beside the text of an element inside a paragraph.
+    pub run_room: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 15] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 16] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -124,6 +126,7 @@ impl Archive {
             (&mut self.shared_answers, ANSWER_SUFFIX),
             (&mut self.send_keys, "+send-keys"),
             (&mut self.shared_derives, SHARED_SUFFIX),
+            (&mut self.run_room, "+run-room"),
         ]
     }
 
@@ -134,6 +137,7 @@ impl Archive {
             FILE_SIZES => self.file_sizes,
             FIRST_DAY => self.first_day,
             LOCALE_CHOICE => self.locale_choice,
+            RUN_ROOM => self.run_room,
             _ => true,
         }
     }

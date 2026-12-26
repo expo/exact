@@ -1187,6 +1187,7 @@ pub(crate) fn attach_effect_hosts(
             );
         }
         if reloadable || exact_core_plan::uses_selection_group(plan, true) {
+            hooks.selected_labels = true;
             sources.group("swift", &["TextSelection", "TextSelectionLayout"]);
         }
     }

@@ -111,18 +111,25 @@ impl Runs {
     /// Puts the horizontal padding of `element` before the first and after the last of its texts,
     /// which are the runs from `start` (CSS 2.2 §8.6).
     fn pad(&mut self, element: SlotId, start: usize, style: &ComputedStyle) {
-        use crate::style_ir::{Direction, StyleValue::Length};
+        use crate::style_ir::Direction;
         self.rooms.resize(self.list.len(), (element, [0; 2]));
+        let own = start..self.list.len();
         let shown = |i: &usize| !self.list[*i].text.is_empty();
-        let mut own = start..self.list.len();
-        let (Some(first), true) = (own.clone().find(shown), PLACES_ROOM) else {
+        // White space at the edge of a line can collapse, so a run with a word takes the room first.
+        let stays = |i: &usize| {
+            let run = &self.list[*i];
+            let kept = matches!(run.whitespace, WHITE_SPACE_PRE | WHITE_SPACE_PRE_WRAP);
+            shown(i) && (kept || !run.text.trim_ascii().is_empty())
+        };
+        let ends =
+            |run: &dyn Fn(&usize) -> bool| Some((own.clone().find(run)?, own.clone().rfind(run)?));
+        let (Some((first, last)), true) = (ends(&stays).or_else(|| ends(&shown)), PLACES_ROOM)
+        else {
             return;
         };
-        let last = own.rfind(shown).unwrap_or(first);
-        let [left, right] = [3, 1].map(|side| match style.padding[side] {
-            Length(units) => units,
-            _ => 0,
-        });
+        // The box that a percentage reads is not known yet, so it counts as nothing.
+        let units = |side: usize| style.padding[side].length(0).ok().flatten();
+        let [left, right] = [3, 1].map(|side| units(side).unwrap_or(0).max(0));
         let rtl = style.direction == Direction::Rtl;
         let (before, after) = if rtl { (right, left) } else { (left, right) };
         for (i, side, units) in [(first, 0, before), (last, 1, after)] {
@@ -328,7 +335,6 @@ pub(super) fn mac_measure_text(
     runs: &[OwnedTextRun],
     mut paragraph: crate::style_ir::TypographyRows,
 ) -> (crate::style_ir::TypographyRows, Vec<String>) {
-    const PRE_WRAP: u8 = 1;
     const PRE_LINE: u8 = 3;
     if !runs
         .iter()
@@ -341,7 +347,7 @@ pub(super) fn mac_measure_text(
     let mut after_cr = false;
     let mut at_start = true;
     for (i, run) in runs.iter().enumerate() {
-        let preserve = matches!(run.whitespace, WHITE_SPACE_PRE | PRE_WRAP);
+        let preserve = matches!(run.whitespace, WHITE_SPACE_PRE | WHITE_SPACE_PRE_WRAP);
         let lines = preserve || run.whitespace == PRE_LINE;
         result.push(String::with_capacity(run.text.len()));
         for ch in run.text.chars() {
@@ -373,7 +379,7 @@ pub(super) fn mac_measure_text(
     }
     paragraph.whitespace = match paragraph.whitespace {
         WHITE_SPACE_NOWRAP | WHITE_SPACE_PRE => WHITE_SPACE_PRE,
-        _ => PRE_WRAP,
+        _ => WHITE_SPACE_PRE_WRAP,
     };
     (paragraph, result)
 }

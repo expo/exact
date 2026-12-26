@@ -177,7 +177,7 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
     guard super.point(inside: point, with: event) else { return false }
     return visit { label in
       let local = label.convert(point, from: self)
-      return label.bounds.contains(local) && !holdsControl(label, local, event)
+      return label.bounds.contains(local) && !(label.hitTest(local, with: event) is UIControl)
     }
   }
 
@@ -188,7 +188,7 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
       guard let text = shownText(label) else { return false }
       if !paragraphs.isEmpty { result.append("\n\n") }
       paragraphs.append(SelectionPart(label, text, result.length, in: self))
-      result.append(text.string)
+      result.append(shownWords(text))
       return false
     }
     return (paragraphs, result)
@@ -437,13 +437,13 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
   }
 }
 
-/// The selection of a paragraph whose elements the label draws.
-@MainActor func selectionHit(_ label: UILabel, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
-  SelectionInput.on(label).flatMap { $0.hitTest($0.convert(point, from: label), with: event) }
-}
+/// Whether a label shows a selection of its own text. It then takes touches.
+@MainActor func showsSelection(_ view: UIView) -> Bool { SelectionInput.on(view) != nil }
 
-// A paragraph with controls links the concrete overload.
-@inline(__always) private func holdsControl<T>(_: T, _: CGPoint, _: UIEvent?) -> Bool { false }
+// A paragraph with padding inside it links the concrete overload.
+@inline(__always) private func shownWords<T: NSAttributedString>(_ text: T) -> String {
+  text.string
+}
 
 // A text with inline atoms links the concrete overload.
 @inline(__always) private func copiedText<T>(_ text: String, _: NSRange, _: () -> [T]) -> String {

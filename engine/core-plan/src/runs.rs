@@ -135,6 +135,8 @@ fn reader_run(p: &Plan, n: &NodesRow) -> bool {
                 | PaddingRight
                 | PaddingBottom
                 | PaddingLeft
+                | PaddingInlineStart
+                | PaddingInlineEnd
                 | BackgroundColor
                 | BorderRadiusTopLeft
                 | BorderRadiusTopRight

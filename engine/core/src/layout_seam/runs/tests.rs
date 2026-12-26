@@ -99,6 +99,15 @@ fn the_padding_of_an_element_stands_beside_its_first_and_last_shown_text() {
     }
     assert!(refused);
 
+    let relative = [
+        (P::FONT_SIZE, V::Length(20 * 64)),
+        (P::PAD_LEFT, V::Em(0.5f32.to_bits())),
+        (P::PAD_RIGHT, V::Percent(5000)),
+    ];
+    let (s, root, _) = paragraph(&relative);
+    assert_eq!(rooms(&s, root)[1].1, [12., 0.]);
+    assert_eq!(rooms(&s, root)[2].1, [0., 0.]);
+
     // The left side of an element comes after its text where that reads from the right.
     let rtl = [
         sides[0],
@@ -108,6 +117,40 @@ fn the_padding_of_an_element_stands_beside_its_first_and_last_shown_text() {
     let (s, root, _) = paragraph(&rtl);
     assert_eq!(rooms(&s, root)[1].1, [4., 2.]);
     assert_eq!(rooms(&s, root)[2].1, [0., 8.]);
+}
+
+#[test]
+fn white_space_that_can_collapse_leaves_the_room_to_a_word() {
+    let [normal, pre] = [0, 4];
+    for (mode, texts, first, last) in [
+        (normal, [" ", "b", "\n"], 1, 1),
+        (pre, [" ", "b", "\n"], 0, 2),
+        (normal, ["", " ", " "], 1, 2),
+    ] {
+        let mut s = CoreSession::new(1);
+        s.set_layout_driver(Some(Box::<MockDriver>::default()));
+        let empty = StyleSite::new(StyleIr::compile(&[]).unwrap());
+        let root = s.turn(|t| {
+            let (kind, space) = (LayoutKind::AbsentText, Constraints::default());
+            let root = t.layout_node("", None, kind, space, empty.clone())?;
+            let element = t.layout_node("", Some(root), kind, space, empty.clone())?;
+            for (prop, value) in [
+                (P::PAD_LEFT, V::Length(8 * 64)),
+                (P::PAD_RIGHT, V::Length(4 * 64)),
+                (P::WHITE_SPACE, V::Keyword(mode)),
+            ] {
+                t.set_style_value(element, prop, Some(StyleOperand::Value(value)))?;
+            }
+            for text in texts {
+                t.layout_node(text, Some(element), LayoutKind::Text, space, empty.clone())?;
+            }
+            Ok(root)
+        });
+        let mut wanted = texts.map(|text| (String::from(text), [0.; 2]));
+        wanted[first].1[0] = 8.;
+        wanted[last].1[1] = 4.;
+        assert_eq!(rooms(&s, root.unwrap()), wanted, "{mode}");
+    }
 }
 
 #[test]
