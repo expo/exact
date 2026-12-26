@@ -61,6 +61,7 @@ component App:
       button "Hidden" aria-controls="note" -exact-menu="selection" display="none" press=quote testId="hidden"
       input id="other" value=other change=commit aria-label="Other" testId="other" width=240 height=40
       button "Look Up" aria-controls="other" -exact-menu="selection only" press=quote testId="lookup"
+      input type="checkbox" switch checked=locked display="none" aria-label="Locked"
       button "Elsewhere" aria-controls="word" press=ask testId="elsewhere"
       button "Save" press=save testId="save"
       button "Change" press=change testId="change"

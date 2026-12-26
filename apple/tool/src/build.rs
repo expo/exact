@@ -619,6 +619,7 @@ fn build_at(
             || hooks.file_picker
             || hooks.date_picker.any()
             || hooks.color_well;
+        sources.swift(hooks.button || input_controls, "swift/BoxlessControl");
         hooks.press_detail = reloadable || plan.reads_mouse_record();
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);

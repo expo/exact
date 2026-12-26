@@ -486,6 +486,20 @@ final class FieldChecks {
       failures.append("page \(shown)")
     }
     if !gaps.allSatisfy({ $0 == 8 }) { failures.append("gaps \(gaps)") }
+    // UIKit would draw the controls without a box in the padding at the corner of the column.
+    var corner = [UInt32](repeating: 0, count: 78 * 78)
+    corner.withUnsafeMutableBytes {
+      let context = CGContext(
+        data: $0.baseAddress, width: 78, height: 78, bitsPerComponent: 8, bytesPerRow: 78 * 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      let edge = word.convert(CGPoint.zero, to: host)
+      context.translateBy(x: 0, y: 78)
+      context.scaleBy(x: 1, y: -1)
+      context.translateBy(x: 80 - edge.x, y: 80 - edge.y)
+      host.layer.render(in: context)
+    }
+    if Set(corner).count != 1 { failures.append("a control without a box is drawn") }
     let second = NSRange(location: 2, length: 1)
     select(word, NSRange(location: 0, length: 1))
     await expect("first") { shows("asked 0 0:1") }
