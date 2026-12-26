@@ -782,7 +782,7 @@ fn parse_scalar(
                 #[cfg(any(not(exact_core_product), exact_vectors))]
                 F::StrokeDasharray => {
                     let list = match value {
-                        Value::Number(n) => dashes(&exact_num::Shortest(*n).to_string()),
+                        Value::Number(n) => dashes(&format!("{}", exact_num::Shortest(*n))),
                         _ => dashes(value.as_str()?),
                     };
                     return Some(list.map_or(Clear, Declaration::Dashes));

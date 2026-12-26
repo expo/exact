@@ -89,6 +89,12 @@ struct MacScrollGeometry {
   func retry(_ host: SessionView) {}
 }
 "#);
+    if selected.range_frame {
+        exact_apple_tool::build::range_frames::emit(selected.view_prefix(), header, swift);
+        swift.push_str(include_str!("../swift/RangeFrames.swift"));
+    } else {
+        swift.push_str("@inline(__always) func attachRangeReader(_: SessionView, _: UnsafeMutableRawPointer) {}\n");
+    }
     if let Some(prefix) = list_placement_prefix(selected) {
         let worker = selected.worker_engine;
         let result = if worker { "bool" } else { "void" };
@@ -283,6 +289,7 @@ let macKeyFlags = SceneFlag.fieldKey
     crate::links_desktop::emit_live_regions(selected, swift);
     crate::links_desktop::emit_default_focus(selected, swift);
     crate::links_desktop::emit_access_actions(selected, swift);
+    crate::links_desktop::emit_spoken_details(selected, swift);
     crate::links_desktop::emit_disclosures(selected, swift);
     crate::links_desktop::emit_spinbuttons(selected, swift);
     if selected.choice_states || selected.collects_menu_rows() {
@@ -399,6 +406,9 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
         @MainActor "macTabFocusNode(_ view: NSView) -> UInt32?" => "(view as? MacTabStrip)?.selectedNode", "nil";
     }
     swift_sources!(swift; selected.tab_sidebar => [include_str!("../swift/TabSidebar.swift")]);
+    swift_sources!(swift; selected.tab_sidebar || selected.archive_plan.pane_choice =>
+        [include_str!("../swift/SidebarCommand.swift")]
+        else "@inline(__always) func macSidebarMenu(_ main: NSMenu) -> NSMenu? { nil }\n");
     emit_scroll_and_recycle_links(selected, header, swift);
     if selected.archive_plan.interest {
         for (name, delay) in ["Hover", "Focus"].into_iter().zip(selected.tooltip_delays) {

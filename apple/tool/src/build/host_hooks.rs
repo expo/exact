@@ -23,6 +23,8 @@ impl SwiftHooks {
                 swift(self.menu_commands, include_str!("../../../system-bars/MenuCommands.swift"), ""),
                 "private func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
                 swift(self.native_hints, "scene.row(id, .chromeitem) as ExactSceneChromeItem? != nil", "false"),
+                " }\nprivate func shortcutMenuOnly(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
+                swift(self.selection_actions, "scene.isMenuOnly(id)", "false"),
                 " }\nextension ScreenController { fileprivate var shortcutWindow: UIWindow? { viewIfLoaded?.window",
                 swift(self.menu_commands && self.window_host, " ?? soleSession?.modals.presentedWindow", ""),
                 " } }\n@MainActor private func shortcutEditor(_ host: SessionView) -> UITextInput? { ",

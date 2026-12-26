@@ -335,6 +335,15 @@ scroll_geometry_entries!(
     cfg_attr(not(feature = "captured-archive"), no_mangle)
 );
 
+#[cfg(any(exact_range_frames, not(exact_core_product)))]
+crate::range_entries!(
+    Session,
+    cfg_attr(
+        any(not(feature = "captured-archive"), exact_apple_canvas),
+        no_mangle
+    )
+);
+
 #[repr(C)]
 pub struct ReservedRegions {
     rows: *const exact_core_plan::ReservedRegion,
@@ -498,6 +507,11 @@ macro_rules! viewport_entries {
         );
         #[cfg(exact_host_appkit)]
         $crate::appkit_inset_entry!($prefix, $crate::captured_session::Session<$engine>);
+        #[cfg(any(exact_range_frames, not(exact_core_product)))]
+        $crate::range_entries!(
+            $crate::captured_session::Session<$engine>,
+            export_name = concat!($prefix, "read_ranges")
+        );
 
         $crate::viewport_entries!(@shared $prefix, $crate::captured_session::Session<$engine>, all());
 

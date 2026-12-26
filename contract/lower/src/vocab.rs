@@ -38,7 +38,7 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             "The titles a native `button` can show. The button is as wide as the longest of them and its own title, so a title that changes moves nothing beside it. An authored `width` wins. Only the title it shows is read aloud, copied and found. The button holds one `text`, itself or in an `if`. It can also show a symbol that stays the same, such as `image \"symbol:search\"` outside every `if`, which counts once in the width.",
         ),
         "text-fit" => Some(
-            r#"`text-fit="shrink 90%"` draws a line that is too wide at the largest size that fits, down to 90% of its font size. The web, iOS, macOS, Android, Linux and Windows support it. Everywhere but on the web, put it on a `text` that has a literal `white-space="nowrap"` and no elements inside it. There, `text-overflow="ellipsis"` truncates only a line that is still too wide at the limit. Chrome 159 truncates before it shrinks. To truncate a line at its font size on every target, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#,
+            r#"`text-fit="shrink 90%"` draws a line that is too wide at the largest size that fits, down to 90% of its font size. The web, iOS, macOS, Android, Linux and Windows support it for a line with `white-space="nowrap"`. iOS and macOS also shrink a `text` that wraps: until it fits its `line-clamp`, its `height` or `max-height`, and no word is wider than the box. The `text` elements inside it shrink by the same share. Browsers draw such a text at its font size and cut it off. Android, Linux and Windows refuse it, and refuse elements inside a line that shrinks. Everywhere but on the web, `text-overflow="ellipsis"` truncates only a line that is still too wide at the limit. Chrome 159 truncates before it shrinks. To truncate a line at its font size on every target, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#,
         ),
         "text-overflow" => Some(
             r#"`text-overflow="-exact-middle"` puts the ellipsis in the middle of a line that is too long, so the end of a file name or an address stays in view. iOS, macOS, Android and Linux support it on a `text` that has a literal `white-space="nowrap"`, `overflow="hidden"` and no elements inside it. Screen readers and copied text have the whole line. On the web, on Windows and in the terminal, give the ending a `text` of its own or write `ellipsis`."#,
@@ -54,6 +54,12 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         ),
         "-exact-accessibility-default-focus" => Some(
             "Where VoiceOver starts when a window opens on iOS or macOS. The first marked element in the window's opening scene is suggested once. Keyboard focus stays where it is.",
+        ),
+        "speak-as" => Some(
+            "How a screen reader reads a `text`, or a `text` inside one: \"spell-out\" letter by letter, \"literal-punctuation\" with the names of the punctuation, \"normal\" as usual. The shown and the copied words stay the same. iOS and macOS support it. The web writes the CSS property, which few browsers follow yet. Android, Linux and Windows refuse it.",
+        ),
+        "aria-details" => Some(
+            "The `id` of a `dl` in the same component, or several, whose terms and descriptions VoiceOver offers on this element under More Content on iOS and macOS. On a box with `role=\"group\" a11y-merge=true` the list can stand inside the box and stays out of its name. In a browser the attribute points at the list. Android, Linux and Windows refuse it.",
         ),
         "-exact-neutral-value" => Some(
             "Where the fill of an `input type=\"range\"` starts on iOS and macOS 26, such as 1 for a playback speed from 0.5 to 2. The fill runs from there to the value, and at the neutral value there is none. The value, its bounds, its step and what VoiceOver reads stay the same. Earlier systems fill from `min`.",
@@ -124,6 +130,12 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
         accepts: r#"a literal string of clauses separated by `;`, such as `gesture="tap(taps=2)"`: `swipe(...)`, `detents(...)`, `height-drag(...)`, `photo-transform(...)`, `tap(...)`, `long-press(...)` and `pan`, joined by `simultaneous(i, j)`, `exclusive(i, j)`, `sequence(i, j)` or `require-failure(i, j)`"#,
         only: "an element of the view",
         note: "Moves the element under the finger. Handlers on the same element take the release: `swipeleft` and `swiperight`, `detentrelease`, `heightrelease`, `transformrelease`, `dblclick` for `tap(taps=2)`, and `longpress`. iOS needs a standalone build, Linux takes a few literal shapes, and macOS runs only `swipe(...)`. More: https://exact.expo.dev/docs/learn/motion#gestures",
+    },
+    CompileAttr {
+        name: "label",
+        accepts: "a string, a literal or a value that changes",
+        only: "`optgroup`",
+        note: "The heading over the group's options in the menu. An `optgroup` needs it. To name any other element, write `aria-label`.",
     },
     CompileAttr {
         name: "open",
@@ -254,6 +266,7 @@ pub const BUTTON_DEFAULT_NOTE: &str = button_default!();
 /// What a tag means beyond its node, where the hosts make more of it than
 /// the web: `contract vocab <tag>` prints it under the tag.
 pub const TAG_NOTES: &[(&str, &str)] = &[
+    ("optgroup", "In a `select`, options under a heading in the menu: `optgroup label=\"Installed\":` and its `option`s. `label` is required, and `disabled` disables them all. Web only."),
     ("text", "A `text` can hold others, each with its own style, `href` or `press`: `contract vocab rich-text`."),
     (
         "iframe",

@@ -43,6 +43,7 @@ const PLACED_ATTRS: &[&str] = &[
     "-exact-menu-keys",
     "-exact-menu-remove",
     "aria-actions",
+    "aria-details",
     "contextTarget",
     "delete",
     "historyswipe",

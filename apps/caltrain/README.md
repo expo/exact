@@ -4,8 +4,9 @@ The app shows departures, a station picker, search, nearby stations and a line m
 Its authored views, data source, module entry, manifest and tests form a compiler
 and runner corpus. The Linux adapter lives in `projector/src/`.
 
-The departures are at `/`, the picker at `/stations`, and the bundled iframe at
-`/web-deck`. Each URL opens directly.
+The departures are at `/`, the picker at `/stations`, and the web deck at
+`/web-deck`. Each URL opens directly. The deck is a bundled page in an `iframe`.
+On iOS, macOS and Android, Contract draws the same card.
 
 Run the compiler and tests from the repository root.
 
@@ -18,7 +19,8 @@ cargo test -p caltrain -p caltrain-data
 authored tests. The Rust tests in `tests/` cover compilation, baking, plan
 round trips and runner behavior. The Rust data source lives in `data/`,
 and `logic/src/lib.rs` exports the module. The manifest in `app.json`
-declares the widgets, watch app and live activities.
+declares the widgets and live activities. `watch.contract` is not declared:
+a watch app cannot call an app's Rust crate yet.
 
 ## Build for Linux
 

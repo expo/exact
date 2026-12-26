@@ -61,7 +61,7 @@ function patchMarkdown(node,{text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*at
   if(liveReader&&node._markdown!==undefined&&range)
     queueMicrotask(()=>clearSource(preview,range));/*}else{*//*}preview*/
   const part=liveReader?readerPart(text,/*editor{*/links||tables?65536:/*}else{*//*}editor*/16384):undefined;
-  let children=part!==undefined&&liveMarkdown(part,key/*mapped{*/,mapped/*}else{*//*}mapped*//*editor{*/,links,tables/*}else{*//*}editor*//*atoms{*/,node._atoms/*}else{*//*}atoms*/);
+  let children=part!==undefined&&liveMarkdown(part,key/*mapped{*/,mapped/*}else{*//*}mapped*//*editor{*/,links,tables,false/*}else{*//*}editor*//*atoms{*/,node._atoms/*}else{*//*}atoms*/);
   node._markdown=liveReader?text:undefined;
   node._text=null;
   if(children&&part.length<text.length/*editor{*/&&links!==1/*}else{*//*}editor*/)pushRest(children,text,part.length,key);
@@ -102,9 +102,9 @@ function leaves(rows){return rows.flatMap(row=>row.children?leaves(row.children)
 function tablePieces(text,key,links,parts/*atoms{*/,atoms/*}else{*//*}atoms*/){
   let pos=0,total=0;
   const next=()=>{const n=parts.getUint32(pos,true);pos+=4;return n};
-  function piece(){
+  function piece(cell){
     const a=next(),b=next(),source=text.slice(a,b),id='p'+pos+'-'+key;
-    const runs=liveMarkdown(source,id,links/*atoms{*/,false,atoms,a/*}else{*//*}atoms*/)??[{tag:'span',key:id,attrs:{},text:source,range:[0,b-a]}];
+    const runs=liveMarkdown(source,id,links,false,cell/*atoms{*/,atoms,a/*}else{*//*}atoms*/)??[{tag:'span',key:id,attrs:{},text:source,range:[0,b-a]}];
     for(const run of leaves(runs))run.range=run.range.map(n=>n+a);
     return runs;
   }
@@ -112,7 +112,7 @@ function tablePieces(text,key,links,parts/*atoms{*/,atoms/*}else{*//*}atoms*/){
   const out=[];
   while(pos<parts.byteLength){
     const n=next();
-    if(!n)out.push(...piece());
+    if(!n)out.push(...piece(false));
     else{
       const rows=[],width=parts.getUint32(pos,true),at=parts.getUint32(pos+4,true);
       const line=text.slice(text.indexOf('\n',at)+1).split('\n',1)[0];
@@ -124,7 +124,7 @@ function tablePieces(text,key,links,parts/*atoms{*/,atoms/*}else{*//*}atoms*/){
       for(let r=0;r<n;r++){
         const cells=[],size=next();
         for(let c=0;c<(total>65536?Math.min(size,width):width);c++){
-          const runs=c<size?piece():[],style='text-align:'+align[c]+';';
+          const runs=c<size?piece(true):[],style='text-align:'+align[c]+';';
           const cell=r===0?box('th',runs,{style,scope:'col'}):box('td',runs,{style});
           cell.key+='-'+c;
           cells.push(cell);
@@ -151,7 +151,7 @@ function atomTables(text,kinds,faces,press){
   /*theme{*/const ink={/*ink*/},css=color=>ink[color.trim()]??color;/*}else{*//*}theme*/
   return [kinds,JSON.stringify(rows.map(([source,label,,title,color,backgroundColor,direction,ariaLabel])=>
     ({source,label,title,color:/*theme{*/css(color)/*}else{*/color/*}theme*/,backgroundColor:/*theme{*/css(backgroundColor)/*}else{*/backgroundColor/*}theme*/,direction,ariaLabel}))),press];
-}/*}else{*//*}atoms*/function liveMarkdown(text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*editor{*/,links,tables/*}else{*//*}editor*//*atoms{*/,atoms,base=0/*}else{*//*}atoms*/){
+}/*}else{*//*}atoms*/function liveMarkdown(text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*editor{*/,links,tables,cell/*}else{*//*}editor*//*atoms{*/,atoms,base=0/*}else{*//*}atoms*/){
   try{
     const bytes=new TextEncoder().encode(text);
     const reader=liveReader,addr=reader.prepare(bytes.length);
@@ -169,7 +169,7 @@ function atomTables(text,kinds,faces,press){
       if(!at)return;
       new Uint8Array(reader.memory.buffer,at,input.length).set(input);
     }/*}else{*//*}atoms*/
-    const start=reader.parse(/*mapped{*/mapped/*}else{*//*editor{*/links/*}else{*//*atoms{*/0/*}else{*//*}atoms*//*}editor*//*}mapped*//*atoms{*/,split,keys,atoms?.[2]?base:-1/*}else{*//*}atoms*/);
+    const start=reader.parse(/*mapped{*/mapped/*}else{*//*editor{*/links+(cell?4:0)/*}else{*//*atoms{*/0/*}else{*//*}atoms*//*}editor*//*}mapped*//*atoms{*/,split,keys,atoms?.[2]?base:-1/*}else{*//*}atoms*/);
     if(start){
       const view=new DataView(reader.memory.buffer,start,reader.size());
       const decode=new TextDecoder(),open=[];

@@ -52,6 +52,28 @@ fn macos_links_element_actions_only_for_an_element_that_names_buttons() {
     }
 }
 
+#[test]
+fn macos_links_details_and_speech_only_for_an_element_that_asks() {
+    let config = MacosAppConfig::defaults_for("Words");
+    for (attribute, links) in [
+        ("aria-details=\"history\"", [true, false]),
+        ("speak-as=\"spell-out\"", [false, true]),
+        ("", [false, false]),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    column:\n      text \"Cat\" {attribute}\n      dl id=\"history\":\n        dt:\n          text \"Seen\"\n        dd:\n          text \"Twice\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        // The rows of the details are in the native tables alone.
+        assert_eq!(selected.native_hints, links[0], "{attribute}");
+        let swift = emit_links(&selected).1;
+        for (part, linked) in [".accessdetails", "enum SpokenState"].iter().zip(links) {
+            assert_eq!(swift.contains(part), linked, "{part} for {attribute}");
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn voiceover_announces_visible_changes_in_reading_order() {

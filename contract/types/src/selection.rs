@@ -277,9 +277,9 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("clientY".into(), Ty::Number),
         ],
     );
-    // The runner's `ScrollDrag::value` builds it in this order: UIKit's release velocity, in
-    // CSS pixels per millisecond and signed as `scrollLeft` and `scrollTop` grow, then its
-    // `targetContentOffset` where the host knows it.
+    // The engine builds it in this order: the release velocity, in CSS pixels per millisecond
+    // and signed as `scrollLeft` and `scrollTop` grow, then the offsets where the scroller stops,
+    // where the host knows them, then whether it still moves after the release.
     let target = || Ty::Option(Box::new(Ty::Number));
     shapes.map.insert(
         "ScrollDragEvent".into(),
@@ -288,6 +288,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("velocityY".into(), Ty::Number),
             ("targetLeft".into(), target()),
             ("targetTop".into(), target()),
+            ("settling".into(), Ty::Bool),
         ],
     );
     shapes.map.insert(

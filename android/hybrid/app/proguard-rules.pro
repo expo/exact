@@ -22,6 +22,7 @@
 -keep class exact.android.SliderKt
 -keep class exact.android.SpinbuttonKt
 -keep class exact.android.ExactPickerHost
+-keep class exact.android.TimePickerKt
 -keep class exact.android.SelectHost
 -keep class exact.android.ExactActivity {
     public *;

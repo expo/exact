@@ -684,6 +684,10 @@ fn compile_call(
         asm.field(0);
         return Ok(Ty::Bool);
     }
+    if let ("paneHidden", false, [_, split]) = (name, l.fns.contains_key(name), args) {
+        asm.load_slot(l.pane_slot(name, split, span)?);
+        return Ok(Ty::Bool);
+    }
     if name == "path" && !l.fns.contains_key(name) {
         return l.compile_path(asm, args, span, scope, locals);
     }

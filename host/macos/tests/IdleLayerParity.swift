@@ -152,6 +152,8 @@ func newMacButtonCell() -> NSButtonCell { NSButtonCell(textCell: "") }
 func fitMacStack(_ cell: NSButtonCell) -> Bool { false }
 func macApplyButtonAccent(_ face: MacButtonFace, _ accent: Bool, _ disabled: Bool) {}
 func macReturnPresses(_ view: SceneControlView) -> Bool { false }
+func drawMacPress(_ control: SceneControlView, _ pressed: Bool) {}
+func forgetMacPress(_ control: SceneControlView) {}
 func bindDragLink(_ view: SceneControlView, _ a: Any?, _ b: Any?) {}
 func macWhitespaceIsNowrap(_ w: UInt32) -> Bool { w == 1 }
 func macWhitespaceWraps(_ w: UInt32) -> Bool { w != 1 }

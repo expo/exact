@@ -153,6 +153,10 @@ pub const FLAG_KEYBOARD_ON_DRAG: u32 = exact_scene::flag::FIELDLITERAL;
 /// On a scroller, its drag takes the software keyboard along. Only a field sets this bit elsewhere.
 pub const FLAG_KEYBOARD_FOLLOWS: u32 = exact_scene::flag::FIELDCOMPUTED;
 
+/// On a scroller, it hears a finger begin and end a drag. Only a field sets this bit elsewhere.
+pub const FLAG_SCROLL_DRAGS: u32 = exact_scene::flag::FIELDFOCUS;
+const _: () = assert!(FLAG_SCROLL_DRAGS == 1 << 12);
+
 /// On a scroller, a pull at its top sends `refresh`. Only a field sets this bit elsewhere.
 pub const FLAG_REFRESH: u32 = exact_scene::flag::FIELDINPUT;
 

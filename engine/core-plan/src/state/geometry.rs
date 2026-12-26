@@ -820,6 +820,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         None
     }
 
+    /// What the readers of one scroller ask for, and what the host last said.
+    pub fn scroll_request(&self, slot: SlotId) -> Option<(u8, Option<(u32, ScrollValues)>)> {
+        let samples = self.geometry_samples()?;
+        let request = &samples.scrolls[*samples.scroll_targets.get(&slot)?];
+        let measured = request.measured.filter(|(target, ..)| *target == slot);
+        Some((
+            request.fields,
+            measured.map(|(_, generation, values)| (generation, values)),
+        ))
+    }
+
     pub fn set_scroll_geometry(
         &mut self,
         slot: SlotId,

@@ -19,11 +19,11 @@
 //! kept until it has. While the system prewarms the app nothing is read: the door opens when
 //! the app becomes active.
 //!
-//! Each scene's controller owns its origin, and so its own handle on the credential store, as
+//! The scene's controller owns its origin, and so its own handle on the credential store, as
 //! another process would: the store's lease fences every write across handles, and a door
 //! follows a login another handle changed at its next pump, which the host runs at every
-//! activation. The one-open-sign-in reservation is a handle's, so two scenes may each show
-//! a sheet; the store commits one login, and the other door follows it.
+//! activation. An app has one scene (LLP 1212.003 D2): with two, the second could not open the
+//! partition, and the first would show the account's rows after a sign-out in the second.
 //!
 //! The door retires its engine at every change of login, whoever made it. The origin counts
 //! the engines it has shown: each new one is a new mount, and the host shows it in a fresh

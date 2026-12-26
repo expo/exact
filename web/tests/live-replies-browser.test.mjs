@@ -786,6 +786,13 @@ component LinkTool:
     const start=table.indexOf('10');
     await show('selected',start+'/'+(start+2));
 
+    const pipes='| Shell |\n| --- |\n| 😀 `a \\|\\| b` |';
+    await field.fill(pipes);
+    expect(await reader.locator('td').allTextContents()).toEqual(['😀 a || b']);
+    await field.fill('| Link | Figure |\n| --- | --- |\n| [a](https://example.org/b\\\\|c) | ![x\\\\|y](c.png) |');
+    expect(await reader.locator('td').evaluateAll(cells=>cells.map(cell=>[cell.textContent,cell.querySelector('a')?.href??''])))
+      .toEqual([['a','https://example.org/b%7Cc'],['x|y','']]);
+
     const mixed=readFileSync(join(fixture,'table-and-image.md'),'utf8').trimEnd();
     await field.fill(mixed);
     expect(await reader.locator('table').count()).toBe(1);

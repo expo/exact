@@ -334,7 +334,15 @@ impl Lowerer<'_> {
             }
             _ => {}
         }
-        let Some(mut target) = tags::attr_valued(&a.name, &a.value) else {
+        let heading = tag == "optgroup" && a.name == "label";
+        let known = if heading {
+            Some(tags::AttrTarget::Prop(
+                exact_kernel_style::PropId::AccessibilityLabel,
+            ))
+        } else {
+            tags::attr_valued(&a.name, &a.value)
+        };
+        let Some(mut target) = known else {
             return Err(lint::unknown_attr(tag, a));
         };
         // A reset that writes no row (`tags::attr_valued`).
@@ -690,6 +698,20 @@ impl Lowerer<'_> {
                 if prop == PropId::AccessibilityDefaultFocus {
                     if let Some(sites) = &mut self.sites {
                         sites.default_focus.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::AccessibilitySpeakAs {
+                    let text = tags::tag(tag)
+                        .is_some_and(|t| t.node_type == exact_kernel_style::NodeType::Text);
+                    if !text {
+                        return err(
+                            "lower-attr-tag",
+                            format!("`speak-as` says how the words of a `text` are read. Write it on the `text`, not on `{tag}`."),
+                            a.span,
+                        );
+                    }
+                    if let Some(sites) = &mut self.sites {
+                        sites.speak_as.get_or_insert(a.span);
                     }
                 }
                 if prop == PropId::Lang {

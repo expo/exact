@@ -102,7 +102,11 @@ pub(crate) fn field_surface(kind: u32) -> bool {
 /// A button that opens an Android picker and names the chosen value.
 pub(crate) fn picker(kind: u32) -> bool {
     use exact_scene::Kind;
-    cfg!(all(exact_native, exact_date_input)) && kind == Kind::Date as u32
+    cfg!(all(exact_native, exact_date_input))
+        && matches!(
+            Kind::of(kind),
+            Some(Kind::Date | Kind::Time | Kind::DateTimeLocal)
+        )
         || cfg!(all(exact_native, exact_select_control)) && kind == Kind::Select as u32
 }
 
@@ -153,8 +157,10 @@ pub(crate) fn chosen_title(scene: &Snapshot, id: u32) -> Option<String> {
 }
 
 #[cfg(all(exact_native, exact_date_input))]
-pub(crate) fn is_date(snapshot: &Snapshot, id: u32) -> bool {
-    snapshot.item(id).map(|i| i.node.kind) == Some(exact_scene::Kind::Date as u32)
+pub(crate) fn date_or_time(snapshot: &Snapshot, id: u32) -> Option<exact_scene::Kind> {
+    use exact_scene::Kind;
+    Kind::of(snapshot.item(id)?.node.kind)
+        .filter(|kind| matches!(kind, Kind::Date | Kind::Time | Kind::DateTimeLocal))
 }
 
 #[cfg(exact_native)]
@@ -223,6 +229,8 @@ fn caret_color(
 /// - Tag 0 carries no hints. Tag 2 carries minimum and maximum epoch days (i32::MIN if absent).
 /// - Tag 8 carries a select's chosen index, or -1, then a title, a value and an enabled byte for
 ///   each option.
+/// - Tag 12 carries whether a time has a date, its minimum and maximum (i64::MIN if absent) in
+///   minutes since midnight or 1970-01-01T00:00, and its step in minutes, with 0 for no step.
 /// - Tag 10 carries a slider's value, minimum, maximum and step, with 0 for no step.
 /// - `1u8` + `packed_traits: u32` + `placeholder_color_argb: u32` when present.
 /// - Bit 20 adds a caret ARGB word before margins and insets.
@@ -266,17 +274,24 @@ pub fn encode_field_hints(
             return;
         }
         #[cfg(exact_date_input)]
-        if is_date(snapshot, node) {
-            buf.push(2);
-            let (flags, min, max) = snapshot
-                .row::<exact_scene::FormControl>(node)
-                .map_or((0, 0., 0.), |(row, _)| (row.flags, row.min, row.max));
-            for (bit, bound) in [(8, min), (16, max)] {
-                let day = match flags & bit {
-                    0 => i32::MIN,
-                    _ => bound as i32,
-                };
-                buf.extend_from_slice(&day.to_le_bytes());
+        if let Some(kind) = date_or_time(snapshot, node) {
+            let row = snapshot.row::<exact_scene::FormControl>(node);
+            let [min, max, step] = row.map_or([None; 3], |(row, _)| {
+                <exact_core_engine::CoreEngine>::picker_bounds(kind, row)
+            });
+            if kind == exact_scene::Kind::Date {
+                buf.push(2);
+                for bound in [min, max] {
+                    let day = bound.map_or(i32::MIN, |day| day as i32);
+                    buf.extend_from_slice(&day.to_le_bytes());
+                }
+            } else {
+                buf.push(12);
+                buf.push(u8::from(kind == exact_scene::Kind::DateTimeLocal));
+                for bound in [min, max] {
+                    buf.extend_from_slice(&bound.unwrap_or(i64::MIN).to_le_bytes());
+                }
+                buf.extend_from_slice(&(step.unwrap_or(0) as i32).to_le_bytes());
             }
             return;
         }

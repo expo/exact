@@ -1243,7 +1243,7 @@ pub(super) fn publish_overflow<const SELECT: u32>(
     sides: &mut Sides,
     host: &exact_core::scene_names::HostRow,
     clips: bool,
-    drag_start: bool,
+    drags: bool,
     extended: Option<exact_core::layout_seam::Extended>,
     item: &exact_scene::Node,
     style: Option<&exact_core::style_ir::ComputedStyle>,
@@ -1313,7 +1313,7 @@ pub(super) fn publish_overflow<const SELECT: u32>(
     let publish = |sides: &mut Sides, width, height| {
         if dismissal != 0
             || report_axis != 0
-            || drag_start
+            || drags
             || overscroll_y != 0
             || width > 0.
             || height > 0.
@@ -1321,7 +1321,7 @@ pub(super) fn publish_overflow<const SELECT: u32>(
             let row = ScrollExtent::new(node, width, height, dismissal, report_axis);
             #[cfg(exact_native)]
             let row = ScrollExtent {
-                drag_start: drag_start.into(),
+                drag_start: drags.into(),
                 overscroll_y: overscroll_y.into(),
                 ..row
             };

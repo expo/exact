@@ -75,7 +75,13 @@ fn only_apps_with_a_drawn_control_ship_its_drawing() {
 #[test]
 fn a_release_build_keeps_the_class_of_each_drawn_control() {
     let rules = include_str!("../../../hybrid/app/proguard-rules.pro");
-    for class in ["ProgressKt", "TogglesKt", "SliderKt", "SpinbuttonKt"] {
+    for class in [
+        "ProgressKt",
+        "TogglesKt",
+        "SliderKt",
+        "SpinbuttonKt",
+        "TimePickerKt",
+    ] {
         let rule = format!("-keep class exact.android.{class}");
         assert!(rules.lines().any(|line| line == rule), "{class}");
     }
@@ -84,12 +90,14 @@ fn a_release_build_keeps_the_class_of_each_drawn_control() {
 #[test]
 fn only_apps_with_a_date_or_a_select_ship_its_picker() {
     let select = "select aria-label=\"Size\":\n      option \"Small\" value=\"s\"";
-    let (date, menu) = (Some("ExactPickerHost"), Some("SelectHost"));
+    let (none, date): (&[_], &[_]) = (&[], &["ExactPickerHost"]);
+    let (time, menu): (&[_], &[_]) = (&["ExactPickerHost", "TimePickerKt"], &["SelectHost"]);
     for (control, picker) in [
-        ("text \"Hello\"", None),
-        ("input type=\"text\" aria-label=\"Name\"", None),
+        ("text \"Hello\"", none),
+        ("input type=\"text\" aria-label=\"Name\"", none),
         ("input type=\"date\" aria-label=\"Date\"", date),
-        ("input type=\"time\" aria-label=\"Time\"", None),
+        ("input type=\"time\" aria-label=\"Time\"", time),
+        ("input type=\"datetime-local\" aria-label=\"At\"", time),
         (select, menu),
     ] {
         let plan = contract::compile(&format!("component App:\n  view:\n    {control}\n")).unwrap();
@@ -97,12 +105,15 @@ fn only_apps_with_a_date_or_a_select_ship_its_picker() {
             let dex = classes.iter().map(|c| format!("exact.android.{c}"));
             verify(&plan, false, &dex.collect(), "").is_ok()
         };
-        for present in [None, date, menu] {
-            let classes = present.as_slice();
-            assert_eq!(ships(classes), picker == present, "{control}, {present:?}");
+        for present in [none, date, time, menu] {
+            assert_eq!(ships(present), picker == present, "{control}, {present:?}");
         }
-        for stub in ["ExactPickerHostStubKt", "SelectMenuStubKt"] {
-            let classes: Vec<_> = picker.into_iter().chain([stub]).collect();
+        for stub in [
+            "ExactPickerHostStubKt",
+            "TimePickerStubKt",
+            "SelectMenuStubKt",
+        ] {
+            let classes: Vec<_> = picker.iter().copied().chain([stub]).collect();
             assert!(!ships(&classes), "{control}, {stub}");
         }
     }
