@@ -1163,8 +1163,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     && selection_binding(p, &b)
                     && selectable_text::<SELECT>(p, node_id, host)
                     && (is_leaf(i)
-                        || host == AdmissionHost::AndroidCanvas
-                            && crate::reads_runs(p, node_id)
+                        || host == AdmissionHost::AndroidCanvas && crate::reads_runs(p, node_id)
                         || host == AppKit
                             && !split
                                 .get_or_insert_with(|| runs::split_paragraphs(&opt_outs.mounts))
