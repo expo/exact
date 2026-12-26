@@ -576,7 +576,7 @@ pub fn project_stacks_with_presentation_requests(
                     })
                 }
                 StackPresentation::Sheet => requested(visit.id).unwrap_or(raw_presentation),
-                other => other,
+                other => requested(visit.id).unwrap_or(other),
             };
             let starts_modal = matches!(
                 presentation,
@@ -863,6 +863,36 @@ mod tests {
             assert_eq!(rows[0].modal_group, None);
             assert_eq!(rows[1].presentation, StackPresentation::FullScreen);
             assert_eq!(rows[1].modal_group, Some(offer));
+        }
+    }
+
+    #[test]
+    fn push_route_honors_requested_modal_presentation() {
+        let t = sample_table();
+        let (r, _) = Router::launch(&t, "/");
+        let (r, _) = push(&t, r, "/notes/1");
+        let detail = crate::top(&r).unwrap().id;
+        let presentations = [
+            StackPresentation::Push,
+            StackPresentation::Push,
+            StackPresentation::Push,
+            StackPresentation::Push,
+        ];
+        for width in [WidthClass::Compact, WidthClass::Regular] {
+            for requested in [StackPresentation::FullScreen, StackPresentation::Sheet] {
+                let rows = project_stacks_with_presentation_requests(
+                    &t,
+                    &r,
+                    &presentations,
+                    &[],
+                    ViewportGeometry::from_width_class(width),
+                    |id| (id == detail).then_some(requested),
+                );
+                assert_eq!(rows[0].modal_group, None);
+                assert_eq!(rows[1].presentation, requested);
+                assert_eq!(rows[1].modal_group, Some(detail));
+                assert_eq!(rows[1].order, 0);
+            }
         }
     }
 
