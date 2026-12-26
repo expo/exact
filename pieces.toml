@@ -678,6 +678,8 @@ grow = [
   [1, "A web build takes navigationSource and opens the page without a zoom."],
   [101, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
   [357, "A web box animates to its new place and size after an update or typing, with its content laid out once, and only an app that declares a layout transition has the script."],
+  [84, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
+  [9, "A Mac app can hold a disclosure that speaks whether it is open and takes the focus back when its content closes, and in a grouped list on the web the line below one starts at the row's inset."],
 ]
 
 [[piece]]
@@ -1068,6 +1070,7 @@ grow = [
   [14, "Lets an app with its own Swift module run its app.ts from the prebuilt module SDK, and refuses by name a host pack that cannot."],
   [14, "The iOS build writes the passkey domain into the entitlements of an app that uses the package."],
   [7, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
+  [1, "The device table feeds the module grants of both Apple hosts, with a Bluetooth row, its background rule and a test for each host."],
 ]
 
 [[piece]]
@@ -2144,6 +2147,10 @@ grow = [
   [11, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
   [7, "Move three groups out of files near the line limit. Three files stand within 21 lines of the 1,500 that a source file may have, so the next change to any of them would fail the gate."],
   [247, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
+  [50, "The iPad tab bar can turn into a sidebar, and each tab keeps its screens while the tabs beside it change."],
+  [7, "Move three more groups out of files near the line limit."],
+  [2, "A box with a swipe gesture moves under a click-drag on macOS and sends its action, and apps without one link none of it"],
+  [5, "The device table feeds the module grants of both Apple hosts, with a Bluetooth row, its background rule and a test for each host."],
 ]
 
 [[piece]]
@@ -2259,6 +2266,7 @@ grow = [
   [8, "`exact test` and `exact verify` have no app files, so their HTTP transport refuses an upload by name and withholds its reply."],
   [14, "Deny a kept-secret write before reading its value. `exact:secrets` checked the size of a value, and recorded it for the disclosure check, before it knew whether the call may write."],
   [285, "The queue's static checks reported no piece over its ceiling."],
+  [6, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
 ]
 
 [[piece]]
@@ -3326,6 +3334,12 @@ grow = [
   [365, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
   [5, "A button box is sized again when the box around it is covered, shown or given a table's layout, and not only when that box gets another style."],
   [5, "Move the book constructor and the route expansion tests out. `engine/core-data/src/lib.rs` has 1,495 of its 1,500 lines."],
+  [1, "Decide on each group whether macOS shows a segmented control. One radio group with `appearance=\"none\"`, or one `radio` button of the app's own drawing, turned off `NSSegmentedControl` for every radio group of the app."],
+  [13, "The iPad tab bar can turn into a sidebar, and each tab keeps its screens while the tabs beside it change."],
+  [3, "Move three more groups out of files near the line limit."],
+  [11, "A box with a swipe gesture moves under a click-drag on macOS and sends its action, and apps without one link none of it"],
+  [38, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
+  [47, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
 ]
 
 [[piece]]
@@ -4640,6 +4654,7 @@ grow = [
   [58, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
   [9, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
   [3, "Android serves the passkeys package: the build stages its adapter and checks the grant."],
+  [50, "The device table feeds the module grants of both Apple hosts, with a Bluetooth row, its background rule and a test for each host."],
 ]
 
 [[piece]]
@@ -4827,6 +4842,7 @@ grow = [
   [123, "An Android app can play, schedule and change its own short sounds."],
   [4, "Log an event of a module's view that does not match its declaration (LLP 1172.008.003)."],
   [16, "A page grows out of the element that opened it as a part of the preview of Back; apps without navigationSource link none of it."],
+  [5, "Scale a box by a factor for each axis on Android."],
 ]
 
 [[piece]]
@@ -5202,7 +5218,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1369
+ceiling = 1382
 
 [[piece]]
 path = "host/windows/app"
@@ -5411,6 +5427,7 @@ grow = [
   [134, "Tab enters and leaves the document of an iframe in a packaged Windows app, and the app's shortcuts work while a document has the keyboard."],
   [92, "An app can move the web page of an iframe on Windows: to an address, through its history, and to a stop."],
   [448, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
+  [339, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
 ]
 
 [[piece]]
@@ -5762,6 +5779,7 @@ grow = [
   [1, "Linux opens a page with navigationSource without a zoom instead of refusing the app."],
   [9, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
   [9, "Move three groups out of files near the line limit. Three files stand within 21 lines of the 1,500 that a source file may have, so the next change to any of them would fail the gate."],
+  [32, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
 ]
 
 [[piece]]
@@ -6437,6 +6455,10 @@ grow = [
   [23, "Scale a box by a factor for each axis. `scale=\"1 0.5\"` on a box, `transform=\"scale(1, 0.5)\"`, `scaleX()` and `scaleY()`, and a computed pair such as `` `${progress} 1` `` now work on the web, iOS and macOS, at rest and under a `transition`."],
   [91, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
   [32, "A macOS text with an aria-label gives that name to assistive apps. Only an app with such a text links the code."],
+  [1, "Swift refuses to assign a pair of optional members at once."],
+  [4, "Decide on each group whether macOS shows a segmented control. One radio group with `appearance=\"none\"`, or one `radio` button of the app's own drawing, turned off `NSSegmentedControl` for every radio group of the app."],
+  [227, "A box with a swipe gesture moves under a click-drag on macOS and sends its action, and apps without one link none of it"],
+  [65, "A Mac app can hold a disclosure that speaks whether it is open and takes the focus back when its content closes, and in a grouped list on the web the line below one starts at the row's inset."],
 ]
 
 [[piece]]
