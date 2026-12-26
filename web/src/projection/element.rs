@@ -360,6 +360,9 @@ pub(super) fn open(
     if let Some(exit) = plan.facts.motion.closing_exit(site.0 as usize, exit) {
         attrs.push_str(&format!(" data-exact-exit=\"{exit}\""));
     }
+    if plan.facts.motion.scopes_drags(plan, site) {
+        attrs.push_str(" data-exact-scope");
+    }
     let transitions = &node.style.rare.layout_transition;
     if let Some(mark) = plan.facts.motion.layout_mark(site.0 as usize, transitions) {
         attrs.push_str(&format!(" {}{mark}\"", crate::motion::LAYOUT_MARK));
@@ -801,6 +804,10 @@ pub(super) fn open(
     if tag == "select" && !nodes::several(plan, site.0 as usize) {
         let chosen = runner.select_chosen(node.id).map(|choice| choice.view);
         page.selected_options.extend(chosen);
+        if crate::option_lines::has(plan, site.0 as usize) {
+            page.html
+                .push_str(&crate::option_lines::button(site, &suffix));
+        }
         page.html.push_str(&format!(
             "<option data-k=\"b{}{suffix}\" data-control-blank role=\"none\" hidden disabled{}></option>",
             site.0,
@@ -833,8 +840,13 @@ pub(super) fn open(
             node.node_type,
             NodeType::Text | NodeType::SvgText | NodeType::SvgTSpan
         ) {
-            page.html
-                .push_str(&escape(node.props.str(PropId::Text).unwrap_or("")));
+            let text = escape(node.props.str(PropId::Text).unwrap_or(""));
+            if crate::option_lines::has(plan, site.0 as usize) {
+                page.html
+                    .push_str(&crate::option_lines::markup(site, &suffix, &text));
+            } else {
+                page.html.push_str(&text);
+            }
         }
     }
     Ok(Some(OpenElement {

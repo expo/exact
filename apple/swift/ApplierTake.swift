@@ -4,7 +4,7 @@ private func finishSelectPicks(_: some UIView) {}
 private func offerDefaultFocus(_: some UIView) {}
 private func refreshAccessActions(_: some UIView, _: Revision) {}
 private func refreshAccessDetails(_: some UIView, _: Revision) {}
-private func refreshSpokenText(_: some UIView) {}
+private func refreshSpokenText(_: some UIView, _: Revision?) {}
 private func flushOwnerLayout(_: some UIView, _: Revision) -> Bool { false }
 private func refreshUnpublishedPadding(_: some UIView) {}
 
@@ -259,7 +259,7 @@ extension SessionView {
     syncTestIdentifiers(session)
     refreshAccessActions(self, revision)
     refreshAccessDetails(self, revision)
-    refreshSpokenText(self)
+    refreshSpokenText(self, revision)
     guard hatchSessionAlive(self, session) else { return }
     renewNearbyImagesHook(self)
     takeLaterRowsHook(self, revision)

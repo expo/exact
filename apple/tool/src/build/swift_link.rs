@@ -10,7 +10,7 @@ pub use macos_release::compile_macos_release;
 use macos_release::*;
 mod product;
 use product::*;
-pub(super) use product::{entitle_simulator, SimulatorEntitlements};
+pub(super) use product::{entitle_simulator, link_extension, SimulatorEntitlements};
 
 impl crate::admit::Playback {
     pub(super) fn now_playing(self) -> bool {
@@ -103,6 +103,12 @@ impl swift_hooks::SwiftHooks {
 "#];
             self.scroll && self.scrolls_left => [include_str!("../../../swift/LeftwardScrolls.swift")]
                 else include_str!("../../../swift/NoLeftwardScrolls.swift");
+            !self.snap => ["struct SnapRests {
+  @inline(__always) init(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {}
+  @inline(__always) func restart(_ renewed: [UInt32]) {}
+  @inline(__always) func restore(_ host: SessionView, _ snapshot: Snapshot) {}
+}
+"];
             self.scroll && self.native_hints => [
                 include_str!("../../../swift/ScrollPositionAxes.swift"),
                 include_str!("../../../swift/ScrollPosition.swift")
@@ -232,6 +238,10 @@ pub(super) fn text_sources(
             sources.push(root().join(ATOM_PRESS[usize::from(pressed)]));
         }
         sources.swift(rooms, "fonts/RunRoom");
+        if reloadable || exact_core_plan::text_language(plan) {
+            sources.swift(true, "fonts/TextLanguage");
+            sources.swift(true, "swift/LabelLanguage");
+        }
         sources.swift(symbols, "fonts/RunSymbol");
         sources.swift(
             rooms || exact_core_plan::atom_faces(plan),

@@ -414,9 +414,27 @@ pub struct ViewCommandDecl {
     pub name: String,
     #[serde(default)]
     pub args: Vec<FieldDecl>,
+    /// What the view answers its caller. Only a `once` command can answer, because a replay has
+    /// no caller.
+    #[serde(default = "unit", skip_serializing_if = "is_unit")]
+    pub result: TypeRef,
     pub replay: ViewReplayPolicy,
     #[serde(default)]
     pub doc: String,
+}
+
+impl ViewCommandDecl {
+    pub fn answers(&self) -> bool {
+        !is_unit(&self.result)
+    }
+}
+
+const fn unit() -> TypeRef {
+    TypeRef::Unit
+}
+
+fn is_unit(ty: &TypeRef) -> bool {
+    *ty == TypeRef::Unit
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1183,6 +1201,8 @@ impl ModuleSchema {
         errors: &mut Vec<SchemaError>,
     ) {
         let mut vseen = BTreeSet::new();
+        let mut targets = self.providers.iter().flat_map(|p| &p.targets);
+        let linux = targets.any(|t| t.target == Target::Linux && t.supported);
         for v in &self.views {
             let tag = v.name.contains('-') && is_slug(&v.name);
             if !(is_ident(&v.name) || tag) || !vseen.insert(v.name.as_str()) {
@@ -1225,6 +1245,26 @@ impl ModuleSchema {
                     |field| format!("views.{}.commands.{}.args.{field}", v.name, cmd.name),
                     errors,
                 );
+                let result = || format!("views.{}.commands.{}.result", v.name, cmd.name);
+                validate_type_ref(&cmd.result, type_names, &result, errors);
+                if cmd.answers() && cmd.replay != ViewReplayPolicy::Once {
+                    errors.push(SchemaError {
+                        code: "module.schema.view-command-answer",
+                        path: result(),
+                        message: "a view command that answers its caller cannot run again".into(),
+                        fix: "declare it `once`".into(),
+                    });
+                }
+                let method = names::snake_case(&cmd.name);
+                let method = matches!(&*method, "new" | "widget" | "update" | "command");
+                if linux && cmd.answers() && method {
+                    errors.push(SchemaError {
+                        code: "module.schema.view-command",
+                        path: format!("views.{}.commands.{}", v.name, cmd.name),
+                        message: format!("a Linux view has a method named `{}`", cmd.name),
+                        fix: "rename the command".into(),
+                    });
+                }
             }
             let mut eseen = BTreeSet::new();
             for ev in &v.events {

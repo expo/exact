@@ -1,5 +1,7 @@
 //! Every generated event has a web disposition. Only reached attachment mechanisms ship.
-use crate::control_emission::{choose, disabled_guard, optional, pick, select_template, RowHooks};
+use crate::control_emission::{
+    choose, disabled_guard, optional, pick, select, select_template, RowHooks,
+};
 use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesId, NodesRow, Plan};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Carried {
@@ -190,6 +192,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Toggle => Disposition::Lowered(Lowered { dom: "toggle", inline: false, carried: Carried::Fixed(&["[e.oldState,e.newState]"]), attachment: Attachment::Listener }),
         E::Keyboardgeometrychange => Disposition::Refused("keyboardgeometrychange requires a host keyboard geometry source"),
         E::Scrollend => Disposition::Lowered(Lowered { dom: "scrollend", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
+        E::Scrollsnapchange => Disposition::Lowered(Lowered { dom: "scrollsnapchange", inline: false, carried: Carried::Fixed(&["e.snapped"]), attachment: Attachment::Listener }),
         E::Beforeinput => Disposition::Lowered(Lowered { dom: "beforeinput", inline: false, carried: Carried::Selection, attachment: Attachment::Listener }),
         E::Midimessage => Disposition::Refused("midimessage needs its own web delivery mechanism"),
         E::Dragstart | E::Dragend => Disposition::Refused("dragstart and dragend need a web transfer source"),
@@ -321,6 +324,9 @@ pub(crate) fn on_node(
     }
     if kind == EventKind::Toggle && exact_core_plan::presentation::has_swipe(plan, &node) {
         return Err("the web has no swipe actions, so it reports no `toggle` for them. Remove `toggle` here and use explicit buttons".into());
+    }
+    if kind == EventKind::Error && exact_core_plan::file_input(plan, &node) {
+        return Err("the web copies no files for a file input, so it reports no `error` for one. Remove `error` here, and report a failed read where the app's web module reads the files".into());
     }
     if kind == EventKind::Load && node.node_type == exact_kernel_style::NodeType::Image as u8 {
         row.carried = Carried::Fixed(IMAGE_LOAD_ARGS);
@@ -658,6 +664,11 @@ pub(crate) fn layout_pan(plan: &Plan) -> bool {
             }))
 }
 
+/// Whether a condition turns a layout pan on and off.
+pub(crate) fn pan_switch(plan: &Plan) -> bool {
+    (plan.strings.iter()).any(|s| s == contract_lower::dataset::PAN_KEY)
+}
+
 /// Whether a layout pan starts only near one side of its box.
 pub(crate) fn pan_start(plan: &Plan) -> bool {
     (plan.strings.iter()).any(|s| s == contract_lower::dataset::PAN_START_KEY)
@@ -771,6 +782,7 @@ pub(crate) fn runtime_for_plan(
             press_keys,
             layout_pan: layout_pan(plan),
             pan_start: pan_start(plan),
+            pan_switch: pan_switch(plan),
             fieldset,
             source_selection: selects_source(plan),
             choices: chooses_several(plan),
@@ -1148,6 +1160,10 @@ fn runtime_for(
         // Deliver the last coalesced scroll offset before the end event.
         out.push_str("if(row.event[0]==='scrollend'){n.addEventListener('scrollend',e=>requestAnimationFrame(()=>run(e)));return;}");
     }
+    if kinds.contains(&EventKind::Scrollsnapchange) {
+        removal.push_str(&compact_script(include_str!("snap-change.js")));
+        out.push_str("if(row.event[0]==='scrollsnapchange'){attachSnap(n,run);return;}");
+    }
     if kinds.contains(&EventKind::Refresh) {
         removal.push_str(include_str!("refresh.js"));
         out.push_str("if(row.event[0]==='refresh'){attachRefresh(n,run);return;}");
@@ -1233,14 +1249,12 @@ fn runtime_for(
         include_str!("drag-velocity.js"),
     );
     if hooks.layout_pan {
-        let pan = disabled_guard(include_str!("layout-pan.js"), hooks.fieldset);
         if hooks.pan_start {
             removal.push_str(&compact_script(include_str!("pan-start.js")));
-            let every = "layoutPans.has(el)";
-            removal.push_str(&pan.replace(every, "layoutPans.has(el) && startsPan(el, start)"));
-        } else {
-            removal.push_str(&pan);
         }
+        let pan = disabled_guard(include_str!("layout-pan.js"), hooks.fieldset);
+        let parts = [("start", hooks.pan_start), ("switch", hooks.pan_switch)];
+        removal.push_str(&select(&pan, &parts));
         out.push_str("if(row.event[1]==='LayoutPan'){const type=row.event[0];if(type==='panrelease'&&n.dataset.exactGesture!==undefined)n.$panrelease=(...detail)=>run({detail,stopPropagation(){}});else attachLayoutPan(n,type,run);return;}");
     } else if kinds.contains(&EventKind::Panrelease) {
         out.push_str("if(row.event[1]==='LayoutPan'){n.$panrelease=(...detail)=>run({detail,stopPropagation(){}});return;}");

@@ -75,8 +75,9 @@ pub mod native_views;
 mod sdui;
 mod surface;
 pub use surface::{
-    canvas_refusals, drawn_selector, given as given_to_surfaces, has_drawer, hears_surfaces,
-    linux_library, swift_hooks as surface_swift_hooks, Given as GivenToSurfaces,
+    canvas_refusals, crates as surface_crates, drawn_selector, given as given_to_surfaces,
+    has_drawer, hears_surfaces, linux_library, swift_hooks as surface_swift_hooks,
+    web_module as web_surface_module, Given as GivenToSurfaces, WebModule as WebSurfaceModule,
 };
 mod world;
 mod world_target;
@@ -127,6 +128,7 @@ pub mod measured;
 mod page;
 mod products;
 pub mod range_frames;
+pub mod text_language;
 pub(crate) use products::build_preparing;
 use products::{app_product, app_product_at};
 pub use products::{
@@ -356,6 +358,7 @@ fn build_at(
     let (mut delivery_json, mut auth) = (None, None);
     own.config.clipboard_writer |=
         (dynamic_core && !own.module_host) || resident.is_some_and(|recipe| recipe.live);
+    own.config.sounds |= resident.is_some_and(|recipe| recipe.live);
     let mut typography = reloadable;
     let mut catalogue = String::new();
     let mut piece = "session";
@@ -452,6 +455,7 @@ fn build_at(
         sources.swift(spinner, "scene/SpinnerWords");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
+        sources.swift(hooks.snap, "swift/SnapRests");
         sources.swift(hooks.appearance_acceptance, "tool/tests/appearance/Checks");
         flags.landmarks |= selection::landmarks(&plan);
         let scheme = exact_core_link::plan_uses_set_scheme(&plan);
@@ -526,6 +530,7 @@ fn build_at(
         hooks.field = commands.field;
         own.config.range_frames = enabled(exact_core_plan::uses_range_frame);
         own.config.scroll_metrics = enabled(exact_core_plan::uses_scroll_metrics);
+        own.config.text_language = enabled(exact_core_plan::text_language);
         hooks.canvas_keyboard = canvas_config.is_some_and(|config| config.canvas_keyboard);
         own.config.field_length = (origin.is_none() || account) && enabled(selection::field_length);
         hooks.field_length = hooks.field && own.config.field_length;
@@ -912,6 +917,9 @@ fn build_at(
             range_frames::emit(prefix, &mut header, &mut registry);
             sources.swift(true, "swift/RangeFrames");
         }
+        if own.config.text_language {
+            text_language::emit(companion, &mut header, &mut registry);
+        }
         registry += frame_health;
         own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);
         let captured_inputs = selected_inputs.filter(|_| origin.is_none());
@@ -1150,6 +1158,7 @@ fn build_at(
         sources.swift(hooks.heading, "swift/Heading");
         hooks.accessibility_acceptance =
             hooks.accessibility && development && (accessibility_fixture || is_resident && !canvas);
+        sources.swift(hooks.access_options, "accessibility/AccessOptions");
         if hooks.accessibility {
             let accessibility = swift(
                 images,

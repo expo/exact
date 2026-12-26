@@ -661,6 +661,7 @@ private let macSendSplitWidth = ";
         "Activation" => Some("-lLocalAsker"),
         "Streams" => Some("-lLocalDeck"),
         "Definitions" => Some("-lExactDictionary"),
+        "Pasteboard" => Some("-lExactClipboard"),
         _ => None,
     } {
         compile
@@ -801,6 +802,7 @@ mod document;
 mod files;
 mod floor;
 mod geometry;
+mod guides;
 mod images;
 mod pages;
 mod panes;

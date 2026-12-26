@@ -88,6 +88,7 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::ScrollDragStart => EventKind::Scrolldragstart,
         NativeEvent::ScrollDragEnd => EventKind::Scrolldragend,
         NativeEvent::DocumentScroll => EventKind::Scroll,
+        NativeEvent::ScrollSnapChange => EventKind::Scrollsnapchange,
         #[cfg(exact_geometry_observers)]
         NativeEvent::Resize => EventKind::Resize,
         #[cfg(exact_geometry_observers)]

@@ -46,6 +46,9 @@ exact-scene = { path = "../../scene" }
 [target.'cfg(not(exact_core_product))'.dependencies]
 exact-core-link = { path = "../../engine/core-link" }
 
+[target.'cfg(all(exact_vectors, not(exact_core_product)))'.dependencies]
+exact-vector = { path = "../../vector" }
+
 [target.'cfg(any(exact_canvas_images, exact_dynamic_colours, exact_text_box, not(exact_native)))'.dependencies]
 exact-schema = { path = "../../kernel/schema" }
 
@@ -65,6 +68,7 @@ exact-js-ibex = { path = "../../js/ibex", features = ["reply-files"] }
 exact-plan-observe = { path = "../../plan/observe" }
 
 [dev-dependencies]
+base64 = "0.23"
 exact-plan-observe = { path = "../../plan/observe" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 contract = { path = "../../contract/cli" }
@@ -104,6 +108,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_tier2_text)',
   'cfg(exact_clock)',
   'cfg(exact_root_settings)',
+  'cfg(exact_orientationlock)',
   'cfg(exact_wakelock)',
   'cfg(exact_android_open_url)',
   'cfg(exact_android_haptics)',
@@ -114,6 +119,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_audio)',
   'cfg(exact_audio_reports)',
   'cfg(exact_media_seek)',
+  'cfg(exact_motion_transaction)',
   'cfg(exact_audio_level)',
   'cfg(exact_dialogs)',
   'cfg(exact_popovers)',
@@ -130,11 +136,13 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_android_shortcuts)',
   'cfg(exact_keyboard_dismissal)',
   'cfg(exact_scroll_drags)',
+  'cfg(exact_snap_changes)',
   'cfg(exact_pull_refresh)',
   'cfg(exact_android_selection)',
   'cfg(exact_android_slider)',
   'cfg(exact_own_spinbutton)',
   'cfg(exact_vectors)',
+  'cfg(exact_bound_shapes)',
   'cfg(exact_dynamic_colours)',
   'cfg(exact_no_scene_colours)',
   'cfg(exact_transforms)',
@@ -145,7 +153,9 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_backdrop_blur)',
   'cfg(exact_material_backdrop)',
   'cfg(exact_layout_motion)',
+  'cfg(exact_exit_motion)',
   'cfg(exact_android_keyframes)',
+  'cfg(exact_android_drag_timelines)',
   'cfg(exact_android_canvas)',
   'cfg(exact_android_diagnostics)',
   'cfg(exact_list_reveals)',
@@ -170,6 +180,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_field_length)',
   'cfg(exact_field_decorations)',
   'cfg(exact_field_sizing)',
+  'cfg(exact_vertical_input)',
   'cfg(exact_composition)',
   'cfg(exact_wall_clock)',
   'cfg(exact_localized)',

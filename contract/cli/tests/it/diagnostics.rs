@@ -369,7 +369,7 @@ fn unknown_type(name: &str, in_scope: &[&str]) -> String {
         FrameUserPrompt Geometry Grapheme HistorySwipeEvent InputEvent IntersectionObserverEntry
         KeyboardEvent KeyboardGeometryEvent ListActionEvent MIDIMessageEvent MarkdownSelection MediaMetadata
         MediaSessionActionDetails MouseEvent Picked PointerEvent RangeResult ReorderEvent ScrollDragEvent
-        ScrollEvent ScrollMetrics Selection TextDecorationSpan TextDecorations TextRange ToggleEvent WheelEvent";
+        ScrollEvent ScrollMetrics Selection SnapEvent SnapTarget TextDecorationSpan TextDecorations TextRange ToggleEvent WheelEvent";
     let mut names: Vec<_> = builtins.split_whitespace().collect();
     names.extend_from_slice(in_scope);
     names.sort_unstable();
@@ -1057,6 +1057,8 @@ fn action_hints_use_authored_scopes_and_preserve_refusal_locations() {
         (format!("component App\n{action}  view\n    Row(commit=save)\ncomponent Row\n  props\n    commit: action\n  view\n    button \"Save\" press=comimt\n"), "comimt", "commit"),
         (format!("component App\n{action}  provide\n    commit = save\n  view\n    Row()\ncomponent Row\n  inject\n    commit: action\n  view\n    button \"Save\" press=comimt()\n"), "comimt", "commit"),
         (format!("component App\n{action}  view\n    Row()\n      button \"Save\" press=svae\ncomponent Row\n  slot\n  view\n    column\n      children\n"), "svae", "save"),
+        (format!("component App\n{action}  action move(dx: number, dy: number)\n    count = dx\n  view\n    column pan=(count > 0 ? none : mvoe)\n      text count.toString()\n"), "mvoe", "move"),
+        (format!("component App\n{action}  action scaled(by: number, dx: number, dy: number)\n    count = dx\n  view\n    column pan=(count > 0 ? scalde(2) : none)\n      text count.toString()\n"), "scalde", "scaled"),
         (format!("component App\n{action}  task timer mount\n    every(1000, svae)\n  view\n    text count.toString()\n"), "svae", "save"),
     ] {
         let error = contract::compile(&source).unwrap_err();
@@ -1093,6 +1095,7 @@ fn forwarded_action_hints_link_the_supplied_argument_through_props_and_providers
         (format!("component App\n{action}  view\n    Row(commit=svae)\ncomponent Row\n  props\n    commit: action\n  view\n    Leaf(submit=commit)\ncomponent Leaf\n  props\n    submit: action\n  view\n    button \"Save\" press=submit\n"), "svae"),
         (format!("component App\n{action}  provide\n    commit = svae\n  view\n    Row()\ncomponent Row\n  view\n    Leaf()\ncomponent Leaf\n  inject\n    commit: action\n  view\n    button \"Save\" press=commit()\n"), "svae"),
         ("component App\n  state count = 0\n  action save(value: number)\n    count = value\n  view\n    Row(commit=svae)\ncomponent Row\n  props\n    commit: action\n  view\n    button \"Save\" press=commit(1)\n".into(), "svae"),
+        ("component App\n  state count = 0\n  action save(dx: number, dy: number)\n    count = dx\n  view\n    Row(commit=svae)\ncomponent Row\n  props\n    commit: action(dx: number, dy: number)\n  state off = false\n  view\n    column pan=(off ? none : commit)\n      text \"Row\"\n".into(), "svae"),
         (format!("component App\n{action}  view\n    Row(sace=sace)\ncomponent Row\n  props\n    sace: action\n  state n = 0\n  action sale\n    n = 1\n  view\n    button \"Save\" press=sace\n"), "sace"),
     ] {
         let path = app.write("app.contract", &source).canonicalize().unwrap();

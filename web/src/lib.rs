@@ -89,6 +89,7 @@ pub(crate) mod mutation;
 pub(crate) mod native_route;
 pub(crate) mod number_rows;
 mod option_color;
+mod option_lines;
 mod outbound;
 pub(crate) mod output;
 mod output_measure;
@@ -146,6 +147,7 @@ pub(crate) mod web_persist;
 mod webmcp;
 mod window_mode;
 pub mod witness;
+pub use world::{Compile as CompileSurfaces, Module as SurfaceModule};
 mod woff2;
 pub(crate) mod world;
 
@@ -583,6 +585,16 @@ fn prepare_inner(
         &mut assets,
         options.fragment.is_some() || snapshot.is_some(),
     )?;
+    world::Worlds::init_surfaces(
+        manifest,
+        &mut plan,
+        map,
+        census,
+        app,
+        (&mut external_inputs, &mut assets),
+        options.fragment.is_some() || snapshot.is_some(),
+        resolve,
+    )?;
     modules::Modules::init(manifest, &mut plan, map, app, census, &mut assets, resolve)?;
     for (file, bytes) in &assets {
         if let Some(path) = file.strip_prefix("exact-app-modules/") {
@@ -593,6 +605,8 @@ fn prepare_inner(
     }
     census.modules.address(&mut assets);
     plan.facts.modules = census.modules.clone();
+    // The pages' policy then lets the surfaces' worker start.
+    plan.facts.modules.local_workers |= plan.facts.worlds.has_surfaces();
     app_module.attach(&mut plan, &mut assets);
     let motion_warning = motion::check(&plan, map, app, census);
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
@@ -602,8 +616,7 @@ fn prepare_inner(
     texts::assets(&plan, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
     inputs.extend(external_inputs);
-    let literal_mode =
-        !options.development && options.fragment.is_none() && window_mode::bare(&plan).is_some();
+    let literal_mode = !options.development && standalone && window_mode::bare(&plan).is_some();
     let previews = preview::Previews::admit(&plan, manifest, map, app, standalone)?;
     let runtime = resource::Runtime {
         drag: height_drag::admit(&plan, map, app, snapshot.is_some())?,

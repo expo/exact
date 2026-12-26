@@ -93,6 +93,7 @@ fn origin_archive_matches_the_swift_readers() {
             localized: false,
             bundle_version: false,
             system_spacing: false,
+            text_language: false,
         };
         let native = press_detail || context_events;
         let catalogue = if native { "rust-native" } else { "rust" };

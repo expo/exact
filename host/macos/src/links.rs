@@ -780,12 +780,20 @@ struct ScrollPositionWrites {
 "#);
     swift_sources!(swift; selected.swipe_actions && selected.scroll => [
         include_str!("../../../apple/list-placement/SwipeRow.swift"),
-        include_str!("../swift/Swipe.swift")
+        include_str!("../swift/Swipe.swift"),
+        if selected.archive_plan.swipe_toggles { include_str!("../swift/SwipeRest.swift") } else {
+            r#"extension MacSwipe {
+  @inline(__always) var moving: Bool { false }
+  @inline(__always) func rest(_ scroll: NSView, placed: UInt32? = nil) {}
+}
+"#
+        }
     ] else r#"struct MacSwipe {
   struct Presentation {}
   @inline(__always) static func needsPlacement(_ view: NSView) -> Bool { false }
   @inline(__always) func close(_ scroll: NSView) {}
   @inline(__always) static func applyAccessibility(_ host: SessionView, _ scene: Snapshot, _ ids: [UInt32]) {}
+  @inline(__always) var moving: Bool { false }
   @inline(__always) func reset(_ scroll: NSView) {}
   @inline(__always) func place(_ scroll: NSView) {}
   @inline(__always) func wheel(_ scroll: NSView, _ event: NSEvent) -> Bool { false }
@@ -793,8 +801,19 @@ struct ScrollPositionWrites {
 "#);
     swift_sources!(swift; selected.snap && selected.scroll => [
         include_str!("../../../apple/swift/SnapAreas.swift"),
+        include_str!("../../../apple/swift/SnapRests.swift"),
         include_str!("../swift/Snap.swift")
     ] else r#"struct SnapAreas { @inline(__always) func apply(_ revision: Revision) {} }
+struct SnapRests {
+  @inline(__always) init(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {}
+  @inline(__always) func restore(_ host: SessionView, _ snapshot: Snapshot) {}
+}
+struct MacSnapSwipe {
+  @inline(__always) init() {}
+  @inline(__always) init(_ scroll: NSView) {}
+  @inline(__always) mutating func move(to offset: CGPoint) {}
+}
+@inline(__always) func glideToStop(_ scroll: NSView) -> Double? { nil }
 struct StubSnapPort { let axes: UInt32 = 0; let mandatory: UInt32 = 0 }
 @inline(__always) func snapshotSnapPortRow(_ snapshot: Snapshot, _ id: UInt32) -> StubSnapPort? { nil }
 @inline(__always) func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ scrollView: NSView, _ proposed: CGPoint) -> CGPoint { proposed }
@@ -1149,6 +1168,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
   glyphView.axHidden = snapshot.isAccessibilityHidden(id)
   nameMacText(glyphView, snapshot, id)
   glyphView.pointerEventsNone = pointerNone
+  glyphView.keepsPress = macKeepsTextPress(snapshot, id)
   glyphView.apply(
     wire: snapshot.sideText(id, .glyphlines),
     lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil, host: host,
@@ -1276,9 +1296,8 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
   let paint: ExactScenePaint? = snapshot.row(id, .paint)
   imgView.axHidden = snapshot.isAccessibilityHidden(id)
   imgView.symbolPaintConfiguration = symbolPaint(style, tint)
-  // Without a direction of its own, a symbol points as the app runs.
   imgView.userInterfaceLayoutDirection =
-    node.flags & SceneFlag.layoutRtl != 0 ? .rightToLeft : NSApp.userInterfaceLayoutDirection
+    node.flags & SceneFlag.layoutRtl != 0 ? .rightToLeft : .leftToRight
   {sync}
   imgView.imageEdges = style?.extend ?? 0
   imgView.applyBoxChrome(paint, dark: dark)

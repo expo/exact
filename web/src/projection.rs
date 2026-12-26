@@ -325,7 +325,8 @@ pub(crate) fn project_plan<'p>(
         active,
         root_mode: crate::window_mode::initial(plan, runner),
         host_head: pick(census.prepare_requests, crate::head::METADATA_END).to_owned()
-            + &crate::commands::scheme_head(census.scheme_cookie.as_ref()),
+            + &crate::commands::scheme_head(census.scheme_cookie.as_ref())
+            + &crate::dial::head(plan, census).map_err(unsupported)?,
         ..Page::default()
     };
     if let Some(source) = page
@@ -349,7 +350,8 @@ pub(crate) fn project_plan<'p>(
     if crate::resource::sources::platforms(plan) {
         page.viewport_reads = Some(painted_viewport_reads(plan, runner));
     }
-    let literal_mode = if !live && census.fragment.is_none() {
+    // `innerHTML` runs no script beside a button.
+    let literal_mode = if !live && census.fragment.is_none() && census.embed.is_none() {
         crate::window_mode::bare(plan)
     } else {
         None
@@ -426,8 +428,8 @@ pub(crate) fn project_plan<'p>(
     // A page with web sign-in is refused live or baked, so no page settled at build publishes
     // an account value without the account runtime.
     let auth = crate::admission::auth::refusal(plan, context.census, live);
-    if let Some(why) = auth {
-        context.census.refuse("plan:script", why);
+    if let Some(why) = &auth {
+        context.census.refuse("plan:script", why.as_ref());
     }
     if live {
         context.census.unreachable_destructive =
@@ -525,6 +527,7 @@ pub(crate) fn project_plan<'p>(
     crate::tooltip::publish(plan, &mut page);
     let root = crate::embed_build::script_root(context.census.fragment.as_deref());
     crate::css_sheet::speech(plan);
+    crate::css_sheet::window_regions(plan);
     if let Some(script) = crate::css_sheet::anchors(plan, &root) {
         if context.census.embed.is_none() {
             // The session adopts the page's boxes by their places, so it may not find a script there.

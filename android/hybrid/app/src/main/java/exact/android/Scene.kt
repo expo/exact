@@ -122,7 +122,7 @@ const val MASK_CHILDREN = 1 shl 5
 const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
 
-class SceneState : ShortcutOwner() {
+class SceneState : MotionOwner() {
     internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
     internal val gradients = ExactGradients()
@@ -373,6 +373,7 @@ class SceneState : ShortcutOwner() {
         if (hardReset) {
             layoutMotion.clear()
             if (SHARED_ELEMENTS) shared.clear()
+            if (EXIT_MOTION) exits.clear()
         }
     }
 
@@ -422,7 +423,8 @@ class SceneState : ShortcutOwner() {
             scrollRequests = null
         }
         generation = incomingGeneration
-        val whole = frameKind != 0
+        val whole = frameKind == 1
+        if (EXIT_MOTION && frameKind == 3) exits.read(this, buf)
 
         val rootCount = buf.int
         check(rootCount >= 0 && rootCount <= buf.remaining() / 4) {
@@ -457,6 +459,8 @@ class SceneState : ShortcutOwner() {
         }
         val renewedIds = if (renewedCount == 0) SceneNode.EMPTY_INTS else IntArray(renewedCount) { buf.int }
         if (LAYOUT_PANS) retireChangedPan(removedIds, renewedIds)
+        // Another document can use the same ids.
+        if (SCROLL_SNAP) holdStops(if (generation == previousGeneration) nodes else emptyMap(), renewedIds)
 
         editableChanged = whole
         gesturesChanged = whole
@@ -1011,6 +1015,12 @@ class SceneState : ShortcutOwner() {
             for (sid in scrollableIds) markAncestors(sid, scrollAncestors)
         }
 
+        if (SCROLL_SNAP) keepStops(nodes, { LIST_PLACEMENT && placements.owns(it) }) {
+            dirtyVisual.add(it.id)
+            if (trackAx) axTopologyChanged = true
+            if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
+        }
+
         for (i in 0 until dirtyVisual.size) {
             markEnclosingRowDirty(dirtyVisual[i])
         }
@@ -1055,6 +1065,7 @@ class SceneState : ShortcutOwner() {
         if (FIELD_DECORATIONS) readDecorations(buf)
         applyEffectTails(buf, whole)
         dialogTailHook?.invoke(buf)
+        if (MOTION_TRANSACTION) readStill(buf)
         val commands = if (LIST_REVEALS || FIELD_COMMANDS) readSceneCommands(buf) else null
         if (LIST_PLACEMENT) placements.read(this, buf, renewedIds)
         if (EXACT_NATIVE_VIEWS_ENABLED) {
@@ -1073,7 +1084,9 @@ class SceneState : ShortcutOwner() {
             sceneOverflowFinishDelta(this, ovChildTouched, ovParentTouched, oldEntries)
         }
         if (SHARED_ELEMENTS) shared.commit(this, whole)
-        if (layoutMotion.commit(whole)) rebuildGestureAncestors()
+        val left = EXIT_MOTION && exits.commit(this, whole)
+        if (layoutMotion.commit(whole) || left) rebuildGestureAncestors()
+        if (SHARED_ELEMENTS) shared.settle(this)
         check(buf.remaining() == 0) { "trailing ${buf.remaining()} unconsumed delta bytes" }
         if (DATE_PICKERS) reconcilePicker()
         if (SELECT_MENUS) reconcileMenu()

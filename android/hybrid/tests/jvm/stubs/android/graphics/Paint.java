@@ -24,6 +24,10 @@ public class Paint {
 
     public void setStrokeJoin(Join join) {}
 
+    public void setStrokeMiter(float miter) {}
+
+    public PathEffect setPathEffect(PathEffect effect) { return effect; }
+
     private float strokeWidth;
     public void setStrokeWidth(float width) { strokeWidth = width; }
     public float getStrokeWidth() { return strokeWidth; }
@@ -93,6 +97,8 @@ public class Paint {
     public void setStrikeThruText(boolean value) {
         strike = value;
     }
+
+    public void setTextSize(float size) {}
 
     public void setColor(int color) {
         this.color = color;

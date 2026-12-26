@@ -91,9 +91,13 @@ final class MacTextExport: NSObject, NSOpenSavePanelDelegate {
       defer { try? files.removeItem(at: dir) }
       let staged = dir.appendingPathComponent("copy")
       try bytes.write(to: staged, options: .withoutOverwriting)
-      return renamex_np(
-        (staged as NSURL).fileSystemRepresentation,
-        (url as NSURL).fileSystemRepresentation, UInt32(RENAME_EXCL)) == 0
+      if renamex_np(staged.path, url.path, UInt32(RENAME_EXCL)) == 0 { return true }
+      // exFAT and FAT volumes refuse an exclusive rename. An empty new file claims the name there.
+      guard errno == ENOTSUP else { return false }
+      try Data().write(to: url, options: .withoutOverwriting)
+      if rename(staged.path, url.path) == 0 { return true }
+      try files.removeItem(at: url)
+      return false
     } catch {
       return false
     }

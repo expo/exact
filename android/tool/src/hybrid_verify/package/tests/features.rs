@@ -74,6 +74,30 @@ fn only_a_drag_listener_selects_the_drag_reports() {
 }
 
 #[test]
+fn only_a_listening_scroller_that_snaps_selects_the_snap_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let snaps = r#"scroll-snap-type="y mandatory""#;
+    for (attrs, selected) in [
+        (format!("scrollend=moved {snaps}"), false),
+        ("scrollsnapchange=moved".into(), false),
+        (format!("scrollsnapchange=moved {snaps}"), true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component Hello:\n  state moves = 0\n  action moved:\n    moves = moves + 1\n  view:\n    scroll height=80 {attrs}:\n      text \"Hello\"\n"
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("scroll/SnapChanges.kt"), selected, "{attrs}");
+        assert_eq!(has("SnapChangesStub.kt"), !selected, "{attrs}");
+        let flag = "--cfg=exact_snap_changes";
+        assert_eq!(features.link_flags.contains(&flag), selected, "{attrs}");
+    }
+}
+
+#[test]
 fn only_a_text_with_faces_selects_the_pills() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -558,6 +582,7 @@ fn each_box_feature_ships_only_its_own_reader() {
         ("press/PressFeedback.kt", "PressFeedbackStub.kt"),
         ("paint/ImageBlur.kt", "ImageBlurStub.kt"),
         ("keyframes/Keyframes.kt", "KeyframesStub.kt"),
+        ("motion/ExitMotion.kt", "ExitMotionStub.kt"),
     ];
     for (style, selected) in [
         ("", None),
@@ -578,6 +603,10 @@ fn each_box_feature_ships_only_its_own_reader() {
         (
             " animation=\"show 200ms\"\n\nkeyframes show:\n  to opacity=1",
             Some(5),
+        ),
+        (
+            " -exact-exit-animation=\"hide 200ms\"\n\nkeyframes hide:\n  to opacity=0",
+            Some(6),
         ),
     ] {
         let body = format!("button \"Add\"{style}");
@@ -807,4 +836,129 @@ fn source_catalog_selects_the_clock_and_language_list() {
         assert_eq!(has("clock/PreferredLanguages.kt"), localized);
     }
     assert!(compile_only_classes(&src).any(|name| name == "PreferredLanguagesStubKt"));
+}
+
+/// `build.sh` and this builder choose the same editor for a field that grows.
+#[cfg(unix)]
+#[test]
+fn a_growing_field_has_the_sources_and_flags_of_the_shell_build() {
+    let script = include_str!("../../../../../hybrid/build.sh");
+    let part = |from: &str, to: &str| {
+        let part = &script[script.find(from).unwrap()..];
+        &part[..part.find(to).unwrap() + to.len()]
+    };
+    let probe = [
+        part("if [ \"$has_field_sizing\" = \"1\" ]", "\nfi\n"),
+        part("if [ \"$has_vertical_input\" = \"1\" ]", "\nfi\n"),
+        part("for f in \"$host_dir\"/*.kt; do", "\ndone\n"),
+        "printf '%s\\n' $rustflags \"$@\"",
+    ]
+    .concat();
+    // The flags and the files of the editors, with their stubs.
+    let editors = |lines: Vec<String>| {
+        let mut names: Vec<String> = lines
+            .iter()
+            .map(|line| line.rsplit(['/', '=']).next().unwrap().to_owned())
+            .filter(|name| {
+                [
+                    "GrowingField",
+                    "VerticalInput",
+                    "InputEditText",
+                    "exact_field_sizing",
+                    "exact_vertical_input",
+                ]
+                .iter()
+                .any(|editor| name.starts_with(editor))
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (field, expected) in [
+        (
+            "textarea",
+            &[
+                "GrowingFieldStub.kt",
+                "InputEditTextStub.kt",
+                "VerticalInputStub.kt",
+            ][..],
+        ),
+        (
+            r#"textarea field-sizing="content""#,
+            &[
+                "GrowingField.kt",
+                "InputEditTextStub.kt",
+                "VerticalInputStub.kt",
+                "exact_field_sizing",
+            ],
+        ),
+        (
+            r#"input field-sizing="content" -exact-text-axis="vertical""#,
+            &[
+                "GrowingField.kt",
+                "InputEditText.kt",
+                "VerticalInput.kt",
+                "exact_field_sizing",
+                "exact_vertical_input",
+            ],
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state draft = \"\"\n  action edit(next: string):\n    draft = next\n  view:\n    {field} aria-label=\"Draft\" value=draft input=edit\n"
+        ))
+        .unwrap();
+        let answer = |yes: bool| if yes { "1" } else { "0" };
+        let shell = Command::new("/bin/sh")
+            .args(["-ec", &probe])
+            .env("host_dir", &root)
+            .env("has_inputs", answer(crate::uses_single_line_inputs(&plan)))
+            .env(
+                "has_field_sizing",
+                answer(exact_core_link::plan_uses_growing_textarea(&plan)),
+            )
+            .env(
+                "has_vertical_input",
+                answer(exact_core_link::plan_uses_vertical_input(&plan)),
+            )
+            .output()
+            .unwrap();
+        assert!(shell.status.success(), "{field}: {shell:?}");
+        let shell = String::from_utf8(shell.stdout).unwrap();
+        assert_eq!(
+            editors(shell.lines().map(str::to_owned).collect()),
+            expected,
+            "build.sh: {field}"
+        );
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let built = sources
+            .iter()
+            .map(|path| path.to_str().unwrap().to_owned())
+            .chain(features.link_flags.iter().map(|flag| flag.to_string()))
+            .collect();
+        assert_eq!(editors(built), expected, "{field}");
+    }
+}
+
+#[test]
+fn only_an_animation_on_a_drag_links_the_code_that_follows_one() {
+    let dir = tempfile::tempdir().unwrap();
+    for (animation, timeline, flags) in [
+        ("show 1s", "auto", [true, false]),
+        ("show 1s", "--grade", [true, true]),
+        // The follower is part of the player, which this app does not link.
+        ("none", "--grade", [false, false]),
+    ] {
+        let source = format!(
+            "keyframes show:\n  from opacity=0\n  to opacity=1\ncomponent App:\n  view:\n    box gesture=\"swipe(right)\" -exact-drag-timeline=\"--grade x\":\n      text \"Good\" animation=\"{animation}\" animation-timeline=\"{timeline}\" animation-range=\"0px 64px\"\n"
+        );
+        write_contract(dir.path(), &source);
+        let plan = android::compile(dir.path(), Some(dir.path()), false).unwrap();
+        let linked = Features::for_plan(&plan).link_flags;
+        let has = ["keyframes", "drag_timelines"]
+            .map(|part| linked.contains(&&*format!("--cfg=exact_android_{part}")));
+        assert_eq!(has, flags, "{animation} on {timeline}");
+    }
 }

@@ -76,7 +76,15 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
-        let (name, args, ai, action_param_tys) = self.handler_target(a)?;
+        if event == "scrollsnapchange" && !matches!(tag, "scroll" | "list") {
+            return err(
+                "lower-attr-tag",
+                format!("`scrollsnapchange` fires at the scroller that snaps, and this is a `{tag}`. Put it on the `scroll` or `list` with `scroll-snap-type`"),
+                a.span,
+            );
+        }
+        let (action, _) = contract_syntax::switched_handler(event, &a.value);
+        let (name, args, ai, action_param_tys) = self.action_target(action, a.span)?;
         // The view is inlined, so a handler behind a child's `action`
         // prop names the real action here: its arity is checked now,
         // not at dispatch (LLP 1006 §8's circle-back; LLP 1017 P1b).
@@ -160,17 +168,25 @@ impl Lowerer<'_> {
         &self,
         a: &'a Attr,
     ) -> Result<(&'a str, &'a [Expr], usize, &[Ty]), LowerError> {
-        let Some((name, args)) = crate::components_frames::split_action_arg(&a.value) else {
+        self.action_target(&a.value, a.span)
+    }
+
+    fn action_target<'a>(
+        &self,
+        action: &'a Expr,
+        span: contract_syntax::Span,
+    ) -> Result<(&'a str, &'a [Expr], usize, &[Ty]), LowerError> {
+        let Some((name, args)) = crate::components_frames::split_action_arg(action) else {
             return err(
                 "lower-handler",
                 "a handler is an action name or `action(args)`",
-                a.span,
+                span,
             );
         };
         let unknown = || LowerError {
             id: "lower-unknown-action",
             message: format!("`{name}` is not an action of the component"),
-            span: a.span,
+            span,
         };
         let &ai = self.action_names.get(name).ok_or_else(unknown)?;
         let component = &self.types.components[self.components.active_component];
@@ -187,7 +203,7 @@ impl Lowerer<'_> {
                 return err(
                     "lower-unknown-action",
                     format!("`{name}` is not a typed action prop"),
-                    a.span,
+                    span,
                 );
             };
             params

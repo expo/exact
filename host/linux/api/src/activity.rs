@@ -834,6 +834,7 @@ fn admit(
     _installed: Option<&delivery::Identity>,
     push: Option<&str>,
 ) -> Result<(), String> {
+    super::presenter::refuse_close(p)?;
     #[cfg(feature = "activity-queries")]
     let services = queries.then(|| live::services(p, &[], false, true, _installed));
     #[cfg(not(feature = "activity-queries"))]

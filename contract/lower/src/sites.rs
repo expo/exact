@@ -177,6 +177,10 @@ pub struct Sites {
     pub speak_as: Option<Span>,
     /// First element whose details a screen reader offers on demand.
     pub access_details: Option<Span>,
+    /// First element that says where VoiceOver's touch starts.
+    pub activation_point: Option<Span>,
+    /// First button with other spoken names.
+    pub input_labels: Option<Span>,
     /// First slider whose fill starts at a neutral value.
     pub neutral_value: Option<Span>,
     /// First range drawn as a stepper.
@@ -191,6 +195,8 @@ pub struct Sites {
     pub button_spinner: Option<Span>,
     /// First alert with a severity.
     pub severity: Option<Span>,
+    /// First box that moves the window.
+    pub app_region: Option<Span>,
     /// Native buttons outside a menu that can stack two texts, for host admission.
     pub button_subtitles: std::collections::BTreeSet<Span>,
     /// First keyframe with independent horizontal and vertical scale.
@@ -204,6 +210,8 @@ pub struct Sites {
     pub block_handles: Option<Span>,
     /// First layout pan that starts only near one side of its box.
     pub pan_start: Option<Span>,
+    /// First layout pan that a condition turns on and off.
+    pub pan_switch: Option<Span>,
     /// Explicit iframe sizing declarations, including the default `auto`.
     pub frame_sizing: std::collections::BTreeSet<Span>,
     /// First tooltip invoker for host admission.

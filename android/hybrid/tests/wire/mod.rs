@@ -151,6 +151,7 @@ pub struct Applied {
     pub audio: Option<Vec<Audio>>,
     /// The players that `fastSeek` moved, with the milliseconds.
     pub seeks: Vec<(u32, u32)>,
+    pub still: bool,
 }
 
 /// The node table built from every delta applied in order.
@@ -162,6 +163,8 @@ pub struct Mirror {
     pub revision: u64,
     pub roots: Vec<u32>,
     pub nodes: HashMap<u32, Node>,
+    /// The elements that the last change took out and that play an exit, each with its keyframes.
+    pub leaving: Vec<(Node, String)>,
     pub entries: Vec<Entry>,
     pub reveals: Vec<[u32; 6]>,
     pub glyph_lines: HashMap<u32, String>,
@@ -268,6 +271,12 @@ impl Mirror {
         let revision = r.u64();
         let _generation = r.u32();
         let frame_kind = r.u8();
+        self.leaving = (0..if frame_kind == 3 { r.u32() } else { 0 })
+            .map(|_| {
+                let id = r.u32();
+                (self.nodes[&id].clone(), r.string())
+            })
+            .collect();
         if frame_kind == 2 {
             assert_eq!(r.u32(), exact_android::POSN_MAGIC, "POSN frame magic");
             let count = r.u32() as usize;
@@ -294,9 +303,10 @@ impl Mirror {
                 #[cfg(all(exact_native, exact_audio))]
                 audio: None,
                 seeks: Vec::new(),
+                still: false,
             };
         }
-        let whole = frame_kind != 0;
+        let whole = frame_kind == 1;
         if whole {
             self.nodes.clear();
             self.glyph_lines.clear();
@@ -760,10 +770,14 @@ impl Mirror {
                 let ovs = r.u32() as usize;
                 for _ in 0..ovs {
                     let _rel = r.u32();
-                    let _pflags = r.u8();
+                    let pflags = r.u8();
                     let _fill = r.u32();
                     let _stroke = r.u32();
                     let _pcur = r.u32();
+                    if pflags & 8 != 0 {
+                        let _scalars = [r.f32(), r.f32(), r.f32()];
+                        let _outline = r.string();
+                    }
                 }
             }
         }
@@ -816,6 +830,10 @@ impl Mirror {
             self.dialogs = Some(tail);
             r.at += consumed;
         }
+        let still = bytes[r.at..].starts_with(b"TMXE");
+        if still {
+            r.u32();
+        }
         self.reveals.clear();
         if bytes[r.at..].starts_with(&0x4558_5256_u32.to_le_bytes()) {
             r.u32();
@@ -864,6 +882,7 @@ impl Mirror {
             #[cfg(all(exact_native, exact_audio))]
             audio,
             seeks,
+            still,
         }
     }
 
