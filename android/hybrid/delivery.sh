@@ -44,8 +44,7 @@ delivery_assets() {
             read -r name <&3
             name=${name#--}
             name=${name%%=*}
-            # The general engine has a layout pan, a viewport reader and routed sheets for every
-            # plan. An app from before it had the sheets also has another schema.
+            # The general engine has a layout pan, a viewport reader and routed sheets for all plans.
             case $name in
                 has-pan | has-route-sheets) ;;
                 *) printf '%s=%s\n' "${name#has-}" "$answer" ;;
