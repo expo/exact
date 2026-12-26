@@ -119,8 +119,12 @@ impl Surface for Meter {
 }
 ```
 
-Run `exact check macos`, then `exact build macos`. For iOS, build from your Exact checkout,
-because `exact dev ios` and `exact build ios` use a host that cannot link your crate:
+Run `exact check macos`, then `exact build macos`.
+
+For iOS, install the CLI from an Exact checkout and run `exact dev ios` in the app's folder. It
+[links the whole app](../../../../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout),
+with your crate, at every build. An installed toolchain cannot link your crate, and neither can
+`exact build ios`. To build the app without starting it, run this in the checkout:
 
 ```sh
 cargo run --locked -p exact-apple-tool --bin exact-apple-tool -- build simulator core development --app ../meter/app.contract
