@@ -37,7 +37,7 @@ fn bundled(source: &Expr) -> bool {
     })
 }
 
-/// Whether a widget's link opens a route: a text that starts with one `/`.
+/// Whether a widget's link opens a route: `path(…)`, or a text that starts with one `/`.
 fn route(href: &Expr) -> bool {
     let path = |s: &str| s.starts_with('/') && !s.starts_with("//");
     values::choices(href, &|e| match e {
@@ -45,6 +45,7 @@ fn route(href: &Expr) -> bool {
         Expr::Template(parts, _) => {
             matches!(parts.first(), Some(TemplatePart::Text(s)) if path(s) && s != "/")
         }
+        Expr::Call(name, ..) => name == "path",
         _ => false,
     })
 }
@@ -217,7 +218,7 @@ mod tests {
     /// The refusals of a widget with `view`, whose first line is line 6 of the file.
     fn refusals(view: &str) -> Vec<(u32, String)> {
         let view = view.replace('\n', "\n    ");
-        let source = format!("component Card\n  props\n    title: string\n    at: number\n  view\n    {view}\nstyle Faint\n  opacity=0.5\ntype Props = {{ title: string, at: number }}\ncomponent App\n  view\n    text \"App\"\n");
+        let source = format!("component Card\n  props\n    title: string\n    at: number\n  view\n    {view}\nstyle Faint\n  opacity=0.5\ntype Props = {{ title: string, at: number }}\ncomponent App\n  view\n    text \"App\"\nroutes nav:\n  home \"/\":\n    train \"/trains/:id\"\n");
         let manifest = serde_json::json!({
             "app": {"id": "example.card", "name": "Card"},
             "widgets": [{"kind": "card", "families": ["systemSmall"], "component": "Card",
@@ -241,7 +242,8 @@ mod tests {
         for view in [
             "column gap=8 padding=6 border=\"1px solid red\" border-radius=8 background-color=\"light-dark(white, black)\"\n  text title font-weight=600 font-family=\"ui-rounded\" line-clamp=2",
             "time datetime=at format=\"countdown\" font-variant-numeric=\"tabular-nums\"",
-            "link href=`/trains/${title}`\n  image \"symbol:sf/train\" width=20 height=20 color=\"red\"\n  image (at > 0 ? \"assets/a.png\" : `assets/${title}.png`) width=20 height=20",
+            "link title href=path(\"train\", title)",
+            "link href=`/trains/${title}` aria-label=\"Train\"\n  image \"symbol:sf/train\" width=20 height=20 color=\"red\"\n  image (at > 0 ? \"assets/a.png\" : `assets/${title}.png`) width=20 height=20",
             "progress value=at max=2",
             "text title font-family=(at > 0 ? \"system-ui\" : \"ui-rounded\")",
         ] {
