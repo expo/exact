@@ -427,6 +427,9 @@ pub(crate) fn classify_and_compile(
         if exact_core_link::plan_uses_native_tab_bar(full) && !linked("exact/tab-bar", "tab-bar") {
             standalone("tab_bar_unsupported", "UITabBarController support");
         }
+        if strings(&manifest.json["grants"]).any(|g| g == local::LAUNCH) {
+            standalone("app_launch_unsupported", "app.launch support");
+        }
         let mut unsupported = |kind: &str, feature: &str| {
             let detail = format!(
                 "The host pack's {part} lacks {feature} support. Update the pack or build from source."
