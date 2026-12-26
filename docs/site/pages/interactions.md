@@ -154,12 +154,13 @@ component Terminal:
   state typing = true
   action key(name: string, e: KeyboardEvent):
     typed = e.ctrlKey ? `${typed}^${name}` : `${typed}${name}`
+  action toggle:
+    typing = !typing
+    focus("screen")
   view:
     column gap=8:
       canvas id="screen" tabindex=0 keydown=key inputmode=(typing ? "text" : "none") aria-label="Terminal" height=300
-      button (typing ? "Hide keyboard" : "Show keyboard") press:
-        typing = !typing
-        focus("screen")
+      button (typing ? "Hide keyboard" : "Show keyboard") press=toggle
       text typed
 ```
 
