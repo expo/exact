@@ -467,6 +467,60 @@ fn a_destructive_button_that_opens_a_confirmation_is_no_swipe() {
     }
 }
 
+/// An app that compares the platform is compiled for no platform and again for its target. The
+/// advice belongs to the target, also beside an error.
+#[test]
+fn the_swipe_advice_follows_the_checked_platform_through_both_compiles() {
+    let dir = std::env::temp_dir().join(format!("exact-swipe-advice-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("app.contract");
+    let manifest = r#"{"app":{"id":"org.example.swipe","name":"Swipe"}}"#;
+    std::fs::write(dir.join("app.json"), manifest).unwrap();
+    let button = "row\n          text n.title\n          button press=remove(n.id) destructive=true\n            text \"Delete\"";
+    let compared = app(&format!(
+        "list flex=1\n  for n in notes key=n.id\n    if host.platform == \"ios\"\n      row delete=remove(n.id)\n        text n.title\n    else\n      {}",
+        button.replace("\n  ", "\n")
+    ))
+    .replacen("component App\n", "type Host = { platform: string }\ncomponent App\n  resource host = exactPage() as shape Host\n", 1);
+    std::fs::write(&path, &compared).unwrap();
+    let checked = |host: &'static str| -> Vec<String> {
+        let mut session = contract::CompileSession::new();
+        let mut report = session.check_path_source_for_target(&path, &compared, Some(host));
+        assert!(report.ok, "{host}: {:?}", report.diagnostics);
+        let admitted = session.check_target(&path, Some(host), &mut Default::default());
+        assert!(admitted.is_ok(), "{host}");
+        session.add_target_warnings(&path, &mut report);
+        let found = report.diagnostics.into_iter();
+        found
+            .filter(|d| d.error.id == "lower-row-delete-button")
+            .map(|d| d.error.message)
+            .collect()
+    };
+    assert!(checked("ios").is_empty(), "its row says `delete=`");
+    assert!(checked("web").is_empty(), "the web refuses `delete=`");
+    let found = checked("macos");
+    assert!(
+        found.len() == 1 && found[0].contains("macOS offers it"),
+        "{found:?}"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+
+    let broken = app(&format!(
+        "column\n  button \"No\" press=(notes.length > 1 ? remove(\"1\") : remove(\"2\"))\n  list flex=1\n    for n in notes key=n.id\n      {button}"
+    ));
+    for (host, count) in [("web", 0), ("ios", 1)] {
+        let report = contract::CompileSession::new().check_path_source_for_target(
+            std::path::Path::new("app.contract"),
+            &broken,
+            Some(host),
+        );
+        assert!(!report.ok);
+        let found = report.diagnostics.iter();
+        let found = found.filter(|d| d.error.id == "lower-row-delete-button");
+        assert_eq!(found.count(), count, "{host} {:?}", report.diagnostics);
+    }
+}
+
 /// A `list` holding a `section` with no `appearance` is neither form, grouped
 /// or cells, and draws its rows as written: Duo Notes' list. Each form, an
 /// opt-out, a class that says `appearance`, a windowed list of section rows

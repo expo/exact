@@ -70,9 +70,12 @@ pub(crate) fn refusals_view(
     refused
 }
 
-/// Every warning the checked file earns, in source order of its checks.
-pub fn warnings(checked: &Checked<'_>) -> Vec<LowerError> {
-    let cx = crate::cx::LowerCx::default();
+/// Every warning the checked file earns on `platform`, in source order of its checks.
+pub fn warnings(checked: &Checked<'_>, platform: Option<&'static str>) -> Vec<LowerError> {
+    let cx = crate::cx::LowerCx {
+        shortcut_platform: platform,
+        ..Default::default()
+    };
     with_text_styles(&cx, checked, &TextStyles::new(), Vec::new())
 }
 
