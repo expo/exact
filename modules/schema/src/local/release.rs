@@ -506,7 +506,7 @@ pub fn release_record(
     target: Target,
     providers: LinkedCalls,
 ) -> Result<Option<Release>, String> {
-    if recorded_providers(plan, target).next().is_none() {
+    if providers.is_empty() && recorded_providers(plan, target).next().is_none() {
         if target == Target::Ios {
             let manifest = read_manifest(app)?;
             check_ios_background(&manifest, &BTreeSet::new())?;
