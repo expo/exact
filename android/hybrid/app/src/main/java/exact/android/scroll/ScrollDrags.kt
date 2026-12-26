@@ -42,6 +42,8 @@ internal class ScrollDrags(private val view: ExactCanvasView, private val scene:
         // Zero, not minus zero, when the finger rests.
         val speed = velocity / density / 1000f + 0f
         val release = if (across) "$speed,0" else "0,$speed"
-        view.commitGesture(node.id, SCROLL_DRAG_END, "$release,$left,${top + shift},${if (settling) 1 else 0}")
+        // Widened as a scroll report is, so that the offset at rest equals this one.
+        val target = "${left.toDouble()},${(top + shift).toDouble()}"
+        view.commitGesture(node.id, SCROLL_DRAG_END, "$release,$target,${if (settling) 1 else 0}")
     }
 }
