@@ -1272,3 +1272,172 @@ fn split_collapsed_distinguishes_nested_rows_and_a_hidden_sidebar() {
         assert_eq!(node_frame(&mut engine, &scene, "selected").2, width);
     }
 }
+
+const HIDING: &str = r#"
+routes nav:
+  library "/" split Library width=320 minWidth=700 empty=Empty:
+    article "/article" Article
+component App:
+  view:
+    main width="100%" height="100%":
+      outlet
+component Library:
+  action open:
+    nav = push(nav, "/article")
+  view:
+    column position="absolute" inset=0 testId="library":
+      button "Open" press=open testId="open"
+      list virtualized=true height=400 estimated-item-height=50 testId="rows":
+        for n in range(100) key=n:
+          row height=50:
+            text `${n}`
+component Article:
+  action reveal:
+    showPane("library")
+  action focus:
+    hidePane("library")
+  view:
+    column position="absolute" inset=0 testId="article":
+      text `${paneHidden(nav, "library")} ${splitCollapsed(nav, "library")}` testId="answers"
+      button "Show" press=reveal testId="show"
+      button "Hide" press=focus testId="hide"
+      list virtualized=true height=400 estimated-item-height=50 testId="text":
+        for n in range(100) key=n:
+          row height=50:
+            text `${n}`
+component Empty:
+  view:
+    column position="absolute" inset=0 testId="empty":
+      text "Nothing is open"
+"#;
+
+/// Whoever hides the library, the article gets its place, and nothing else changes.
+#[test]
+fn a_hidden_pane_leaves_the_route_and_both_scroll_positions() {
+    let plan = compile(HIDING);
+    let wide = sample_at(1200., 800.);
+    let mut engine = split_reader(&plan, wide);
+    engine.open("/article").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    for (port, y) in [("rows", 700.), ("text", 900.)] {
+        let node = node_id(&mut engine, port);
+        let motion = exact_engine_api::ScrollMotion::Offset(y);
+        engine.post(exact_engine_api::Event::Scroll {
+            node,
+            motion,
+            position: None,
+        });
+        assert_eq!(engine.run(), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+    }
+    let visits = |engine: &CoreEngine| engine.slot_by_name("nav").cloned();
+    let before = visits(&engine);
+    let check = |engine: &mut CoreEngine,
+                 scene: &mut Snapshot,
+                 answers: &str,
+                 library: f32,
+                 article: f32| {
+        sync_snapshot(engine, scene);
+        assert_eq!(node_text(engine, scene, "answers"), answers);
+        assert_eq!(node_frame(engine, scene, "library").2, library);
+        assert_eq!(node_frame(engine, scene, "article").2, article);
+        let hidden = answers.starts_with("true");
+        assert_eq!(engine.column_rects()[0].visible, !hidden || article == 600.);
+        let page = node_id(engine, "library");
+        assert_eq!(scene.inert(page), hidden || article == 600.);
+        for (port, y) in [("rows", 700.), ("text", 900.)] {
+            let node = node_id(engine, port);
+            let position = engine.probe_window_position(node).unwrap();
+            assert_eq!(position.offset, y, "{port} at {answers}");
+        }
+        assert_eq!(visits(engine), before);
+    };
+    check(&mut engine, &mut scene, "false false", 320., 880.);
+    // The app, and then the system's own control for route 1.
+    for app in [true, false] {
+        if app {
+            press(&mut engine, &mut scene, "hide");
+        } else {
+            assert_eq!(engine.set_split_width(1, 0), Verdict::Accepted);
+        }
+        check(&mut engine, &mut scene, "true false", 320., 1200.);
+        if app {
+            press(&mut engine, &mut scene, "show");
+        } else {
+            assert_eq!(engine.set_split_width(1, u32::MAX), Verdict::Accepted);
+        }
+        check(&mut engine, &mut scene, "false false", 320., 880.);
+    }
+    // The choice waits while the window has one column.
+    press(&mut engine, &mut scene, "hide");
+    check(&mut engine, &mut scene, "true false", 320., 1200.);
+    engine.resize_with_sample(sample_at(600., 800.));
+    check(&mut engine, &mut scene, "true true", 600., 600.);
+    engine.resize_with_sample(wide);
+    check(&mut engine, &mut scene, "true false", 320., 1200.);
+    engine.resize_with_sample(sample_at(600., 800.));
+    press(&mut engine, &mut scene, "show");
+    check(&mut engine, &mut scene, "false true", 600., 600.);
+    engine.resize_with_sample(wide);
+    check(&mut engine, &mut scene, "false false", 320., 880.);
+}
+
+/// The page of a list and the person each hide it, and neither answers for the other. An app that
+/// names one of its lists lets the person hide the others too.
+#[test]
+fn a_pane_is_in_view_while_neither_its_page_nor_the_person_hides_it() {
+    let plan = compile(
+        r#"
+routes nav:
+  tab library "/" split width=320 minWidth=700:
+    article "/article"
+  tab archive "/archive" split width=300 minWidth=700:
+    item "/item"
+component App:
+  state closed = false
+  action turn:
+    closed = !closed
+  action other:
+    nav = select(nav, "archive")
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+      button "Turn" press=turn testId="turn"
+      button "Other" press=other testId="other"
+      text (paneHidden(nav, "library") ? "hidden" : "shown") testId="answer"
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationSplit=(e.name != "library" ? "" : closed ? "collapsed" : "280") position="absolute" inset=0:
+          text e.name
+"#,
+    );
+    let mut engine = split_reader(&plan, sample_at(1200., 800.));
+    engine.open("/article").unwrap();
+    let mut scene = Snapshot::default();
+    let mut check = |engine: &mut CoreEngine, answer: &str, columns: &[(u32, bool)]| {
+        sync_snapshot(engine, &mut scene);
+        let rects = engine.column_rects();
+        let found: Vec<_> = rects.iter().map(|c| (c.width_px, c.visible)).collect();
+        assert_eq!(found, columns);
+        assert_eq!(node_text(engine, &scene, "answer"), answer);
+    };
+    check(&mut engine, "shown", &[(280, true), (920, true)]);
+    assert_eq!(engine.set_split_width(1, 0), Verdict::Accepted);
+    check(&mut engine, "hidden", &[(280, false), (1200, true)]);
+    let press = |engine: &mut CoreEngine, name| {
+        let node = node_id(engine, name);
+        engine.post(exact_engine_api::Event::Press { node });
+        assert_eq!(engine.run(), Verdict::Accepted);
+    };
+    press(&mut engine, "turn");
+    check(&mut engine, "hidden", &[(1200, true)]);
+    assert_eq!(engine.set_split_width(1, u32::MAX), Verdict::Accepted);
+    check(&mut engine, "shown", &[(1200, true)]);
+    press(&mut engine, "turn");
+    check(&mut engine, "shown", &[(280, true), (920, true)]);
+
+    press(&mut engine, "other");
+    check(&mut engine, "shown", &[(300, true), (900, true)]);
+    let archive = 1 + plan.route_splits[1].route.0;
+    assert_eq!(engine.set_split_width(archive, 0), Verdict::Accepted);
+    check(&mut engine, "shown", &[(300, false), (1200, true)]);
+}

@@ -1367,6 +1367,26 @@ fn android_selects_each_paint_record_independently() {
     }
 }
 
+/// The flight of a shared element moves its box with the code of a layout transition.
+#[test]
+fn only_a_shared_element_ships_its_flight_on_android() {
+    let path = std::env::temp_dir().join(format!("exact-flight-{}.plan", std::process::id()));
+    for (attribute, flags) in [("", "0 0"), (r#"sharedElement="card""#, "1 1")] {
+        let source = format!(
+            "component App:\n  state open = false\n  action flip:\n    open = !open\n  view:\n    main:\n      button \"Flip\" press=flip\n      if open:\n        box height=200 {attribute}\n"
+        );
+        std::fs::write(&path, contract::compile(&source).unwrap().encode()).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_exact-core-link"))
+            .args(["--has-shared-elements", "--has-layout-motion"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), flags);
+    }
+}
+
 /// A product measures a line only if a length asks for one. A line of a terminal is one row of
 /// 16 px, so its products link no calculation for it.
 #[test]

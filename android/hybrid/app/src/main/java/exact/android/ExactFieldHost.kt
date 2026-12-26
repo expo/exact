@@ -466,6 +466,7 @@ internal class ExactFieldHost(
                 binding.view.pendingWindowFocus = null
                 if (FIELD_COMPOSITION) binding.resetComposition()
                 binding.generation = node.generation
+                binding.view.id = View.generateViewId()
                 binding.isInvalid = node.isAxInvalid
                 binding.expandedState = CanvasAccessibility.expandedStateOf(node)
                 binding.pendingTextPosts = 0
@@ -491,6 +492,8 @@ internal class ExactFieldHost(
                 syncFieldInsets(binding, node.fieldHints, density, above)
             }
             reconcileEngineText(binding, node.text)
+
+            if (FIELD_DECORATIONS) syncDecorations(binding)
 
             if (isNewBinding) {
                 installListeners(binding)
@@ -621,6 +624,11 @@ internal class ExactFieldHost(
 
     private fun createBinding(id: Int, node: SceneNode, axHidden: Boolean): FieldBinding {
         val edit = GrowingEditText(context).apply {
+            // Gboard keeps one undo history for all fields that share an id, so without one
+            // Ctrl+Z writes the text of another field. Android would save the text of a view
+            // with an id, which the engine keeps already.
+            this.id = View.generateViewId()
+            isSaveEnabled = false
             this.axHidden = axHidden
             accessibilityDelegate = object : View.AccessibilityDelegate() {
                 private fun isAxSuppressed(host: View): Boolean {
@@ -770,6 +778,7 @@ internal class ExactFieldHost(
                 if (FIELD_COMPOSITION) finishComposition(binding)
                 maybeReleaseHeldEngineText(binding)
             }
+            if (FIELD_DECORATIONS) syncDecorations(binding)
         }
         edit.setOnFocusChangeListener { _, hasFocus ->
             val target = scene.nodes[id]
@@ -802,6 +811,7 @@ internal class ExactFieldHost(
                     canvasView.revealField(current)
                 }
             }
+            if (FIELD_DECORATIONS) syncDecorations(binding)
             if (target != null && !target.inert && !target.isDisabled) {
                 val shouldSend = !target.hasFieldPolicy ||
                     (if (hasFocus) target.listensFieldFocus else target.listensFieldBlur)
@@ -1192,6 +1202,7 @@ internal class ExactFieldHost(
             // The app replaced the text, so what was typed before is no longer its change.
             binding.changeStart = null
             setEditTextSafely(binding, value, preserveCursor = binding.view.hasFocus())
+            if (FIELD_DECORATIONS) syncDecorations(binding)
         }
     }
 

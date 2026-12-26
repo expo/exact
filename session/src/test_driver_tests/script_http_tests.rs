@@ -5,6 +5,7 @@ use crate::cli::{AppBuilder, TypeScriptInput};
 pub(super) const HTTP: AppBuilder = AppBuilder {
     typescript: compile,
     rust: |_, _| Ok(None),
+    web: |_| false,
 };
 
 /// Bind the import as the TypeScript build does. `grants.txt` stands for the app's grants.

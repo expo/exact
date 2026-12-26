@@ -42,6 +42,7 @@ mod trace;
 mod typeface;
 
 pub use bound::{MAX_AXES, MAX_REFERENCE_DEPTH, MAX_WHENS};
+use check::runtime::Steps;
 pub use check::{Checked, MAX_TUPLES};
 pub use component::{Component, Param};
 pub use css::{MAX_VALUE_BYTES, MAX_VALUE_DEPTH};
@@ -53,7 +54,7 @@ pub use file::{
     set_token_file, set_token_file_with, set_token_text, write_file, FileEdit, FileError,
 };
 pub use fmt::format;
-pub use fold::{FoldError, Folded, Half, Host};
+pub use fold::{FoldError, Folded, Follow, Half, Host};
 pub use icon::Icon;
 pub use ir::FORMAT;
 pub use lex::is_name;
@@ -382,7 +383,10 @@ fn type_fixed(design: &Design, tokens: &[Checked]) -> Vec<Diagnostic> {
 pub const TEXT_CONTRAST: f64 = 4.5;
 
 fn half_rgba(h: Half) -> [f64; 4] {
-    let c = h.clipped();
+    rgba(h.clipped())
+}
+
+fn rgba(c: exact_color::Rgba8) -> [f64; 4] {
     [
         f64::from(c.r) / 255.0,
         f64::from(c.g) / 255.0,
@@ -434,23 +438,26 @@ fn ratio_rgba(f: [f64; 4], b: [f64; 4]) -> Option<f64> {
 /// fall below 4.5:1: one warning a pair, at its lowest, naming the tuple,
 /// the scheme and the ratio. A residual side (a role, a platform colour) is
 /// read at its fallback, and the warning says so; a background that is not
-/// opaque has no one ratio, and is passed over.
+/// opaque has no one ratio, and is passed over. A pair that follows a run-time
+/// dial is read at each of the dial's values, and the warning names the one
+/// where it is lowest.
 fn contrast(design: &Design, tokens: &[Checked], tuples: usize, vocab: &Vocab) -> Vec<Diagnostic> {
     if !tokens.iter().any(|t| !t.pairs.is_empty()) {
         return Vec::new();
     }
-    let sides = |v: &Folded| -> Option<([Option<[f64; 4]>; 2], bool)> {
+    let sides = |v: &Folded| -> Option<([Option<Shown>; 2], bool)> {
         match v {
-            Folded::One(h) => {
-                let c = Some(half_rgba(*h));
-                Some(([c, c], false))
-            }
-            Folded::Pair(l, d) => Some(([Some(half_rgba(*l)), Some(half_rgba(*d))], false)),
-            Folded::Host(_) => {
-                fallback(v, vocab).map(|f| ([hex_rgba(&f[0]), hex_rgba(&f[1])], true))
-            }
+            Folded::One(h) => Some(([Some(Shown::of(*h)); 2], false)),
+            Folded::Pair(l, d) => Some(([Some(Shown::of(*l)), Some(Shown::of(*d))], false)),
+            Folded::Host(_) => fallback(v, vocab)
+                .map(|f| ([&f[0], &f[1]].map(|c| hex_rgba(c).map(Shown::Fixed)), true)),
         }
     };
+    let steps: Vec<_> = design
+        .dials
+        .iter()
+        .map(|d| Steps::of(d).filter(|_| d.runtime))
+        .collect();
     let mut out = Vec::new();
     // The checked tokens by name, the first of each.
     let mut by_name = std::collections::HashMap::with_capacity(tokens.len());
@@ -468,7 +475,9 @@ fn contrast(design: &Design, tokens: &[Checked], tuples: usize, vocab: &Vocab) -
             } else {
                 None
             };
-            let mut lowest: Option<(f64, usize, usize, bool)> = None;
+            let mut lowest: Option<Lowest> = None;
+            // What earlier tuples showed over a dial's range.
+            let mut seen: Vec<[Shown; 2]> = Vec::new();
             for tuple in 0..tuples {
                 let Some((fg, a)) = t.values.get(tuple).and_then(Value::color).and_then(sides)
                 else {
@@ -483,24 +492,46 @@ fn contrast(design: &Design, tokens: &[Checked], tuples: usize, vocab: &Vocab) -
                     let (Some(f), Some(bg_c)) = (fg[side], bg[side]) else {
                         continue;
                     };
-                    // As the badges show it, two places cut, never rounded up past
-                    // the line: 4.499 is 4.49, below 4.5.
-                    let Some(r) = ratio_rgba(f, bg_c).map(|r| (r * 100.0).floor() / 100.0) else {
+                    let dial = f.dial().or(bg_c.dial());
+                    let found = match dial.and_then(|d| Some((d, steps[d]?))) {
+                        None => shown_ratio(f, bg_c, 0.0)
+                            .filter(|r| *r < TEXT_CONTRAST)
+                            .map(|r| (r, None)),
+                        Some(_) if seen.contains(&[f, bg_c]) => None,
+                        Some((dial, steps)) => {
+                            seen.push([f, bg_c]);
+                            over_range(f, bg_c, dial, steps)
+                        }
+                    };
+                    let Some((ratio, range)) = found else {
                         continue;
                     };
-                    if r < TEXT_CONTRAST && lowest.is_none_or(|(l, ..)| r < l) {
-                        lowest = Some((r, tuple, side, a || b));
+                    if lowest.as_ref().is_none_or(|l| ratio < l.ratio) {
+                        lowest = Some(Lowest {
+                            ratio,
+                            tuple,
+                            side,
+                            residual: a || b,
+                            range,
+                        });
                     }
                 }
             }
-            if let Some((r, tuple, side, residual)) = lowest {
-                let modes = modes_of(design, tuple);
+            if let Some(low) = lowest {
+                let modes = modes_of(design, low.tuple);
                 let at = if modes.is_empty() {
                     String::new()
                 } else {
                     format!(" {modes},")
                 };
-                let fell = if residual {
+                let (value, share) = low.range.map_or_else(Default::default, |r| {
+                    let dial = &design.dials[r.dial].name.value;
+                    (
+                        format!(" at {dial}={}", exact_num::js(r.value)),
+                        format!(", at {} of {} values", r.below, r.count),
+                    )
+                });
+                let fell = if low.residual {
                     "; a role or platform colour is read at its fallback"
                 } else {
                     ""
@@ -508,9 +539,10 @@ fn contrast(design: &Design, tokens: &[Checked], tuples: usize, vocab: &Vocab) -
                 out.push(Diagnostic::new(
                     "forma-contrast",
                     format!(
-                        "`{}` on `{pair}` is {r:.2}:1 in{at} {}: below {TEXT_CONTRAST}:1, WCAG's ratio for text{fell}",
+                        "`{}` on `{pair}` is {:.2}:1 in{at} {}{value}: below {TEXT_CONTRAST}:1, WCAG's ratio for text{share}{fell}",
                         t.name,
-                        if side == 0 { "light" } else { "dark" }
+                        low.ratio,
+                        if low.side == 0 { "light" } else { "dark" }
                     ),
                     declared.name.line,
                     declared.name.col,
@@ -519,6 +551,82 @@ fn contrast(design: &Design, tokens: &[Checked], tuples: usize, vocab: &Vocab) -
         }
     }
     out
+}
+
+/// One side of a pair as a host shows it: its 8-bit sRGB clip, or the formula
+/// that gives one at each value of a run-time dial.
+#[derive(Clone, Copy, PartialEq)]
+enum Shown {
+    Fixed([f64; 4]),
+    Dial(Follow),
+}
+
+impl Shown {
+    fn of(h: Half) -> Shown {
+        match h {
+            Half::Dial(f) => Shown::Dial(f),
+            h => Shown::Fixed(half_rgba(h)),
+        }
+    }
+
+    fn dial(self) -> Option<usize> {
+        match self {
+            Shown::Fixed(_) => None,
+            Shown::Dial(f) => Some(f.dial),
+        }
+    }
+
+    fn at(self, v: f64) -> [f64; 4] {
+        match self {
+            Shown::Fixed(c) => c,
+            Shown::Dial(f) => rgba(f.formula.at(v).srgb8()),
+        }
+    }
+}
+
+/// Where a pair is at its lowest, below the text ratio.
+struct Lowest {
+    ratio: f64,
+    tuple: usize,
+    side: usize,
+    residual: bool,
+    range: Option<OverRange>,
+}
+
+/// The value of a run-time dial where a pair is at its lowest, and at how
+/// many of its values the pair is below the text ratio.
+struct OverRange {
+    dial: usize,
+    value: f64,
+    below: usize,
+    count: usize,
+}
+
+/// A pair's ratio where the dial is `v`, as the badges show it, two places
+/// cut, never rounded up past the line: 4.499 is 4.49, below 4.5.
+fn shown_ratio(f: Shown, b: Shown, v: f64) -> Option<f64> {
+    ratio_rgba(f.at(v), b.at(v)).map(|r| (r * 100.0).floor() / 100.0)
+}
+
+/// A pair's lowest ratio over a run-time dial's values, if any is below the
+/// text ratio.
+fn over_range(f: Shown, b: Shown, dial: usize, steps: Steps) -> Option<(f64, Option<OverRange>)> {
+    let mut lowest = TEXT_CONTRAST;
+    let mut range = OverRange {
+        dial,
+        value: 0.0,
+        below: 0,
+        count: 0,
+    };
+    for v in steps.iter() {
+        let r = shown_ratio(f, b, v)?;
+        range.count += 1;
+        range.below += usize::from(r < TEXT_CONTRAST);
+        if r < lowest {
+            (lowest, range.value) = (r, v);
+        }
+    }
+    (range.below > 0).then_some((lowest, Some(range)))
 }
 
 /// Tuple `tuple`'s modes off their defaults, `axis=value`, the first axis

@@ -4,7 +4,8 @@
 //!
 //! The bounds are those that a generated client writes after a field. One warning names every
 //! such field of the app. A `maxlength` of a third of the bound is quiet, since a UTF-16 unit
-//! takes at most 3 bytes, and so is an app that counts bytes or reads `InvalidArguments`.
+//! takes at most 3 bytes (more once normalized, see [`growth`]), and so is an app that counts
+//! bytes or reads `InvalidArguments`.
 
 use super::{clock::visit_statements, first_page::exprs, launch::authored};
 use crate::LowerError;
@@ -18,11 +19,11 @@ pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
         return;
     };
     let typed = typed(root);
-    let mut found: Vec<(Span, String, String, u32, &str)> = Vec::new();
+    let mut found: Vec<(Span, String, String, u32, &str, f64)> = Vec::new();
     for action in &root.actions {
-        let of = |s: &Stmt, locals: &[(String, Texts)]| match s {
-            Stmt::Let { expr, .. } => texts(root, expr, locals),
-            _ => Texts::new(),
+        let of = |s: &Stmt, locals: &[(String, Carried)]| match s {
+            Stmt::Let { expr, .. } => texts(checked, expr, locals),
+            _ => Carried::new(),
         };
         visit_statements(&action.body, &mut Vec::new(), &of, &mut |s, locals| {
             let Stmt::Send {
@@ -46,15 +47,19 @@ pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
                         continue;
                     };
                     let bound = syntax.byte_bounds.get(&(shape.clone(), name.clone()));
-                    let long = |most: u32| {
-                        texts(root, value, locals).iter().any(|(text, cut)| {
-                            let length = typed.get(text);
-                            length.is_some_and(|n| n.min(*cut) * 3.0 > f64::from(most))
-                        })
+                    let Some(&most) = bound else {
+                        continue;
                     };
-                    if let Some(most) = bound.copied().filter(|most| long(*most)) {
+                    let long = texts(checked, value, locals)
+                        .into_iter()
+                        .filter_map(|(text, (cut, growth))| {
+                            let length = (typed.get(&text)? * growth).min(cut);
+                            (length * 3.0 > f64::from(most)).then_some(growth)
+                        })
+                        .reduce(f64::max);
+                    if let Some(growth) = long {
                         let shape = authored(shape).to_owned();
-                        found.push((*span, shape, name.clone(), most, target));
+                        found.push((*span, shape, name.clone(), most, target, growth));
                     }
                 }
             }
@@ -62,7 +67,7 @@ pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
     }
     let mut said = BTreeSet::new();
     found.retain(|(_, shape, name, ..)| said.insert((shape.clone(), name.clone())));
-    let Some((span, shape, name, most, target)) = found.first() else {
+    let Some((span, shape, name, most, target, growth)) = found.first() else {
         return;
     };
     if counts(checked) {
@@ -70,28 +75,49 @@ pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
     }
     let others = found[1..]
         .iter()
-        .map(|(_, shape, name, most, _)| format!("`{shape}.{name}` ({most})"));
+        .map(|(_, shape, name, most, ..)| format!("`{shape}.{name}` ({most})"));
     let others = others.collect::<Vec<_>>().join(", ");
     let also = match others.is_empty() {
         true => String::new(),
         false => format!(". The same goes for {others}"),
     };
-    let (third, target) = (most / 3, authored(target));
+    let (bytes, target) = (3 * *growth as u32, authored(target));
+    let once = if bytes > 3 {
+        " once it is normalized"
+    } else {
+        ""
+    };
+    let set = match most / bytes {
+        0 => "Refuse".to_owned(),
+        fits => format!("Set `maxlength={fits}`, which always fits, or refuse"),
+    };
     out.push(LowerError {
         id: "lower-byte-bound",
         message: format!(
-            "the server takes at most {most} bytes for `{shape}.{name}`, and nothing here counts the bytes of what a person types. `maxlength` counts letters, and one letter can take 3 bytes. The server refuses a longer text every time, and the app sees only `failed({target})`, so trying again never helps. Set `maxlength={third}`, which always fits, or refuse more than {most} bytes before the `send`: `fn byteLength(text: string) -> number = 2 * encodeURIComponent(text).replaceAll(\"%\", \"\").length - encodeURIComponent(text).length`{also}"
+            "the server takes at most {most} bytes for `{shape}.{name}`, and nothing here counts the bytes of what a person types. `maxlength` counts letters, and one letter can take {bytes} bytes{once}. The server refuses a longer text every time, and the app sees only `failed({target})`, so trying again never helps. {set} more than {most} bytes before the `send`: `fn byteLength(text: string) -> number = 2 * encodeURIComponent(text).replaceAll(\"%\", \"\").length - encodeURIComponent(text).length`{also}"
         ),
         span: *span,
     });
 }
 
-/// States that hold text, each with the most UTF-16 units that come of it.
-type Texts = BTreeMap<String, f64>;
+/// The states that a text carries. Each has the most that the text keeps of it, counted in
+/// 3 bytes, the most that a UTF-16 unit takes, and the most of these that one unit becomes.
+type Carried = BTreeMap<String, (f64, f64)>;
+
+/// What [`Carried`] counts for one UTF-16 unit once `name` normalized it: 9 bytes in a
+/// canonical form (U+0CCB) and 33 in a compatibility form (U+FDFA). A byte grows by the same
+/// factors at most, so they also hold for text that was cut before.
+fn growth(name: &str, form: Option<&Expr>) -> Option<f64> {
+    match (name, form) {
+        ("normalize", Some(Expr::Str(form, _))) if form.starts_with("NFK") => Some(11.0),
+        ("normalize" | "foldAccents", _) => Some(3.0),
+        _ => None,
+    }
+}
 
 /// Each state that a text field shows, with the field's literal `maxlength`.
-fn typed(root: &Component) -> Texts {
-    let mut found = Texts::new();
+fn typed(root: &Component) -> BTreeMap<String, f64> {
+    let mut found = BTreeMap::new();
     for node in Node::walk(&root.view) {
         let Node::Element { tag, attrs, .. } = node else {
             continue;
@@ -125,20 +151,27 @@ fn path(e: &Expr) -> Option<String> {
 }
 
 /// The states whose text `e` carries, through derives and `let`s.
-fn texts(root: &Component, e: &Expr, locals: &[(String, Texts)]) -> Texts {
-    let mut found = Texts::new();
-    let mut add = |text: &str, most: f64| {
-        let length = found.entry(text.to_owned()).or_insert(most);
-        *length = length.max(most);
+fn texts(checked: &Checked<'_>, e: &Expr, locals: &[(String, Carried)]) -> Carried {
+    let root = &checked.expanded.root;
+    let mut found = Carried::new();
+    let mut add = |text: &str, (cut, grown): (f64, f64)| {
+        let most = found.entry(text.to_owned()).or_insert((cut, grown));
+        *most = (most.0.max(cut), most.1.max(grown));
     };
-    let (mut next, mut read) = (vec![(e, f64::INFINITY)], BTreeSet::new());
+    let (mut next, mut read) = (vec![(e, (f64::INFINITY, 1.0))], BTreeSet::new());
     while let Some((e, most)) = next.pop() {
+        let (cut, grown) = most;
         match e {
             Expr::Ident(name, _) => {
                 if let Some((_, texts)) = locals.iter().rev().find(|(local, _)| local == name) {
-                    texts.iter().for_each(|(text, n)| add(text, n.min(most)));
+                    for (text, (n, g)) in texts {
+                        add(text, (cut.min(n * grown), grown.max(*g)));
+                    }
                 } else if let Some(derive) = root.derives.iter().find(|d| d.name == *name) {
-                    next.extend(read.insert(name).then_some((&derive.expr, most)));
+                    next.extend(
+                        read.insert((name, grown as u32))
+                            .then_some((&derive.expr, most)),
+                    );
                 } else {
                     add(name, most);
                 }
@@ -155,6 +188,12 @@ fn texts(root: &Component, e: &Expr, locals: &[(String, Texts)]) -> Texts {
             Expr::Binary(contract_syntax::BinOp::Add, a, b, _) => {
                 next.extend([(&**a, most), (&**b, most)])
             }
+            // An app's own function of a standard name.
+            Expr::Call(name, ..) if checked.file.fns.iter().any(|f| f.name == *name) => {}
+            Expr::Call(name, args, _) if growth(name, args.get(1)).is_some() => {
+                let grown = growth(name, args.get(1)).map_or(grown, |g| g.max(grown));
+                next.extend(args.first().map(|text| (text, (cut, grown))));
+            }
             Expr::Call(name, args, _)
                 if matches!(
                     &**name,
@@ -165,7 +204,7 @@ fn texts(root: &Component, e: &Expr, locals: &[(String, Texts)]) -> Texts {
             }
             Expr::Call(name, args, _) if name == "slice" => {
                 if let [text, Expr::Number(from, _), Expr::Number(to, _)] = &args[..] {
-                    next.push((text, most.min(to - from)));
+                    next.push((text, (cut.min((to - from) * grown), grown)));
                 }
             }
             _ => {}

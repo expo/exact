@@ -236,6 +236,19 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
 }
 
 #[test]
+fn a_drag_of_a_list_is_refused_with_what_windows_has() {
+    for event in ["scrolldragstart", "scrolldragend"] {
+        let why = refused(&plan(&format!(
+            "component App:\n  state held = false\n  action drag:\n    held = true\n  view:\n    list height=80 {event}=drag:\n      text \"Hello\"\n"
+        )));
+        assert!(
+            why.contains("Scrolldrag") && why.contains("`reachend`"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
 fn seeded_an_iframe_shows_a_passive_document_of_the_app() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("terms.html"), "<p>Terms").unwrap();
@@ -566,6 +579,21 @@ fn changing_options_name_the_select_once_and_offer_fixed_options() {
     assert_eq!(
         refusals[0].sites,
         [exact_core_plan::AdmissionSite::Node(parent)]
+    );
+}
+
+#[test]
+fn a_heading_in_a_select_is_refused_by_name() {
+    let refusals = admit(
+        &view("select aria-label=\"Plan\":\n        optgroup label=\"Paid\":\n          option \"Team\""),
+        &App::default(),
+    )
+    .unwrap_err();
+    assert!(
+        refusals
+            .iter()
+            .any(|r| r.message.contains("select.optgroup")),
+        "{refusals:?}"
     );
 }
 

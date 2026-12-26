@@ -39,12 +39,15 @@ private data class Box(val x: Float, val y: Float, val w: Float, val h: Float) {
 }
 
 internal class LayoutMotion(private val scene: SceneState) : Choreographer.FrameCallback {
-    private class Slot(val generation: Int, val parent: Int, var timing: CanvasTiming, var target: Box? = null)
+    private class Slot(
+        val generation: Int, val parent: Int, var timing: CanvasTiming, var target: Box? = null, val once: Boolean = false,
+    )
     private val slots = HashMap<Int, Slot>()
     private val seen = HashSet<Int>()
     private val before = HashMap<Int, Box>()
     private val dirty = HashSet<Int>()
     private val active = HashSet<Int>()
+    private val landed = ArrayList<Int>(0)
     private val scratch = DoubleArray(4)
     private var handle = 0L
     private var scheduled = false
@@ -94,6 +97,18 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
     fun positionMoved(node: SceneNode, oldX: Float, oldY: Float) {
         if (slots.isEmpty() || !slots.containsKey(node.id)) return
         before[node.id] = Box(oldX, oldY, node.width, node.height)
+        dirty.add(node.id)
+    }
+
+    /** Move a box in from another place. One without a layout transition of its own takes this timing once. */
+    fun fly(node: SceneNode, x: Float, y: Float, w: Float, h: Float, timing: CanvasTiming) {
+        val slot = slots.getOrPut(node.id) {
+            scene.markEnclosingRowDirty(node.id)
+            topologyChanged = true
+            Slot(node.generation, node.parentId, timing, once = true)
+        }
+        slot.target = null
+        before[node.id] = Box(x, y, w, h)
         dirty.add(node.id)
     }
 
@@ -170,6 +185,10 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
             for (id in active) slots[id]?.target?.let { observe(id, it, null) }
         }
         sample()
+        if (topologyChanged) {
+            topologyChanged = false
+            scene.rebuildGestureAncestors()
+        }
         invalidate?.invoke()
     }
 
@@ -184,8 +203,11 @@ internal class LayoutMotion(private val scene: SceneState) : Choreographer.Frame
             } else {
                 node?.layoutSample = null
                 iter.remove()
+                if (slots[id]?.once == true) landed.add(id)
             }
         }
+        for (id in landed) remove(id)
+        landed.clear()
         if (active.isNotEmpty() && !scheduled) {
             scheduled = true
             Choreographer.getInstance().postFrameCallback(this)

@@ -633,7 +633,8 @@ pub fn written_ranges(
         }
         // Each dial read once beside them, so a probe that clears the `when` lines reading
         // one doesn't leave it moving no token (`forma-dial-inert` would fail the probe and
-        // drop range diagnostics even on single-entry probes).
+        // drop range diagnostics even on single-entry probes). Only a colour can read a
+        // run-time dial.
         for (k, d) in design.dials.iter().enumerate() {
             let at = |value: String| exact_forma::At {
                 value,
@@ -643,7 +644,11 @@ pub fn written_ranges(
             probe.tokens.push(exact_forma::Token {
                 name: at(format!("{stem}.dial{k}")),
                 kind: None,
-                value: at(d.name.value.clone()),
+                value: at(if d.runtime {
+                    format!("oklch(0.5 0.1 {})", d.name.value)
+                } else {
+                    d.name.value.clone()
+                }),
                 whens: Vec::new(),
                 meta: Vec::new(),
             });

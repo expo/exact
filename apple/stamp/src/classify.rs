@@ -922,6 +922,7 @@ fn classify_plan(
         ("list_placement_unlinked", unlinked_list_placement(plan)),
         ("list_selection_unlinked", unlinked_list_selection(plan)),
         ("split_reader_unlinked", unlinked_split_reader(plan)),
+        ("pane_choice_unlinked", unlinked_pane_choice(plan)),
         ("decorations_unlinked", unlinked_field_decorations(plan)),
         ("atom_faces_unlinked", unlinked_atom_faces(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),

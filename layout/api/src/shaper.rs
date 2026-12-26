@@ -394,6 +394,10 @@ pub trait Shaper {
         self.fallback(&text[target], style, lang)
     }
     fn word_boundaries(&mut self, text: &str, lang: Lang) -> Option<Segmentation>;
+    /// The shaper's own number for a BCP 47 tag. A shaper that keeps none shapes as unspecified.
+    fn language(&mut self, _tag: &str) -> Lang {
+        Lang::default()
+    }
     fn capabilities(&self) -> ShaperCapabilities;
 }
 #[derive(Clone, Debug)]

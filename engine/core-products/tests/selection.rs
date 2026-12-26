@@ -773,7 +773,7 @@ fn responsive_font_inherits_and_follows_viewport_and_reader_settings() {
     let first = admitted.boot(inputs(1), space, "/", 0.).unwrap();
     let carry = first.extract_terminal_carry(&first.snapshot_root_slot_inits(), Default::default());
     let (restored, _, _) = admitted
-        .boot_terminal_with_carry(inputs(2), space, "/", 0., &carry)
+        .boot_terminal_with_carry(inputs(2), space, "/", 0., Default::default(), &carry)
         .unwrap();
     for session in [&first, &restored] {
         assert_eq!(session.core().layout_env(), Some(&env));

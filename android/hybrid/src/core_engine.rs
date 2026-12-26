@@ -129,6 +129,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android node.Audio requires --cfg exact_audio"
     } else if !(native && cfg!(exact_audio_reports)) && native_tables::uses_player_events(plan) {
         "Android video and audio handlers require --cfg exact_native --cfg exact_audio_reports"
+    } else if !cfg!(exact_media_seek) && exact_core_plan::uses_media_seek(plan) {
+        "fastSeek requires --cfg exact_media_seek"
     } else if !(native && cfg!(exact_select_control)) && link::plan_uses_select(plan) {
         "select requires --cfg exact_native --cfg exact_select_control"
     } else if !(native && cfg!(exact_android_toggles)) && exact_core_plan::needs_toggle(plan) {
@@ -161,7 +163,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     {
         "aria-actions requires --cfg exact_native --cfg exact_access_actions"
     } else if !(native && cfg!(exact_date_input)) && needs_date_picker(plan) {
-        "date inputs require --cfg exact_native --cfg exact_date_input"
+        "date and time inputs require --cfg exact_native --cfg exact_date_input"
     } else if let Err(error) =
         link::check_android_commands(plan, cfg!(exact_field_commands), cfg!(exact_list_reveals))
     {
@@ -180,6 +182,9 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android transforms require --cfg exact_native --cfg exact_transforms"
     } else if !(native && cfg!(exact_gradients)) && link::plan_uses_gradient(plan) {
         "Android linear backgrounds require --cfg exact_native --cfg exact_gradients"
+    } else if !(native && cfg!(exact_field_decorations)) && exact_core_plan::field_decorations(plan)
+    {
+        "Android decorations require --cfg exact_native --cfg exact_field_decorations"
     } else if !(native && cfg!(exact_inline_atoms)) && exact_core_plan::atom_faces(plan) {
         "Android atomFaces require --cfg exact_native --cfg exact_inline_atoms"
     } else if !(native && cfg!(exact_atom_press)) && exact_core_plan::atom_press(plan) {
@@ -207,6 +212,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
             cfg!(exact_dynamic_colours),
             native && cfg!(exact_scene_admission),
         )?;
+        link::check_decorations(plan, exact_core_plan::AdmissionHost::AndroidCanvas)?;
         if !(native && cfg!(exact_native_views)) && link::plan_uses_native_views(plan) {
             return Err(
                 "node.NativeView requires --cfg exact_native --cfg exact_native_views".into(),

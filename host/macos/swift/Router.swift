@@ -29,6 +29,7 @@ final class AppRouteRoots {
       owner === macInputWindow(host),
       owner.firstResponder === owner || owner.firstResponder === host
     else { return }
+    if enterMacPage(host, focus.page.id, focus.target.id) { return }
     host.focusMacNodeById(focus.target.id, notifyEngine: false)
   }
 
@@ -75,6 +76,10 @@ final class AppRouteRoots {
       if host.fieldFocus?.node == target { host.fieldFocus = nil }
       coveredFocus[page] = (page: (page, parent.generation), target: (target, node.generation))
     }
+    let left = { before.contains($0) && self.coveredFocus[$0] != nil }
+    if let page = macPaneSuccessor(entries, visible, left), let node = snapshot.node(page) {
+      returning = (page: (page, node.generation), target: (page, node.generation))
+    }
     host.routeOwners.retainMounted(snapshot)
     let next = Set(entries.map(\.node).filter { $0 != 0 })
     let changed = nodes.symmetricDifference(next)
@@ -106,7 +111,9 @@ final class AppRouteRoots {
       if e.modal_group == 0 {
         // On collapse, a retained detail covers the page before it in the same column.
         let key = SlotKey(outlet: e.outlet, column: e.column)
-        if let page = columns.updateValue(e.node, forKey: key), nodes.contains(e.node) {
+        if macPaneHidden(e) {
+          covering(e.node)
+        } else if let page = columns.updateValue(e.node, forKey: key), nodes.contains(e.node) {
           covering(page)
         }
         if e.column != 3 {

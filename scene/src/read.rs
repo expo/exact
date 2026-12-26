@@ -69,6 +69,11 @@ impl Snapshot {
         self.items.len()
     }
 
+    /// The node at a place in the store, whose order has no meaning.
+    pub fn item_at(&self, place: usize) -> Option<&Item> {
+        self.items.at(place)
+    }
+
     pub fn item(&self, node: u32) -> Option<&Item> {
         self.items.get(&node)
     }
@@ -942,7 +947,7 @@ impl Node {
 impl Snapshot {
     /// A drawing reader without a platform palette stops before projecting the snapshot.
     pub fn require_literal_colours(&self, reader: &str) -> Refusal {
-        let mut rows = self.sides.colour_roles.values();
+        let mut rows = self.sides.sparse.colour_roles.values();
         rows.find_map(|(row, _)| row.refusal(reader)).map_or(Ok(()), Err)
     }
 }
