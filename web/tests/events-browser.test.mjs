@@ -204,8 +204,9 @@ test('wheel actions preserve units and only a mounted, zoomed editor asks before
 const picture = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 /** Publishes the app for release and for development, and checks the page of each.
- * In Chromium the check must refuse the release page with each seeded fault. */
-async function published(contract, check, implementation, seeds = [], {module = 'modules/web/index.mjs', init, grants = []} = {}) {
+ * In Chromium the check must refuse the release page with each seeded fault.
+ * `host` is a page that embeds the release build. */
+async function published(contract, check, implementation, seeds = [], {module = 'modules/web/index.mjs', init, grants = [], host} = {}) {
   const app = mkdtempSync(join(tmpdir(), 'exact-field-events-'));
   let owned;
   try {
@@ -220,7 +221,7 @@ async function published(contract, check, implementation, seeds = [], {module = 
     writeFileSync(join(app, 'app.contract'), contract);
     writeFileSync(join(app, 'a.pdf'), 'x');
     owned = await suiteBrowser(engine);
-    const sites = await Promise.all([[], ['--dev']].map(async flags => {
+    const sites = await Promise.all((host ? [['--embed']] : [[], ['--dev']]).map(async flags => {
       const site = join(app, `site${flags}`);
       const build = Bun.spawn([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, ...flags],
         {stdout: 'pipe', stderr: 'pipe'});
@@ -229,6 +230,7 @@ async function published(contract, check, implementation, seeds = [], {module = 
       return site;
     }));
     // The pages share one clipboard, so they take turns.
+    const entry = host ? '/index.js' : '/index.html';
     const visit = async (site, seed) => {
       const context = await owned.newContext(
         engine === 'chromium' ? {permissions: ['clipboard-read', 'clipboard-write']} : {});
@@ -238,9 +240,11 @@ async function published(contract, check, implementation, seeds = [], {module = 
       if (init) await page.addInitScript(init);
       await page.route('https://app.test/**', route => {
         const {pathname} = new URL(route.request().url());
-        const path = join(site, pathname === '/' ? 'index.html' : pathname);
-        if (!seed || pathname !== '/') return route.fulfill({path});
-        return route.fulfill({contentType: 'text/html', body: replaceOnce(readFileSync(path, 'utf8'), ...seed)});
+        if (host && pathname === '/') return route.fulfill({contentType: 'text/html', body: host});
+        const name = pathname === '/' ? '/index.html' : pathname, path = join(site, name);
+        if (!seed || name !== entry) return route.fulfill({path});
+        const contentType = host ? 'text/javascript' : 'text/html';
+        return route.fulfill({contentType, body: replaceOnce(readFileSync(path, 'utf8'), ...seed)});
       });
       try {
         await page.goto('https://app.test/');
@@ -250,7 +254,7 @@ async function published(contract, check, implementation, seeds = [], {module = 
     };
     for (const site of sites) await visit(site);
     for (const seed of engine === 'chromium' ? seeds : []) {
-      expect(readFileSync(join(sites[0], 'index.html'), 'utf8').split(seed[0]), seed[0]).toHaveLength(2);
+      expect(readFileSync(join(sites[0], entry), 'utf8').split(seed[0]), seed[0]).toHaveLength(2);
       expect(await visit(sites[0], seed).then(() => 'accepted', () => 'refused'), seed[0]).toBe('refused');
     }
   } finally {
@@ -454,7 +458,7 @@ component App:
     log = ""
   view:
     column gap=8:
-      column testId="outer" padding=12 dropAccept="Image/*, .CSV" dragenter=note("+outer") dragleave=note("-outer") drop=got("outer"):
+      column testId="outer" padding=12 dropAccept=" Image/*, .CSV" dragenter=note("+outer") dragleave=note("-outer") drop=got("outer"):
         text "Pictures and tables" testId="edge"
         column testId="inner" dropAccept="application/pdf" dragenter=note("+inner") dragleave=note("-inner") drop=got("inner"):
           text "Documents"
@@ -529,11 +533,38 @@ component App:
     ['if (taker && !dropFits(e, taker)) taker = null;', ''],
     ['(e._drop??=n)===n&&', ''],
     [' || !drop && !type', ''],
-    ["e.target.closest?.('input,textarea,[contenteditable]') ? [] :", ''],
+    ["(e.target.closest ? e.target : e.target.parentElement).closest('input,textarea,[contenteditable]') ? [] :", ''],
     ['.filter(token => !dropTexts.includes(token))', ''],
     ["e.composedPath()[0].closest?.('input[type=file]')", 'false'],
     ["e.dataTransfer.dropEffect = 'none';", ''],
   ]);
+}, 60000);
+
+test('an embedded app leaves the files that are dropped outside it to its page', async () => {
+  await published(`component App:
+  state got = false
+  action take:
+    got = true
+  view:
+    column:
+      column testId="zone" drop=take:
+        text "Zone"
+      text (got ? "Taken" : "Empty") testId="beside"
+`, async page => {
+    const cancelled = selector => page.locator(selector).evaluate(node => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(['abc'], 'a.png', {type: 'image/png'}));
+      const event = new DragEvent('drop', {bubbles: true, cancelable: true, composed: true, dataTransfer});
+      node.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    await page.getByText('Empty').waitFor();
+    expect(await cancelled('[data-testid=beside]')).toBe(true);
+    expect(await cancelled('#page')).toBe(false);
+    expect(await cancelled('[data-testid=zone]')).toBe(true);
+    await page.getByText('Taken').waitFor();
+  }, null, [['(r === document.body ? window : r)', 'window']], {host: `<p id=page>Page</p><div id=app></div>
+    <script type=module>import {mount} from "/index.js"; mount(document.getElementById("app"), {});</script>`});
 }, 60000);
 
 test('a file dropped where no target takes it leaves the page open', async () => {

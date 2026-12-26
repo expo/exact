@@ -1,7 +1,7 @@
-const dropAccepts = n => (n.dataset.exactDrop ?? 'files').toLowerCase().split(/[\s,]+/);
+const dropAccepts = n => (n.dataset.exactDrop ?? 'files').toLowerCase().match(/[^\s,]+/g);
 /*text{*/const dropTexts = ['text/plain', 'text/uri-list'];
 // A text field keeps the text that is dragged over it.
-const dropText = (e, n) => e.target.closest?.('input,textarea,[contenteditable]') ? [] :
+const dropText = (e, n) => (e.target.closest ? e.target : e.target.parentElement).closest('input,textarea,[contenteditable]') ? [] :
   dropAccepts(n).filter(token => dropTexts.includes(token) && e.dataTransfer.types.includes(token));
 /*}else{*//*}text*/
 // During a drag the browser tells the types of the files and not their names, so the drop checks an ending.

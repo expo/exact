@@ -15,6 +15,7 @@ pub(crate) struct DropTokens {
 
 /// A type of the app needs a drag that starts in the app, and the web refuses `draggable`.
 fn own(token: &str) -> bool {
+    let token = token.to_ascii_lowercase();
     token.starts_with("x-exact/") && token != "x-exact/file"
 }
 

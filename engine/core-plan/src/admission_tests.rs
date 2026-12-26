@@ -1073,6 +1073,8 @@ fn a_native_drop_target_takes_one_type_of_the_app() {
     for (accepted, gap) in [
         ("x-exact/card", None),
         ("x-exact/card, x-exact/note", Some(&1)),
+        ("x-exact/card ", Some(&1)),
+        ("X-Exact/card", Some(&1)),
         ("files", Some(&1)),
         ("image/*, .csv", Some(&1)),
     ] {

@@ -334,7 +334,7 @@ fn llp1223_multifile_check_and_machine_fixes() {
         }
     }
 
-    // Case 4: a dropped file is a record, and its path is read where a string belongs.
+    // Case 3b: a dropped file is a record, and its path is read where a string belongs.
     let app4_path = dir.join("app4.contract");
     let paths = [
         ("paths = e.files", "paths = e.files.map(f => f.path)"),

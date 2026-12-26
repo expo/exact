@@ -962,7 +962,7 @@ component App:
     column padding=24 dropAccept="image/*, .csv" dragenter=enter dragleave=leave drop=receive:
       text (over ? "Drop it here" : "Drag pictures or tables here")
       for file in got key=file.path:
-        text `${file.name}, ${file.size} bytes`
+        text `${file.name}: ${file.size} B`
 ```
 
 An action that reads the files needs a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). The other words in `dropAccept` are `files` for any file, and `text/plain` and `text/uri-list` for text and links, whose data arrives in `e.items`. The web refuses `dragover` and the types of your own app. The other hosts refuse lists and take one type of your app.

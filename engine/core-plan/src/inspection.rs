@@ -815,7 +815,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     // Only the web takes a list, or a type that the app did not name.
                     Some(b) => (!b
                         .direct_text(p)
-                        .is_some_and(|t| t.starts_with("x-exact/") && !t.contains(',')))
+                        .is_some_and(|t| t.starts_with("x-exact/") && !t.contains([',', ' '])))
                     .then_some("value.prop.dropAccept"),
                 },
                 #[cfg(not(exact_core_no_std))]

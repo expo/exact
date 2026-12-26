@@ -339,6 +339,10 @@ fn event_payloads_of_a_drop_follow_the_types_its_target_names() {
             r#" dropAccept="text/plain, x-exact/card" drop=receive"#,
             "can carry `x-exact/card`",
         ),
+        (
+            r#" dropAccept="X-Exact/card" drop=receive"#,
+            "can carry `X-Exact/card`",
+        ),
         (r#" dropAccept="csv" drop=receive"#, "cannot name `csv`"),
         (r#" dropAccept="image/*," drop=receive"#, "cannot name ``"),
     ] {

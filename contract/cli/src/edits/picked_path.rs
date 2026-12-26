@@ -16,7 +16,7 @@ pub(super) fn picked_path_fix(
     // An assignment is reported at its target.
     let (start, end) = if error.id == "type-assign" {
         let value = end + text[end..].find('=')? + 1;
-        (value, value + text[value..].find('\n')?)
+        (value, value + text[value..].lines().next()?.len())
     } else {
         (start, end)
     };
