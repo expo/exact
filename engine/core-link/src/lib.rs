@@ -682,10 +682,10 @@ fn link_product<const EMIT: bool>(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
-            || (android || apple) && (plan_uses_element_scroll(p) || leaves_app)
+            || (android || apple)
+                && (plan_uses_element_scroll(p) || leaves_app || has("command.fastSeek"))
             || apple
                 && [
-                    "command.fastSeek",
                     "command.requestPictureInPicture",
                     "command.exitPictureInPicture",
                     "send.commitTextRange",

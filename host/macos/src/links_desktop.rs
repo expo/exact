@@ -525,17 +525,23 @@ struct MacVideoSeek {{
     swift_sources!(swift; selected.surfaces => ["extension SessionView {\n", &surfaces, "}\n"]);
     if selected.worlds {
         hooks! { swift, selected.surfaces;
-            @MainActor "makeAppWorldView() -> MacWorldView" => ["{ SurfaceView(frame: .zero) }"], "MacWorldView(frame: .zero)";
-            @MainActor "attachMacSurface(_ view: MacWorldView, _ host: SessionView, _ id: UInt32)" =>
-                "(view as? SurfaceView)?.attach(to: host, id)";
+            @MainActor "makeAppWorldView(_ id: UInt32, _ snapshot: Snapshot) -> MacWorldView" => [r#"{
+  drawsSurface(worldSurface(snapshot.row(id, .site)))
+    ? SurfaceView(frame: .zero) : MacWorldView(frame: .zero)
+}"#], "MacWorldView(frame: .zero)";
+            @MainActor "attachMacSurface(_ view: MacWorldView, _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot)" => [r#"{
+  guard let view = view as? SurfaceView else { return }
+  view.attach(to: host, id)
+  view.setAccessibilityLabel(snapshot.name(id))
+}"#];
             @MainActor "turnMacSurfaces(_ host: SessionView)" =>
                 "for view in host.views.values { (view as? SurfaceView)?.turned() }";
         }
     }
     hooks! { swift, selected.worlds;
         @inline(__always) "isWorldSceneKind(_ kind: UInt32) -> Bool" => ["{ kind == SceneKind.canvas.rawValue }"], "false";
-        @MainActor "makeMacWorldView() -> NSView" =>
-            ["{ makeAppWorldView() }"], "SceneBoxView(nodeId: 0, frame: .zero)";
+        @MainActor "makeMacWorldView(_ id: UInt32, _ snapshot: Snapshot) -> NSView" =>
+            ["{ makeAppWorldView(id, snapshot) }"], "SceneBoxView(nodeId: 0, frame: .zero)";
         @MainActor "isMacWorldView(_ view: NSView) -> Bool" => ["{ view is MacWorldView }"], "false";
         @MainActor "configureMacWorldView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?) -> Bool" => [r#"{
   guard let wv = view as? MacWorldView else { return false }
@@ -545,7 +551,6 @@ struct MacVideoSeek {{
       return true
     }
     wv.surfaceName = surface
-    attachMacSurface(wv, host, id)
     wv.onRecord = { [weak host] json in
       guard let host, let s = host.session else { return }
       let ok = Array(surface.utf8).withUnsafeBufferPointer { np in
@@ -557,6 +562,7 @@ struct MacVideoSeek {{
     }
     wv.onRefusal = { msg in fputs("exact-macos world refusal: \(msg)\n", stderr) }
   }
+  attachMacSurface(wv, host, id, snapshot)
   if wv.window != nil { wv.mountIfNeeded() }
   if let testId { wv.setAccessibilityIdentifier(testId) }
   return true

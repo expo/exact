@@ -134,7 +134,7 @@ cargo run --locked -p exact-apple-tool --bin exact-apple-tool -- build simulator
 | `new(cx)` | Once each time the canvas is mounted. There is no GPU yet. |
 | `device(gpu)` | Before the first `draw`, and again after the system takes the GPU away. Make every buffer and texture here. |
 | `args(args, cx)` | Before the first `draw`, and when an argument changed. Values that changed again before a frame are skipped. |
-| `input(input, cx)` | For each pointer event, key, focus change and message. |
+| `input(input, cx)` | For each pointer event, wheel or pinch step, key, focus change and message. |
 | `draw(view, gpu)` | Once after new arguments, an input, a resize or a wake, and when the last `draw` asked for it. |
 
 `draw` returns `Next::Rest` to wait for the next event, `Next::At(time)` to draw at a time on
@@ -264,7 +264,27 @@ character into a bitmap. Exact does not supply one yet.
 `Err(Full)` for one more. Keep large data, such as a terminal's output, in your crate, and send
 small events such as a new title or an ended session.
 
-A surface hears one pointer, physical keys and focus.
+## Hear fingers, the mouse and keys
+
+| `Input` | What it says |
+|---|---|
+| `Pointer(p)` | A finger or the mouse: `p.phase`, `p.at` in points, `p.contact` for each finger, `p.button` and `p.modifiers`. The mouse also sends `Hover` while no button is down, and `Leave`. |
+| `Wheel(w)` | Points to scroll by in `w.delta`. `w.precise` tells a trackpad from a wheel with steps, and `w.momentum` marks a scroll that runs out by itself on a Mac. |
+| `Pinch(p)` | Two fingers: multiply your zoom by `p.scale`, around `p.at`. The fingers' own contacts end with `Cancel`. |
+| `Key(k)` | A physical key. |
+| `Focus(on)` | Whether the window takes input. |
+
+Wheel and pinch steps that come before a frame arrive as one, with their sum or product. Every
+contact ends with `Up` or `Cancel`.
+
+A gesture that starts on the canvas is yours, also inside a page that scrolls. To leave scrolls up
+and down to the page, write `touch-action="pan-y"` on the `canvas`; `pan-x` leaves the ones to the
+sides, and `auto` both.
+
+## Say what the picture shows
+
+A screen reader reads the canvas's `aria-label`, then the text that you gave last with
+`cx.describe("Level 40 %")`.
 
 Mount one of these canvases at a time. Two at once have not been measured.
 
@@ -286,7 +306,8 @@ fn a_new_level_moves_the_bar_once() {
 }
 ```
 
-`stage.message()` takes the oldest message that the surface sent. Call `stage.lose()` to check
+`stage.message()` takes the oldest message that the surface sent, and `stage.description()` its last
+described text. Call `stage.lose()` to check
 that `device` makes everything again.
 
 ## When the build refuses
