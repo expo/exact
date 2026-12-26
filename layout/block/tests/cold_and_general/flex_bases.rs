@@ -313,3 +313,41 @@ fn a_maximum_that_the_base_reaches_leaves_the_minimum_out() {
         ],
     );
 }
+
+/// The first item's content is exactly as wide as its maximum, so it takes part in the shares of a
+/// free space of a few 1/64px (CSS Flexbox 1 §9.7), and another item gets what rounds to nothing for it.
+#[test]
+fn an_item_exactly_at_its_maximum_takes_part_in_a_few_units() {
+    let unit = 1. / 64.;
+    for (grow, free, shares) in [(1., 1., [1., 0.]), (1., 2., [1., 1.]), (0.25, 3., [1., 1.])] {
+        let item = |least: f32, most: LengthValue| {
+            let mut item = style(Display::Flex);
+            item.flex_grow = grow;
+            item.min_size[0] = px(least);
+            item.max_size[0] = most;
+            node(item, vec![text(style(Display::Block))])
+        };
+        let mut row = style(Display::Flex);
+        row.size[0] = px(600. + free * unit);
+        let items = vec![
+            item(20., px(200.)),
+            item(20., LengthValue::Auto),
+            item(20., LengthValue::Auto),
+        ];
+        let [second, third] = shares.map(|share| 200. + share * unit);
+        let at = 200. + second;
+        assert_boxes(
+            node(style(Display::Block), vec![node(row, items)]),
+            &[
+                [0., 0., 320., 16.],
+                [0., 0., 600. + free * unit, 16.],
+                [0., 0., 200., 16.],
+                [0., 0., 200., 16.],
+                [200., 0., second, 16.],
+                [0., 0., 200., 16.],
+                [at, 0., third, 16.],
+                [0., 0., 200., 16.],
+            ],
+        );
+    }
+}

@@ -112,8 +112,14 @@ pub(super) fn solve_simple_flex(
         info = reordered.get_or_init(|| NodeInfo { children, ..*info });
         (allowed, again) = (allowed | ALLOW_ORDER, false);
     };
-    let Some((mut sole_flex, visible_kids, abs_count, has_container, any_explicit_flex_basis)) =
-        valid
+    let Some((
+        mut sole_flex,
+        visible_kids,
+        abs_count,
+        has_container,
+        has_image,
+        any_explicit_flex_basis,
+    )) = valid
     else {
         cold.note_misfit(node);
         return None;
@@ -220,6 +226,7 @@ pub(super) fn solve_simple_flex(
         sole_flex,
         abs_count,
         reads_height: info.hints.intrinsic_depends_on_block != 0,
+        has_image,
     };
     let obs_mark = cold.obs_mark();
     macro_rules! run_buf {

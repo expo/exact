@@ -1219,9 +1219,7 @@ impl SimpleTree {
                         && (s.size[0].is_auto_or_intrinsic()
                             || s.size[0].reads_basis(calc)
                             || s.has_intrinsic_bounds(0)
-                            || s.flex_basis != LengthValue::Auto
-                            // The least width that a row shrinks it to follows its height.
-                            || s.flex_shrink != 0. && s.automatic_content_minimum(0))
+                            || s.flex_basis != LengthValue::Auto)
                         && (s.size[1] == LengthValue::Auto || deps.reads_basis(1, false))
                     || (matches!(s.display, Display::Flex | Display::InlineFlex)
                         && s.flex_direction.is_column()

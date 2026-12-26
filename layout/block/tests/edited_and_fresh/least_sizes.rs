@@ -136,3 +136,25 @@ fn a_row_follows_the_longest_word_of_a_label_in_a_button() {
         assert_fresh(node(sized(px(105.), LengthValue::Auto), vec![row]), &edits);
     }
 }
+
+/// The inner column is as tall as its vertical item, 45px, and does not shrink below that.
+#[test]
+fn a_column_adds_up_the_heights_of_vertical_items() {
+    let mut vertical = sized(px(45.), px(20.));
+    vertical.writing.mode = WritingMode::VerticalRl;
+    vertical.min_size[1] = px(0.);
+    vertical.flex_grow = 1.;
+    let growing = BoxStyle {
+        flex_grow: 1.,
+        ..column()
+    };
+    let held = BoxStyle {
+        size: [LengthValue::Auto, px(60.)],
+        ..column()
+    };
+    let half = sized(LengthValue::Auto, LengthValue::Percent(0.5));
+    let growing = node(growing, vec![node(vertical, vec![])]);
+    let root = block(vec![node(held, vec![node(half, vec![]), growing])]);
+    let page = |width| Edit::Style(0, sized(px(width), LengthValue::Auto));
+    assert_fresh(root, &[page(300.), page(200.)]);
+}
