@@ -298,9 +298,9 @@ class Shown:
 
 
 def scales(shown):
-    """One new size for each scale, whose pixels are the monitor's, and presses in the right one."""
+    """One new size for each scale, whose pixels are the monitor's, and presses at the right point."""
     shell = shown.shell
-    for scale in (1.0, 1.25, 1.5, 2.0, 1.25):
+    for scale in (1.0, 2.0, 1.5, 1.25):
         since = shown.now()
         shell.scale(scale)
         size = tuple(int(side * scale + 0.5) for side in (WIDTH, HEIGHT))
@@ -308,8 +308,8 @@ def scales(shown):
         shown.point((left + 41.5) / scale, (top + 25.5) / scale)
         shell.press()
         pressed = until("press", lambda: shown.told(since, "pressed"))[0]
-        at = [int(float(point) * scale) for point in pressed.split()[1:]]
-        assert at == [41, 25], (scale, pressed)
+        off = [float(point) * scale - at for point, at in zip(pressed.split()[1:], (41.5, 25.5))]
+        assert max(map(abs, off)) < 0.2, (scale, pressed)
         # The wheel moves the page under the canvas to another part of a pixel.
         shown.point((left + 41.5) / scale, (top + size[1]) / scale + 20)
         for steps in (1, -1):
