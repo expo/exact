@@ -3,7 +3,8 @@
 mod support;
 
 use exact_engine_api::{Site, Source};
-use exact_session::{authored::Sources, edit::locate_record, Hosts};
+use exact_op::{Arg, Request};
+use exact_session::{authored::Sources, cli, edit::locate_record, Hosts};
 use exact_session_host::{
     revision, revision_of, About, Answer, Answered, Applied, Diagnostic, Host, Record, Revisions,
     SiteRead, StagedStyle, StyleAccepted,
@@ -154,6 +155,19 @@ fn exact(app: &Path, words: &[&str]) -> Value {
     answer
 }
 
+/// The command line names no second page of a host, so a test asks for `web#detail` directly.
+fn request(verb: &'static str, host: &'static str, target: Option<&str>, app: &Path) -> Request {
+    Request {
+        verb,
+        host: Some(host),
+        target: target.map(str::to_owned),
+        flags: [("handle", false), ("live", false)].into(),
+        args: [("point", None)].into(),
+        argv: vec![],
+        cwd: app.canonicalize().unwrap(),
+    }
+}
+
 #[test]
 fn a_host_inspects_and_edits_the_file_its_target_selects() {
     let scratch = Scratch::new("platform-files");
@@ -227,6 +241,27 @@ fn a_host_inspects_and_edits_the_file_its_target_selects() {
         found["result"]["declaration"]["file"],
         "sections.web.contract"
     );
+    // A second page of a host is asked as the first one is.
+    cli::open(&request("open", "web#detail", Some("/"), app));
+    let place = Some("sections.web.contract:6");
+    let found = cli::lookup(&request("lookup", "web#detail", place, app));
+    assert_eq!(
+        found.result["declaration"]["file"], "sections.web.contract",
+        "{:?}",
+        found.findings
+    );
+    let mut point = request("select", "web#detail", None, app);
+    point.args.insert("point", Some(Arg::String("1".into())));
+    for (outcome, reason) in [
+        (cli::select(&point), "two finite CSS pixel coordinates"),
+        (
+            cli::inspect(&request("inspect", "ios#2", None, app)),
+            "give a test id on ios",
+        ),
+    ] {
+        let found = format!("{:?}", outcome.findings);
+        assert!(found.contains(reason), "{found}");
+    }
     for (host, value) in [("ios", "#112233"), ("web", "#445566")] {
         exact(app, &["set-token", host, "ink", "--value", value]);
         assert!(read("app.forma").contains(value));

@@ -437,7 +437,8 @@ impl CompileSession {
     /// Check `src` at `path` under this session's workspace policy, overlays, and Layer 1 cache
     /// (`LLP 1238.001`, `LLP 1243.003` D3).
     pub fn check_path_source(&mut self, path: &Path, src: &str) -> CheckReport {
-        self.check_path_source_for_target(path, src, None)
+        let target = self.target.clone();
+        self.check_path_source_for_target(path, src, target.as_deref())
     }
 
     /// Check the same page answers as the target's subsequent admission.

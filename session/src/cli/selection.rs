@@ -143,7 +143,7 @@ pub(super) fn subject(r: &Request, client: &Client) -> Result<Subject, Diagnosti
     if let Some(target) = &r.target {
         return Ok(Subject::named(target));
     }
-    if r.host == Some("ios") {
+    if r.host.is_some_and(crate::is_ios) {
         return Err(explained(ids::SESSION_NO_TARGET, "give a test id on ios"));
     }
     match ask_selection(r, client, Query::Current)? {
@@ -184,7 +184,7 @@ fn target_query(request: &Request) -> Result<(String, Target), Diagnostic> {
             };
             Ok((name.into(), target))
         }
-        (None, Some(point)) if request.host == Some("web") => {
+        (None, Some(point)) if request.host.is_some_and(crate::is_web) => {
             let parsed = point.split_once(',').and_then(|(x, y)| {
                 let x: f64 = x.trim().parse().ok()?;
                 let y: f64 = y.trim().parse().ok()?;

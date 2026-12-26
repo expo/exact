@@ -207,6 +207,7 @@ fn position(place: &str) -> Option<SourcePosition> {
 fn web_lookup(
     r: &Request,
     client: &Client,
+    host: &str,
     mut at: SourcePosition,
 ) -> Result<Option<Located>, Diagnostic> {
     let revision = || selection::sources(r).map_err(failure);
@@ -238,7 +239,7 @@ fn web_lookup(
         Ok((col, table, sources))
     })();
     let (col, table, sources) = local.or_else(|refused| {
-        on(client, "web", Record::Revisions)?;
+        on(client, host, Record::Revisions)?;
         Err(refused)
     })?;
     let declared = table.nodes_at(&at.file, at.line, col);
@@ -248,7 +249,7 @@ fn web_lookup(
         sites: sites.clone(),
         source_revision: sources.revision().into(),
     };
-    match on(client, "web", mounted)? {
+    match on(client, host, mounted)? {
         Hosted::Located(located) => Ok(located),
         Hosted::Mounted(nodes) => Ok(declared.first().map(|(_, at)| Located {
             file: at.path.clone(),
@@ -281,7 +282,7 @@ pub fn lookup(request: &Request) -> Outcome {
             ))
         };
         let located = match r.host {
-            Some("web") => web_lookup(r, client, at)?,
+            Some(host) if crate::is_web(host) => web_lookup(r, client, host, at)?,
             Some(host) => {
                 let source_revision = if crate::is_ios(host) && at.col.is_none() {
                     let local = (|| {
