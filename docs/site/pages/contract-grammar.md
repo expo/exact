@@ -1677,7 +1677,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `close`, `cancel` | `dialog` | | | All five |
-| `close` | `iframe` | | | macOS and Windows with a local document, `sandbox="allow-scripts"` and a `message` handler. |
+| `close` | `iframe` | | | macOS, Windows and Linux with a local document, `sandbox="allow-scripts"` and a `message` handler. |
 | `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS |
 | `toggle` | A `details` with `open` | | `ToggleEvent` | Web, iOS, macOS, Linux |
 | `navigate` | The root with `navigationKey` | `location: string` (optional; no call-site arguments) | | All five |
