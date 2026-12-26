@@ -201,7 +201,7 @@ final class ScrollDragsTest {
         var left = listening();
         left.drag(40);
         left.canvas.detachForTest();
-        left.expect("start", "end 0,0.0,0.0,20.0,0");
+        left.expect("start", "end 0,0.0,0.0,20.0,0", "rest");
 
         var gone = listening();
         gone.drag(40);
