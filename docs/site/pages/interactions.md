@@ -97,7 +97,7 @@ component App:
 
 The web, macOS, Linux and Windows accept the attribute on a `list` or `scroll`, and it has no effect there.
 
-On iOS, a `textarea` can take the attribute itself. `exact check` refuses it on a `textarea` for every other host. For Android, omit it there and call `blur()` from a Done button.
+On iOS, a `textarea` can take the attribute itself. The web accepts it there too, without effect: the browser moves its own keyboard. `exact check` refuses it on a `textarea` for every other host. For Android, omit it there and call `blur()` from a Done button.
 
 ## Keyboard
 
