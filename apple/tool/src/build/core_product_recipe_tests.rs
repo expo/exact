@@ -1220,3 +1220,21 @@ fn only_a_text_with_a_popover_links_its_layout() {
         assert_eq!(has, linked, "{source}");
     }
 }
+
+#[test]
+fn only_a_button_that_stacks_two_texts_selects_the_layout_of_a_subtitle() {
+    for (direction, stacks) in [("row", false), ("column", true)] {
+        let app = contract::compile(&format!(
+            "component App:\n  view:\n    button flex-direction=\"{direction}\":\n      text \"Good\"\n      text \"10 minutes\"\n"
+        ))
+        .unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.config.button_subtitles = exact_core_plan::button_subtitles(&app);
+        let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_button_subtitles")),
+            stacks
+        );
+    }
+}
