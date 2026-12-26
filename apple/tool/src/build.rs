@@ -1337,8 +1337,7 @@ fn build_at(
                 || media
                 || own.config.sounds
                 || !hooks.app_fonts.is_empty()
-                || manifest.json.get("assets").is_some()
-                || manifest.json.pointer("/widgets/0").is_some()
+                || images::declared(&manifest)
                 || selection::drag_assets(&plan)
                 || exact_module_schema::local::maps::has_layers(&plan),
         )?;
