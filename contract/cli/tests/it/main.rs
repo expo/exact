@@ -79,6 +79,7 @@ mod forma_rows_bound;
 mod forma_rows_check;
 mod forma_rows_shorthand;
 mod forma_rows_style;
+mod forma_runtime_dial;
 mod forma_scheme;
 mod forma_scrub_fold;
 mod forma_serve;
