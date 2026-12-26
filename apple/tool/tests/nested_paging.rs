@@ -146,6 +146,7 @@ fn a_followed_reveal_answers_once_when_every_scroll_view_is_done() -> Result<()>
     ]);
     for source in [
         "apple/scene/RevealResults.swift",
+        "apple/reveal/RevealOffset.swift",
         "apple/swift/Reveal.swift",
         "apple/swift/RevealFollowing.swift",
         "apple/tool/tests/nested_paging/RevealEnds.swift",

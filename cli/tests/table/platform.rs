@@ -476,3 +476,37 @@ Frame():
     assert!(html.contains("wide") && !html.contains("narrow"), "{html}");
     assert!(guarded == web, "{html}");
 }
+
+#[test]
+fn a_native_host_says_what_a_drag_does_to_a_press_when_it_refuses_cancel_press() {
+    let source = r#"component App:
+  state result = ""
+  action show:
+    result = "Answer"
+  action grade:
+    result = "Good"
+  view:
+    column gesture="swipe(right, cancel-press=knee)" swiperight=grade:
+      button "Show" press=show
+      text result
+"#;
+    let files = [("app.contract", source.as_bytes())];
+    for (host, does) in [
+        (
+            "ios",
+            "On iOS a swipe cancels the press when it runs its handler.",
+        ),
+        ("macos", "after a few pixels"),
+        ("android", "after a few pixels"),
+        ("linux", "after a few pixels"),
+    ] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        let key = "prop.gesture.cancel-press";
+        assert_eq!(finding_sites(&out, key), [("app.contract", 8)], "{host}");
+        let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
+        assert!(
+            hint.starts_with("Omit `cancel-press`.") && hint.contains(does),
+            "{host}: {hint}"
+        );
+    }
+}

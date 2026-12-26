@@ -78,8 +78,7 @@ private func measurementSlice(
 ) -> String {
   let (start, len) = (Int(offset), Int(count))
   guard len > 0, start >= 0, start + len <= bytes.count else { return "" }
-  let raw = String(
-    decoding: UnsafeBufferPointer(rebasing: bytes[start..<(start + len)]), as: UTF8.self)
+  let raw = String(decoding: bytes[start..<(start + len)], as: UTF8.self)
   return raw == "normal" ? "" : raw
 }
 
@@ -161,9 +160,7 @@ private func parseFontTagEntries(_ css: String) -> [(String, String)] {
 
 func measurementText(_ run: ExactSceneMeasureRun, _ bytes: UnsafeBufferPointer<UInt8>) -> String {
   String(
-    decoding: UnsafeBufferPointer(
-      rebasing: bytes[Int(run.text_offset)..<Int(run.text_offset + run.text_count)]),
-    as: UTF8.self)
+    decoding: bytes[Int(run.text_offset)..<Int(run.text_offset + run.text_count)], as: UTF8.self)
 }
 
 final class StyledTextMeasurer {

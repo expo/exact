@@ -62,7 +62,7 @@ pub use exact_core_data::{
 };
 pub use exact_core_eval::{untyped, ReadSite, Trap};
 #[cfg(not(exact_core_no_std))]
-pub use paint::parse_keyframe_animation;
+pub use paint::{named_animations, parse_keyframe_animation};
 mod field;
 pub mod icons;
 pub use field::style_refusal;
@@ -135,9 +135,9 @@ pub use queries::{
     dialog_commands_required, direct_dialog_commands_required, document_command,
     document_commands_required, frame_command, haptic_commands_required, has_app_sources,
     hears_paste, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
-    open_url_required, paste_html_required, root_font_command_required, share_html_required,
-    share_required, shares_stream, shares_streams, sounds_required, surface_resource_reads,
-    uses_range_frame, FRAME_EVENTS,
+    open_url_required, paste_html_required, root_font_command_required, route_sheets,
+    share_html_required, share_required, shares_stream, shares_streams, sounds_required,
+    surface_resource_reads, uses_range_frame, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -154,10 +154,11 @@ pub use runs::{any_run, pads_runs, run_binds, symbol_runs};
 pub use sites::literal_text;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, cuts_middle,
-    enclosing_row, file_inputs, follows_box_around, gaps_lines, handles, hosts_spinbutton,
-    keyboard_dismissal, mount_parents, needs_clips, needs_date_picker, needs_slider_text,
-    needs_switch, needs_toggle, node_bindings, own_spinbutton, permanent_title, plain_line,
-    range_input, range_inputs, shrinks_one_line, sizing_titles, BindingKey, Site,
+    disclosures, enclosing_row, file_inputs, follows_box_around, gaps_lines, handles,
+    hosts_spinbutton, is_own_spinbutton, keyboard_dismissal, mount_parents, needs_clips,
+    needs_date_picker, needs_slider_text, needs_switch, needs_toggle, node_bindings,
+    own_spinbutton, permanent_title, plain_line, range_input, range_inputs, shrinks_one_line,
+    sizing_titles, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -798,7 +799,7 @@ impl Links {
             }
             support::lookup_for(key, uikit, host)
                 .filter(|rule| {
-                    (canvas_styles || !matches!(key, "style.rotate" | "style.rotate_axis" | "style.background_image" | "style.layout_transition"))
+                    (canvas_styles || host == AdmissionHost::Gtk && matches!(key, "style.rotate" | "style.rotate_axis") || !matches!(key, "style.rotate" | "style.rotate_axis" | "style.background_image" | "style.layout_transition"))
                         && (!matches!(rule, Lower::Style(exact_core::style_ir::StylePropId::WRITING_MODE)) || self.native.is_some_and(|n| n.vertical_text))
                         // A terminal cell has one size.
                         && (!cfg!(exact_text_fit) || !terminal || key != "style.fit")
@@ -837,7 +838,7 @@ impl Links {
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" | "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
-                    "command.navigate" | "command.traverseHistory" | "command.stopLoading" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
+                    "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openURL" => url_opener(host, apple, preview),
                     _ => appkit && key.strip_prefix("command.").is_some_and(appkit_command),
                 }))

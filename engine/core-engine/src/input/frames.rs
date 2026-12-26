@@ -38,12 +38,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         value: &str,
         writes: &mut Vec<Write>,
     ) -> Option<Verdict> {
-        if kind != NativeEvent::Navigate {
-            return None;
-        }
+        let read = match kind {
+            NativeEvent::Navigate => report,
+            NativeEvent::Message => message,
+            _ => return None,
+        };
         let session = self.view.scene.session();
         let (slot, _) = self.webview_target(session, target)?;
-        let Some((event, source, record)) = report(value) else {
+        let Some((event, source, record)) = read(value) else {
             return Some(Verdict::AppRefused);
         };
         let listens = |s: &Session<DATA, SELECT>| s.handler(slot, event).is_some();
@@ -54,6 +56,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         Some(self.deliver_action(slot, event, Some(record), writes))
     }
+}
+
+/// The id of the message, the origin that the platform gives, the declared source and the text.
+#[cfg(all(exact_native, exact_android_frames))]
+fn message(value: &str) -> Option<(EventKind, &str, Value)> {
+    let mut lines = value.splitn(4, '\n');
+    let [id, origin, source, data] = core::array::from_fn(|_| lines.next());
+    let record = [data?, origin?, id?].map(Value::str).to_vec();
+    Some((EventKind::Message, source?, Value::record(record)))
 }
 
 /// Eight lines: the row of `FRAME_EVENTS`, the state bits, the address, the destination, the

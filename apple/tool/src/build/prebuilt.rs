@@ -262,6 +262,7 @@ impl Recipe {
             (ordinary, "REMOTE_TAB_ICONS"),
             (ordinary, "IMAGE_CONTROL_HIT"),
             (ordinary, "VECTORS"),
+            (ordinary, "VECTOR_MOTION"),
             (true, "ACCESSIBILITY"),
             (true, "TEST_IDENTIFIERS"),
             (ordinary, "ACCEPTANCE"),

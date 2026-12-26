@@ -35,7 +35,7 @@ pub(crate) use exact_core_plan::literal_value;
 use layout::driver;
 pub use layout::layout_link;
 mod links;
-pub use links::{android_accounts, dynamic, dynamic_images, ios_target, DYNAMIC};
+pub use links::{android_accounts, dynamic, dynamic_images, ios_target, DYNAMIC, STATUS_COLUMNS};
 #[cfg(not(exact_core_product))]
 pub use links::{authored, lenient};
 use links::{
@@ -69,7 +69,9 @@ use style_entries::style_entries;
 mod terminal;
 pub mod tier2;
 
-pub use development::{appkit_development, development, dynamic_window, split_readers};
+pub use development::{
+    appkit_development, development, dynamic_window, split_readers, DATA as DEVELOPMENT_SOURCES,
+};
 pub use fonts::*;
 pub use predicates::*;
 pub use style::paint_values::*;

@@ -125,8 +125,8 @@ const CASES: &[Case] = &[
     Case {
         wrote: ("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    if on\n      footer\n        text \"f\""),
         id: "lower-grouped-list",
-        leads: "move `footer` to the section's last line, outside `if`:",
-        fixed: &[("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    footer\n      text (on ? \"f\" : \"g\")")],
+        leads: "move `footer` to the section's last line and put the `if` inside it",
+        fixed: &[("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    footer\n      if on\n        text \"f\"")],
     },
     // `buttonStyle` on a custom face.
     Case {

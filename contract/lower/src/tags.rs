@@ -770,6 +770,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // @ref LLP 1020.002 D1, §9 — a top-level guest's own storage, and
         // `WKWebView`'s words under the platform's key (`frames.rs`).
         "partition" => Prop(Partition),
+        "messageOrigins" => Prop(MessageOrigins),
         "apple.allowsBackForwardNavigationGestures" => {
             Prop(AppleAllowsBackForwardNavigationGestures)
         }

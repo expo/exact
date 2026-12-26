@@ -322,8 +322,17 @@ impl Engine {
     }
 
     /// Whether a key pressed in a document is one of the app's shortcuts, which then works.
-    unsafe fn key(&self, message: u32, key: u32, repeat: bool) -> bool {
+    unsafe fn key(&self, window: HWND, message: u32, key: u32, repeat: bool) -> bool {
         let held = modifiers();
+        #[cfg(feature = "resident")]
+        if key == u32::from(super::VK_ESCAPE)
+            && held == crate::Held::default()
+            && super::resident::escape(&self.targets.look, window.0, repeat)
+        {
+            return true;
+        }
+        #[cfg(not(feature = "resident"))]
+        let _ = window;
         let Some(name) = keys::name(message, key as u16, held) else {
             return false;
         };
@@ -1079,7 +1088,7 @@ impl Open {
             args.SetHandled(true)
         }));
         controller.add_MoveFocusRequested(&leaves, &mut token)?;
-        let engine = self.engine.clone();
+        let (engine, parent) = (self.engine.clone(), GetParent(self.window)?);
         let presses = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
             let (Some(engine), Some(args)) = (engine.upgrade(), args) else {
                 return Ok(());
@@ -1094,7 +1103,7 @@ impl Open {
                 _ => return Ok(()),
             };
             let repeat = status.WasKeyDown.as_bool();
-            match engine.key(message, key, repeat) {
+            match engine.key(parent, message, key, repeat) {
                 true => args.SetHandled(true),
                 false => Ok(()),
             }

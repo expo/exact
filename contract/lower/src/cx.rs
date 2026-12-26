@@ -33,6 +33,8 @@ pub enum StopMode {
 pub struct LowerOptions {
     /// The explicit publication target, absent for portable plans.
     pub shortcut_platform: Option<&'static str>,
+    /// The plan runs without a host, so nothing in it may depend on the machine that compiles it.
+    pub hostless: bool,
     /// True only for an explicit Android publication or check.
     pub android_target: bool,
     /// True only for an explicit iOS publication or check.
@@ -81,6 +83,8 @@ pub struct LowerCapture {
     pub reads: Option<LowerReads>,
     /// The task of each `timer_delays` row of the plan, in order.
     pub delays: Vec<contract_syntax::Task>,
+    /// The calls that include each image and dialog that has no name.
+    pub unnamed_calls: BTreeMap<Span, Vec<Span>>,
 }
 
 /// Inputs read during lowering, after source and manifest loading.
@@ -142,11 +146,15 @@ impl LowerReads {
 #[derive(Default)]
 pub(crate) struct LowerCx {
     pub shortcut_platform: Option<&'static str>,
+    pub hostless: bool,
     pub android_target: bool,
     pub ios_target: bool,
     pub web_target: bool,
     pub native_scene: bool,
     pub reserve_literals: bool,
+    /// The alerts whose first text is their name on this target.
+    pub titled_alerts: std::collections::BTreeSet<Span>,
+    pub unnamed_calls: BTreeMap<Span, Vec<Span>>,
     pub style_cache: std::cell::RefCell<StyleValidationCache>,
     /// Resolved icons for this design, and the targets the app ships.
     pub icons: Vec<ResolvedIcon>,
@@ -222,6 +230,7 @@ impl LowerCx {
     pub(crate) fn from_options(options: LowerOptions) -> Self {
         Self {
             shortcut_platform: options.shortcut_platform,
+            hostless: options.hostless,
             android_target: options.android_target,
             ios_target: options.ios_target,
             web_target: options.web_target,
@@ -268,6 +277,7 @@ impl LowerCx {
             design_scan: self.design_scan.take(),
             framing_census: self.framing_census.take(),
             delays: std::mem::take(&mut self.delays),
+            unnamed_calls: std::mem::take(&mut self.unnamed_calls),
         }
     }
 }

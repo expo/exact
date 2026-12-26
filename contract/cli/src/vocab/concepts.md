@@ -1169,8 +1169,9 @@ names: UIStepper, NSStepper, -exact-stepper
 
 `appearance="-exact-stepper"` draws an `input type="range"` as `UIStepper` or
 `NSStepper`. Its value is a number from `min` to `max`. A press moves it by `step`,
-and holding a button repeats until the last step. VoiceOver reads the name and the
-value, and adjusts it. The control shows no number, so show it beside:
+and holding a button repeats until the last step. `input` runs for each step and
+`change` once, when the button is let go. VoiceOver reads the name and the value,
+and adjusts it. The control shows no number, so show it beside:
 
 ```contract
 component App:

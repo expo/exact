@@ -51,7 +51,9 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 
 ## Names, images and headings
 
-- Give an image an `alt`. Use `alt=""` for a decorative one. The web refuses an image with neither. The other hosts accept it without a warning, so check the web even if you do not ship it.
+- Give an image an `alt`. Use `alt=""` for a decorative one. An image inside a named control, such as `button aria-label="Add"`, or inside a box with `aria-hidden=true` needs neither.
+- Name a `dialog` with `aria-label`, or with `aria-labelledby` and the `id` of its heading. An alert can take its name from its first text.
+- The web refuses an image or a dialog that breaks these rules. On iOS, macOS, Android, Linux and Windows, `exact check` and the build warn, and the warning says what to add.
 - Use `h1` to `h6`, or `role="heading"` with `aria-level`. macOS reads a heading as plain text, so VoiceOver on a Mac cannot jump between them.
 - Name a control with `aria-label` in an app that ships on Linux or Windows. Both refuse `aria-labelledby`.
 - On iOS, macOS and Android, `aria-labelledby` names a control from a `text` with that `id`. Write a literal `id`, or give both attributes the same expression: `` text label id=`t-${id}` `` and `` input aria-labelledby=`t-${id}` ``. Use each `id` once.
@@ -190,7 +192,7 @@ The hosts move the screen reader themselves when a screen changes:
 - **Linux:** closing a dialog returns focus to the control that opened it.
 - **Web:** the browser handles dialogs and popovers.
 
-`tabindex` works on the web and macOS. On iOS it lets a `canvas` or a box with a `keydown` handler take the focus, and it can make a separator or a [spinbutton](#build-a-stepper) with one adjustable. Linux and Windows refuse it.
+`tabindex` works on the web and macOS. On iOS it lets a `canvas` or a box with a `keydown` handler take the focus, and it can make a separator with one adjustable. A [spinbutton](#build-a-stepper) needs it on iOS, macOS and Android. Linux and Windows refuse it.
 
 `inert` turns off a part of the page:
 
@@ -286,10 +288,10 @@ component App:
 
 This app passes `exact check` on the web, iOS, macOS and Android.
 
-- VoiceOver reads "Boxes, 2 boxes". Swiping up or down on iOS, and increasing or decreasing the value on macOS, sends `ArrowUp` or `ArrowDown` to the `keydown` action. A keyboard sends the same keys once the count has focus.
-- iOS and macOS need both `tabindex` and `keydown` on the element and refuse a spinbutton that has a `press`. Without `aria-valuetext`, they read `aria-valuenow`.
-- Android sends no `keydown`, and the check warns you about it. TalkBack cannot swipe to change the value there. The buttons in `aria-actions` give it "Remove a box" and "Add a box" on the count itself. It reads the text inside the count, not `aria-valuetext`.
-- VoiceOver does not enter a spinbutton. Put its buttons beside it, not inside.
+- VoiceOver and TalkBack read "Boxes, 2 boxes". Swiping up or down on iOS and Android, and increasing or decreasing the value on macOS, sends `ArrowUp` or `ArrowDown` to the `keydown` action. On the web, iOS and macOS, a keyboard sends the same keys once the count has focus.
+- iOS, macOS and Android need `tabindex` and `keydown` on the element, and no `press`. iOS and macOS refuse any other spinbutton. Without `aria-valuetext`, all three read `aria-valuenow`.
+- With both `aria-valuemin` and `aria-valuemax`, TalkBack sends no key past either end. Leave one of them out if your value starts again at the other end.
+- VoiceOver and TalkBack do not enter a spinbutton. Put its buttons beside it, not inside.
 - For a slider, use `input type="range"`. iOS and macOS refuse `role="slider"` on an element of your own.
 
 ## Adapt to the reader's settings

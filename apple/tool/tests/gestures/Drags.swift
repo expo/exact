@@ -513,6 +513,54 @@ final class Observe: XCTestCase {
     }
   }
 
+  // The row under the list is red, down to its lower edge.
+  func testDockedField() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let field = app.textViews["Message"]
+    let keyboard = app.keyboards.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    field.tap()
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+    let keys = keyboard.frame
+    let start = CGPoint(x: keys.midX, y: keys.minY - 220)
+    for (part, end) in [(0.3, start.y), (0.5, start.y), (0.7, keys.maxY - 14)] {
+      let held = CGPoint(x: start.x, y: keys.minY + keys.height * part)
+      // `touches` returns when the finger lifts, so take the picture beside it.
+      var picture: XCUIScreenshot?
+      let taken = DispatchSemaphore(value: 0)
+      DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
+        picture = XCUIScreen.main.screenshot()
+        taken.signal()
+      }
+      try touches([
+        [(start, 0), (held, 0.5), (held, 3), (CGPoint(x: start.x, y: end), 3.4)]
+      ])
+      XCTAssertEqual(taken.wait(timeout: .now() + 5), .success)
+      // UIKit holds the top of the keyboard at the finger.
+      let color = try pixel(CGPoint(x: held.x, y: held.y - 5), of: XCTUnwrap(picture))
+      XCTAssertTrue(
+        color[0] > 200 && color[1] < 60 && color[2] < 60,
+        "the field left the keyboard at \(held.y): \(color)")
+    }
+    XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+  }
+
+  private func pixel(_ point: CGPoint, of picture: XCUIScreenshot) throws -> [UInt8] {
+    let scale = picture.image.scale
+    let place = CGRect(x: point.x * scale, y: point.y * scale, width: 1, height: 1)
+    let dot = try XCTUnwrap(picture.image.cgImage?.cropping(to: place))
+    let context = try XCTUnwrap(
+      CGContext(
+        data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.draw(dot, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    let bytes = try XCTUnwrap(context.data)
+    return (0..<3).map { bytes.load(fromByteOffset: $0, as: UInt8.self) }
+  }
+
   func testListSelection() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()

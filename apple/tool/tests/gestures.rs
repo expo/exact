@@ -22,6 +22,12 @@ fn textarea_dismisses_the_keyboard_on_short_and_long_notes() -> Result<()> {
 }
 
 #[test]
+#[ignore = "holds the keyboard part way down with real touches on an owned iOS simulator"]
+fn a_field_below_a_list_stays_on_the_keyboard_under_the_finger() -> Result<()> {
+    drag_test("gestures/docked-field", "docked-field", "testDockedField")
+}
+
+#[test]
 #[ignore = "swipes a card and the page behind it with real touches on an owned simulator"]
 fn a_card_swipe_takes_the_drag_from_full_width_back() -> Result<()> {
     drag_test("gestures/swipe-back", "swipe-back", "testSwipeBack")

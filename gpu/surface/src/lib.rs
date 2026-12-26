@@ -4,6 +4,7 @@
 //! A host mounts it for the `canvas` that names it, and [`Stage`] runs it in `cargo test`.
 #![forbid(unsafe_code)]
 
+mod glyphs;
 mod gpu;
 mod input;
 mod pipeline;
@@ -15,6 +16,7 @@ pub use exact_gpu_device::{
     BindingResource, Buffer, Command, Format, Frame, Handle, Stages, Texture, Topology,
     VertexFormat,
 };
+pub use glyphs::{Bitmap, Font, Glyphs, Metrics, Pixels};
 pub use gpu::{Gpu, Pass, VertexBuffer};
 pub use input::{Input, Key, Phase, Pointer};
 pub use pipeline::{Blend, Bundle, Pipeline, Shader};

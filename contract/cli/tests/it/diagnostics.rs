@@ -365,7 +365,7 @@ fn unknown_record_fields_name_declared_choices_at_the_original_import() {
 fn unknown_type(name: &str, in_scope: &[&str]) -> String {
     let builtins =
         "AtomEvent AtomFace CharacterRange ClipboardEvent CompositionEvent DOMRect DOMRectReadOnly DragDataItem
-        DragEvent Failure FocusEvent FrameCapture FrameDownload FrameNavigation FrameNewWindow
+        DragEvent Failure FocusEvent FrameCapture FrameDownload FrameMessage FrameNavigation FrameNewWindow
         FrameUserPrompt Geometry HistorySwipeEvent InputEvent IntersectionObserverEntry
         KeyboardEvent KeyboardGeometryEvent ListActionEvent MIDIMessageEvent MarkdownSelection MediaMetadata
         MediaSessionActionDetails MouseEvent Picked PointerEvent RangeResult ReorderEvent ScrollDragEvent

@@ -73,7 +73,6 @@ private func drawnAlpha<T>(_: T, _ effect: ExactSceneEffect?) -> CGFloat {
       guard wireChanged || box != (size, edges, corners, cut) else { return }
       box = (size, edges, corners, cut)
 
-      let (w, h) = (size.width, size.height)
       let radii = paintRadii(p)
       for (layer, spec) in zip(outer, outerSpecs.reversed()) {
         let path = BoxShadowHost.path(size, radii, CGFloat(spec.spread))
@@ -96,26 +95,11 @@ private func drawnAlpha<T>(_: T, _ effect: ExactSceneEffect?) -> CGFloat {
       }
 
       guard !inset.isEmpty else { return }
-      func width(_ value: Float) -> CGFloat { CGFloat(max(0, value)) }
-      let (t, r, b, l) = (width(p.top), width(p.right), width(p.bottom), width(p.left))
-      let padding = CGRect(x: l, y: t, width: max(0, w - l - r), height: max(0, h - t - b))
-      let local = CGRect(origin: .zero, size: padding.size)
-      let inner = insetRadii(radii, p, radiusScale(radii, w, h))
-      let clip = roundedBoxPath(0, 0, local.width, local.height, inner)
       for (layer, spec) in zip(inset, insetSpecs) {
-        session.frameLayer(layer, padding)
-        guard !padding.isEmpty else { continue }
-        layer.mask?.frame = local
+        let (frame, clip, cgPath) = BoxShadowHost.inset(size, radii, p, spec)
+        session.frameLayer(layer, frame)
+        layer.mask?.frame = CGRect(origin: .zero, size: frame.size)
         (layer.mask as? CAShapeLayer)?.path = clip
-        let s = CGFloat(spec.spread)
-        let pad = max(CGFloat(spec.blur) * 2 + abs(s) + 16, 32)
-        let outerRect = local.insetBy(
-          dx: -pad - abs(CGFloat(spec.offsetX)), dy: -pad - abs(CGFloat(spec.offsetY)))
-        // Core Animation uses nonzero winding for shadowPath.
-        let path = UIBezierPath(rect: outerRect)
-        let hole = BoxShadowHost.path(local.size, inner, s, inset: true)
-        if !hole.isEmpty { path.append(UIBezierPath(cgPath: hole).reversing()) }
-        let cgPath = path.cgPath
         if layer.shadowPath != cgPath {
           joinLayout(session, layer, ["shadowPath"]) { layer.shadowPath = cgPath }
         }
@@ -213,7 +197,12 @@ private func drawnAlpha<T>(_: T, _ effect: ExactSceneEffect?) -> CGFloat {
     }
 
     // Keep inset carriers in authored order so the first inset paints on top, even after reuse.
-    if let first = entry.inset.first, !first.bounds.isEmpty,
+    // An empty padding box casts none, but a transition of the size (8 and 16) can still close it.
+    func closes() -> Bool {
+      let motion: ExactSceneTransform? = snapshot.row(id, .transform)
+      return (motion?.transitions ?? 0) & 24 != 0
+    }
+    if let first = entry.inset.first, !first.bounds.isEmpty || closes(),
       let hostLayer = groupedPaint(session, id) ? session.layers[id] : targetHostLayer
     {
       let displayScale = session.traitCollection.displayScale
@@ -238,14 +227,17 @@ private func drawnAlpha<T>(_: T, _ effect: ExactSceneEffect?) -> CGFloat {
     }
   }
 
-  /// Gives the paths of the outer shadows the clock of the tracks that resize their box.
-  func resize(_ id: UInt32, on session: SessionView, with box: CALayer) {
-    guard let entry = entries[id] else { return }
+  /// Gives the paths of the shadows the clock of the tracks that resize their box. Returns the
+  /// inset shadows, which play no other track.
+  func resize(_ id: UInt32, on session: SessionView, with box: CALayer) -> [CALayer] {
+    guard let entry = entries[id] else { return [] }
     let tracks = ["width", "height"].map {
       box.animation(forKey: "exact.bounds.size." + $0) as? CABasicAnimation
     }
     guard let latest = tracks.compactMap({ $0 }).max(by: { $0.beginTime < $1.beginTime }) else {
-      return Self.stopPaths(entry.outer)
+      Self.stopPaths(entry.outer)
+      Self.stopPaths(entry.inset)
+      return entry.inset
     }
     let shown = box.presentation()?.bounds.size ?? box.bounds.size
     func ends(_ track: CABasicAnimation?, _ shown: CGFloat, _ model: CGFloat) -> [CGFloat] {
@@ -256,29 +248,38 @@ private func drawnAlpha<T>(_: T, _ effect: ExactSceneEffect?) -> CGFloat {
     }
     let widths = ends(tracks[0], shown.width, box.bounds.width)
     let heights = ends(tracks[1], shown.height, box.bounds.height)
-    let radii = paintRadii(session.snapshot?.row(id, .paint) ?? ExactScenePaint())
+    let paint = session.snapshot?.row(id, .paint) ?? ExactScenePaint()
+    let radii = paintRadii(paint)
+    func play(_ target: CALayer, _ key: String, _ paths: [CGPath]) {
+      // Only a new clock or shape replaces the running paths.
+      if let running = target.animation(forKey: Self.pathKey) as? CABasicAnimation,
+        running.beginTime == latest.beginTime, CFEqual(running.toValue as CFTypeRef, paths[1])
+      {
+        return
+      }
+      guard let track = latest.copy() as? CABasicAnimation else { return }
+      (track.keyPath, track.fromValue, track.toValue) = (key, paths[0], paths[1])
+      target.add(track, forKey: Self.pathKey)
+    }
     for (layer, spec) in zip(entry.outer, entry.outerSpecs.reversed()) {
       // Core Animation cannot animate to or from an empty path, so keep a sliver of the shadow.
       let least = 0.01 + 2 * max(0, -CGFloat(spec.spread))
       let sizes = zip(widths, heights).map { CGSize(width: max($0, least), height: max($1, least)) }
       let paths = sizes.map { Self.path($0, radii, CGFloat(spec.spread)) }
-      func play(_ target: CALayer, _ key: String, _ paths: [CGPath]) {
-        // Only a new clock or shape replaces the running paths.
-        if let running = target.animation(forKey: Self.pathKey) as? CABasicAnimation,
-          running.beginTime == latest.beginTime, CFEqual(running.toValue as CFTypeRef, paths[1])
-        {
-          return
-        }
-        guard let track = latest.copy() as? CABasicAnimation else { return }
-        (track.keyPath, track.fromValue, track.toValue) = (key, paths[0], paths[1])
-        target.add(track, forKey: Self.pathKey)
-      }
       play(layer, "shadowPath", paths)
       guard let mask = layer.mask else { continue }
       let offset = CGSize(width: CGFloat(spec.offsetX), height: CGFloat(spec.offsetY))
       let cuts = zip(sizes, paths).map { Self.outside($0, radii, $1, offset, CGFloat(spec.blur)) }
       play(mask, "path", cuts)
     }
+    for (layer, spec) in zip(entry.inset, entry.insetSpecs) {
+      let ends = zip(widths, heights).map {
+        Self.inset(CGSize(width: $0, height: $1), radii, paint, spec, keepsHole: true)
+      }
+      play(layer, "shadowPath", ends.map(\.cast))
+      if let mask = layer.mask { play(mask, "path", ends.map(\.clip)) }
+    }
+    return entry.inset
   }
   func retire(_ id: UInt32) {
     guard !entries.isEmpty, var entry = entries.removeValue(forKey: id) else { return }
@@ -339,6 +340,38 @@ private func drawnAlpha<T>(_: T, _ effect: ExactSceneEffect?) -> CGFloat {
       observer.ids.remove(id)
       if observer.ids.isEmpty { observer.removeFromSuperview() }
     }
+  }
+
+  /// The padding box of an inset shadow and, inside it, the shape that clips the shadow and the
+  /// shape that casts it. Only paths with the same elements can animate, so `keepsHole` leaves a
+  /// sliver in the middle of a box that the shadow covers. A transition to or from such a box draws
+  /// the spread thinner than it is, because the hole reaches the sliver together with the box.
+  static func inset(
+    _ box: CGSize, _ radii: Radii, _ p: ExactScenePaint, _ spec: ShadowLayer,
+    keepsHole: Bool = false
+  ) -> (frame: CGRect, clip: CGPath, cast: CGPath) {
+    let (w, h) = (box.width, box.height)
+    func width(_ value: Float) -> CGFloat { CGFloat(max(0, value)) }
+    let (t, r, b, l) = (width(p.top), width(p.right), width(p.bottom), width(p.left))
+    let padding = CGRect(x: l, y: t, width: max(0, w - l - r), height: max(0, h - t - b))
+    let local = CGRect(origin: .zero, size: padding.size)
+    let inner = insetRadii(radii, p, radiusScale(radii, w, h))
+    let s = CGFloat(spec.spread)
+    let pad = max(CGFloat(spec.blur) * 2 + abs(s) + 16, 32)
+    // Core Animation uses nonzero winding for shadowPath.
+    let cast = UIBezierPath(
+      rect: local.insetBy(
+        dx: -pad - abs(CGFloat(spec.offsetX)), dy: -pad - abs(CGFloat(spec.offsetY))))
+    var hole = path(local.size, inner, s, inset: true)
+    if hole.isEmpty, keepsHole {
+      let least = 0.01
+      let (x, y) = (min(s, (local.width - least) / 2), min(s, (local.height - least) / 2))
+      hole = roundedBoxPath(
+        x, y, max(least, local.width - 2 * s), max(least, local.height - 2 * s),
+        inner.map { _ in (0, 0) })
+    }
+    if !hole.isEmpty { cast.append(UIBezierPath(cgPath: hole).reversing()) }
+    return (padding, roundedBoxPath(0, 0, local.width, local.height, inner), cast.cgPath)
   }
 
   // Fit the corners to their box before applying spread (CSS Backgrounds 3 §§5.5 and 7.1.1).

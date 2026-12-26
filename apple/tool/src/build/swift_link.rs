@@ -498,6 +498,8 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.remote_tab_icons, "tabs/TabPhotos");
     let sidebar = hooks.native_tab_bar && (reloadable || link::plan_uses_sidebar_tabs(plan));
     sources.swift(sidebar, "tabs/SidebarTabs");
+    let inert = hooks.native_tab_bar && (reloadable || super::prebuilt::authored_inert(plan));
+    sources.swift(inert, "tabs/InertTabs");
     sources.swift(hooks.custom_fonts, "fonts/FontsHost");
     sources.swift(hooks.font_lines, "fonts/NormalBox");
     sources.swift(hooks.font_lines, "fonts/NormalLine");
@@ -578,6 +580,7 @@ pub(super) fn host_defines(
         (flags.image_control_hit, "IMAGE_CONTROL_HIT"),
         (hooks.vectors, "VECTORS"),
         (hooks.vector_acceptance, "VECTOR_ACCEPTANCE"),
+        (hooks.vector_motion, "VECTOR_MOTION"),
         (hooks.accessibility, "ACCESSIBILITY"),
         (hooks.test_identifiers, "TEST_IDENTIFIERS"),
         (hooks.window_host, "NAVIGATION"),
@@ -898,6 +901,7 @@ pub(super) fn compile_and_link(
             [
                 ctx.shared_host || ctx.own.config.vector_clips,
                 ctx.shared_host || ctx.own.config.vector_gradients,
+                ctx.shared_host || hooks.vector_motion,
             ],
             &hooks.vector_colours,
             ctx.swift_cache_root,

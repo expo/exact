@@ -19,6 +19,11 @@ public class Paint {
     public enum Cap { BUTT, ROUND, SQUARE }
 
     public void setStrokeCap(Cap cap) {}
+
+    public enum Join { MITER, ROUND, BEVEL }
+
+    public void setStrokeJoin(Join join) {}
+
     private float strokeWidth;
     public void setStrokeWidth(float width) { strokeWidth = width; }
     public float getStrokeWidth() { return strokeWidth; }
@@ -41,6 +46,14 @@ public class Paint {
     /** Every letter is 10 pixels wide. */
     public float measureText(String text) {
         return text.length() * 10f;
+    }
+
+    public float ascent() {
+        return -12f;
+    }
+
+    public float descent() {
+        return 4f;
     }
 
     /** A capital letter is 8 pixels tall. */

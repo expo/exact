@@ -5,8 +5,7 @@ terminal. You write a type that implements `Surface` and name it in `app.json`. 
 compiles the shaders and links the type into the app.
 
 iOS and macOS have this today. `exact check` refuses `surfaces` for Android, the web,
-Linux and Windows. The trait may still change until the text-grid library and an example
-terminal are built on it.
+Linux and Windows. The trait may still change until an example terminal is built on it.
 
 For a game with a simulation, use `worlds` and the [game guide](../../../../game/GUIDE.md).
 
@@ -165,6 +164,83 @@ std::thread::spawn(move || {
 
 Many wakes before a frame give one `draw`. A wake during a `draw` gives one more, and a wake
 after the canvas is gone does nothing.
+
+## Draw a grid of text
+
+`exact-gpu-cells` draws a terminal's or an editor's cells, so that you write no shader for
+them. Add it beside `exact-gpu-surface`, from `gpu/cells` in your Exact checkout. The
+surface lists the grid's pipelines, uploads what changed and paints it in its pass:
+
+```rust
+use exact_gpu_cells::{Cell, Cursor, Grid, PIPELINES, Shape};
+use exact_gpu_surface::*;
+
+pub struct Terminal {
+    grid: Grid,
+    face: Face,
+}
+
+impl Terminal {
+    fn fill(&mut self) {
+        let cells: Vec<Cell> = "$ ls".chars().map(|c| Cell {
+            glyph: c.into(),
+            foreground: [220, 220, 220, 255],
+            ..Cell::default()
+        }).collect();
+        self.grid.set(0, 0, &cells);
+        self.grid.cursor = Some(Cursor {
+            row: 0,
+            column: cells.len(),
+            shape: Shape::Block,
+            blinks: true,
+            color: [220, 220, 220, 255],
+        });
+    }
+}
+
+impl Surface for Terminal {
+    const PIPELINES: &'static [Pipeline] = &PIPELINES;
+
+    fn new(_cx: &mut Cx) -> Result<Self, Refusal> {
+        let mut terminal = Self { grid: Grid::new(80, 24), face: Face };
+        terminal.fill();
+        Ok(terminal)
+    }
+
+    fn device(&mut self, _gpu: &mut Gpu<'_>) -> Result<(), Refusal> {
+        Ok(())
+    }
+
+    fn draw(&mut self, view: &View, gpu: &mut Gpu<'_>) -> Result<Next, Refusal> {
+        let mut next = self.grid.upload(view, gpu, &mut self.face)?;
+        // The first upload measures the font, which says how many cells fit.
+        let [width, height] = self.grid.cell().ok_or("upload measures the font")?;
+        let [columns, rows] = [view.size[0] / width, view.size[1] / height].map(|n| n.max(1) as usize);
+        if [columns, rows] != [self.grid.columns(), self.grid.rows()] {
+            self.grid.resize(columns, rows);
+            self.fill();
+            next = self.grid.upload(view, gpu, &mut self.face)?;
+        }
+        gpu.pass([0.0, 0.0, 0.0, 1.0], |pass| self.grid.paint(pass))?;
+        Ok(next)
+    }
+}
+```
+
+`Face` is your own type that implements `Glyphs`: it measures a monospaced font and draws one
+character into a bitmap. Exact does not supply one yet.
+
+- **Your own shaders:** to draw them in the same pass, list `PIPELINES[0]` and `PIPELINES[1]` next to
+  each other among your pipelines, and set `grid.first` to the place of the first.
+- **New output:** call `grid.scroll(1)` and then `grid.set` for the last row. That uploads one
+  row, whatever the size of the grid.
+- **Smooth scrolling:** set `grid.offset` in pixels, and give the grid one row more than fits.
+- **Style:** `Cell::flags` takes the bits of `cell_flag`: bold, faint, italic, underline, strike,
+  reverse and wide. A wide character also covers the next cell.
+- **Emoji and accents:** `grid.cluster(text)` gives the glyph number for several `char`s that
+  a reader sees as one.
+- **Box and block characters** (U+2500 to U+259F) need no font. The grid draws them so that
+  they join.
 
 ## Talk to the app
 

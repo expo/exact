@@ -12,13 +12,19 @@ pub(crate) fn enabled(plan: &Plan, census: &Census) -> bool {
     plan.routes
         .iter()
         .any(|r| r.render == RenderPolicy::Request)
-        && !plan.resources.is_empty()
+        && has_data(plan)
         && refusal(plan).is_none()
         && crate::routes::enabled(plan)
         && census.fragment.is_none()
         && census.embed.is_none()
         && !census.development
         && !census.split_regions
+}
+
+/// Whether the app has a resource that a server can answer. The browser answers its own sources.
+pub(crate) fn has_data(plan: &Plan) -> bool {
+    let mut resources = plan.resources.iter();
+    resources.any(|row| !crate::resource::sources::platform(plan, row))
 }
 
 /// Why the client could not start from the answers of this app's resources.

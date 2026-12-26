@@ -108,6 +108,48 @@ component App
     }
 }
 
+/// Only an app that moves the focus itself pays for the claim, in the router and in its sheets.
+#[test]
+fn a_focus_command_alone_adds_the_focus_claim() {
+    let publish = |command: &str, development| {
+        let source = format!(
+            r#"routes nav:
+  home "/":
+    picker "/picker" modal
+component App:
+  state note = ""
+  action leave:
+    nav = back(nav)
+    {command}
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          input id="field" aria-label="Note" bind=note
+          link "Open" href="/picker"
+          button "Leave" press=leave
+"#
+        );
+        let (_temp, mut request) = fixture(&source);
+        request.development = development;
+        let site = crate::prepare(&request).unwrap();
+        let files = site.files.into_iter();
+        files
+            .map(|(_, file)| String::from_utf8_lossy(&file).into_owned())
+            .collect::<String>()
+    };
+    for development in [false, true] {
+        for command in [r#"focus("field")"#, r#"selectText("field")"#] {
+            let site = publish(command, development);
+            assert!(site.contains("._claim=true"), "{command}");
+            assert!(site.contains("node.contains(held)"), "{command}");
+        }
+        let site = publish(r#"note = "left""#, development);
+        assert!(site.contains("node.showModal()"));
+        assert!(!site.contains("_claim"));
+    }
+}
+
 #[test]
 fn route_scroll_skips_window_reset_when_document_scroller_is_inert() {
     let source = r#"routes nav:

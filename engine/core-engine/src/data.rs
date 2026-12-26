@@ -800,7 +800,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// `stream` is the state of a shared provider call, which no resource's ticket tells.
-    fn admit(&self, cap: &Capability, stream: Option<TicketState>) -> Result<(), Verdict> {
+    pub(crate) fn admit(
+        &self,
+        cap: &Capability,
+        stream: Option<TicketState>,
+    ) -> Result<(), Verdict> {
         if cap.info.session != self.view.scene.session() {
             return Err(Verdict::WrongSession);
         }

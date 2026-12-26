@@ -33,6 +33,17 @@ pub(super) fn static_resources(plan: &Plan) -> (Vec<Option<Value>>, Vec<bool>) {
     (values, is_placeholder)
 }
 
+/// The sources of a request plan. The published page opens with the same viewport and host facts,
+/// and its script reads the real ones once it has started.
+pub(super) const DOCUMENT_SOURCES: exact_core_plan::SourceLinks =
+    exact_core_link::DEVELOPMENT_SOURCES.with_projections(
+        |plan, ty, _| viewport_record(plan, ty, Viewport::default()),
+        |plan, row, _| {
+            let index = plan.resources.iter().position(|r| r.name == row.name)?;
+            static_resources(plan).0.swap_remove(index)
+        },
+    );
+
 /// The document is served in its base table, so its direction is known before the clock's facts.
 fn document_direction(plan: &Plan, row: &exact_plan::ResourcesRow, value: Value) -> Value {
     let at = (plan.str(row.source) == "exactTime")

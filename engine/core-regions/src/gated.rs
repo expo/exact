@@ -421,7 +421,7 @@ impl<G: Gate> Walk<'_, G> {
         let Some(keep) = keep else {
             return Ok(Some(path));
         };
-        let node = path[..holder].to_owned();
+        let node = String::from(&path[..holder]);
         let place = (node, path, rows.len() as u32, run.budget.0);
         let site = slots.site(region, place, context, self.depth);
         let (mut kept, bytes) = self.gate.nested(keep, site, |keep, site| {
