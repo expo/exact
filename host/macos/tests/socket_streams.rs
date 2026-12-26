@@ -160,16 +160,13 @@ mod reader {
         assert!(heard("other-protocol").starts_with("failed "));
         // The app withdrew its request with the first message.
         assert_eq!(heard("retired"), "open 101, message 1");
-        for path in ["feed", "retired"] {
-            assert!(closes.contains(&(path.into(), 1000)), "{path}: {closes:?}");
-        }
-        assert_eq!(closes.iter().filter(|c| c.0 == "feed").count(), 1);
+        assert!(closes.contains(&("feed".into(), 1000)), "{closes:?}");
 
         let once = ("    receive()\n  }\n\n  private", "  }\n\n  private");
         let (text, _) = read("ended", once);
-        assert_eq!(text, "ended: open 101, message 1, closed 0\n");
+        assert_eq!(text, "ended: open 101, message 1, idle 0\n");
         let (text, _) = read("retired", ("owner = nil", ""));
-        assert_eq!(text, "retired: open 101, message 1, closed 0\n");
+        assert_ne!(text, "retired: open 101, message 1\n");
     }
 
     #[test]

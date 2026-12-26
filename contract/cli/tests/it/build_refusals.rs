@@ -87,7 +87,7 @@ component App:
     for target in ["ios", "macos"] {
         assert!(run(target).status.success(), "{target}");
     }
-    let refused = publish().unwrap_err();
+    let refused = publish().err().unwrap();
     assert!((refused[0].message).contains("A browser cannot set `Authorization`"));
     header(r#""Sec-WebSocket-Key" "key""#);
     assert_eq!(diagnostics(&run("ios"), 1)[0]["id"], "source-line");

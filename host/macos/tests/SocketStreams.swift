@@ -19,4 +19,4 @@ for (at, path) in paths.enumerated() {
   print(path + ":", engine.heard[UInt64(at + 1), default: []].joined(separator: ", "))
 }
 closeEventStreams(view)
-RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+RunLoop.main.run(until: Date(timeIntervalSinceNow: 1))

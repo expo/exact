@@ -217,7 +217,8 @@ A refresh of a declared stream sends the same URL again, which would reuse the
 ticket. Request a fresh ticket over authenticated HTTPS for each connection, consume it once
 on the server and redact it from logs.
 
-`exact check` and release builds require `wss:`. To test a loopback
-server over `ws:`, add a matching grant and make a development build: on the web,
-`exact --static-web build . --dev --out dist`. A page with these declarations
+Release builds and `exact check web` require `wss:`. To test a loopback
+server over `ws:`, add a matching grant and make a development build. On the web,
+use `exact --static-web build . --dev --out dist`. On iOS and macOS, use
+`exact build ios --sdk simulator` or `exact build macos`. A page with these declarations
 cannot be a fragment or use snapshots, and its app cannot use client navigation.

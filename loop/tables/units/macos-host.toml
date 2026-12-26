@@ -105,6 +105,7 @@ paths = [
     "apple/tool/tests/gestures/card-delete/app.contract",
     "apple/tool/tests/native_views/fixture.rs",
     "apple/tool/tests/sheet_request/app.contract",
+    "apple/tool/tests/support/socket.rs",
     "apple/tool/src/selection.rs",
     "apple/tool/src/selection/appkit.rs",
     "apple/tool/src/selection/bars.rs",
