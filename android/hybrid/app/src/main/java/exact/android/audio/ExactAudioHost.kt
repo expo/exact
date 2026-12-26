@@ -21,6 +21,10 @@ open class AudioActivity : HapticActivity() {
         audio?.applyTail(tail)
     }
 
+    internal fun seekAudio(node: Int, ms: Int) {
+        audio?.seek(node, ms)
+    }
+
     internal fun clearAudio() {
         audio?.clear()
     }
@@ -65,6 +69,10 @@ internal class ExactAudioHost(
         var payload = src
         /** What the system controls asked for, until the app changes `paused`. */
         var userPaused: Boolean? = null
+        /** The millisecond that the player goes to when it is ready, or -1. */
+        var goal = -1
+        /** A move left the stopped sound at its end, where Play starts it over. */
+        var rewinds = false
 
         fun has(flag: Int): Boolean = flags and flag != 0
         val audible get() = volume > 0f && !has(MUTED)
@@ -125,6 +133,26 @@ internal class ExactAudioHost(
         for (node in gone) sounds.remove(node)?.let(::release)
     }
 
+    /** Moves a sound, as soon as its player is ready, and does not start it. */
+    fun seek(node: Int, ms: Int) {
+        val sound = sounds[node] ?: return
+        sound.goal = ms
+        move(sound)
+    }
+
+    private fun move(sound: Sound) {
+        val player = sound.player?.takeIf { sound.prepared && sound.goal >= 0 } ?: return
+        val to = sound.goal
+        sound.goal = -1
+        try {
+            sound.rewinds = !sound.started && player.duration in 1..to
+            if (PLAYER_REPORTS) reports?.moves(sound.node, to)
+            player.seekTo(to.toLong(), MediaPlayer.SEEK_CLOSEST)
+        } catch (e: RuntimeException) {
+            fail(sound, "refused ${e.javaClass.simpleName}")
+        }
+    }
+
     fun setOnScreen(value: Boolean) {
         onScreen = value
         for (sound in sounds.values) sync(sound)
@@ -150,7 +178,14 @@ internal class ExactAudioHost(
             if (sound.player === it) {
                 sound.prepared = true
                 if (PLAYER_REPORTS) reports?.loads(sound.node, it.duration)
+                if (MEDIA_SEEK) move(sound)
                 sync(sound)
+            }
+        }
+        if (MEDIA_SEEK) player.setOnSeekCompleteListener {
+            if (sound.player === it) {
+                publish(sound, it)
+                if (PLAYER_REPORTS) reports?.arrives(sound.node)
             }
         }
         player.setOnCompletionListener {
@@ -194,7 +229,10 @@ internal class ExactAudioHost(
                 if (sound.started) player.pause()
                 sound.started = false
             } else {
-                if (!sound.started) player.start()
+                if (!sound.started) {
+                    if (MEDIA_SEEK && sound.rewinds) seek(sound.node, 0)
+                    player.start()
+                }
                 sound.started = true
                 // A player that is not playing would start when it gets a speed.
                 if (sound.appliedRate != sound.rate) {

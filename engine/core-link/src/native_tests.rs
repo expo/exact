@@ -345,6 +345,39 @@ component Row
 }
 
 #[test]
+fn android_moves_a_video_or_an_audio_and_refuses_fast_seek_without_one() {
+    // A computed id keeps the compiler from naming the player.
+    let plan = |player: &str| {
+        contract::compile(&format!(
+            r#"component App
+  state track = "one"
+  action go
+    fastSeek(track, 2)
+  action pick
+    track = "two"
+  view
+    column
+      button "Go" press=go
+      button "Pick" press=pick
+{player}"#
+        ))
+        .unwrap()
+    };
+    for target in android_targets() {
+        for player in ["audio \"song.mp3\"", "video \"clip.mp4\""] {
+            let plan = plan(&format!("      {player} id=track\n"));
+            require_presenters(&plan, Some(target)).unwrap();
+            let checked = crate::DYNAMIC
+                .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
+                .unwrap();
+            assert!(checked.missing.is_empty(), "{:?}", checked.missing);
+        }
+        let error = require_presenters(&plan(""), Some(target)).unwrap_err();
+        assert!(error.contains("`fastSeek` needs a `video`"), "{error}");
+    }
+}
+
+#[test]
 fn android_links_a_range_and_refuses_the_inputs_it_cannot_draw() {
     for (kind, repair) in [
         ("range", None),

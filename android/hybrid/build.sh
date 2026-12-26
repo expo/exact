@@ -456,6 +456,7 @@ for option in \
     "$has_video:--cfg exact_video" \
     "$has_audio:--cfg exact_audio" \
     "$has_player_events:--cfg exact_audio_reports" \
+    "$has_media_seek:--cfg exact_media_seek" \
     "$has_field_commands:--cfg exact_field_commands" \
     "$has_list_reveals:--cfg exact_list_reveals" \
     "$has_invokers:--cfg exact_invokers" \
@@ -976,6 +977,7 @@ for f in "$host_dir"/*.kt; do
         "$has_video:ExactVideoHostStub.kt" \
         "$has_audio:ExactAudioHostStub.kt" \
         "$has_player_events:media/PlayerReports.kt" \
+        "$has_media_seek:media/MediaSeek.kt" \
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
         "$has_local_calls:ExactLocalCallsStub.kt" \
@@ -1164,7 +1166,7 @@ compile_host() {
             SelectMenuStubKt.class \
             ExactLocalCallsStubKt.class ExactAudioHostStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class PreferredLanguagesStubKt.class \
             RustSourcesStubKt.class AppHttpStubKt.class AppUploadStubKt.class \
-            ExactPageStubKt.class PlayerReportsStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class KeyboardDismissalStubKt.class \
+            ExactPageStubKt.class PlayerReportsStubKt.class MediaSeekStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class KeyboardDismissalStubKt.class \
             ProgressStubKt.class TogglesStubKt.class SliderStubKt.class SpinbuttonStubKt.class AppSchemeStubKt.class \
             MaterialBackdropStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
             FieldSchemeStubKt.class ExactDynamicPaletteStubKt.class \

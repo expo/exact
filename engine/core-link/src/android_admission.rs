@@ -184,6 +184,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         PullToRefresh,
         Frame(String),
         FrameCommand(String),
+        Seek,
     }
 
     let mut gaps = BTreeMap::<Gap, BTreeSet<_>>::new();
@@ -195,6 +196,12 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
             false
         });
+    }
+    if exact_core_plan::uses_media_seek(p)
+        && !crate::plan_uses_video(p)
+        && !exact_core_plan::native_tables::uses_audio(p)
+    {
+        gaps.entry(Gap::Seek).or_default();
     }
     let mut record = |gap, site| gaps.entry(gap).or_default().insert(site);
     for (i, node) in p.nodes.iter().enumerate() {
@@ -342,6 +349,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 format!("command.{name}"),
                 format!("`{name}` needs an `iframe`, and this app has none."),
                 "Add an `iframe` with that `id`, or remove the command.".into(),
+            ),
+            Gap::Seek => (
+                "command.fastSeek".into(),
+                "`fastSeek` needs a `video` or an `audio`, and this app has none.".into(),
+                "Add a player with that `id`, or remove the command.".into(),
             ),
             Gap::Frame(message) => (
                 "host.android.iframe".into(),

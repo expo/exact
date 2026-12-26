@@ -11,6 +11,11 @@ pub fn any_command(plan: &Plan, mut pred: impl FnMut(&str, u64) -> bool) -> bool
     })
 }
 
+/// Whether an action moves a video or an audio with `fastSeek`.
+pub fn uses_media_seek(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name == "fastSeek")
+}
+
 /// What an Android `iframe` reports. The page host has bit `n + 1` of its flags for row `n`.
 pub const FRAME_EVENTS: [EventKind; 5] = [
     EventKind::Load,
