@@ -21,7 +21,7 @@ mod below;
 pub(crate) use below::{every_tab, opened_stack};
 mod data_arms;
 pub(crate) use data_arms::{reads_route, RouteTargets};
-mod data_library;
+pub(crate) mod data_library;
 pub(crate) mod data_split;
 mod eligibility;
 mod loader;
@@ -38,7 +38,7 @@ use loader::*;
 use name_guards::*;
 pub(crate) use name_guards::{
     beside_documents, every_page_lists, has_live_view, one_page, own_view, route_candidates,
-    selection, skip_undrawn, unmatched_name_guard, LiveViews, NameGuards,
+    route_selections, selection, skip_undrawn, unmatched_name_guard, LiveViews, NameGuards,
 };
 
 type Files = BTreeMap<String, Vec<u8>>;
@@ -449,7 +449,7 @@ pub(crate) fn record_policies(
             files,
             import_map,
             split.verified_template_modules,
-            false,
+            plan.facts.motion.links_wasm(),
             plan.facts.modules.local_workers,
             head,
         )?;

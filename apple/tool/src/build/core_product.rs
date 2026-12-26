@@ -331,6 +331,8 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::popover_side(plan);
         self.config.text_popover =
             resident || self.is_dynamic_core() || selection::text_popover(plan);
+        self.config.popover_anchor =
+            resident || self.is_dynamic_core() || selection::popover_anchor(plan);
         self.config.background_layers =
             resident || self.is_dynamic_core() || selection::background_layers(plan);
         self.config.positions = !has_canvas && !resident && keyed_translation(plan);
@@ -567,6 +569,7 @@ impl Selected {
             self.config.wall_clock =
                 exact_origin_state::time::reads_wall_clock(plan) || plan.has_live_sources();
             self.config.root_settings = plan.root_settings_required();
+            self.config.later_rows = exact_core_plan::lists::opens_long_pages(plan);
             let mut gaps = exact_core_link::ProductGaps::default();
             self.config.development = self.development;
             let links = self.config.emit_links(

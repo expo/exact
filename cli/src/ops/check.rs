@@ -412,6 +412,7 @@ fn check_report(
     const FORMAT: &str = "command.format";
     let preview = request.host.is_none() && request.flag("strict");
     let host = request.host.or(preview.then_some("preview"));
+    let mut unchecked = None;
     let admission_plan = host.and_then(|host| {
         // A named target checks grants again after selecting the account product.
         // Keep the original error unless admission supplies a more specific refusal.
@@ -419,6 +420,7 @@ fn check_report(
             !d.error.is_warning() && d.error.id != "app-auth-source-secret"
         };
         if !report.ok && (preview || report.diagnostics.iter().any(blocks_admission)) {
+            unchecked = request.host;
             return None;
         }
         // Admission needs the same entry the editor checked, even before the first save.
@@ -655,6 +657,14 @@ fn check_report(
             Ok(missing) => tools = missing,
             Err(why) => findings.push(Diagnostic::new(ids::CHECK_FINDING, why)),
         }
+        let settings = map.admitted_manifest().map(|(manifest, _)| &manifest.json);
+        for key in ["shortcuts", "file_handlers"] {
+            if host != "web" && settings.is_some_and(|m| m[key].get(0).is_some()) {
+                let message =
+                    format!("`{key}` in app.json has no effect on {host}. Only a web app uses it.");
+                findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual(key));
+            }
+        }
         let watch = map
             .admitted_manifest()
             .filter(|_| host == "ios" && request.flags.get("release") != Some(&true))
@@ -867,9 +877,6 @@ fn check_report(
                     Default::default(),
                 );
             }
-            if let Err(message) = exact_js_ts_build::calls::check_android(app_dir) {
-                refuse(message, Some("exact:http".into()), None, Default::default());
-            }
             if request.args.get("host-pack").is_some_and(Option::is_some) {
                 let mut unsupported = |feature: &str| {
                     refuse(
@@ -1001,6 +1008,9 @@ fn check_report(
     } else {
         unmapped.join("\n")
     };
+    if let Some(host) = unchecked {
+        text = format!("Fix these errors to see what {host} refuses.\n{text}");
+    }
     let mut result = json!({ "file": target, "ok": overall_ok, "errors": error_count, "holes": holes, "grammar": null });
     if let Some((message, report)) = activities {
         text.push('\n');

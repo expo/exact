@@ -425,7 +425,7 @@ Each time is a whole number of milliseconds from the start of the subscription. 
 
 End with `close at 101` for a clean close or `error at 101` for a broken connection. Omit the end to stay subscribed. Each value must match the source’s return type. A bad value ends the stream, sets `failed(message)` and keeps the last good value. So does an `on_event` action that refuses its turn, for example because it writes a number that isn’t finite. Both make `expect no failures` fail. An `error at` that the test wrote doesn’t.
 
-Closing the gate or leaving the page discards the remaining events. A fresh subscription starts the list again. There’s no automatic retry. To test recovery, put another `answer events` before the action that refreshes the resource. Count HTTP subscriptions with `expect fetch`. For a local stream named `samples`, use `expect sent samples times == 1`.
+Closing the gate or leaving the page discards the remaining events. A fresh subscription starts the list again. A stream without `reconnect` in `app.json` stays closed after it ends. To test recovery, put another `answer events` before the action that refreshes the resource. With `reconnect`, `close at` and `error at` drop the connection instead. The next one opens after 1, 2, 4, 8, 16 and then 30 seconds of test time and plays the list that the test has set by then. Count HTTP subscriptions with `expect fetch`. For a local stream named `samples`, use `expect sent samples times == 1`.
 
 `exact verify` runs the schedules in your authored tests. Its generated walk leaves out stream events.
 
@@ -451,6 +451,8 @@ test "The menu cannot load":
   expect request GET "{env:API_BASE_URL}/menu"
   expect text "menu-error" == "Could not load the menu"
 ```
+
+A reply can hold up to 8 MiB, so a test can load as many rows as the app will have after a year of use. The [evaluation limits](contract.md#evaluation-limits) apply in the test as they do on iOS and Android. Write such a test file with a script.
 
 Each launch, reload or user input starts a new batch of HTTP requests. `expect request` and `expect no requests` read and clear that batch, including requests a fixture answered.
 
@@ -735,7 +737,8 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `defer send saved`, `defer fetch "url"`, `defer call "name"` and their `release` steps | [Hold a send](#press-save-while-a-send-is-pending), [the replies to matching requests](#deliver-an-old-reply-late) or [those to a source](#check-the-screen-while-a-read-is-pending) as in a hostless test. |
 | `expect fetch`, `expect request`, `expect no requests` | Check the app’s requests as in a hostless test. |
 | `clock data`, `clock settle`, `clock +300` | Release what `before data` held, run the work that is due, or move the page’s clock by milliseconds. No time passes in the browser. The step fails if the app refuses a timer’s update. |
-| `reload` | Load the page again at the launch URL, with the storage and date that the test has reached. Its replies are not held, even if `before data` was active. |
+| `resize 844x390` | Change the viewport and wait for the frame that has the new size. What `before data` holds stays held, as in a hostless test. |
+| `reload` | Load the page again at the launch URL, with the storage, date and viewport that the test has reached. Its replies are not held, even if `before data` was active. |
 | `tap "id"` | The center must be in the viewport and hit the control, its label or a decoration. A trusted click must reach the requested control. Hitting a nested control fails the tap and identifies that control. A covered, disabled, inert or hidden control fails. Exact does not scroll it into view. |
 | `type "id" "text"` | The field must receive the press, take focus and receive a trusted edit. Both the delivered value and the value read back from that field must match the entire string. Failures show the expected and actual values except for password fields. |
 | `type "id" key "Enter"` | A trusted Enter key press submits the focused single-line input. Give it a `submit` handler. Check the effect separately, for example with `expect tree missing "id"`. |
@@ -755,7 +758,7 @@ If a step starts loading a local `app.ts` module, Exact waits for the module and
 
 The page’s clock starts at zero and moves only with `clock`. It drives `task … after` and `task … every`, request time limits, `exactTime()`, and `Date` and `setTimeout` in the page. CSS transitions and animations keep the browser’s time, so check a moving box after it has come to rest.
 
-The app’s HTTP requests stay in the page until the test answers them. After the launch and each input, Exact answers the new requests in order, then those that a reply leads to. A request without a reply stays pending, and if any `answer fetch` rule is active it fails the test. Name a request to the page’s own origin by its path, such as `"/api/note"`. An event stream or WebSocket counts as a request and stays open without events. An app with [web sign-in](sign-in.md#sign-in-on-the-web) opens signed out, a sign-in is cancelled, and these requests are not counted. To open it signed in, use `answer call "exactAccount"`, as in a [hostless test](#test-an-account-collection). After a sign-in the page asks for the account again, and `fail call "exactAccount"` gives an account whose state is `"error"`. In a hostless test the account keeps its first answer, and the failure makes the resource `Failed`.
+The app’s HTTP requests stay in the page until the test answers them. After the launch, each input and each `resize`, Exact answers the new requests in order, then those that a reply leads to. A request without a reply stays pending, and if any `answer fetch` rule is active it fails the test. Name a request to the page’s own origin by its path, such as `"/api/note"`. An event stream or WebSocket counts as a request and stays open without events. An app with [web sign-in](sign-in.md#sign-in-on-the-web) opens signed out, a sign-in is cancelled, and these requests are not counted. To open it signed in, use `answer call "exactAccount"`, as in a [hostless test](#test-an-account-collection). After a sign-in the page asks for the account again, and `fail call "exactAccount"` gives an account whose state is `"error"`. In a hostless test the account keeps its first answer, and the failure makes the resource `Failed`.
 
 For a screenshot comparison, pick a target that survives the action. Keep the caret and changing controls outside the crop. A crop that overlaps a visible password field gives `unknown`. Check the content before the action and its effect afterwards so that two blank frames or a missed submission cannot pass unnoticed. Start with an exact match. If two renderers smooth edges differently, try `within N` and verify that moving the drawing one pixel still fails.
 
@@ -786,7 +789,7 @@ A false or unknown claim makes the command exit with status 1. Otherwise the ver
 
 `exact verify` also reports a claim for each test in `app.test.contract`. Each test starts in a fresh session with request counts at zero. It runs the same steps and fixtures as `exact test`, even when the walk has a lower depth limit. A test that needs a host is `unknown`.
 
-The walk does not run native modules. It leaves a call to one waiting for an answer, checks everything else, and adds a `native-calls` claim that is always `not proven` and names the operations. In an app that also has an `app.ts`, the walk fails the call instead and adds no such claim. In both cases `protocol-coverage` is `not proven` and names each module that has no model for the walk. An app cannot supply such a model. Cover the replies of a module with [`answer call`](#answer-a-source-or-module) in your tests, and run the app on its platform.
+The walk does not run native modules, neither your own nor the `@exact/` packages. It leaves a call to one waiting for an answer, checks everything else, and adds a `native-calls` claim that is always `not proven` and names the operations. In an app that also has an `app.ts`, the walk fails the call instead and adds no such claim. In both cases `protocol-coverage` is `not proven` and names each module that has no model for the walk. An app cannot supply such a model. Separate runs fail each call. Show that failure with `if failed(reply)`, where `reply` is the mutation, or `requests` can stay `unknown`: an `on failed` handler is not enough. An operation that answers nothing needs no such view. Cover the replies of a module with [`answer call`](#answer-a-source-or-module) in your tests, and run the app on its platform.
 
 Each run compiles the app again with the settings of the command you run: its environment first, then `.env.local` and `.env`. You can change a setting without closing the session.
 

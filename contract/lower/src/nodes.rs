@@ -323,9 +323,7 @@ impl Lowerer<'_> {
         menus::check_menu_keys(expanded, parent_tag.is_none())?;
         self.anchors.record(
             expanded,
-            self.cx
-                .shortcut_platform
-                .map_or(self.cx.web_target, |p| p == "web"),
+            self.cx.shortcut_platform,
             t.node_type != NodeType::Head,
         )?;
         menus::check_invoker(tag, expanded)?;
