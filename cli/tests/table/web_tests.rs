@@ -790,6 +790,69 @@ component App:
 }
 
 #[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn both_commands_open_the_earlier_of_two_routes_that_match() {
+    let app = br#"routes nav:
+  home "/"
+    newNote "/notes/new"
+    note "/notes/:id"
+      edit "/notes/:id/edit"
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  action show(id: string):
+    nav = push(nav, path("note", id))
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      text top(nav).name testId="route"
+      text depth(nav).toString() testId="depth"
+      link "Compose" testId="compose" href="/notes/new"
+      button "Seven" testId="seven" press=show("7")
+      button "New" testId="new" press=show(top(nav).name == "home" ? "new" : "8")
+"#;
+    let suite = br#"test "literal":
+  at "/notes/new"
+  expect text "route" == "newNote"
+  expect text "depth" == "2"
+test "capture":
+  at "/notes/7"
+  expect text "route" == "note"
+  expect text "depth" == "2"
+test "Back skips the route that does not own its URL":
+  at "/notes/new/edit"
+  expect text "route" == "edit"
+  expect text "depth" == "2"
+test "link and named path":
+  tap "compose"
+  expect text "route" == "newNote"
+  tap "seven"
+  expect text "route" == "note"
+test "a value that names the other route is refused":
+  tap "new"
+"#;
+    let files: super::Files = &[
+        (
+            "app.json",
+            br#"{"app":{"id":"example.test","name":"Test"}}"#,
+        ),
+        ("app.contract", app),
+        ("app.test.contract", suite),
+    ];
+    for command in ["exact test", "exact test web"] {
+        let (out, _) = run(command, files);
+        let lines: Vec<_> = (out.findings.iter())
+            .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
+            .collect();
+        assert_eq!(
+            lines,
+            [("verify.false", 19)],
+            "{command}: {:#?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
 fn web_tests_refuse_every_other_step_before_launch() {
     use contract_syntax::Step;
     use std::collections::BTreeSet;

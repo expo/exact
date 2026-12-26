@@ -868,7 +868,7 @@ component App:
     )
     .unwrap();
     let mut plan = Plan::new(&compiled);
-    read_options(&mut plan, &json!({"web_routes":{"reserved_literals":true}})).unwrap();
+    read_options(&mut plan, &json!({})).unwrap();
     let mut js = emit_for_plan(&plan);
     js.push_str(
         r#"
@@ -884,7 +884,7 @@ if(refused?.reason!=='UnknownRoute'||refused.detail!=='item')throw Error('shadow
 }
 
 #[test]
-fn reserved_literal_precedence_is_opt_in_and_both_codecs_agree_on_back() {
+fn reserved_literals_agree_on_back_in_both_codecs() {
     let compiled = contract::compile(
         r#"routes nav:
   home "/"
@@ -898,23 +898,15 @@ component App:
     )
     .unwrap();
 
-    // Without web_routes.reserved_literals, literal-over-capture overlap is refused.
-    let plain_plan = Plan::new(&compiled);
-    let plain_params = super::super::location_params(&plain_plan);
-    let plain_rows = super::super::location_rows(&plain_plan, &plain_params);
-    assert!(exact_location::Routes::new(&plain_rows).is_err());
-    assert!(!CodecSpec::from_plan(&plain_plan).options.reserve_literals);
-    assert!(!emit_for_plan(&plain_plan).contains("reservedPaths"));
-
-    // With web_routes.reserved_literals enabled, literal wins its exact URL, shadowed capture
+    // The literal wins its exact URL, the shadowed capture
     // cannot generate that URL, and both Rust and browser codecs agree on Back (omitting the
     // shadowed ancestor for /items/new/edit while keeping it for /items/newer/edit).
     let mut plan = Plan::new(&compiled);
-    read_options(&mut plan, &json!({"web_routes":{"reserved_literals":true}})).unwrap();
+    read_options(&mut plan, &json!({})).unwrap();
     assert!(CodecSpec::from_plan(&plan).options.reserve_literals);
     let params = super::super::location_params(&plan);
     let rows = super::super::location_rows(&plan, &params);
-    let table = exact_location::Routes::with_reserved_literals(&rows, []).unwrap();
+    let table = exact_location::Routes::new(&rows).unwrap();
 
     assert_eq!(
         table.open("/items/new").unwrap().destination().route(),
@@ -1017,7 +1009,7 @@ component App:
     )
     .unwrap();
     let mut plan = Plan::new(&compiled);
-    read_options(&mut plan, &json!({"web_routes":{"reserved_literals":true}})).unwrap();
+    read_options(&mut plan, &json!({})).unwrap();
     let literal = "/shop/bookmarks";
     let capture = "/shop/figures";
     let other_tab = "/shop/figures?_context=%2F";
@@ -1056,9 +1048,7 @@ fn all_workspace_tables_agree_on_canonical_paths() {
 
 pub(in crate::routes) fn check_workspace_tables(exhaustive: bool) {
     use super::super::{documents, href, location_params, location_rows};
-    use exact_location::{
-        check_path_patterns, check_reserved_path_patterns, Parameter, PathPattern, Routes,
-    };
+    use exact_location::{check_path_patterns, Parameter, PathPattern, Routes};
     let mut compiled = contract::compile(
         r#"routes nav:
   root "/"
@@ -1182,12 +1172,12 @@ async function check(patterns,rows,open,construct,cases){
             .map(|i| rows[i].clone())
             .collect();
         let mut plan = Plan::new(&compiled);
-        read_options(&mut plan, &json!({"web_routes":{"reserved_literals":true}})).unwrap();
+        read_options(&mut plan, &json!({})).unwrap();
         let params = location_params(&plan);
         let routes = location_rows(&plan, &params);
         // All matches of a URL must be strictly ordered by their
         // capture bits. Reversals and equal shapes seed bad tables.
-        let table = Routes::with_reserved_literals(&routes, []);
+        let table = Routes::new(&routes);
         let mut valid = true;
         let mut disjoint = true;
         let mut cases = Vec::new();
@@ -1245,10 +1235,13 @@ async function check(patterns,rows,open,construct,cases){
                 params: r.params,
             })
             .collect();
-        assert_eq!(check_reserved_path_patterns(&patterns).is_ok(), valid);
-        assert_eq!(check_path_patterns(&patterns).is_ok(), disjoint);
+        let shared = check_path_patterns(&patterns).ok();
+        assert_eq!(shared, valid.then_some(!disjoint), "{routes:?}");
         assert_eq!(table.is_ok(), valid, "{routes:?}");
-        assert_eq!(Routes::new(&routes).is_ok(), disjoint);
+        assert_eq!(
+            plan.facts.route_options.reserve_literals,
+            valid && !disjoint
+        );
         if let Ok(table) = table {
             accepted += 1;
             // The publication index receives build samples and resolved links.
@@ -1303,7 +1296,7 @@ component App:
     )
     .unwrap();
     let mut plan = Plan::new(&compiled);
-    read_options(&mut plan, &json!({"web_routes":{"reserved_literals":true}})).unwrap();
+    read_options(&mut plan, &json!({})).unwrap();
     let mut js = emit_for_plan(&plan);
     js.push_str(
         r#"

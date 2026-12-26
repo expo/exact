@@ -12,7 +12,7 @@ mod schema;
 mod web_routes;
 mod widgets;
 pub use web_routes::{
-    admit_external_paths, external_paths, reserved_literals_refusal, separate_routes,
+    admit_external_paths, external_paths, separate_routes, shared_urls_refusal,
     WEB_OUTPUT_DIRECTORIES,
 };
 pub use widgets::{Configuration, Parameter, Widget};

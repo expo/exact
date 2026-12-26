@@ -6,9 +6,7 @@ use contract_syntax::RouteParamKindAst;
 #[path = "routes_reserved.rs"]
 mod reserved;
 use reserved::Pattern;
-pub use reserved::{
-    check_mounts, check_reserved_paths, conflict, overlapping_captures, reservations, Reservation,
-};
+pub use reserved::{check_reserved_paths, conflict, reservations, shared_urls, Reservation};
 #[path = "routes_guards.rs"]
 mod guards;
 #[path = "routes_results.rs"]
@@ -126,7 +124,7 @@ pub fn check_table(file: &File, table: &exact_route::Table) -> Result<(), TypeEr
         };
         let row = routes.rows.get(e.route);
         let pair = (id == "route-shadowed")
-            .then(|| conflict(file, table, Some(&table.routes[e.route].name), false))
+            .then(|| conflict(file, table, &table.routes[e.route].name))
             .flatten();
         let message = pair.unwrap_or_else(|| match row.and_then(|r| r.mount) {
             Some(at) => format!("{}. Check the fragment mounted at {at}", e.message),
