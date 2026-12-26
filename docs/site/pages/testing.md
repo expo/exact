@@ -757,9 +757,11 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `clock data`, `clock settle`, `clock +300` | Release what `before data` held, run the work that is due, or move the page’s clock by milliseconds. No time passes in the browser. The step fails if the app refuses a timer’s update. |
 | `resize 844x390` | Change the viewport and wait for the frame that has the new size. What `before data` holds stays held, as in a hostless test. |
 | `reload` | Load the page again at the launch URL, with the storage, date and viewport that the test has reached. Its replies are not held, even if `before data` was active. |
-| `tap "id"` | The center must be in the viewport and hit the control, its label or a decoration. A trusted click must reach the requested control. Hitting a nested control fails the tap and identifies that control. A covered, disabled, inert or hidden control fails. Exact does not scroll it into view. |
+| `tap "id"` | The center must be in the viewport and hit the control, its label or a decoration. A trusted click must reach the requested control. Hitting a nested control fails the tap and identifies that control. A covered, disabled, inert or hidden control fails. Exact does not scroll it into view: use `scroll` first. |
 | `type "id" "text"` | The field must receive the press, take focus and receive a trusted edit. Both the delivered value and the value read back from that field must match the entire string. Failures show the expected and actual values except for password fields. |
-| `type "id" key "Enter"` | A trusted Enter key press submits the focused single-line input. Give it a `submit` handler. Check the effect separately, for example with `expect tree missing "id"`. |
+| `type "id" key "Enter"` | A trusted Enter key press submits the focused single-line input. Give it a `submit` handler. Check the effect separately, for example with `expect tree missing "id"`. On any other element, Enter is a key like the rest and needs the focus there. |
+| Other `tap` forms, `scroll`, `pick`, other keys, `append`, `paste`, `copy`, `cut` | [Send the browser’s own pointer, keys, clipboard and files](#point-type-and-drag-in-a-browser). |
+| `burst` | Send the taps, edits and key presses of the block before the page gets any reply. |
 | `expect tree has "id"`, `expect tree missing "id"` | The target must be mounted or absent respectively. |
 | `remember screenshot`, `expect screenshot` | [Compare two crops](../../@main/contract/reference/docs/contract-grammar.md#steps-that-need-a-host) of the presented page. Each reference stays in memory for one test. |
 | `back` | The browser must reach the previous history entry from this publication and present its URL. An empty history fails. |
@@ -781,9 +783,40 @@ The app’s HTTP requests stay in the page until the test answers them. After th
 
 For a screenshot comparison, pick a target that survives the action. Keep the caret and changing controls outside the crop. A crop that overlaps a visible password field gives `unknown`. Check the content before the action and its effect afterwards so that two blank frames or a missed submission cannot pass unnoticed. Start with an exact match. If two renderers smooth edges differently, try `within N` and verify that moving the drawing one pixel still fails.
 
-Every other step makes the whole case `unknown`. This includes modified and point taps, other gestures, drag and drop, other key sequences, clipboard operations, appends, pickers, authorization, inputs that expect a refusal, stored secrets, changes to preferences after launch, device and keyboard changes, `clock +5 real`, `clock until`, `clock held`, stream events, close, saving screenshots to files, MIDI, performance measurements and all other assertions. A test limited to other hosts is also `unknown`. Exact checks the whole case before opening a browser for it. The first unsupported step appears with its file, line and column in `verify.incomplete`. Failed and unknown cases both give exit status 1.
+Every other step makes the whole case `unknown`. This includes `pinch`, `mediasession`, `midi`, a drag with `into keyboard` or `during`, `expect drag`, authorization, stored secrets, changes to preferences after launch, device and keyboard changes, `clock +5 real`, `clock until`, `clock held`, stream events, close, saving screenshots to files, MIDI, performance measurements and all other assertions. A test limited to other hosts is also `unknown`. Exact checks the whole case before opening a browser for it. The first unsupported step appears with its file, line and column in `verify.incomplete`. Failed and unknown cases both give exit status 1.
 
 After the file runs, Exact closes the browser and server and removes the private directory even when a step fails. Each browser exchange has a 30-second limit. A test that times out or loses its browser is `unknown`, and the next test starts another browser on the same publication. A timeout during launch, presentation, input, observation or cleanup gives `unknown` and a `verify.incomplete` finding naming the stage. Publication runs separately. Ctrl-C during publication takes effect when publication finishes.
+
+#### Point, type and drag in a browser
+
+`exact test web` sends these steps as the browser’s own input, so your app receives the events that a person’s mouse, finger or keyboard would cause. The [grammar reference](../../@main/contract/reference/docs/contract-grammar.md#steps-that-need-a-host) lists every form.
+
+```contract-test
+test "A hint opens under the pointer" on web:
+  tap "save" hover
+  clock +1000
+  expect tree has "save-hint"
+
+test "Shift-click selects a range" on web:
+  tap "row-1"
+  tap "row-4" modifiers "Shift"
+  expect text "selected" == "4"
+
+test "Drag a card to the bin" on web:
+  tap "card" drag to "bin" over 200 mouse
+  expect tree missing "card"
+
+test "Attach a file" on web:
+  pick "attach" "note.txt"
+  tap "inbox" drop file "note.txt"
+  expect text "files" == "2"
+```
+
+- **A step hits what a person would hit.** If another element covers the point, or the element has `pointer-events: none`, the step fails and names the element that takes the pointer. An element outside the viewport also fails.
+- **The pointer stays where a step leaves it.** After `hover`, compare a [screenshot](../../@main/contract/reference/docs/contract-grammar.md#steps-that-need-a-host) to check the `:hover` style.
+- **A key goes to the element with the focus.** Press the element first, or name the page’s `main` when nothing has the focus. A key held with `for` or `down` doesn’t repeat.
+- **A drag uses one finger unless you add `mouse`.** Its times pass in the browser and on the page’s clock. A finger’s drag scrolls the page unless the element sets `touch-action`.
+- **Paths of files start at the test file’s directory** and can’t leave it.
 
 ## Walk the app with exact verify
 

@@ -882,8 +882,10 @@ fn compile_call(
         asm.str(l.b.str(&exact_stdlib::shortcut::label(chord, host)));
         return Ok(Ty::String);
     }
+    let base = *locals;
     let mut given = Vec::with_capacity(args.len());
-    for a in args {
+    let zoned = crate::formats::zoned(l, asm, f, args, scope, locals)?;
+    for a in &args[zoned..] {
         given.push(compile(l, asm, a, scope, locals)?);
     }
     // The defaults of trailing optional parameters the call omitted
@@ -923,6 +925,10 @@ fn compile_call(
         l.push_format_locale(asm)?;
     }
     asm.call(f);
+    while *locals > base {
+        *locals -= 1;
+        asm.drop_local();
+    }
     Ok(match (f, given.first(), given.get(1)) {
         // `first(T[])` is `option<T>` (LLP 1054.000 C4).
         (Stdlib::First | Stdlib::At, Some(Ty::List(item) | Ty::BoundedList(item, _)), _) => {
