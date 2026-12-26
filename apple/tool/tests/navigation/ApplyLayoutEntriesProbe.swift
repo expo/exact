@@ -302,7 +302,7 @@ final class SessionView: UIView {
   func mountOrder(_ ids: [UInt32]) -> [UInt32] { ids }
   func syncReorderScene() {}
   func baseAccessibility(_ root: UInt32?, forAutomation: Bool) -> [Any] { [] }
-  func canvasViewType() -> UIView.Type? { nil }
+  func canvasViewType(_ id: UInt32) -> UIView.Type? { nil }
   func tier2TextViewType(_ id: UInt32) -> UIView.Type? { nil }
   func updateHover(_ view: UIView, _ node: ExactSceneNode) {}
   func style(_ id: UInt32) {}

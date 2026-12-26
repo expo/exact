@@ -92,10 +92,12 @@ mounted while its `canvas` node survives.
 
 **D14. A device that moves without pause cannot fill the queue.** Hover, wheel and pinch steps wait
 beside the mount's queue, one of each phase: deltas add up, scales multiply, and the newest hover
-stands. A gesture whose end the surface has not heard becomes one with the next. The moves of a
-contact keep their places, since a drawing needs each, and leave the last 16 free for the ends of
-presses and keys. A surface that hides or loses its window hears `Cancel` for each contact that is
-down.
+stands. A scroll and the momentum after it stay apart. A third gesture that starts before the surface
+heard the second one end goes on with it, so a busy surface finds a few steps.
+
+The moves of a contact keep their places in the queue, since a drawing needs each, and leave the last
+16 free for the ends of presses and keys. A surface that hides or loses its window hears `Cancel` for
+each contact that is down.
 
 A gesture that starts on the canvas is the surface's, also inside a page that scrolls.
 `touch-action` leaves a direction to the page: `pan-y` the scrolls up and down, `auto` all of them.

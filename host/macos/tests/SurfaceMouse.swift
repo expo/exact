@@ -13,6 +13,8 @@ class Recorder: NSView {
   override func rightMouseDown(with event: NSEvent) {}
 }
 
+/// The buttons that the mouse holds, as `NSEvent.pressedMouseButtons` would say.
+var buttonsDown = 0
 /// What the surface hears.
 var heard: [String] = []
 @discardableResult
@@ -66,19 +68,26 @@ func scroll(
 }
 
 func hears(_ view: Recorder) -> Bool {
-  heard = []
+  (heard, buttonsDown) = ([], 0)
   view.frame = NSRect(x: 0, y: 0, width: 100, height: 100)
   view.mouseMoved(with: mouse())
   view.mouseMoved(with: mouse(0, 200))
+  buttonsDown = 1
   view.mouseDown(with: mouse(keys: [.shift, .command]))
+  buttonsDown = 3
   view.rightMouseDown(with: mouse(1))
   view.mouseDragged(with: mouse(0, 200))
   view.rightMouseUp(with: mouse(1))
+  buttonsDown = 0
   view.mouseUp(with: mouse(0, 200))
-  // No button is down now, as after a menu that took the release.
+  // A menu took this release, and another app the next one.
   view.rightMouseDown(with: mouse(1))
+  buttonsDown = 4
   view.otherMouseDown(with: mouse(2))
-  view.otherMouseUp(with: mouse(2))
+  buttonsDown = 1
+  view.mouseDown(with: mouse())
+  buttonsDown = 0
+  view.mouseUp(with: mouse())
   view.scrollWheel(with: scroll(0, -1))
   // Up and down stay with the page, with the momentum of such a scroll in any direction.
   view.pans = 2
@@ -101,7 +110,8 @@ func hears(_ view: Recorder) -> Bool {
       "point 0 button 2 keys 0 at 10.0 80.0",
       "point 2 button 2 keys 0 at 10.0 80.0",
       "point 0 button 1 keys 0 at 10.0 80.0",
-      "point 2 button 1 keys 0 at 10.0 80.0",
+      "point 0 button 0 keys 0 at 10.0 80.0",
+      "point 2 button 0 keys 0 at 10.0 80.0",
       "wheel 255 false false by 0.0 40.0",
       "wheel 0 false true by 3.0 -1.0",
       "wheel 2 false true by 0.0 5.0",

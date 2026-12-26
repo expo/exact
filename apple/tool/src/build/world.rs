@@ -176,8 +176,12 @@ pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::
         ));
     }
     let world_type = format!("{world_type}.self");
+    // A game beside the surfaces keeps the view that its world hears.
+    let drawn = format!(
+        "drawsSurface(worldSurface(snapshot?.row(id, .site))) ? SurfaceView.self : {world_type}"
+    );
     let canvas_type = if selection.surfaces {
-        "SurfaceView.self"
+        &drawn
     } else if selection.worlds {
         &world_type
     } else if selection.canvas {
@@ -187,7 +191,7 @@ pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::
     };
     let _ = writeln!(
         out,
-        "  @inline(__always) func canvasViewType() -> UIView.Type? {{ {canvas_type} }}"
+        "  @inline(__always) func canvasViewType(_ id: UInt32) -> UIView.Type? {{ {canvas_type} }}"
     );
     emit_swift_hooks(
         out,

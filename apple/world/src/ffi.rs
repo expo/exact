@@ -703,7 +703,7 @@ live_world! {
         dy: f32,
     ) {
         if [x, y, dx, dy].iter().all(|v| v.is_finite()) {
-            let phase = PHASES.get(usize::from(phase)).copied();
+            let phase = PHASES[..4].get(usize::from(phase)).copied();
             let (at, delta) = ([x, y], [dx, dy]);
             session.gesture(Input::Wheel(Wheel { at, delta, precise, phase, momentum }));
         }
@@ -715,7 +715,7 @@ live_world! {
     /// `handle` must be null or live.
     #[cfg(feature = "surface")]
     unsafe fn exact_world_pinch(&session, phase: u8, x: f32, y: f32, scale: f32) {
-        if let Some(&phase) = PHASES.get(usize::from(phase)) {
+        if let Some(&phase) = PHASES[..4].get(usize::from(phase)) {
             if [x, y, scale].iter().all(|v| v.is_finite()) {
                 session.gesture(Input::Pinch(Pinch { at: [x, y], scale, phase }));
             }

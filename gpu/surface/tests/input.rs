@@ -41,12 +41,15 @@ fn pointer(phase: Phase, contact: u8, x: f32) -> Option<Input<'static>> {
     Some(Input::Pointer(Pointer { contact, ..pointer }))
 }
 fn wheel(phase: Option<Phase>, y: f32) -> Input<'static> {
+    scroll(phase, y, false)
+}
+fn scroll(phase: Option<Phase>, y: f32, momentum: bool) -> Input<'static> {
     Input::Wheel(Wheel {
         at: [0.0; 2],
         delta: [0.0, y],
         precise: phase.is_some(),
         phase,
-        momentum: false,
+        momentum,
     })
 }
 fn pinch(phase: Phase, scale: f32) -> Input<'static> {
@@ -149,21 +152,24 @@ fn steps_of_one_phase_arrive_as_one() {
 }
 
 #[test]
-fn gestures_that_nobody_heard_end_become_one() {
-    let mut steps = vec![];
-    for _ in 0..100 {
-        steps.extend([Phase::Down, Phase::Move, Phase::Up].map(|phase| wheel(Some(phase), 1.0)));
+fn a_scroll_and_its_momentum_stay_apart_and_later_gestures_become_one() {
+    let phases = [Phase::Down, Phase::Move, Phase::Up];
+    let gesture = |momentum| phases.map(|phase| scroll(Some(phase), 1.0, momentum));
+    let mut steps = [gesture(false), gesture(true)].concat();
+    assert_eq!(waits(&steps), steps);
+    for _ in 0..98 {
+        steps.extend(gesture(false));
         steps.push(wheel(None, 1.0));
     }
-    // Every delta counts, and the last end stands after the wheel with steps.
+    // Every delta counts, and the last end stands.
     let left = waits(&steps);
     let sum = left.iter().map(|step| match step {
         Input::Wheel(wheel) => wheel.delta[1],
         _ => 0.0,
     });
-    assert_eq!((left.len(), sum.sum()), (4, 400.0));
+    assert_eq!((left.len(), sum.sum()), (7, 398.0));
     assert_eq!(left[0], wheel(Some(Phase::Down), 1.0));
-    assert_eq!(left[3], wheel(Some(Phase::Up), 1.0));
+    assert_eq!(left[6], wheel(Some(Phase::Up), 1.0));
 }
 
 #[test]

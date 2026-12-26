@@ -315,7 +315,7 @@ final class SessionView: UIView {
   func updateDocumentTitle(contextChanged: Bool, revision: SceneRevision) {}
   func mountOrder(_ ids: [UInt32]) -> [UInt32] { ids }
   func syncReorderScene() {}
-  func canvasViewType() -> UIView.Type? { nil }
+  func canvasViewType(_ id: UInt32) -> UIView.Type? { nil }
   func tier2TextViewType(_ id: UInt32) -> UIView.Type? {
     snapshot?.glyphNodes.contains(id) == true ? GlyphLabel.self : nil
   }

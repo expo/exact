@@ -8,10 +8,11 @@ fn a_surface_hears_the_mouse_the_wheel_and_a_pinch() {
     let variants = [
         ("SurfaceView", "", ""),
         ("MiddleForRight", "button == 1 ? 2", "button == 1 ? 1"),
+        ("SecondButton", "guard !pressed else { return }", ""),
         (
-            "SecondButton",
-            "guard input.button == nil else { return }",
-            "",
+            "LostRelease",
+            "guard !pressed else",
+            "guard input.button == nil else",
         ),
         (
             "AnyRelease",
@@ -20,8 +21,8 @@ fn a_surface_hears_the_mouse_the_wheel_and_a_pinch() {
         ),
         (
             "HoverOutside",
-            "input.button == nil, bounds.contains(at(event))",
-            "input.button == nil",
+            "!pressed, bounds.contains(at(event))",
+            "!pressed",
         ),
         (
             "EveryScroll",
@@ -57,6 +58,7 @@ fn a_surface_hears_the_mouse_the_wheel_and_a_pinch() {
         assert!(source.contains(from), "{from}");
         let seeded = source
             .replacen(from, to, 1)
+            .replace("NSEvent.pressedMouseButtons", "buttonsDown")
             .replace("SurfaceView", name)
             .replace("SurfaceInput", &format!("{name}Input"));
         add(

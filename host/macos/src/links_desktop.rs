@@ -519,9 +519,13 @@ struct MacVideoSeek {{
     swift_sources!(swift; selected.surfaces => ["extension SessionView {\n", &surfaces, "}\n"]);
     if selected.worlds {
         hooks! { swift, selected.surfaces;
-            @MainActor "makeAppWorldView() -> MacWorldView" => ["{ SurfaceView(frame: .zero) }"], "MacWorldView(frame: .zero)";
+            @MainActor "makeAppWorldView(_ id: UInt32, _ snapshot: Snapshot) -> MacWorldView" => [r#"{
+  drawsSurface(worldSurface(snapshot.row(id, .site)))
+    ? SurfaceView(frame: .zero) : MacWorldView(frame: .zero)
+}"#], "MacWorldView(frame: .zero)";
             @MainActor "attachMacSurface(_ view: MacWorldView, _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot)" => [r#"{
-  (view as? SurfaceView)?.attach(to: host, id)
+  guard let view = view as? SurfaceView else { return }
+  view.attach(to: host, id)
   view.setAccessibilityLabel(snapshot.name(id))
 }"#];
             @MainActor "turnMacSurfaces(_ host: SessionView)" =>
@@ -530,8 +534,8 @@ struct MacVideoSeek {{
     }
     hooks! { swift, selected.worlds;
         @inline(__always) "isWorldSceneKind(_ kind: UInt32) -> Bool" => ["{ kind == SceneKind.canvas.rawValue }"], "false";
-        @MainActor "makeMacWorldView() -> NSView" =>
-            ["{ makeAppWorldView() }"], "SceneBoxView(nodeId: 0, frame: .zero)";
+        @MainActor "makeMacWorldView(_ id: UInt32, _ snapshot: Snapshot) -> NSView" =>
+            ["{ makeAppWorldView(id, snapshot) }"], "SceneBoxView(nodeId: 0, frame: .zero)";
         @MainActor "isMacWorldView(_ view: NSView) -> Bool" => ["{ view is MacWorldView }"], "false";
         @MainActor "configureMacWorldView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?) -> Bool" => [r#"{
   guard let wv = view as? MacWorldView else { return false }

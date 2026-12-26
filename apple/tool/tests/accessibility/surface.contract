@@ -11,7 +11,7 @@ component App:
   action leave:
     leaves = true
   view:
-    column height="100%" overflow-y="auto" testId="page":
+    column height="100%" overflow-y="auto":
       text `Zoom ${seen.zoom}`
       if leaves:
         canvas surface=meter(level=level) touch-action="pan-y" width=300 height=300 aria-label="Input level"

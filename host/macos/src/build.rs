@@ -824,6 +824,7 @@ fn build_compiled(
             build_world(app_dir, &calls, macos_target_triple(), &work_dir, options.release, !options.release));
         world.map(|(archive, rows)| {
             selected.surfaces = exact_apple_tool::build::has_drawer(&rows);
+            selected.world_selector += &exact_apple_tool::build::drawn_selector(&rows);
             archive
         })
     };

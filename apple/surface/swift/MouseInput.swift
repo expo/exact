@@ -3,7 +3,7 @@ import AppKit
 /// What a surface's view keeps between two events of the mouse or the trackpad.
 @MainActor
 final class SurfaceInput {
-  /// The button of the press that goes on. A second button is not heard until it ends.
+  /// The button of the last press. A second button is not heard until its release.
   fileprivate var button: Int?
   /// Whether the surface takes the scroll that goes on, as its start decided.
   fileprivate var scrolls = false
@@ -34,6 +34,12 @@ extension SurfaceView {
     input.area = area
   }
 
+  /// Whether a press goes on. An app that lost the focus can miss its release.
+  private var pressed: Bool {
+    guard let button = input.button else { return false }
+    return NSEvent.pressedMouseButtons & (1 << button) != 0
+  }
+
   private func at(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
 
   @discardableResult
@@ -53,7 +59,7 @@ extension SurfaceView {
 
   private func press(_ event: NSEvent) {
     window?.makeFirstResponder(self)
-    guard input.button == nil else { return }
+    guard !pressed else { return }
     input.button = event.buttonNumber
     if !point(event, 0) { input.button = nil }
   }
@@ -81,16 +87,16 @@ extension SurfaceView {
     press(event)
     // A box around the canvas can open its menu, which keeps the release to itself.
     super.rightMouseDown(with: event)
-    if NSEvent.pressedMouseButtons & 2 == 0 { release(event) }
+    if !pressed { release(event) }
   }
 
   override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
   override func mouseMoved(with event: NSEvent) {
     // The window also sends its first responder moves that are elsewhere.
-    if input.button == nil, bounds.contains(at(event)) { point(event, 4) }
+    if !pressed, bounds.contains(at(event)) { point(event, 4) }
   }
   override func mouseExited(with event: NSEvent) {
-    if input.button == nil { point(event, 5) }
+    if !pressed { point(event, 5) }
   }
 
   override func scrollWheel(with event: NSEvent) {

@@ -214,7 +214,9 @@ import UIKit
         guard accessExposed(child, in: scene), !nativeDialogOwnsAccessibility(child) else {
           continue
         }
-        if let view = views[child], isNativeViewHook(self, view) || isSystemPicker(self, view) {
+        if let view = views[child],
+          isNativeViewHook(self, view) || isSystemPicker(self, view) || isSpokenSurface(self, view)
+        {
           return false
         }
         let role = scene.role(child)
@@ -265,7 +267,10 @@ import UIKit
             return children()
           }
           if role == .none {
-            if let view = views[id], isNativeViewHook(self, view) || isSystemPicker(self, view) {
+            if let view = views[id],
+              isNativeViewHook(self, view) || isSystemPicker(self, view)
+                || isSpokenSurface(self, view)
+            {
               return [view]
             }
             return identifiedContainer(id, forAutomation: forAutomation, children: children)
@@ -713,6 +718,7 @@ private func spokenByParagraph(_: some UIView, _: UInt32, _: Bool) -> Bool { fal
 @inline(__always) private func atomElements(_: some UIView, _: UInt32) -> [Any]? { nil }
 
 private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
+private func isSpokenSurface(_: some UIView, _: UIView) -> Bool { false }
 private func refreshAccessActions(_: some UIView) {}
 
 @MainActor @inline(__always)

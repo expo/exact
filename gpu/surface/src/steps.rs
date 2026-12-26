@@ -60,7 +60,10 @@ impl Step for Pinch {
     }
 }
 
-/// Leaves at most a start, a middle and an end, and one step that has no phase.
+/// Two gestures of a start, a middle and an end: a scroll with the momentum after it.
+const APART: usize = 6;
+
+/// Leaves at most [`APART`] steps, and one that has no phase.
 fn add<T: Step>(steps: &mut Vec<T>, mut next: T) {
     let phased = next.phase().is_some();
     let last = |steps: &[T]| {
@@ -68,11 +71,12 @@ fn add<T: Step>(steps: &mut Vec<T>, mut next: T) {
             .iter()
             .rposition(|step| step.phase().is_some() == phased)
     };
-    if let Some(end) = last(steps)
+    if steps.len() >= APART
+        && let Some(end) = last(steps)
         && next.phase() == Some(Phase::Down)
         && matches!(steps[end].phase(), Some(Phase::Up | Phase::Cancel))
     {
-        // The surface has not heard that the last gesture ended, so the two are one to it.
+        // The surface has not heard the last gesture end, so this one goes on with it.
         let mut one = steps.remove(end).going_on();
         one.join(next.going_on());
         next = one;

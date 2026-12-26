@@ -121,6 +121,25 @@ fn a_turn_passes_arguments_before_the_messages_that_it_posts() {
     assert!(!hooks(false).contains("SurfaceView"));
 }
 
+#[test]
+fn a_game_beside_a_surface_keeps_its_world_view() {
+    let rows = [("garden", "exact-game-greybox"), ("meter", METER)];
+    let rows = rows.map(|(name, row)| (name.into(), row.into()));
+    let selector = drawn_selector(&BTreeMap::from(rows));
+    assert!(selector.contains(r#"{ ["meter"].contains(name) }"#));
+    let hooks = super::swift_hooks::SwiftHooks {
+        worlds: true,
+        surfaces: true,
+        world_selector: selector,
+        ..Default::default()
+    };
+    let mut out = String::new();
+    hooks.emit(&mut out);
+    let choice = "drawsSurface(worldSurface(snapshot?.row(id, .site))) ? SurfaceView.self : WorldView.self }";
+    assert!(out.contains(choice), "{out}");
+    assert!(out.contains("func isSpokenSurface("));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_linked_checkout_keeps_the_path_that_the_surface_crate_uses() {
