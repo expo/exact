@@ -541,7 +541,7 @@ pub(crate) fn script(
             late,
             (instances && instance_slots.snapshot(plan)).then_some(&instance_slots),
         )?;
-        let template = plan.facts.replies.transport(template, launch)?;
+        let template = plan.facts.replies.transport(plan, template, launch)?;
         let runtime = transaction_with_requests(
             &template,
             local,
