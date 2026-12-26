@@ -486,7 +486,7 @@ test('a camera that cannot run gives a reason and a sentence to show', async () 
   await page.waitForFunction(() => camera.light.length === 1);
   await press('Light');
   await page.waitForFunction(() => camera.light.length === 2);
-  // Some browsers refuse the torch beside a constraint of another kind.
+  // The torch does not choose a camera again.
   expect(await page.evaluate(() => camera.light)).toEqual([lit, lit.replace('true', 'false')]);
   await show(code('QRCode', 'TICKET-1', 400, 100));
   await codes(1);
