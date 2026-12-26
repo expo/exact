@@ -944,6 +944,13 @@ test("web push policy allows the published worker on a live Markdown page", asyn
   }
 }, 60_000);
 
+test("the web refuses a badge count that other hosts refuse", async () => {
+  const {implementation} = await import("../../packages/notifications/web/badge.mjs");
+  for (const count of [1.5, -1, 2 ** 31, undefined]) {
+    await expect(implementation().setAppBadge({count})).rejects.toThrow("invalidArgument");
+  }
+});
+
 test("the icon of an installed web app shows and clears its number", async () => {
   const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
   const app = join(ROOT, "modules/packages/notifications/tests/badge");
