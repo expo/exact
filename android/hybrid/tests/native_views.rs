@@ -1058,6 +1058,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/DisclosureStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldCommandsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ParagraphStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/TextLanguageStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/InlineControlsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/geometry/VirtualHitTest.kt"))
             .arg(root.join("app/src/main/java/exact/android/LiveRegionTracker.kt"))

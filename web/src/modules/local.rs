@@ -1,4 +1,5 @@
-//! Pin a provider and its static and lazy dependencies in one publication asset.
+//! Pin a provider and its dependencies in one publication asset, or in one directory if it has lazy
+//! imports.
 use super::*;
 use exact_module_schema::{local, FieldDecl, ModuleSchema, Target, TypeRef};
 use oxc_ast::{ast::Expression, AstKind};
@@ -14,7 +15,8 @@ const MODULE_URL: &str = "__exactModuleURL";
 const SCANNER_FILES: &str = "exact-pkg/barcode-scanner/";
 
 /// The address is relative to the provider's own, so both come from one build under any base path.
-/// `mark` stands for the content-hashed directory while the provider is bundled.
+/// `mark` stands for the content-hashed directory while the provider is bundled. The files of a split
+/// provider are one directory deeper.
 fn modules_source(mark: &str) -> String {
     format!(
         r#"const {MODULE_URL} = name => {{
@@ -59,12 +61,12 @@ fn spelled_name<'a>(
     }
 }
 
-/// Publishes `modules/web` for a provider that imports `moduleURL`, checks the names it spells out
-/// and returns the directory of the files.
-fn link_modules(
+/// Publishes `modules/web` for a provider that imports `moduleURL`, checks the names that its files
+/// spell out and returns the directory of `modules/web`.
+fn link_modules<'a>(
     app: &Path,
     file: &str,
-    program: &oxc_ast::ast::Program<'_>,
+    texts: impl Iterator<Item = &'a String>,
     assets: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<String, Refused> {
     let mut published = BTreeMap::new();
@@ -84,9 +86,24 @@ fn link_modules(
         .keys()
         .map(|path| path[APP_FILES.len()..].to_owned())
         .collect();
+    for text in texts {
+        check_names(file, text, &names)?;
+    }
+    for (path, bytes) in published {
+        // The entry of an account app differs from its source.
+        assets.entry(path).or_insert(bytes);
+    }
+    Ok(addressed_directory(assets, APP_FILES).1)
+}
+
+fn check_names(file: &str, text: &str, names: &[String]) -> Result<(), Refused> {
+    let alloc = oxc_allocator::Allocator::default();
+    let program = oxc_parser::Parser::new(&alloc, text, oxc_span::SourceType::mjs())
+        .parse()
+        .program;
     let semantic = oxc_semantic::SemanticBuilder::new()
         .with_build_nodes(true)
-        .build(program)
+        .build(&program)
         .semantic;
     for node in semantic.nodes().iter() {
         let AstKind::CallExpression(call) = node.kind() else {
@@ -114,11 +131,7 @@ fn link_modules(
             .into());
         }
     }
-    for (path, bytes) in published {
-        // The entry of an account app differs from its source.
-        assets.entry(path).or_insert(bytes);
-    }
-    Ok(addressed_directory(assets, APP_FILES).1)
+    Ok(())
 }
 
 /// Calls the generated helper by the name that the provider imports in what the bundler reports.
@@ -141,6 +154,8 @@ fn name_helper(why: &str, mark: &str) -> String {
 
 pub(super) struct Bundle {
     pub path: String,
+    /// The files that open a provider with lazy imports.
+    pub split: split::Batches,
     /// The operations that work without a recent press.
     pub press_free: Vec<String>,
     pub needs_activation: bool,
@@ -261,7 +276,7 @@ pub(super) fn bundle(
     let tools = crate::app_data::types::required(&app).map_err(in_package)?;
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let meta = dir.path().join("graph.json");
-    let output = dir.path().join("index.mjs");
+    let output = dir.path().join("provider");
     let modules = dir.path().join("modules.mjs");
     // This directory's random name occurs in no source of the app.
     let mark = dir.path().file_name().unwrap().to_string_lossy();
@@ -293,12 +308,14 @@ pub(super) fn bundle(
         fs::write(&modules, modules_source(&format!("{mark}/"))).map_err(|e| e.to_string())?;
         command
             .arg(format!("./{file}"))
+            .arg("--splitting")
             .arg(format!("--alias:{MODULES}={}", modules.display()));
         file
     };
     let result = command
         .arg(format!("--metafile={}", meta.display()))
-        .arg(format!("--outfile={}", output.display()))
+        .args(["--entry-names=index", "--out-extension:.js=.mjs"])
+        .arg(format!("--outdir={}", output.display()))
         .output()
         .map_err(|e| exact_js_ts_build::cannot_start(tools.bundler(), e))?;
     if !result.status.success() {
@@ -326,13 +343,20 @@ pub(super) fn bundle(
     let outputs = meta["outputs"]
         .as_object()
         .ok_or("missing provider output")?;
-    if outputs.len() != 1 {
-        return Err(format!("{file}: package styles and assets separately").into());
+    let mut files = BTreeMap::new();
+    let mut exports = None;
+    for (path, out) in outputs {
+        let name = path.rsplit('/').next().unwrap();
+        if !name.ends_with(".mjs") {
+            return Err(format!("{file}: package styles and assets separately").into());
+        }
+        if name == split::ENTRY {
+            exports = out["exports"].as_array();
+        }
+        let text = fs::read_to_string(output.join(name)).map_err(|e| e.to_string())?;
+        files.insert(name.to_owned(), text);
     }
-    let out = outputs.values().next().unwrap();
-    let exports = out["exports"]
-        .as_array()
-        .ok_or("missing provider exports")?;
+    let exports = exports.ok_or("missing provider exports")?;
     let has = |name: &str| exports.iter().any(|v| v.as_str() == Some(name));
     if !has("implementation") {
         for name in schema
@@ -357,45 +381,51 @@ pub(super) fn bundle(
             row.1.clone_from(&view.name);
         }
     }
-    let bytes = fs::read_to_string(output).map_err(|e| e.to_string())?;
-    let alloc = oxc_allocator::Allocator::default();
-    let parsed = oxc_parser::Parser::new(&alloc, &bytes, oxc_span::SourceType::mjs()).parse();
-    if !parsed.module_record.requested_modules.is_empty()
-        || !parsed.module_record.dynamic_imports.is_empty()
-    {
+    let Some(links) = split::links(&files) else {
         return Err(format!("{file}: use static paths to bundle every imported dependency").into());
-    }
+    };
+    files.retain(|name, _| links.contains_key(name));
+    let lazy = links.values().any(split::Links::any);
     if has("__exact") {
         return Err(format!("{file}: __exact is reserved for generated bindings").into());
     }
-    let bytes = if let Some(name) = generated {
-        let directory = link_modules(&app, &file, &parsed.program, assets)?;
-        workers = assets.keys().any(|name| name.starts_with(APP_FILES));
-        // The bundler names an input in a comment, and in a string if a script loads it with
-        // `import()`. The helper's path is new in each build.
-        let text: String = bytes
-            .split_inclusive('\n')
-            .filter(|line| !(line.starts_with("//") && line.contains(&*mark)))
-            .collect();
-        let text = text.replace(name, MODULES);
-        let address = format!("\"../../../{mark}/\"");
-        let text = text.replace(&address, &format!("\"../../../{directory}\""));
-        if text.contains(&*mark) {
-            return Err(format!("{file}: the bundle names a temporary directory").into());
+    if let Some(name) = generated {
+        let directory = link_modules(&app, &file, files.values(), assets)?;
+        for text in files.values_mut() {
+            // The bundler names an input in a comment, and in a string if a script loads it with
+            // `require()`. The helper's path is new in each build.
+            *text = text
+                .split_inclusive('\n')
+                .filter(|line| !(line.starts_with("//") && line.contains(&*mark)))
+                .collect::<String>()
+                .replace(name, MODULES);
+            let up = if lazy { "../" } else { "" };
+            let address = format!("\"../../../{mark}/\"");
+            *text = text.replace(&address, &format!("\"{up}../../../{directory}\""));
+            if text.contains(&*mark) {
+                return Err(format!("{file}: the bundle names a temporary directory").into());
+            }
         }
-        text
-    } else {
-        bytes
-    };
+        workers = assets.keys().any(|name| name.starts_with(APP_FILES));
+    }
     let api = provider_api(&schema);
-    let bytes = format!("{bytes}\nexport const __exact = {api};\n");
-    let digest = Sha256::digest(bytes.as_bytes());
-    let name = format!("exact-pkg/local/{slug}/{digest:x}.mjs");
-    assets.insert(name.clone(), bytes.into_bytes());
+    let entry = files.get_mut(split::ENTRY).unwrap();
+    entry.push_str(&format!("\nexport const __exact = {api};\n"));
+    let (path, split) = if lazy {
+        let split = split::publish(slug, &app, &meta, &files, assets)?;
+        (split.last().unwrap().last().unwrap().0.clone(), split)
+    } else {
+        let bytes = files.remove(split::ENTRY).unwrap().into_bytes();
+        let digest = Sha256::digest(&bytes);
+        let name = format!("exact-pkg/local/{slug}/{digest:x}.mjs");
+        assets.insert(name.clone(), bytes);
+        (name, Vec::new())
+    };
     let free = schema.operations.iter();
     let free = free.filter(|op| !op.requires_user_activation);
     Ok(Bundle {
-        path: name,
+        path,
+        split,
         press_free: free.map(|op| op.name.clone()).collect(),
         needs_activation: schema
             .operations

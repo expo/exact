@@ -1289,7 +1289,9 @@ component App:
 
 A text uses the nearest `lang`, its own or that of an element around it. `lang=""` leaves the language unspecified there, and the platform chooses as it does without `lang`. The device needs a font with the shapes of the language. Without one, the platform falls back to a font it has.
 
-`lang` works on the web, Android and Linux. `exact check` refuses it for iOS, tvOS, macOS and Windows. Android and Linux read the first 11 characters of a tag, up to a whole subtag, so `zh-cmn-Hans-CN` is `zh-cmn-Hans` there. There, the text in an editable field stays in the system's language.
+`lang` works on the web, Android and Linux. `exact check` refuses it for iOS, macOS and Windows. For an app that also runs on those hosts, put the text in a component and give each of them [its own file](contract.md#use-another-file-on-one-platform) without `lang`.
+
+Android and Linux read the first 11 characters of a tag, up to a whole subtag, so `zh-cmn-Hans-CN` is `zh-cmn-Hans`. On these two hosts, the text in an editable field stays in the system's language.
 
 #### Vertical text on the web
 
@@ -1975,7 +1977,7 @@ component App:
 
 In the forms below, `id` is an element's `id` as a string, and square brackets mark an optional argument. **Hosts** lists the hosts whose `exact check` accepts the command. A command that Contract does not have is refused with `type-unknown-command`.
 
-A host can accept a command and do nothing. For example, [`haptic`](interactions.md#haptics) requests feedback on the web, iOS and Android. [Where built-ins run](../../@main/modules/BUILTINS.md#where-built-ins-run) lists these cases.
+A host can accept a command and do nothing. For example, [`haptic`](interactions.md#haptics) requests feedback on the web, iOS, macOS and Android. [Where built-ins run](../../@main/modules/BUILTINS.md#where-built-ins-run) lists these cases.
 
 ### Focus and selection
 

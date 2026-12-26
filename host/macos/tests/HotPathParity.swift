@@ -22,6 +22,8 @@ func macEditsSettled(_ host: SessionView, includingModules: Bool = true) -> Bool
 let macHasTabRanks = false
 let macGroupedLineInset: CGFloat = 10
 let macValuedMask: UInt32 = 1
+func macShowsBorders() -> Bool { false }
+@MainActor func observeMacBorders(_ changed: @escaping @MainActor () -> Void) -> NSObject? { nil }
 
 struct MacBackground {
   var active = false
@@ -133,6 +135,7 @@ enum MacParagraph {
 }
 
 struct MacEditorIdle { mutating func activity() {} }
+struct MacPress { func refresh(_ host: SessionView) {} }
 struct MacScrollGeometry { func schedule(_ h: SessionView, node: UInt32) {} }
 final class MacRowImages { var active = false }
 
@@ -211,6 +214,7 @@ final class SessionView: NSView {
   var updateFonts = MacUpdateFonts()
   var batchRecycleAllowed: Bool?
   var editorIdle = MacEditorIdle()
+  var press = MacPress()
   var scrollGeometry = MacScrollGeometry()
 
   func flushPendingFocusOut() {}
@@ -242,6 +246,8 @@ func paintMacChoice(_ view: SceneControlView, _ layer: CALayer, _ pressed: Bool)
   layer.borderWidth = 2
 }
 func macReturnPresses(_ control: SceneControlView) -> Bool { false }
+func drawMacPress(_ control: SceneControlView, _ pressed: Bool) {}
+func forgetMacPress(_ control: SceneControlView) {}
 func bindDragLink(_ view: SceneControlView, _ node: ExactSceneNode?, _ snapshot: Snapshot?) {}
 func bindSpringLink(_ view: SceneControlView, _ node: ExactSceneNode, _ snapshot: Snapshot) {}
 func syncMacChoice(_ view: SceneControlView, _ snapshot: Snapshot) {}

@@ -8,24 +8,7 @@ const dropped = (event, {message}) => console.error(`exact: dropped the view eve
 
 /*streams{*/const standardStreams = {};
 /*}else{*//*}streams*//*local{*/
-// Populate the browser module map with an integrity-checked response before
-// importing the exact same URL. No blob, eval, or mutable "latest" path.
-// WebKit ignores integrity on a modulepreload link but checks it on a script.
-export function pinned(url, integrity) {
-  return new Promise((resolve, reject) => {
-    const script = document.createElement("script");
-    if (!("integrity" in script)) return reject(new Error("integrity unavailable"));
-    script.type = "module";
-    script.integrity = integrity;
-    const asset = new URL(url, document.baseURI);
-    if (asset.origin !== location.origin || !/\/exact-pkg\/local\/[a-z0-9-]+\/[a-f0-9]{64}\.mjs$/.test(asset.pathname))
-      return reject(new Error("invalid provider URL"));
-    script.src = asset.href;
-    script.onload = () => { script.remove(); resolve(import(script.src)); };
-    script.onerror = () => { script.remove(); reject(new Error("Provider missing or changed: " + url)); };
-    document.head.append(script);
-  });
-}
+/*pinned*/
 
 function mapFields(api, fields, value, encode) {
   return Object.fromEntries(Object.entries(fields).map(([name, type]) =>

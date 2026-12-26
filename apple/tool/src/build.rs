@@ -66,7 +66,7 @@ mod auth;
 mod canvas;
 pub mod clipboard;
 pub mod delivery;
-pub(crate) mod haptics;
+pub mod haptics;
 mod motion;
 pub mod native_session;
 pub mod native_views;
@@ -954,11 +954,7 @@ fn build_at(
                 },
             );
             if hooks.resizable_split() || hooks.hides_panes() {
-                let prefix = CapturedInputs::session_prefix(Some(selected), false);
-                header +=
-                    &format!("int32_t {prefix}set_split_width(void *, uint32_t, uint32_t);\n");
-                registry +=
-                    &format!("let exact_session_set_split_width = {prefix}set_split_width\n");
+                selected.emit_split_width(&mut header, &mut registry);
             }
             if placement {
                 list_placement::emit(selected, companion, &mut header, &mut registry);

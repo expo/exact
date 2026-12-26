@@ -618,7 +618,7 @@ fn secret_refusal(
 
 /// A diagnostic marks one line, so a range that spans lines ends at the first line's end.
 #[cfg(feature = "ts-imports")]
-fn line_span(text: &str, at: oxc_span::Span) -> Span {
+pub(crate) fn line_span(text: &str, at: oxc_span::Span) -> Span {
     let before = &text[..at.start as usize];
     let line = before.matches('\n').count() as u32 + 1;
     let col = before.rsplit('\n').next().unwrap_or_default().len() as u32 + 1;

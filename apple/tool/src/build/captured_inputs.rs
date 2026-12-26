@@ -77,6 +77,13 @@ impl CapturedInputs {
         super::swift(worker, "exact_worker_", direct)
     }
 
+    /// The call for a dragged divider, and for a list that the person hides or shows.
+    pub fn emit_split_width(self, header: &mut String, swift: &mut String) {
+        let symbol = format!("{}set_split_width", Self::session_prefix(Some(self), false));
+        *header += &format!("int32_t {symbol}(void *, uint32_t, uint32_t);\n");
+        *swift += &format!("let exact_session_set_split_width = {symbol}\n");
+    }
+
     pub fn emit_identifiers(self, header: &mut String, swift: &mut String, worker: bool) {
         let symbol = format!("{}identifiers", Self::session_prefix(Some(self), worker));
         *header += &format!(

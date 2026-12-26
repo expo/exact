@@ -175,6 +175,7 @@ fn picture_in_picture(key: &str) -> bool {
 fn binding_repair(key: &str) -> Option<&'static str> {
     Some(match key {
         "select.options" => "For a changing list, put a button for each choice in a column.",
+        "select.optgroup" => "Put the options directly in the `select` for this host. Only the web shows headings in the menu.",
         "select.child" => "Return only option elements inside a select.",
         _ if picture_in_picture(key) => "Keep the video inline on this host. Remove the picture-in-picture commands and listeners.",
         "command.requestFullscreen" | "handlers.event.fullscreenchange" => "Remove this use from the native entry. Only the web can show an individual element full screen.",
@@ -711,6 +712,9 @@ fn select_repairs_distinguish_host_support_from_invalid_children() {
     assert!(binding_repair("select.options")
         .unwrap()
         .contains("button for each choice"));
+    assert!(binding_repair("select.optgroup")
+        .unwrap()
+        .contains("Only the web"));
     assert!(binding_repair("select.child")
         .unwrap()
         .contains("only option"));

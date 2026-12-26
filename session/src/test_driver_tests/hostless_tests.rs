@@ -552,6 +552,7 @@ fn a_refusal_gives_both_models_reasons_and_every_line() {
     for said in ["With the web's rules", "With iOS's rules", "exact test web"] {
         assert!(rows.contains(said), "{said}: {rows}");
     }
-    let named = "`list.nested-window` (app.contract:7)";
+    let named =
+        "A test cannot run `list` (app.contract:7). Use an eager list inside a windowed row.";
     assert_eq!(rows.matches(named).count(), 2, "{rows}");
 }

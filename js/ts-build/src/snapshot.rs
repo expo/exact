@@ -25,7 +25,6 @@ pub(super) struct Snapshot {
 #[derive(Debug, Default)]
 pub(super) struct CheckerWork {
     pub(super) package_condition: Cell<Option<&'static str>>,
-    pub(super) allow_ts_extensions: bool,
     pub(super) env_reads: BTreeSet<String>,
     pub(super) storage: bool,
     pub(super) http: bool,

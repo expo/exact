@@ -53,6 +53,7 @@ final class SessionView: SessionViewBase {
   var liveRegions = MacLiveRegions()
   var defaultFocus = MacDefaultFocus()
   var accessActions = MacAccessActions()
+  var press = MacPress()
   var hoverPath = MacHoverPath()
   var currentCursor: NSCursor = .arrow
   let pointerInput = AppPointerInput()
@@ -233,6 +234,7 @@ final class SessionView: SessionViewBase {
         return event
       }
       pendingContextMenu = nil
+      if event.type == .leftMouseDown { cueMacPress(self, event) }
       if event.window === window { editorIdle.activity() }
       flushPendingFocusOut()
       prepareMacNativeTab(self, event)
@@ -469,6 +471,7 @@ final class SessionView: SessionViewBase {
       drainAppHostCommands(self, session)
       drainClipboardWrites(self)
       drainSounds(self)
+      drainHapticCommands(self)
       let err = sessionError()
       completeModuleCommands(self, err.isEmpty)
       if err.isEmpty {
@@ -527,6 +530,7 @@ final class SessionView: SessionViewBase {
       }
       drainClipboardWrites(self)
       drainSounds(self)
+      drainHapticCommands(self)
       drainAppWindowIntents(self)
       guard !retired else { return }
       rearmAppClock(self)
