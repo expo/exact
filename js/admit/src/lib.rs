@@ -16,7 +16,7 @@ use analysis::{
     is_provably_numeric_bracket, is_safe_math_member, may_have_ts_type_annotation,
     static_member_after, ConstStrEval,
 };
-use lex::{import_meta_at, is_member_op, tokenize, Tok, TokKind};
+use lex::{follows_name_op, import_meta_at, tokenize, Tok, TokKind};
 pub use locals::check_actor_globals;
 use std::{borrow::Cow, cell::OnceCell, ops::Range};
 
@@ -245,7 +245,9 @@ fn inspect(
                 &tokens[i - 1].kind,
                 TokKind::Ident(id) if matches!(id.as_ref(), "export" | "default" | "async")
             );
+        let is_name = follows_name_op(&tokens, i);
         match &tok.kind {
+            TokKind::Ident(_) if is_name => {}
             TokKind::Ident(id) if id == "async" => {
                 pending_async = true;
             }
@@ -284,11 +286,11 @@ fn inspect(
             TokKind::LParen => {
                 let is_for = i > 0
                     && ((matches!(&tokens[i - 1].kind, TokKind::Ident(id) if id == "for")
-                        && (i < 2 || !is_member_op(&tokens[i - 2].kind)))
+                        && !follows_name_op(&tokens, i - 1))
                         || (i >= 2
                             && matches!(&tokens[i - 1].kind, TokKind::Ident(id) if id == "await")
                             && matches!(&tokens[i - 2].kind, TokKind::Ident(id) if id == "for")
-                            && (i < 3 || !is_member_op(&tokens[i - 3].kind))));
+                            && !follows_name_op(&tokens, i - 2)));
                 paren_for_depth.push(is_for.then_some(brace_flags.len()));
                 paren_depth += 1;
             }
@@ -358,9 +360,9 @@ fn inspect(
         let top_brace = brace_flags.last().copied().unwrap_or(0);
         let in_obj_literal = top_brace & BRACE_OBJ != 0;
         let in_class_body = top_brace & BRACE_CLASS != 0;
-        let prev_is_member = i > 0 && is_member_op(&tokens[i - 1].kind);
         let prev_is_typeof = i > 0
             && matches!(&tokens[i - 1].kind, TokKind::Ident(id) if id == "typeof")
+            && !follows_name_op(&tokens, i - 1)
             && !parsed.is_some_and(|p| p.asserted_typeof.contains(&tokens[i - 1].start));
         let in_prop_key_pos =
             i > 0 && matches!(tokens[i - 1].kind, TokKind::LBrace | TokKind::Other(','));
@@ -486,9 +488,11 @@ fn inspect(
             i += 1;
             continue;
         }
-        if prev_is_member {
+        if is_name {
             if let TokKind::Ident(prop) = &tok.kind {
-                if restricted_property(prop)
+                // A class declares each of its private names, so none reaches a built-in member.
+                if tokens[i - 1].kind != TokKind::Other('#')
+                    && restricted_property(prop)
                     && !bundle
                         .locals()
                         .view_comparisons
