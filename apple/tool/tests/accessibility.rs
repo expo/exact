@@ -389,6 +389,71 @@ fn native_editors_keep_their_descriptions() -> Result<()> {
     device.delete()
 }
 
+/// Runs the checks of one fixture in its app, and gives what they recorded.
+fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        app,
+        &root().join(format!("apple/tool/tests/accessibility/{app}.contract")),
+    )?;
+    let mut device = Simulator::named_for_automation(&format!("{app}-{}", std::process::id()))?;
+    let report = device.install(&product).and_then(|()| {
+        let arguments = ["--accessibility-suite", &format!("--{app}")];
+        device.launch_once(&product, "accessibility.json", &arguments)
+    });
+    device.delete()?;
+    let report = report?;
+    eprintln!("{report}");
+    assert_eq!(report["failures"], serde_json::json!([]), "{report}");
+    Ok(report["steps"].clone())
+}
+
+#[test]
+#[ignore = "reads the names that Voice Control takes for a button on a simulator"]
+fn a_button_takes_other_spoken_names() -> Result<()> {
+    let step = |names: &[&str], voice: &str, text: &str| {
+        serde_json::json!({
+            "names": [names, ["Plain names"], []],
+            "voice": voice, "hint": "Word audio", "bare": true, "text": text,
+        })
+    };
+    let first = ["Play pronunciation", "Listen, now: 100%", "もう一度"];
+    assert_eq!(
+        accessibility_steps("input-labels")?,
+        serde_json::json!([
+            step(&first, "Play pronunciation", "0 presses"),
+            step(&["Stop"], "Stop", "1 presses"),
+            step(&[], "Stop", "1 presses"),
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "reads where VoiceOver's touch starts in a control on a simulator"]
+fn a_control_places_the_touch_of_voiceover() -> Result<()> {
+    let step = |share: f64, width: f64, text: &str| {
+        serde_json::json!({
+            "points": [[share, 24.0], [100.0, 8.0], [50.0, 22.0]], "width": width, "text": text,
+        })
+    };
+    assert_eq!(
+        accessibility_steps("activation-point")?,
+        serde_json::json!([
+            step(80.0, 240.0, "0 presses, detail -1"),
+            // The press has no pointer, so its detail is zero.
+            step(80.0, 240.0, "1 presses, detail 0"),
+            step(25.0, 240.0, "1 presses, detail 0"),
+            step(25.0, 120.0, "1 presses, detail 0"),
+        ])
+    );
+    Ok(())
+}
+
 #[test]
 #[ignore = "activates inline controls in UIKit and taps the displayed words through XCTest"]
 fn inline_controls_follow_their_words_across_reflow() -> Result<()> {

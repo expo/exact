@@ -555,6 +555,21 @@ pub fn text_language(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Lang)
 }
 
+/// Whether an element has a setting that only the accessibility of Apple's platforms reads.
+pub fn access_options(plan: &Plan) -> bool {
+    input_labels(plan) || activation_point(plan)
+}
+
+/// Whether a button has other names for Voice Control.
+pub fn input_labels(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityInputLabels)
+}
+
+/// Whether an element says where VoiceOver's touch starts.
+pub fn activation_point(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityActivationPoint)
+}
+
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
     plan.bindings
         .iter()

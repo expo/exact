@@ -25,6 +25,7 @@ pub(super) struct Configuration {
     pub(super) app_upload: bool,
     pub(super) app_download: bool,
     pub(super) button_hints: bool,
+    pub(super) access_options: bool,
     pub(super) press_detail: bool,
     pub(super) popover_side: bool,
     pub(super) popover_anchor: bool,
@@ -125,6 +126,7 @@ impl Configuration {
             app_upload: false,
             app_download: false,
             button_hints: crate::selection::control_hints(plan),
+            access_options: exact_core_plan::access_options(plan),
         }
     }
 
@@ -142,6 +144,7 @@ impl Configuration {
         if matches!(host, Host::Resident(_)) {
             self.markdown = true;
             self.button_hints = true;
+            self.access_options = true;
             self.system_spacing = true;
         }
         prebuilt::Recipe::new(host.kind()).rust_flags(development, Some(self))

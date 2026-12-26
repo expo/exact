@@ -1211,6 +1211,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             popover_anchor: false,
             background_layers: false,
             button_hints: false,
+            access_options: false,
             live_options: false,
         };
         let (_, origin) = origin_product::command(

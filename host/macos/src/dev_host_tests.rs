@@ -43,6 +43,7 @@ fn the_shared_host_restores_persisted_state() {
         "exact_text_popover",
         "exact_geometry_observers",
         "exact_advisory",
+        "exact_access_options",
     ] {
         assert_eq!(
             flags.matches(&format!("'{flag}'")).count(),

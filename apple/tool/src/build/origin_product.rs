@@ -169,6 +169,7 @@ pub(super) fn product_archive(
                 archive: selected,
                 origin,
                 button_hints: hooks.button_hints,
+                access_options: hooks.access_options,
                 press_detail: hooks.press_detail,
                 context_events: hooks.context_events,
                 popover_side: hooks.popover_side,

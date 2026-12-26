@@ -66,6 +66,19 @@ fn default_focus() {
 }
 
 #[test]
+#[ignore = "reads the names that Voice Control takes for a button in an AppKit window"]
+fn input_labels() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "InputLabels",
+            include_str!("../../../../apple/tool/tests/accessibility/input-labels.contract"),
+            include_str!("InputLabelsWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "reads merged summaries in an AppKit window as their background and count change"]
 fn merged_names() {
     exercise_list_fixture(

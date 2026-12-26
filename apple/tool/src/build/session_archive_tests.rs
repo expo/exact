@@ -175,6 +175,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             context_events: mask & 4096 != 0,
             shortcuts: false,
             button_hints: false,
+            access_options: false,
             press_detail: mask & 2048 != 0,
             popover_side: false,
             popover_anchor: false,

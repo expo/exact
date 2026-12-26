@@ -360,6 +360,10 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
     }
     if hints {
         swift.push_str(include_str!("../swift/Hints.swift"));
+        swift_sources!(swift; selected.archive_plan.access_options => [include_str!("../swift/AccessOptions.swift")] else
+            "@inline(__always) func macAdvice(_ snapshot: Snapshot, _ id: UInt32) -> String { snapshot.sideText(id, .advisorytitle) }
+@MainActor @inline(__always) func applyMacInputLabels(_ control: NSView, _ snapshot: Snapshot, _ id: UInt32) {}
+");
     } else {
         hooks! { swift, selected.tooltips;
             "macAdvisoryTitle(_ snapshot: Snapshot, _ id: UInt32) -> String?" => [r#"{
