@@ -37,7 +37,7 @@ pub(super) fn measure_leaf_cross(
             (it.nat_h, natural)
         } else {
             let src = tree.leaf_source(it.node).flatten()?;
-            let (_, _, nh, b) = measure_leaf_cached(
+            let (_, _, nh, b) = measure_item_leaf(
                 tree,
                 it.node,
                 src.as_ref(),
@@ -54,7 +54,7 @@ pub(super) fn measure_leaf_cross(
             core::hint::cold_path();
             let src = tree.leaf_source(it.node).flatten()?;
             let known = [Some(w_content), Some(h_c)];
-            measure_leaf_cached(tree, it.node, src.as_ref(), env, known, leaf_memos)?.3
+            measure_item_leaf(tree, it.node, src.as_ref(), env, known, leaf_memos)?.3
         } else {
             bl
         }
@@ -68,7 +68,7 @@ pub(super) fn measure_leaf_cross(
                 natural
             } else {
                 let src = tree.leaf_source(it.node).flatten()?;
-                let (_, _, _, bl) = measure_leaf_cached(
+                let (_, _, _, bl) = measure_item_leaf(
                     tree,
                     it.node,
                     src.as_ref(),
@@ -87,7 +87,7 @@ pub(super) fn measure_leaf_cross(
                 (it.nat_w, natural)
             } else {
                 let src = tree.leaf_source(it.node).flatten()?;
-                let (min_w, max_w, nat_h, bl) = measure_leaf_cached(
+                let (min_w, max_w, nat_h, bl) = measure_item_leaf(
                     tree,
                     it.node,
                     src.as_ref(),

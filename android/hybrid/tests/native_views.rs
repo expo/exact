@@ -894,6 +894,7 @@ component NotFound:
             &stub_kt,
             r#"package exact.android
 class TextMeasurer
+class ExactActivity
 class ExactFieldHost {
     class ExactEditText(context: android.content.Context) : android.widget.EditText(context) {
         var port = 0
@@ -967,6 +968,8 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     fun hasActiveGestureTransforms(): Boolean = samples.isNotEmpty()
     fun hiddenReorderRowId(): Int = 0
     fun setNativeViewTransformListener(listener: (() -> Unit)?) {}
+    val inputs = ArrayList<String>()
+    fun commitGesture(id: Int, kind: Int, payload: String) { inputs += "$id $kind $payload" }
     fun acquireHardwareLayer() { hardwareLayerAcquireCount++ }
     fun releaseHardwareLayer() { if (hardwareLayerAcquireCount > 0) hardwareLayerAcquireCount-- }
     fun exposedAccessibilityIds(): Set<Int> = exposedIdsForTest
@@ -1018,6 +1021,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/HitSlopStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/PressFeedbackStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/press/ElementActions.kt"))
+            .arg(root.join("app/src/main/java/exact/android/controls/Spinbutton.kt"))
             .arg(root.join("app/src/main/java/exact/android/StatusBarStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldLengthStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneCommands.kt"))
@@ -1038,6 +1042,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/LayoutMotionStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/KeyboardMotionStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/KeyboardDismissalStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/KeySurfaceStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactWindowInsets.kt"))
             .arg(root.join("app/src/main/java/exact/android/WindowFont.kt"))
             .arg(root.join("app/src/main/java/exact/android/ListRevealsStub.kt"))
@@ -1129,6 +1134,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("tests/jvm/NativeStretchTest.kt"))
             .arg(root.join("tests/jvm/ToggleStateTest.kt"))
             .arg(root.join("tests/jvm/ElementActionsTest.kt"))
+            .arg(root.join("tests/jvm/SpinbuttonTest.kt"))
             .output()
             .expect("invoke kotlinc for JVM tests");
         assert!(

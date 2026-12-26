@@ -2,21 +2,23 @@ import AppKit
 
 /// AppKit steps again and again inside one mouse-down.
 private final class MacStepper: NSStepper {
-  private(set) var held = false
-
   override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
 
   override func mouseDown(with event: NSEvent) {
-    held = true
+    let view = superview as? SceneStepperView
+    view?.holdBegan()
     super.mouseDown(with: event)
-    held = false
-    (superview as? SceneStepperView)?.released()
+    view?.holdEnded()
   }
 }
 
 /// A range drawn as a pair of arrows.
 final class SceneStepperView: MacFormView, MacRangeControl {
   let stepper: NSStepper = MacStepper(frame: .zero)
+  /// The value last shown or sent. AppKit also fires when a step at a limit changes nothing.
+  private var last = 0.0
+  /// The mouse button is down: the node it went down on and its value then.
+  private var held: (node: UInt32, start: Double)?
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     stepper.valueWraps = false
@@ -30,7 +32,7 @@ final class SceneStepperView: MacFormView, MacRangeControl {
 
   func updateBounds(_ row: ExactSceneFormControl?) {
     // A worker's answer to an earlier step must not take back a later one.
-    guard (stepper as? MacStepper)?.held != true else { return }
+    guard held?.node != nodeId else { return }
     // Steps of 0.1 go from 0.3 to 0.2 in decimals. In Float they miss it.
     let decimal = { (number: Float) in Double(String(number)) ?? 0 }
     let lower = decimal(row?.min ?? 0)
@@ -41,15 +43,28 @@ final class SceneStepperView: MacFormView, MacRangeControl {
     stepper.maxValue = lower + max(steps, 0) * step
     stepper.increment = step
     stepper.doubleValue = decimal(row?.value ?? 50)
+    last = stepper.doubleValue
   }
 
-  /// Takes what the scene showed while the button was down.
-  fileprivate func released() {
+  fileprivate func holdBegan() { held = (nodeId, last) }
+
+  /// Saves the value the hold ended on, then takes what the scene shows.
+  fileprivate func holdEnded() {
+    if let held, held.node == nodeId, held.start != last, stepper.isEnabled {
+      postMacControlValue(host: host, nodeId: nodeId, value: text, emitInput: false)
+    }
+    held = nil
     guard let host, host.views[nodeId] === self,
       let row: ExactSceneFormControl = host.snapshot?.row(nodeId, .formcontrol), row.flags & 4 != 0
     else { return }
     updateBounds(row)
   }
 
-  @objc private func stepped() { send(String(Float(stepper.doubleValue))) }
+  private var text: String { String(Float(last)) }
+
+  @objc private func stepped() {
+    guard stepper.doubleValue != last, held == nil || held?.node == nodeId else { return }
+    last = stepper.doubleValue
+    send(text, commit: held == nil)
+  }
 }

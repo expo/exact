@@ -11,6 +11,7 @@ atan2(y, x) -> number
 back(router) -> Router
 calendarAdd(day, n, "days"|"months"|"years") -> string?  (YYYY-MM-DD)
 calendarDiff(from, to, "years"|"months"|"days") -> number?
+canonicalLocale(tag) -> string
 cbrt(x) -> number
 ceil(n) -> number
 xs.concat(ys) -> T[]
@@ -32,7 +33,7 @@ formatDate(msOrDay, offset|zone, "medium"|"month-year"|"month-day"|"iso"|"weekda
 formatDateRange(from, to, "medium"|"month-year"|"month-day") -> string
 formatDay(then, now, offset|zone, "day"|"day-time"|"list"|"section") -> string
 formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
-formatDuration(ms, "short" or "long", units) -> string
+formatDuration(ms, "short"|"long", units?) -> string
 formatNumber(n, "compact"|"file"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
 formatShortcut(chord) -> string
 formatTime(ms, offset|zone, "short"|"2-digit") -> string  ("2:13 PM"; min east | IANA name)
@@ -43,6 +44,7 @@ s.includes(x) -> bool  (text|list)
 s.indexOf(x) -> number
 s.isEmpty() -> bool
 xs.join(sep) -> string
+langOf(id) -> string
 s.length -> number  (text|list)
 log(x) -> number
 xs.map(x => U) -> U[]
@@ -58,6 +60,7 @@ push(router, location) -> Router
 querySelectorAll(selector) -> string[]
 range(n) -> number[]
 rangeFrame(id, start, end) -> Geometry  (action)
+relativeTime(ms, unit?) -> string
 replace(router, location) -> Router
 text.replaceAll(find, with) -> string
 reset(r, url) -> Router
@@ -170,16 +173,16 @@ a confirmation: Or open with `showModal(id)`. Cancel needs no `press`.
   dialog#remove(role="alertdialog", aria-label="Delete it?"):
     button("Delete", press=remove, destructive=true, commandfor="remove", command="close")
     button("Cancel", commandfor="remove", command="close")
-a timer: `every(ms, act)` repeats. `after(ms, act)` runs once. `vocab timers`: `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
+a timer: `every(ms, act)` repeats, `after(ms, act)` once. `vocab timers`: `wait=frame|update|scrollend|idle`, `max`, `tolerance`.
   state now = 0
   task tick mount:
     every(1000, step)
   action step:
     now = performanceNow()
   text(`${now}`)
-keeping a value: Root `state` ≤16 KB (number, string, bool, option or list). Store records in a source (`files-and-grants`).
+keeping a value: Root `state` ≤16 KB (number, string, bool, option, list). Store records in a source (`files-and-grants`).
   state units = "C" persist
-colour: Keep default accents and controls. Prefer roles over hex: `label`, `secondary-fill`.
+colour: Keep default accents and controls. Prefer roles to hex: `label`, `secondary-fill`.
   main:
     text("Total", color="-exact-secondary-label")
     view(padding=12, background-color="-exact-secondary-background"):
@@ -203,22 +206,22 @@ reading and writing data: Draw rows while `current(x)`; `match` (`Ok`, `Pending`
       text(items.join(", "))
     if failed(items):
       text("Failed")
-a dated record: Log an `"iso"` day key. `formatDay` says Today/Yesterday, `time.utcOffset` is now's: a stored time takes `time.timeZone`. Tests pin `epoch` and `time-zone`.
+a dated record: Log an `"iso"` day key. `formatDay` says Today. `time.utcOffset` is now's: stored times take `time.timeZone`. Tests pin `epoch`, `time-zone`.
   state days = []
   resource time = exactTime()
   action log:
     let at = time.epochAtZero + performanceNow()
     days = days.concat([formatDate(at, time.utcOffset, "iso")])
 a test, and verify: Tests start empty. `clock data`/`settle` land replies/transitions; `reload` keeps storage. `exact verify` walks screens, URLs, replies (`--depth`, `--states`).
-  test "a pick stays":
+  test "it stays":
     tap "pick"
     clock data
     reload
     expect text "n" == "1"
 composing a screen: One primary action: `buttonStyle="filled"`. Put `input(type="search")` in `header`, forms in `grouped-form`. Indent an empty list's `button` under `EmptyState:`.
-  use SummaryCard from "exact:content"
+  use DoneMark from "exact:content"
   column(gap=16, padding=16):
-    SummaryCard(label="Streak", value="12", detail="days", progress=none, symbol=none)
+    DoneMark(caption="Mon", done=true)
     button("Log", buttonStyle="filled")
 
 rules

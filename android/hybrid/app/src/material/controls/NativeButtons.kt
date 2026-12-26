@@ -40,11 +40,11 @@ abstract class ControlCanvas(context: Context) : ScrollCanvas(context) {
         child !is SceneView && super.drawChild(canvas, child, time)
 
     /**
-     * Draw a platform view at the canvas's origin, in a recording of its own. A ripple runs on the render
-     * thread, and Android before 12 throws when it starts in a recording that belongs to no view, as a row's does.
+     * Draw a platform view, which lies at the canvas's origin, in a recording of its own. A ripple runs on the
+     * render thread, and Android before 12 throws when it starts in a recording that belongs to no view, as a
+     * row's does.
      */
     internal fun drawView(canvas: Canvas, view: View) {
-        canvas.translate(-view.left.toFloat(), -view.top.toFloat())
         super.drawChild(canvas, view, drawingTime)
     }
 
@@ -215,19 +215,17 @@ internal class NativeButtons(private val canvas: ExactCanvasView, private val sc
         }
 
         /**
-         * The scene decides where the view is drawn, so the highlight has the node's own size. Only the
-         * arrow keys go by the view's place.
+         * The view stays at the canvas's origin, because the recording of a row holds it and is drawn again
+         * wherever the row moves. The highlight has the node's own size. Only [getDrawingRect] has the place.
          */
         fun place() {
             val node = scene.nodes.getValue(nodeId)
-            val bounds = (canvas.accessibilityNodeProvider as CanvasAccessibility).absRects.getValue(nodeId).bounds
-            seen.set(0, 0, bounds.width(), bounds.height())
-            val left = bounds.left - screen[0]
-            val top = bounds.top - screen[1]
-            layout(left, top, left + (node.shownWidth * density).roundToInt(), top + (node.shownHeight * density).roundToInt())
+            seen.set((canvas.accessibilityNodeProvider as CanvasAccessibility).absRects.getValue(nodeId).bounds)
+            seen.offset(-screen[0], -screen[1])
+            layout(0, 0, (node.shownWidth * density).roundToInt(), (node.shownHeight * density).roundToInt())
         }
 
-        /** What the screen shows of the node, which can be scaled or cut off there. */
+        /** What the screen shows of the node, which can be scaled or cut off there. The arrow keys go by this. */
         override fun getDrawingRect(rect: Rect) = rect.set(seen)
     }
 }

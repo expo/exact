@@ -302,7 +302,9 @@ test('paste reaches the action before the field, and files stay out of the field
       const clipboardData = new DataTransfer();
       for (const name of names) clipboardData.items.add(new File(['x'], name));
       for (const type in data) clipboardData.setData(type, data[type]);
-      const event = new ClipboardEvent('paste', {clipboardData, bubbles: true, cancelable: true});
+      // Firefox ignores `clipboardData` in the constructor. In a real paste it gives the files.
+      const event = new ClipboardEvent('paste', {bubbles: true, cancelable: true});
+      Object.defineProperty(event, 'clipboardData', {value: clipboardData});
       node.dispatchEvent(event);
       return event.defaultPrevented;
     }, [names, data]);
@@ -795,7 +797,8 @@ test('a focused grid copies its own text and takes a paste, and its fields keep 
       node.focus();
       const clipboardData = new DataTransfer();
       clipboardData.items.add(new File(['x'], 'a.csv'));
-      const event = new ClipboardEvent('paste', {clipboardData, bubbles: true, cancelable: true});
+      const event = new ClipboardEvent('paste', {bubbles: true, cancelable: true});
+      Object.defineProperty(event, 'clipboardData', {value: clipboardData});
       document.body.dispatchEvent(event);
       return event.defaultPrevented;
     });
@@ -806,16 +809,21 @@ test('a focused grid copies its own text and takes a paste, and its fields keep 
     await press('a');
     await press('c');
     expect(await clipboard()).toBe('draft');
-    await page.keyboard.press('End');
+    // On a Mac, `End` does not move the caret in WebKit.
+    await page.keyboard.press('ArrowRight');
     await press('c');
     await press('v');
     await page.waitForFunction(() => document.querySelector('[aria-label=Cell]').value === 'draftdraft');
     expect(await seen()).toBe('grid||picked:a.csv');
-    await page.getByLabel('Own').focus();
+    // WebKit selects the text of a field at its first focus.
+    const caret = async field => {
+      await field.focus();
+      await field.evaluate(node => node.setSelectionRange(1, 1));
+    };
+    await caret(page.getByLabel('Own'));
     await press('c');
     await saw('field copied');
-    await page.getByLabel('Fixed').focus();
-    await page.getByLabel('Fixed').evaluate(node => node.setSelectionRange(1, 1));
+    await caret(page.getByLabel('Fixed'));
     await put('late');
     await press('v');
     await saw('grid|late|');

@@ -93,6 +93,14 @@ pub(crate) fn wire(
     Ok((body, Shape::from_plan(plan, source.ty)?))
 }
 
+/// The element beside which AppKit shows the result of a standard package's call.
+#[cfg(exact_host_appkit)]
+fn named_element(target: &str, args: &[u8]) -> Option<String> {
+    return_if!(!target.starts_with("local/@exact/") => None);
+    let args: serde_json::Value = serde_json::from_slice(args).ok()?;
+    Some(args.get("element")?.as_str()?.to_owned())
+}
+
 pub(crate) fn decode_value(
     shape: &Shape,
     body: &[u8],
@@ -283,6 +291,9 @@ impl Pending<Ticket> {
                     continue;
                 }
             };
+            #[cfg(exact_host_appkit)]
+            let origin =
+                named_element(&target, &args).map_or(origin, |id| Some(engine.named_origin(&id)));
             let stamp = CoreEngine::info(&capability);
             self.next += 1;
             let id = self.next;

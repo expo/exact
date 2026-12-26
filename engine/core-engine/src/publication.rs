@@ -544,6 +544,10 @@ impl<const SELECT: u32> Sites<SELECT> {
             presentation,
         )?;
         #[cfg(exact_native)]
+        if let Some(owner) = paint.as_ref().and_then(|p| p.press_owner) {
+            self.place_press(sides, node, core, row.id, owner);
+        }
+        #[cfg(exact_native)]
         crate::input::input_scroll::placement_row::<SELECT>(sides, node, kind, core, row.id);
         #[cfg(all(exact_native, exact_scene_admission))]
         crate::native::record_colour_scope(sides, node, paint.as_ref());
@@ -633,16 +637,21 @@ impl<const SELECT: u32> Sites<SELECT> {
                 );
             }
         }
-        // An authored direction sets the inline start of text and progress, and the side of a thumb.
-        let directed = matches!(kind, Kind::Text | Kind::Field | Kind::Progress)
-            || cfg!(exact_android_toggles) && kind == Kind::Switch
+        // An authored direction sets the inline start of text, progress and a button's caption, and
+        // the side of a thumb.
+        let directed = matches!(
+            kind,
+            Kind::Text | Kind::Field | Kind::Progress | Kind::Button
+        ) || cfg!(exact_android_toggles) && kind == Kind::Switch
             || cfg!(exact_android_slider) && kind == Kind::Range;
         // A symbol such as a chevron points along the line.
         #[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
         let directed = directed || site.node_type == NodeType::Image as u8;
         let rtl = directed
             && row.layout.is_some_and(|l| {
-                l.text.directed() && l.direction == exact_core_plan::Direction::Rtl
+                // `with style` gives a button a direction that does not count as written.
+                (kind == Kind::Button || l.text.directed())
+                    && l.direction == exact_core_plan::Direction::Rtl
             });
         #[cfg(all(exact_native, exact_list_selection))]
         let bound_list = kind == Kind::Scroll && self.bound_list(site.declaration);
@@ -758,6 +767,19 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             _ => (flags, (0, 0)),
         };
+        // Android gives keys to an element with `tabindex`, not to every button and link.
+        #[cfg(all(exact_native, exact_android_canvas, exact_key_routes))]
+        let flags = {
+            use exact_scene::flag::{DISABLED, FIELDKEY, FOCUSABLE};
+            let own = carried_ref.and(self.columns).map_or(0, |columns| {
+                (columns.flags)(&row.properties, 0, [FOCUSABLE, DISABLED])
+            });
+            if own & FOCUSABLE == 0 {
+                flags & !FIELDKEY
+            } else {
+                flags
+            }
+        };
         #[cfg(exact_native)]
         let flags = if flags & exact_scene::flag::EDITABLE != 0
             || cfg!(exact_mac_focus) && flags & exact_scene::flag::FOCUSABLE != 0
@@ -872,7 +894,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                     paint.as_ref().and_then(|p| p.tint),
                 );
                 if let Some(layout) = row.layout.filter(|_| image.kind == 2) {
-                    if layout.text.font() {
+                    // Android draws the symbol of a button with the size layout measured.
+                    if cfg!(exact_android_canvas) || layout.text.font() {
                         side(sides, Font::new(node, layout.text.size(layout.font_size)));
                     }
                     let weight = layout.text.scene_weight(false);
@@ -958,20 +981,31 @@ impl<const SELECT: u32> Sites<SELECT> {
             let mut fields = fields;
             #[cfg(any(exact_slider_text, exact_dynamic_slider_text))]
             {
-                // UIKit and AppKit have no native control to read an own spinbutton's number from.
-                let own = !cfg!(target_os = "android")
-                    && (self.uikit || cfg!(exact_host_appkit))
+                // No native control holds the number of an own spinbutton for a screen reader.
+                let own = (cfg!(exact_own_spinbutton)
+                    || !cfg!(target_os = "android") && (self.uikit || cfg!(exact_host_appkit)))
                     && kind == Kind::Box
                     && fields.role == Some(exact_scene::Role::Spinbutton as u32);
                 #[cfg(exact_dynamic_slider_text)]
                 let carried_ref = carried_ref.filter(|_| self.slider_text);
+                let written = |set, prop| {
+                    carried::column_text(set, prop).filter(|text| !text.with_str(str::is_empty))
+                };
+                // TalkBack does not adjust a range past its ends, so one without both has none.
+                #[cfg(exact_own_spinbutton)]
+                if own
+                    && carried_ref.is_some_and(|set| {
+                        written(set, PropId::AccessibilityValueMin).is_none()
+                            || written(set, PropId::AccessibilityValueMax).is_none()
+                    })
+                {
+                    state.0 &= !exact_scene::state::VALUED;
+                    state.1 = 0;
+                }
                 if let Some(text) = carried_ref
                     .filter(|_| own || matches!(kind, Kind::Range | Kind::Stepper))
                     .and_then(|set| {
-                        let written = |prop| {
-                            carried::column_text(set, prop)
-                                .filter(|text| !text.with_str(str::is_empty))
-                        };
+                        let written = |prop| written(set, prop);
                         let text = written(PropId::AccessibilityValueText);
                         if own {
                             text.or_else(|| written(PropId::AccessibilityValueNow))

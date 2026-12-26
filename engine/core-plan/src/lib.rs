@@ -29,9 +29,10 @@ pub use catalog::AdmissionHost;
 pub use catalog::IMAGE_NODES;
 pub mod baked;
 pub use code::{
-    admit_clipboard, clipboard_command, clipboard_module, clipboard_writer_required,
-    deferred_evaluation_order, derive_evaluation_order, native_action_entries,
-    resource_evaluation_order, text_export_required, wheel_consumption, ClipboardSite,
+    admit_clipboard, builtin_clipboard_command, clipboard_command, clipboard_module,
+    clipboard_writer_required, deferred_evaluation_order, derive_evaluation_order,
+    native_action_entries, resource_evaluation_order, text_export_required, wheel_consumption,
+    ClipboardSite,
 };
 mod code;
 #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
@@ -62,7 +63,7 @@ pub use exact_core_data::{
 };
 pub use exact_core_eval::{untyped, ReadSite, Trap};
 #[cfg(not(exact_core_no_std))]
-pub use paint::parse_keyframe_animation;
+pub use paint::{named_animations, parse_keyframe_animation};
 mod field;
 pub mod icons;
 pub use field::style_refusal;
@@ -135,7 +136,7 @@ pub use queries::{
     dialog_commands_required, direct_dialog_commands_required, document_command,
     document_commands_required, frame_command, haptic_commands_required, has_app_sources,
     hears_paste, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
-    open_url_required, paste_html_required, root_font_command_required, route_sheets,
+    open_url_required, paste_html_required, root_font_command_required, route_sheets, routes_keys,
     share_html_required, share_required, shares_stream, shares_streams, sounds_required,
     surface_resource_reads, uses_range_frame, FRAME_EVENTS,
 };
@@ -153,11 +154,12 @@ pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
 pub use runs::{any_run, pads_runs, run_binds, symbol_runs};
 pub use sites::literal_text;
 pub use sites::{
-    alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, cuts_middle,
-    disclosures, enclosing_row, file_inputs, follows_box_around, gaps_lines, handles,
-    hosts_spinbutton, keyboard_dismissal, mount_parents, needs_clips, needs_date_picker,
-    needs_slider_text, needs_switch, needs_toggle, node_bindings, own_spinbutton, permanent_title,
-    plain_line, range_input, range_inputs, shrinks_one_line, sizing_titles, BindingKey, Site,
+    alert_checkboxes, bound_overflow, bound_overflows, button_box, canvas_keyboard, clock_minutes,
+    cuts_middle, disclosures, enclosing_row, file_inputs, follows_box_around, gaps_lines, handles,
+    hosts_spinbutton, is_own_spinbutton, key_surfaces, keyboard_dismissal, mount_parents,
+    needs_clips, needs_date_picker, needs_slider_text, needs_switch, needs_toggle, node_bindings,
+    own_spinbutton, permanent_title, plain_line, pressed_look, pressed_row, pressed_rows,
+    range_input, range_inputs, shrinks_one_line, sizing_titles, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -175,6 +177,8 @@ pub use state::hooks::{geometry_record, ActionHook, CanonicalPlanOptions, RootSe
 pub use state::DevelopmentLaunch;
 #[cfg(exact_host_appkit)]
 pub use state::HistoryStep;
+#[cfg(not(exact_core_no_std))]
+pub use state::LayoutReads;
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, geometry_auxiliary, geometry_bar,
     geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,
@@ -693,7 +697,9 @@ impl Links {
         let clipboard_writer = self.property_mask & CLIPBOARD_WRITER != 0
             && (host.supports_clipboard()
                 || host == AdmissionHost::Portable && self.clipboard.is_some());
-        let routes = appkit || (uikit && cfg!(any(not(exact_native), exact_key_routes)));
+        let routes = appkit
+            || (uikit || host == AdmissionHost::AndroidCanvas)
+                && cfg!(any(not(exact_native), exact_key_routes));
         let players = AUDIO_REPORTS && (apple || host == AdmissionHost::AndroidCanvas);
         let image_errors = apple
             || players
@@ -798,7 +804,7 @@ impl Links {
             }
             support::lookup_for(key, uikit, host)
                 .filter(|rule| {
-                    (canvas_styles || !matches!(key, "style.rotate" | "style.rotate_axis" | "style.background_image" | "style.layout_transition"))
+                    (canvas_styles || host == AdmissionHost::Gtk && matches!(key, "style.rotate" | "style.rotate_axis") || !matches!(key, "style.rotate" | "style.rotate_axis" | "style.background_image" | "style.layout_transition"))
                         && (!matches!(rule, Lower::Style(exact_core::style_ir::StylePropId::WRITING_MODE)) || self.native.is_some_and(|n| n.vertical_text))
                         // A terminal cell has one size.
                         && (!cfg!(exact_text_fit) || !terminal || key != "style.fit")
@@ -837,7 +843,7 @@ impl Links {
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" | "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
-                    "command.navigate" | "command.traverseHistory" | "command.stopLoading" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
+                    "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openURL" => url_opener(host, apple, preview),
                     _ => appkit && key.strip_prefix("command.").is_some_and(appkit_command),
                 }))

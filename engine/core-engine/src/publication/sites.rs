@@ -86,7 +86,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(exact_dynamic_slider_text)]
             slider_text: (cfg!(exact_slider_text) || uikit)
                 && exact_core_plan::needs_slider_text(plan)
-                || uikit && exact_core_plan::own_spinbutton(plan),
+                || (cfg!(exact_own_spinbutton) || uikit) && exact_core_plan::own_spinbutton(plan),
             #[cfg(exact_canvas_images)]
             portable_symbols: false,
             #[cfg(exact_native)]

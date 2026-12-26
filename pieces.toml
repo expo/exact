@@ -694,6 +694,7 @@ grow = [
   [286, "A live Markdown field and page draw nested lists, quotations and code panels as fixed Markdown does; about half is the browser cases"],
   [7, "Pass the arguments of a module stream on the web and Android. A page could ask a stream of its own module for a filtered list, as in `observeDeck(deck=\"birds\", search=query)`, only on iOS, macOS and Windows."],
   [13, "A build packages the files that `assets` in app.json lists for the app's own modules, and refuses a missing one."],
+  [3, "A latest-value stream delivers while there are no display frames."],
 ]
 
 [[piece]]
@@ -2228,6 +2229,10 @@ grow = [
   [129, "An iOS or macOS app with signed updates draws each svg in the shape of the plan that runs, and it refuses an update whose drawings or font table it cannot take, by name."],
   [2, "A package view on iOS and macOS receives a prop that is one of several names."],
   [290, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
+  [8, "Back returns to a large title whose text size changed while it was on screen."],
+  [4, "A latest-value stream delivers while there are no display frames."],
+  [5, "A symbol without a size is as tall as a line of its text."],
+  [4, "A styled button stays an action of its alert, and an alert without a button gets one that closes it."],
   [418, "Send hardware keys to a focused canvas or box on iOS."],
   [16, "Show each route header and bottom toolbar in the bars of every iOS app."],
   [75, "Give each visit its own list selection."],
@@ -3497,6 +3502,7 @@ grow = [
   [4, "Give the reading of a site its own file in the engine. `engine/core-engine/src/publication.rs` stood at 1,405 lines and changes often."],
   [5, "The Mac shows the root tabs of an app in the sidebar of its window, with keyboard and accessibility selection."],
   [51, "A column with system spacing sees through the stacks in it."],
+  [5, "A styled button stays an action of its alert, and an alert without a button gets one that closes it."],
   [1, "Give a macOS checkbox the 16 points that AppKit draws (LLP 1258.004 D1)."],
   [21, "Send hardware keys to a focused canvas or box on iOS."],
   [150, "Give each visit its own list selection."],
@@ -6787,6 +6793,7 @@ grow = [
   [29, "An iOS or macOS app with signed updates draws each svg in the shape of the plan that runs, and it refuses an update whose drawings or font table it cannot take, by name."],
   [284, "The Mac shows the root tabs of an app in the sidebar of its window, with keyboard and accessibility selection."],
   [3, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
+  [3, "A symbol without a size is as tall as a line of its text."],
   [10, "Lay out a switch at the size that AppKit draws (LLP 1258.004 D1)."],
   [6, "Keep the macOS dialog and menu links in their own file."],
   [1, "Follow the scene in `exactPage()`, and run a granted module at launch."],

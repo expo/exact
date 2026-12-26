@@ -135,6 +135,7 @@ impl Parser<'_> {
         }
         if self.eat_punct("?") {
             let below = self.last;
+            self.ternary_goes_on("?")?;
             let a = self.expr()?;
             let below = below.max(self.last);
             // A ternary broken over lines outside brackets: the
@@ -153,6 +154,7 @@ impl Parser<'_> {
                 );
             }
             self.expect_punct(":")?;
+            self.ternary_goes_on(":")?;
             let b = self.expr()?;
             let span = cond.span();
             self.built(below.max(self.last), span)?;
@@ -162,6 +164,21 @@ impl Parser<'_> {
             return Ok(expr);
         }
         Ok(cond)
+    }
+
+    /// Refuse a line that ends at a ternary's `mark`.
+    fn ternary_goes_on(&self, mark: &str) -> R<()> {
+        if !matches!(self.peek_kind(), TokenKind::Newline | TokenKind::Eof) {
+            return Ok(());
+        }
+        self.err(
+            "syntax-expected-expression",
+            format!(
+                "the line ends after the ternary's `{mark}`, and a line ends an expression outside \
+                 brackets: wrap the whole ternary in parentheses, as in \
+                 `let label = (done\n      ? \"Done\"\n      : \"Open\")`"
+            ),
+        )
     }
 
     pub(super) fn binary(&mut self, min_prec: u8) -> R<Expr> {

@@ -28,6 +28,7 @@ plan_answers \
     --has-field-sizing \
     --has-font-typography \
     --has-fonts \
+    --has-frame-tabs \
     --has-frames \
     --has-gradients \
     --has-haptic-commands \
@@ -40,6 +41,7 @@ plan_answers \
     --has-images \
     --has-inline-controls \
     --has-invokers \
+    --has-key-routes \
     --has-keyboard-dismissal \
     --has-layout-motion \
     --has-link-role \
@@ -47,6 +49,7 @@ plan_answers \
     --has-list-reveals \
     --has-markdown \
     --has-media-artwork \
+    --has-own-spinbutton \
     --has-page \
     --has-pan \
     --has-paragraphs \
@@ -113,6 +116,7 @@ read -r \
     has_field_sizing \
     has_font_typography \
     has_fonts \
+    has_frame_tabs \
     has_frames \
     has_gradients \
     has_haptics \
@@ -125,6 +129,7 @@ read -r \
     has_images \
     has_inline_controls \
     has_invokers \
+    has_key_routes \
     has_keyboard_dismissal \
     has_layout_motion \
     has_link_role \
@@ -132,6 +137,7 @@ read -r \
     has_list_reveals \
     has_markdown \
     has_media_artwork \
+    has_own_spinbutton \
     has_page \
     has_pan \
     has_paragraphs \

@@ -136,6 +136,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     } else if !(native && cfg!(exact_android_slider)) && exact_core_plan::needs_slider(plan) {
         "a range input requires --cfg exact_native --cfg exact_android_slider"
     } else if cfg!(target_os = "android")
+        && !(native && cfg!(exact_own_spinbutton))
+        && exact_core_plan::own_spinbutton(plan)
+    {
+        "a spinbutton requires --cfg exact_native --cfg exact_own_spinbutton"
+    } else if cfg!(target_os = "android")
         && !cfg!(exact_android_selection)
         && exact_core_plan::uses_text_selection(plan)
     {
@@ -156,6 +161,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         link::check_android_commands(plan, cfg!(exact_field_commands), cfg!(exact_list_reveals))
     {
         error
+    } else if !(native && cfg!(exact_key_routes)) && exact_core_plan::routes_keys(plan) {
+        "a canvas or box with tabindex and keydown requires --cfg exact_native --cfg exact_key_routes"
     } else if !cfg!(exact_dialogs)
         && (link::plan_uses_dialogs(plan) || link::plan_uses_route_sheets(plan))
     {
@@ -259,11 +266,13 @@ fn from_plan(
         engine.install_field_policy();
         engine.install_field_submit();
     }
+    #[cfg(all(
+        exact_native,
+        any(exact_native_views, exact_own_spinbutton, exact_key_routes)
+    ))]
+    engine.install_key_receiver();
     #[cfg(all(exact_native, exact_native_views))]
-    {
-        engine.install_key_receiver();
-        engine.install_hover_receiver();
-    }
+    engine.install_hover_receiver();
     Ok(engine)
 }
 

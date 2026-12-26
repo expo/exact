@@ -240,7 +240,7 @@ pub(super) fn bundle(
     let standard = scanner || pkg == local::MAPS_PROVIDER;
     let layers = standard && local::maps::has_layers(plan);
     let (slug, schema) = if scanner {
-        ("barcode-scanner", local::scanner::schema())
+        ("barcode-scanner", local::scanner::linked(plan)?)
     } else if standard {
         let mut schema = local::maps::projected(layers);
         // A web app cannot set it.
@@ -255,6 +255,7 @@ pub(super) fn bundle(
             grants.insert(name.clone());
         }
     }
+    let mut workers = scanner && !schema.views.is_empty();
     let app = app.canonicalize().map_err(|e| e.to_string())?;
     let in_package = |e| Refused::build(e, |e| format!("{pkg}: {e}"));
     let tools = crate::app_data::types::required(&app).map_err(in_package)?;
@@ -268,9 +269,12 @@ pub(super) fn bundle(
     let file = if standard {
         // Resolve the SDK inside the app without writing a provider into its source tree.
         let (source, file) = if scanner {
-            let decoder = decoder(&tools, &app, dir.path(), assets)?;
+            let mut address = String::new();
+            if workers {
+                address = decoder(&tools, &app, dir.path(), assets)?;
+            }
             (
-                local::scanner::WEB.replace("@decoder", &decoder),
+                local::scanner::web(&schema, &address),
                 local::scanner::PACKAGE_ID.into(),
             )
         } else {
@@ -364,7 +368,6 @@ pub(super) fn bundle(
     if has("__exact") {
         return Err(format!("{file}: __exact is reserved for generated bindings").into());
     }
-    let mut workers = scanner;
     let bytes = if let Some(name) = generated {
         let directory = link_modules(&app, &file, &parsed.program, assets)?;
         workers = assets.keys().any(|name| name.starts_with(APP_FILES));

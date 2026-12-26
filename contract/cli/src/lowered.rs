@@ -111,10 +111,11 @@ pub(crate) fn compile_path_warned_inline(
     .map(ordinary)
 }
 
-/// Whether an authored test can answer this operation of an Exact package.
-pub fn answers_in_tests(package: &str, request: &str) -> bool {
+/// Whether an authored test can answer this operation of an Exact package. Contract compiles
+/// `writeText` to a command, which a session runs itself.
+pub fn answers_in_tests(package: &str, operation: &str, request: &str) -> bool {
     package.starts_with("@exact/")
-        && package != "@exact/clipboard"
+        && (package, operation) != ("@exact/clipboard", "writeText")
         && request.starts_with("schema:")
 }
 
@@ -156,7 +157,7 @@ fn compile_path_lowered(
             // No package runs without a host, so its calls wait on the session's call carrier.
             // Unit commands need a private mutation to receive a test reply.
             for m in &mut file.modules {
-                if answers_in_tests(&m.package, &m.request)
+                if answers_in_tests(&m.package, &m.declared, &m.request)
                     && !matches!(m.kind, ModuleKind::Event | ModuleKind::Surface)
                 {
                     m.package.insert_str(0, "local/");
@@ -402,8 +403,8 @@ fn compile_loaded_once(
             return Err(vec![sources.resolve(error.into())]);
         }
     }
-    if let Some(target @ ("ios" | "macos" | "android" | "linux")) = host {
-        if target == "linux" || file.collections().is_empty() {
+    if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web")) = host {
+        if matches!(target, "linux" | "web") || file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
         }
     }
@@ -1173,11 +1174,15 @@ fn compile_file_as_shared<'a>(
     }
     let analysis = contract_analyze::check_all(&checked);
     let mut lower_warnings = Vec::new();
-    let platform = exact_plan::page::PLATFORMS
-        .into_iter()
-        .find(|&p| Some(p) == host);
+    let known = |host: Option<&str>| {
+        let mut platforms = exact_plan::page::PLATFORMS.into_iter();
+        platforms.find(|&p| Some(p) == host)
+    };
+    let platform = known(host);
+    let named_host = known(host.or(cx.page_target.as_deref()));
     let mut lower_options = LowerOptions {
         shortcut_platform: platform,
+        named_host,
         hostless: cx.hostless,
         android_target: host == Some("android"),
         ios_target: host == Some("ios"),
@@ -1272,8 +1277,28 @@ fn compile_file_as_shared<'a>(
             Err(with_lint(symbols::authored_action_hints(file, all)))
         }
     };
+    let calls = std::mem::take(&mut captured.unnamed_calls);
+    let included = |mut error: CompileError| {
+        if let (Some(element), Some(calls)) = (
+            contract_lower::undescribed(&error.id),
+            calls.get(&error.span),
+        ) {
+            let call = |&span| RelatedLocation {
+                span,
+                file: None,
+                note: format!("This call includes the {element}"),
+            };
+            error.related = calls.iter().map(call).collect();
+        }
+        error
+    };
+    let result = result.map_err(|errors| errors.into_iter().map(included).collect());
     if let Some(warned) = warned {
-        warned.extend(lower_warnings.into_iter().map(CompileError::warning));
+        warned.extend(
+            lower_warnings
+                .into_iter()
+                .map(|e| included(CompileError::warning(e))),
+        );
     }
     if let (Some(key), Ok((LoweredPlan::Ordinary(plan), sites))) = (cache_key, &result) {
         if let (Some(cache), Some(reads)) = (cx.cache.as_deref_mut(), captured.reads.take()) {

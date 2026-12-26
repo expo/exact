@@ -1058,6 +1058,19 @@ session_jni!(Java_exact_android_CompositionNative_finish(
     u8::from(session.run_displayed(revision as u64, generation as u32, event.into(), now_ms.max(0) as u64, false))
 });
 
+#[cfg(all(exact_native, exact_key_routes))]
+session_jni!(Java_exact_android_KeyNative_send(
+    env, session: &mut Session,
+    revision: JLong,
+    node: JInt,
+    generation: JInt,
+    key: JString,
+    now_ms: JLong,
+) -> JBoolean, fallback(0) {
+    let Some(key) = try_read_jstring_utf16(env, key) else { return 0 };
+    u8::from(session.key(revision as u64, node as u32, generation as u32, key, now_ms.max(0) as u64))
+});
+
 session_jni!(Java_exact_android_Native_nativeEvent(
     env, session: &mut Session,
     revision: JLong,
