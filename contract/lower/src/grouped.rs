@@ -924,7 +924,8 @@ pub(crate) fn row(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
 }
 
 /// A `details` is one row: its summary is the cell, and its content stands under it at the
-/// cell's inset with no line between, as in the Mac's form.
+/// cell's inset. On iOS a line stands between the two, as between UIKit's cells. The Mac's form
+/// has none.
 fn disclosed(node: &Node, separated: bool, class: ClassRows<'_>, mut sheet: Vec<Attr>) -> Node {
     let span = node.span();
     sheet.extend(separator(separated, span));
@@ -950,17 +951,32 @@ fn disclosed(node: &Node, separated: bool, class: ClassRows<'_>, mut sheet: Vec<
         }
     }
     if !content.is_empty() {
+        let lined = class.cx.and_then(|cx| cx.shortcut_platform) == Some("ios");
+        let (left, right) = if lined {
+            ("margin-left", "margin-right")
+        } else {
+            ("padding-left", "padding-right")
+        };
+        let mut attrs = vec![
+            s("box-sizing", "border-box", span),
+            m(left, "row-inset", span),
+            m(right, "row-padding-end", span),
+            m("padding-bottom", "row-padding-block", span),
+            s("font-size", BODY, span),
+            s("color", LABEL, span),
+        ];
+        if lined {
+            attrs.extend([
+                m("padding-top", "row-padding-block", span),
+                n("border-top-width", 1.0, span),
+                s("border-top-style", "solid", span),
+                m("border-top-color", "separator", span),
+            ]);
+        }
         children.push(Node::Element {
             tag: "column".into(),
             positional: Vec::new(),
-            attrs: vec![
-                s("box-sizing", "border-box", span),
-                m("padding-left", "row-inset", span),
-                m("padding-right", "row-padding-end", span),
-                m("padding-bottom", "row-padding-block", span),
-                s("font-size", BODY, span),
-                s("color", LABEL, span),
-            ],
+            attrs,
             children: content,
             span,
             instance: *instance,
