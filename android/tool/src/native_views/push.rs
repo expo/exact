@@ -1,6 +1,6 @@
 //! Firebase Cloud Messaging for an app that calls `subscribePush` or `unsubscribePush`.
 
-use super::{libraries::Libraries, library, scanner, webkit, write, Result};
+use super::{libraries::Libraries, library, maps, scanner, webkit, write, Result};
 use exact_module_schema::{local, Target};
 use exact_pkg_notifications as notifications;
 use sha2::{Digest, Sha256};
@@ -28,6 +28,7 @@ pub(crate) fn recorded(plan: &exact_plan::Plan) -> BTreeSet<&str> {
     ids.extend(provider(plan).map(local::provider_interface));
     ids.extend(webkit::used(plan).then_some(webkit::ID));
     ids.extend(scanner::used(plan).then_some(scanner::ID));
+    ids.extend(maps::used(plan).then_some(maps::ID));
     ids
 }
 
@@ -58,6 +59,9 @@ pub(crate) fn record(app: &Path, plan: &exact_plan::Plan) -> Result<Option<Vec<u
     }
     if scanner::used(plan) {
         linked.push(scanner::record(plan)?);
+    }
+    if maps::used(plan) {
+        linked.push(maps::record(plan));
     }
     let record = local::release_record(app, plan, Target::Android, linked)?;
     let bytes = record.map(|record| serde_json::to_vec_pretty(&record));
