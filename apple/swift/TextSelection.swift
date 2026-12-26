@@ -177,7 +177,9 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
     guard super.point(inside: point, with: event) else { return false }
     return visit { label in
       let local = label.convert(point, from: self)
-      return label.bounds.contains(local) && !(label.hitTest(local, with: event) is UIControl)
+      guard label.bounds.contains(local) else { return false }
+      // Only an inline label holds controls. Another label would ask its own reader again.
+      return !(isInlineLabel(label) && label.hitTest(local, with: event) is UIControl)
         && hoverHit(label, local, event) == nil
     }
   }
@@ -440,6 +442,9 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
 
 /// Whether a label shows a selection of its own text. It then takes touches.
 @MainActor func showsSelection(_ view: UIView) -> Bool { SelectionInput.on(view) != nil }
+
+// A plan with a command inside a paragraph links the concrete overload.
+private func isInlineLabel(_: some UIView) -> Bool { false }
 
 // A paragraph with padding inside it links the concrete overload.
 @inline(__always) private func shownWords<T: NSAttributedString>(_ text: T) -> String {
