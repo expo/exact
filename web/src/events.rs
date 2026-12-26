@@ -800,6 +800,7 @@ fn runtime_for(
             kinds.contains(&EventKind::Reachstart),
             hooks.window_margin.0,
             hooks.window_margin.1,
+            hooks.exits,
         );
         out = edge + &out;
         out.push_str("if(row.event[1]==='Edge'){");

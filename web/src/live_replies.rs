@@ -2,7 +2,7 @@
 use crate::events::Template;
 use crate::projection::{nodes, props};
 use crate::resource::quote;
-use crate::resource::sources::{keyed, tracks_inputs};
+use crate::resource::sources::{keyed, shares_answers, tracks_inputs};
 use crate::routes::select_template;
 use crate::{census::Census, plan::Plan};
 use base64::Engine;
@@ -347,7 +347,8 @@ pub(crate) fn reopen(plan: &Plan, mut runtime: String) -> Result<String, String>
     }
     let mut rows = String::new();
     for (index, row) in plan.resources.iter().enumerate() {
-        if row.args.len != 0 && plan.facts.replies.streams(row.name) {
+        let fixed = |arg| crate::bindings::settled(plan, plan.arg(arg).expr, None);
+        if plan.facts.replies.streams(row.name) && !row.args.iter().all(fixed) {
             let none = crate::resource::sources::resource(plan, row)?;
             rows.push_str(&format!("{index}:[()=>{none},{}],", row.context));
         }
@@ -383,7 +384,7 @@ fn sections(plan: &Plan, script: &str) -> String {
 /// The script that tells whether the value of a resource is current.
 pub(crate) fn current(plan: &Plan) -> String {
     let source = include_str!("current.js");
-    let source = select_template(source, "shared", plan.shares_answers());
+    let source = select_template(source, "shared", shares_answers(plan));
     select_template(&source, "stream", reads_current(plan))
 }
 
