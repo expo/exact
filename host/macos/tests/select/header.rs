@@ -72,6 +72,24 @@ component Tab(add: action()):
     ] {
         check(&page(header), true);
     }
+    for (header, segments) in [
+        (
+            "h1 \"A\"\nrow role=\"tablist\":\n  button \"One\" role=\"tab\" press=go",
+            true,
+        ),
+        (
+            "h1 \"A\"\nrow role=(n > 0 ? \"tablist\" : \"list\"):\n  Tab(add=go)",
+            true,
+        ),
+        ("h1 \"A\"\nbutton \"Add\" press=go", false),
+    ] {
+        let selected = check(&page(header), true);
+        assert_eq!(selected.archive_plan.title_segments, segments);
+        assert_eq!(
+            emit_links(&selected).1.contains("class MacTitleSegments"),
+            segments
+        );
+    }
     let button = page("h1 \"A\"\nbutton \"Add\" press=go");
     let titles = page("for i in range(2) key=i:\n  button press=go:\n    h1 \"A\"");
     let hidden = |page: &str| page.replace("  header:", "  header display=\"none\":");
@@ -79,10 +97,8 @@ component Tab(add: action()):
         "h1 \"A\"\ntext \"b\"",
         "h1 \"A\"\ntext \"b\" role=\"status\"",
         "button press=go:\n  h1 \"A\"",
-        "h1 \"A\"\nrow role=\"tablist\":\n  button \"One\" role=\"tab\" press=go",
         "h1 \"A\"\ncolumn popover=\"auto\" id=\"menu\":\n  button \"Add\" press=go",
         "h1 \"A\"\ncolumn popover=\"auto\" id=\"menu\":\n  Add(add=go)",
-        "h1 \"A\"\nrow role=\"tablist\":\n  Tab(add=go)",
         "h1 \"A\"\nbutton \"Add\" press=go display=\"none\"",
         "h1 \"A\"\nrow display=\"none\":\n  button \"Add\" press=go",
     ] {

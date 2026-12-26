@@ -64,6 +64,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if kind != Kind::Scroll || session.handler(id, EventKind::Scroll).is_some() {
             return None;
         }
+        // An action can ask for the position in the middle of a gesture.
+        if self.reads_scroll_metrics() {
+            return None;
+        }
         if const { SELECT & WINDOWS != 0 } && session.window_position(id).is_some() {
             return session.window_quiet_interval(id);
         }
@@ -331,7 +335,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn reports_scroll_x(&self, node: u32) -> bool {
         let listener = || {
             let (session, id) = self.mounted_node(node)?;
-            session.handler(id, Scroll)?;
+            session
+                .handler(id, Scroll)
+                .or_else(|| session.handler(id, Scrollend))
+                .or_else(|| Self::swipe_toggle(session, id))?;
             if SELECT & exact_core_plan::WINDOWS != 0 && session.window_position(id).is_some() {
                 return None;
             }
@@ -341,15 +348,31 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             && listener().is_some_and(|s| s.horizontal_scroll())
     }
 
+    /// The action that hears a row's swipe actions open and close.
+    fn swipe_toggle(session: &Session<DATA, SELECT>, id: SlotId) -> Option<exact_plan::ActionsId> {
+        let kind = exact_plan::EventKind::Toggle;
+        (exact_core_plan::SWIPE_TOGGLES)
+            .then(|| session.handler(id, kind))
+            .flatten()
+    }
+
     // A scroll or edge action can retire the original row. Hostless input
     // also checks that the target is still interactive before delivery.
-    fn scrollend_target(&self, node: u32, generation: u32, hostless: bool) -> Option<SlotId> {
+    pub(crate) fn rested_target(
+        &self,
+        node: u32,
+        generation: u32,
+        hostless: bool,
+    ) -> Option<SlotId> {
         let session = self.session.as_ref()?;
         let id = session.shown_target(&self.view.numbers, node, generation)?;
-        if hostless && (self.slot_inert(&session.reader(), id) || self.covers(id, node)) {
-            return None;
-        }
-        session.handler(id, Scrollend).map(|_| id)
+        let blocked = hostless && (self.slot_inert(&session.reader(), id) || self.covers(id, node));
+        (!blocked).then_some(id)
+    }
+
+    fn scrollend_target(&self, node: u32, generation: u32, hostless: bool) -> Option<SlotId> {
+        let id = self.rested_target(node, generation, hostless)?;
+        self.session.as_ref()?.handler(id, Scrollend).map(|_| id)
     }
 
     pub(crate) fn scroll_event(
@@ -365,17 +388,28 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         #[cfg(any(not(exact_native), not(exact_core_product)))]
         if const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 } {
-            if let Some((generation, prior_action)) = outcome.scrollend {
-                if let Some(id) = self.scrollend_target(node, generation, true) {
-                    let refused_before = self.log.refused.len();
-                    let verdict = self.deliver_action(id, Scrollend, None, writes);
-                    if verdict != Verdict::Accepted {
-                        // Reopening a checkpoint must retain an earlier scroll or edge commit.
-                        if !prior_action && writes.len() <= writes_before {
-                            return Err(verdict);
-                        }
-                        self.log.refused.truncate(refused_before);
+            if let Some((generation, mut committed)) = outcome.scrollend {
+                let refused_before = self.log.refused.len();
+                // Reopening a checkpoint must retain an earlier commit of this scroll.
+                let mut settle = |engine: &mut Self, verdict, writes: &[Write]| {
+                    if verdict == Verdict::Accepted {
+                        committed = true;
+                    } else if committed || writes.len() > writes_before {
+                        engine.log.refused.truncate(refused_before);
+                    } else {
+                        return Err(verdict);
                     }
+                    Ok(())
+                };
+                if let Some(id) = self.scrollend_target(node, generation, true) {
+                    let verdict = self.deliver_action(id, Scrollend, None, writes);
+                    settle(self, verdict, writes)?;
+                }
+                #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+                {
+                    let offset = outcome.position.offset;
+                    let verdict = self.swipe_rested(node, generation, offset, true, writes);
+                    settle(self, verdict, writes)?;
                 }
             }
         }
@@ -423,7 +457,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(any(not(exact_native), not(exact_core_product)))]
         let scrollend_generation = if const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 }
             && self.hostless_input()
-            && session.handler(id, Scrollend).is_some()
+            && (session.handler(id, Scrollend).is_some()
+                || Self::swipe_toggle(session, id).is_some())
         {
             Some(self.slot_generation(id).ok_or(Verdict::AppRefused)?)
         } else {
@@ -457,12 +492,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let mut at = apply(offset, maximum)?;
                 #[cfg(exact_native)]
                 let reported = at;
-                // A window with no scroll listeners may be reporting a prefetch hint.
+                // A window that nobody reads may be reporting a prefetch hint.
                 let native = native_maximum
                     .filter(|_| {
                         (const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 })
                             && (session.handler(id, Scroll).is_some()
                                 || session.handler(id, Scrollend).is_some())
+                            || self.reads_scroll_metrics()
                     })
                     .map(|maximum| ScrollPosition {
                         offset: at.clamp(0., maximum),
@@ -569,26 +605,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 port.maximum
             }
         } else {
-            let (origin, client, side) = if horizontal {
-                (port.left, port.width, 1)
+            let (client, side) = if horizontal {
+                (port.width, 1)
             } else {
-                (port.top, port.height, 2)
+                (port.height, 2)
             };
             let padding = match style.padding[side] {
                 exact_core::style_ir::StyleValue::Length(units) => f64::from(units) / 64.,
                 _ => 0.,
             };
-            let order = session.reader().child_order(id);
-            let mut extent = 0.0_f64;
-            for child in (0..order.len()).filter_map(|i| core.layout_output(order.get(i)?)) {
-                let r = child.rect;
-                let edge = if horizontal {
-                    r.x + r.width
-                } else {
-                    r.y + r.height
-                };
-                extent = extent.max(f64::from(edge) / 64. - f64::from(origin));
-            }
+            let extent = Self::children_end(session, id, &port, horizontal);
             (extent + padding - f64::from(client)).max(0.)
         };
         drop(style);
@@ -619,6 +645,29 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             previous.max(0.) != offset,
             prior_action,
         )))
+    }
+
+    /// Where the children of a scroller end, from the start of its port.
+    pub(crate) fn children_end(
+        session: &exact_core_plan::Session<DATA, SELECT>,
+        id: SlotId,
+        port: &exact_core::layout_seam::ScrollPort,
+        horizontal: bool,
+    ) -> f64 {
+        let core = session.core();
+        let origin = if horizontal { port.left } else { port.top };
+        let order = session.reader().child_order(id);
+        let mut extent = 0.0_f64;
+        for child in (0..order.len()).filter_map(|i| core.layout_output(order.get(i)?)) {
+            let r = child.rect;
+            let edge = if horizontal {
+                r.x + r.width
+            } else {
+                r.y + r.height
+            };
+            extent = extent.max(f64::from(edge) / 64. - f64::from(origin));
+        }
+        extent
     }
 
     fn scroll_action(
@@ -831,9 +880,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Err(_) => return Verdict::Dropped,
         }
         if const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 } && completed {
-            if let Some(id) = self.scrollend_target(record.node, record.node_generation, false) {
-                return self.deliver_action(id, Scrollend, None, writes);
+            let (node, generation) = (record.node, record.node_generation);
+            if let Some(id) = self.scrollend_target(node, generation, false) {
+                let verdict = self.deliver_action(id, Scrollend, None, writes);
+                if verdict != Verdict::Accepted {
+                    return verdict;
+                }
             }
+            #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+            return self.swipe_rested(node, generation, offset, false, writes);
         }
         Verdict::Accepted
     }

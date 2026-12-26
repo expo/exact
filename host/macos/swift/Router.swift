@@ -77,16 +77,13 @@ final class AppRouteRoots {
     }
     host.routeOwners.retainMounted(snapshot)
     let next = Set(entries.map(\.node).filter { $0 != 0 })
-    var changed = nodes.symmetricDifference(next)
+    let changed = nodes.symmetricDifference(next)
     nodes = next
     for id in changed where !next.contains(id) {
       coveredFocus[id] = nil
     }
-    // An edit can reach an inert field on the worker without changing its frame on return.
     for page in visible where !before.contains(page) {
-      guard let focus = coveredFocus.removeValue(forKey: page) else { continue }
-      returning = focus
-      changed.insert(focus.target.id)
+      if let focus = coveredFocus.removeValue(forKey: page) { returning = focus }
     }
     return changed.union(before.symmetricDifference(visible))
   }

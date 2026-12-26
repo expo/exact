@@ -239,10 +239,8 @@ async fn use_context_menus() {
     hand.shows("Paste").await;
     hand.key("Escape").await;
     hand.shows("none A B A B").await;
-    for (key, asked) in [
-        ("Menu", "none A B A B A"),
-        ("shift+F10", "none A B A B A A"),
-    ] {
+    // 76 is the F10 key. For its name, xdotool can hold Alt too, because Alt changes that key.
+    for (key, asked) in [("Menu", "none A B A B A"), ("shift+76", "none A B A B A A")] {
         let open = labelled(hand.0.upcast_ref(), "Open A").unwrap();
         open.parent().unwrap().grab_focus();
         hand.key(key).await;

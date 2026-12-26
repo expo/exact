@@ -51,7 +51,8 @@ impl SwiftHooks {
     /// Automatically enabled on release Core products with lists or button measurements,
     /// keeping `apps/hello` at 0 B delta (P9), unless explicitly disabled via
     /// `EXACT_APPLE_WORKER=0` or `/apple/workerEngine: false` in `app.json`, or when an
-    /// unsupported companion feature (`field`, `ibex_carrier`, `tier2`, or `worlds`) would cast
+    /// unsupported companion feature (`field`, `scroll_geometry`, `ibex_carrier`, `tier2` or
+    /// `worlds`) would cast
     /// the session handle as `*mut Session<CoreEngine>` instead of `*mut WorkerSession` (`P13`).
     pub(crate) fn worker_engine_enabled(
         &self,
@@ -68,6 +69,7 @@ impl SwiftHooks {
             && !self.window_host
             && !unsupported_hints
             && !self.field
+            && !self.owner.scroll_geometry
             && !self.ibex_carrier
             && !self.tier2_text
             && !self.worlds

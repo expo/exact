@@ -72,12 +72,29 @@ component Ring:
           transition="stroke-dashoffset 400ms ease-out"
 ```
 
-- Only iOS draws a computed `stroke-dashoffset`, on a shape whose dash list, `stroke-width` and geometry are literal. The web takes a choice between literal offsets, such as `stroke-dashoffset=(done ? 0 : 251.3)`.
+- iOS and macOS draw a computed `stroke-dashoffset`, and iOS alone moves it with a transition. Write the dash list as a literal. The web takes a choice between literal offsets, such as `stroke-dashoffset=(done ? 0 : 251.3)`.
 - On other hosts `exact check` names the property and the element, as in `a transition of r on <circle>`. Android accepts these names in the list of the `svg` itself and shows the change at once. Linux refuses every `transition` on an `svg`.
 - A `fill` or `stroke` that several shapes inherit moves as the nearest element says that has a transition for it, up to the element that binds it.
 - On iOS a list on an SVG element is one literal that names its properties. `all` and `color` are refused, and a change of `currentColor` or of the theme shows at once. Reduce Motion shows every change at once.
 - On iOS the bound geometry of one shape moves as one outline, so its properties share one duration, easing and delay. A bound `width` cannot move, so it is refused beside geometry that does. A height or radius of 0 hides the shape, and a transition can start or end there.
 - On iOS `d` moves between two paths with the same kinds of segments in the same order. Any other change shows at once. The handles of a curve turn on their way instead of moving in a line.
+- On iOS a shape with both dashes and `pathLength` changes its geometry at once. `exact check ios` refuses a transition of it, because the length of a dash would change in every frame.
+
+`pathLength` states how long the outline is in the unit of its dashes. With a length of 1, one dash of 1 covers any outline, also one that comes from data, and the offset says how much of it is still missing. This line is drawn up to `progress` on iOS and macOS:
+
+```contract
+component Line:
+  state line = "M10 60C10 10 50 10 50 60S90 110 90 60"
+  state progress = 0.25
+  action more:
+    progress = (progress < 1 ? progress + 0.25 : 0)
+  view:
+    column padding=16 gap=12:
+      button "More" press=more
+      svg width=100 height=100 viewBox="0 0 100 100" aria-label="Line":
+        path d=line fill="none" stroke="#1f6feb" stroke-width=6 stroke-linecap="round"
+          pathLength=1 stroke-dasharray="1" stroke-dashoffset=(1 - progress)
+```
 
 ## Springs
 
@@ -478,7 +495,7 @@ On a pushed iOS page, a horizontal drag that starts on the element beyond that s
 
 The web runs gestures in a WebAssembly runtime, `motion.wasm`. A release can supply the `web-motion` part. In a checkout, `exact check web` and web builds reuse a compatible runtime or build it offline with Cargo for `wasm32-unknown-unknown`. You can also set `EXACT_WEB_MOTION_WASM` to a matching `exact_web_motion.wasm`. See [Publish gestures](../../@main/web/AUTHORING.md#publish-gestures).
 
-On iOS, gestures require a standalone app build. The shared Simulator host omits them. Android runs every clause with the system's touch slop. macOS runs a gesture that has a `swipe(...)` clause and calls only `swipeleft` and `swiperight`. It sends [`dblclick`](interactions.md#gestures-and-pointer-events) on the second click, with or without a `gesture`, and refuses a `dblclick` action that takes a `TapEvent`. To read where the click was, take a `MouseEvent` in `press`. Its `detail` is 2 on the second click.
+On iOS, gestures require a standalone app build. The shared Simulator host omits them. Android runs every clause with the system's touch slop. macOS runs a gesture that has a `swipe(...)` clause and calls only `swipeleft` and `swiperight`. It sends [`dblclick`](interactions.md#gestures-and-pointer-events) on the second click and needs no `gesture` for it. If the element has a `gesture`, such as a `swipe(...)`, add `tap(taps=2)` to it. macOS refuses a `dblclick` action that takes a `TapEvent`. To read where the click was, take a `MouseEvent` in `press`. Its `detail` is 2 on the second click.
 
 Linux accepts five literal shapes on a container, and refuses others with "Linux needs a supported literal gesture on each target": `photo-transform(...); tap(taps=2); simultaneous(0, 1)`, `long-press(...); pan; sequence(0, 1)`, a single `swipe(...)`, `height-drag(...)` with block scrolling, and `detents(translate, ..., scroll=handoff)`.
 

@@ -139,6 +139,7 @@ pub fn app_upload(ibc: Option<&[u8]>) -> bool {
 
 mod page;
 mod products;
+pub mod range_frames;
 pub(crate) use products::build_preparing;
 use products::{app_product, app_product_at};
 pub use products::{
@@ -479,6 +480,7 @@ fn build_at(
             .enumerate()
             .any(|(i, _)| exact_vector::lower::has_bound_path(&plan, i as u32));
         own.config.date_picker = hooks.date_picker.any();
+        own.config.color_well = hooks.color_well;
         own.config.sizing_titles = exact_core_plan::sizing_titles(&plan);
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
@@ -554,6 +556,8 @@ fn build_at(
         own.config.reveal_results = commands.reveal_results;
         own.config.text_ranges = commands.text_ranges;
         hooks.field = commands.field;
+        own.config.range_frames = enabled(exact_core_plan::uses_range_frame);
+        own.config.scroll_metrics = enabled(exact_core_plan::uses_scroll_metrics);
         hooks.canvas_keyboard = canvas_config.is_some_and(|config| config.canvas_keyboard);
         own.config.field_length = (origin.is_none() || account) && enabled(selection::field_length);
         hooks.field_length = hooks.field && own.config.field_length;
@@ -578,6 +582,8 @@ fn build_at(
             hooks.selected_run_checks,
             "tool/tests/fields/SelectedRunChecks",
         );
+        hooks.measured_checks = simulator && app == "measured" && own.config.range_frames;
+        sources.swift(hooks.measured_checks, "tool/tests/fields/MeasuredChecks");
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
@@ -632,7 +638,8 @@ fn build_at(
             || hooks.stepper
             || hooks.switch_control
             || hooks.file_picker
-            || hooks.date_picker.any();
+            || hooks.date_picker.any()
+            || hooks.color_well;
         hooks.press_detail = reloadable || plan.reads_mouse_record();
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
@@ -686,8 +693,13 @@ fn build_at(
             || reloadable
             || hooks.needs_native_hints(&plan)
             || own.config.uikit.hatches
-            || (dedicated && !own.is_core() && (shortcuts || own.config.uikit.button_hints));
+            || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
         sources.swift(flags.nav_chrome, "swift/Chrome");
+        let segments = reloadable || selection::headers::controls(&plan).segments;
+        own.config.title_segments = flags.nav_chrome && segments;
+        sources.swift(own.config.title_segments, "title/TitleSegments");
+        let title_view = own.config.title_segments || own.config.uikit.leading_titles;
+        sources.swift(title_view, "title/TitleView");
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.uikit.shortcut_rows = !native_hints && shortcuts;
         sources.swift(hooks.alerts, "swift/Dialogs");
@@ -918,6 +930,13 @@ fn build_at(
             || session_archive.is_some_and(|archive| archive.page)
             || canvas_config.is_some_and(|canvas| canvas.page);
         own.emit_page(page, worker_engine, &mut header, &mut registry);
+        if hooks.field && own.config.range_frames {
+            let prefix = origin.as_ref().map(origin::Origin::view_prefix);
+            let prefix = prefix
+                .unwrap_or_else(|| CapturedInputs::session_prefix(selected_inputs, worker_engine));
+            range_frames::emit(prefix, &mut header, &mut registry);
+            sources.swift(true, "swift/RangeFrames");
+        }
         registry += frame_health;
         own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);
         let captured_inputs = selected_inputs.filter(|_| origin.is_none());
@@ -1233,6 +1252,14 @@ fn build_at(
             auth: auth.as_deref().map(auth::hooks),
             ..hooks
         };
+        let target = exact_module_schema::Target::Ios;
+        hooks.icon_items = exact_module_schema::local::info_keys(&manifest.json, target)?
+            .keys()
+            .any(|key| key.starts_with("UIApplicationShortcutItems"));
+        if origin.is_some() {
+            // An app with collections opens at its first page and takes no address.
+            (hooks.icon_rows, hooks.icon_items) = (false, false);
+        }
         hooks.prepare_background(&identifier, &manifest, &plan, app_bytecode.as_deref())?;
         hooks.select_image_readers(&plan, reloadable);
         keyboard_host = hooks.keyboard_host();

@@ -1139,6 +1139,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     wire: snapshot.sideText(id, .glyphlines),
     lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil, host: host,
     paint: snapshot.row(id, .paint))
+  headMacText(glyphView, snapshot, id)
   glyphView.textMark.bind(id)
   glyphView.syncMacIdentifier(testId ?? "")
   return true
@@ -1345,6 +1346,8 @@ func configureMacVectorView(
         optional(selected.vector_metrics, r#"    case (4, let node?): vecView.setRadius(node, CGFloat(val.radius))
     case (5, let node?): vecView.setStrokeWidth(node, CGFloat(val.stroke_width))
     case (6, let node?): vecView.setStrokeOpacity(node, CGFloat(val.stroke_opacity))
+"#),
+        optional(selected.vector_dashes, r#"    case (7, let node?): vecView.setDashOffset(node, CGFloat(val.dash_offset))
 "#),
         r#"    default: break
     }

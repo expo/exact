@@ -26,11 +26,15 @@ use list::forest::Payload;
 pub use list::WindowFeedback;
 pub(crate) use list::{WindowReader, Windows};
 pub use list::{PLACEMENT_PIXEL, PLACES};
+#[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+mod held;
 #[cfg(exact_localized)]
 mod locale;
 mod mount;
 #[cfg(any(not(exact_core_product), exact_reveal_results))]
 mod reveals;
+#[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+pub use held::HeldCall;
 mod root_font;
 mod selection;
 pub use selection::{direct, needs_session, plain_text_root};
@@ -167,7 +171,12 @@ struct State {
     #[cfg(not(exact_core_no_std))]
     pending_direct_slots: Vec<(SlotsId, Value)>,
     #[cfg(not(exact_core_no_std))]
-    geometry_frames: hooks::Geometry,
+    action_geometry: hooks::Geometry,
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(exact_selection_events, not(exact_core_product))
+    ))]
+    selection_revision: u64,
     #[cfg(not(exact_core_no_std))]
     running_action: core::cell::Cell<Option<u32>>,
     #[cfg(not(exact_core_no_std))]
@@ -926,7 +935,7 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         if let Some(parts) = &mut self.siblings {
             parts.invalidate();
         }
-        self.state.geometry_frames.read(op, args, pc)
+        self.state.action_geometry.read(op, args, pc)
     }
     fn reads(&mut self) -> Option<&mut BTreeSet<usize>> {
         Some(&mut self.reads)
@@ -1215,6 +1224,8 @@ mod boot;
 use boot::launchable;
 #[cfg(not(exact_core_product))]
 pub use boot::DevelopmentLaunch;
+#[cfg(not(exact_core_no_std))]
+pub use boot::LayoutReads;
 pub use boot::{boot_linked, boot_product, boot_selected, Admitted};
 
 /// Each distinct refusal is journaled once per commit.

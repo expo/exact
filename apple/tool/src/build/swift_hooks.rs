@@ -308,6 +308,10 @@ pub(super) struct SwiftHooks {
     pub popover_anchor: bool,
     pub background_layers: bool,
     pub menu_commands: bool,
+    /// The page lists rows in the menu of the app's icon.
+    pub icon_rows: bool,
+    /// `host.ios.infoPlist` gives that menu items of its own.
+    pub icon_items: bool,
     pub button_hints: bool,
     pub textarea: bool,
     pub field_selection: bool,
@@ -325,6 +329,7 @@ pub(super) struct SwiftHooks {
     pub run_checks: bool,
     pub fit_checks: bool,
     pub selected_run_checks: bool,
+    pub measured_checks: bool,
     /// A label can own the selection of its paragraph.
     pub selected_labels: bool,
     pub growing_textarea: bool,
@@ -361,6 +366,7 @@ pub(super) struct SwiftHooks {
     pub live_options: bool,
     pub slider: bool,
     pub stepper: bool,
+    pub color_well: bool,
     pub slider_text: bool,
     pub slider_neutral: bool,
     pub switch_control: bool,
@@ -577,6 +583,7 @@ impl SwiftHooks {
             run_checks, "runs", "RunChecks";
             fit_checks, "fitting", "FitChecks";
             selected_run_checks, "selected-runs", "SelectedRunChecks";
+            measured_checks, "measured", "MeasuredChecks";
             fields_acceptance, "fields", "FieldChecks";
             image_acceptance, "image", "ImageProductChecks";
             list_acceptance, "list", "ListChecks";
@@ -817,9 +824,10 @@ struct HistoryPop {
             self.images, "refreshImages()";
             self.hover, "updateHover(_ view: UIView, _ node: ExactSceneNode)";
             self.visual_effects, "applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>)";
-            self.shortcuts, "updateShortcutMenu(_ revision: Revision, _ whole: Bool, _ generations: [UInt32], _ rootsChanged: Bool, _ reordered: [UInt32])" =>
-                swift(self.menu_commands, "updatePlacedCommands(self, revision, whole || rootsChanged || !reordered.isEmpty || !generations.isEmpty)",
-                    "if whole || !generations.isEmpty || revision.tableMask & (1 << SceneTable.shortcut.rawValue) != 0, usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() }");
+            self.shortcuts || self.icon_rows, "updateShortcutMenu(_ revision: Revision, _ whole: Bool, _ generations: [UInt32], _ rootsChanged: Bool, _ reordered: [UInt32])" =>
+                &[swift(self.menu_commands, "updatePlacedCommands(self, revision, whole || rootsChanged || !reordered.isEmpty || !generations.isEmpty)",
+                    swift(self.shortcuts, "if whole || !generations.isEmpty || revision.tableMask & (1 << SceneTable.shortcut.rawValue) != 0, usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() }", "")),
+                  swift(self.icon_rows, "\n    updateIconMenu(self, revision, whole)\n ", "")].concat();
             self.document_head, "presentDocumentTitle()";
             self.document_head, "updateDocumentTitle(contextChanged: Bool, revision: Revision)";
             self.accessibility, "presentAccess(_ view: UIView, _ id: UInt32, inert: @autoclosure () -> Bool? = nil)";

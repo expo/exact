@@ -210,6 +210,8 @@ selection_flags! {
         paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),
         field_length: true from selection::field_length(plan),
+        range_frames: true from exact_core_plan::uses_range_frame(plan),
+        scroll_metrics: true from exact_core_plan::uses_scroll_metrics(plan),
         popover_side: true from selection::mac_popover_side(plan),
         text_popover: true from selection::text_popover(plan),
         popover_anchor: true from selection::mac_popover_anchor(plan),
@@ -240,6 +242,8 @@ selection_flags! {
         atom_press: false [shown] from exact_core_plan::atom_press(plan),
         clipboard_writer: false from exact_core_plan::clipboard_writer_required(plan),
         header_default: true [hint] from selection::header_default(plan),
+        title_segments: true from selection::headers::controls(plan).segments,
+        button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint]),
         invokers: true,
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
         file_picker: true from selection::native(plan, "File"),
@@ -252,6 +256,7 @@ selection_flags! {
         sizing_titles: true from exact_core_plan::sizing_titles(plan),
         button_subtitles: true from exact_core_plan::button_subtitles(plan),
         date_picker: true derived(base.day_picker || base.time_picker || base.date_time_picker),
+        color_well: true from exact_core_plan::needs_color_well(plan),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
         live_options: true from exact_core_plan::select_mounts(plan).next().is_some(),
@@ -361,6 +366,7 @@ selection_flags! {
         vectors: true from selection::native(plan, "Svg"),
         template_icons: true from exact_apple_stamp::vectors::has_templates(plan),
         vector_metrics: true derived(base.vectors && exact_core_plan::native_tables::bound_vector_metrics(plan)),
+        vector_dashes: true derived(base.vectors && exact_vector::has_live_dashes(plan)),
         transport: true from !plan.fetches.is_empty(),
         clock: true from selection::clock(plan),
         frame_timers: true from plan.timers.iter().any(|t| t.frame),
@@ -403,7 +409,7 @@ selection_flags! {
         textarea_input: true,
         document_selection: true,
         label_selection: false,
-        range_frame: true from exact_core_plan::uses_range_frame(plan),
+        range_frame: true derived(base.field && exact_core_plan::uses_range_frame(plan)),
         replace_text: true,
         context_menus: true [shown],
         menu_titles: true from !crate::menu_titles::for_language(&config.lang).is_empty(),
@@ -536,6 +542,15 @@ impl SelectedPlan {
         }
     }
 
+    /// The entries that the session view calls, those of a collection's engine included.
+    pub(crate) fn view_prefix(&self) -> &'static str {
+        match (self.origin, &self.account) {
+            (true, Some(_)) => "exact_account_view_",
+            (true, None) => "exact_origin_view_",
+            (false, _) => self.session_prefix(),
+        }
+    }
+
     pub(crate) fn session_prefix(&self) -> &'static str {
         CapturedInputs::session_prefix(self.captured, self.worker_engine)
     }
@@ -580,6 +595,19 @@ pub fn macos_target_triple() -> &'static str {
     cfg!(target_arch = "x86_64")
         .then_some("x86_64-apple-darwin")
         .unwrap_or("aarch64-apple-darwin")
+}
+
+/// The conditions of the shared Swift sources that hold for a selection.
+pub fn swift_defines(selected: &SelectedPlan) -> Vec<String> {
+    let shown = selected.captured.is_some_and(|c| c.shown);
+    [
+        (shown, "CAPTURED_SHOWN"),
+        (selected.vector_dashes, "VECTOR_DASHES"),
+    ]
+    .into_iter()
+    .filter(|(holds, _)| *holds)
+    .flat_map(|(_, name)| ["-D".to_owned(), name.to_owned()])
+    .collect()
 }
 
 /// Swift target triple for `xcrun --sdk macosx swiftc`.
@@ -689,13 +717,12 @@ pub(crate) fn select_with_modules(
     s.replace_text = s.field && (command("setRangeText") || command("format") || text_ranges);
     s.textarea_input = s.textarea && selection::textarea_input(plan);
     s.field_selection = s.field
-        && (s.range_frame
-            || text_ranges
+        && (text_ranges
             || command("setSelectionRange")
             || listens(NodeType::TextInput)
             || (command("setRangeText") && plan.takes_event_record(Input, 1)));
-    s.document_selection = s.text_selection
-        && (s.range_frame || command("removeAllRanges") || listens(NodeType::Text));
+    s.document_selection =
+        s.text_selection && (command("removeAllRanges") || listens(NodeType::Text));
     // A shaped label takes a selection without `user-select`.
     s.label_selection = s.tier2 && command("removeAllRanges");
     let selection_input = s.textarea_input || s.field_selection || s.document_selection;
@@ -719,9 +746,10 @@ pub(crate) fn select_with_modules(
     // The minimal engine leaves the header in the page. The other one takes it out, so its
     // controls need the toolbar.
     s.header_subtitle &= s.native_hints;
+    s.archive_plan.title_segments &= s.native_hints;
     if s.native_hints && !s.nav_chrome {
         let controls = selection::headers::controls(plan);
-        s.nav_chrome = controls.action || controls.search;
+        s.nav_chrome = controls.action || controls.search || controls.segments;
         s.header_search = s.field && controls.search;
     }
 

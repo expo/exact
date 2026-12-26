@@ -191,7 +191,13 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         }
         #[cfg(any(not(exact_core_product), exact_geometry_observers))]
         "handlers.event.intersect" if !appkit && host != crate::AdmissionHost::UIKit => None,
-        "handlers.event.toggle" if !appkit && host != crate::AdmissionHost::UIKit => None,
+        "handlers.event.toggle"
+            if !appkit
+                && host != crate::AdmissionHost::UIKit
+                && !(canvas && crate::SWIPE_TOGGLES) =>
+        {
+            None
+        }
         "command.showPopover" | "command.hidePopover" if !apple => None,
         "style.resize" | "style.overscroll_behavior_y" if !appkit => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips, exact_vector_gradients))]
@@ -283,9 +289,10 @@ pub(crate) fn node(id: u8) -> Option<Lower> {
 pub(crate) fn lookup(key: &str) -> Option<Lower> {
     if let Some(name) = key.strip_prefix("stdlib.") {
         return exact_plan::Stdlib::from_name(name)
-            // Only the AppKit selection presenter supplies measured ranges.
+            // Only a host that reports scrollers and reads fields answers these two.
             .filter(|f| {
-                *f != exact_plan::Stdlib::RangeFrame && exact_core_eval::calls::supports(*f)
+                use exact_plan::Stdlib::{RangeFrame, ScrollMetrics};
+                !matches!(f, RangeFrame | ScrollMetrics) && exact_core_eval::calls::supports(*f)
             })
             .map(|_| Literal);
     }

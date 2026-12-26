@@ -287,8 +287,9 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
 // A document has no native view hierarchy. Preserve absent readings and
 // the declared field order without issuing requests or measuring the DOM.
 fn geometry_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
-    let absent = exact_core_plan::unmounted_geometry(plan, row)
-        .ok_or("Use a literal target and optional geometry fields")?;
+    let absent = exact_core_plan::unmounted_geometry(plan, row).ok_or_else(|| {
+        format!("`resources.geometry-fields`: use a literal target and only fields that `{}` answers. A reading that can be absent is optional.", plan.str(row.source))
+    })?;
     let sample = value(&absent)?;
     Ok(format!("(missing=>({{platform:{{read:()=>missing,key:()=>0,valid:v=>Array.isArray(v)&&v.length===missing.length&&missing.every((x,i)=>v[i]===x)}},value:missing,enabled:true,pending:false,failed:false,failure:null,active:null,gate:()=>true}}))({sample})"))
 }

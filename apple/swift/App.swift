@@ -75,10 +75,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     _ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions
   ) {
     let activity = options.userActivities.first
-    let url =
-      options.urlContexts.first?.url.absoluteString ?? activity.flatMap(activityLocation)
     guard let scene = scene as? UIWindowScene else { return }
     let controller = makeWindowScreen(scene)
+    let url =
+      options.urlContexts.first?.url.absoluteString ?? quickActionLocation(controller, options)
+      ?? activity.flatMap(activityLocation)
     let restorable = supportsWindowRestoration(controller)
     let incoming: String?
     if restorable {
@@ -237,6 +238,9 @@ func sheetKeyboardDepth(_ view: SessionView, _ page: CGRect, in content: UIView?
 @MainActor private func refreshWallClock(_: some UIViewController) {}
 @MainActor private func receiveSharedText(_: some UIViewController, foreground: Bool) {}
 @MainActor private func askForMicrophone(_: some UIViewController) {}
+@MainActor private func quickActionLocation(
+  _: some UIViewController, _: UIScene.ConnectionOptions
+) -> String? { nil }
 
 @MainActor private func makeWindowScreen<T: UIScene>(_: T) -> ScreenController {
   ScreenController()

@@ -93,8 +93,11 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.event.intersect", "Build a standalone UIKit app for visibility events. For paging, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. To read offsets, put `scroll=` on the scroller."),
         ("handlers.event.resize", "Build a standalone UIKit app to hear the size of an element. For the size of the window, read `exactViewport()`."),
         ("handlers.event.transformgeometry", r#"If you only need the release, remove `transformDragFor` and `transformgeometry`. Put `gesture="photo-transform()"` and `transformrelease=` on the moving element."#),
-        ("handlers.toggle-target", "On iOS, only an `input type=\"search\"` in a route's `header` reports `toggle`. Change your state in the action that shows or hides this popover."),
+        ("handlers.toggle-target", "Only the web and macOS report `toggle` on a popover. Change your state in the action that shows or hides this popover."),
+        ("handlers.swipe-toggle", "Only Android reports `toggle` on a row with swipe actions. Remove it here and change your state in the action of `delete` or of each button."),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
+        ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. On macOS, `x-exact/file` takes files from Finder."),
+        ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. On macOS, `x-exact/file` takes files from Finder. Only the web takes other types and lists of them."),
         ("handlers.player-target", "Put this handler on a `video` or an `audio`."),
         ("handlers.picture-target", "Put this handler on a `video`."),
         ("handlers.refresh-target", "attach `refresh=` only on `<scroll>` or `<list>` nodes"),
@@ -855,6 +858,8 @@ fn paste_refusals(
     })
 }
 
+const CONTROL_REPAIR: &str = "use a styled pressable toggle/control or target `macos` / `web`";
+
 fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     let mut refusals = Vec::new();
     // Keep the more specific guidance for controls refused by the scene catalogue.
@@ -1016,10 +1021,18 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                 refuse(
                     format!("host.ios.unpresented-control.{kind_name}"),
                     format!("{host} cannot present a native `{kind_name}` control."),
-                    "use a styled pressable toggle/control or target `macos` / `web`",
+                    CONTROL_REPAIR,
                 );
                 continue;
             }
+        }
+        if canvas && selection::control_kind(plan, &node) == Some(ControlKind::Color) {
+            refuse(
+                "host.ios.unpresented-control.color".into(),
+                "UIKit with Canvas cannot present a native `color` control.".into(),
+                CONTROL_REPAIR,
+            );
+            continue;
         }
         if let Some(ref rb) = role_binding {
             let presented = |role| match role {

@@ -916,14 +916,16 @@ fn compile_call(
     if f.platform() {
         let platform = match l.cx.shortcut_platform {
             Some("web") if !l.cx.hostless => None,
-            // No browser reports a keyboard, so `Mod` is Control as on one that is not Apple's.
-            Some("web") | None if l.cx.hostless => Some("linux"),
+            Some("web") | None if l.cx.hostless => Some(crate::HOSTLESS_KEYBOARD),
             host => Some(host.unwrap_or(exact_plan::page::HOST_PLATFORM)),
         };
         match platform {
             Some(name) => asm.str(l.b.str(name)),
             None => asm.load_resource(l.keyboard()?).field(0),
         };
+    }
+    if f.paged() {
+        l.push_page_language(asm)?;
     }
     if f.localized() {
         if let (Stdlib::FormatDate, Some(Expr::Str(style, _))) = (f, args.get(2)) {

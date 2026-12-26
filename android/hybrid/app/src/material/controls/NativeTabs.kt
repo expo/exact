@@ -168,11 +168,14 @@ internal class NativeTabs(
                     interrupt()
                     true
                 }
-                setOnKeyListener { _, _, event ->
+                setOnKeyListener { tab, code, event ->
                     if (event.activates && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                         pending = scene.nodes[item.id]?.let { item.id to begin(it) }
+                        // A held key still selects on release, so only a finger makes a long press.
+                        tab.onKeyDown(code, event).also { tab.cancelLongPress() }
+                    } else {
+                        false
                     }
-                    false
                 }
             }
         }

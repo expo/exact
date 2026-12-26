@@ -89,6 +89,7 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::ToLowerCase => Lowered("{0}.toLowerCase()"),
         F::ToUpperCase => Lowered("{0}.toUpperCase()"),
         F::FirstGraphemes => Lowered("$graphemes({0},{1})"),
+        F::CanonicalLocale => Lowered("$locale({0})"),
         F::EncodeURIComponent => Lowered("encodeURIComponent({0})"),
         F::Join => Lowered("{0}.join({1})"),
         F::Concat => Lowered("{0}.concat({1})"),
@@ -130,7 +131,7 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::FormatDecimal => Lowered("$units({0},{1})"),
         F::T => Lowered("$t({0},{1},{2})"),
         F::PerformanceNow => Elsewhere("the elapsed time sampled once for an admitted timer action"),
-        F::Frame | F::Measure | F::RangeFrame | F::ScrollMetrics => Refused(GEOMETRY),
+        F::Frame | F::Measure | F::RangeFrame | F::ScrollMetrics | F::LangOf => Refused(GEOMETRY),
         F::ElementFromPoint | F::ElementsFromPoint => Elsewhere("the elements under a point, read in an action"),
         F::QuerySelectorAll => Elsewhere("a mounted data selector scoped to the action root"),
         F::SharedFiles => Refused("a received share's files, which the web host does not receive"),
@@ -159,9 +160,8 @@ pub(crate) const fn check(function: Stdlib) -> CallCheck {
     }
     match function {
         SortBy | ToFixed | FormatNumber | FormatDecimal | Map | Filter | Frame | RangeFrame
-        | Measure | ElementFromPoint | ElementsFromPoint | QuerySelectorAll | ScrollMetrics => {
-            Refuses
-        }
+        | Measure | ElementFromPoint | ElementsFromPoint | QuerySelectorAll | ScrollMetrics
+        | LangOf => Refuses,
         // Route verbs return the previous value and report a declined move
         // through the router, separately from the expression evaluator.
         Open | Push | Replace | Back | Select | Go | Reset | SharedFiles | PerformanceNow
@@ -169,7 +169,7 @@ pub(crate) const fn check(function: Stdlib) -> CallCheck {
         | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate | FormatDateRange
         | FormatDuration | RelativeTime | StartsWith | EndsWith | ParseNumber | Ceil | Round
         | CalendarDiff | CalendarAdd | UtcOffsetAt | TimestampAt | FormatDay | Sin | Cos | Sqrt
-        | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes | Fragment => Total,
+        | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes | CanonicalLocale | Fragment => Total,
         // Handled by `stdlib_checks_string_extent` / `stdlib_list_stepped` above.
         Join | Concat | Flat | Sum | Split | Range | Slice | Includes | IndexOf
         | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase
