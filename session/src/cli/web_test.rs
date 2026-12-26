@@ -20,6 +20,7 @@ use exact_session_host::Host;
 use std::collections::BTreeMap;
 
 mod checks;
+mod gestures;
 
 /// Enough for a page that asks again after each reply, which would never come to rest.
 const REQUESTS_PER_STEP: usize = 1000;
@@ -35,6 +36,8 @@ enum Action<'a> {
     Reload(&'a str),
     Check(&'a Step),
     Input(Record, String),
+    /// Input that the page's helper sends to the browser in several events.
+    Gesture(gestures::Gesture),
     Text(&'a str, &'a str),
     Tree(&'a str, bool),
     Screenshot(&'a str, [u32; 4], &'a str, Option<u8>),
@@ -200,6 +203,10 @@ fn preflight<'a>(source: &str, test: &'a TestDecl) -> Result<Vec<(Span, Action<'
             } => Action::Screenshot(target, *rect, name, *within),
             _ => {
                 let span = step.span();
+                if let Some(gesture) = gestures::read(step) {
+                    steps.push((span, Action::Gesture(gesture.map_err(|why| (span, why))?)));
+                    continue;
+                }
                 if let Some(why) = step.host_refusal("web") {
                     return Err((span, why));
                 }
@@ -714,7 +721,7 @@ pub(super) fn run(
         for (span, step) in steps {
             requests.faults.lock().active_step = span;
             let browser = &mut **browser;
-            let input = matches!(step, Action::Input(..));
+            let input = matches!(step, Action::Input(..) | Action::Gesture(_));
             let turn = input || matches!(step, Action::Open(_) | Action::Reload(_));
             let done = requests
                 .serve(browser, &mut journal, false)
@@ -864,6 +871,7 @@ impl<'a> Action<'a> {
                 }
                 _ => return Err(Incomplete(format!("missing browser receipt for {name}"))),
             },
+            Self::Gesture(gesture) => gesture.execute(browser, journal, inputs)?,
             Self::Tree(id, expected) => {
                 let Hosted::Has(present) = send(Record::Has(id.into()), "expect tree")? else {
                     return Err(Incomplete(format!(

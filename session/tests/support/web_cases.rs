@@ -217,7 +217,7 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
             "if(browser)throw Error('persistent quit failure');",
         ),
         "back" => (
-            "await call('Page.navigateToHistoryEntry',{entryId:previous.id});",
+            "await call('Page.navigateToHistoryEntry',{entryId:entry.id});",
             "await evaluate('history.replaceState(null,\"\",\"/\")');",
         ),
         "unanswered" => (
