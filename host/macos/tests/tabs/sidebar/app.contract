@@ -12,6 +12,8 @@ component Sidebar:
   state plain = false
   state query = ""
   state due = "Cards to review"
+  state off = false
+  state muted = false
   action pick(name: string):
     if !refused:
       nav = select(nav, name)
@@ -27,6 +29,10 @@ component Sidebar:
     badge = ""
   action rename:
     due = "Cards due today"
+  action block:
+    off = !off
+  action mute:
+    muted = !muted
   action change:
     plain = !plain
   action search(text: string):
@@ -63,6 +69,10 @@ component Sidebar:
                     text "Row"
                   button press=rename testId="rename":
                     text "Rename"
+                  button press=block testId="block":
+                    text "Block"
+                  button press=mute testId="mute":
+                    text "Mute"
                   input value=query input=search aria-label="Find" testId="find"
                   button commandfor="help" command="show-modal" testId="help":
                     text "Help"
@@ -72,16 +82,16 @@ component Sidebar:
                 if e.name == "card":
                   button press=leave testId="leave":
                     text "Close"
-      row role="tablist" aria-label="Sections" testId="tabs" toolbarPlacement=(plain ? "" : "sidebar-adaptable"):
+      row role="tablist" inert=muted aria-label="Sections" testId="tabs" toolbarPlacement=(plain ? "" : "sidebar-adaptable"):
         button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library") testId="tab-library" flex=1:
           image "symbol:book"
           text "Library"
-        button role="tab" aria-label=due aria-controls="panel-review" aria-selected=(nav.tab == "review") press=pick("review") testId="tab-review" flex=1:
+        button role="tab" aria-label=due inert=off aria-controls="panel-review" aria-selected=(nav.tab == "review") press=pick("review") testId="tab-review" flex=1:
           image "symbol:star"
           text "Review"
           if badge != "":
             row:
               text badge
-        button role="tab" aria-controls="panel-archive" aria-selected=(nav.tab == "archive") disabled=true press=pick("archive") testId="tab-archive" flex=1:
+        button role="tab" aria-controls="panel-archive" aria-selected=(nav.tab == "archive") disabled=!off press=pick("archive") testId="tab-archive" flex=1:
           image "symbol:lock"
           text "Archive"

@@ -18,9 +18,10 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     let identifier: String?
     var selected: Bool { flags & 1 != 0 }
     var disabled: Bool { flags & 2 != 0 }
+    var inert: Bool { flags & 16 != 0 }
   }
 
-  let list: NSOutlineView = MacTabList()
+  let list = MacTabList()
   private let side: NSSplitViewItem
   unowned let host: SessionView
   private var tabs: [Tab] = []
@@ -79,6 +80,12 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     let old = tabs
     tabs = next
     list.setAccessibilityLabel(label)
+    list.inert = IndexSet(next.indices.filter { next[$0].inert })
+    list.setAccessibilityElement(!next.allSatisfy(\.inert))
+    if !list.isAccessibilityElement(), list.window?.firstResponder === list {
+      list.window?.makeFirstResponder(nil)
+    }
+    host.keyViewLoopDirty = true
     if old.map(\.node) != next.map(\.node) {
       list.reloadData()
     } else {
@@ -147,8 +154,10 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     {
       proposed = event?.timestamp
       let step = row > list.selectedRow ? 1 : -1
-      // An arrow key passes a disabled tab.
-      while event?.type == .keyDown, tabs.indices.contains(row), tabs[row].disabled { row += step }
+      // An arrow key passes a disabled tab and an inert one.
+      while event?.type == .keyDown, tabs.indices.contains(row),
+        tabs[row].disabled || tabs[row].inert
+      { row += step }
       if tabs.indices.contains(row) {
         let tab = tabs[row]
         DispatchQueue.main.async { [weak self] in self?.press(tab) }
@@ -194,8 +203,28 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
   }
 }
 
-/// An outline view passes the Tab key on, and nothing behind it moves the focus.
-private final class MacTabList: NSOutlineView {
+final class MacTabList: NSOutlineView {
+  /// The rows that accessibility leaves out. AppKit has no such setting for a row.
+  var inert = IndexSet()
+
+  // AppKit reads rows through the attributes, and children through both interfaces.
+  override func accessibilityAttributeValue(_ name: NSAccessibility.Attribute) -> Any? {
+    let value = super.accessibilityAttributeValue(name)
+    guard !inert.isEmpty, [.children, .rows, .visibleRows, .selectedRows].contains(name),
+      let elements = value as? NSArray,
+      let rows = super.accessibilityAttributeValue(.rows) as? NSArray
+    else { return value }
+    if inert.count == numberOfRows { return [] }
+    let hidden = NSSet(array: inert.filter { $0 < rows.count }.map { rows[$0] })
+    return elements.filter { !hidden.contains($0) }
+  }
+
+  override func accessibilityChildren() -> [Any]? {
+    inert.isEmpty
+      ? super.accessibilityChildren() : accessibilityAttributeValue(.children) as? [Any]
+  }
+
+  /// An outline view passes the Tab key on, and nothing behind it moves the focus.
   override func keyDown(with event: NSEvent) {
     guard event.keyCode == 48,
       event.modifierFlags.isDisjoint(with: [.command, .control, .option])
@@ -247,7 +276,7 @@ func macSidebarTab(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
 @MainActor func appendMacSidebar(_ host: SessionView, _ stops: inout [NSView], in window: NSWindow)
 {
   guard let sidebar = window.contentViewController as? MacTabSidebar,
-    !sidebar.splitViewItems[0].isCollapsed, sidebar.list.numberOfRows > 0
+    !sidebar.splitViewItems[0].isCollapsed, sidebar.list.isAccessibilityElement()
   else { return }
   stops.append(sidebar.list)
 }

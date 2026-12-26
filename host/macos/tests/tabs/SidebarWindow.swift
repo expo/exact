@@ -176,6 +176,25 @@ extension ExactMacAppDelegate {
     expect(spoken() == [["Library"], ["Cards due today"], ["Archive"]], "\(spoken())")
     expect(badge() == ["Review"] && list.selectedRow == 0, "a spoken name changed \(badge())")
 
+    // An inert tab stays in the list, where neither accessibility nor an arrow key stops at it.
+    expect(window.makeFirstResponder(list), "the list takes no focus")
+    test.press("block")
+    expect(spoken() == [["Library"], ["Archive"]], "an inert tab: \(spoken())")
+    expect(list.accessibilityChildren()?.count == 3, "\(list.accessibilityChildren() ?? [])")
+    expect(list.numberOfRows == 3 && badge() == ["Review"], "an inert tab went")
+    test.down()
+    test.shows(2, "archive", narrow, "down past an inert tab")
+    test.up()
+    test.shows(0, "library", narrow, "up past an inert tab")
+    test.press("block")
+    expect(spoken().count == 3, "\(spoken())")
+    test.press("mute")
+    expect(
+      spoken().isEmpty && !list.isAccessibilityElement() && window.firstResponder !== list,
+      "an inert list says \(spoken()) and has the focus")
+    test.press("mute")
+    expect(spoken().count == 3 && list.isAccessibilityElement(), "\(spoken())")
+
     // The segments of the page stay there.
     func segments(_ view: NSView) -> [NSSegmentedControl] {
       ((view as? NSSegmentedControl).map { [$0] } ?? []) + view.subviews.flatMap(segments)

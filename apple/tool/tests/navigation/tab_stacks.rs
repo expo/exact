@@ -572,6 +572,7 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
 
 const SIDEBAR_PROBE_SWIFT: &str = concat!(
     include_str!("../../../tabs/SidebarTabs.swift"),
+    include_str!("../../../tabs/InertTabs.swift"),
     include_str!("SidebarProbe.swift"),
 );
 
@@ -626,6 +627,24 @@ fn sidebar_tabs_keep_their_stacks_when_other_tabs_change() {
             "guard let index = former[idx], currentItems[index] != spec else { continue }",
             "guard !structureChanged, let index = former[idx], currentItems[index] != spec\n        else { continue }",
             "the tabs are",
+        ),
+        (
+            "says-inert",
+            "setInert(drawn, true)",
+            "_ = drawn",
+            "an inert Stats hides []",
+        ),
+        (
+            "keeps-hidden",
+            "{ setInert(view, false) }",
+            "{ _ = view }",
+            "[\"Stats\"] stays hidden",
+        ),
+        (
+            "hides-namesake",
+            "return cell(view) != nil || view.isDescendant(of: bar.tabBar)",
+            "return true",
+            "a button with the name of an inert tab is hidden",
         ),
     ];
     let seeded: Vec<_> = seeds

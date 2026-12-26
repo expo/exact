@@ -22,7 +22,7 @@ final class Observe: XCTestCase {
     checkReview(app, app.tabBars.buttons, "the phone's bar")
   }
 
-  /// A tab says its label.
+  /// A tab says its label, and an inert one says nothing until it is back.
   @MainActor private func checkReview(
     _ app: XCUIApplication, _ tabs: XCUIElementQuery, _ place: String
   ) {
@@ -31,6 +31,11 @@ final class Observe: XCTestCase {
     app.buttons["Speak"].tap()
     XCTAssertTrue(second.waitForExistence(timeout: 5), "\(place) keeps the old label")
     XCTAssertFalse(first.exists)
+    app.buttons["Block"].tap()
+    XCTAssertTrue(second.waitForNonExistence(timeout: 5), "\(place) says an inert tab")
+    XCTAssertTrue(tabs["Library"].exists && tabs["Stats"].exists, "\(place) lost other tabs")
+    app.buttons["Block"].tap()
+    XCTAssertTrue(second.waitForExistence(timeout: 5), "\(place) does not say the tab again")
     app.buttons["Speak"].tap()
     XCTAssertTrue(first.waitForExistence(timeout: 5), "\(place) keeps the second label")
   }

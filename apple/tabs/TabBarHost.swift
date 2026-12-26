@@ -15,6 +15,9 @@ import UIKit
   _ session: some UIView, _ scene: Snapshot, _ update: ((UInt32) -> String?) -> Void
 ) {}
 
+// Apps with `inert` link InertTabs.swift.
+@inline(__always) private func hideInertTabs(_: some NSObject) {}
+
 private final class TabBarHostAssocKey {
   static let token = TabBarHostAssocKey()
 }
@@ -46,6 +49,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     let disabled: Bool
     let isSearch: Bool
     let untitled: Bool
+    let inert: Bool
     var identifier: String?
 
     // Keep the name visible while a photo loads or a symbol is unavailable.
@@ -68,7 +72,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
   #endif
 
   weak var sessionView: SessionView?
-  private var tabController: UITabBarController?
+  private(set) var tabController: UITabBarController?
   private var appliedMinimize: UInt32 = 0
   private weak var mountParent: UIView?
   private var underKeyboard: CGFloat = 0
@@ -130,6 +134,11 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
   }
 
   func accessibleChrome() -> [UIView] {
+    hideInertTabs(self)
+    return shownChrome()
+  }
+
+  func shownChrome() -> [UIView] {
     guard let tbc = tabController else { return [] }
     if let selected = tbc.selectedViewController as? UINavigationController,
       selected === tbc.moreNavigationController
@@ -382,6 +391,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         view.frame = CGRect(origin: .zero, size: sz)
       }
     }
+    hideInertTabs(self)
   }
 
   private func rebuildTabController(on session: SessionView) {
@@ -694,6 +704,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         disabled: (row.flags & (1 << 1)) != 0,
         isSearch: (row.flags & (1 << 2)) != 0,
         untitled: (row.flags & (1 << 3)) != 0,
+        inert: (row.flags & (1 << 4)) != 0,
         identifier: tabTestIdentifier(session, cid))
       specs.append(spec)
     }
