@@ -249,6 +249,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, IOS_DEVELOPMENT),
         (true, "exact_modal_blur"),
         (true, "exact_share_html"),
+        (true, "exact_reveal_results"),
         (true, "exact_key_routes"),
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
@@ -340,6 +341,9 @@ pub struct CoreArchivePlan {
     pub reader_links: bool,
     pub mac_table: bool,
     pub mac_type_select: bool,
+    /// An AppKit box moves under a drag and sends `swipeleft` or `swiperight`.
+    pub mac_swipes: bool,
+    pub font_smoothing: bool,
     pub list_selection: bool,
     pub selection_events: bool,
     pub mac_paragraph_menus: bool,
@@ -424,6 +428,8 @@ pub struct CoreArchivePlan {
     pub modal_blur: bool,
     /// A `share` with an HTML version of its text.
     pub share_html: bool,
+    /// A reveal with `then=`.
+    pub reveal_results: bool,
     pub root_settings: bool,
     pub watch_state: bool,
     /// An AppKit plan that opens a second window and persists root state: its
@@ -559,6 +565,8 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_characters, "exact_mac_characters"),
         (mac && plan.mac_table, "exact_mac_table"),
         (mac && plan.mac_type_select, "exact_mac_type_select"),
+        (mac && plan.mac_swipes, "exact_mac_swipes"),
+        (mac && plan.font_smoothing, "exact_font_smoothing"),
         (plan.list_selection, "exact_list_selection"),
     ])
 }
@@ -585,6 +593,7 @@ fn host_cfgs(
         (mac && plan.shared_settings, SHARED_SETTINGS),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.share_html, "exact_share_html"),
+        (plan.reveal_results, "exact_reveal_results"),
         (plan.selection_events, "exact_selection_events"),
         (plan.composition, "exact_composition"),
         (plan.sizing_titles, "exact_sizing_titles"),

@@ -469,6 +469,8 @@ export const grants = 'device.geolocation-approximate locationPurpose';
 
 `strings/en.json` holds `{ "locationPurpose": "Shows the weather where you are." }`. Omit the key for a line that takes none, such as `device.push`.
 
+- `device.bluetooth <key>`: iOS `NSBluetoothAlwaysUsageDescription`; Android `BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN`.
+- `device.bluetooth-background`: needs `device.bluetooth`.
 - `device.microphone <key>`: iOS `NSMicrophoneUsageDescription`; Android `RECORD_AUDIO`.
 - `device.microphone-background <key>`: Android `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE`; needs `device.microphone`.
 - `device.calls <key>`: Android `MANAGE_OWN_CALLS`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_PHONE_CALL`, `FOREGROUND_SERVICE_MICROPHONE`, `USE_FULL_SCREEN_INTENT`; needs `device.microphone`.
@@ -667,7 +669,7 @@ Switches for `exact --static-web build`. See the [web reference](../../web/REFER
 | `web_shortcuts` | `{ in_editors, repeat, when_hidden }` | Activate visible buttons and links in the current document or modal. List `aria-keyshortcuts` chords in `in_editors` for text fields and in `repeat` for held keys. In both lists, `"Mod+K"` means Command+K on Apple devices and Control+K elsewhere. `when_hidden` names buttons whose shortcuts work while hidden. |
 | `web_source_worker` | worker name | A worker in `modules/web` that a live Markdown reader with app sources runs in. |
 | `web_styled_markdown` | boolean | Draw inserted Markdown fields as styled text with source offsets and local undo. |
-| `web_tooltips` | object | How manual tooltips and [`interestfor` hints](../../web/INTERACTIONS.md#show-a-tooltip) show on the web: `placement` (`above` or `below`), delays, `viewport_inset` and dismissal. macOS and Linux use only `hover_delay_ms` and `focus_delay_ms`, and only for `interestfor` hints. |
+| `web_tooltips` | object | How manual tooltips and [`interestfor` hints](../../web/INTERACTIONS.md#show-a-tooltip) show on the web: `placement` (`above` or `below`), delays, `viewport_inset` and dismissal. macOS, Linux and Windows use only `hover_delay_ms` and `focus_delay_ms`, and only for `interestfor` hints. |
 | `web_viewport_fit` | `auto`, `contain` or `cover` | Set the standalone document’s fit. Required when the root’s fit reads state or a resource. All fixed fits must agree. |
 | `web_worlds` | object | Built game directories inside the app, by Contract canvas surface name. |
 

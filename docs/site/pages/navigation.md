@@ -119,6 +119,40 @@ The web keeps the header at the top of the page, and Android and Linux draw it a
 - On iOS and macOS, a pushed screen with no `header` still gets a bar with a Back button. The first screen of a stack gets none.
 - A `header` in the navigation root, beside the screens, is no bar. Every host draws it as you wrote it, and it stays when the screen changes. On iOS, it starts below the navigation bar of the current screen. With `viewport-fit="cover"` on the root, or `navigationBar="transparent"` on that screen, the bar takes no space from the root, so a header at the top overlaps it. To show only the shared header, set `navigationBar="none"` on the screens.
 
+### Offer recent searches on macOS
+
+Write `-exact-menu="search"` on a button to list it in the menu of the search field's magnifying glass. The app keeps the list of queries, so it decides what is worth repeating:
+
+```contract
+routes nav:
+  home "/"
+
+component App:
+  state query = ""
+  state recent: string[10] = []
+  action find(value: string):
+    query = value
+  action search:
+    if query.trim() != "":
+      recent = recent.filter(q => q != query).prepend(query, 10)
+  action forget:
+    recent = []
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationBar="auto":
+          header:
+            h1 "Cards"
+            input type="search" value=query input=find submit=search aria-label="Search cards" placeholder="Search"
+            for q in recent key=q:
+              button q -exact-menu="search" press=find(q)
+            if recent.length > 0:
+              button "Clear Recent Searches" -exact-menu="separator search" press=forget
+          text `Cards matching ${query}`
+```
+
+On macOS, a button in the `header` shows only in that menu, and a button in the page shows in both places. The other hosts draw the buttons where you write them. For an app that also runs on a phone, put them in the page, for example while the query is empty.
+
 ### Put actions and search at the bottom
 
 On iOS, the buttons of a toolbar row at the end of the route become the platform's bottom toolbar. Put an `input type="search"` between them to choose where search goes:
@@ -222,6 +256,43 @@ component Albums:
 
 `title` is the document's title, `bar` is `navigationBar`, and `tab-bar = false` hides the tabs while this screen shows. `scroll-edge = primary` names the screen's first vertical `scroll` or `list` as its `navigationScroll`.
 
+### Grow a screen out of what was pressed
+
+On iOS 18 and later and on Android, a new screen can grow out of the photo or card that opened it. Set `navigationSource` on the route's outer element to the `id` of that element:
+
+```contract
+routes nav:
+  home "/" Photos
+  photo "/photo/:id" Photo
+
+component App:
+  view:
+    main navigationBack="back" width="100%" height="100%" position="relative":
+      outlet
+
+component Photos:
+  view:
+    column position="absolute" inset=0:
+      header padding=16:
+        text "Photos" role="heading" aria-level=1
+      for n in ["1", "2", "3", "4"] key=n:
+        link `Photo ${n}` id=`photo-${n}` href=path("photo", n) width="8rem" height="6rem"
+
+component Photo(id: string):
+  action leave:
+    nav = back(nav)
+  view:
+    column navigationSource=`photo-${id}` position="absolute" inset=0:
+      header display="flex" align-items="center" gap=8 padding=16:
+        button id="back" press=leave aria-label="Back":
+          image "symbol:back"
+        text `Photo ${id}` role="heading" aria-level=2 flex=1
+```
+
+The element must be on the screen right below. On iOS, Back returns the screen to it, and a person can also pinch the screen or drag it down. On Android, Back moves as it does everywhere else.
+
+A screen opens as usual when the element is missing or when the person has asked for less motion. On Android this also goes for an element that is scrolled out of sight, and for a screen with a text field, a video or a native view. On iOS, a screen whose element is out of sight zooms from the middle, and a `modal` zooms only the screens after its first. The web, macOS, Linux and Windows open every screen as usual.
+
 ### Going back
 
 Back removes the top screen and does nothing on the first one. iOS adds the edge swipe, macOS a toolbar button, Android its system gesture, and Linux the Back key, Alt+Left and Escape.
@@ -256,12 +327,15 @@ A tab bar is native on iOS and on macOS, but each asks for different content:
 | macOS | A row of at least two text-only tabs becomes an `NSSegmentedControl` when the row and its buttons have no background, border, key action or hover action. |
 | Web, Android, Linux | Never. The row is drawn as you wrote it. |
 
-So the example has a native tab bar on iOS and a drawn row on the Mac. Without the images it is the other way around. On an iPad the tabs stay in a bar: there is no sidebar.
+So the example has a native tab bar on iOS and a drawn row on the Mac. Without the images it is the other way around.
 
 - Text inside a box in a tab, such as `row: text "3"`, is its badge on iOS.
 - `rel="search"` marks one tab as the search tab on iOS 18 and later.
 - `appearance="none"` on the `tablist` keeps your own drawing on iOS.
+- `toolbarPlacement="sidebar-adaptable"` on the `tablist` lets a person turn the tab bar of a wide iPad window into a sidebar and back, on iOS 18 and later. iPadOS picks the one that shows first. The selected tab and the screens in it stay, also if other tabs come, go or change their names. A narrow window and an iPhone keep the ordinary bar.
 - To hide a tab, set `display="none"` on it. An `if` around it changes which tabs exist.
+
+A sidebar needs iOS. The Mac accepts the word and keeps the row. The web, Android, Linux and Windows refuse it, so an app for them too writes `toolbarPlacement=(page.platform == "ios" ? "sidebar-adaptable" : "")`, with `page` from `exactPage()`.
 
 [Recipe: tabs](../../@main/contract/reference/docs/recipes/tabs.md) has a tab bar that shrinks as the page scrolls.
 

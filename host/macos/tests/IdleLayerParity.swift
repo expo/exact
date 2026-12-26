@@ -90,7 +90,7 @@ struct MacGroupedLines {
 }
 
 struct MacPointerTarget {
-  var listens = false
+  var takesDrag = false
   var hits = false
 }
 
@@ -100,6 +100,7 @@ enum NativeGradient {
   static func clear(_ view: NSView) {}
 }
 
+struct MacSmoothing: Hashable { func apply(to _: CGContext?) {} }
 struct MacInlineRuns: Hashable {
   var joined: String? = nil
   var hasPills: Bool { false }
