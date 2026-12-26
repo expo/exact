@@ -2316,6 +2316,8 @@ grow = [
   [23, "A browser test changes the page's viewport and waits for the frame that has the new size"],
   [9, "When a reply takes a derived value or a list past the step limit, exact test names it and its line, once in a file."],
   [2, "Give the named hosts of a session their own file. `session/src/hosts.rs` held 1,498 of the 1,500 lines that a file may have."],
+  [6, "Give the socket and the loop of a session their own files. `session/src/lib.rs` held 1,471 of the 1,500 lines that a file may have."],
+  [47, "A declared stream opens a dropped connection again after a growing delay, and a test of the app plays the same delays on its clock."],
 ]
 
 [[piece]]
@@ -4493,6 +4495,7 @@ grow = [
   [1, "Keep fractional native edges across open for viewport resources (LLP 1245.000 S1)."],
   [7, "Split four layout steps that grew with a text or a list. One call of a layout job may take 1,000,000 instructions at every size a product reaches (LLP 1186, bounded runs)."],
   [6, "A flex line, a dropped grid and a paragraph with many spans or a directional override are laid out in parts, so that no call grows with their size."],
+  [22, "Wrapped serif and monospace paragraphs keep their font family, weight and slant in Android apps with balanced or justified text."],
 ]
 
 [[piece]]
@@ -4741,6 +4744,7 @@ grow = [
   [196, "Info.plist keys of an app, with the ones Exact writes itself refused by name"],
   [5, "An app that sets an Info.plist key without a native module gets a release record, so an update cannot change the key unnoticed"],
   [6, "A Mac app that writes reminders signs the calendars entitlement, which also covers reminders"],
+  [1, "Protocol handlers and background audio of an app without a native module enter its release record"],
 ]
 
 [[piece]]
