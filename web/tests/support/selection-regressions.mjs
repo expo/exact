@@ -19,6 +19,7 @@ export function registerSelectionRegressions({mode, app, column, editorSource, p
           ['big 👍🏽 kite', [0, 3], [3, 3], 'red! 👍🏽 kite'],
           ['red 👍 kite', [4, 6], [8, 8], 'red 👍🏽! kite'],
           ['red 👍 kite', [6, 6], [8, 8], 'red 👍🏽! kite'],
+          ['red 👍 kite', [0, 11], [13, 13], 'red 👍🏽 kite!'],
         ]) {
           await press(p, '#entry');
           await p.evaluate('document.getElementById("entry").select()');
