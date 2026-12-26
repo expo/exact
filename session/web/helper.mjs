@@ -1178,6 +1178,12 @@ async function act(record,receipt){
     await runGesture({form:'key',target:value,key:'Enter'});
     return {input:{verdict:(await evaluate(surface+'.frame()')).verdict,through:'platform'}};
   }
+  if(authored&&op==='type'&&await evaluate(`${surface}.node(${JSON.stringify(value.test_id)})?.localName==='select'`)){
+    await runGesture({form:'type',target:value.test_id,text:value.text});
+    const {verdict}=await evaluate(surface+'.frame()');
+    receipt.typeCapture={secure:false,accepted:verdict==='Accepted'};
+    return {input:{verdict,through:'platform'}};
+  }
   if(authored&&op==='enter'){
     await inputBox(op,value);
     await requireFocus(op,value);
