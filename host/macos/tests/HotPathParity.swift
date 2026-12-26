@@ -448,9 +448,6 @@ func resolveMacFont(
   _ size: CGFloat, _ weight: UInt32, _ slant: UInt32, _ numeric: UInt32, _ family: UInt32
 ) -> NSFont { NSFont.systemFont(ofSize: size) }
 func macClippedRowImage(_ v: NSView) -> Bool { false }
-func snapMacScrollTarget(_ h: SessionView, _ id: UInt32, _ sc: SceneScrollView, _ p: CGPoint)
-  -> CGPoint
-{ p }
 func queryAppScrollQuiet(
   _ s: UnsafeMutableRawPointer, _ id: UInt32, _ lo: UnsafeMutablePointer<Double>,
   _ hi: UnsafeMutablePointer<Double>

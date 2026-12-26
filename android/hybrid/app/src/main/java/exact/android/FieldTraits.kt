@@ -61,6 +61,8 @@ internal fun applyInputType(binding: ExactFieldHost.FieldBinding, hints: Int) {
         binding.suppressWatch = true
         try {
             edit.inputType = inputType
+            // Android puts an editor for digits on one line.
+            if (binding.isMultiline && edit.isSingleLine) edit.isSingleLine = false
             if (savedTypeface != null) edit.typeface = savedTypeface
             if (selStart >= 0 && selEnd >= 0) edit.restoreSelection(selStart, selEnd)
         } finally {

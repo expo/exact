@@ -1,6 +1,6 @@
 use super::*;
 
-use exact_scene::motion::encode_base64_wire;
+use exact_scene::motion::{encode_base64_motion, encode_base64_wire};
 
 const BOX: u64 = 1 << 32 | 3;
 
@@ -47,7 +47,7 @@ fn rested() -> HybridGestureSession {
 
 fn play(session: &mut HybridGestureSession, list: &[WireAnim], now: f64, still: bool) {
     let wire = encode_base64_wire(list, &[]).unwrap();
-    assert!(session.play_keyframes(BOX, &wire, now, still));
+    assert_eq!(session.play_keyframes(BOX, &wire, now, still), Some(false));
 }
 
 /// `[tx, tx_pct, scale, scale_y, turn, opacity]` at `now`, and whether the clock must go on.
@@ -71,7 +71,7 @@ fn keyframes_wait_play_and_return_to_the_resting_styles() {
     play(&mut session, &[enter()], 0.5, false);
     assert_eq!(shown(&mut session, 0.6), (REST, false));
     // A list without the name forgets it, so it plays when it comes back.
-    assert!(session.play_keyframes(BOX, "", 0.7, false));
+    assert_eq!(session.play_keyframes(BOX, "", 0.7, false), Some(false));
     play(&mut session, &[enter()], 1., false);
     assert_eq!(shown(&mut session, 1.2), (half, true));
 }
@@ -180,7 +180,7 @@ fn a_running_transition_shows_over_the_keyframes() {
 
 #[test]
 fn a_broken_row_is_refused() {
-    assert!(!rested().play_keyframes(BOX, "AAAA", 0., false));
+    assert_eq!(rested().play_keyframes(BOX, "AAAA", 0., false), None);
 }
 
 #[cfg(all(exact_native, exact_android_canvas, exact_android_keyframes))]
@@ -251,6 +251,185 @@ component App:
     let word = |i| u32::from_le_bytes(bytes[start + i..start + i + 4].try_into().unwrap());
     // One row, with the static translation and no keyframes.
     assert_eq!((word(4), f32::from_bits(word(24)), word(40)), (1, 4., 0));
+}
+
+const CARD: u64 = 7;
+
+/// A linear fade from nothing over the first 64 dp that the card moves to the right.
+fn follow(session: &mut HybridGestureSession, source: u32, still: bool) {
+    let fade = WireAnim {
+        delay_ms: 0.,
+        fill_mode: 3,
+        stops: vec![stop(0., 0., [1., 1.]), stop(1., 1., [1., 1.])],
+        ..enter()
+    };
+    let timeline = exact_scene::motion::WireTimeline {
+        source,
+        consumer: 1,
+        horizontal: true,
+        drag: true,
+        percent_mask: 0,
+        range: [0., 64.],
+        scope: Vec::new(),
+    };
+    let wire = encode_base64_motion(&[fade], &[], Some(&timeline)).unwrap();
+    let played = session.play_keyframes(BOX, &wire, 0., still);
+    assert_eq!(played, Some(true));
+}
+
+#[test]
+fn keyframes_on_a_drag_move_with_the_finger_back_with_it_and_with_the_release() {
+    for still in [false, true] {
+        let mut session = rested();
+        assert_ne!(session.register_dsl(CARD, "swipe(right, knee=64)"), 0);
+        follow(&mut session, CARD as u32, still);
+        assert_eq!(shown(&mut session, 0.).0[5], 0.);
+        session.step_pointer(1, 0, 0., 0., 0., 100., 100., &[CARD]);
+        session.step_pointer(1, 1, 12., 0., 0.01, 100., 100., &[CARD]);
+        for (x, t) in [(44., 0.1), (60., 0.2), (28., 0.3)] {
+            session.step_pointer(1, 1, x, 0., t, 100., 100., &[CARD]);
+            let moved = session.sample_transform(CARD, t).0[0];
+            assert!(moved > 8. && moved < 64., "{moved}");
+            // The engine already stands at the time of the event, and the box asks for no frame.
+            let (at, active) = shown(&mut session, t);
+            assert_eq!((at[5], active), ((moved / 64. * 1e4).round() / 1e4, false));
+        }
+        session.step_pointer(1, 2, 28., 0., 0.4, 100., 100., &[CARD]);
+        let mut settling = 0;
+        for frame in 1..200 {
+            let now = 0.4 + f64::from(frame) / 60.;
+            let moved = session.sample_transform(CARD, now).0[0];
+            settling += usize::from(moved > 1. && moved < 27.);
+            let progress = (moved / 64.).clamp(0., 1.);
+            assert!((shown(&mut session, now).0[5] - progress).abs() < 1e-3);
+        }
+        assert!(settling > 1, "the spring took no frame");
+        assert_eq!(shown(&mut session, 4.).0[5], 0.);
+    }
+}
+
+#[test]
+fn keyframes_on_a_drag_find_their_source_again_and_rest_without_one() {
+    let mut session = rested();
+    assert_ne!(session.register_dsl(CARD, "swipe(right, knee=64)"), 0);
+    follow(&mut session, CARD as u32, false);
+    assert_eq!(shown(&mut session, 0.).0[5], 0.);
+    // The canvas registers a gesture anew when its text changes.
+    session.detach_node(CARD);
+    assert_eq!(shown(&mut session, 0.).0[5], 0.);
+    assert_ne!(session.register_dsl(CARD, "swipe(both, knee=64)"), 0);
+    session.step_pointer(1, 0, 0., 0., 0., 100., 100., &[CARD]);
+    session.step_pointer(1, 1, 40., 0., 0.01, 100., 100., &[CARD]);
+    session.step_pointer(1, 1, 50., 0., 0.02, 100., 100., &[CARD]);
+    assert!(shown(&mut session, 0.02).0[5] > 0.1);
+    // No drag has the name, so the box shows its own styles.
+    follow(&mut session, 0, false);
+    assert_eq!(shown(&mut session, 0.02), (REST, false));
+    // Back on the clock.
+    play(&mut session, &[enter()], 0.02, false);
+    assert!(shown(&mut session, 0.1).1);
+}
+
+#[cfg(all(exact_native, exact_android_canvas, exact_android_keyframes))]
+#[test]
+fn a_box_follows_the_one_drag_that_its_scope_exports() {
+    use exact_engine_api::{SafeAreaInsets, Viewport};
+    let boot = |body: &str| {
+        let plan = contract::compile(&format!(
+            r#"keyframes show:
+  from opacity=0
+  to opacity=1
+component App:
+  state on = true
+  action drop:
+    on = false
+  view:
+    column timeline-scope="--grade":
+      button "Drop" press=drop
+{body}      column aria-label="Mark" width=8 height=8 animation="show 1s linear both" animation-timeline="--grade" animation-range="0px -64px"
+"#
+        ))
+        .unwrap()
+        .encode();
+        let viewport = Viewport {
+            width: 390.,
+            height: 844.,
+            font: 16.,
+        };
+        crate::Session::boot(
+            &plan,
+            1,
+            viewport,
+            SafeAreaInsets::default(),
+            crate::FixedMeasure,
+        )
+        .unwrap()
+    };
+    // The last row that brings keyframes with a timeline, and the drag's node that it names.
+    let source = |bytes: &[u8]| {
+        let texts = (0..bytes.len().saturating_sub(4)).filter_map(|at| {
+            let len = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+            let text = std::str::from_utf8(bytes.get(at + 4..(at + 4).checked_add(len)?)?).ok()?;
+            text.starts_with("RVhLQ")
+                .then(|| decode_base64_wire(text).ok())?
+        });
+        let timeline = texts.last().expect("no keyframes").timeline.unwrap();
+        assert_eq!((timeline.range, timeline.scope.len()), ([0., -64.], 0));
+        (timeline.source, timeline.horizontal)
+    };
+    const CARD: &str = r#"      column gesture="swipe(both, knee=64)" -exact-drag-timeline="--grade x" width=80 height=40
+"#;
+    let node = |session: &crate::Session| {
+        let snap = session.snapshot();
+        let mut cards = (snap.all_reading_order().into_iter())
+            .map(|key| snap.item(key).unwrap().node.node)
+            .filter(|&id| snap.row::<exact_scene::Gesture>(id).is_some());
+        cards.next().unwrap()
+    };
+
+    let mut one = boot(CARD);
+    let bytes = one.take_and_acknowledge_delta().unwrap();
+    assert_eq!(source(&bytes), (node(&one), true));
+    // Two drags of one name, or none, leave the name without a drag.
+    for body in [&*CARD.repeat(2), ""] {
+        let bytes = boot(body).take_and_acknowledge_delta().unwrap();
+        assert_eq!(source(&bytes).0, 0, "{body}");
+    }
+    // A scope inside keeps its own drag from the one outside.
+    let scope = r#"column timeline-scope="--grade":"#;
+    let inner = format!("      {scope}\n  {CARD}");
+    let bytes = boot(&inner).take_and_acknowledge_delta().unwrap();
+    assert_eq!(source(&bytes).0, 0);
+
+    let press = |session: &mut crate::Session| {
+        let snap = session.snapshot();
+        let button = (snap.all_reading_order().into_iter())
+            .map(|key| snap.item(key).unwrap().node)
+            .find(|node| node.flags & exact_scene::flag::PRESSABLE != 0)
+            .unwrap();
+        assert!(session.press(snap.header.revision, button.node, button.generation, 100));
+        session.take_and_acknowledge_delta().unwrap()
+    };
+
+    // The box hears of a drag that goes, though its own styles stay as they are.
+    let mut going = boot(&format!("      if on:\n  {CARD}"));
+    let bytes = going.take_and_acknowledge_delta().unwrap();
+    assert_ne!(source(&bytes).0, 0);
+    assert_eq!(source(&press(&mut going)).0, 0);
+
+    // A change that moves no box in the tree sends only the row that it changes, still bound.
+    let rows = |bytes: &[u8]| bytes.windows(5).filter(|at| at == b"RVhLQ").count();
+    let inside = r#"        column width=8 height=8 translate=(on ? "0px 0px" : "9px 0px") animation="show 1s linear both" animation-timeline="--grade" animation-range="0px -64px"
+"#;
+    let mut turning = boot(&format!("{CARD}{inside}"));
+    assert_eq!(rows(&turning.take_and_acknowledge_delta().unwrap()), 2);
+    let bytes = press(&mut turning);
+    assert_eq!((rows(&bytes), source(&bytes).0), (1, node(&turning)));
+    let mut painting = boot(&format!(
+        "{CARD}      column width=9 height=9 background-color=(on ? \"red\" : \"blue\")\n"
+    ));
+    assert_eq!(rows(&painting.take_and_acknowledge_delta().unwrap()), 1);
+    assert_eq!(rows(&press(&mut painting)), 0);
 }
 
 #[cfg(all(exact_native, exact_android_canvas, exact_android_keyframes))]

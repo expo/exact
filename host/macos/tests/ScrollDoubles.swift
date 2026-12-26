@@ -155,6 +155,12 @@ func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ view: NSView, _ po
 {
   CGPoint(x: 0, y: 100)
 }
+struct MacSnapSwipe {
+  init() {}
+  init(_ scroll: NSView) {}
+  mutating func move(to offset: CGPoint) {}
+}
+func glideToStop(_ scroll: NSView) -> Double? { nil }
 
 // These scroll views have no mounted route changing its safe area.
 struct TestRouteOwners {

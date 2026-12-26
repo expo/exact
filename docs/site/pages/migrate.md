@@ -147,7 +147,22 @@ To compare the next screen with a safe-area guide on the first one, write `remem
 
 ## Migrate an SVG chart to iOS
 
-UIKit can update a path's `d` value, but the build fixes the number of shapes in each `svg`. If `exact check ios` reports `host.ios.vector` for a loop of independent paths, move the loop outside the `svg`. Give each series a stable ID so it keeps its identity when paths change or coincide.
+iOS and macOS draw a `for` loop inside an `svg`, as the web does. Give each series a stable ID as its key. The order of the list is the paint order. A series that stays in the list keeps its shapes when you add, remove or move another one.
+
+```contract
+type Series = { id: string, d: string }
+component App:
+  state series = [Series(id="sales", d="M0 0L10 10"), Series(id="costs", d="M0 10L10 0")]
+  view:
+    svg width=20 height=20 viewBox="0 0 20 20":
+      g opacity=0.8:
+        for s in series key=s.id:
+          path d=s.d stroke=(s.id == "sales" ? "#127654" : "#8a3ffc") fill="none"
+```
+
+The `opacity` and `clip-path` of a group apply to all its series together. On iOS, define a `clipPath` or gradient beside the loop, because a definition inside a loop is refused. The chart keeps its size when the list is empty.
+
+On Linux and Windows the build fixes the number of shapes in each `svg`. If `exact check linux` or `exact check windows` refuses a loop of independent paths, move the loop outside the `svg`:
 
 ```contract
 type Series = { id: string, d: string }
@@ -160,7 +175,7 @@ component App:
           path d=s.d stroke="#127654" fill="none"
 ```
 
-The column keeps the chart's size even when the list is empty. Give every SVG the original dimensions, `viewBox` and `preserveAspectRatio` so the paths line up in list order. Keep paths that share a clip, blending or group opacity in one drawing. Splitting them can change how overlaps look.
+The column keeps the chart's size. Give every SVG the original dimensions, `viewBox` and `preserveAspectRatio` so the paths line up in list order. Paths that share a clip, blending or group opacity belong in one drawing, because splitting them can change how overlaps look.
 
 ## Shade the inside of an SVG stroke on the web
 

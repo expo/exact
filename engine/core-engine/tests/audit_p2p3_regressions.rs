@@ -1168,6 +1168,113 @@ fn pan_deltas_preserve_the_scroll_axis_and_release_velocity() {
 
 #[cfg(exact_native)]
 #[test]
+fn a_pan_turned_off_during_a_contact_ends_it_with_one_cancellation() {
+    use exact_plan::Value;
+    use exact_scene::{NativeEvent, Target, Transform};
+    let source = r#"component App:
+  state drawing = false
+  state moved = 0
+  state ended = ""
+  action move(dx: number, dy: number):
+    moved = moved + dx
+  action grade(vx: number, vy: number):
+    ended = `${ended}release ${vx},`
+  action restore:
+    ended = `${ended}cancel,`
+  action mode:
+    drawing = !drawing
+  view:
+    column:
+      view testId="card" height=80 pan=(drawing ? none : move) panrelease=grade pancancel=restore
+      button "Mode" testId="mode" press=mode
+"#;
+    for (source, bits, end, next) in [
+        (source.to_owned(), 8 | 16, "cancel,", "release 3,"),
+        (
+            source.replace(" pancancel=restore", ""),
+            8,
+            "release 0,",
+            "release 3,",
+        ),
+        (source.replace(" panrelease=grade", ""), 16, "cancel,", ""),
+    ] {
+        let mut inputs = host(VIEWPORT);
+        inputs.column = exact_core_plan::StyleColumn::Ios;
+        let mut engine = CoreEngine::new(&contract::compile(&source).unwrap(), 1, inputs).unwrap();
+        engine.open("/").unwrap();
+        let mut snap = Snapshot::default();
+        let mut present = |engine: &mut CoreEngine| {
+            let revision = engine.take_revision().unwrap().unwrap();
+            snap.apply(&revision).unwrap();
+            ack(engine, &revision);
+            let card = find_node(engine, "card");
+            let target = Target::new(
+                snap.header.revision,
+                card,
+                snap.item(card).unwrap().node.generation,
+            );
+            (target, snap.row::<Transform>(card).unwrap().0.touch_action)
+        };
+        let run = |engine: &mut CoreEngine, event| match engine.post(event) {
+            Verdict::Queued => engine.run(),
+            verdict => verdict,
+        };
+        let send = |engine: &mut CoreEngine, target, kind, value: &str| {
+            let (request, value) = (0, value.into());
+            let event = Event::Native {
+                target,
+                kind,
+                request,
+                value,
+            };
+            run(engine, event)
+        };
+        let press = |engine: &mut CoreEngine| {
+            let node = find_node(engine, "mode");
+            assert_eq!(run(engine, Event::Press { node }), Verdict::Accepted);
+        };
+        let ended = |engine: &CoreEngine| engine.slot_by_name("ended").cloned();
+
+        let (card, touch) = present(&mut engine);
+        assert_eq!(touch, 4 | bits);
+        assert_eq!(
+            send(&mut engine, card, NativeEvent::Pan, "9,0"),
+            Verdict::Accepted
+        );
+        // The lift arrives before the host presents the change.
+        press(&mut engine);
+        assert_eq!(
+            send(&mut engine, card, NativeEvent::Pan, "5,0"),
+            Verdict::Dropped
+        );
+        let lift = send(&mut engine, card, NativeEvent::PanRelease, "70,0");
+        assert_eq!(lift, Verdict::Accepted);
+        assert_eq!(engine.slot_by_name("moved"), Some(&Value::Number(9.)));
+        assert_eq!(ended(&engine), Some(Value::str(end)));
+
+        // The same view is presented without its pan, and later with it.
+        let (off, touch) = present(&mut engine);
+        assert_eq!(
+            (off.node, off.generation, touch),
+            (card.node, card.generation, bits)
+        );
+        press(&mut engine);
+        let (on, touch) = present(&mut engine);
+        assert_eq!(
+            (on.node, on.generation, touch),
+            (card.node, card.generation, 4 | bits)
+        );
+        assert_eq!(
+            send(&mut engine, on, NativeEvent::Pan, "1,0"),
+            Verdict::Accepted
+        );
+        send(&mut engine, on, NativeEvent::PanRelease, "3,0");
+        assert_eq!(ended(&engine), Some(Value::str(&format!("{end}{next}"))));
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
 fn disabled_back_keeps_the_editor_until_its_own_control_is_enabled() {
     let source = r#"routes nav:
   home "/":

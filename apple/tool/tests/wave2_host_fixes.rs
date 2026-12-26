@@ -491,7 +491,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "UIUserInterfaceIdiom.pad",
     );
     let chrome_src = format!(
-        "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{join}\n{commands}\n{}\n{}\n{}\n",
+        "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{join}\n{commands}\n{}\n{}\n{}\n{}\n",
         fs::read_to_string(swift.join("Chrome.swift")).unwrap(),
         &search[start_place..end_place],
         include_str!("../../swift/ChromeProminence.swift"),
@@ -499,6 +499,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         include_str!("../../system-bars/MenuCommands.swift"),
         include_str!("navigation/BarCommands.swift"),
         include_str!("../../swift/SheetBar.swift"),
+        include_str!("../../swift/BarInk.swift"),
     );
     let tmp = tempfile::tempdir().unwrap();
     let chrome_path = tmp.path().join("Chrome.swift");

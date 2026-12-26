@@ -29,6 +29,8 @@ For an app that signs in to its own service, use the
   [`openAuthSession`](../../../../modules/PACKAGES.md#exactauth-session).
 - **Linux** requires an account collection. The only permitted profile
   request is `GET /api/me` at the issuer with the declared bearer token.
+  It can also [sign in with a
+  password](../../../../docs/site/pages/sign-in.md#sign-in-with-a-password-on-linux).
 - **Android** can [read the account](../../../../docs/site/pages/sign-in.md#sign-in-on-android)
   for the current activity. Use a browser with Auth Tab support and set
   `auth.userInfoEndpoint`. The activity keeps only the subject.

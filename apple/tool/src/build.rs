@@ -451,6 +451,7 @@ fn build_at(
         sources.swift(spinner, "scene/SpinnerWords");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
+        sources.swift(hooks.snap, "swift/SnapRests");
         sources.swift(hooks.appearance_acceptance, "tool/tests/appearance/Checks");
         flags.landmarks |= selection::landmarks(&plan);
         let scheme = exact_core_link::plan_uses_set_scheme(&plan);

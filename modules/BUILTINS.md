@@ -517,11 +517,8 @@ component App:
   open a tab or window.
 - On Android, it opens as a separate task. macOS and Linux open a window.
 - On iOS, an iPad app built with the standalone `core` host opens a second
-  scene, unless it has an [account
-  collection](../docs/site/pages/sign-in.md#keep-records-per-account). An
-  app with an account collection, an app that `exact build ios` stamps onto
-  a prebuilt host, and any app on an iPhone open the route in the current
-  window. See
+  scene. An app that `exact build ios` stamps onto a prebuilt host and any
+  app on an iPhone open the route in the current window. See
   [Build the app](../docs/site/pages/platforms/ios.md#build-the-app).
 
 ## Save a file
@@ -970,6 +967,8 @@ game](../web/AUTHORING.md#mount-a-built-game).
   Android](../docs/site/pages/sign-in.md#sign-in-on-android).
 - On iOS, macOS and Linux, the app needs an `auth` block with
   `"kind": "oauth2-pkce"` and an account-partitioned origin collection.
+  Linux also takes [`"kind":
+  "password"`](../docs/site/pages/sign-in.md#sign-in-with-a-password-on-linux).
   On macOS, sign-in is [unverified for
   distribution](../docs/site/pages/sign-in.md#try-sign-in-on-macos). See
   the [Notes example](../docs/site/pages/notes.md).
