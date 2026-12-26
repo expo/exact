@@ -627,6 +627,7 @@ mod schema_parity_tests {
             ("callout", 28., 36.),
             ("subheadline", 26., 34.),
             ("footnote", 24., 28.),
+            ("list-footer", 24., 28.),
             ("caption1", 24., 28.),
             ("caption2", 22., 28.),
         ] {

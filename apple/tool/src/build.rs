@@ -503,7 +503,13 @@ fn build_at(
         if hooks.navigation_acceptance {
             sources.group(
                 "tool/tests/navigation",
-                &["Checks", "HeaderChecks", "LateScroll", "ModalRaceSupport"],
+                &[
+                    "Checks",
+                    "HeaderChecks",
+                    "LateScroll",
+                    "ModalRaceSupport",
+                    "NativeCard",
+                ],
             );
             sources.swift(development, "tool/tests/navigation/SheetPicker");
         }
