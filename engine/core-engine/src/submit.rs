@@ -400,6 +400,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         use NativeEvent::*;
         match kind {
             Activate | Submit | ControlChange | DoubleTap | SwipeLeft | SwipeRight => true,
+            #[cfg(exact_atom_press)]
+            AtomPress => true,
             ControlInput => self.live_native_slot(target, true).is_some_and(|id| {
                 let core = self.session.as_ref().expect("live target").core();
                 !matches!(self.view.sites.site(core, id), Some((Kind::Range, _)))
@@ -940,8 +942,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Err(Verdict::Dropped);
                 }
                 // Only handler events require an interactive target. Intrinsic size
-                // validates the displayed native view at delivery.
-                if *kind == NativeEvent::IntrinsicSize {
+                // validates the displayed native view at delivery. A ticket names the
+                // reveal that ended.
+                if matches!(*kind, NativeEvent::IntrinsicSize | NativeEvent::RevealEnd) {
                     return Ok(*input);
                 }
                 if self.navigable(target, *kind).is_some() {

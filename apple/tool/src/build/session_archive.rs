@@ -13,6 +13,7 @@ pub(super) struct SessionArchive {
     pub live_reads: bool,
     pub system_spacing: bool,
     pub rereads: bool,
+    pub shared_answers: bool,
     pub timeouts: bool,
     pub scalars: bool,
     pub date_styles: bool,
@@ -32,6 +33,7 @@ pub(super) struct SessionArchive {
     pub button_hints: bool,
     pub press_detail: bool,
     pub popover_side: bool,
+    pub popover_anchor: bool,
     pub background_layers: bool,
     pub localized: bool,
     pub wall_clock: bool,
@@ -73,6 +75,7 @@ impl SessionArchive {
             live_reads: plan.has_live_sources(),
             system_spacing: exact_core_plan::needs_system_spacing(plan),
             rereads: plan.has_http_context(),
+            shared_answers: plan.shares_answers(),
             timeouts: plan.has_timeouts(),
             scalars: !plan.scalar_counts.is_empty(),
             date_styles: !plan.date_styles.is_empty(),
@@ -92,6 +95,7 @@ impl SessionArchive {
             button_hints: crate::selection::control_hints(plan),
             press_detail: plan.reads_mouse_record(),
             popover_side: crate::selection::popover_side(plan),
+            popover_anchor: crate::selection::popover_anchor(plan),
             background_layers: crate::selection::background_layers(plan),
             markdown_runs: crate::selection::markdown_labels(plan),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
@@ -139,6 +143,7 @@ impl SessionArchive {
             self.scalars,
             self.date_styles,
             self.route_results,
+            self.shared_answers,
             self.send_keys,
         ]);
         if self.date_styles {
@@ -165,6 +170,9 @@ impl SessionArchive {
         if self.rereads {
             dir.push_str("-rereads");
         }
+        if self.shared_answers {
+            dir.push_str("-answers");
+        }
         if self.live_reads {
             dir.push_str("-live");
         }
@@ -181,6 +189,11 @@ impl SessionArchive {
             (self.button_hints, "-advisory", "exact_advisory"),
             (self.press_detail, "-press-detail", "exact_press_detail"),
             (self.popover_side, "-popover-side", "exact_popover_side"),
+            (
+                self.popover_anchor,
+                "-popover-anchor",
+                "exact_popover_anchor",
+            ),
             (
                 self.background_layers,
                 "-background-layers",

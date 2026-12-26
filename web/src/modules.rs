@@ -3,6 +3,7 @@
 pub(crate) mod local;
 use crate::control_emission::{optional, pick};
 use crate::diagnostic::{input_error, Refused};
+use crate::regions::data_library::word;
 use crate::routes::select_template;
 use crate::{plan::Plan, projection::props, resource::quote, ResolveInput};
 use exact_kernel_style::{NodeType, PropId};
@@ -66,10 +67,19 @@ pub(crate) struct Modules {
     /// An action can reach `copyText`, and the app has its grant.
     pub(crate) copies: bool,
     needs_activation: bool,
+    /// The operations of `local/*` packages that their schema lets run without a recent press,
+    /// each with its extension.
+    press_free: BTreeSet<(String, String)>,
+    /// A script of the app or of a provider can need more than the policy of a split page admits.
+    beyond_policy: bool,
     /// A `local/*` provider can start a worker of `modules/web`.
     pub(crate) local_workers: bool,
+    /// The page loads the app's trusted module, which can hold file handlers.
+    pub(crate) app_sources: bool,
     pub(crate) file_picker: bool,
     pub(crate) file_input: bool,
+    /// An action can share files, and the app has a module to supply them.
+    pub(crate) shares_files: bool,
     pub(crate) account_sources: bool,
     file_drop: bool,
     file_paste: bool,
@@ -85,6 +95,29 @@ impl Modules {
     /// Held clicks in a shared document cannot supply transient activation.
     pub(crate) fn can_share_data(&self) -> bool {
         !self.needs_activation && self.loaders.keys().all(|id| id.starts_with("local/"))
+    }
+
+    /// Whether the browser can refuse what this operation does without a recent press. Only the
+    /// schema of a `local/*` package can rule that out. The adapter of a standard package can need
+    /// a press that its schema does not state.
+    pub(crate) fn needs_press(&self, plan: &Plan, name: &str) -> bool {
+        if let Some(row) = plan.module_named(name) {
+            let of = |id| plan.str(id).to_owned();
+            return !self
+                .press_free
+                .contains(&(of(row.extension), of(row.declared)));
+        }
+        // Without `app-sources`, `app.ts` can use no browser interface except through a `local/*`
+        // operation that it imports.
+        let app = &plan.facts.app_module;
+        app.has_source(name)
+            && (app.has_owned_sources() || app.local_imports && self.needs_activation)
+    }
+
+    /// Whether the app's module files run under a split client shell's policy. A page with a live
+    /// reader has that policy without the split too.
+    pub(crate) fn fits_policy(&self, plan: &Plan) -> bool {
+        !self.beyond_policy || plan.facts.replies.reads()
     }
 
     pub(crate) fn has_views(&self) -> bool {
@@ -203,6 +236,7 @@ impl Modules {
             }
         }
         let mut own = Vec::new();
+        let mut providers = Vec::new();
         for (ext, pkg) in packages {
             // An installed package can share a standard package's short name.
             let slug = match pkg.split_once('/') {
@@ -272,6 +306,7 @@ impl Modules {
                 })?;
                 let emitted = format!("exact-pkg/{ext}.mjs");
                 assets.insert(emitted.clone(), bytes);
+                providers.push(emitted.clone());
                 loaders.insert(ext.to_owned(), emitted);
             } else {
                 return Err(
@@ -300,11 +335,14 @@ impl Modules {
                     .any(|event| matches!(event, EventKind::Input | EventKind::Change))
             });
 
+        let shares_files = trusted && crate::outbound::shares_files(plan);
+
         let account = crate::admission::auth::declared(plan);
         let mut account_sources = false;
         let mut account_named = false;
         let needs_app = if account {
-            trusted && (file_picker || !crate::app_data::source_names(plan).is_empty())
+            shares_files
+                || trusted && (file_picker || !crate::app_data::source_names(plan).is_empty())
         } else {
             manifest.get("modules").is_some()
         };
@@ -333,9 +371,18 @@ impl Modules {
             }
         } else if trusted && app.join("app.ts").is_file() {
             let (text, names) = crate::app_data::types::signatures(plan, map)?;
-            if file_picker || !names.is_empty() {
+            if file_picker || shares_files || !names.is_empty() {
                 account_sources = account;
                 account_named = account;
+                let saves_file = crate::commands::reaches_command(plan, "saveFile");
+                let handlers: Vec<_> = [
+                    (file_picker, "pickFiles"),
+                    (saves_file, "saveFile"),
+                    (shares_files, "shareFiles"),
+                ]
+                .into_iter()
+                .filter_map(|(used, name)| used.then_some(name))
+                .collect();
                 let files = exact_js_ts_build::bundle_app_sources(
                     &crate::app_data::types::required(app)?,
                     app,
@@ -344,8 +391,7 @@ impl Modules {
                     map.api_bases(),
                     &text,
                     &names,
-                    file_picker,
-                    crate::commands::reaches_command(plan, "saveFile"),
+                    &handlers,
                     account,
                     app_bundle,
                     |path| {
@@ -364,17 +410,22 @@ impl Modules {
         for (ext, pkg) in own {
             let bundle = local::bundle(plan, app, pkg, &mut views, assets, &mut local_grants)?;
             modules.needs_activation |= bundle.needs_activation;
+            let free = bundle.press_free.into_iter();
+            modules
+                .press_free
+                .extend(free.map(|op| (ext.to_owned(), op)));
             modules.local_workers |= bundle.workers;
             loaders.insert(ext.to_owned(), bundle.path);
         }
 
-        if file_drop && !(trusted && loaders.contains_key("app")) {
+        let app_sources = trusted && loaders.contains_key("app");
+        if file_drop && !app_sources {
             return Err(
                 "a drop action taking DragEvent needs an app-sources web module with pickFiles"
                     .into(),
             );
         }
-        if file_paste && !(trusted && loaders.contains_key("app")) {
+        if file_paste && !app_sources {
             return Err(
                 "a paste action reading `files` needs an app-sources web module with pickFiles"
                     .into(),
@@ -439,11 +490,23 @@ impl Modules {
             .collect::<Vec<_>>()
             .join("\n");
 
+        // The packages of the SDK run under the policy. Without an entry of the app's own, its
+        // files are the workers of a provider, which the page's policy does not govern.
+        let workers = modules.local_workers;
+        let beyond_policy = assets.iter().any(|(path, js)| {
+            let page = path.starts_with("exact-pkg/local/")
+                || providers.contains(path)
+                || path.starts_with(APP_FILES) && loaders.contains_key("app");
+            page && beyond_policy(path, js, workers)
+        });
         Ok(Self {
             host,
+            beyond_policy,
             account_sources,
-            file_picker: file_picker && loaders.contains_key("app"),
+            app_sources,
+            file_picker: file_picker && app_sources,
             file_input,
+            shares_files: shares_files && app_sources,
             file_drop,
             file_paste,
             loaders,
@@ -862,6 +925,34 @@ pub(crate) fn digest<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>) -
     format!("{:x}", hash.finalize())[..12].to_owned()
 }
 
+/// Whether a module file names what `script-src 'self'` refuses, or a worker where the policy
+/// does not admit the app's `workers`. A name in a comment counts too, which only keeps the page
+/// whole.
+fn beyond_policy(path: &str, js: &[u8], workers: bool) -> bool {
+    const WORKERS: [&str; 3] = ["Worker", "SharedWorker", "serviceWorker"];
+    const NAMES: [&str; 4] = ["WebAssembly", "importScripts", "eval", "Function"];
+    let text = String::from_utf8_lossy(js);
+    // An element name and a scheme can have capitals.
+    let lower = text.to_ascii_lowercase();
+    let script = ["\"script\"", "'script'", "`script`"];
+    // `import x from "https://…"` and `import("//…")`.
+    let remote = |(at, _): (usize, &str)| {
+        let before = lower[..at].trim_end_matches("https:");
+        let before = before.trim_end_matches("http:");
+        let Some(before) = before.strip_suffix(['"', '\'', '`']) else {
+            return false;
+        };
+        ["from", "import", "import("]
+            .iter()
+            .any(|import| before.trim_end().ends_with(import))
+    };
+    path.ends_with(".wasm")
+        || NAMES.iter().any(|name| word(&text, name))
+        || !workers && WORKERS.iter().any(|name| word(&text, name))
+        || script.iter().any(|tag| lower.contains(tag))
+        || lower.match_indices("//").any(remote)
+}
+
 pub(crate) fn app_sources(manifest: &Value) -> bool {
     manifest["modules"]
         .as_array()
@@ -936,134 +1027,8 @@ pub(crate) fn view_row_field(
 }
 
 #[cfg(test)]
-mod tests {
-    use crate::tests::addressed;
-
-    #[test]
-    fn beta_package_keyboard_and_clipboard_bundle_pay_for_use() {
-        let temp = tempfile::tempdir().unwrap();
-        let app = temp.path().join("app");
-        std::fs::create_dir(&app).unwrap();
-        let (kb_pkg, clip_pkg) = (
-            format!("{}/keyboard", "@exact"),
-            format!("{}/clipboard", "@exact"),
-        );
-        std::fs::write(
-            app.join("app.json"),
-            format!(
-                r#"{{"app":{{"id":"dev.exact.modtest","name":"ModTest"}},"packages":["{kb_pkg}","{clip_pkg}"],"grants":["clipboard.write"]}}"#
-            ),
-        )
-        .unwrap();
-        std::fs::write(
-            app.join("app.contract"),
-            format!(
-                r#"use dismiss from "{kb_pkg}"
-use writeText from "{clip_pkg}"
-
-component App
-  state copied = false
-  action copy
-    writeText(text="hello")
-    dismiss()
-    copied = true
-  view
-    column
-      button press=copy testId="copy"
-        text (copied ? "Copied" : "Copy")
-"#
-            ),
-        )
-        .unwrap();
-        let out = temp.path().join("out");
-        let html = crate::tests::publish(&app, &out);
-        let scripts = [
-            "exact-modules.*.mjs",
-            "exact-pkg/keyboard/*/keyboard.mjs",
-            "exact-pkg/clipboard/*/clipboard.mjs",
-        ];
-        // Pay-for-use: unused packages and auth callback are not emitted.
-        assert!(!out.join("exact-pkg/oauth").exists());
-        assert!(!out.join(".exact/auth/callback").exists());
-        for script in scripts {
-            let file = addressed(&out, script).expect(script);
-            let url = file.strip_prefix(&out).unwrap().to_str().unwrap();
-            let load = format!("import(\"./{url}\")");
-            assert!(html.contains(&load), "{load}: {html}");
-        }
-    }
-
-    #[test]
-    fn app_owned_native_view_bundles_modules_web_and_refuses_missing_module() {
-        let temp = tempfile::tempdir().unwrap();
-        let app = temp.path().join("app");
-        std::fs::create_dir_all(app.join("modules/web")).unwrap();
-        std::fs::write(
-            app.join("app.json"),
-            r#"{"name":"MapApp","app":{"id":"dev.exact.mapapp","name":"MapApp"},"modules":["map-view"]}"#,
-        )
-        .unwrap();
-        std::fs::write(
-            app.join("modules/web/index.js"),
-            "export const abi = 1;\nexport const roster = { 'map-view': {} };\nexport function create(tag, el, props, emit) { el.textContent = props; return { el }; }\nexport function setProps(h, props) { h.el.textContent = props; }\nexport function destroy(h) { h.el.textContent = ''; }\n",
-        )
-        .unwrap();
-        std::fs::write(
-            app.join("modules/web/helper.js"),
-            "export const version = 1;\n",
-        )
-        .unwrap();
-        std::fs::write(
-            app.join("app.contract"),
-            r#"component App
-  state zoom = 12
-  state last = ""
-  action onMsg(msg: string)
-    last = msg
-  action zoomIn
-    zoom = zoom + 1
-  view
-    column
-      map-view city="sf" level=zoom message=onMsg width=300 height=200 testId="map"
-      button press=zoomIn testId="zoom"
-        text "Zoom"
-      text last testId="last"
-"#,
-        )
-        .unwrap();
-        let out = temp.path().join("site");
-        let html = crate::tests::publish(&app, &out);
-        let host = addressed(&out, "exact-modules.*.mjs").unwrap();
-        let host = std::fs::read_to_string(host).unwrap();
-        for helper in [
-            "function pinned",
-            "function latestValues",
-            "function localCall",
-            "function convert",
-        ] {
-            assert!(!host.contains(helper), "legacy view loaded {helper}");
-        }
-        assert!(host.len() < 13_000, "legacy host: {} bytes", host.len());
-        let entry = addressed(&out, "exact-app-modules/*/index.js").unwrap();
-        assert!(entry.with_file_name("helper.js").is_file());
-        assert!(html.contains("<map-view"), "{html}");
-        assert!(html.contains("$modMountView("), "{html}");
-        assert!(html.contains("$modUnmountView("), "{html}");
-        let url = entry.strip_prefix(&out).unwrap().to_str().unwrap();
-        assert!(html.contains(&format!("import(\"./{url}\")")), "{html}");
-
-        // W1 negative control: removing modules/web/index.js causes build refusal for NativeView.
-        std::fs::remove_file(app.join("modules/web/index.js")).unwrap();
-        let missing = crate::build(&crate::tests::options(
-            &app,
-            &temp.path().join("site-missing"),
-        ));
-        assert_ne!(
-            missing.exit_code, 0,
-            "NativeView without modules/web/index.js must refuse"
-        );
-    }
-}
+#[path = "modules_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 mod local_tests;
