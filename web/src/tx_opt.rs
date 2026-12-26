@@ -444,11 +444,11 @@ fn split_scope(session: &str) -> Result<(&str, &str), String> {
 
 /// Drop the undeclared query of the address as a page with a deferred router opens
 /// (LLP 1172.007 E10). Such a page declares none, and its codec arrives with the first link.
-/// In an app with tab contexts, an address with a reserved name stays for that codec.
+/// In an app with tab contexts, the reserved names stay for that codec to check.
 pub(crate) fn open_address(plan: &Plan) -> &'static str {
     choose(
         crate::routes::tab_contexts(plan),
-        r"/^\?(?!(.*&)?_(context|outlet\.))/.test(location.search)&&history.replaceState(history.state,'',location.pathname+location.hash);",
+        r"location.search&&history.replaceState(history.state,'',location.pathname+location.search.slice(1).split('&').filter(p=>/^_(context$|outlet\.)/.test([...new URLSearchParams(p).keys()][0])).map((p,i)=>(i?'&':'?')+p).join('')+location.hash);",
         "location.search&&history.replaceState(history.state,'',location.pathname+location.hash);",
     )
 }
