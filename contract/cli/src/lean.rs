@@ -741,6 +741,15 @@ impl Emitter<'_> {
     fn tasks_list(&self, root: &Component) -> Result<String, CompileError> {
         let mut tasks = Vec::new();
         for t in &root.tasks {
+            let mount = t.gate.is_none() && t.key.is_none();
+            let delay = &t.timer.0;
+            let computed = !matches!(delay, Expr::Number(..));
+            if computed && (t.kind == TaskKind::Every || t.kind == TaskKind::After && mount) {
+                return Err(refuse(
+                    "Lean represents a computed delay only in `after` on a task with `when` or `key=`. Check this task with a hostless test",
+                    delay.span(),
+                ));
+            }
             let kind = match t.kind {
                 TaskKind::Every => ".every",
                 TaskKind::After => ".after",

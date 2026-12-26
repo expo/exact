@@ -256,12 +256,6 @@ than the beta still needs that reason answered.
   content units, translucent masks, repeated gradients and focal points
   remain outside this subset.
 
-- **Computed one-shot delays** (LLP 1172.013 E11, LLP 1217.000 D4).
-  The 2026-12-18 beta waiver covers `after(expr, action)` on a task with
-  `when` or `key=` for the C1 client’s reconnect backoff. Native and static
-  web sessions read the delay once per arm. Mount tasks, repeating intervals
-  and scheduling options keep their literal rules.
-
 - **Mutation failure handlers** (LLP 1217.000 D4, LLP 1172.013 E11), granted 2026-12-18 under the owner's delegation, pending ratification.
   The waiver covers `on failed(e)` on mutations.
   The owner waiver of 2026-12-23 also releases the answer as a parameter of the

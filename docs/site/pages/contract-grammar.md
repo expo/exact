@@ -788,7 +788,7 @@ In `send archived = archive(id) key=id`, the key names one send of a `parallel` 
 ```text
 task     = "task" NAME gate block( timer ) ;
 gate     = "mount" | "when" expr [ "key" "=" expr ] | "key" "=" expr ;
-timer    = "every" "(" ( duration | "frame" ) "," NAME { "," option } ")" NL
+timer    = "every" "(" ( duration | expr | "frame" ) "," NAME { "," option } ")" NL
          | "after" "(" ( duration | expr ) "," NAME { "," option } ")" NL
          | "change" "(" NAME ")" NL ;
 duration = NUMBER [ "ms" | "s" ] ;
@@ -821,7 +821,8 @@ component App:
 ```
 
 - `mount` starts the timer when the component appears. `when` runs it while the condition is true. `key=` starts it again when the value changes. Write `when` and `key=` in either order.
-- `every` and a `mount` task's `after` need a literal duration. With `when` or `key=`, `after(delay, act)` reads the delay in milliseconds each time the timer starts. A computed delay rounds up to a whole millisecond, and one below 1 runs as 1 does. One that is not finite or is above the maximum refuses the action that starts the timer, and undoes its writes.
+- `every` and `after` can compute their milliseconds, as in `every(pace, poll)`. They read the number when the timer starts and when `key=` changes, never while the timer runs. To slow a poller down, use `key=pace`. The number cannot read `performanceNow()`.
+- A computed interval of `every` must be a whole number from 1 to 4,294,967,295. A computed delay of `after` rounds up to a whole millisecond, and one below 1 runs as 1 does. It must be finite and at most 4,294,967,295. Any other number refuses the action that starts the timer, and undoes its writes.
 - `change(act)` calls the action when the component appears and after the `key=` value changes. If the value changes again before the action runs, the action runs once and reads the latest state. It needs `key=` and takes no options.
 - `wait=` holds the action for the next frame, the next update, the end of a scroll or an idle moment. `max=` limits that wait in milliseconds (`1` to `4,294,967,295`), for `scrollend` and `idle`. `tolerance=` (`0` to `4,294,967,295`) lets the host group timers, and a positive tolerance cannot be used with `wait=`. `every(frame, …)` takes no `wait=` or `tolerance=`.
 
