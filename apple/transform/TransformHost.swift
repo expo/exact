@@ -84,7 +84,9 @@ final class TransformHost {
     matrix = CATransform3DScale(matrix, CGFloat(row.scale), CGFloat(row.scale_y), 1)
     setTransform(matrix, to: id, on: session)
     // The first frame must commit the model and its transform animations together.
-    if row.transitions & (5 | 128) != 0 { policies[id]?.finish(in: session, transformsOnly: true) }
+    if row.transitions & (5 | 32 | 128) != 0 {
+      policies[id]?.finish(in: session, transformsOnly: true)
+    }
   }
 
   private func setTransform(_ matrix: CATransform3D, to id: UInt32, on session: SessionView) {
@@ -395,15 +397,19 @@ private final class PresentationPolicy {
         }
         if row.transitions & 32 != 0 {
           // Translation is the scale pivot correction. A resized box with the same
-          // scale takes its new offset immediately, without moving the pivot.
-          let timing =
-            changingScale || row.scale_timing.disabled
-            ? row.scale_timing : ExactSceneTransitionTiming()
-          for (key, value) in [(keys[3], layer.transform.m41), (keys[4], layer.transform.m42)] {
+          // scale takes its new offset with its size, without moving the pivot.
+          let resizes = !changingScale && !row.scale_timing.disabled
+          let grows = row.transitions & 8 != 0
+          for (key, value, size) in [
+            (keys[3], layer.transform.m41, ExactSceneTransitionTiming()),
+            (keys[4], layer.transform.m42, grows ? row.height_timing : .init()),
+          ] {
+            let timing = resizes ? size : row.scale_timing
             update(key, value, timing, restart: changingScale, reverses: reverses)
           }
         }
-        if row.transitions & 1 != 0 {
+        // A pivot without a scale transition records the scale to tell when it changes.
+        if row.transitions & 33 != 0 {
           for (key, value) in zip(keys, [scale.x, scale.y]) {
             update(key, value, row.scale_timing, restart: changingScale, reverses: reverses)
           }

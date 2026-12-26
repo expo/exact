@@ -1086,6 +1086,7 @@ class SceneState : MotionOwner() {
         if (SHARED_ELEMENTS) shared.commit(this, whole)
         val left = EXIT_MOTION && exits.commit(this, whole)
         if (layoutMotion.commit(whole) || left) rebuildGestureAncestors()
+        if (SHARED_ELEMENTS) shared.settle(this)
         check(buf.remaining() == 0) { "trailing ${buf.remaining()} unconsumed delta bytes" }
         if (DATE_PICKERS) reconcilePicker()
         if (SELECT_MENUS) reconcileMenu()

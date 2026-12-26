@@ -16,8 +16,6 @@ pub(super) mod overlays;
 
 const CANVAS_ROTATION: &str =
     "On a view, text, image or button with no children, rotate around the z axis. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
-const IOS_CANCEL_PRESS: &str =
-    "Omit `cancel-press`. On iOS a swipe cancels the press when it runs its handler.";
 const IOS_SWIPE_HAPTIC: &str = "Omit `haptic`. On iOS a swipe plays one cue as it passes its knee.";
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets. A modal route declares its heights as `detents=\"medium large\"`.";
@@ -851,9 +849,6 @@ fn check_report(
                     (true, _, _) => None,
                     (_, "ios", "style-binding.computed") => {
                         exact_core_link::uikit_filter_repair(&plan, count, remaining?)
-                    }
-                    (_, "ios", exact_core_plan::presentation::CANCEL_PRESS) => {
-                        Some(IOS_CANCEL_PRESS.into())
                     }
                     (_, "ios", exact_core_plan::presentation::SWIPE_HAPTIC) => {
                         Some(IOS_SWIPE_HAPTIC.into())

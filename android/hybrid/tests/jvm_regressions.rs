@@ -276,6 +276,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/flight/LayoutNative.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/KeyboardDismissalTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ScrollDragsTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/SnapChangesTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PullRefreshTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ExitMotionTest.java"));
     gestures
@@ -623,6 +624,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("FieldDecorationsStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollDragsStubKt.class")).unwrap();
+    fs::remove_file(android.join("SnapChangesStubKt.class")).unwrap();
     fs::remove_file(android.join("PullRefreshStubKt.class")).unwrap();
     fs::remove_file(android.join("TextDecorationStubKt.class")).unwrap();
     fs::remove_file(android.join("TextLanguageStubKt.class")).unwrap();
@@ -688,6 +690,7 @@ object PlainStubParityTest {
                 "PressFeedbackStubKt",
                 "KeyframesStubKt",
                 "ScrollDragsStubKt",
+                "SnapChangesStubKt",
                 "FieldCommandsStubKt",
                 "CompositionStubKt",
                 "CompositionNative",
@@ -740,6 +743,7 @@ object PlainStubParityTest {
             "SliderOwner.class",
             "SelectionOwner.class",
             "ScrollDrags.class",
+            "SnapChanges.class",
         ] {
             assert_eq!(host.join(class).exists(), selected, "{class}");
         }

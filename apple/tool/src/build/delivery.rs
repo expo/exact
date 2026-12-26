@@ -558,6 +558,7 @@ pub(super) struct AccountArchive<'a> {
     pub archive: crate::selection::OriginArchive,
     pub origin: &'a origin::Origin,
     pub button_hints: bool,
+    pub access_options: bool,
     pub press_detail: bool,
     pub context_events: bool,
     pub popover_side: bool,
@@ -640,6 +641,7 @@ pub(super) fn archive_command(
         catalogue_flags(&mut flags, catalogue, app.account_images);
         flags.extend(cfgs([
             (account.button_hints, "exact_advisory"),
+            (account.access_options, "exact_access_options"),
             (account.press_detail, "exact_press_detail"),
             (account.context_events, "exact_context_events"),
             (account.popover_side, "exact_popover_side"),

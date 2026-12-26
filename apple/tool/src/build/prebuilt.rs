@@ -190,6 +190,7 @@ impl Recipe {
             (true, "exact_typography"),
             (true, "exact_native"),
             (shared || app.button_hints, "exact_advisory"),
+            (shared || app.access_options, "exact_access_options"),
             (shared || app.press_detail, "exact_press_detail"),
             (shared || app.popover_side, "exact_popover_side"),
             (shared || app.popover_anchor, "exact_popover_anchor"),

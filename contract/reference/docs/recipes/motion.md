@@ -68,7 +68,8 @@ component App:
 - **Layout:** moves/resizes the surface; children take their final layout and ride with it, unscaled.
   Give the style to each neighbour that moves too.
 - **Shared element:** one `sharedElement` name on an element of each screen, or of each `if` arm.
-  Android flies it from the old box to the new one. iOS and macOS show the new box at once, and check warns.
+  Android flies it from the old box to the new one. A `text` with `-exact-layout-transition`
+  moves without scaling; put the style in both arms. iOS and macOS show the new box at once, and check warns.
   The web, Linux and Windows refuse it.
   Put the row id in the name: a name that two visible elements share does not fly.
 - **Expand/collapse:** keep content mounted in a clipped wrapper; toggle `height` between `"0px"` and `"auto"`. An `if` row appears at full size; siblings slide over it.

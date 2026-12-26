@@ -68,9 +68,11 @@ pub extern "C" fn parse(
             let pieces = if cell {
                 exact_markdown::pieces_cell(text, &atoms)
             } else {
-                exact_markdown::pieces_with(text, &atoms)
+                exact_markdown::pieces_mapped(text, &atoms)
             };
-            #[cfg(not(editor))]
+            #[cfg(all(mapped, not(editor)))]
+            let pieces = exact_markdown::pieces_mapped(text, &atoms);
+            #[cfg(not(any(editor, mapped)))]
             let pieces = exact_markdown::pieces_with(text, &atoms);
             if pieces.iter().any(|p| {
                 if p.atom.is_some() {
