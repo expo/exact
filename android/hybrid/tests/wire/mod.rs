@@ -95,8 +95,8 @@ pub struct Node {
     pub picker: Option<(u8, i32, i32)>,
     /// Whether a time has a date, its bounds and its step.
     pub time: Option<(bool, [i64; 2], i32)>,
-    /// A select's chosen index, then the title, value and state of each option.
-    pub choices: Option<(i32, Vec<(String, String, bool)>)>,
+    /// A select's chosen index, then the row, title, value and state of each option.
+    pub choices: Option<(i32, Vec<(i64, String, String, bool)>)>,
     /// A slider's value, minimum, maximum and step.
     pub range: Option<[f32; 4]>,
     pub field_insets: [f32; 4],
@@ -485,7 +485,7 @@ impl Mirror {
                     8 => {
                         let chosen = r.u32() as i32;
                         let options = (0..r.u32())
-                            .map(|_| (r.string(), r.string(), r.u8() != 0))
+                            .map(|_| (r.u64() as i64, r.string(), r.string(), r.u8() != 0))
                             .collect();
                         node.choices = Some((chosen, options));
                         None

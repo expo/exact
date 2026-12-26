@@ -66,7 +66,7 @@ pub(crate) fn emit_disclosures(selected: &SelectedPlan, swift: &mut String) {
 }
 
 pub(crate) fn emit_spinbuttons(selected: &SelectedPlan, swift: &mut String) {
-    swift_sources!(swift; selected.archive_plan.slider_text => [include_str!("../swift/Spinbutton.swift")]
+    swift_sources!(swift; selected.own_spinbutton => [include_str!("../swift/Spinbutton.swift")]
         else r#"typealias MacSpinbuttonBox = SceneBoxView
 @inline(__always) func isMacSpinbutton(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 @inline(__always) func syncMacSpinbutton(_ box: SceneBoxView, _ snapshot: Snapshot) {}
@@ -739,6 +739,8 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
         }
         swift_sources!(swift; selected.archive_plan.slider_neutral => [include_str!("../swift/SliderNeutral.swift")]
             else "@inline(__always) func fillMacSlider(_: NSSlider, _: ExactSceneFormControl?) {}\n");
+        swift_sources!(swift; selected.range_text => [include_str!("../swift/SliderText.swift")]
+            else "@inline(__always) func speakMacRange(_: MacFormView, _: Snapshot?) {}\n");
         let checked = exact_scene::state::CHECKED;
         writeln!(swift, "let macFormCheckedMask: UInt32 = {checked}").unwrap();
         let node = "nodeId: id";
