@@ -6,7 +6,7 @@ use crate::preflight::{
     check_packages, source_diagnostic, unused_packages, Issues, PackageUse, PreflightDiagnostic,
 };
 use crate::{CompileError, Manifest, MODULE_TARGETS};
-use contract_syntax::{BinOp, Expr, Node, Span, TemplatePart};
+use contract_syntax::{BinOp, Expr, ModuleKind, Node, Span, TemplatePart};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::{read_entry_source, uses::ImportScopes, EntrySource};
@@ -325,6 +325,15 @@ fn refused_image_data_url<'a>(
     false
 }
 
+fn needs_standalone(issues: &mut Issues<'_>, call: &str, package: &str, host: &str, feature: &str) {
+    issues.named(
+        "contract-module-target-unsupported",
+        "/packages",
+        package,
+        format!("Use {call} from {package} on {host} in a standalone app without {feature}."),
+    );
+}
+
 impl Loader<'_, '_> {
     fn admit_document(
         &mut self,
@@ -637,25 +646,21 @@ impl Loader<'_, '_> {
             self.sources.used_elsewhere = &listed - &unused;
         }
         let own = self.packages(&calls);
-        // A collection selects its own engine before the native call providers bind.
-        use exact_module_schema::local::browser;
-        if let Some(host @ ("ios" | "macos" | "android")) = target {
-            if let Some((_, reader)) = own.iter().find(|(_, p)| p.name == browser::PACKAGE_ID) {
-                let world = host != "android" && manifest.draws_in_rust();
-                let collection = self.units.iter().any(|u| !u.file.collections().is_empty());
-                if (world || collection) && reader.operations.contains_key(browser::OPEN) {
+        if let Some(host) = target.filter(|host| *host != "web") {
+            if self.units.iter().any(|u| !u.file.collections().is_empty()) {
+                self.refuse_calls_beside_collection(&own, host, &mut issues);
+            } else if matches!(host, "ios" | "macos") && manifest.draws_in_rust() {
+                use exact_module_schema::local::browser;
+                let mut own = own.iter().map(|(_, package)| package);
+                if let Some(reader) = own.find(|p| {
+                    p.name == browser::PACKAGE_ID && p.operations.contains_key(browser::OPEN)
+                }) {
                     let worlds = manifest.json["worlds"].as_object();
-                    let feature = if collection {
-                        "collections"
-                    } else if worlds.is_some_and(|rows| !rows.is_empty()) {
-                        "worlds"
-                    } else {
-                        "surfaces"
+                    let feature = match worlds.is_some_and(|rows| !rows.is_empty()) {
+                        true => "worlds",
+                        false => "surfaces",
                     };
-                    issues.named(
-                        "contract-module-target-unsupported", "/packages", reader.name,
-                        format!("Use openBrowser from {} on {host} in a standalone app without {feature}.", reader.name),
-                    );
+                    needs_standalone(&mut issues, browser::OPEN, reader.name, host, feature);
                 }
             }
         }
@@ -1212,6 +1217,45 @@ impl Loader<'_, '_> {
                             span,
                         )));
                 }
+            }
+        }
+    }
+
+    /// A collection selects its own engine before the native call providers bind, so only Linux
+    /// answers the calls that it links.
+    fn refuse_calls_beside_collection(
+        &self,
+        own: &[(usize, PackageUse<'_>)],
+        host: &str,
+        issues: &mut Issues<'_>,
+    ) {
+        use exact_module_schema::local;
+        for (index, reader) in own {
+            for m in &self.units[*index].file.modules {
+                let name = m.declared.as_str();
+                let Some(slice) = local::request_slice(&m.request) else {
+                    continue;
+                };
+                let linked = local::links_call(reader.name, slice, name, host);
+                let refused = reader.metadata.is_some_and(|m| m.refuses(slice, host));
+                if m.kind == ModuleKind::Surface
+                    || !crate::answers_in_tests(reader.name, name, &m.request)
+                    || !reader.operations.contains_key(name)
+                    || refused
+                    || linked && host == "linux"
+                {
+                    continue;
+                }
+                if linked {
+                    needs_standalone(issues, name, reader.name, host, "collections");
+                    continue;
+                }
+                issues.named(
+                    "contract-module-target-unsupported",
+                    "/packages",
+                    reader.name,
+                    format!("Remove {name} from {} for `{host}` or choose a supported target. Contract cannot call it on {host}.", reader.name),
+                );
             }
         }
     }

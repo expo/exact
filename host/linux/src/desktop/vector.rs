@@ -80,7 +80,8 @@ pub(super) fn resolve(
                     | Dynamic::Radius(_)
                     | Dynamic::StrokeWidth(_)
                     | Dynamic::StrokeOpacity(_)
-                    | Dynamic::DashOffset(_) => {
+                    | Dynamic::DashOffset(_)
+                    | Dynamic::Dashes(_) => {
                         return Err(
                             "Linux vector records require fixed geometry and stroke metrics".into(),
                         )

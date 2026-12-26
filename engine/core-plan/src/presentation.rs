@@ -1,6 +1,7 @@
 //! Apple timings are resolved once per plan and gated per mounted row. Rotation, scale,
 //! opacity and dimensions come from the mounted row, including in keyed lists.
 pub use crate::paint::rotates;
+pub use crate::swipes::*;
 pub use crate::translate::UIKIT_GROUPED_ROW_INSET;
 
 pub mod literals;
@@ -672,31 +673,6 @@ pub fn grouped_row(b: &BindingsRow) -> bool {
     !b.written && b.is_prop(PropId::GroupedRowSeparator)
 }
 
-/// The policy word of the Delete that `delete=` gives a card.
-const CARD_DELETE: &str = "delete";
-
-/// Whether `b` is a group that its author wrote with `SwipeActions`.
-pub fn authored_swipe_group(plan: &Plan, b: &BindingsRow) -> bool {
-    let policy = |b| Some(BindingsRow::direct_text(b, plan)?.split_once(' ')?.0);
-    swipe_group(plan, b).is_some() && policy(b) != Some(CARD_DELETE)
-}
-
-pub fn swipe_group(plan: &Plan, b: &BindingsRow) -> Option<u32> {
-    if b.written || !(b.is_prop(PropId::SwipeLeading) || b.is_prop(PropId::SwipeTrailing)) {
-        return None;
-    }
-    // Lowering orders the buttons around the content. A list row's generated Delete
-    // has a single id without a policy and keeps its own release rule.
-    let (policy, ids) = b.direct_text(plan)?.split_once(' ')?;
-    let full = matches!(policy, "full" | CARD_DELETE);
-    let edge = if b.is_prop(PropId::SwipeLeading) {
-        ((ids.split_whitespace().count() as u32) << 11) | (u32::from(full) << 9)
-    } else {
-        u32::from(full) << 10
-    };
-    Some(256 | edge)
-}
-
 /// Whether `b` can say no more than that root tabs may be a sidebar. A host without one draws the
 /// row where it is written.
 pub fn optional_sidebar(plan: &Plan, b: &BindingsRow) -> bool {
@@ -704,12 +680,6 @@ pub fn optional_sidebar(plan: &Plan, b: &BindingsRow) -> bool {
         && crate::literal_values(plan, b).is_some_and(|all| {
             (all.iter()).all(|v| matches!(v.as_str(), Some("" | "sidebar-adaptable")))
         })
-}
-
-pub fn has_swipe_groups(plan: &Plan) -> bool {
-    plan.bindings
-        .iter()
-        .any(|b| swipe_group(plan, &b).is_some())
 }
 
 fn generated_delete(plan: &Plan, b: &BindingsRow) -> bool {

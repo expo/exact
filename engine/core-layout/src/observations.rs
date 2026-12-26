@@ -435,6 +435,13 @@ impl CoreLayoutDriver {
         {
             pos.y = pos.y + LayoutUnit::from_raw(e.shift());
         }
+        // A host scrolls from the left edge of the content. Where the content continues to the left
+        // of its start, its children move into reach.
+        let port = meta.parent.filter(|_| meta.viewport().is_none());
+        let port = port.and_then(|p| self.nodes.find(&slot_key(p)));
+        if let Some(travel) = port.and_then(|port| port.travel_left()) {
+            pos.x = pos.x + LayoutUnit::from_raw(travel);
+        }
         pos
     }
 

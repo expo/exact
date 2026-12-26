@@ -702,6 +702,36 @@ fn android_takes_a_cards_delete_and_no_authored_swipe_group() {
     }
 }
 
+/// LLP 1263.004 D14: only Android reports a row's swipe, and it reports nothing else as `toggle`.
+#[test]
+fn a_swipes_toggle_is_named_on_each_host_that_does_not_report_it() {
+    use AdmissionHost::*;
+    let row = "column delete=go toggle=changed:\n        text \"Card\"";
+    let popover = "column id=\"menu\" popover=\"auto\" toggle=changed:\n        text \"Menu\"";
+    for (view, host, refused) in [
+        (row, AndroidCanvas, None),
+        (row, UIKit, Some("handlers.swipe-toggle")),
+        (row, AppKit, Some("handlers.swipe-toggle")),
+        (row, Gtk, Some("handlers.event.toggle")),
+        (popover, AndroidCanvas, Some("handlers.toggle-target")),
+        (popover, UIKit, Some("handlers.toggle-target")),
+        (popover, Gtk, Some("handlers.event.toggle")),
+    ] {
+        let source = format!(
+            "component App:\n  state shown = false\n  action go:\n    shown = false\n  action changed(e: ToggleEvent):\n    shown = e.newState == \"open\"\n  view:\n    column width=390 height=600:\n      {view}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(presentation::has_swipe_toggles(&plan), view == row);
+        let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+        let named = report.missing.keys().filter(|k| k.contains("toggle"));
+        assert_eq!(
+            named.map(String::as_str).collect::<Vec<_>>(),
+            refused.into_iter().collect::<Vec<_>>(),
+            "{view}"
+        );
+    }
+}
+
 #[test]
 fn android_open_url_and_share_need_the_command_drain() {
     let compile = |command: &str| {
@@ -738,7 +768,7 @@ fn android_open_url_and_share_need_the_command_drain() {
 }
 
 #[test]
-fn native_hosts_refuse_to_scroll_the_page_and_to_read_a_scroller() {
+fn only_apple_hosts_scroll_a_box_and_read_scrollers_and_ranges() {
     let missing = |host, line: &str| {
         let plan = contract::compile(&format!(
             "component App:\n  state read = false\n  action go:\n    {line}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n"
@@ -757,14 +787,15 @@ fn native_hosts_refuse_to_scroll_the_page_and_to_read_a_scroller() {
     ] {
         let page = missing(host, "scrollBy(0, 200)");
         assert!(page.contains_key("command.scrollBy.page"), "{page:?}");
-        let read = missing(host, "read = scrollMetrics(\"feed\") == none");
-        assert!(
-            read.keys().any(|key| key.contains("scrollMetrics")),
-            "{read:?}"
-        );
-        let boxed = missing(host, "scrollBy(\"feed\", 0, 200)");
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
-        assert_eq!(boxed.contains_key("command.scrollBy"), !apple, "{boxed:?}");
+        for (key, call) in [
+            ("command.scrollBy", "scrollBy(\"feed\", 0, 200)"),
+            ("stdlib.scrollMetrics", "let m = scrollMetrics(\"feed\")"),
+            ("stdlib.rangeFrame", "let r = rangeFrame(\"feed\", 0, 1)"),
+        ] {
+            let missing = missing(host, call);
+            assert_eq!(missing.contains_key(key), !apple, "{missing:?}");
+        }
     }
 }
 
@@ -1064,6 +1095,39 @@ component App
     }
     for (yes, no) in [("unknown", "auto"), ("cover", "unknown")] {
         assert_eq!(missing(yes, no).get("value.prop.viewportFit"), Some(&1));
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn a_native_drop_target_takes_one_type_of_the_app() {
+    for (accepted, gap) in [
+        ("x-exact/card", None),
+        ("x-exact/card, x-exact/note", Some(&1)),
+        ("x-exact/card ", Some(&1)),
+        ("X-Exact/card", Some(&1)),
+        ("files", Some(&1)),
+        ("image/*, .csv", Some(&1)),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state got = false
+  action take:
+    got = true
+  view:
+    column dropAccept="{accepted}" drop=take:
+      text `${{got}}`
+"#
+        ))
+        .unwrap();
+        for host in [
+            AdmissionHost::UIKit,
+            AdmissionHost::AppKit,
+            AdmissionHost::AndroidCanvas,
+        ] {
+            let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
+            assert_eq!(missing.get("value.prop.dropAccept"), gap, "{accepted}");
+        }
     }
 }
 

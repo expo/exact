@@ -345,6 +345,39 @@ component Row
 }
 
 #[test]
+fn android_moves_a_video_or_an_audio_and_refuses_fast_seek_without_one() {
+    // A computed id keeps the compiler from naming the player.
+    let plan = |player: &str| {
+        contract::compile(&format!(
+            r#"component App
+  state track = "one"
+  action go
+    fastSeek(track, 2)
+  action pick
+    track = "two"
+  view
+    column
+      button "Go" press=go
+      button "Pick" press=pick
+{player}"#
+        ))
+        .unwrap()
+    };
+    for target in android_targets() {
+        for player in ["audio \"song.mp3\"", "video \"clip.mp4\""] {
+            let plan = plan(&format!("      {player} id=track\n"));
+            require_presenters(&plan, Some(target)).unwrap();
+            let checked = crate::DYNAMIC
+                .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
+                .unwrap();
+            assert!(checked.missing.is_empty(), "{:?}", checked.missing);
+        }
+        let error = require_presenters(&plan(""), Some(target)).unwrap_err();
+        assert!(error.contains("`fastSeek` needs a `video`"), "{error}");
+    }
+}
+
+#[test]
 fn android_links_a_range_and_refuses_the_inputs_it_cannot_draw() {
     for (kind, repair) in [
         ("range", None),
@@ -538,23 +571,22 @@ component App:
 }
 
 #[test]
-fn links_without_a_refresh_presenter_refuse_either_attribute_and_suggest_a_button() {
+fn a_link_without_a_target_refuses_either_refresh_attribute_and_suggests_a_button() {
     for owner in [
         "scroll height=120 refresh=reload",
         "list height=120 refreshing=false",
     ] {
         let plan = feedback_plan(owner);
-        let [canvas, hybrid] = android_targets();
-        for target in [Some(canvas), Some(hybrid), None] {
-            let error =
-                emit_for(&plan, false, false, false, target, false, false).expect_err(owner);
-            if target.is_none() {
-                assert!(error.contains("Table::Refresh"), "{error}");
-            }
-            assert!(
-                error.contains("Remove `refresh` and `refreshing`") && error.contains("button"),
-                "{error}"
-            );
+        for target in android_targets() {
+            emit_for(&plan, false, false, false, Some(target), false, false).expect(owner);
+        }
+        let error = emit_for(&plan, false, false, false, None, false, false).expect_err(owner);
+        for word in [
+            "Table::Refresh",
+            "Remove `refresh` and `refreshing`",
+            "button",
+        ] {
+            assert!(error.contains(word), "{error}");
         }
     }
 }
@@ -1361,6 +1393,28 @@ fn a_plan_or_its_replacement_selects_the_row_and_order_readers_it_declares() {
 }
 
 #[test]
+fn only_a_declared_language_or_a_replaceable_plan_selects_text_language() {
+    use exact_plan::code_links::TEXT_LANGUAGE;
+    for (attribute, selected) in [("", false), (r#"lang="ja""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    text \"骨\" {attribute}\n"
+        ))
+        .unwrap();
+        assert_eq!(crate::archive_code(&plan).links(TEXT_LANGUAGE), selected);
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(TEXT_LANGUAGE), selected);
+            assert_eq!(
+                links.contains("exact_core_layout::with_typography"),
+                selected
+            );
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(TEXT_LANGUAGE).count(), 1);
+        }
+    }
+}
+
+#[test]
 fn only_a_shrinking_text_or_a_replaceable_plan_selects_text_fit() {
     use exact_plan::code_links::TEXT_FIT;
     for (style, measures, shrinks) in [
@@ -1441,27 +1495,33 @@ component App:
     }
 }
 
-/// `RingProgress` is not here: no native host links its computed `stroke-dasharray`.
+/// Of the native hosts only iOS draws the ring and the system colours of `RingProgress`.
 #[test]
 fn a_summary_card_and_a_done_mark_link_for_every_native_host() {
     use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, UIKit};
 
-    let source = r#"use SummaryCard, DoneMark from "exact:content"
-
-component Week:
-  view:
-    column:
-      SummaryCard(label="Water", value="100,749 ml", detail="", progress=some(1), symbol=none)
+    let cards = r#"      SummaryCard(label="Water", value="100,749 ml", detail="", progress=some(1), symbol=none)
       DoneMark(caption="Monday", done=true)
 "#;
-    let plan = contract::compile_path_source(std::path::Path::new("app.contract"), source).unwrap();
-    for host in [UIKit, AppKit, AndroidCanvas, AndroidHybrid, Gtk] {
-        let apple = matches!(host, UIKit | AppKit);
-        let target = NativeTarget {
-            host,
-            scene_admission: apple.then_some(true),
-        };
-        let linked = emit_for(&plan, false, true, false, Some(target), apple, false);
-        assert!(linked.is_ok(), "{:?}", linked.err());
+    let ring = "      RingProgress(label=\"Focus\", value=\"17:30\", fraction=0.3, tint=none)\n";
+    for (parts, hosts) in [
+        (
+            cards,
+            &[UIKit, AppKit, AndroidCanvas, AndroidHybrid, Gtk][..],
+        ),
+        (ring, &[UIKit]),
+    ] {
+        let source = format!("use SummaryCard, DoneMark, RingProgress from \"exact:content\"\n\ncomponent Week:\n  view:\n    column:\n{parts}");
+        let plan =
+            contract::compile_path_source(std::path::Path::new("app.contract"), &source).unwrap();
+        for &host in hosts {
+            let apple = matches!(host, UIKit | AppKit);
+            let target = NativeTarget {
+                host,
+                scene_admission: apple.then_some(true),
+            };
+            let linked = emit_for(&plan, false, true, false, Some(target), apple, false);
+            assert!(linked.is_ok(), "{:?}", linked.err());
+        }
     }
 }

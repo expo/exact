@@ -61,6 +61,10 @@ fn inset_color(color: Option<u32>, shadowed: bool) -> u32 {
     })
 }
 
+/// `currentcolor` where no text colour is set and the scene carries no colour roles.
+#[cfg(any(target_os = "ios", exact_no_scene_colours))]
+const CANVAS_TEXT: [u32; 2] = [0x0000_00ff, 0xffff_ffff];
+
 #[inline(never)]
 pub(super) fn paint<const BORDERS: bool>(
     sides: &mut exact_scene::Sides,
@@ -140,7 +144,9 @@ pub(super) fn paint<const BORDERS: bool>(
                 pair
             } else {
                 #[cfg(any(target_os = "ios", exact_no_scene_colours))]
-                return Err("border needs a scene colour role".into());
+                {
+                    CANVAS_TEXT
+                }
                 #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
                 {
                     roles[i + 1] = exact_scene::ColourRole::CanvasText as u8;
@@ -326,6 +332,11 @@ pub(super) fn project_vector_paint(
     };
     #[cfg(all(exact_core_product, not(exact_bound_path)))]
     let path = String::new();
+    // A `;` ends the outline, which cannot hold one, so a host reads again only the part that changed.
+    let path = match paint.and_then(|p| p.dashes.as_deref()) {
+        Some(dashes) => path + ";" + dashes,
+        None => path,
+    };
     let data = resolve_vector_paint(kind, site, row, paint, core, parent_site)?;
     super::publication::insert(
         sides,

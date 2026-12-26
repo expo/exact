@@ -159,12 +159,15 @@ final class DeferredView: UIView {
   override class var layerClass: AnyClass { DeferredLayer.self }
 }
 
+@MainActor func scrollsLeft(_ host: SessionView, _ id: UInt32) -> Bool { host.leftward == id }
+
 @MainActor
 final class SessionView: UIView, UIScrollViewDelegate {
   func scrollViewDidScroll(_ scroll: UIScrollView) {
     scrollTimelineMotionHook(self, UInt32(clamping: scroll.tag), scroll)
   }
   var snapshot: Snapshot?
+  var leftward: UInt32?
   var views: [UInt32: UIView] = [:]
   var layers: [UInt32: CALayer] = [:]
   var paintCache: [ObjectIdentifier: (ExactScenePaint, CGSize, Int)] = [:]

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.ImageDecoder
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.session.MediaSession
 import android.os.Handler
 import com.sun.net.httpserver.HttpServer
 import exact.android.VideoPlaybackTest.Clip
@@ -54,6 +55,14 @@ internal object AudioPlaybackTest {
             Handler.settle()
         }
 
+        /** Runs `fastSeek` for the sound 1, in a scene that changes nothing else. */
+        fun seek(ms: Int) {
+            val tail = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN)
+            tail.putInt(0x4558534B).putInt(1).putInt(1).putInt(ms).putInt(7).flip()
+            tail.readSeeks { node, ms -> seekAudio(node, ms) }
+            check(tail.remaining() == 4) { "the reader takes its own words" }
+        }
+
         /** Sends the rows and prepares the player of the last one. */
         fun open(vararg rows: Row): MediaPlayer {
             send(*rows)
@@ -85,6 +94,7 @@ internal object AudioPlaybackTest {
         withoutFocus()
         withoutService()
         events()
+        fastSeeks()
         picture()
         remotePicture()
         println("AudioPlaybackTest passed")
@@ -164,6 +174,59 @@ internal object AudioPlaybackTest {
         room.open(Row(1, TICKS))
         heard.expect("durationchange 60.0, pause", "a refused focus")
         room.onDestroy()
+    }
+
+    private fun fastSeeks() {
+        val heard = Heard { "1 $SONG" }
+        val room = Room(reports = heard.reports)
+        room.send(Row(1, PAUSED or TICKS))
+        room.seek(1_000)
+        room.seek(3_000)
+        val song = MediaPlayer.latest
+        song.told("", "a player that is not ready")
+        song.prepare()
+        check("seek 3000 closest" in song.calls && "seek 1000 closest" !in song.calls) { "ready: ${song.calls}" }
+        song.finishSeek(3_000)
+        heard.expect("durationchange 60.0, timeupdate 3.0", "ready")
+        song.take()
+        for (run in 1..2) {
+            room.seek(2_000)
+            check(song.take() == "seek 2000 closest") { "run $run while paused" }
+            song.finishSeek(2_000)
+            heard.expect("timeupdate 2.0", "run $run")
+        }
+        room.send(Row(1, TICKS))
+        song.told("start", "Play after a move")
+        room.connect()
+        room.seek(9_000)
+        song.finishSeek(9_000)
+        val session = room.serviceIntent.getParcelableExtra<MediaSession.Token>("session")!!.session
+        check(session.state?.position == 9_000L) { "the system controls are at ${session.state?.position}" }
+        heard.expect("play, timeupdate 9.0", "a move while it plays")
+
+        song.complete()
+        song.take()
+        room.seek(4_000)
+        song.told("", "a finished sound waits")
+        room.send(Row(1, PAUSED or TICKS))
+        room.send(Row(1, TICKS))
+        song.told("start", "Play after it")
+        room.connect()
+        room.press("Pause")
+        song.take()
+        room.seek(60_000)
+        room.press("Play")
+        val calls = song.take()
+        check("seek 60000 closest" in calls && calls.endsWith("seek 0 closest start")) { "Play at the end that a move reached: $calls" }
+        room.onDestroy()
+
+        val early = Room()
+        early.send(Row(1))
+        early.seek(60_000)
+        MediaPlayer.latest.prepare()
+        val opened = MediaPlayer.latest.take()
+        check(opened == "seek 60000 closest volume 1.0,1.0 start") { "a sound that plays ends at once: $opened" }
+        early.onDestroy()
     }
 
     /** The system's controls show the picture of the last address, and only once it is decoded. */

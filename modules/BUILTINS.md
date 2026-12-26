@@ -24,7 +24,7 @@ nothing.
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
 | `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
 | [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | Yes | Yes | Yes | Yes | Yes |
-| `haptic` | Yes | Yes | Yes | Accepted | Accepted | No |
+| `haptic` | Yes | Yes | Yes | Yes | Accepted | No |
 | `wakelock` attribute | No | Yes | Yes | Yes | No | No |
 | `orientationlock` attribute | No | Yes | No | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No | No |
@@ -111,9 +111,11 @@ browser that does not report week data gives 7.
 | `safeAreaTop`, `safeAreaRight`, `safeAreaBottom`, `safeAreaLeft` | `number` | Web, iOS, Android, macOS | 0 |
 | `keyboardHeight` | `number` | Web, iOS, Android | 0 |
 | `prefersColorScheme` | `string` | Web, iOS, macOS | `"light"` |
-| `prefersReducedMotion` | `bool` | Web, iOS, Android | `false` |
-| `prefersReducedTransparency` | `bool` | Web, iOS | `false` |
-| `prefersContrast` | `string` | Web, iOS | `"no-preference"` |
+| `prefersReducedMotion` | `bool` | Web, iOS, macOS, Android, Linux | `false` |
+| `prefersReducedTransparency` | `bool` | Web, iOS, macOS | `false` |
+| `prefersContrast` | `string` | Web, iOS, macOS | `"no-preference"` |
+| `differentiateWithoutColor` | `bool` | iOS, macOS | `false` |
+| `showBorders` | `bool` | iOS 26.1 and macOS 26.1 or later | `false` |
 | `screenReader` | `string` | iOS and macOS (`"on"` or `"off"`) | `"unknown"` |
 | `accessibilityTextSize` | `bool` | iOS | `false` |
 | `arrangementAvailable` | `bool` | iOS 27.1 or later | `false` |
@@ -566,6 +568,9 @@ Selection and impacts request one pulse, success and warning request two,
 and error requests three. The browser and device decide whether to
 vibrate.
 
+On macOS, the command plays one of three trackpad patterns, on a Mac that has
+a haptic trackpad.
+
 On Android, the command plays the closest system effect. It needs no
 permission and follows the phone's touch feedback setting.
 
@@ -725,9 +730,9 @@ Playback resumes on return.
 To follow the sound, take the position from `timeupdate`. It fires about
 four times a second while the sound plays, and once after a move and at a
 pause. `durationchange` gives the length. Both are in seconds. On the
-web and in a standalone iOS app, `fastSeek` moves an `audio` or a `video`
-each time it runs and leaves a paused one paused. A standalone Mac app
-moves a `video` with it:
+web, on Android and in a standalone iOS app, `fastSeek` moves an `audio`
+or a `video` each time it runs and leaves a paused one paused. A
+standalone Mac app moves a `video` with it:
 
 ```contract
 component App:
@@ -758,10 +763,14 @@ player.
 
 On Android, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume`,
 `playbackRate` and `metadata`, and handle the same events. `exact check`
-refuses `currentTime` there. Playback pauses while another page covers the
-element, and `pause` does not fire. A modal sheet leaves it playing, and an
-`audio` in a `dialog` plays only while the dialog is open.
+refuses `currentTime` there. Call `fastSeek` instead, also before the
+sound has loaded. Playback pauses while another page covers the element,
+and `pause` does not fire. A modal sheet leaves it playing, and an `audio`
+in a `dialog` plays only while the dialog is open.
 A bundled file must be `.mp3`, `.m4a`, `.aac`, `.wav`, `.flac` or `.ogg`.
+
+On the web, a level bar or a mouth can
+[follow how loud the sound is](PACKAGES.md#show-the-level-of-a-playing-sound).
 
 ### Keep listening in the background
 

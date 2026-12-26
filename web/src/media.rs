@@ -96,6 +96,17 @@ pub(crate) fn seek_target(plan: &Plan, from: Option<usize>, argument: &str) -> R
     )
 }
 
+pub(crate) fn level_target(plan: &Plan, argument: &str) -> Result<(), String> {
+    check_target(
+        plan,
+        None,
+        argument,
+        "playbackLevel",
+        |plan, site, _| props::direct(plan, site, PropId::SemanticTag) == Some("audio"),
+        "playbackLevel needs a sound. Pass the id of an audio.",
+    )
+}
+
 fn check_target(
     plan: &Plan,
     from: Option<usize>,

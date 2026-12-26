@@ -35,7 +35,7 @@ use crate::projection::{
 };
 use crate::sanitize::escape_inline_script;
 use exact_kernel_style::{NodeType, PropId};
-use exact_plan::EventKind::{Change, Compositionend, Input, Press, Submit};
+use exact_plan::EventKind::{Change, Compositionend, Compositionstart, Input, Press, Submit};
 
 /// A request kernel adopts the published models without replaying the source document's input.
 pub(crate) const COLD_MODELS: &str = "for(const [n,v]of controlEarly)n.model=v;controlEarly=null;";
@@ -120,6 +120,8 @@ pub(crate) struct ColdControls {
     pub control_press: bool,
     pub press_point: bool,
     pub reader: bool,
+    /// A field hears `compositionstart`.
+    pub starts: bool,
     pub submit: bool,
     pub login: bool,
     pub mounted_reader: bool,
@@ -346,6 +348,7 @@ pub(crate) fn readonly(plan: &Plan, site: usize, node: &exact_plan::NodesRow) ->
 pub(crate) struct Hooks {
     input_detail: bool,
     completion: bool,
+    starts: bool,
     selected: bool,
     retired_events: bool,
     unread: bool,
@@ -567,6 +570,7 @@ impl Hooks {
                     reads && props::literal(plan, site, PropId::Type).as_deref() == Some("number");
                 let completion = events().any(|event| event == Compositionend);
                 hooks.completion |= completion;
+                hooks.starts |= events().any(|event| event == Compositionstart);
                 let offered =
                     !reads && bound_value(plan, &node) && editable(plan, site, completion);
                 hooks.editable |= offered;
@@ -720,14 +724,25 @@ impl Hooks {
         self.shared_activation(adopting)
     }
 
-    fn settled_value(&self) -> &'static str {
+    fn settled_value(&self) -> String {
         // A final input can precede the DOM end. Only the DOM end has the segment.
-        pick(
-            self.completion,
-            "if(n._composition){if(e.type==='input'){const c=n._composition;\
-             setTimeout(()=>{if(n._composition===c){n._composition=null;finish({})}});return}\
-             if(e.type==='compositionend'&&e.target)n._composition.end(e);}",
-        )
+        optional(self.completion, || {
+            let lost = choose(
+                self.starts,
+                crate::control_emission::LOST_END,
+                "n._composition=null",
+            );
+            format!(
+                "if(n._composition){{if(e.type==='input'){{const c=n._composition;\
+                 setTimeout(()=>{{if(n._composition===c){{{lost};finish({{}})}}}});return}}\
+                 if(e.type==='compositionend'&&e.target)n._composition.end(e);}}"
+            )
+        })
+    }
+
+    /// Delivers the start of a composition that began before the page was ready.
+    fn early_start(&self) -> &'static str {
+        pick(self.starts, "n._begin?.();")
     }
 
     fn editor_input(&self, observed: &str) -> String {
@@ -1005,7 +1020,7 @@ impl Hooks {
             ("hold-start", hold_clear),
             ("hold-end", if self.ordinary { hold_clear } else { pick(hold, "if(n._hold?.value!==n.value)n._hold=false;") }),
             ("prior", &format!("{}{prior}", pick(self.text, if !self.ordinary && self.routed { "n._ending=false;n._heard=n.value;" } else { "n._ending=false;n._heard=undefined;" }))),
-            ("settled", self.settled_value()),
+            ("settled", &self.settled_value()),
             ("commit", &commit),
             ("debt", &debt),
             ("settle", &settle),

@@ -1,6 +1,38 @@
 import {expect, test} from 'bun:test';
 import {join} from 'node:path';
+import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 import {once} from './differential.mjs';
+
+const table = `component App:
+  state log = ""
+  action note(what: string):
+    log = log + what
+  view:
+    column:
+      column role="table" aria-label="People" width=600:
+        row role="row" press=note("O") tabindex=0 height=60 gap=40 testId="ada":
+          row role="cell" width=300 height=60:
+            text "Ada Lind"
+          row role="cell" width=100:
+            button "Role" press=note("R")
+        row role="row" press=note("G") tabindex=0 height=60 user-select="none":
+          text "Grace"
+      text log testId="log"
+`;
+// Drags the pointer over the element's text.
+async function select(page, locator, part = 1) {
+  const {x, y, width, height} = await locator.evaluate(node => {
+    const words = document.createRange();
+    words.selectNodeContents(node);
+    return words.getBoundingClientRect().toJSON();
+  });
+  await page.mouse.move(x + 1, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width * part / 2, y + height / 2);
+  await page.mouse.move(x + width * part - 1, y + height / 2);
+  await page.mouse.up();
+  return page.evaluate(() => String(getSelection()));
+}
 
 const widgets = `component App:
   state log = ""
@@ -124,6 +156,47 @@ export function registerPressRoles(publish, visit, build) {
       });
     });
   }
+  for (const [engine, dev] of [['chromium', false], ['chromium', true], ['firefox', false], ['webkit', false]]) test(`a drag that selects text in a row is not one of its widget presses in ${engine} (dev=${dev})`, async () => {
+    const html = publish(`widget-selection-${engine}-${dev}`, table, dev);
+    const host = engine === 'chromium' ? undefined : await suiteBrowser(engine);
+    const check = async (page, url) => {
+      await page.goto(url.href);
+      const heard = async text => {
+        const log = page.getByTestId('log');
+        await log.filter({hasText: new RegExp('^' + text + '$')}).waitFor({timeout: 2000});
+      };
+      const name = page.getByText('Ada Lind'), row = page.getByTestId('ada');
+      const part = await select(page, name, .6);
+      expect(part).not.toBe('');
+      expect('Ada Lind').toContain(part);
+      // The release beside the text is a click on the row itself.
+      expect(await select(page, name, 1.4)).toContain('Ada');
+      await page.getByRole('button', {name: 'Role'}).click();
+      await heard('R');
+      await row.press('Enter');
+      await heard('RO');
+      await name.click();
+      await heard('ROO');
+      // Quick clicks select a word and then the paragraph.
+      await name.click({clickCount: 3});
+      await heard('ROOOOO');
+      await page.evaluate(() => getSelection().selectAllChildren(document.body));
+      await page.getByText('Grace').click();
+      await heard('ROOOOOG');
+    };
+    try {
+      await visit(html, check, undefined, host);
+      if (!host && !dev) for (const [from, to] of [
+        ['selects=true', 'selects=false'], ['if(selects&&', 'if('], ['e.detail===1&&', ''],
+      ]) {
+        const seeded = visit(once(html, from, to), check);
+        expect(await seeded.then(() => 'accepted', () => 'refused'), from).toBe('refused');
+      }
+    } finally {
+      await host?.close();
+    }
+  }, 60000);
+
   test('widget presses come before app shortcuts', async () => {
     const {result, out} = build('press-shortcuts', `component App:
   state log = ""
@@ -159,6 +232,7 @@ export function registerPressRoles(publish, visit, build) {
       for (const host of await page.locator('body > div').all()) {
         await host.getByText('Open', {exact:true}).press('Enter');
         await host.getByRole('button', {name:'Add'}).press('Space');
+        expect(await select(page, host.getByText('Apple'))).toContain('A');
       }
       expect(await page.getByTestId('log').allTextContents()).toEqual(['HT0','HT0']);
     }, path => path === '/index.js' ? new Response(Bun.file(join(out, path))) : undefined);
@@ -221,6 +295,7 @@ ${shared ? '      button "Go" press=visit\n      text top(nav).name\n' : ''}${pa
     await visit(await Bun.file(join(out,'index.html')).text(), async (page, url) => {
       await page.goto(url.href, {waitUntil:'commit'});
       await pressLocked(page);
+      expect(await select(page, page.getByText('▸'))).toBe('▸');
       await page.getByText('▸').click();
       loaded.resolve();
       await page.waitForLoadState();

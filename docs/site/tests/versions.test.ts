@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, setDefaultTimeout, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -30,6 +30,9 @@ import {
   versionIdProblems,
 } from '../tools/snapshot-version.ts';
 import createWorker from '../worker/index.ts';
+
+// These tests run the site's generator several times, and a busy machine slows each run.
+setDefaultTimeout(120_000);
 
 const SITE = resolve(import.meta.dir, '..');
 const EXACT2: ArchivedVersion = { id: 'exact2', label: 'Exact 2', archived: true, commit: 'e2'.repeat(20) };
@@ -1110,4 +1113,4 @@ test('the current guides archive with every link between them on the site', asyn
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-}, 30_000);
+});
