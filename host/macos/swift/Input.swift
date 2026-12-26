@@ -259,14 +259,18 @@ extension SessionView {
     super.keyUp(with: event)
   }
 
+  func keyListener(_ id: UInt32, in snapshot: Snapshot, modalOpen: Bool) -> ExactSceneNode? {
+    guard let node = snapshot.node(id),
+      node.flags & (SceneFlag.fieldKey | SceneFlag.disabled) == SceneFlag.fieldKey,
+      !snapshot.inert(id), !modalOpen || isInsideOpenAppDialog(self, id, snapshot)
+    else { return nil }
+    return node
+  }
+
   private func keyListener(in snapshot: Snapshot, modalOpen: Bool) -> ExactSceneNode? {
     guard !keyListeners.order.isEmpty else { return nil }
     func eligible(_ id: UInt32) -> ExactSceneNode? {
-      guard let node = snapshot.node(id),
-        node.flags & (SceneFlag.fieldKey | SceneFlag.disabled) == SceneFlag.fieldKey,
-        !snapshot.inert(id), !modalOpen || isInsideOpenAppDialog(self, id, snapshot)
-      else { return nil }
-      return node
+      keyListener(id, in: snapshot, modalOpen: modalOpen)
     }
     // Native superviews skip unpainted groups. Resolve focus once, then follow the scene.
     var current = activeFocusedMacNodeId()

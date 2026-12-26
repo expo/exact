@@ -427,8 +427,9 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.select_control, "swift/Select");
     sources.swift(hooks.slider, "swift/Slider");
     sources.swift(hooks.stepper, "swift/Stepper");
-    hooks.slider_text =
-        (hooks.slider || hooks.stepper) && (reloadable || exact_core_plan::needs_slider_text(plan));
+    hooks.slider_text = (reloadable && (hooks.slider || hooks.stepper))
+        || exact_core_plan::needs_slider_text(plan)
+        || exact_core_plan::own_spinbutton(plan);
     hooks.slider_neutral = hooks.slider && (reloadable || exact_core_plan::slider_neutral(plan));
     sources.swift(hooks.switch_control, "swift/Switch");
     sources.swift(hooks.switch_control, "controls/SwitchSurround");

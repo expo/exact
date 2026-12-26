@@ -116,7 +116,7 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
     let acc_path = tmp.path().join("Accessibility.swift");
     let harness_path = tmp.path().join("Harness.swift");
     let bin = tmp.path().join("access_obs_fix");
-    let separator = repo_root().join("apple/swift/Separator.swift");
+    let separator = repo_root().join("apple/accessibility/Separator.swift");
     let identifiers = repo_root().join("apple/swift/NoTestIdentifiers.swift");
 
     fs::write(&obs_path, &obs_src).unwrap();

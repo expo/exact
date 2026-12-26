@@ -413,6 +413,25 @@ fn a_focus_command_for_a_box_needs_the_command_drain() {
 }
 
 #[test]
+fn a_box_that_voiceover_adjusts_keeps_its_keys() {
+    for (role, base) in [("spinbutton", "KeyBox"), ("separator", "PlatformBox")] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state n = 1
+  action adjust(key: string):
+    n = key == "ArrowUp" ? n + 1 : n - 1
+  view:
+    box role="{role}" tabindex=0 keydown=adjust aria-label="Boxes" aria-valuenow=n
+"#
+        ))
+        .unwrap();
+        let bindings = host_without("").emit(&plan).unwrap();
+        let alias = format!("typealias SeparatorBase = {base}\n");
+        assert!(bindings.swift.contains(&alias), "{role}");
+    }
+}
+
+#[test]
 fn a_reveal_that_names_an_action_brings_the_way_its_answer_takes() {
     let source = |then: &str| {
         let plan = format!(

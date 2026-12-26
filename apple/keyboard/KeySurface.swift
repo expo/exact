@@ -97,7 +97,7 @@ extension UIKey {
   }
 }
 
-final class KeyBox: PlatformBox, KeySurface {
+class KeyBox: PlatformBox, KeySurface {
   private(set) lazy var keys = SurfaceKeys(self)
 
   override var canBecomeFirstResponder: Bool { keys.enabled }
