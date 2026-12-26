@@ -122,24 +122,6 @@ fn readable<M: Mode>(d: &GraphicsQueue<M>, surface: u32) -> bool {
     d.surfaces[&surface].account().unwrap().readable
 }
 
-#[test]
-fn android_platform_enables_the_surface_extension_and_its_own() {
-    assert_eq!(
-        SurfacePlatform::Android.extensions(),
-        [c"VK_KHR_surface", c"VK_KHR_android_surface"]
-    );
-    let others = [
-        SurfacePlatform::Headless,
-        SurfacePlatform::Xlib,
-        SurfacePlatform::Wayland,
-    ];
-    for other in others {
-        let [surface, own] = other.extensions();
-        assert_eq!(surface, c"VK_KHR_surface");
-        assert_ne!(own, c"VK_KHR_android_surface", "{other:?}");
-    }
-}
-
 fn refused_by_the_loader(platform: SurfacePlatform) {
     let opened = VulkanDevice::with_surfaces(Capabilities::default(), false, platform);
     let reason = opened
@@ -155,15 +137,18 @@ fn refused_by_the_loader(platform: SurfacePlatform) {
 /// requires, on every platform, and a list that lacks another platform's refuses nothing.
 #[test]
 fn a_missing_window_system_extension_is_named_on_every_platform() {
+    use SurfacePlatform::*;
     let all = [
-        SurfacePlatform::Headless,
-        SurfacePlatform::Xlib,
-        SurfacePlatform::Wayland,
-        SurfacePlatform::Android,
+        (Headless, c"VK_EXT_headless_surface"),
+        (Xlib, c"VK_KHR_xlib_surface"),
+        (Wayland, c"VK_KHR_wayland_surface"),
+        (Android, c"VK_KHR_android_surface"),
+        #[cfg(feature = "win32-window")]
+        (Win32, c"VK_KHR_win32_surface"),
     ];
-    let every: Vec<_> = all.iter().flat_map(|p| p.extensions()).collect();
-    for platform in all {
-        let required = platform.extensions();
+    for (platform, own) in all {
+        let required = [c"VK_KHR_surface", own];
+        assert_eq!(platform.extensions(), required);
         for absent in required {
             let reason = platform.listed(|name| name != absent).unwrap_err();
             let named = |name: &std::ffi::CStr| {
@@ -171,8 +156,12 @@ fn a_missing_window_system_extension_is_named_on_every_platform() {
             };
             assert!(named(absent) && reason.contains("; fix: "), "{reason}");
             assert!(reason.contains(&format!("SurfacePlatform::{platform:?} ")));
-            let others = every.iter().filter(|name| **name != absent);
-            assert_eq!(others.filter(|name| named(name)).count(), 0, "{reason}");
+            for name in [c"VK_KHR_surface"]
+                .into_iter()
+                .chain(all.map(|(_, name)| name))
+            {
+                assert_eq!(named(name), name == absent, "{reason}");
+            }
         }
         assert_eq!(platform.listed(|name| required.contains(&name)), Ok(()));
     }

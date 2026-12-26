@@ -15,6 +15,9 @@ pub enum SurfacePlatform {
     /// (LLP 1187.001 B1). The member exists on every host. Where the loader does not list
     /// `VK_KHR_android_surface` the device is refused with that name, as for any platform.
     Android,
+    #[cfg(feature = "win32-window")]
+    /// An sRGB desktop window. Its thread owns the window, queue and message pump.
+    Win32,
 }
 
 impl SurfacePlatform {
@@ -41,6 +44,8 @@ impl SurfacePlatform {
             Self::Headless => ash::ext::headless_surface::NAME,
             Self::Xlib => ash::khr::xlib_surface::NAME,
             Self::Wayland => ash::khr::wayland_surface::NAME,
+            #[cfg(feature = "win32-window")]
+            Self::Win32 => ash::khr::win32_surface::NAME,
             Self::Android => ash::khr::android_surface::NAME,
         }
     }
@@ -50,8 +55,8 @@ impl SurfacePlatform {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Attachment {
     ExactFormat,
-    /// An owned desktop window, which only the Linux host attaches.
-    #[cfg(target_os = "linux")]
+    /// An owned desktop window. Its swapchain may need channel conversion.
+    #[cfg(any(target_os = "linux", all(windows, feature = "win32-window")))]
     Window,
     Renewal,
 }

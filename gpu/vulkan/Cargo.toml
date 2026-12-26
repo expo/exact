@@ -10,7 +10,12 @@ gpu-allocator = { version = "0.28", default-features = false, features = ["std",
 exact-gpu-device = { path = "../device" }
 exact-gpu-manifest = { path = "../manifest" }
 
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", optional = true, features = ["Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_System_LibraryLoader"] }
+raw-window-handle = { version = "0.6", optional = true }
+
 [features]
+win32-window = ["dep:windows", "dep:raw-window-handle"]
 readback-reuse = []
 runtime-creation = []
 borrowed-presentation = []
