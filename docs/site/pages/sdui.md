@@ -39,6 +39,9 @@ Put nothing secret in an artifact on the web or on Android.
 In the iOS and Android sheets an artifact has no cookies and no storage, and
 its scripts cannot reach into an `iframe` that it creates.
 
+With a version of Android System WebView that is too old to remove WebRTC, the
+Android sheet does not open the artifact. It asks for an update of WebView.
+
 The app declares the feed as a remote `X3RS` source:
 
 ```text
