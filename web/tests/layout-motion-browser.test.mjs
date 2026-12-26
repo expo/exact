@@ -143,9 +143,12 @@ const shell = `style Move:
 component App:
   state open = true
   state tall = false
+  state lower = false
   state picture = "/none.svg"
   action toggle:
     open = !open
+  action widen:
+    lower = !lower
   action grow:
     tall = !tall
   action load:
@@ -157,9 +160,24 @@ component App:
           button "Toggle" testId="toggle" press=toggle
           button "Grow" testId="grow" press=grow
           button "Load" testId="load" press=load
+          button "Widen" testId="widen" press=widen
         view class=Move testId="page" flex=1 height=(tall ? 900 : 200) background-color="#334455"
-      view class=Move testId="below" width=(open ? 240 : 72) height=20
+      view class=Move testId="below" width=(lower ? 240 : 72) height=20
       image picture testId="late" alt=""
+`;
+// A box in a scroller of its own, and one that gains a shadow on the way.
+const port = `style Move:
+  -exact-layout-transition="200ms linear"
+component App:
+  state wide = false
+  action toggle:
+    wide = !wide
+  view:
+    column:
+      button "Toggle" testId="toggle" press=toggle
+      scroll testId="port" width=400 height=100:
+        view class=Move testId="inside" width=(wide ? 300 : 100) height=40 background-color="#ccddee"
+      view class=Move testId="raised" width=(wide ? 300 : 100) height=60 background-color="#334455" box-shadow=(wide ? "0px 4px 12px 0px #000000" : "none") transition="box-shadow 200ms linear"
 `;
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="60"><rect width="50" height="60"/></svg>';
 
@@ -170,7 +188,7 @@ beforeAll(() => {
   const cli = webPublisher(process.env.EXACT_BIN);
   for (const [site, source, ...flags] of [['app', app], ['embed', app, '--embed'], ['list', list], ['extras', extras],
     ['scalar', scalar], ['routed', routed, '--embed', '--history', 'memory'], ['fragment', fragment, '--fragment', 'host'], ['sidebar', sidebar],
-    ['light', sidebar, '--embed'], ['shell', shell]]) {
+    ['light', sidebar, '--embed'], ['shell', shell], ['port', port]]) {
     writeFileSync(resolve(dir, 'app.contract'), source);
     const built = Bun.spawnSync([cli, '--static-web', 'build', dir, '--out', resolve(dir, site), ...flags], {cwd: root});
     const output = built.stdout.toString() + built.stderr.toString();
@@ -520,6 +538,8 @@ for (const engine of engines) {
     // The parent of the sidebar clips only the vertical axis. The box below has no such parent.
     await press(page, 'toggle');
     await at(page, 50);
+    expect(await flow()).toEqual([true, false, 1]);
+    await press(page, 'widen');
     expect(await flow()).toEqual([true, true, 2]);
     // The page now needs to scroll down, whichever box needed it first.
     await press(page, 'grow');
@@ -533,6 +553,23 @@ for (const engine of engines) {
     await page.evaluate(() => document.getAnimations().forEach(animation => animation.finish()));
     await page.waitForFunction(() => !document.querySelector('[inert]'));
     expect(await flow()).toEqual([false, false, 0]);
+    await page.close();
+  });
+
+  test(`${engine}: a scroller inside the page is held, and a shadow that appears is not scaled`, async () => {
+    const page = await open(await suiteBrowser(engine), 'port/', {viewport: {width: 900, height: 600}});
+    const held = () => page.evaluate(() => [getComputedStyle(document.querySelector('[data-testid=port]')).overflowY,
+      document.documentElement.getAnimations().length]);
+    const rest = await held();
+    await press(page, 'toggle');
+    await at(page, 100);
+    expect(await page.getByTestId('port').evaluate(node => [getComputedStyle(node).overflowY, node.getAnimations().length > 0])).toEqual(['hidden', true]);
+    const laid = id => page.getByTestId(id).evaluate(node => [node.previousElementSibling.offsetWidth, Math.round(node.previousElementSibling.getBoundingClientRect().width)]);
+    expect([await laid('inside'), await laid('raised')]).toEqual([[300, 200], [200, 200]]);
+    await page.evaluate(() => document.getAnimations().forEach(animation => animation.finish()));
+    await page.waitForFunction(() => !document.querySelector('[inert]'));
+    expect(await held()).toEqual(rest);
+    expect(rest[0]).toBe('auto');
     await page.close();
   });
 
