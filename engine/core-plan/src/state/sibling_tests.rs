@@ -1165,6 +1165,46 @@ component Shell(note: string):
 }
 
 #[test]
+fn a_component_with_two_roots_skips_the_list_beside_its_edited_label() {
+    let mut p = contract::compile_at_tier(
+        r#"component App:
+  state note = "a"
+  action edit:
+    note = note == "a" ? "b" : "a"
+  view:
+    column:
+      Entry(note=note)
+      if false:
+        Entry(note="unused")
+component Entry(note: string):
+  view:
+    column:
+      for i in range(20) key=i:
+        text `row ${i}`
+      text note testId="note"
+"#,
+        contract::ComponentTier::Frames,
+    )
+    .unwrap();
+    // The compiler shares only bodies with one root, so lift the label out of its column.
+    let body = p.component_def(exact_plan::ComponentDefsId(0)).arm;
+    let label = p.nodes.iter().rposition(|n| n.arm == Some(body)).unwrap();
+    p.nodes.to_mut()[label].parent = None;
+    let roots = p
+        .nodes
+        .iter()
+        .filter(|n| n.arm == Some(body) && n.parent.is_none());
+    assert_eq!(roots.count(), 2);
+    let mut sessions = pair(&p, FRAMES);
+    for text in ["b", "a"] {
+        let saved = action(&mut sessions, 0);
+        assert_eq!(saved, 21, "visited the column or its rows");
+        let note = sessions[0].target("note").unwrap();
+        assert_eq!(sessions[0].reader().get(note).unwrap().text, text);
+    }
+}
+
+#[test]
 fn tabbed_window_without_tab_props_preserves_sibling_reuse() {
     let mut p = contract::compile(
         r#"component App:

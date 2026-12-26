@@ -409,7 +409,10 @@ impl<G: Gate> Walk<'_, G> {
     ) -> Result<(), Trap> {
         let (forest, p) = (self.forest, self.p);
         let children = forest.tree.children(at);
-        let parts = scope.siblings();
+        // An empty arm must still retire the children it had before.
+        let parts = (!children.is_empty() || matches!(at, Group::Arm(_)))
+            .then(|| scope.siblings())
+            .flatten();
         let split = parts.is_some();
         if let (Group::Arm(_), Some((parts, _))) = (at, parts) {
             parts.enter_arm(&prefix);
