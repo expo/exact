@@ -114,6 +114,7 @@ export const sections: NavSection[] = [
           'cancel-a-thumbnail-read-when-its-key-changes': 'Key a read by size and URL, so resizing a window retires the old request and its late answer cannot replace the new one.',
           'implement-the-same-member-on-each-host': 'Find the entry file, libraries and resources each host reads, and link an Apple framework or an Android AAR.',
           'pin-swift-dependencies': 'Resolve the remote Swift packages of every module together, and commit the one Package.resolved file that iOS and macOS builds read.',
+          'give-a-module-a-server-address': 'Set the address in .env, read it in app.ts and hand it to the module, on the web, iOS, Android and macOS.',
           'reuse-a-swift-package-result': "Convert a Swift package's own type to the type Exact generates, and keep SQLiteData inside a static framework.",
           'build-for-a-phone': 'Build an unsigned IPA or a test-signed APK for a preview, and sign a development build for your own iPhone.',
           'build-a-widget': 'Give each host a native view with the same props and events, show a hosted page on iOS and fit an HTML note to its pane.',

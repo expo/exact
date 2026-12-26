@@ -132,6 +132,69 @@ iOS and macOS can turn a typed straight quote into a curly one and two hyphens i
 
 Set `inputmode` on an `input` to choose the on-screen keyboard: `"numeric"` for a number pad, `"decimal"` for a number pad with a decimal separator, `"tel"`, `"email"`, `"url"` or `"search"`. The value stays text, as typed. `type="email"`, `type="tel"` and `type="url"` choose their keyboard themselves. See the [number field recipe](../../@main/contract/reference/docs/recipes/number-field.md) for a number pad with a **Done** button.
 
+### Read an amount of money
+
+Keep the text as the person typed it, and the amount as a whole number of cents. `parseNumber` gives nothing for text that is not a number, so say that and do not take it as 0. Many number pads have a comma and no point, so read "12,50" as 12.50. Removing the comma would make it 1,250. "1,250" can mean two amounts, so refuse it. Show the amount that you read, so that the person can check it before saving.
+
+```contract
+fn cents(typed: string) -> number?:
+  let text = typed.trim().replaceAll(",", ".")
+  let point = text.indexOf(".")
+  let clear = (point < 0 || text.length - point <= 3) && !text.toLowerCase().includes("e")
+  let n = clear ? parseNumber(text) ?? 0 : 0
+  n > 0 ? some(round(n * 100)) : none
+
+fn money(cents: number) -> string = formatNumber(cents / 100, "currency", "USD")
+
+component App:
+  state typed = ""
+  state saved = 0
+  derive amount = cents(typed)
+  action type(v: string):
+    typed = v
+  action save:
+    match amount:
+      case some(n):
+        saved = n
+      case none:
+        focus("amount")
+  view:
+    column gap=8 padding=16:
+      input id="amount" value=typed input=type submit=save inputmode="decimal" placeholder="12.50" aria-label="Amount" aria-invalid=(typed != "" && amount == none) testId="amount"
+      if typed != "":
+        text (match amount { case some(n) => `Amount: ${money(n)}`, case none => "Write one amount, such as 12.50" }) role="status" testId="read"
+      button "Save" press=save disabled=(amount == none) testId="save"
+      text `Saved: ${money(saved)}` testId="saved"
+```
+
+This test types what a person might:
+
+```contract-test
+test "an amount is read as one sum or refused":
+  type "amount" "12,50"
+  expect text "read" == "Amount: $12.50"
+  tap "save"
+  expect text "saved" == "Saved: $12.50"
+  type "amount" " 1250 "
+  expect text "read" == "Amount: $1,250.00"
+  type "amount" ".5"
+  expect text "read" == "Amount: $0.50"
+  type "amount" "1,250"
+  expect text "read" == "Write one amount, such as 12.50"
+  type "amount" "1.234,56"
+  expect text "read" == "Write one amount, such as 12.50"
+  type "amount" "abc"
+  expect text "read" == "Write one amount, such as 12.50"
+  type "amount" "-5"
+  expect text "read" == "Write one amount, such as 12.50"
+  type "amount" "1e3"
+  expect text "read" == "Write one amount, such as 12.50"
+```
+
+- Send and store the cents. Sums of whole numbers stay exact, while `0.1 + 0.2` is not `0.3`.
+- Change the text only when the person leaves the field, if at all. A change while they type moves the caret.
+- For a budget that can be 0, write `n >= 0`. For a currency without cents, such as the yen, do not multiply by 100, and refuse a fraction.
+
 ## Edit a record field
 
 Use `bind=draft.front` on an input to edit one field of a record in the current component's state. For a reusable control, declare which prop supplies its value and which action accepts an edit. Both inputs below update the same draft.
@@ -403,7 +466,7 @@ These roles pass on every host: `alert`, `group`, `heading`, `list`, `listitem`,
 
 ## Accent colour on controls
 
-An `accent-color` on a control or on an element around it, or an `AccentColor` token in the app's [Forma design](forma.md), sets a control's accent colour. Some hosts keep the platform's accent on some controls, such as macOS on a switch or a slider. `exact check` warns `forma-unreachable` for each, but only for the hosts that the app ships: the keys under `host` in `app.json`.
+An `accent-color` on a control or on an element around it, or an `AccentColor` token in the app's [Forma design](forma.md), sets a control's accent colour. Some hosts keep the platform's accent on some controls, such as macOS on a switch or a slider. `exact check` warns `forma-unreachable` for each, but only for the hosts that the app ships: the keys under `host` in `app.json`. `exact check web`, or another command that names a host, warns only about that host.
 
 ```contract
 component App:
