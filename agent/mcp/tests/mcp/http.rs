@@ -478,7 +478,7 @@ fn seeded_http_listens_only_where_the_app_grants_it() {
     }
     for url in [
         "http://0.0.0.0:7391/mcp",
-        "http://192.168.1.2:7391/mcp",
+        "http://203.0.113.5:7391/mcp",
         "https://localhost:7391/mcp",
         "http://localhost:7391",
         "http://localhost/mcp",
