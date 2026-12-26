@@ -16,15 +16,30 @@ function motionTarget(id,key){
   const group=focusTargets.get(id),nodes=group&&(/*motion.targets*/);
   return nodes?.size===1?nodes.values().next().value:null;
 }
-// Notes what already moves before the patch.
+// Notes what already moves before the patch. The wait begins before the other commands, since a
+// focus command can run another update.
 function beginMotion(id,key,after){
-  const node=motionTarget(id,key);
-  return {id,after,node,held:node?elementMotions(node):[],own:node?._move};
+  const node=motionTarget(id,key),at=browserCommands.findLastIndex(([apply])=>apply===awaitMotion);
+  browserCommands.splice(at+1,0,[awaitMotion,{id,after,node,held:node?elementMotions(node):[],own:node?._move},key]);
+}
+let motionStarts=[];
+// Runs once the commands have closed what they close, or before the next update of the same task,
+// which can take the motions over.
+function startMotions(){
+  const starts=motionStarts;
+  if(!starts.length)return;
+  motionStarts=[];
+  // The layout script plays its part of the update now.
+  r.dispatchEvent(new CustomEvent('exact-still',{detail:false}));
+  for(const start of starts)start();
 }
 function awaitMotion({id,after,node:before,held,own},key){
-  const nodes=new Set([before,motionTarget(id,key)].filter(Boolean));
-  // The scripts that play layout changes and exits start in the microtasks before this one.
-  queueMicrotask(()=>{
+  const target=motionTarget(id,key);
+  // The page that this update opened has an element of its own. One that the update removed can
+  // still play its exit.
+  const nodes=new Set((target&&before?.isConnected?[target]:[before,target]).filter(Boolean));
+  if(!motionStarts.length)queueMicrotask(startMotions);
+  motionStarts.push(()=>{
     const motions=[...nodes].flatMap(elementMotions).filter(a=>!held.includes(a));
     const ends=[...nodes].map(node=>node._move).filter(end=>end&&end!==own);
     const wait={nodes,motions,names:new Set(motions.map(a=>a.transitionProperty).filter(Boolean))};

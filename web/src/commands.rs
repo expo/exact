@@ -521,9 +521,7 @@ pub(crate) fn lower_result(
     }
     let after = result_action(plan, action, held, run);
     let key = row_key(site.is_some());
-    Ok(format!(
-        "browserCommands.push([awaitMotion,beginMotion({id},{key},{after}),{key}]);"
-    ))
+    Ok(format!("beginMotion({id},{key},{after});"))
 }
 
 /// Whether the browser can refuse this command outside a press.
@@ -1316,6 +1314,7 @@ pub(crate) fn wire(
         let glides = selection.scrolls && plan.strings.iter().any(|s| s == "smooth");
         let turn = select_template(&turn, "glides", glides);
         let turn = select_template(&turn, "commit-blur", plan.facts.route_blur.get());
+        let turn = select_template(&turn, "ends", selection.motion_end);
         // The transitions that an update started end before a command measures the page. What a
         // blur changed shows in the patch of the outer turn, which ends them.
         script.push_str(&select_template(&turn, "still", selection.still));

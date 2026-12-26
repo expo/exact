@@ -118,6 +118,7 @@ The web runs it. For the other hosts `exact check` refuses it (`command.motion.t
 - It does not wait for an animation without an end, for a motion that was already under way, or for another element.
 - If nothing plays, `advance` runs right after the action. That is so when no value changes, when no element or more than one has the `id`, after `motion(transition="none")`, and for a motion that Reduce Motion leaves out.
 - If a later action turns the motion around or replaces it, `advance` never runs. Above, that is a press of Undo before the card is gone.
+- If the action opens a page that has an element with the `id`, it waits for that one and not for the one on the page it came from.
 - `then=` can give the action values, as in `then=advance(card.id)`. They are the values at the time of the call.
 - An action cannot name itself. To repeat a motion, use `keyframes` with `infinite`.
 

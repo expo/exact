@@ -22,6 +22,7 @@ component App:
   state graded = false
   state ticks = 0
   state wide = false
+  state size = 300
   state spun = false
   state shown = true
   state cards = ["a"]
@@ -53,6 +54,12 @@ component App:
     motion("panel", then=advance("widened"))
   action turn:
     wide = !wide
+  action widenAndFocus:
+    wide = true
+    focus("field")
+    motion("panel", then=advance("focused"))
+  action narrow:
+    size = 200
   action drop:
     shown = false
     motion("leaving", then=advance("left"))
@@ -77,6 +84,8 @@ component App:
       button "Tick" testId="tick" press=tick
       button "Widen" testId="widen" press=widen
       button "Turn" testId="turn" press=turn
+      button "Widen and focus" testId="widen-and-focus" press=widenAndFocus
+      input id="field" aria-label="Field" value="" focus=narrow
       button "Drop" testId="drop" press=drop
       button "Restore" testId="restore" press=restore
       button "Enter" testId="enter" press=enter
@@ -86,7 +95,7 @@ component App:
       text log testId="log"
       text \`\${ticks}\`
       box id="card" width=40 height=40 background-color="#334455" opacity=(graded ? 0.5 : 1) translate=(graded ? "90px 0px" : "0px 0px") rotate=(spun ? "90deg" : "0deg") transition="opacity 200ms linear, translate -exact-spring(200, 20, 1), rotate 900ms linear" animation=(graded ? "pulse 1s linear infinite" : "none")
-      box id="panel" width=(wide ? 300 : 100) height=20 background-color="#cc0000" -exact-layout-transition="400ms linear"
+      box id="panel" width=(wide ? size : 100) height=20 background-color="#cc0000" -exact-layout-transition="400ms linear"
       if shown:
         box id="leaving" width=40 height=20 background-color="#00aa00" -exact-exit-animation="leave 300ms linear"
       for card in cards key=card:
@@ -106,29 +115,57 @@ component Row(name: string, remove: action(string), report: action(string)):
       box id="row" width=40 height=20 background-color="#aa00aa" -exact-exit-animation="leave 300ms linear"
       button "Remove" testId=\`remove-\${name}\` press=go
 `;
+// Both pages of a split show a card, and the list's moves for longer.
+const split = `routes nav:
+  home "/" render=build:
+    about "/about" render=build
+  notfound render=build
+component App:
+  state log = ""
+  state graded = false
+  action advance:
+    log = "opened"
+  action open:
+    graded = true
+    nav = push(nav, "/about")
+    motion("card", then=advance)
+  view:
+    main navigationKey=\`\${top(nav).id}\`:
+      text log testId="log"
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "home":
+          column navigationKey=\`\${visit.id}\` navigationSplit=280:
+            box id="card" width=40 height=40 opacity=(graded ? 0.5 : 1) transition="opacity 300ms linear"
+            button "Open" testId="open" press=open
+        if visit.name == "about":
+          column navigationKey=\`\${visit.id}\`:
+            box id="card" width=40 height=40
+`;
 
 const dir = mkdtempSync(resolve(tmpdir(), 'exact-motion-end-'));
-let server;
+let servers = {};
 beforeAll(() => {
   writeFileSync(resolve(dir, 'app.json'), '{"app":{"id":"dev.exact.test.motion-end","name":"MotionEnd"},"host":{"web":{}}}');
-  writeFileSync(resolve(dir, 'app.contract'), deck);
-  const built = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', dir, '--out', resolve(dir, 'out')], {cwd: root});
-  expect(built.exitCode, built.stdout.toString() + built.stderr.toString()).toBe(0);
-  server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
+  for (const [name, source] of Object.entries({deck, split})) {
+    writeFileSync(resolve(dir, 'app.contract'), source);
+    const built = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', dir, '--out', resolve(dir, name)], {cwd: root});
+    expect(built.exitCode, built.stdout.toString() + built.stderr.toString()).toBe(0);
+  }
+  servers = Object.fromEntries(['deck', 'split'].map(name => [name, Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
     const {pathname} = new URL(request.url);
-    const file = Bun.file(resolve(dir, 'out' + (pathname === '/' ? '/index.html' : pathname)));
+    const file = Bun.file(resolve(dir, name + (pathname === '/' ? '/index.html' : pathname)));
     return await file.exists() ? new Response(file) : new Response(null, {status: 404});
-  }});
+  }})]));
 }, 60000);
 afterAll(() => {
-  server?.stop(true);
+  for (const server of Object.values(servers)) server.stop(true);
   rmSync(dir, {recursive: true, force: true});
 });
 
-async function open(engine, options) {
+async function open(engine, options, app = 'deck') {
   const page = await (await suiteBrowser(engine)).newPage(options);
   page.on('pageerror', error => { throw error; });
-  await page.goto(server.url.href);
+  await page.goto(servers[app].url.href);
   await page.evaluate(() => {
     const kind = a => a.transitionProperty ?? a.animationName ?? (a.id || 'exit');
     // The finite motions on the page, each held until the test ends it.
@@ -207,6 +244,35 @@ for (const engine of (process.env.EXACT_MOTION_END_ENGINES ?? 'chromium,firefox'
     await press(page, 'grade');
     await end(page);
     expect(await log(page)).toBe('graded3');
+    await page.close();
+  });
+
+  test(`${engine}: an update takes over a motion that began in the same task`, async () => {
+    const page = await open(engine);
+    // The second press starts from the place where the first left the box.
+    for (const [ids, after] of [
+      [['widen', 'widen', 'widen'], 'widened'],
+      [['grade', 'undo'], 'widened'],
+      [['widen', 'turn'], 'widened'],
+    ]) {
+      await press(page, ...ids);
+      await end(page);
+      expect(await log(page), ids.join()).toBe(after);
+    }
+    await press(page, 'turn');
+    await end(page);
+    // The field moves the box as it takes the focus, before the action has named its motion.
+    expect(await press(page, 'widen-and-focus')).toEqual(['exact-move']);
+    await end(page);
+    expect(await page.locator('#panel').evaluate(panel => panel.offsetWidth)).toBe(200);
+    expect(await log(page)).toBe('widened');
+    await page.close();
+  });
+
+  test(`${engine}: an update that opens a page waits for the element there`, async () => {
+    const page = await open(engine, {}, 'split');
+    expect(await press(page, 'open')).toEqual(['opacity']);
+    expect(await log(page)).toBe('opened');
     await page.close();
   });
 
