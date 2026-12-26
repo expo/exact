@@ -8,27 +8,32 @@ fn send() -> impl FnMut(f64, &str, &[Value]) -> Vec<Op> {
     let mut voices = Voices::default();
     move |now, name, args| {
         let mut out = vec![];
-        voices.apply(b.plan(), now, name, args, &mut out);
+        voices.apply(b.plan(), now, None, name, args, &mut out);
         out
     }
 }
 
-#[test]
-fn only_committed_sounds_leave_the_engine_once_in_order() {
-    use crate::failure_tests::{Host, Op as Input};
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../semantics/corpus/actions/play-sound.contract");
-    let plan = contract::compile_path(&path).unwrap();
+/// A host that plays sounds.
+fn sounding(plan: &Plan) -> crate::failure_tests::Host {
     let host = crate::failure_tests::test_host(DEFAULT_VIEWPORT);
     let links = Links {
         native: Some(&exact_core_plan::native_tables::NativeTables::COMMAND_OBSERVER),
         ..exact_core_link::dynamic(host.column)
     };
-    let mut h = Host {
-        engine: CoreEngine::selected(&plan, 7, host, links).unwrap(),
+    crate::failure_tests::Host {
+        engine: CoreEngine::selected(plan, 7, host, links).unwrap(),
         scene: Default::default(),
         last: None,
-    };
+    }
+}
+
+#[test]
+fn only_committed_sounds_leave_the_engine_once_in_order() {
+    use crate::failure_tests::Op as Input;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../semantics/corpus/actions/play-sound.contract");
+    let plan = contract::compile_path(&path).unwrap();
+    let mut h = sounding(&plan);
     let mut voices = Voices::default();
     for input in [Input::Open("/"), Input::Present, Input::Press("broken")] {
         h.apply(&input);
@@ -65,6 +70,75 @@ fn only_committed_sounds_leave_the_engine_once_in_order() {
 }
 
 #[test]
+fn a_loop_ends_with_the_page_that_started_it() {
+    use crate::failure_tests::Op as Input;
+    const APP: &str = r#"sound "assets/tick.wav"
+routes nav:
+  home "/":
+    song "/song"
+    more "/more" modal
+component App:
+  action loop:
+    playSound("assets/tick.wav", loop=true)
+  action once:
+    playSound("assets/tick.wav")
+  action open(path: string):
+    nav = push(nav, path)
+  action leave:
+    nav = back(nav)
+  view:
+    main navigationBack="leave":
+      button "Loop" press=loop testId="loop"
+      button "Once" press=once testId="once"
+      button "Song" press=open("/song") testId="song"
+      button "More" press=open("/more") testId="more"
+      button "Back" press=leave testId="back"
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let tick = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../semantics/corpus/actions/assets/tick.wav");
+    std::fs::create_dir(dir.path().join("assets")).unwrap();
+    std::fs::copy(tick, dir.path().join("assets/tick.wav")).unwrap();
+    std::fs::write(dir.path().join("app.contract"), APP).unwrap();
+    let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
+    let mut h = sounding(&plan);
+    h.apply(&Input::Open("/"));
+    h.apply(&Input::Present);
+    let mut voices = Voices::default();
+    let mut run = |inputs: &[&'static str]| {
+        let mut ops = vec![];
+        for &input in inputs {
+            h.apply(&Input::Press(input));
+            h.apply(&Input::Present);
+            ops.extend(
+                h.engine
+                    .take_sounds(&mut voices)
+                    .into_iter()
+                    .map(|op| match op {
+                        Play { id, looped, .. } => (id, Some(looped)),
+                        End { id, .. } => (id, None),
+                        op => panic!("{op:?}"),
+                    }),
+            );
+        }
+        ops
+    };
+    // A short sound goes on when its page is left.
+    assert_eq!(run(&["loop", "once"]), [(1, Some(true)), (2, Some(false))]);
+    assert_eq!(run(&["song"]), [(1, None)]);
+    // The page beneath a modal is still there. What the modal started ends with it.
+    assert_eq!(
+        run(&["loop", "more", "loop"]),
+        [(3, Some(true)), (4, Some(true))]
+    );
+    assert_eq!(run(&["back"]), [(4, None)]);
+    // A modal can push a page of its own, and stays where it is.
+    assert_eq!(run(&["more", "song"]), []);
+    assert_eq!(run(&["back", "back"]), []);
+    assert_eq!(run(&["back"]), [(3, None)]);
+}
+
+#[test]
 fn reloading_the_plan_keeps_voices_until_session_end() {
     let mut voices = Voices::default();
     let mut ops = vec![];
@@ -74,6 +148,7 @@ fn reloading_the_plan_keeps_voices_until_session_end() {
         voices.apply(
             old.plan(),
             0.,
+            None,
             "playSound",
             &[Value::str("a"), N(t)],
             &mut ops,
@@ -84,6 +159,7 @@ fn reloading_the_plan_keeps_voices_until_session_end() {
     voices.apply(
         new.plan(),
         10.,
+        None,
         "setSounds",
         &[Value::NONE, N(0.)],
         &mut ops,
@@ -127,7 +203,8 @@ fn clock_bounds_and_bad_values() {
             at: 30.,
             gain: 1.,
             rate: 4.,
-            pan: -1.
+            pan: -1.,
+            looped: false,
         }]
     );
     assert!(matches!(
@@ -196,6 +273,7 @@ fn capacity_and_groups_match_the_shared_table() {
     fn value(json: &serde_json::Value) -> Value {
         match json {
             serde_json::Value::Null => Value::NONE,
+            serde_json::Value::Bool(b) => Value::Bool(*b),
             serde_json::Value::String(s) if s == "NaN" => N(f64::NAN),
             serde_json::Value::String(s) => Value::str(s),
             serde_json::Value::Array(hits) => Value::list(
