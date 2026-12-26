@@ -241,9 +241,9 @@ fn a_widget_is_checked_for_the_iphone_and_other_hosts_name_the_build_that_has_it
             "widgets": [{"kind": "next", "component": "Next", "props": "NextProps", "refresh": "next",
                 "families": ["systemSmall"], "preview": {"set": "Set 1"}}]}"#,
     );
-    let source = |view: &str| {
+    let source = |next: &str, view: &str| {
         let text = format!(
-            "component Gym\n  view\n    text \"Gym\"\ntype NextProps = {{ set: string }}\ncomponent Next\n  props\n    set: string\n  view\n    {view}\n"
+            "type NextProps = {{ set: string }}\ncomponent Gym\n  state set = \"Set 1\"\n  {next}\n  view\n    text set\ncomponent Next\n  props\n    set: string\n  view\n    {view}\n"
         );
         write("app.contract", &text);
     };
@@ -251,8 +251,10 @@ fn a_widget_is_checked_for_the_iphone_and_other_hosts_name_the_build_that_has_it
         let args: Vec<_> = cmd.split_whitespace().map(str::to_string).collect();
         crate::run(&args, app.path()).findings
     };
-    source("text set");
-    assert!(run("check ios --strict").is_empty());
+    let next = "derive next = [{ date: 0, props: { set: set } }]";
+    source(next, "text set");
+    let findings = run("check ios --strict");
+    assert!(findings.is_empty(), "{findings:?}");
     for (cmd, said) in [
         (
             "check android",
@@ -271,12 +273,26 @@ fn a_widget_is_checked_for_the_iphone_and_other_hosts_name_the_build_that_has_it
         let named = findings.iter().any(|f| f.message.contains(said));
         assert!(named, "{cmd}: {findings:?}");
     }
-    source("video \"set.mp4\"");
+    for (next, said) in [
+        ("derive other = 1", "it shows only the app's name"),
+        (
+            "derive next = set",
+            "`{ date: number, props: NextProps }[]`",
+        ),
+    ] {
+        source(next, "text set");
+        let findings = run("check ios");
+        assert!(
+            matches!(&findings[..], [one] if one.message.contains(said)),
+            "{next}: {findings:?}"
+        );
+    }
+    source(next, "video \"set.mp4\"");
     let findings = run("check ios");
     let range = findings[0].range.as_ref().unwrap();
     assert_eq!(
         (range.file.as_str(), range.line),
-        ("app.contract", 9),
+        ("app.contract", 12),
         "{findings:?}"
     );
 }
