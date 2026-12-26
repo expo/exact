@@ -24,6 +24,8 @@ mod links;
 
 #[path = "jvm/app_files.rs"]
 mod app_files;
+#[path = "jvm/app_http.rs"]
+mod app_http;
 #[path = "jvm/pan.rs"]
 mod pan;
 
