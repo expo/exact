@@ -13,6 +13,8 @@ paths = [
   "modules/packages/auth-session/web",
   "modules/packages/background/web",
   "modules/packages/clipboard/web",
+  "modules/packages/contacts/web",
+  "modules/packages/contacts/tests/invite",
   "modules/packages/device/web",
   "modules/packages/device/tests/reconnect",
   "modules/packages/in-app-browser/web",
