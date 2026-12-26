@@ -693,3 +693,45 @@ ${inner === tap ? '  action tap:\n    presses = presses + 10\n' : ''}  view:
     expect(await button.textContent()).toBe('2 presses, 2 drags');
   });
 }, 60000);
+
+for (const [name, outer, clauses] of [
+  ['around a button', true, 'swipe(both, knee=64, cancel-press=knee)'],
+  ['on a button', false, 'tap(taps=2); swipe(both, cancel-press=knee, knee=25%)'],
+]) {
+  test('a swipe ' + name + ' with cancel-press=knee takes the press at its knee', async () => {
+    const swipe = ` gesture="${clauses}"` + ' swipeleft=grade("Again") swiperight=grade("Good")';
+    await withPhoto(`component App:
+  state log = "-"
+  action show:
+    log = log + " Answer"
+  action grade(value: string):
+    log = log + " " + value
+  view:
+    column padding-left=100:
+      box width=300 height=120${outer ? swipe : ''}:
+        button "Show answer" press=show width=300 height=120${outer ? '' : swipe}
+      text log testId="log"
+`, async (page, card) => {
+      const {x, y} = await card.boundingBox();
+      let log = '-';
+      // The drag counts from its first move past 4 px, which is 5 px on either side.
+      for (const [way, added] of [
+        [[], ' Answer'],
+        [[5, 45], ' Answer'],
+        [[5, 95, 25], ''],
+        [[-5, -95, -5], ''],
+        [[5, 95], ' Good'],
+        [[-5, -95], ' Again'],
+        [[], ' Answer'],
+      ]) {
+        await page.mouse.move(x + 150, y + 60);
+        await page.mouse.down();
+        for (const at of way) await page.mouse.move(x + 150 + at, y + 60);
+        await page.mouse.up();
+        log += added;
+        expect(await page.getByTestId('log').textContent(), way.join()).toBe(log);
+        await card.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+      }
+    });
+  }, 60000);
+}

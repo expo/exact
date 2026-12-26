@@ -937,6 +937,47 @@ pub fn percent_knees(plan: &Plan) -> bool {
     })
 }
 
+/// The admission key of `cancel-press` in a gesture.
+pub const CANCEL_PRESS: &str = "prop.gesture.cancel-press";
+
+/// Whether `text` is a gesture, or a piece of one, with `cancel-press=`.
+pub fn cancels_presses(text: &str) -> bool {
+    text.split("cancel-press")
+        .skip(1)
+        .any(|rest| rest.trim_start().starts_with('='))
+}
+
+/// Report the site of each gesture with `cancel-press`, or `None` when its text comes from a
+/// value elsewhere in the plan.
+#[cfg(not(exact_core_product))]
+pub(crate) fn cancel_press_sites(p: &Plan, mut report: impl FnMut(Option<crate::AdmissionSite>)) {
+    use exact_plan::bytecode::instructions_of;
+    if !p.strings.iter().any(cancels_presses) {
+        return;
+    }
+    let (mut named, mut gestures) = (false, false);
+    for (i, node) in p.nodes.iter().enumerate() {
+        let held = node.bindings.iter().find(|&id| {
+            let b = p.binding(id);
+            b.is_prop(PropId::Dataset)
+                && instructions_of(p.read_code_at(b.expr).0)
+                    .flatten()
+                    .any(|i| i.op == Opcode::Str && cancels_presses(p.str(StrId(i.args[0] as u32))))
+        });
+        if let Some(id) = held {
+            named = true;
+            report(Some(crate::AdmissionSite::NodeBinding(
+                NodesId(i as u32),
+                id,
+            )));
+        }
+        gestures |= may_have_gesture(p, &node);
+    }
+    if gestures && !named {
+        report(None);
+    }
+}
+
 /// Whether a clause of a checked gesture is a swipe.
 pub fn swipes(spec: &str) -> bool {
     spec.split(';')

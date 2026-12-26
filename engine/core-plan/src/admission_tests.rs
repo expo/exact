@@ -957,6 +957,62 @@ fn android_pan_needs_one_drag_owner() {
     }
 }
 
+#[test]
+fn a_native_host_refuses_a_swipe_that_cancels_a_press_at_its_knee() {
+    use AdmissionHost::*;
+    let refused = |gesture: &str, host| {
+        let source = format!(
+            r#"component App:
+  state n = 0
+  state held = "swipe(both, cancel-press=knee)"
+  action more:
+    n = n + 1
+  view:
+    column:
+      text "cancel-press"
+      column gesture="swipe(left)":
+        button "More" press=more
+      column gesture={gesture}
+"#
+        );
+        // An unread state still keeps its text in the plan.
+        let source = match gesture {
+            "held" => source,
+            _ => source.replace(", cancel-press=knee)\"\n  action", ")\"\n  action"),
+        };
+        let plan = contract::compile(&source).unwrap();
+        let mut sites = 0;
+        let gaps = DYNAMIC.admit_on(host, &plan, |at, key| {
+            let named = matches!(at, AdmissionSite::NodeBinding(..));
+            sites += usize::from(named && key == presentation::CANCEL_PRESS);
+        });
+        let count = gaps
+            .unwrap()
+            .missing
+            .get(presentation::CANCEL_PRESS)
+            .copied();
+        (count.unwrap_or(0), sites)
+    };
+    for host in [Gtk, UIKit, AppKit, AndroidCanvas, AndroidHybrid] {
+        for (gesture, expected) in [
+            (r#""swipe(both, knee=64)""#, (0, 0)),
+            (r#""swipe(both, cancel-press=knee)""#, (1, 1)),
+            (
+                r#"(n > 1 ? "swipe(left, cancel-press = knee)" : "pan")"#,
+                (1, 1),
+            ),
+            ("`swipe(both, cancel-press=knee, commit=${n})`", (1, 1)),
+            ("held", (1, 0)),
+        ] {
+            assert_eq!(refused(gesture, host), expected, "{} {gesture}", host as u8);
+        }
+    }
+    assert_eq!(
+        refused(r#""swipe(both, cancel-press=knee)""#, Portable),
+        (0, 0)
+    );
+}
+
 #[cfg(exact_native)]
 #[test]
 fn viewport_fit_can_follow_the_top_route_only_with_valid_results() {

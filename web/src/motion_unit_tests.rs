@@ -32,11 +32,12 @@ fn a_recognizer_edit_gets_a_new_wasm_target() -> std::io::Result<()> {
 }
 
 #[test]
-fn only_a_page_with_a_percent_knee_measures_its_elements() {
-    for (gesture, measures) in [
-        ("swipe(both, knee=25%, commit=200)", true),
-        ("swipe(both, knee=64, commit=200)", false),
-        ("pan(x)", false),
+fn a_page_measures_its_elements_or_ends_a_press_at_the_knee_only_when_it_says_so() {
+    for (gesture, measures, cancels) in [
+        ("swipe(both, knee=25%, commit=200)", true, false),
+        ("swipe(both, knee=64, commit=200)", false, false),
+        ("swipe(both, cancel-press=knee)", false, true),
+        ("pan(x)", false, false),
     ] {
         let source =
             format!("component App:\n  view:\n    box gesture=\"{gesture}\" width=\"50%\"\n");
@@ -44,6 +45,7 @@ fn only_a_page_with_a_percent_knee_measures_its_elements() {
         let motion = Motion::admit(&Plan::new(&plan), &mut Default::default());
         assert!(motion.surface);
         assert_eq!(motion.percent_knee, measures, "{gesture}");
+        assert_eq!(motion.cancel_press, cancels, "{gesture}");
     }
 }
 
