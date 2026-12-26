@@ -13,24 +13,39 @@ import AppKit
 
 /// The word that a selection event adds for a `TextRange`.
 @MainActor func macTextName(_ watch: MacSelectionWatch) -> String {
-  textName(watch.draft).map { " #" + RangeCommit.word($0) } ?? ""
+  textName(watch.draft).map { " " + RangeCommit.word($0) } ?? ""
+}
+
+/// The app receives the selection of the field that a selection action follows, also when a person
+/// presses the button in the page.
+@MainActor func addMacPressRange(_ host: SessionView, _ button: UInt32, to value: inout String) {
+  guard let editor = host.snapshot?.selectionEditor(before: button),
+    let field = appSearchField(host, editor) ?? host.views[editor]
+  else { return }
+  let area = (field as? SceneTextAreaScroll)?.documentView as? SceneTextAreaView
+  guard let draft = (area ?? field) as? MacTextDraft, let name = textName(draft) else { return }
+  let shown: NSTextView? = area ?? (field as? NSTextField)?.currentEditor() as? NSTextView
+  let range = shown.map(draft.sourceSelection) ?? draft.selectionWatch.saved ?? NSRange()
+  value += " \(RangeCommit.words(range, name))"
 }
 
 struct MacRangeCommits {
   private var pending: RangeCommit?
 
   @MainActor mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool {
-    RangeCommit.consume(&pending, kind, arg) { answer(host, $0.ticket, commit(host, $0)) }
+    RangeCommit.consume(&pending, kind, arg) {
+      Self.answer(host, $0.ticket, Self.commit(host, $0))
+    }
   }
 
-  @MainActor private func commit(_ host: SessionView, _ commit: RangeCommit) -> String {
+  @MainActor private static func commit(_ host: SessionView, _ commit: RangeCommit) -> String {
     guard !host.retired, let field = appSearchField(host, commit.node) ?? host.views[commit.node],
       let window = macInputWindow(host)
     else { return "stale" }
     let area = (field as? SceneTextAreaScroll)?.documentView as? SceneTextAreaView
     guard let draft = (area ?? field) as? MacTextDraft else { return "stale" }
     // The focus that a line needs would also end the composition of another field.
-    let composed = area ?? window.firstResponder as? NSTextView
+    let composed: NSTextView? = area ?? window.firstResponder as? NSTextView
     guard !draft.composition.active, composed?.hasMarkedText() != true else { return "composing" }
     let text = draft.draftText
     guard let name = textName(draft), name[...] == commit.name else { return "stale" }
@@ -50,7 +65,8 @@ struct MacRangeCommits {
         return "stale"
       }
     }
-    guard let editor = area ?? (field as? NSTextField)?.currentEditor() as? NSTextView,
+    let shown: NSTextView? = area ?? (field as? NSTextField)?.currentEditor() as? NSTextView
+    guard let editor = shown,
       let edit = commit.edit(
         text, selected: draft.sourceSelection(editor), singleLine: area == nil)
     else { return "readonly" }
@@ -59,7 +75,7 @@ struct MacRangeCommits {
   }
 
   /// The edit's own input event is on its way already. Try again while the host cannot post.
-  @MainActor private func answer(_ host: SessionView, _ ticket: UInt64, _ value: String) {
+  @MainActor private static func answer(_ host: SessionView, _ ticket: UInt64, _ value: String) {
     guard !host.retired, let session = host.session else { return }
     if let scene = host.snapshot, let root = scene.order.first, let node = scene.node(root) {
       let target = ExactSceneTarget(

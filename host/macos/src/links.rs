@@ -241,8 +241,10 @@ struct MacPasteHTML: Sendable {
 }
 "#] else "@inline(__always) func macFieldSettled(_ host: SessionView, _ node: ExactSceneNode) -> Bool { true }\n");
     }
+    swift_sources!(swift; selected.selection_actions || selected.archive_plan.text_ranges => [
+        include_str!("../../../apple/scene/ActionButtons.swift")
+    ]);
     swift_sources!(swift; selected.selection_actions => [
-        include_str!("../../../apple/scene/ActionButtons.swift"),
         include_str!("../swift/SelectionActions.swift")
     ]);
     crate::links_desktop::emit_selection(selected, &mut swift);
@@ -451,7 +453,9 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
             ];
             let taken = answers.into_iter().filter(|(linked, _)| *linked);
             let taken = taken
-                .map(|(_, kind)| format!(" && (queued || kind != SceneNativeEvent.{kind}.rawValue)"))
+                .map(|(_, kind)| {
+                    format!(" && (queued || kind != SceneNativeEvent.{kind}.rawValue)")
+                })
                 .collect::<String>();
             swift.push_str(&format!(
                 r#"func postAppNativeEventWithRequest(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ request: UInt64, _ value: String, _ snapshot: Snapshot, requireRun: Bool = false) -> Bool {{

@@ -12,7 +12,7 @@ extension SessionView {
 
   /// The word that a selection event adds for a `TextRange`.
   func selectionName(_ input: TextInputView) -> String {
-    editorName(input).map { " #" + RangeCommit.word($0) } ?? ""
+    editorName(input).map { " " + RangeCommit.word($0) } ?? ""
   }
 
   private func editorName(_ input: TextInputView) -> [UInt32]? {

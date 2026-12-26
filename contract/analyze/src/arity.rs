@@ -336,8 +336,7 @@ impl Graph<'_> {
                 max: agreed[agreed.len() - 1],
                 ..need
             };
-            let narrowed =
-                old.list_action && !need.list_action || old.range && !need.range;
+            let narrowed = old.list_action && !need.list_action || old.range && !need.range;
             old.list_action &= need.list_action;
             old.range &= need.range;
             if !narrowed && need.min <= old.min && need.max >= old.max {
@@ -460,7 +459,10 @@ impl Graph<'_> {
                                 max: *range.end(),
                                 record: contract_types::event_record(event),
                                 list_action: given == 0 && matches!(event, "press" | "delete"),
-                                range: contract_types::event_hands(event, contract_types::TEXT_RANGE),
+                                range: contract_types::event_hands(
+                                    event,
+                                    contract_types::TEXT_RANGE,
+                                ),
                                 low: origin.clone(),
                                 high: origin,
                             },

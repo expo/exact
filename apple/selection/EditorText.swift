@@ -89,7 +89,7 @@ struct RangeCommit {
   }
 
   static func word(_ name: [UInt32]) -> String {
-    name.map(String.init).joined(separator: ".")
+    "#" + name.map(String.init).joined(separator: ".")
   }
 
   static func words(_ range: NSRange, _ name: [UInt32]) -> String {

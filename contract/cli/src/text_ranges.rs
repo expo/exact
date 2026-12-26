@@ -4,9 +4,10 @@ use exact_plan::TEXT_RANGE;
 
 /// An action receives every range, so its parameter shows the use of one.
 fn parameter(action: &Action) -> Option<Span> {
-    let param = action.params.iter().find(
-        |p| matches!(&p.ty, Some(TypeExpr::Named(name, _)) if name == TEXT_RANGE),
-    )?;
+    let param = action
+        .params
+        .iter()
+        .find(|p| matches!(&p.ty, Some(TypeExpr::Named(name, _)) if name == TEXT_RANGE))?;
     Some(param.span)
 }
 
@@ -23,7 +24,12 @@ pub(crate) fn refuse(file: &File, host: Option<&str>) -> Result<(), contract_low
     };
     let elsewhere = !matches!(host, None | Some("ios" | "macos"));
     for component in &file.components {
-        let ranges = || component.actions.iter().filter_map(|a| Some((a, parameter(a)?)));
+        let ranges = || {
+            component
+                .actions
+                .iter()
+                .filter_map(|a| Some((a, parameter(a)?)))
+        };
         if let Some((_, span)) = ranges().next().filter(|_| elsewhere) {
             return refused(
                 "`TextRange` requires iOS or macOS, where the editor checks and undoes the edit. On this host take the `InputEvent` and write the field's whole value.",

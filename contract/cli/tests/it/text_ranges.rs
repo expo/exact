@@ -55,7 +55,10 @@ fn a_selection_and_a_selection_action_give_a_range_that_a_commit_takes_back() {
     }
     // The order of the two arguments is free.
     let swapped = "commitTextRange(replacement=some(reading), range=range)";
-    let turned = APP.replace("commitTextRange(range=range, replacement=some(reading))", swapped);
+    let turned = APP.replace(
+        "commitTextRange(range=range, replacement=some(reading))",
+        swapped,
+    );
     assert_ne!(turned, APP);
     assert_eq!(refused(&turned, "ios").2, "");
 }
@@ -65,16 +68,51 @@ fn a_range_comes_only_from_the_host_and_goes_only_to_a_commit() {
     let send = "commitTextRange(range=range, replacement=some(reading))";
     let field = r#"textarea id="word" bind=word aria-label="Word" selectionchange=remember"#;
     for (from, to, line, says) in [
-        (send, "commitTextRange(range, some(reading))", 19, "commitTextRange(range=saved"),
-        (send, "commitTextRange(range=range)", 19, "commitTextRange(range=saved"),
-        (send, "commitTextRange(range=range, replacement=reading)", 19, "some(text)"),
-        (send, "commitTextRange(range=reading, replacement=none)", 19, "`range=` takes"),
+        (
+            send,
+            "commitTextRange(range, some(reading))",
+            19,
+            "commitTextRange(range=saved",
+        ),
+        (
+            send,
+            "commitTextRange(range=range)",
+            19,
+            "commitTextRange(range=saved",
+        ),
+        (
+            send,
+            "commitTextRange(range=range, replacement=reading)",
+            19,
+            "some(text)",
+        ),
+        (
+            send,
+            "commitTextRange(range=reading, replacement=none)",
+            19,
+            "`range=` takes",
+        ),
         ("shape RangeResult", "string", 19, "RangeResult"),
-        ("some(range)\n  action edit", "some(TextRange(start=0, end=1))\n  action edit", 6, "TextRange"),
-        ("some(range)\n  action edit", "some(range with { start: 0 })\n  action edit", 6, "TextRange"),
+        (
+            "some(range)\n  action edit",
+            "some(TextRange(start=0, end=1))\n  action edit",
+            6,
+            "TextRange",
+        ),
+        (
+            "some(range)\n  action edit",
+            "some(range with { start: 0 })\n  action edit",
+            6,
+            "TextRange",
+        ),
         // A press outside a selection menu and an edit have no range to give.
         (r#" -exact-menu="selection""#, "", 24, "MouseEvent"),
-        ("selectionchange=remember", "input=remember", 23, "InputEvent"),
+        (
+            "selectionchange=remember",
+            "input=remember",
+            23,
+            "InputEvent",
+        ),
         (
             field,
             r#"input id="word" type="password" value=word aria-label="Word" selectionchange=remember"#,

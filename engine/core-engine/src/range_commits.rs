@@ -24,11 +24,12 @@ impl RangeCommit {
         let [start, end, text] = range.as_slice() else {
             return None;
         };
+        // A press without an editor gives a range without a text, which every editor refuses.
         let mut words = text.as_str()?.split('.').map(|word| word.parse().ok());
-        let mut word = || words.next().flatten();
+        let mut word = || words.next().flatten().unwrap_or(0);
         Some(Self {
             ticket,
-            text: [word()?, word()?, word()?],
+            text: [word(), word(), word()],
             offsets: [start.as_number()? as u32, end.as_number()? as u32],
             replacement: (replacement.as_ref()).and_then(|text| text.as_str().map(Into::into)),
         })
@@ -41,18 +42,21 @@ pub(super) fn range(offsets: [u32; 2], text: &str) -> Value {
     Value::record(vec![start, end, Value::str(text)])
 }
 
-/// The host's `status` or `status start end text` as a `RangeResult`.
+/// The host's `start end #text`.
+pub(super) fn parse(words: &str) -> Option<Value> {
+    let mut words = words.split(' ');
+    let mut offset = || words.next()?.parse().ok();
+    let offsets = [offset()?, offset()?];
+    Some(range(offsets, words.next()?.strip_prefix('#')?))
+}
+
+/// The host's `status` or `status start end #text` as a `RangeResult`.
 fn result(answer: &str) -> Option<Value> {
-    let mut words = answer.split(' ');
-    let status = Value::str(words.next()?);
-    let range = match (words.next(), words.next(), words.next()) {
-        (Some(start), Some(end), Some(text)) => {
-            Value::some(range([start.parse().ok()?, end.parse().ok()?], text))
-        }
-        (None, ..) => Value::NONE,
-        _ => return None,
+    let (status, range) = match answer.split_once(' ') {
+        Some((status, range)) => (status, Value::some(parse(range)?)),
+        None => (answer, Value::NONE),
     };
-    Some(Value::record(vec![status, range]))
+    Some(Value::record(vec![Value::str(status), range]))
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>

@@ -271,6 +271,7 @@ pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, sw
         include_str!("../swift/RangeCommits.swift")
     ] else r#"@inline(__always) func macTextChanged<T>(_: T) {}
 @inline(__always) func macTextName<T>(_: T) -> String { "" }
+@MainActor @inline(__always) func addMacPressRange(_ host: SessionView, _ button: UInt32, to value: inout String) {}
 struct MacRangeCommits {
   @inline(__always) func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false }
 }
