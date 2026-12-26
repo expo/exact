@@ -121,6 +121,9 @@ pub struct Sides {
     pub capabilities: exact_gpu_device::Capabilities,
     /// Asks for a frame of this mount, from any thread.
     pub draw: NoticeWake,
+    /// Arguments to an app's `Surface`, and messages from it.
+    #[cfg(feature = "surface")]
+    pub link: exact_gpu_surface::Link,
     /// A behaviour broken on purpose in the world these sides are handed to.
     #[cfg(test)]
     pub(crate) seed: hosted::Seed,
@@ -133,6 +136,8 @@ impl Sides {
             anchors: Arc::default(),
             haptics: Arc::default(),
             audio: Arc::default(),
+            #[cfg(feature = "surface")]
+            link: exact_gpu_surface::Link::new(wake.clone()),
             wake,
             fault_sink: None,
             shaders: None,
@@ -234,9 +239,9 @@ macro_rules! world_table {
                 $($crate::__world_row!($surface => $make $(=> $shaders $(=> $assets)?)?),)*
                 $($($crate::WorldRow {
                     surface: $drawn,
-                    make: |args, kept, at, mut sides| {
+                    make: |_args, _kept, _at, mut sides| {
                         sides.shaders = ::core::option::Option::Some($baked);
-                        $crate::surface::make::<$drawer>(args, kept, at, sides)
+                        $crate::surface::make::<$drawer>($drawn, sides)
                     },
                     saves: false,
                 },)*)?
@@ -273,6 +278,10 @@ pub struct WorldSession {
     anchors: AnchorSlot,
     haptics: HapticQueue,
     audio: AudioSlot,
+    #[cfg(feature = "surface")]
+    link: exact_gpu_surface::Link,
+    #[cfg(feature = "surface")]
+    draw: NoticeWake,
     status: Arc<Status>,
     thread: Option<JoinHandle<()>>,
 }
@@ -553,6 +562,8 @@ impl WorldSession {
         let initial_pixels = facts.pixels().map_err(|why| why.0)?;
         let initial_view_state = (initial_pixels, facts.scale, sanitize_safe_area(facts.safe));
         let clocks = AppleClocks::new();
+        #[cfg(feature = "surface")]
+        let draw = sides.draw.clone();
         let status = sides.status;
         status.set_fault_sink(sides.fault_sink.clone());
         let (handle, notices) = channel_on::<AppleDeviceEvent, AppleWindow>(sides.draw);
@@ -700,6 +711,10 @@ impl WorldSession {
             anchors: sides.anchors,
             haptics: sides.haptics,
             audio: sides.audio,
+            #[cfg(feature = "surface")]
+            link: sides.link,
+            #[cfg(feature = "surface")]
+            draw,
             status,
             thread: Some(thread),
         })
@@ -728,9 +743,13 @@ impl WorldSession {
     }
 
     /// Whether the frame thread has ended: the mount was refused or retired,
-    /// so the session only closes. The wake announces it.
+    /// so the session only closes. The wake announces it. A surface has ended once its last
+    /// message is taken, so that the view can close it at once.
     pub fn ended(&self) -> bool {
-        self.status.ended.load(Ordering::SeqCst)
+        let ended = self.status.ended.load(Ordering::SeqCst);
+        #[cfg(feature = "surface")]
+        let ended = ended && !self.link.has_message();
+        ended
     }
 
     /// The newest whole save the world handed its host (A14), kept by the session.

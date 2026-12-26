@@ -19,6 +19,7 @@ HEALTH = "com.apple.developer.healthkit"
 SERVICES = "com.apple.developer.icloud-services"
 CONTAINERS = "com.apple.developer.icloud-container-identifiers"
 ENVIRONMENT = "com.apple.developer.icloud-container-environment"
+APP_GROUPS = "com.apple.security.application-groups"
 PREFIX = "$(AppIdentifierPrefix)"
 LIMIT = 2 * 1024 * 1024
 
@@ -150,6 +151,11 @@ def grants(profile, required, device, now):
                 require(grant == "*" or strings(grant) and all("*" in grant or v in grant for v in value),
                         field, "Enable Associated Domains for the App ID and regenerate the development "
                         "profile to cover every domain in host.ios.associatedDomains and passkeys.rpId.")
+        elif key == APP_GROUPS:
+            require(strings(value), field)
+            require(strings(grant) and all(v in grant for v in value), field,
+                    f"Enable App Groups for the App ID, assign it {', '.join(value)} "
+                    "and regenerate the development profile.")
         else:
             raise Refusal(field)
         result[key] = value

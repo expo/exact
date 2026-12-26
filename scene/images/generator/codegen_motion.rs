@@ -15,6 +15,7 @@ struct MotionSpec {
     press_opacity_absolute: u32,
     press_has_scale: u32,
     press_has_bg: u32,
+    press_up_shift: u32,
     anim_has_enter: u32,
     anim_has_exit: u32,
     entry_infinite: u8,
@@ -98,6 +99,7 @@ fn parse_spec(table: &Value) -> MotionSpec {
         press_opacity_absolute: table["press_flags"]["opacity_absolute"].as_u64().unwrap() as u32,
         press_has_scale: table["press_flags"]["has_scale"].as_u64().unwrap() as u32,
         press_has_bg: table["press_flags"]["has_bg"].as_u64().unwrap() as u32,
+        press_up_shift: table["press_flags"]["up_shift"].as_u64().unwrap() as u32,
         anim_has_enter: table["anim_flags"]["has_enter"].as_u64().unwrap() as u32,
         anim_has_exit: table["anim_flags"]["has_exit"].as_u64().unwrap() as u32,
         entry_infinite: table["entry_flags"]["infinite"].as_u64().unwrap() as u8,
@@ -134,6 +136,7 @@ pub mod press_flag {{
     pub const OPACITY_ABSOLUTE: u32 = {press_opacity_absolute};
     pub const HAS_SCALE: u32 = {press_has_scale};
     pub const HAS_BG: u32 = {press_has_bg};
+    pub const UP_SHIFT: u32 = {press_up_shift};
 }}
 
 pub mod anim_flag {{
@@ -708,6 +711,7 @@ pub fn decode_base64_wire(wire: &str) -> Result<WireMotion, &'static str> {{
         press_opacity_absolute = s.press_opacity_absolute,
         press_has_scale = s.press_has_scale,
         press_has_bg = s.press_has_bg,
+        press_up_shift = s.press_up_shift,
         anim_has_enter = s.anim_has_enter,
         anim_has_exit = s.anim_has_exit,
         entry_infinite = s.entry_infinite,
@@ -742,6 +746,7 @@ enum MotionPressFlag {{
   static let opacityAbsolute: UInt32 = {press_opacity_absolute}
   static let hasScale: UInt32 = {press_has_scale}
   static let hasBg: UInt32 = {press_has_bg}
+  static let upShift: UInt32 = {press_up_shift}
 }}
 
 enum MotionAnimFlag {{
@@ -1038,6 +1043,7 @@ enum MotionWire {{
         press_opacity_absolute = s.press_opacity_absolute,
         press_has_scale = s.press_has_scale,
         press_has_bg = s.press_has_bg,
+        press_up_shift = s.press_up_shift,
         anim_has_enter = s.anim_has_enter,
         anim_has_exit = s.anim_has_exit,
         entry_infinite = s.entry_infinite,

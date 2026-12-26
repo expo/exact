@@ -1253,8 +1253,10 @@ async function serve(initial){
   function setPublication(next){
     let rows;
     try{rows=JSON.parse(readFileSync(join(next,'routes.json')));}
-    catch(error){if(error.code!=='ENOENT')throw error;rows=[{pattern:'/',document:'index.html'}];}
+    catch(error){if(error.code!=='ENOENT')throw error;rows=[];}
     routes=Array.isArray(rows)?rows:Object.entries(rows).map(([pattern,document])=>({pattern,document}));
+    // A site of fixed pages lists no documents.
+    if(!routes.some(row=>row.document))routes.push({pattern:'/',document:'index.html'});
     site=next;
   }
   setPublication(initial);

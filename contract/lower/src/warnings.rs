@@ -156,6 +156,9 @@ pub(crate) fn with_text_styles(
                 if let (true, Some(name)) = (route, back) {
                     drawn_back(attrs, children, name, &mut out);
                 }
+                if ios && fresh {
+                    tabs::above_tabs(children, &checked.file.styles, &mut out);
+                }
                 if literal(attrs, "role") == Some("tablist") {
                     tabs::single_tab(node, &mut out);
                     tabs::search_tab(node, &mut out);

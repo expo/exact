@@ -115,13 +115,13 @@ fn button_metrics_admit_supported_uikit_faces() {
         let mut sel = Selected::of(&BuildAction::LinkOwn(own));
         sel.select_app_providers(&plain, &serde_json::Value::Null, true)
             .unwrap();
-        assert!(!sel.config.button_metrics);
+        assert!(!sel.config.uikit.button_metrics);
     }
     let mut non_standalone = Selected::of(&BuildAction::Link);
     non_standalone
         .select_app_providers(&plain, &serde_json::Value::Null, false)
         .unwrap();
-    assert!(!non_standalone.config.button_metrics);
+    assert!(!non_standalone.config.uikit.button_metrics);
 }
 
 #[test]
@@ -211,12 +211,12 @@ fn button_metrics_leave_hello_links_sources_and_archive_recipe_unchanged() {
             true,
         )
         .unwrap();
-    assert!(!unsized_product.config.button_metrics);
+    assert!(!unsized_product.config.uikit.button_metrics);
     let mut promoted = Selected::of(&BuildAction::Link);
     promoted
         .select_app_providers(&button, &serde_json::Value::Null, true)
         .unwrap();
-    assert!(promoted.is_core() && promoted.config.button_metrics);
+    assert!(promoted.is_core() && promoted.config.uikit.button_metrics);
     let mixed = contract::compile(
         r#"component App:
   view:
@@ -245,7 +245,7 @@ fn button_metrics_leave_hello_links_sources_and_archive_recipe_unchanged() {
         let before = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
         own.select_app_providers(app, &serde_json::Value::Null, true)
             .unwrap();
-        assert_eq!(own.config.button_metrics, enabled);
+        assert_eq!(own.config.uikit.button_metrics, enabled);
         let mut sources = Vec::new();
         swift_link::select_opt_in_hosts(
             app,
@@ -258,7 +258,7 @@ fn button_metrics_leave_hello_links_sources_and_archive_recipe_unchanged() {
         )
         .unwrap();
         let (mut header, mut registry) = register(&mut own, app, false, enabled, false, ("", ""));
-        if own.config.button_metrics {
+        if own.config.uikit.button_metrics {
             button_metrics::emit(app, true, &mut sources, &mut header, &mut registry);
         }
         let catalogue = if enabled { "rust-native" } else { "rust" };

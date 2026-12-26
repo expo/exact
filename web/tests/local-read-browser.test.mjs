@@ -356,6 +356,15 @@ for (const dev of [false, true]) test('a search that returns to its first text i
     await shows('3: robin,jay,wren');
     await press('Close');
     await observes([['birds', '', true], ['birds', 'jay', true], ['birds', '', true]]);
+
+    // A hidden page has no frames, and shows the value it got when the person returns.
+    const hidden = await browser.newPage();
+    hidden.setDefaultTimeout(5000);
+    await hidden.addInitScript(() => { window.requestAnimationFrame = () => 0; });
+    await hidden.goto(server.url.href);
+    await hidden.waitForFunction(() => window.observed?.length === 1, undefined, {polling: 20});
+    await hidden.evaluate(() => window.observed[0].answer(['wren']));
+    await hidden.getByTestId('page').and(hidden.getByText('1: wren', {exact: true})).waitFor();
     expect(errors).toEqual([]);
   } finally {
     await browser?.close();

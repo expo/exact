@@ -963,7 +963,7 @@ fn missing_native_features_prevent_reuse() {
     assert!(host.video);
     assert!(host.dialog_commands);
     assert!(host.field_selection);
-    assert!(!host.archive_plan.delivery_check);
+    assert_eq!(host.archive_plan.uikit, Default::default());
     assert!(host.archive_plan.appkit_host);
     assert!(host.capabilities().contains("core.bound_path"));
     assert!(host.capabilities().contains("core.select_control"));
@@ -983,6 +983,9 @@ fn missing_native_features_prevent_reuse() {
         missing,
         ["core.clipboard_writer", "core.mac_table", "prepare_editor"]
     );
+    app.widen("14.0");
+    assert_eq!(app.archive_plan.uikit, Default::default());
+    assert!(app.capabilities().contains("core.mac_table"));
     app.reader_navigations.push(1);
     assert!(app.capabilities().contains("reader"));
 }
