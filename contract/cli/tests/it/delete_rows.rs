@@ -342,6 +342,8 @@ fn a_cards_delete_leaves_the_card_in_its_place() {
                     scroll.props.str(PropId::SwipeTrailing),
                     Some("delete exact-swipe-delete")
                 );
+                let corners = [&scroll, &card].map(|n| n.style.border_radius_top_left);
+                assert_eq!(corners[0], corners[1], "{what}");
                 // The scroll clips the card, so a shadow has to be its own.
                 let shadow = [&scroll, &card].map(|n| n.style.mask.has(StyleId::BoxShadow));
                 assert_eq!(shadow, [style.contains("box-shadow"), false], "{what}");
