@@ -23,7 +23,20 @@ component App:
       button "Swap" press=swap
       image (on ? "assets/a.png" : "assets/b.png")
 "#;
-    for text in [source, choices] {
+    let guarded = r#"type Photo = { id: number, asset: string }
+component App:
+  state on = false
+  derive rows = [Photo(id=1, asset="assets/a.png"), Photo(id=2, asset="assets/b.png")]
+  action swap:
+    on = !on
+  view:
+    column:
+      button "Swap" press=swap
+      for row in rows key=row.id:
+        if on:
+          image row.asset
+"#;
+    for text in [source, guarded, choices] {
         let plan = contract::compile(text).unwrap();
         std::fs::copy(&sample, assets.join("a.png")).unwrap();
         assert!(describe(root.path(), &plan, false).is_err());

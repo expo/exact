@@ -74,10 +74,14 @@ fn row_images(
     let load = expr.next()?.ok()?;
     let field = expr.next()?.ok()?;
     let ops = (load.op, field.op, expr.next()?.ok()?.op);
-    if ops != (LoadItem, Field, Return) || load.args[0] != 0 || expr.next().is_some() {
+    if ops != (LoadItem, Field, Return) || expr.next().is_some() {
         return None;
     }
-    let region = p.region(p.arm(node.arm?).region);
+    let mut region = p.region(p.arm(node.arm?).region);
+    // The operand counts the regions between the image and the loop whose row it reads.
+    for _ in 0..load.args[0] {
+        region = p.region(p.arm(region.arm?).region);
+    }
     let subject = (region.kind == exact_plan::RegionKind::Each).then(|| p.code(region.subject))?;
     // Picked.path can name an import without authorizing any network or package source.
     #[cfg(feature = "commands")]

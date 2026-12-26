@@ -1,0 +1,12 @@
+prepare = "bun install --frozen-lockfile"
+tool_build = "cargo build -p exact-cli --bin exact"
+check = "bun test web/tests/label-parts-browser.test.mjs"
+
+builds = "The test publishes its page with the prepared CLI."
+exclusive = ["build-directory", "browser", "bun-install"]
+gate = false
+package = "exact-static-web"
+
+paths = ["contract/reference/docs/patterns/dashboard/parts.contract", "web/src", "web/tests/label-parts-browser.test.mjs", "web/tests/support/browser.mjs", "tools/browser/launch.mjs", "tools/browser/paths.mjs", "package.json", "bun.lock"]
+
+reason = "Chromium reads the edges of the symbols and wrapped titles in both writing directions, and follows a link inside a titled group by keyboard."
