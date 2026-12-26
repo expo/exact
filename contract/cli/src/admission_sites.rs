@@ -663,12 +663,12 @@ impl SourceMap {
                 ),
             ));
         }
-        if target != "ios" {
+        if !matches!(target, "ios" | "macos") {
             for &span in &sites.button_subtitles {
                 errors.push(refusal(
                     "lower-button-style-attr",
                     span,
-                    format!("`{target}` shows the two `text`s of a native button on one line and cannot stack them. Write one `text`, or a custom button (`appearance=\"none\"`) with both, or target web or iOS."),
+                    format!("`{target}` shows the two `text`s of a native button on one line and cannot stack them. Write one `text`, or a custom button (`appearance=\"none\"`) with both, or target web, iOS or macOS."),
                 ));
             }
         }

@@ -689,7 +689,7 @@ component App:
 }
 
 #[test]
-fn only_web_and_ios_stack_the_two_texts_of_a_native_button() {
+fn only_web_and_apple_hosts_stack_the_two_texts_of_a_native_button() {
     let path = std::path::Path::new("grade.contract");
     let check = |button: &str| {
         let source = format!(
@@ -707,7 +707,7 @@ fn only_web_and_ios_stack_the_two_texts_of_a_native_button() {
         });
         (exact_core_plan::button_subtitles(&plan), refusals)
     };
-    let stacks = (true, [0, 0, 1, 1, 1, 1]);
+    let stacks = (true, [0, 0, 0, 1, 1, 1]);
     for button in [
         "    button press=grade flex-direction=\"column\":\n      text \"Good\"\n      text next\n",
         "    button press=grade flex-direction=(next == \"\" ? \"row\" : \"column\"):\n      text \"Good\"\n      if next != \"\":\n        text next\n",
@@ -721,6 +721,25 @@ fn only_web_and_ios_stack_the_two_texts_of_a_native_button() {
         "    button press=grade appearance=\"none\" flex-direction=\"column\":\n      text \"Good\"\n      text next\n",
     ] {
         assert_eq!(check(button), (false, [0; 6]), "{button}");
+    }
+    // What the hosts would stack in another way is no native button's face.
+    for (direction, second, refused) in [
+        (
+            "(next == \"\" ? \"column\" : \"column-reverse\")",
+            "",
+            "`flex-direction` is `row` or `column`",
+        ),
+        (
+            "\"column\"",
+            " display=\"none\"",
+            "`text` takes no `display`",
+        ),
+    ] {
+        let source = format!(
+            "component App:\n  state next = \"10 minutes\"\n  action grade:\n    next = \"\"\n  view:\n    button press=grade buttonStyle=\"bordered\" flex-direction={direction}:\n      text \"Good\"\n      text next{second}\n"
+        );
+        let error = contract::compile(&source).unwrap_err().to_string();
+        assert!(error.contains(refused), "{error}");
     }
     let menu = "    column:\n      button \"More\" popovertarget=\"more\"\n      column id=\"more\" popover=\"auto\" role=\"menu\":\n        button press=grade flex-direction=\"column\":\n          text \"Good\"\n          text next\n";
     assert_eq!(

@@ -412,6 +412,13 @@ func macHasMaterial(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 func applyAppMaterialOnBox(
   _ b: SceneBoxView, _ id: UInt32, _ s: Snapshot, _ h: SessionView, closed: Bool
 ) {}
+func tintMacButton(_ f: MacButtonFace, _ s: Snapshot, _ id: UInt32) {}
+func retintMacButtons(_ h: SessionView, _ s: Snapshot, _ r: Revision) {}
+struct MacButtonStack {
+  var title: String { "" }
+  init?(_ h: SessionView, _ s: Snapshot, _ id: UInt32, _ spec: MacButtonFaceSpec?) { return nil }
+  func show(_ f: MacButtonFace, _ s: Snapshot, _ fonts: inout MacUpdateFonts) {}
+}
 func configureMacButtonSymbol(
   _ f: MacButtonFace, _ sym: UInt32?, leading: Bool, _ s: Snapshot, _ h: SessionView
 ) {}

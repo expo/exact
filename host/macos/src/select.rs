@@ -250,6 +250,7 @@ selection_flags! {
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
         sizing_titles: true from exact_core_plan::sizing_titles(plan),
+        button_subtitles: true from exact_core_plan::button_subtitles(plan),
         date_picker: true derived(base.day_picker || base.time_picker || base.date_time_picker),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
@@ -443,7 +444,10 @@ selection_flags! {
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
             || exact_core_link::plan_uses_glass_button(plan),
         button_face: true [hint] from exact_core_link::plan_uses_button_face(plan),
-        button_accent: true derived(base.button_face && uses_accent_button(plan)),
+        button_accent: true derived(base.button_face && uses_button(plan, "push-accent")),
+        button_tint: true derived(base.button_face
+            && (uses_button(plan, "push-accent") || uses_button(plan, "glass-accent"))
+            && (exact_core_link::plan_uses_accent_color(plan) || exact_core_link::app_accent(plan).is_some())),
         box_shadow: true [hint] from exact_core_link::plan_uses_box_shadow(plan),
         gradient: true from exact_core_link::plan_uses_gradient(plan),
         text_selection: true from exact_core_plan::uses_text_selection(plan),
@@ -619,7 +623,8 @@ fn has_style(plan: &Plan, id: StyleId) -> bool {
     plan.bindings.iter().any(|b| b.is_style(id))
 }
 
-fn uses_accent_button(plan: &Plan) -> bool {
+/// Whether a button can have a style that AppKit draws as `look`.
+fn uses_button(plan: &Plan, look: &str) -> bool {
     plan.bindings
         .iter()
         .filter(|b| b.is_prop(PropId::ButtonStyle))
@@ -627,7 +632,7 @@ fn uses_accent_button(plan: &Plan) -> bool {
             let mut accent = false;
             let closed = exact_core_plan::closed_words(plan, &b, |name| {
                 accent |= exact_schema::button_style(name)
-                    .is_some_and(|style| style.macos.trim_start_matches('~') == "push-accent");
+                    .is_some_and(|style| style.macos.trim_start_matches('~') == look);
             });
             accent || !closed
         })

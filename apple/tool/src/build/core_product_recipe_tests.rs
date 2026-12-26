@@ -1254,7 +1254,7 @@ fn only_a_button_that_stacks_two_texts_selects_the_layout_of_a_subtitle() {
         ))
         .unwrap();
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
-        own.config.uikit.button_subtitles = exact_core_plan::button_subtitles(&app);
+        own.config.button_subtitles = exact_core_plan::button_subtitles(&app);
         let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
         let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
         assert_eq!(

@@ -128,7 +128,7 @@ impl CoreLayoutDriver {
                 &mut custom_caption,
             );
             let subtitle = if BUTTON_SUBTITLES {
-                self.split_subtitle(button, &mut joined)
+                self.split_subtitle(button, &mut joined, &mut caption_font)
             } else {
                 None
             };
