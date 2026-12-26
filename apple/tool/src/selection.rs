@@ -719,13 +719,14 @@ pub(crate) fn style_refusals_for_product(
             parents.extend(mounts.ancestors(&node).into_iter().map(|id| id.0));
         }
     }
-    let leaf = classify::leaf_test(plan);
+    let leaf = exact_core_plan::leaf_test(plan);
+    let hidden = mounts.hidden_content(&leaf);
     let anchored = exact_apple_stamp::popovers::anchored(mounts, crate::admit::inactive_site);
     classify::uikit_style_nodes(plan, vectors)
         .flat_map(|(i, n, styles)| {
             let gesture = exact_apple_stamp::gesture::has_gesture(plan, &n);
             let site = NodesId(i as u32);
-            let mut style = classify::uikit_node_style(site, &opt_outs, &leaf, &anchored);
+            let mut style = classify::uikit_node_style(site, &opt_outs, &leaf, &hidden, &anchored);
             let reorder_handle = has_prop(plan, &n, PropId::ReorderFor);
             let (parents, promoted) = (&parents, &promoted);
             let promoted_here = std::cell::LazyCell::new(move || {
