@@ -51,7 +51,7 @@ fn lines(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
 
 /// Put the saved text of a value in `text`, which lives until the session's next output. `names`
 /// holds the value and the resources that it reads, separated by NUL. Answers 0 while a resource
-/// has no answer, and -1 for a value that is too large for a widget.
+/// has no answer, and -1 for a value that is too large or has a date that is no number.
 ///
 /// # Safety
 /// The session is live and exclusive. `names` is readable for `len`; `text` and `size` are writable.

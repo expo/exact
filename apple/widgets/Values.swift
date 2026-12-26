@@ -30,7 +30,7 @@ import WidgetKit
       var (bytes, count) = (nil as UnsafePointer<UInt8>?, 0)
       let read = exact_session_widget_values(session, names, names.count, &bytes, &count)
       if read < 0 {
-        NSLog("The widget %@ keeps its last values: it holds 100 entries and 256 KiB.", kind)
+        NSLog("The widget %@ keeps its last values: it takes 100 dated entries and 256 KiB.", kind)
       }
       guard read > 0, let bytes else { continue }
       let values = Data(bytes: bytes, count: count)
