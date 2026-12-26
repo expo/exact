@@ -12,15 +12,15 @@ pub(crate) fn reachable(plan: &Plan, site: usize) -> bool {
         && enclosing(plan, site).all(|(region, arm)| may_show(plan, region, arm))
 }
 
-/// The arms that can show: [`reachable`] accepts them, and no constant condition leaves one out.
+/// The arms that can show: [`reachable`] accepts them, and no constant subject leaves one out.
 /// Published plans hold no arm of the second kind around drawn children, but the census also checks
 /// the plan with every arm.
 pub(crate) fn shown_arms(plan: &Plan) -> Vec<bool> {
     plan.arms_where(|arm, id| {
         let region = plan.region(id);
         may_show(plan, id, arm)
-            && crate::bindings::constant_condition(plan, region)
-                .is_none_or(|yes| region.arms.iter().nth(usize::from(!yes)) == Some(arm))
+            && crate::bindings::constant_arm(plan, region)
+                .is_none_or(|taken| region.arms.iter().nth(taken) == Some(arm))
     })
 }
 
