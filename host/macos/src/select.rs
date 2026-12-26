@@ -492,6 +492,7 @@ selection_flags! {
         video_picture: false [shown] from exact_core_link::plan_uses_video(plan)
             && (exact_core_plan::native_tables::drives_picture(plan)
                 || exact_core_plan::native_tables::picture_button(plan, true)),
+        video_reports: false [shown] from exact_apple_stamp::classify::unlinked_video_events(plan).is_some(),
         webview: false [hint, standard_library] from crate::reader::selected(plan),
         prewarm_reader: false derived(base.webview && config.prewarm_reader),
         native_views: false [shown] from local_views || exact_core_link::plan_uses_native_views(plan),
@@ -746,6 +747,8 @@ pub(crate) fn select_with_modules(
         playback: exact_apple_tool::admit::Playback {
             video_seek: s.video_seeks,
             picture: s.video_picture,
+            video_reports: s.video_reports,
+            video_ticks: s.video_reports && handles(plan, &[EventKind::Timeupdate]),
             ..Default::default()
         },
         ..s.archive_plan
