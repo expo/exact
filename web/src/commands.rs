@@ -1014,6 +1014,7 @@ pub(crate) fn wire(
                 || selection.range
                 || selection.fields,
             pages,
+            crate::control::Inert::for_plan(plan),
         )?;
         script.push_str(&idref::field::read_authored(plan, &focus));
         if plan.facts.mounted_refs {
