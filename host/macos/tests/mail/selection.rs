@@ -83,6 +83,20 @@ fn fields_and_scrollers_answer_where_they_are() {
 }
 
 #[test]
+#[ignore = "asks AppKit editors for a selection on both session owners"]
+fn a_selection_answers_the_action_that_asked_for_it() {
+    let app = include_str!("../../../../apple/tool/tests/fields/selection-answers.contract");
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "SelectionAnswers",
+            &with_list(app),
+            include_str!("SelectionAnswerWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "compares a native clip and authored padding on both delivery paths"]
 fn editor_insets_on_appkit() {
     for worker in [true, false] {
@@ -245,4 +259,15 @@ fn a_text_that_wraps_is_drawn_at_the_largest_size_that_fits() {
             include_str!("FittingWindow.swift"),
         );
     }
+}
+
+#[test]
+#[ignore = "reads the colours of a shaped line in both appearances in an AppKit window"]
+fn a_shaped_line_draws_each_run_in_its_own_light_and_dark_ink() {
+    super::exercise_list_fixture(
+        false,
+        "Inks",
+        include_str!("../../../../apple/tool/tests/appearance/glyph-inks.contract"),
+        include_str!("InksWindow.swift"),
+    );
 }

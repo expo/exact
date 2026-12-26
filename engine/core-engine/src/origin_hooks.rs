@@ -118,7 +118,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Only actions that read geometry need the current root-relative frames.
     pub(super) fn sync_geometry_frames(&mut self) {
         if let Some(session) = &mut self.session {
-            Self::refresh_frames(session, &mut self.view, &self.inspect, &self.admitted);
+            Self::refresh_frames(session, &mut self.view, &self.inspect);
         }
     }
 
@@ -126,11 +126,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session: &mut Session<DATA, SELECT>,
         view: &mut PublicationState<SELECT>,
         _inspect: &InspectionState,
-        admitted: &Admitted<DATA, SELECT>,
     ) {
         use exact_core::scene_delta::StringProperty;
         let epoch = session.core().scene_base().head;
-        let reads = session.layout_reads(admitted.layout_reads());
+        let reads = session.layout_reads();
         if !reads.any {
             return;
         }
@@ -152,8 +151,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let reader = session.reader();
         let mut geometry = exact_core_plan::Geometry::default();
-        #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
-        let measures = admitted.used().contains_key("stdlib.scrollMetrics");
         (geometry.frames, geometry.transformed) = tables.action_frames(|node| {
             let row = reader.get(reader.resolve(node.node)?)?;
             let name = row.properties.owned(StringProperty::Id).ok().flatten();
@@ -166,7 +163,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 [0.; 2]
             };
             #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
-            if let Some(id) = name.as_ref().filter(|_| measures) {
+            if let Some(id) = name.as_ref().filter(|_| reads.scrollers) {
                 // A later element with the same id replaces an earlier one, as in `frames`.
                 geometry.scrollers.remove(id);
                 let insets = view.scroll_insets.get(&row.id);
@@ -246,6 +243,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             window.map_or(port.maximum, |(_, maximum)| maximum),
         ];
         let mut offset = travel;
+        // Such a scroller starts at its right end, and a browser counts down from there.
+        let left = style.scrolls_left() && Self::scrolls_across(&style, &port);
+        if left {
+            offset[0] = port.horizontal_maximum - offset[0];
+        }
         let mut content = [0.; 2];
         let mut client = [0.; 2];
         for axis in 0..2 {
@@ -265,11 +267,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 offset[axis] = end;
             }
         }
-        if style.direction == exact_core_plan::Direction::Rtl && offset[0] != 0. {
+        if left && offset[0] != 0. {
             offset[0] = -offset[0];
         }
         let ([x, y], [w, h], [cw, ch]) = (offset, content, client);
         Some([x, y, w, h, cw, ch])
+    }
+
+    /// Content that overflows on one side only cannot move along the other.
+    fn scrolls_across(
+        style: &exact_core::style_ir::ComputedStyle,
+        port: &exact_core::layout_seam::ScrollPort,
+    ) -> bool {
+        match (port.horizontal_maximum > 0., port.maximum > 0.) {
+            (across, down) if across != down => across,
+            _ => style.horizontal_scroll(),
+        }
     }
 
     /// How far a scroller's content has travelled across and down.
@@ -283,19 +296,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let offset = numbers.scroll_offset(id);
         let core = session.core();
-        let horizontal = offset != 0.
-            && core.scroll_port(id).is_some_and(|port| {
-                match (port.horizontal_maximum > 0., port.maximum > 0.) {
-                    // Content that overflows on one side only cannot move along the other.
-                    (across, down) if across != down => across,
-                    _ => core
-                        .computed_style(id)
-                        .is_some_and(|style| style.horizontal_scroll()),
-                }
-            });
-        match horizontal {
-            true => [offset, 0.],
-            false => [0., offset],
+        let Some((style, port)) = core.computed_style(id).zip(core.scroll_port(id)) else {
+            return [0., offset];
+        };
+        if !Self::scrolls_across(&style, &port) {
+            [0., offset]
+        } else if style.horizontal_scroll() && style.scrolls_left() {
+            // The children lie to the right of the left edge that a host scrolls from.
+            [port.horizontal_maximum - offset, 0.]
+        } else {
+            [offset, 0.]
         }
     }
 

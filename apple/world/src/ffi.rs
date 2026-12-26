@@ -11,6 +11,8 @@ use crate::host::Status;
 use crate::{WorldAnchor, WorldHaptic, WorldRow, WorldSession, MAX_RECORD_BYTES};
 use exact_game_core::PointerPhase;
 use exact_game_host::{Level, ViewFacts};
+#[cfg(feature = "surface")]
+use exact_gpu_surface::{Input, Modifiers, Phase, Pinch, Pointer, Wheel};
 use std::ffi::c_void;
 use std::path::Path;
 use std::slice;
@@ -635,16 +637,124 @@ live_world! {
         out_cap: usize,
         out_len: *mut usize,
     ) -> bool {
-        if out_buf.is_null() || out_len.is_null() || out_cap < exact_gpu_surface::MAX_MESSAGE_BYTES {
-            return false;
-        }
-        let Some(text) = session.take_message() else {
-            return false;
-        };
-        // SAFETY: Caller guarantees that both are writable, and the text fits the capacity.
-        unsafe { *out_len = copy_output(out_buf, out_cap, text.as_bytes()) };
-        true
+        // SAFETY: The caller's promise is the one that this needs.
+        unsafe { take_text(|| session.take_message(), out_buf, out_cap, out_len) }
     }
+
+    /// Takes the text that a surface described last; see `exact_world_surface.h`.
+    ///
+    /// # Safety
+    /// As for `exact_world_take_message`.
+    #[cfg(feature = "surface")]
+    unsafe fn exact_world_take_description(
+        &session,
+        out_buf: *mut u8,
+        out_cap: usize,
+        out_len: *mut usize,
+    ) -> bool {
+        // SAFETY: The caller's promise is the one that this needs.
+        unsafe { take_text(|| session.take_description(), out_buf, out_cap, out_len) }
+    }
+
+    /// Passes a surface a finger or the mouse; see `exact_world_surface.h`.
+    ///
+    /// # Safety
+    /// `handle` must be null or live.
+    #[cfg(feature = "surface")]
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn exact_world_point(
+        &session,
+        phase: u8,
+        contact: u8,
+        button: u8,
+        modifiers: u8,
+        x: f32,
+        y: f32,
+        timestamp_s: f64,
+    ) -> bool {
+        let held = |bit: u8| modifiers & bit != 0;
+        let modifiers = Modifiers {
+            shift: held(1),
+            control: held(2),
+            alt: held(4),
+            meta: held(8),
+        };
+        let at = [x, y];
+        PHASES.get(usize::from(phase)).is_some_and(|&phase| {
+            let pointer = Pointer { phase, at, contact, button, modifiers };
+            x.is_finite() && y.is_finite() && session.point(pointer, timestamp_s)
+        })
+    }
+
+    /// Adds a step of the wheel for a surface; see `exact_world_surface.h`.
+    ///
+    /// # Safety
+    /// `handle` must be null or live.
+    #[cfg(feature = "surface")]
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn exact_world_wheel(
+        &session,
+        phase: u8,
+        momentum: bool,
+        precise: bool,
+        x: f32,
+        y: f32,
+        dx: f32,
+        dy: f32,
+    ) {
+        if [x, y, dx, dy].iter().all(|v| v.is_finite()) {
+            let phase = PHASES[..4].get(usize::from(phase)).copied();
+            let (at, delta) = ([x, y], [dx, dy]);
+            session.gesture(Input::Wheel(Wheel { at, delta, precise, phase, momentum }));
+        }
+    }
+
+    /// Adds a step of a pinch for a surface; see `exact_world_surface.h`.
+    ///
+    /// # Safety
+    /// `handle` must be null or live.
+    #[cfg(feature = "surface")]
+    unsafe fn exact_world_pinch(&session, phase: u8, x: f32, y: f32, scale: f32) {
+        if let Some(&phase) = PHASES[..4].get(usize::from(phase)) {
+            if [x, y, scale].iter().all(|v| v.is_finite()) {
+                session.gesture(Input::Pinch(Pinch { at: [x, y], scale, phase }));
+            }
+        }
+    }
+}
+
+/// The phases in the order of `exact_world_surface.h`.
+#[cfg(feature = "surface")]
+const PHASES: [Phase; 6] = [
+    Phase::Down,
+    Phase::Move,
+    Phase::Up,
+    Phase::Cancel,
+    Phase::Hover,
+    Phase::Leave,
+];
+
+/// # Safety
+/// `out_buf` must be null or writable for `out_cap` bytes, and `out_len` null or for one element.
+#[cfg(feature = "surface")]
+unsafe fn take_text(
+    take: impl FnOnce() -> Option<String>,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> bool {
+    const {
+        assert!(exact_gpu_surface::MAX_DESCRIPTION_BYTES <= exact_gpu_surface::MAX_MESSAGE_BYTES);
+    }
+    if out_buf.is_null() || out_len.is_null() || out_cap < exact_gpu_surface::MAX_MESSAGE_BYTES {
+        return false;
+    }
+    let Some(text) = take() else {
+        return false;
+    };
+    // SAFETY: Caller guarantees that both are writable, and the text fits the capacity.
+    unsafe { *out_len = copy_output(out_buf, out_cap, text.as_bytes()) };
+    true
 }
 
 /// Copies the oldest refusal the world reported that the view has not taken

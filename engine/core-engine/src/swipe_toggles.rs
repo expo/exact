@@ -1,14 +1,7 @@
 //! `toggle` of a row's swipe actions (LLP 1263.004 D14).
 use super::*;
-use exact_core_plan::HeldCall;
+use exact_core_plan::OpenSwipe;
 use exact_plan::{EventKind::Toggle, Value};
-
-/// A row whose actions are open, with the call that says they closed. The row can leave first.
-pub(super) struct OpenSwipe {
-    row: SlotId,
-    generation: u32,
-    closed: HeldCall,
-}
 
 fn states(open: bool) -> Value {
     let states = if open {
@@ -43,16 +36,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let open = offset <= low - 1. || offset >= high + 1.;
         let held = |s: &OpenSwipe| s.row == row && s.generation == generation;
-        if open == self.swipes.iter().any(held) {
+        if open == session.open_swipes().iter().any(held) {
             return Verdict::Accepted;
         }
         // The action can take the row away, so its closing call is read first.
         let closed = session.hold(row, Toggle, states(false)).filter(|_| open);
         let verdict = self.deliver_action(row, Toggle, Some(states(open)), writes);
         // After a refusal the row's next rest at this end tries again.
-        if verdict == Verdict::Accepted {
-            self.swipes.retain(|s| !held(s));
-            self.swipes.extend(closed.map(|closed| OpenSwipe {
+        let session = self
+            .session
+            .as_mut()
+            .filter(|_| verdict == Verdict::Accepted);
+        if let Some(swipes) = session.and_then(Session::open_swipes_mut) {
+            swipes.retain(|s| !held(s));
+            swipes.extend(closed.map(|closed| OpenSwipe {
                 row,
                 generation,
                 closed,
@@ -80,15 +77,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         mut verdict: Verdict,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        if self.session.is_none() {
-            self.swipes.clear();
-        }
         while verdict == Verdict::Accepted {
             let gone = |s: &OpenSwipe| self.slot_generation(s.row) != Some(s.generation);
-            let Some(at) = self.swipes.iter().position(gone) else {
+            let open = self.session.as_ref().map_or(&[][..], Session::open_swipes);
+            let Some(at) = open.iter().position(gone) else {
                 break;
             };
-            let swipe = self.swipes.swap_remove(at);
+            let swipes = self.session.as_mut().and_then(Session::open_swipes_mut);
+            let swipe = swipes.expect("the open swipe's state").swap_remove(at);
             let now = self.prepare_input();
             let session = self.session.as_mut().expect("committed session");
             let (action, result) = session.run_held(swipe.closed, now);

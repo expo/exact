@@ -531,7 +531,10 @@ class ScreenController: WindowScreen {
             }
           }
           if role == .none {
-            if let view = views[id], isNativeViewHook(self, view) || isSystemPicker(self, view) {
+            if let view = views[id],
+              isNativeViewHook(self, view) || isSystemPicker(self, view)
+                || isSpokenSurface(self, view)
+            {
               return view
             }
             let entry = identifiedContainer(id, forAutomation: forAutomation, children: { [] })?
@@ -714,6 +717,7 @@ private func spokenByParagraph(_: some UIView, _: UInt32, _: Bool) -> Bool { fal
   _ controller: T, _ raw: String, _ entries: @autoclosure () -> Int
 ) -> String? { raw }
 private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
+private func isSpokenSurface(_: some UIView, _: UIView) -> Bool { false }
 private func supportsWindowRestoration(_: some UIViewController) -> Bool { false }
 
 @inline(__always) private func freshWindowLocation<T: UIViewController>(_: T) -> String {

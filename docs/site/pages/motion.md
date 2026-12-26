@@ -72,7 +72,7 @@ component Ring:
           transition="stroke-dashoffset 400ms ease-out"
 ```
 
-- iOS and macOS draw a computed `stroke-dashoffset`, and iOS alone moves it with a transition. Write the dash list as a literal. The web takes a choice between literal offsets, such as `stroke-dashoffset=(done ? 0 : 251.3)`.
+- iOS and macOS draw a computed `stroke-dashoffset`, and iOS alone moves it with a transition. They also draw a computed `stroke-dasharray`, which changes at once. The web takes a choice between literals for both, such as `stroke-dashoffset=(done ? 0 : 251.3)`.
 - On other hosts `exact check` names the property and the element, as in `a transition of r on <circle>`. Android accepts these names in the list of the `svg` itself and shows the change at once. Linux refuses every `transition` on an `svg`.
 - A `fill` or `stroke` that several shapes inherit moves as the nearest element says that has a transition for it, up to the element that binds it.
 - On iOS a list on an SVG element is one literal that names its properties. `all` and `color` are refused, and a change of `currentColor` or of the theme shows at once. Reduce Motion shows every change at once.
@@ -95,6 +95,27 @@ component Line:
         path d=line fill="none" stroke="#1f6feb" stroke-width=6 stroke-linecap="round"
           pathLength=1 stroke-dasharray="1" stroke-dashoffset=(1 - progress)
 ```
+
+With a length of 100, the first number of the dash list is a percentage. iOS and macOS draw this ring of a timer:
+
+```contract
+component Timer:
+  state percent = 25
+  action more:
+    percent = (percent < 100 ? percent + 25 : 0)
+  view:
+    column padding=16 gap=12:
+      button "More" press=more
+      svg width=120 height=120 viewBox="0 0 120 120" fill="none" stroke-width=8 aria-label=`${percent} percent`:
+        circle cx=60 cy=60 r=54 stroke="#d0d7de"
+        circle cx=60 cy=60 r=54 stroke="#1f6feb"
+          pathLength=100 stroke-dasharray=`${percent} 100`
+          transform="rotate(-90 60 60)"
+```
+
+- A circle starts at 3 o'clock and runs clockwise. The `transform` moves the start to the top.
+- A dash of length 0 draws nothing with `stroke-linecap="butt"`, the default. With `round` or `square` it draws a dot.
+- A list with an odd number of lengths repeats itself. `none`, lengths that add up to 0 and a list that CSS refuses, such as one with a negative length, draw a solid stroke.
 
 ## Springs
 

@@ -103,6 +103,10 @@ pub(super) fn checks() -> String {
     check(abs(bar.alpha - 0.8) < 0.001, "sibling missed the linear() midpoint")
     sample(16, 1)
     sample(64, 1)
+    root.leftward = 2
+    sample(36, 0.5)
+    sample(44, 0)
+    root.leftward = nil
     sample(4, 0.25)
     clock.reduceMotionOverride = true
     NotificationCenter.default.post(name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)

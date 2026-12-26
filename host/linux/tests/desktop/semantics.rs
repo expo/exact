@@ -204,6 +204,7 @@ fn seeded_scroll_content_follows_the_document_allocation() {
         port.apply(&Port {
             extent: (width, height),
             hide_bars: true,
+            leftward: false,
             joins_press: false,
             quiet: None,
             rows: None,
@@ -233,6 +234,7 @@ fn seeded_keyboard_focus_clears_pinned_controls_without_pulling_pointer_focus() 
     scroll.apply(&Port {
         extent: (320, 640),
         hide_bars: true,
+        leftward: false,
         joins_press: true,
         quiet: None,
         program: None,

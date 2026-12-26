@@ -131,8 +131,11 @@ fn scroll_metrics_count_like_a_browser() {
     let rtl = "overflow-x=\"auto\" overflow-y=\"hidden\" direction=\"rtl\"";
     let mut host = metrics("s", &row("scroll", rtl));
     assert_eq!(read(&mut host), "0,0 320x50 200x50");
-    scroll(&mut host, 20.);
+    // A host counts from the left edge, where this content ends.
+    scroll(&mut host, 100.);
     assert_eq!(read(&mut host), "-20,0 320x50 200x50");
+    scroll(&mut host, 0.);
+    assert_eq!(read(&mut host), "-120,0 320x50 200x50");
     // Nobody can scroll this box, but a browser still says how much it hides.
     let mut host = metrics("s", &row("row", "overflow=\"hidden\""));
     assert_eq!(read(&mut host), "0,0 320x50 200x50");

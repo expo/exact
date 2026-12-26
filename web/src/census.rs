@@ -1,3 +1,4 @@
+use crate::events::Template;
 use crate::plan::Plan;
 use crate::{
     active,
@@ -618,9 +619,57 @@ impl Census {
             Ok(())
         } else {
             Err(format!(
-                "Handler census: {count} emitted, {recorded} recorded, {planned} planned"
+                "Handler census: {count} emitted, {recorded} recorded, {planned} planned{}",
+                self.miscounted(plan)
             ))
         }
+    }
+
+    /// The handlers that the plan and the script do not share, by their places in the source.
+    fn miscounted(&self, plan: &Plan) -> String {
+        const NAMED: usize = 10;
+        let id = |key: &str, kind| key.strip_prefix(kind)?.parse::<u32>().ok();
+        let recorded: BTreeSet<_> = (self.document_handlers.iter())
+            .filter(|(_, classes)| !classes.contains("build"))
+            .filter_map(|(key, _)| id(key, "handler "))
+            .collect();
+        let refused: BTreeSet<_> = (self.refusals.keys())
+            .filter_map(|(site, ..)| id(site, "handler:"))
+            .collect();
+        let planned: BTreeSet<_> = (crate::regions::planned_handlers(plan))
+            .map(|id| id.0)
+            .collect();
+        let lost = &(&planned - &recorded) - &refused;
+        let extra = &recorded - &planned;
+        let mut text = String::new();
+        for (what, ids) in [
+            ("Planned and not emitted", lost),
+            ("Emitted and not planned", extra),
+        ] {
+            // Copies of a component share their places.
+            let mut places = BTreeMap::<String, usize>::new();
+            for (site, node) in plan.nodes.iter().enumerate() {
+                for handler in node.handlers.iter().filter(|id| ids.contains(&id.0)) {
+                    let place = handler_place(plan, site, handler);
+                    *places.entry(place).or_default() += 1;
+                }
+            }
+            let mut names = Vec::new();
+            let mut rest = ids.len();
+            for (place, copies) in places.into_iter().take(NAMED) {
+                rest -= copies;
+                names.push(if copies == 1 {
+                    place
+                } else {
+                    format!("{place} ({copies} times)")
+                });
+            }
+            if !names.is_empty() {
+                text.push_str(&format!(". {what}: {}", names.join(", ")));
+                text.push_if(rest > 0, &format!(" and {rest} more"));
+            }
+        }
+        text
     }
 
     pub fn want(&mut self, key: String) {
@@ -680,18 +729,24 @@ impl Census {
         app: &std::path::Path,
     ) -> Result<(), Box<exact_diag::Diagnostic>> {
         let shown_arms = std::cell::LazyCell::new(|| crate::focus::shown_arms(plan));
+        let shows =
+            |node: &exact_plan::NodesRow| node.arm.is_none_or(|arm| shown_arms[arm.0 as usize]);
+        // A handler that never shows cannot change what a page without a script holds.
+        let written = std::cell::LazyCell::new(|| {
+            let shown = plan.view_nodes().filter(|(_, node)| shows(node));
+            active::written_by(plan, shown.flat_map(|(_, node)| node.handlers.iter()))
+        });
         for node in plan.nodes.iter() {
             if sites(&node).all(|key| self.emitted.contains_key(&key)) {
                 continue;
             }
-            let shown = node.arm.is_none_or(|arm| shown_arms[arm.0 as usize]);
-            if !shown || !crate::regions::included(plan, node.parent, node.arm) {
+            if !shows(&node) || !crate::regions::included(plan, node.parent, node.arm) {
                 self.unshown(&node);
             } else if !live || self.mixed {
                 for id in node.bindings.iter() {
                     let key = format!("binding {}", id.0);
                     if !self.emitted.contains_key(&key)
-                        && !active::depends(plan, plan.binding(id).expr)
+                        && !active::reads_any(plan, plan.binding(id).expr, &written)
                     {
                         self.record(key, "build");
                     }
@@ -739,6 +794,20 @@ impl Census {
             })
         };
         self.expected.iter().filter(unsettled).cloned().collect()
+    }
+}
+
+fn handler_place(plan: &Plan, site: usize, id: exact_plan::HandlersId) -> String {
+    let handler = plan.handler(id);
+    let event = plan
+        .view_event_name(&handler)
+        .unwrap_or(handler.event.name());
+    let element = plan
+        .places
+        .and_then(|(map, app)| crate::provenance::element(map, site, app));
+    match element {
+        Some((place, element)) => format!("{place} `{event}` on `{element}`"),
+        None => format!("`{event}` of node {site}"),
     }
 }
 

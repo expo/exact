@@ -484,9 +484,9 @@ class SceneState : ElementActionOwner() {
                 for (sid in scrollableIds) {
                     if (renewedSet != null && renewedSet.contains(sid)) continue
                     val prev = nodes[sid] ?: continue
-                    if (prev.scrollX != 0f || prev.scrollY != 0f) {
+                    if (prev.scrollX != 0f || prev.scrollY != 0f || prev.leftward) {
                         val map = savedScrolls ?: HashMap<Int, SavedScroll>(scrollableIds.size).also { savedScrolls = it }
-                        map[sid] = SavedScroll(prev.generation, prev.scrollX, prev.scrollY)
+                        map[sid] = SavedScroll(prev)
                     }
                 }
             }
@@ -539,8 +539,7 @@ class SceneState : ElementActionOwner() {
                         if (trackAx) axTopologyChanged = true
                         if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
                     }
-                    node.scrollX = 0f
-                    node.scrollY = 0f
+                    node.resetScroll()
                 }
                 node.renderDirty = true
                 dirtyVisual.add(id)
@@ -605,6 +604,7 @@ class SceneState : ElementActionOwner() {
             val oldTextFlags = node.textFlags
             val oldMaxLines = node.maxLines
             val oldLetterSpacing = node.letterSpacing
+            val oldLanguage = if (TEXT_LANGUAGE) node.language else ""
             val oldLineHeight = node.lineHeight
             val oldTextAlign = node.textAlign
             val oldOpacity = node.opacity
@@ -720,7 +720,10 @@ class SceneState : ElementActionOwner() {
                 node.radiusBL = buf.float
             }
 
-            if (mask and MASK_TEXT_STYLE != 0) node.readTextStyle(buf)
+            if (mask and MASK_TEXT_STYLE != 0) {
+                node.readTextStyle(buf)
+                if (TEXT_LANGUAGE) node.readLanguage(buf, this)
+            }
 
             if ((mask and MASK_CLIP) != 0) {
                 node.clipEnabled = buf.get().toInt() != 0
@@ -911,6 +914,7 @@ class SceneState : ElementActionOwner() {
                 oldTextFlags != node.textFlags ||
                 oldMaxLines != node.maxLines ||
                 oldLetterSpacing != node.letterSpacing ||
+                (TEXT_LANGUAGE && oldLanguage != node.language) ||
                 oldLineHeight != node.lineHeight ||
                 oldTextAlign != node.textAlign
             if (isNew ||

@@ -58,8 +58,8 @@ extension SessionView {
       case 16...47, 56, 101, Float.leastNormalMagnitude.bitPattern...:
         if !followReveal(batch) { revealElement(batch) }
       case 65: explicit = replaceTextCommand(batch) || explicit
-      case 73: selectRange(batch.suffix(7))
-      case 48...52, 54, 55, 57, 58, 61...64, 67...72, 80, 81, 90...97, 100: continue
+      case 73: selectRange(batch)
+      case 48...52, 54, 55, 57, 58, 61...64, 67...72, 80, 81, 90...97, 100, 102: continue
       case 59: openURLCommand(batch)
       case 98: commitRange(batch)
       case 84, 85: floatVideo(kind == 84 ? argument : nil)

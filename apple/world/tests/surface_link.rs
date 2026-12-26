@@ -1,8 +1,10 @@
-//! Arguments to a mounted surface and messages from it, by a session (LLP 1009).
+//! Arguments and input to a mounted surface and messages from it, by a session (LLP 1009).
 use exact_apple_world::{surface, AppleWindow, Sides, WorldRow, WorldSession};
 use exact_game_host::ViewFacts;
-use exact_gpu_surface::{Arg, Args, Cx, Gpu, Next, Pipeline, Refusal, Surface, View};
-use std::sync::Arc;
+use exact_gpu_surface::{
+    Arg, Args, Cx, Gpu, Input, Next, Phase, Pipeline, Pointer, Refusal, Surface, View, Wheel,
+};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Sends each size that it hears, and ends at 0.
@@ -35,14 +37,50 @@ const ROW: WorldRow = WorldRow {
     saves: false,
 };
 
-fn mounted() -> WorldSession {
+/// Keeps the frame thread of an [`Ear`] busy.
+static BUSY: Mutex<()> = Mutex::new(());
+
+/// Sends what it hears.
+struct Ear;
+impl Surface for Ear {
+    const PIPELINES: &'static [Pipeline] = &[];
+    fn new(_cx: &mut Cx) -> Result<Self, Refusal> {
+        Ok(Self)
+    }
+    fn device(&mut self, _gpu: &mut Gpu<'_>) -> Result<(), Refusal> {
+        Ok(())
+    }
+    fn input(&mut self, input: Input<'_>, cx: &mut Cx) {
+        let heard = match input {
+            Input::Pointer(pointer) => format!("{:?}", pointer.phase),
+            Input::Wheel(wheel) => format!("wheel {}", wheel.delta[1]),
+            Input::Key(key) => key.code.into(),
+            _ => "busy".into(),
+        };
+        cx.send(heard).unwrap();
+        if matches!(input, Input::Message(_)) {
+            drop(BUSY.lock());
+        }
+    }
+    fn draw(&mut self, _view: &View, _gpu: &mut Gpu<'_>) -> Result<Next, Refusal> {
+        Ok(Next::Rest)
+    }
+}
+
+const EAR: WorldRow = WorldRow {
+    surface: "ear",
+    make: |_args, _kept, _at, sides| surface::make::<Ear>("ear", sides),
+    saves: false,
+};
+
+fn mounted(row: &WorldRow) -> WorldSession {
     let facts = ViewFacts {
         points: [8.0; 2],
         scale: 1.0,
         safe: [0.0; 4],
     };
     let sides = Sides::new(Arc::new(|| {}));
-    WorldSession::start_row_with(&ROW, AppleWindow::Headless, facts, sides, None).unwrap()
+    WorldSession::start_row_with(row, AppleWindow::Headless, facts, sides, None).unwrap()
 }
 /// Passes `size` as an engine writes it.
 fn pass(session: &WorldSession, size: f64) {
@@ -52,6 +90,16 @@ fn pass(session: &WorldSession, size: f64) {
         bytes.extend(field);
     }
     session.set_args(&bytes);
+}
+/// Turns the wheel by `y` points.
+fn roll(session: &WorldSession, y: f32) {
+    session.gesture(Input::Wheel(Wheel {
+        at: [1.0; 2],
+        delta: [0.0, y],
+        precise: true,
+        phase: None,
+        momentum: false,
+    }));
 }
 fn wait<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {
     let end = Instant::now() + Duration::from_secs(10);
@@ -66,7 +114,7 @@ fn wait<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {
 
 #[test]
 fn arguments_that_did_not_change_are_not_passed_again() {
-    let session = mounted();
+    let session = mounted(&ROW);
     for (size, sent) in [(1.0, "1"), (2.0, "2")] {
         pass(&session, size);
         assert_eq!(wait("message", || session.take_message()), sent);
@@ -77,10 +125,43 @@ fn arguments_that_did_not_change_are_not_passed_again() {
 
 #[test]
 fn a_surface_ends_after_its_last_message_is_taken() {
-    let session = mounted();
+    let session = mounted(&ROW);
     pass(&session, 0.0);
     assert_eq!(wait("refusal", || session.refusal()).0, "no room");
     assert!(!session.ended());
     assert_eq!(session.take_message().as_deref(), Some("0"));
     wait("end", || session.ended().then_some(()));
+}
+
+#[test]
+fn a_wheel_step_wakes_a_surface_at_rest() {
+    let session = mounted(&EAR);
+    for y in ["1", "2", "3"] {
+        roll(&session, y.parse().unwrap());
+        let heard = wait("message", || session.take_message());
+        assert_eq!(heard, format!("wheel {y}"));
+    }
+}
+
+#[test]
+fn a_busy_surface_hears_one_wheel_step_and_the_end_of_a_touch() {
+    let session = mounted(&EAR);
+    let held = BUSY.lock().unwrap();
+    wait("ready mount", || session.post_message("hold").ok());
+    let next = || wait("message", || session.take_message());
+    assert_eq!(next(), "busy");
+    for _ in 0..200 {
+        roll(&session, 2.0);
+    }
+    let point = |phase| session.point(Pointer::new(phase, [1.0; 2]), 0.0);
+    assert!(session.action("KeyA", true, 0.0) && point(Phase::Down));
+    let moves = (0..200).filter(|_| point(Phase::Move)).count();
+    assert!((1..200).contains(&moves), "{moves} moves found room");
+    assert!(session.action("KeyA", false, 0.0) && point(Phase::Cancel));
+    drop(held);
+    assert_eq!([next(), next(), next()], ["wheel 400", "KeyA", "Down"]);
+    for _ in 0..moves {
+        assert_eq!(next(), "Move");
+    }
+    assert_eq!([next(), next()], ["KeyA", "Cancel"]);
 }

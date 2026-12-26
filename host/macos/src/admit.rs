@@ -284,6 +284,17 @@ pub(super) fn plan_refusals(
             "scrollMetrics requires a standalone Mac app without a collection",
         ));
     }
+    if is_origin && !plan.selection_actions().is_empty() {
+        out.push(keyed(
+            "command.setSelectionRange.then",
+            "setSelectionRange with then= requires a standalone Mac app",
+        ));
+    } else if !plan.selection_actions().is_empty() && !selection::native(plan, "Field") {
+        out.push(keyed(
+            "command.setSelectionRange.then",
+            "setSelectionRange with then= needs an `input` or a `textarea` in the app",
+        ));
+    }
     if is_origin && !plan.reveal_actions().is_empty() {
         out.push(keyed(
             "command.scrollIntoView.then",

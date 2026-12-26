@@ -410,7 +410,12 @@ const _: () = {
     } + if cfg!(exact_inline_atoms) { 8 } else { 0 }
         + if cfg!(exact_run_room) { 8 } else { 0 };
     assert!(core::mem::size_of::<LayoutRow>() <= layout);
-    assert!(core::mem::size_of::<Extended>() <= 120);
+    let extended = if crate::style_ir::TEXT_LANGUAGE {
+        132
+    } else {
+        120
+    };
+    assert!(core::mem::size_of::<Extended>() <= extended);
 };
 /// A box before its first style: what a mount is given.
 pub(crate) struct Unstyled {

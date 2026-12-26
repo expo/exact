@@ -44,7 +44,7 @@ const BETA: &[(&str, &[Adapter])] = &[
     package!("local-auth"),
     package!("local-server"),
     package!("location"),
-    package!("media", "audio", "camera"),
+    package!("media", "audio", "camera", "playback"),
     package!("oauth"),
     package!("passkeys"),
     package!("photos"),
@@ -286,14 +286,20 @@ impl Modules {
                 };
                 let files = single.map_or(files, std::slice::from_ref);
                 let path = |name: &str| format!("exact-pkg/{slug}/{name}.mjs");
+                let live = |name| {
+                    streams
+                        .get(ext)
+                        .is_some_and(|s| !s["streams"][name].is_null())
+                };
                 for &(name, bytes) in files {
                     let bytes = if pkg == media::PACKAGE_ID {
-                        select_template(
-                            std::str::from_utf8(bytes).unwrap(),
-                            "levels",
-                            streams.contains_key(ext),
-                        )
-                        .into_bytes()
+                        if name == media::PLAYBACK && !live(media::PLAYBACK_LEVEL) {
+                            continue;
+                        }
+                        let source = std::str::from_utf8(bytes).unwrap();
+                        let source = select_template(source, "levels", live(media::LEVEL));
+                        select_template(&source, "playback", live(media::PLAYBACK_LEVEL))
+                            .into_bytes()
                     } else {
                         bytes.to_vec()
                     };
@@ -443,8 +449,12 @@ impl Modules {
 
         let files = assets.contains_key("exact-pkg/media/audio.mjs");
         let has_streams = !streams.is_empty();
+        let reads_a_player = !streams
+            .values()
+            .all(|api| api["streams"][media::PLAYBACK_LEVEL].is_null());
         let mut runtime = select_template(include_str!("modules.js"), "streams", has_streams);
         runtime = select_template(&runtime, "local", local);
+        runtime = select_template(&runtime, "keyed", reads_a_player);
         runtime = select_template(&runtime, "typed", local || has_streams);
         if has_streams {
             runtime = runtime.replace(
@@ -643,6 +653,15 @@ impl Modules {
             return Ok(None);
         };
         let row = &plan.modules[index];
+        if plan.str(row.declared) == media::PLAYBACK_LEVEL
+            && plan.str(row.package) == media::PACKAGE_ID
+        {
+            // The options are one tuple, here of the `id` alone.
+            let id = args
+                .first()
+                .and_then(|a| a.strip_prefix('[')?.strip_suffix(']'));
+            crate::media::level_target(plan, id.unwrap_or_default())?;
+        }
         let values = crate::app_data::esm::source_arguments(plan, name, args)?;
         let command = serde_json::from_str::<Value>(plan.str(row.substitute))
             .ok()

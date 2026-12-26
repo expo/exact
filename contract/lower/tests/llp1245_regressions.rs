@@ -254,6 +254,24 @@ params
 }
 
 #[test]
+fn a_run_time_dial_leaves_param_ranges_checked() {
+    let (params, identities) = radius_params();
+    let design = exact_forma::parse(
+        "forma t\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  ui.fill = oklch(0.5 0.1 hue)\n\nparams\n  App.radius = 99px\n",
+    )
+    .unwrap();
+    let errors = contract_lower::params::written_ranges(
+        &design,
+        &params,
+        &identities,
+        &contract_lower::forma_vocab(),
+        None,
+    );
+    let lines: Vec<_> = errors.iter().map(|(line, _, e)| (*line, e.id)).collect();
+    assert_eq!(lines, [(10, "forma-param-range")]);
+}
+
+#[test]
 fn virtualized_list_row_root_accepts_fixed_nonnegative_css_lengths_and_tokens() {
     const DESIGN: &str = "\
 forma t
@@ -1154,6 +1172,63 @@ fn z_index_templates_must_allow_an_integer_or_auto() {
         assert!(errors[0].message.contains("integer"));
     }
     compile("-${a}").unwrap();
+}
+
+#[test]
+fn a_selection_names_an_action_that_takes_its_outcome_and_range() {
+    let source = |args: &str, params: &str| {
+        format!(
+            r#"component App:
+  state log = ""
+  action picked({params}):
+    log = outcome
+  action go:
+    setSelectionRange("draft", 1, 2{args})
+  view:
+    column:
+      textarea id="draft" aria-label="Draft" value=log
+      button "Go" press=go
+"#
+        )
+    };
+    let result = "outcome: string, start: number, end: number";
+    let ticket = format!("ticket: number, {result}");
+    for (args, params) in [
+        (", then=picked", result),
+        (", then=picked(1)", &ticket),
+        (r#", "backward", then=picked(1)"#, &ticket),
+    ] {
+        let (plan, ..) = lower_all_with_design(&source(args, params), None).unwrap();
+        let [action] = plan.selection_actions()[..] else {
+            panic!("the action of {args} is not in the plan");
+        };
+        assert_eq!(plan.str(plan.action(action).name), "picked");
+        assert!(plan.reveal_actions().is_empty());
+    }
+    for (args, params) in [
+        (", then=picked", "outcome: string"),
+        (", then=picked", &ticket),
+        (", then=picked(1)", result),
+        (r#", then=picked("a")"#, &ticket),
+    ] {
+        let errors = lower_all_with_design(&source(args, params), None).unwrap_err();
+        let refused =
+            |e: &contract_lower::LowerError| e.id == "type-set-selection-range" && e.span.line == 6;
+        assert!(
+            errors.iter().any(refused),
+            "{args} with {params}: {errors:?}"
+        );
+    }
+    for args in [
+        r#", then="picked""#,
+        r#", then=picked, "backward""#,
+        ", done=picked",
+    ] {
+        let file = contract_syntax::parse(&source(args, result)).unwrap();
+        let checked = contract_types::check(&file, contract_lower::tags::style);
+        let error = checked.err().expect(args);
+        assert_eq!(error.id, "type-set-selection-range", "{args}: {error}");
+    }
 }
 
 #[test]
