@@ -18,6 +18,9 @@ mod control_emission;
 #[path = "../src/events.rs"]
 mod events;
 #[allow(dead_code)]
+#[path = "../src/list_window/facts.rs"]
+mod list_window;
+#[allow(dead_code)]
 #[path = "support/records.rs"]
 mod recorded;
 use events::{admit, disposition, Attachment, Carried, Disposition};
