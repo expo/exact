@@ -73,6 +73,8 @@ func routeInitialDetent(_: SessionView, _ route: UInt32)
 { route == 5 ? .large : nil }
 
 final class SessionView: UIView {
+  var contentRect: CGRect { bounds }
+  var viewport: CGSize { bounds.size }
   var reportedColumns: [CGRect] = []
   var splitSpecs: [UInt32: (width: CGFloat, min: CGFloat, max: CGFloat)] = [:]
   func routeSplitWidths() -> [UInt32: (width: CGFloat, min: CGFloat, max: CGFloat)] { splitSpecs }

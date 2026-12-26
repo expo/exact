@@ -42,6 +42,8 @@ func scheduleModalBoundsSyncHook(_ view: SessionView) {
 }
 
 final class SessionView: UIView {
+  var contentRect: CGRect { bounds }
+  var viewport: CGSize { bounds.size }
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]

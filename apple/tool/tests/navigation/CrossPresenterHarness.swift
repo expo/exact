@@ -102,6 +102,8 @@ final class Snapshot {
 }
 
 final class SessionView: UIView {
+  var contentRect: CGRect { bounds }
+  var viewport: CGSize { bounds.size }
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]

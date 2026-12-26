@@ -583,6 +583,8 @@ class ScreenController: WindowScreen {
     #if NAVIGATION
       override func didMoveToWindow() {
         super.didMoveToWindow()
+        // A page shown again at its old size has no layout of its own. Its bar can be another.
+        if window != nil { setNeedsLayout() }
         guard window == nil, let host,
           let nav = (next as? UIViewController)?.navigationController,
           let group = host.modals.group(of: nav),
@@ -604,7 +606,10 @@ class ScreenController: WindowScreen {
 
       override func layoutSubviews() {
         super.layoutSubviews()
-        if let host { sceneContentDidLayoutHook(host, self) }
+        guard let host else { return }
+        sceneContentDidLayoutHook(host, self)
+        // Another title or page can change the bar alone. What stands below the page ends with it.
+        if host.contentRect.size != host.viewport { host.setNeedsLayout() }
       }
       // UIKit can move a bar after it has laid out the page.
       override func layoutMarginsDidChange() {
