@@ -810,7 +810,8 @@ object PlainStubParityTest {
         assert!(!activity.contains("HapticsStubKt."));
         assert_eq!(activity.contains("OpenUrlKt.drainActions:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
-        assert_eq!(activity.contains("exact.android.AudioActivity"), selected);
+        let level = "extends exact.android.PlaybackLevelActivity";
+        assert_eq!(activity.contains(level), selected);
         assert_eq!(activity.contains("Method bindAudio"), selected);
         assert!(!activity.contains("ExactAudioHostStubKt."));
         assert!(!activity.contains("java.lang.Object audio;"));
@@ -827,9 +828,11 @@ object PlainStubParityTest {
                     .arg(host.join("AudioActivity.class"))
                     .arg(host.join("HapticActivity.class"))
                     .arg(host.join("MotionActivity.class"))
-                    .arg(host.join("OpenUrlKt.class")),
+                    .arg(host.join("OpenUrlKt.class"))
+                    .arg(host.join("PlaybackLevelActivity.class")),
                 "javap action and motion bridges",
             );
+            assert!(bases.contains("PlaybackLevelActivity extends exact.android.AudioActivity"));
             assert!(bases.contains("AudioActivity extends exact.android.HapticActivity"));
             for (callback, on_screen) in [("onStart", "iconst_1"), ("onStop", "iconst_0")] {
                 let (_, body) = bases.split_once(&format!(" {callback}();\n")).unwrap();

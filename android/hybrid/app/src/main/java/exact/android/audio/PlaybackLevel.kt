@@ -59,6 +59,7 @@ open class PlaybackLevelActivity : AudioActivity(), ExactPlaybackLevels {
         var peaks: SoundPeaks? = null
         var last = -1.0
         var time = -1
+        var from = 0
         var still = 0
         try {
             while (!stopped) {
@@ -74,9 +75,13 @@ open class PlaybackLevelActivity : AudioActivity(), ExactPlaybackLevels {
                 // A player that waits for its file plays on, but its time stands still.
                 val now = sound?.player?.currentPosition ?: -1
                 still = if (now == time) still + 1 else 0
+                // What lies before a jump is not heard. A player that starts again first gives its
+                // old time, so the first look at it finds silence.
+                if (time < 0) from = now + 10
+                else if (now < time || now > time + 1000) from = now
                 time = now
                 val level = if (sound == null || !sound.audible || still > 3) 0.0
-                    else sound.volume * peaks!!.at(now, sound.rate).toDouble()
+                    else sound.volume * peaks!!.at(from, now, sound.rate).toDouble()
                 if (level != last) emit(level)
                 last = level
                 suspendCoroutine<Unit> { next ->
@@ -114,10 +119,11 @@ internal class SoundPeaks(val src: String, private val open: (MediaExtractor) ->
     }
 
     /** The highest peak of the 60 ms before a time, or of more of the file at a higher speed. */
-    fun at(ms: Int, rate: Float): Float {
-        val end = ms / STEP_MS
+    fun at(from: Int, now: Int, rate: Float): Float {
+        val end = now / STEP_MS
+        val start = end - ceil(PERIOD_MS / STEP_MS * rate).toInt() + 1
         var level = 0f
-        for (at in maxOf(0, end - ceil(PERIOD_MS / STEP_MS * rate).toInt() + 1)..minOf(end, count - 1)) {
+        for (at in maxOf(start, from / STEP_MS)..minOf(end, count - 1)) {
             level = maxOf(level, peaks[at])
         }
         return minOf(1f, level)

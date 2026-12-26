@@ -34,6 +34,7 @@ internal object AudioPlaybackTest {
         val manager = clip?.manager ?: AudioManager()
         val service = PlaybackService()
         var refuses = false
+        var server: (String) -> String = { it }
 
         override fun startForegroundService(intent: Intent) {
             check(!refuses) { "the app is in the background" }
@@ -42,7 +43,7 @@ internal object AudioPlaybackTest {
 
         init {
             services[AudioManager::class.java] = manager
-            bindAudio(clip?.host?.stories ?: StoryHost().also { it.reports = reports }) { it }
+            bindAudio(clip?.host?.stories ?: StoryHost().also { it.reports = reports }) { server(it) }
             onStart()
         }
 

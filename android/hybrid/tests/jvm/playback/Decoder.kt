@@ -9,9 +9,14 @@ import java.util.Collections
 
 /**
  * A file whose packets hold samples. Its last channel has one of the `peaks` for every 10 ms, and
- * the first is silent. Without `seconds` it is a live stream.
+ * the first is silent. Without `seconds` it is a live stream. An `endless` file repeats itself.
  */
-class Pcm(val peaks: List<Float>, val floats: Boolean = false, val seconds: Double? = peaks.size / 100.0) {
+class Pcm(
+    val peaks: List<Float>,
+    val floats: Boolean = false,
+    val seconds: Double? = peaks.size / 100.0,
+    val endless: Boolean = false,
+) {
     val rate = 8000
     val channels = 2
     val size = if (floats) 4 else 2
@@ -55,8 +60,8 @@ class MediaExtractor {
 
     init { made.add(this) }
 
-    fun setDataSource(file: FileDescriptor) = error("no stored sounds")
-    fun setDataSource(file: FileDescriptor, start: Long, length: Long) = error("no bundled sounds")
+    fun setDataSource(file: FileDescriptor): Unit = error("no stored sounds")
+    fun setDataSource(file: FileDescriptor, start: Long, length: Long): Unit = error("no bundled sounds")
     fun setDataSource(context: Context, uri: Uri, headers: Map<String, String>?) { file = Pcm.files.getValue(uri.toString()) }
     val trackCount = 2
     fun getTrackFormat(index: Int) = MediaFormat(
@@ -67,7 +72,7 @@ class MediaExtractor {
     )
     fun selectTrack(index: Int) = check(index == 1)
     fun readSampleData(buffer: ByteBuffer, start: Int): Int {
-        if (packet == file.peaks.size) return -1
+        if (packet >= file.peaks.size) return -1
         buffer.position(start)
         val bytes = file.packet(packet)
         val size = bytes.remaining()
@@ -75,7 +80,11 @@ class MediaExtractor {
         return size
     }
     val sampleTime get() = packet * 10_000L
-    fun advance() = if (packet < file.peaks.size) { packet++; true } else false
+    fun advance(): Boolean {
+        packet++
+        if (file.endless) packet %= file.peaks.size
+        return true
+    }
     fun release() { released = true }
 
     companion object {

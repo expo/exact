@@ -4,6 +4,5 @@ import exact.android.ExactModuleContext
 import exact.android.ExactPlaybackLevels
 
 /** The activity plays the app's sounds, so it also measures them. */
-internal suspend fun playbackLevel(
-    context: ExactModuleContext, id: String, emit: suspend (Double) -> Unit,
-): Double = (context.androidContext as ExactPlaybackLevels).playbackLevel(context, id, emit)
+internal suspend fun playbackLevel(context: ExactModuleContext, id: String, emit: suspend (Double) -> Unit) =
+    (context.androidContext as ExactPlaybackLevels).playbackLevel(context, id, emit)
