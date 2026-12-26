@@ -105,7 +105,6 @@ fn the_windows_of_a_signed_in_app_share_its_notes_and_its_sign_out() {
         "tap Sign out",
         "wait Sign in",
         "see out",
-        "menu Notes",
     ]);
     let mut late = request(&server);
     drop(idp);
@@ -126,6 +125,7 @@ fn the_windows_of_a_signed_in_app_share_its_notes_and_its_sign_out() {
         "away",
         "activate",
         "frames back=Signed in as acct-b",
+        "menu Notes",
     ]));
     let shows = |name: &str, label: &str| seen[name].last().unwrap().iter().any(|l| l == label);
     let signed_in = signed_in_as("acct-a");
