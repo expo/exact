@@ -1,0 +1,87 @@
+//! A declaration that reads a colour some mode changes, as each mode has it.
+use super::{set, theme_batch};
+use crate::{Declaration, StyleValue};
+use exact_core_plan::{modes, BindingKey};
+use exact_kernel_style::{style::theme, StyleId};
+use exact_plan::{BindingsRow, Plan, Value};
+
+/// `declared` is the default mode's answer, and `read` the tokens it came from. `None` where
+/// the engine cannot carry a value for each mode.
+pub(super) fn vary(
+    plan: &Plan,
+    binding: &BindingsRow,
+    value: &Value,
+    allow_roles: bool,
+    declared: Declaration,
+    read: &[Box<str>],
+) -> Option<Declaration> {
+    if !read.iter().any(|name| modes::token(plan, name).is_some()) {
+        return Some(declared);
+    }
+    let mut values = vec![declared];
+    let mut tuples = Vec::new();
+    let mut by = Vec::new();
+    for tuple in modes::tuples(plan) {
+        if tuples.len() <= tuple {
+            tuples.resize(tuple + 1, None);
+        }
+        let at = match tuples[tuple] {
+            Some(at) => at,
+            None => {
+                let parse = || set(plan, binding, value, allow_roles);
+                let declaration = theme_batch::at(plan, tuple, parse)?;
+                let known = values.iter().position(|v| *v == declaration);
+                let at = known.unwrap_or(values.len());
+                if known.is_none() {
+                    values.push(declaration);
+                }
+                *tuples[tuple].insert(at as u8)
+            }
+        };
+        by.push(at);
+    }
+    if binding.is_style(StyleId::TextColor) {
+        // A text inherits its colour as a token, so that each box below reads its own mode's.
+        let row = modes::token(plan, value.as_str()?.trim())?;
+        let mut role = false;
+        for value in &values {
+            match value {
+                Declaration::Set(StyleValue::ColorRole(_)) => role = true,
+                Declaration::Set(StyleValue::Color(_) | StyleValue::ColorPair(_)) => {}
+                _ => return None,
+            }
+        }
+        return Some(Declaration::Set(StyleValue::ModeColor(row, role)));
+    }
+    if values.iter().any(|value| {
+        matches!(
+            value,
+            Declaration::Set(_) | Declaration::Invalid(_) | Declaration::MalformedHeight
+        )
+    }) {
+        return None;
+    }
+    Some(match values.len() {
+        1 => values.remove(0),
+        _ => modes::Moded::declare(&by, values),
+    })
+}
+
+/// What a generated arm checks before it answers with colours that modes change.
+pub(crate) fn guard(plan: &Plan, binding: &BindingsRow, value: &Value) -> String {
+    let (_, read) = theme::recorded(|| set(plan, binding, value, true));
+    let mut guard = String::new();
+    for name in read {
+        let Some(row) = modes::token(plan, &name) else {
+            continue;
+        };
+        let row = &plan.theme[usize::from(row) - 1];
+        let values: Vec<_> = (0..row.slices.len as usize)
+            .map(|tuple| modes::slice(plan, row, tuple))
+            .collect();
+        guard.push_str(&format!(
+            " && exact_core_plan::modes::has_values(p, {name:?}, &{values:?})"
+        ));
+    }
+    guard
+}

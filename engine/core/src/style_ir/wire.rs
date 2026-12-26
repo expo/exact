@@ -106,6 +106,8 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
         36 => V::SafeAdjustment(short(input)?, edges(input)?.map(|e| e as i16)),
         37 => V::ControllerAdjustment(short(input)?, edges(input)?.map(|e| e as i16)),
         38 if TEXT_LANGUAGE => V::Language(Language::new(bytes(input)?)),
+        #[cfg(exact_theme_modes)]
+        39 => V::ModeColor(short(input)?, bytes::<1>(input)? != [0]),
         9 if byte(input)? == 1 => V::Calc(CalcExpr {
             length: i32_le(input)?,
             basis_points: i32_le(input)?,
@@ -231,6 +233,11 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
         V::Language(language) => {
             out.push(38);
             out.extend_from_slice(&language.bytes());
+        }
+        #[cfg(exact_theme_modes)]
+        V::ModeColor(token, role) => {
+            short_value(out, 39, token);
+            out.push(role.into());
         }
     }
 }

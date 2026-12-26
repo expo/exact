@@ -2034,6 +2034,10 @@ component App:
       button "Share Link" press=shareLink
 ```
 
+On the web, `send outcome = share(url=link)` with `mutation outcome as shape string`
+gives the app `"handoff"` or `"cancelled"`, and `failed(outcome)` is true when the
+sheet did not open or its share failed. The other hosts refuse it.
+
 A browser can lack a share sheet. Show the button where the `canShare` field
 of `exactPage()` is true, and a `copyText` button elsewhere. When a host
 refuses a share, nothing opens and its log says why. Closing the sheet is

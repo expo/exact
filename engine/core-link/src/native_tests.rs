@@ -1253,3 +1253,19 @@ fn a_summary_card_and_a_done_mark_link_for_every_native_host() {
         }
     }
 }
+
+#[test]
+fn a_status_button_leaves_the_windows_of_a_mac_app_alone() {
+    for (placement, elsewhere) in [("status", true), ("menu(status)", false), ("dock", false)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state n = 0\n  action add:\n    n = n + 1\n  view:\n    button \"Add\" press=add -exact-menu=\"{placement}\"\n"
+        ))
+        .unwrap();
+        let link = emit_appkit(&plan, false, false, true, false).unwrap();
+        assert_eq!(
+            link.contains("with_status_items()"),
+            elsewhere,
+            "{placement}"
+        );
+    }
+}

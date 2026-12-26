@@ -499,6 +499,11 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("name", "view", "name=\"station\""),
         ("markup", "view", "markup=\"markdown\""),
         (
+            "-exact-fallback-title",
+            "view",
+            r#"-exact-fallback-title="Close""#,
+        ),
+        (
             "-exact-lift-shape",
             "view",
             r#"-exact-lift-shape="inset(0)""#,

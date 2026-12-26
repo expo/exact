@@ -273,6 +273,39 @@ component App:
 }
 
 #[test]
+fn reminders_at_a_set_time_need_an_apple_host() {
+    let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
+    for (option, value) in [("at", "due"), ("daily", "time")] {
+        let source = format!(
+            r#"use scheduleLocal as post from "@exact/notifications"
+component App:
+  state due = 1800000000000
+  state time = "08:30"
+  action remind:
+    post(id="one", title="Review", {option}={value})
+  view:
+    button "Remind" press=remind
+"#
+        );
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        for host in ["ios", "macos"] {
+            contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
+        }
+        for host in ["android", "linux", "web"] {
+            let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
+            let expected = format!("Remove `{option}` from scheduleLocal on {host}, or");
+            assert!(errors[0].message.starts_with(&expected), "{errors:?}");
+        }
+        let errors = contract::check_plan_target(&plan, "windows", Some(&map), path).unwrap_err();
+        let message = &errors[0].message;
+        assert!(
+            message.contains("windows") && !message.contains("call runs"),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn the_scene_runner_needs_a_presenter_for_computed_outlines() {
     let plan = contract::compile(
         r#"component App:
@@ -679,13 +712,11 @@ component App:
     button "Clear" press=clear
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
-    for host in ["android", "linux"] {
+    for host in ["ios", "macos", "android", "linux"] {
         contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
     }
-    for host in ["ios", "macos", "web"] {
-        let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
-        assert!(errors[0].message.contains("cancelLocal"), "{errors:?}");
-    }
+    let errors = contract::check_plan_target(&plan, "web", Some(&map), path).unwrap_err();
+    assert!(errors[0].message.contains("cancelLocal"), "{errors:?}");
 }
 
 #[test]

@@ -132,7 +132,7 @@ theme
   text.primary = light-dark(#0f1419, #e7e9ea)
 ```
 
-`setMode("dark-style", "dim")` sets the window's mode. `-exact-mode="dark-style=black"` pins a subtree to a mode. A pin sets the mode, not the scheme, so a preview that is always dark also needs `color-scheme="dark"`.
+`setMode("dark-style", "dim")` sets the window's mode. `-exact-mode="dark-style=black"` pins a subtree to a mode. The value can also come from state, a row or a component's prop, as in `-exact-mode=theme.pin`. A pin sets the mode, not the scheme, so a preview that is always dark also needs `color-scheme="dark"`.
 
 ```contract
 component App:
@@ -151,7 +151,7 @@ component App:
         text "Always Black"
 ```
 
-Modes run on the web only. `exact check` refuses `axes`, `setMode` and `-exact-mode` on iOS, Android, macOS and Linux. An axis cannot be named `scheme`, `contrast` or `color-scheme`, because the host sets those.
+`axes`, `setMode` and `-exact-mode` work on every host. In a native app, a mode changes only colour tokens. If a `when` line changes a length, a number or a shadow, `exact check` names the token and refuses the app on iOS, Android, macOS, Linux and Windows. It also refuses a token that is `AccentColor`, or another role drawn in the tint, in one of its modes. Give the token a colour of its own there. The app opens in the default modes. An axis cannot be named `scheme`, `contrast` or `color-scheme`, because the host sets those.
 
 ## Dials
 
@@ -230,7 +230,7 @@ For a stylesheet with `:root` and `.dark`, run `contract forma import shadcn the
 | `--destructive` | Keep the host's destructive action styling. Check a custom warning fill against its own label colour. |
 | `--accent` | Use it for a hover background. Keep the platform tint separate. |
 
-Run `contract forma check .` after merging. The host chooses the light or dark value. Reserve axes for extra modes the web app selects itself.
+Run `contract forma check .` after merging. The host chooses the light or dark value. Reserve axes for extra modes the app selects itself.
 
 ## Commands
 
