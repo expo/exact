@@ -52,6 +52,7 @@ extension ExactMacAppDelegate {
     // A press waits while the worker has no room.
     macSplitQueueFull = true
     view.choose()
+    expect(view.command() == "Show Sidebar", view.command())
     macSplitQueueFull = false
     host.take()
     main.shows(library: false, "the press that waited")

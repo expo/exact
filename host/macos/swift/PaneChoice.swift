@@ -25,9 +25,11 @@ func macPaneSuccessor(
 @MainActor final class AppPaneChoice {
   private var waiting: [UInt32: Bool] = [:]
 
+  /// The scene does not show a waiting choice yet. A second press takes it back.
+  func hides(_ pane: ExactSceneEntry) -> Bool { waiting[pane.route] ?? pane.paneHidden }
+
   func toggle(_ host: SessionView, _ pane: ExactSceneEntry) {
-    // The scene does not show a waiting choice yet. A second press takes it back.
-    waiting[pane.route] = !(waiting[pane.route] ?? pane.paneHidden)
+    waiting[pane.route] = !hides(pane)
     if send(host) { host.take() }
   }
 
@@ -75,7 +77,7 @@ extension SessionView: NSUserInterfaceValidations {
     if tabSidebar(item) != nil { return true }
     let pane = splitPane
     (item as? NSMenuItem)?.title = macMenuTitle(
-      pane?.paneHidden == true ? "Show Sidebar" : "Hide Sidebar")
+      pane.map(paneChoice.hides) == true ? "Show Sidebar" : "Hide Sidebar")
     return pane != nil
   }
 
