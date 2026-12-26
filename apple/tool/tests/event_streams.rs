@@ -8,9 +8,12 @@ use std::time::Duration;
 
 /// Without a button or a timer, an app takes the archive that otherwise only sends requests.
 /// The event closes the gate, so a client that leaves has read it.
-#[test]
-#[ignore = "builds an iOS app and requires a simulator"]
-fn an_app_with_a_stream_and_no_input_reads_its_events() -> exact_apple_tool::Result<()> {
+fn reads(
+    name: &str,
+    header: &str,
+    media: &str,
+    events: [&'static str; 2],
+) -> exact_apple_tool::Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let app = tempfile::tempdir().unwrap();
     let source = app.path().join("app.contract");
@@ -25,7 +28,7 @@ fn an_app_with_a_stream_and_no_input_reads_its_events() -> exact_apple_tool::Res
         format!(
             r#"source events() -> string:
   url "http://{}/events"
-component App:
+{header}component App:
   state live = true
   resource event = events() when live as shape string else empty()
   action record:
@@ -43,6 +46,10 @@ component App:
         reference: false,
     };
     let product = build::build_app_core_from(options, "live", &source)?;
+    let answer = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {media}\r\n\r\n{}",
+        events[0]
+    );
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let mut head = Vec::new();
@@ -51,26 +58,38 @@ component App:
             stream.read_exact(&mut byte).unwrap();
             head.push(byte[0]);
         }
-        stream
-            .write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: \"go\"\n\n",
-            )
-            .unwrap();
+        stream.write_all(answer.as_bytes()).unwrap();
         // The first event leaves the connection open.
         stream
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
         assert!(stream.read(&mut [0]).is_err());
-        stream.write_all(b"data: \"stop\"\n\n").unwrap();
+        stream.write_all(events[1].as_bytes()).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(20)))
             .unwrap();
         assert_eq!(stream.read(&mut [0]).unwrap(), 0);
     });
-    let mut device = Simulator::fresh_named("event-streams")?;
+    let mut device = Simulator::fresh_named(name)?;
     device.install(&product)?;
     let pid = device.start(&product, &[])?;
     server.join().unwrap();
     device.stop(pid)?;
     device.delete()
+}
+
+#[test]
+#[ignore = "builds an iOS app and requires a simulator"]
+fn an_app_with_a_stream_and_no_input_reads_its_events() -> exact_apple_tool::Result<()> {
+    let events = ["data: \"go\"\n\n", "data: \"stop\"\n\n"];
+    reads("event-streams", "", "text/event-stream", events)
+}
+
+/// Lines of a few bytes must reach the app while the connection stays open.
+#[test]
+#[ignore = "builds an iOS app and requires a simulator"]
+fn an_app_reads_each_line_of_ndjson_as_it_arrives() -> exact_apple_tool::Result<()> {
+    let header = "  header \"Accept\" \"application/x-ndjson\"\n";
+    let lines = ["\"go\"\n", "\"stop\"\n"];
+    reads("ndjson-streams", header, "application/x-ndjson", lines)
 }
