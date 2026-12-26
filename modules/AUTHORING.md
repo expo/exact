@@ -488,7 +488,7 @@ component App:
 - `spans` marks the parts of a base that a person can press. `start` and
   `end` count UTF-16 code units from the start of the base. A span covers
   whole characters and overlaps no other. A click, a tap, Enter or Space
-  sends its ID to `activated`. A drag or a long press selects text.
+  sends its ID to `activated`. A drag selects text and sends nothing.
 
 Split a word where its reading ends. For 食べる, put 食 with the reading
 た in one run and べる in the next. A change to `runs` replaces the text

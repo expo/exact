@@ -58,14 +58,14 @@ component App:
       reading-text testId="more" runs=more revealed=shown highlighted=marked highlightColor=color width="100%" min-height=1
       reading-text testId="repeated" runs=repeated revealed=[] highlighted=[] activated=open width="100%" min-height=1
       if refused != "":
-        reading-text runs=tea revealed=[] scale=(refused == "scale" ? 1.5 : 0.5) highlightColor=(refused == "color" ? some("loud") : none) width="100%" min-height=1
+        reading-text runs=tea revealed=[] scale=(refused == "scale" ? 1.5 : 0.5) highlightColor=(refused.startsWith("color ") ? some(refused.slice(6)) : none) width="100%" min-height=1
       button "Reveal" press=reveal
       button "Narrow" press=narrow
       button "Mark span" press=mark(["capital"])
-      button "Mark runs" press=mark(["capital", "tokyo", "today", "will", "nobody"])
+      button "Mark runs" press=mark(["capital", "tokyo", "topic", "today", "will", "nobody"])
       button "Paint" press=paint
       button "Unmark" press=mark([])
-      for what in ["cut", "overlap", "inverted", "scale", "color"] key=what:
+      for what in ["cut", "overlap", "inverted", "scale", "color loud", "color inherit", "color "] key=what:
         button ("Refuse " + what) press=refuse(what)
       text picked.join(" ") testId="picked"
 `;
@@ -130,6 +130,9 @@ describe(engine, () => {
   });
   afterAll(() => browser?.close());
 
+  const colors = page => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('p:has(> ruby) span')]
+    .map(node => [node.textContent, getComputedStyle(node).backgroundImage.match(/gradient\((.*?\)) /)?.[1]])
+    .filter(([, color]) => color)));
   const picked = text => page.getByTestId('picked').and(page.getByText(text, {exact: true})).waitFor();
   const part = name => page.getByRole('button', {name, exact: true});
   // A click from script leaves the selection and the scroll position alone.
@@ -178,17 +181,15 @@ describe(engine, () => {
     await select();
     const before = await layout(page);
     const spoken = await page.getByTestId('sentence').ariaSnapshot();
-    const colors = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('p:has(> ruby) span')]
-      .map(node => [node.textContent, getComputedStyle(node).backgroundImage.match(/gradient\((.*?\)) /)?.[1]])
-      .filter(([, color]) => color)));
-    for (const [button, bases] of [['Mark span', ['京']], ['Mark runs', ['京', '東京', '今日', '志']], ['Paint', ['京', '東京', '今日', '志']], ['Unmark', []]]) {
+    const all = ['京', '東京', 'は', '今日', '志'];
+    for (const [button, bases] of [['Mark span', ['京']], ['Mark runs', all], ['Paint', all], ['Unmark', []]]) {
       await press(button);
       const green = button === 'Paint';
       await until(async () => {
-        const now = await colors();
+        const now = await colors(page);
         return Object.keys(now).sort().join() === [...bases].sort().join() && Object.values(now).every(color => (color === 'rgb(0, 128, 0)') === green);
       }, button);
-      if (!green) for (const color of Object.values(await colors())) expect(color).toMatch(/[,/] 0\.25\)$/);
+      if (!green) for (const color of Object.values(await colors(page))) expect(color).toMatch(/[,/] 0\.25\)$/);
       expect(await layout(page)).toEqual(before);
       expect(await page.getByTestId('sentence').ariaSnapshot()).toBe(spoken);
       expect(await page.evaluate(() => kept === document.querySelector('ruby > span'))).toBe(true);
@@ -198,44 +199,51 @@ describe(engine, () => {
   test('a highlight fills the em boxes of its base and no other pixel', async () => {
     await narrow();
     await reveal();
-    const {bases, readings} = await layout(page);
-    const named = bases.filter(base => ['東', '京', '今日', '志'].includes(base.text));
+    const {bases} = await layout(page);
+    const named = bases.filter(base => ['東', '京', 'は', '今日', '志'].includes(base.text));
     const plain = await page.screenshot({clip: {x: 0, y: 0, width: 400, height: 400}});
     await press('Paint');
     await press('Mark runs');
     await page.waitForFunction(() => [...document.querySelectorAll('ruby > span')].some(base => getComputedStyle(base).backgroundImage !== 'none'));
     const marked = await page.screenshot({clip: {x: 0, y: 0, width: 400, height: 400}});
-    /** The box around each connected area of changed pixels. */
-    const areas = await page.evaluate(async images => {
+    const changed = await page.evaluate(async images => {
       const [a, b] = await Promise.all(images.map(async data => {
         const image = await createImageBitmap(await (await fetch('data:image/png;base64,' + data)).blob());
         const pen = new OffscreenCanvas(image.width, image.height).getContext('2d');
         pen.drawImage(image, 0, 0);
         return pen.getImageData(0, 0, image.width, image.height);
       }));
-      const changed = new Set(), found = [];
-      for (let i = 0; i < a.data.length; i += 4) if ([0, 1, 2].some(c => a.data[i + c] !== b.data[i + c])) changed.add(i / 4);
-      for (const first of changed) {
-        const box = {left: Infinity, right: 0, top: Infinity, bottom: 0}, next = [first];
-        changed.delete(first);
-        while (next.length) {
-          const at = next.pop(), x = at % a.width, y = Math.floor(at / a.width);
-          Object.assign(box, {left: Math.min(box.left, x), right: Math.max(box.right, x + 1), top: Math.min(box.top, y), bottom: Math.max(box.bottom, y + 1)});
-          for (const near of [at - 1, at + 1, at - a.width, at + a.width]) if (changed.delete(near)) next.push(near);
-        }
-        found.push(box);
+      const found = [];
+      for (let i = 0; i < a.data.length; i += 4) {
+        if ([0, 1, 2].some(c => a.data[i + c] !== b.data[i + c])) found.push([i / 4 % a.width, Math.floor(i / 4 / a.width)]);
       }
       return found;
     }, [plain.toString('base64'), marked.toString('base64')]);
-    for (const base of named) expect(areas.some(area => overlap(area, base)), JSON.stringify(base)).toBe(true);
-    for (const area of areas) {
-      const inside = named.filter(base => overlap(area, base));
-      expect(inside.length, JSON.stringify(area)).toBeGreaterThan(0);
-      for (const [edge, want] of [
-        ['left', Math.min(...inside.map(base => base.left))], ['right', Math.max(...inside.map(base => base.right))],
-        ['top', Math.min(...inside.map(base => base.top))], ['bottom', Math.max(...inside.map(base => base.bottom))],
-      ]) expect(Math.abs(area[edge] - want), edge + JSON.stringify([area, inside])).toBeLessThanOrEqual(1);
-      for (const reading of readings) expect(overlap(area, reading), JSON.stringify([area, reading])).toBe(false);
+    // An edge between two pixels can color the one outside.
+    const covers = (base, [x, y]) => x >= base.left - 1 && x + 1 <= base.right + 1 && y >= base.top - 1 && y + 1 <= base.bottom + 1;
+    expect(changed.filter(pixel => !named.some(base => covers(base, pixel)))).toEqual([]);
+    for (const base of named) {
+      const inside = changed.filter(pixel => covers(base, pixel));
+      const [xs, ys] = [0, 1].map(axis => inside.map(pixel => pixel[axis]));
+      for (const [edge, at] of [['left', Math.min(...xs)], ['right', Math.max(...xs) + 1], ['top', Math.min(...ys)], ['bottom', Math.max(...ys) + 1]]) {
+        expect(Math.abs(at - base[edge]), edge + JSON.stringify(base)).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+
+  test('a highlight takes the accent of the design in both color schemes', async () => {
+    const design = join(root, 'app.forma');
+    writeFileSync(design, 'forma plain\ntheme\n  AccentColor = light-dark(#ff0000, #0000ff)\n');
+    try {
+      const themed = await publishedPage(root, join(root, 'themed-' + engine), browser);
+      for (const [colorScheme, want] of [['light', 'color(srgb 1 0 0 / 0.25)'], ['dark', 'color(srgb 0 0 1 / 0.25)']]) {
+        await themed.emulateMedia({colorScheme});
+        await themed.getByRole('button', {name: 'Mark span', exact: true}).click();
+        await until(async () => (await colors(themed))['京'] === want, colorScheme + ' ' + want);
+      }
+      await themed.close();
+    } finally {
+      rmSync(design, {force: true});
     }
   });
 
@@ -313,6 +321,7 @@ describe(engine, () => {
     await touch.send('Input.synthesizeTapGesture', {
       x: box.x + box.width / 2, y: box.y + box.height / 2, duration: 1000, gestureSourceType: 'touch',
     });
+    await touch.detach();
     await part('東').press('Enter');
     await picked('east');
   });
@@ -322,7 +331,9 @@ describe(engine, () => {
     ['overlap', 'Span "leaf" of run "tea" covers 2 to 3'],
     ['inverted', 'Span "back" of run "tea" covers 3 to 2'],
     ['scale', 'Give scale a number above 0 and up to 1'],
-    ['color', 'Give highlightColor a CSS color'],
+    ['color loud', 'Give highlightColor a CSS color'],
+    ['color inherit', 'Give highlightColor a CSS color'],
+    ['color ', 'Give highlightColor a CSS color'],
   ]) {
     test(`a view is refused by name: ${what}`, async () => {
       errors.length = 0;

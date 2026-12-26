@@ -27,7 +27,10 @@ class ReadingText {
 
   setProps({ runs, revealed, highlighted, highlightColor, scale = 0.5 }) {
     if (!(scale > 0 && scale <= 1)) throw Error('Give scale a number above 0 and up to 1');
-    if (highlightColor && !CSS.supports('color', highlightColor)) throw Error('Give highlightColor a CSS color');
+    const color = highlightColor ?? 'color-mix(in srgb, var(--exact-accent, AccentColor) 25%, transparent)';
+    const fill = `linear-gradient(${color} 0 0)`;
+    // `inherit` passes the first check alone, and `red, blue` the second.
+    if (!CSS.supports('color', color) || !CSS.supports('background', fill)) throw Error('Give highlightColor a CSS color');
     // Replacing the text would drop the selection, so a reveal or a highlight only changes how it looks.
     const text = JSON.stringify(runs);
     if (this.text !== text) {
@@ -42,10 +45,9 @@ class ReadingText {
       // A hidden box keeps its place in the line and leaves the accessibility tree.
       rt.style.visibility = revealed.includes(id) ? 'visible' : 'hidden';
     }
-    const color = highlightColor || 'color-mix(in srgb, var(--exact-accent, AccentColor) 25%, transparent)';
     for (const [id, base] of this.bases) {
       // An inline box is taller than its characters and reaches into the reading.
-      base.style.background = highlighted?.includes(id) ? `linear-gradient(${color} 0 0) center / 100% 1em no-repeat` : '';
+      base.style.background = highlighted?.includes(id) ? fill + ' center / 100% 1em no-repeat' : '';
     }
   }
 
