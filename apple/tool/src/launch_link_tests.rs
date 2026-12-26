@@ -635,6 +635,8 @@ fn simulator_extensions_link_the_declared_keychain_groups() {
     ] {
         let (args, sections) = link_arguments(&inputs, &opts, &app).unwrap();
         let args: Vec<_> = args.iter().filter(|arg| *arg != "-Xlinker").collect();
+        let entry = args.iter().position(|arg| *arg == "-e").unwrap();
+        assert_eq!(args[entry + 1], "_NSExtensionMain", "{suffix}");
         let section = |name: &str| {
             let at = args.iter().position(|arg| *arg == name);
             let at = at.unwrap_or_else(|| panic!("{suffix} links no {name}"));

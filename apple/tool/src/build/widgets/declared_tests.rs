@@ -120,7 +120,8 @@ fn the_extension_lays_out_what_the_check_admits() {
     let probe = work.join("Probe");
     args.push(main.display().to_string());
     args.push(session(true).unwrap().display().to_string());
-    args.extend(["-o".into(), probe.display().to_string()]);
+    args.extend(strings(&["-emit-executable", "-o"]));
+    args.push(probe.display().to_string());
     crate::run_swift(&args, &work).unwrap();
     let simulator = crate::simulator::Simulator::named_for_automation("widgets").unwrap();
     let output = simulator.run_probe(&probe).unwrap();
