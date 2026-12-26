@@ -448,7 +448,7 @@ Each time is a whole number of milliseconds from the start of the subscription. 
 
 End with `close at 101` for a clean close or `error at 101` for a broken connection. Omit the end to stay subscribed. Each value must match the source’s return type. A bad value ends the stream, sets `failed(message)` and keeps the last good value. So does an `on_event` action that refuses its turn, for example because it writes a number that isn’t finite. Both make `expect no failures` fail. An `error at` that the test wrote doesn’t.
 
-Closing the gate or leaving the page discards the remaining events. A fresh subscription starts the list again. A stream without `reconnect` in `app.json` stays closed after it ends. To test recovery, put another `answer events` before the action that refreshes the resource. With `reconnect`, `close at` and `error at` drop the connection instead. The next one opens after 1, 2, 4, 8, 16 and then 30 seconds of test time and plays the list that the test has set by then. Count HTTP subscriptions with `expect fetch`. For a local stream named `samples`, use `expect sent samples times == 1`.
+Closing the gate or leaving the page discards the remaining events. A fresh subscription starts the list again. An event `at 0` that opens its own stream again would repeat forever, so the test fails after 1,000 starts at one time. A stream without `reconnect` in `app.json` stays closed after it ends. To test recovery, put another `answer events` before the action that refreshes the resource. With `reconnect`, `close at` and `error at` drop the connection instead. The next one opens after 1, 2, 4, 8, 16 and then 30 seconds of test time and plays the list that the test has set by then. Count HTTP subscriptions with `expect fetch`. For a local stream named `samples`, use `expect sent samples times == 1`.
 
 `exact verify` runs the schedules in your authored tests. Its generated walk leaves out stream events.
 
@@ -817,6 +817,7 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `expect state`, `expect sent` | Check the app’s values and its mutation sends as in a hostless test. The page cannot count subscriptions to a local module stream, so `expect sent` on one gives `unknown`. |
 | `expect refusal "slot"`, `expect no failures` | Check failed sends, failed resources and refused updates as in a hostless test. |
 | `expect layout "id" width == 200` | Measure the box that the browser laid out, in CSS pixels from the top left of the viewport. The text has real fonts and an image its real size, so a measure can differ from a hostless test. |
+| `remember layout "id" as start` | [Keep the box](../../@main/contract/reference/docs/contract-grammar.md#compare-with-an-earlier-box) and compare with it later, as in `expect layout "id" top == layout start top`. |
 | `expect name "id" == "…"` | Compare the name that the browser gives to assistive technology. |
 | `expect focused "id"`, `expect enabled "id"`, `expect disabled "id"` | Check the mounted element. |
 

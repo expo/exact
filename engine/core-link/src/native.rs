@@ -330,16 +330,16 @@ pub(super) fn read_values(
     styles: &mut String,
     theme: &mut String,
 ) {
-    let column = match host {
-        AdmissionHost::UIKit => "Ios",
-        AdmissionHost::AppKit => "Mac",
+    let links = match (host, images) {
+        (AdmissionHost::UIKit, false) => "dynamic(exact_core_plan::StyleColumn::Ios)",
+        (AdmissionHost::UIKit, true) => "dynamic_images(exact_core_plan::StyleColumn::Ios)",
+        (AdmissionHost::AppKit, false) => "appkit_development(false)",
+        (AdmissionHost::AppKit, true) => "appkit_development(true)",
         _ => return,
     };
-    let links = if images { "dynamic_images" } else { "dynamic" };
     for (link, field) in [(styles, "styles"), (theme, "theme")] {
         if link != "None" {
-            *link =
-                format!("exact_core_link::{links}(exact_core_plan::StyleColumn::{column}).{field}");
+            *link = format!("exact_core_link::{links}.{field}");
         }
     }
 }
