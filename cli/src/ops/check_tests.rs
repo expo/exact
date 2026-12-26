@@ -287,6 +287,27 @@ fn a_widget_is_checked_for_the_iphone_and_other_hosts_name_the_build_that_has_it
             "{next}: {findings:?}"
         );
     }
+    // These two products link another session, which saves nothing.
+    let warned = |collection| {
+        let manifest = contract::Manifest::read(app.path()).unwrap();
+        let plan = contract::compile_path(&app.path().join("app.contract")).unwrap();
+        let findings = widgets(app.path(), &manifest, &plan, collection).unwrap();
+        findings.into_iter().map(|f| f.message).collect::<String>()
+    };
+    source(next, "text set");
+    assert_eq!(warned(false), "");
+    assert!(warned(true).contains("An app with a collection"));
+    std::fs::create_dir(app.path().join("data")).unwrap();
+    write("data/Cargo.toml", "");
+    assert_eq!(warned(false), "");
+    let text = std::fs::read_to_string(app.path().join("app.contract")).unwrap();
+    let canvas = text.replacen(
+        "    text set\n",
+        "    canvas surface=tile width=40 height=40\n",
+        1,
+    );
+    write("app.contract", &canvas);
+    assert!(warned(false).contains("An app with canvas drawers"));
     source(next, "video \"set.mp4\"");
     let findings = run("check ios");
     let range = findings[0].range.as_ref().unwrap();

@@ -32,12 +32,15 @@ component App:
   resource clock = exactTime()
   derive next = [Entry(date=2, props=Props(title=title, at=none)), Entry(date=1, props=Props(title="", at=some(3)))]
   derive long = [LONG]
+  derive wide = [Entry(date=1, props=Props(title="WIDE", at=none))]
+  derive cleared: Entry[] = []
   view:
-    text "{feed.length} {clock.firstDayOfWeek} {next.length} {long.length}"
+    text "{feed.length} {clock.firstDayOfWeek} {next.length} {long.length} {wide.length} {cleared.length}"
 "#;
-    let plan = contract::compile(&source.replace("LONG", &long))
-        .unwrap()
-        .encode();
+    let source = source
+        .replace("LONG", &long)
+        .replace("WIDE", &"w".repeat(BYTES));
+    let plan = contract::compile(&source).unwrap().encode();
     let mut session =
         Session::boot::<false>(&plan, 906, 390., 700., 17., Box::new(Measured)).unwrap();
     assert!(session.open("/"), "{}", session.error);
@@ -47,4 +50,6 @@ component App:
     assert_eq!(read(&mut session, "next\0feed"), Err(0));
     assert_eq!(read(&mut session, "feed\0feed"), Err(0));
     assert_eq!(read(&mut session, "long"), Err(-1));
+    assert_eq!(read(&mut session, "wide"), Err(-1));
+    assert_eq!(read(&mut session, "cleared"), Ok(String::new()));
 }

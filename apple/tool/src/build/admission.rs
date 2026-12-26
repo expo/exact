@@ -126,6 +126,8 @@ pub(super) fn admit(
             standalone_drawers = selection::app_canvas(&compiled.0, app_dir, compile_only)?;
         }
         let has_canvas = selected_canvas.is_some() || !standalone_drawers.is_empty();
+        // The archive with an app's drawers has another session (LLP 1126.000 D8).
+        own.config.uikit.widget_values &= !has_canvas;
         if let Some((_, message)) = button_metrics::target_error(&compiled.0, manifest) {
             return Err(Failure::finding(message, &fix));
         }

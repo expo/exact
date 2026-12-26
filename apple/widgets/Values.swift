@@ -4,13 +4,12 @@ import UIKit
 import WidgetKit
 
 /// Saves the values that `refresh` names. The Home Screen is behind the app, so the values wait
-/// until the app leaves the front.
+/// until the app leaves the front. Of several windows, the one with the latest turn saves.
 @MainActor private final class WidgetValues: NSObject {
   static let key = unsafeBitCast(WidgetValues.self, to: UnsafeRawPointer.self)
-  private weak var host: SessionView?
+  weak var host: SessionView?
 
-  init(_ host: SessionView) {
-    self.host = host
+  override init() {
     super.init()
     let center = NotificationCenter.default
     for name in [
@@ -50,10 +49,12 @@ import WidgetKit
 
 /// Runs after each turn. A turn behind the Home Screen saves at once.
 @MainActor func saveWidgetValues(_ host: SessionView) {
-  let held = objc_getAssociatedObject(host, WidgetValues.key) as? WidgetValues
-  let values = held ?? WidgetValues(host)
+  let app = UIApplication.shared
+  let held = objc_getAssociatedObject(app, WidgetValues.key) as? WidgetValues
+  let values = held ?? WidgetValues()
+  values.host = host
   if held == nil {
-    objc_setAssociatedObject(host, WidgetValues.key, values, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    objc_setAssociatedObject(app, WidgetValues.key, values, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
-  if UIApplication.shared.applicationState == .background { values.save() }
+  if app.applicationState == .background { values.save() }
 }
