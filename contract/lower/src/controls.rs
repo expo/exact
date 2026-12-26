@@ -264,6 +264,40 @@ pub(crate) fn check_neutral_value(
     Ok(())
 }
 
+/// HTML's `list` names suggestions for a range or a text field, and does not apply to a password.
+/// A browser offers them for a date, a time or a colour too, which is not admitted yet.
+pub(crate) fn check_suggestions(
+    tag: &str,
+    control: Option<&str>,
+    attrs: &[contract_syntax::Attr],
+) -> Result<(), LowerError> {
+    fn hides(value: &Expr) -> bool {
+        match value {
+            Expr::Str(kind, _) => matches!(kind.as_str(), "password" | "hidden"),
+            Expr::Ternary(_, yes, no, _) => hides(yes) || hides(no),
+            Expr::Let { body, .. } => hides(body),
+            _ => false,
+        }
+    }
+    let Some(a) = attrs.iter().find(|a| a.name == "list") else {
+        return Ok(());
+    };
+    let why = match control {
+        _ if crate::native::is_module_tag(tag) => return Ok(()),
+        _ if tag != "input" => {
+            format!("`list` names the `datalist` of an `input`, not of `{tag}`")
+        }
+        Some("range") => return Ok(()),
+        Some("stepper") => "a stepper has no track to mark. Remove `list`, or remove `appearance=\"-exact-stepper\"` to show a slider".into(),
+        Some(kind) => format!("`list` works on a text field and on `input type=\"range\"`, not on `type=\"{kind}\"`"),
+        None if attrs.iter().any(|a| a.name == "type" && hides(&a.value)) => {
+            "`list` shows its suggestions, so a password takes none".into()
+        }
+        None => return Ok(()),
+    };
+    err("lower-attr-tag", why, a.span)
+}
+
 /// @ref LLP 1141.002 D1 — a search tab keeps its tab role. Links and forms
 /// use `rel` for HTML link types.
 pub(crate) fn check_rel_and_tab_role(

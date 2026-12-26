@@ -177,6 +177,10 @@ pub struct Sites {
     pub speak_as: Option<Span>,
     /// First element whose details a screen reader offers on demand.
     pub access_details: Option<Span>,
+    /// First `list` on a range, whose suggestions a host marks along the track.
+    pub slider_marks: Option<Span>,
+    /// First `list` on a text field.
+    pub text_suggestions: Option<Span>,
     /// First slider whose fill starts at a neutral value.
     pub neutral_value: Option<Span>,
     /// First range drawn as a stepper.
