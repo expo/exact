@@ -692,7 +692,13 @@ impl Template {
     }
 }
 
-// Arms that own local slots, enclose a handler, pass a slot fill, or curry an action prop
+/// Whether an expression of `node` runs after its row rendered: the arguments of a handler or
+/// of a surface.
+fn reads_later(node: &exact_plan::NodesRow) -> bool {
+    !node.handlers.is_empty() || node.surface.is_some()
+}
+
+// Arms that own local slots, enclose such a node, pass a slot fill, or curry an action prop
 // need a retained frame in `Context`; stateless read-only arms skip frame allocation.
 fn arm_flags(
     p: &Plan,
@@ -708,7 +714,7 @@ fn arm_flags(
     let roots = p
         .nodes
         .iter()
-        .filter(|n| !n.handlers.is_empty())
+        .filter(|n| reads_later(n))
         .filter_map(|n| n.arm)
         .chain(
             p.component_uses

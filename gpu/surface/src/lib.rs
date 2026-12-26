@@ -4,13 +4,16 @@
 //! A host mounts it for the `canvas` that names it, and [`Stage`] runs it in `cargo test`.
 #![forbid(unsafe_code)]
 
+mod args;
 mod glyphs;
 mod gpu;
 mod input;
+mod link;
 mod pipeline;
 mod runner;
 mod stage;
 
+pub use args::{Arg, Args, check};
 pub use exact_gpu_device::{
     self as device, BindGroup, BindGroupLayout, Binding, BindingKind, BindingLayout,
     BindingResource, Buffer, Command, Format, Frame, Handle, Stages, Texture, Topology,
@@ -19,6 +22,7 @@ pub use exact_gpu_device::{
 pub use glyphs::{Bitmap, Font, Glyphs, Metrics, Pixels};
 pub use gpu::{Gpu, Pass, VertexBuffer};
 pub use input::{Input, Key, Phase, Pointer};
+pub use link::{Full, Link, MAX_MESSAGE_BYTES, MAX_MESSAGES};
 pub use pipeline::{Blend, Bundle, Pipeline, Shader};
 pub use runner::{Answer, Runner};
 pub use stage::Stage;
@@ -53,8 +57,8 @@ impl std::error::Error for Refusal {}
 /// A drawing that lives as long as its `canvas`. Every call is made on the surface's own
 /// frame thread, so the type needs no locks and need not be `Send`.
 pub trait Surface: Sized {
-    /// The arguments that the `canvas` passes. No host passes any yet, so a build refuses a
-    /// surface that declares one.
+    /// The arguments that the `canvas` passes, all of them. The build refuses a `canvas` that
+    /// passes others.
     const ARGS: &'static [Arg] = &[];
     /// Every render pipeline, which the build reads and compiles. Declare the same list for
     /// every target: a [`Pass`] names a pipeline by its place in it.
@@ -65,7 +69,8 @@ pub trait Surface: Sized {
     /// Makes buffers and textures. Runs before the first `draw`, and again after the system
     /// has taken the GPU away, when every handle from before is dead.
     fn device(&mut self, gpu: &mut Gpu<'_>) -> Result<(), Refusal>;
-    /// Takes the latest arguments, before the first `draw` and after a change.
+    /// Takes the latest arguments, before the first `draw` and after a change. Values that
+    /// changed again before a frame are skipped.
     fn args(&mut self, _args: &Args, _cx: &mut Cx) -> Result<(), Refusal> {
         Ok(())
     }
@@ -104,8 +109,14 @@ pub struct View {
 pub struct Cx {
     waker: Waker,
     record: Option<String>,
+    link: Link,
 }
 impl Cx {
+    /// Calls the action that `message=` names on the `canvas`, once for each text and in the
+    /// order sent. It never waits: with no room for the text it answers [`Full`].
+    pub fn send(&mut self, text: impl Into<String>) -> Result<(), Full> {
+        self.link.send(text.into())
+    }
     /// Gives the app a JSON object, which it reads with `exactSurface(name)`. The app sees the
     /// newest one: an object that it has not read yet is replaced.
     pub fn publish(&mut self, json: impl Into<String>) -> Result<(), Refusal> {
@@ -151,48 +162,4 @@ impl Waker {
     pub(crate) fn woken(&self) -> bool {
         self.0.woken.load(SeqCst)
     }
-}
-
-/// One argument that a `canvas` passes to its surface.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Arg {
-    pub name: &'static str,
-    pub text: bool,
-}
-impl Arg {
-    pub const fn number(name: &'static str) -> Self {
-        Self { name, text: false }
-    }
-    pub const fn string(name: &'static str) -> Self {
-        Self { name, text: true }
-    }
-}
-
-/// The values of [`Surface::ARGS`], by name.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Args {
-    numbers: Vec<(&'static str, f64)>,
-    strings: Vec<(&'static str, String)>,
-}
-impl Args {
-    pub fn with_number(mut self, name: &'static str, value: f64) -> Self {
-        self.numbers.push((name, value));
-        self
-    }
-    pub fn with_string(mut self, name: &'static str, value: impl Into<String>) -> Self {
-        self.strings.push((name, value.into()));
-        self
-    }
-    pub fn number(&self, name: &str) -> Result<f64, Refusal> {
-        let row = self.numbers.iter().find(|(n, _)| *n == name);
-        row.map(|(_, v)| *v).ok_or_else(|| missing(name, "number"))
-    }
-    pub fn string(&self, name: &str) -> Result<&str, Refusal> {
-        let row = self.strings.iter().find(|(n, _)| *n == name);
-        row.map(|(_, v)| v.as_str())
-            .ok_or_else(|| missing(name, "string"))
-    }
-}
-fn missing(name: &str, kind: &str) -> Refusal {
-    format!("The canvas passes no {kind} named {name}. Declare it in ARGS.").into()
 }

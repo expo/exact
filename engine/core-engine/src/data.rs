@@ -449,6 +449,40 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         core::mem::take(&mut self.window.surface_messages)
     }
 
+    /// The arguments that a mounted canvas passes its surface now: for each its name, its type
+    /// and its value, each a little-endian `u32` length and that many bytes.
+    pub fn surface_args(&self, node: u32, generation: u32) -> Option<Vec<u8>> {
+        let session = self.session.as_ref()?;
+        let slot = session.shown_target(&self.view.numbers, node, generation)?;
+        let surfaces = self.plan.surfaces.iter();
+        let surfaces = surfaces.map(|s| self.plan.str(s.name).to_owned()).collect();
+        let shown = session.evaluate_canvas_surfaces(&[slot], &surfaces);
+        let (.., names, values) = shown.into_iter().find(|(canvas, ..)| *canvas == slot)?;
+        let mut out = Vec::new();
+        for (name, value) in names.iter().zip(&values) {
+            let number;
+            let (kind, value): (&str, &[u8]) = match value {
+                Value::Number(n) => {
+                    number = n.to_le_bytes();
+                    ("number", &number)
+                }
+                Value::Bool(_) => ("boolean", &[]),
+                Value::Option(_) => ("value that may be absent", &[]),
+                Value::List(_) => ("list", &[]),
+                Value::Record(_) => ("record", &[]),
+                value => match value.as_str() {
+                    Some(text) => ("string", text.as_bytes()),
+                    None => ("unit", &[]),
+                },
+            };
+            for field in [name.as_bytes(), kind.as_bytes(), value] {
+                out.extend((field.len() as u32).to_le_bytes());
+                out.extend(field);
+            }
+        }
+        Some(out)
+    }
+
     /// Pops the oldest queued `postMessage(text, target)` command in FIFO order.
     pub fn pop_surface_message(&mut self) -> Option<crate::SurfaceMessage> {
         if self.window.surface_messages.is_empty() {
