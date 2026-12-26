@@ -77,6 +77,7 @@ const QUERIES: &[&str] = &[
     "--has-slider",
     "--has-sounds=<app.json>",
     "--has-status-bar-style",
+    "--has-swipe-toggles",
     "--has-text-box",
     "--has-text-decoration",
     "--has-text-language",
@@ -173,6 +174,7 @@ fn main() {
                 "--has-text-selection" => exact_core_plan::uses_text_selection(&plan),
                 "--has-text-decoration" => exact_core_link::plan_uses_text_decoration(&plan),
                 "--has-text-language" => exact_core_plan::text_language(&plan),
+                "--has-swipe-toggles" => exact_core_plan::presentation::has_swipe_toggles(&plan),
                 "--has-text-box" => bindings.iter().any(|b| b.is_style(StyleId::TextBoxTrim)),
                 flag if flag.starts_with("--has-sounds=") => {
                     let path = std::path::Path::new(flag.split_once('=').unwrap().1);

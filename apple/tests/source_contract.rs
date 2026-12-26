@@ -36,6 +36,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "press",
     "reveal",
     "search",
+    "title",
 ];
 
 fn swift_files(folder: &str) -> Vec<std::path::PathBuf> {

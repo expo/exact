@@ -973,6 +973,9 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     fun acquireHardwareLayer() { hardwareLayerAcquireCount++ }
     fun releaseHardwareLayer() { if (hardwareLayerAcquireCount > 0) hardwareLayerAcquireCount-- }
     fun exposedAccessibilityIds(): Set<Int> = exposedIdsForTest
+    internal val ax by lazy {
+        CanvasAccessibility(this, SceneState(), GestureController(), { _, _, _ -> }, { _, _ -> })
+    }
     var nativeTouch: (Int, android.view.MotionEvent) -> Boolean = { _, _ -> false }
     fun dispatchNativeViewHandoffTouch(origin: Int, event: android.view.MotionEvent) = nativeTouch(origin, event)
     companion object {
@@ -1002,6 +1005,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/Scene.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScenePositions.kt"))
             .arg(root.join("app/src/main/java/exact/android/order/ChildOrder.kt"))
+            .arg(root.join("app/src/main/java/exact/android/order/NodeViews.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactControlsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ProgressStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactPickerHostStub.kt"))

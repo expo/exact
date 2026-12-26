@@ -144,6 +144,8 @@ mod reveal_results;
     any(not(exact_core_product), exact_shared_settings)
 ))]
 mod shared_settings;
+#[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+mod swipe_toggles;
 #[cfg(any(exact_native, not(exact_core_no_std)))]
 mod transfer;
 #[cfg(all(feature = "development", not(exact_core_no_std)))]
@@ -300,6 +302,8 @@ pub struct CoreEngine<
     #[cfg(not(exact_core_no_std))]
     receiver: submit::Receiver,
     reply_epoch: Option<reply_authority::ReplyEpoch>,
+    #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+    swipes: Vec<swipe_toggles::OpenSwipe>,
     window: WindowState,
     host: HostConfig,
     log: TurnLog,
@@ -547,6 +551,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(not(exact_core_no_std))]
             receiver: submit::Receiver::new(epoch),
             reply_epoch,
+            #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+            swipes: Vec::new(),
             window,
             host,
             log,
@@ -925,6 +931,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(exact_live_reads)]
         session.show_feeds(self.window_page().hidden, self.window_page().has_focus);
         self.session = Some(session);
+        #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+        self.swipes.clear();
         #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
         {
             self.drag_owner = Some(drag::Owner::default());

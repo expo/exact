@@ -240,6 +240,7 @@ selection_flags! {
         atom_press: false [shown] from exact_core_plan::atom_press(plan),
         clipboard_writer: false from exact_core_plan::clipboard_writer_required(plan),
         header_default: true [hint] from selection::header_default(plan),
+        title_segments: true from selection::headers::controls(plan).segments,
         invokers: true,
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
         file_picker: true from selection::native(plan, "File"),
@@ -733,9 +734,10 @@ pub(crate) fn select_with_modules(
     // The minimal engine leaves the header in the page. The other one takes it out, so its
     // controls need the toolbar.
     s.header_subtitle &= s.native_hints;
+    s.archive_plan.title_segments &= s.native_hints;
     if s.native_hints && !s.nav_chrome {
         let controls = selection::headers::controls(plan);
-        s.nav_chrome = controls.action || controls.search;
+        s.nav_chrome = controls.action || controls.search || controls.segments;
         s.header_search = s.field && controls.search;
     }
 

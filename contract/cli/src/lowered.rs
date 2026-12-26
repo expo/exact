@@ -119,6 +119,20 @@ pub fn answers_in_tests(package: &str, operation: &str, request: &str) -> bool {
         && request.starts_with("schema:")
 }
 
+/// No package runs without a host, so its calls wait on the session's call carrier.
+/// Unit commands need a private mutation to receive a test reply.
+/// `selected` is the program without the arms of other platforms, when there are any.
+fn carry_package_calls(file: &mut File, selected: Option<&mut File>) {
+    let selected = selected.into_iter().flat_map(|file| &mut file.modules);
+    for m in file.modules.iter_mut().chain(selected) {
+        if answers_in_tests(&m.package, &m.declared, &m.request)
+            && !matches!(m.kind, ModuleKind::Event | ModuleKind::Surface)
+        {
+            m.package.insert_str(0, "local/");
+        }
+    }
+}
+
 enum PathMode<'a> {
     Compile(ComponentTier),
     Check(&'a mut CheckedDiagnostics),
@@ -154,15 +168,7 @@ fn compile_path_lowered(
     let compiled = loaded.and_then(|mut file| {
         let hostless = cx.authored_test || capture == CaptureSites::Verification;
         if hostless && file.collections().is_empty() {
-            // No package runs without a host, so its calls wait on the session's call carrier.
-            // Unit commands need a private mutation to receive a test reply.
-            for m in &mut file.modules {
-                if answers_in_tests(&m.package, &m.declared, &m.request)
-                    && !matches!(m.kind, ModuleKind::Event | ModuleKind::Surface)
-                {
-                    m.package.insert_str(0, "local/");
-                }
-            }
+            carry_package_calls(&mut file, sources.selected.as_deref_mut());
         }
         let warned = warned.is_some().then_some(&mut own);
         // A language check runs before the selected host admits collections and streams.
@@ -266,7 +272,11 @@ pub(crate) fn compile_publication_in(
     })?;
     let mut own = Vec::new();
     let collect = warned.is_some().then_some(&mut own);
-    let compiled = loaded.and_then(|(file, mut sources)| {
+    let compiled = loaded.and_then(|(mut file, mut sources)| {
+        // Preflight refuses the package calls that any other target cannot run beside a collection.
+        if cx.authored_test && matches!(target, None | Some("web")) {
+            carry_package_calls(&mut file, sources.selected.as_deref_mut());
+        }
         if let Some(snapshot) = &mut cx.diagnostic_sources {
             snapshot.extend(
                 sources
@@ -600,7 +610,7 @@ fn compile_loaded_once(
     }
     let strings = strings::load_with_manifest(&app_root, manifest).map_err(joined)?;
     let checking = holes_out.is_some();
-    let answers = host.or(cx.hostless.then_some("web"));
+    let answers = host.or(sources.hostless.then_some("web"));
     let finish = |plan: &mut Plan| -> Result<(), Vec<CompileError>> {
         if matches!(
             host,

@@ -502,8 +502,8 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
         ),
         (
             "take_own_refusal",
-            "        autofocus = try withHatchApply(self) { try apply(revision) }\n",
-            "        autofocus = try withHatchApply(self) { try apply(revision) }\n        clearFailure()\n",
+            "      #else\n        autofocus = try withHatchApply(self) { try apply(revision) }\n",
+            "      #else\n        autofocus = try withHatchApply(self) { try apply(revision) }\n        clearFailure()\n",
             "an applied frame must end the earlier refusal and keep its own",
         ),
         (
@@ -532,8 +532,8 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
         ),
         (
             "take_rev_id_guard",
-            "    syncTestIdentifiers(session)\n    guard hatchSessionAlive(self, session) else { return }\n",
-            "    syncTestIdentifiers(session)\n",
+            "    refreshAccessActions(self, revision)\n    guard hatchSessionAlive(self, session) else { return }\n",
+            "    refreshAccessActions(self, revision)\n",
             "revision take must not synchronously register acknowledgement observer",
         ),
         (
