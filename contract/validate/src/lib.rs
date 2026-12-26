@@ -445,6 +445,9 @@ fn eval_ast_expr(arena: &mut DagArena, ctx: &AstCtx<'_>, expr: &Expr) -> Result<
                     exact_plan::StdlibDefault::Str(s) => DagNode::Str(s.into()),
                 }));
             }
+            if f.paged() {
+                return Err(format!("call `{name}` outside Stage 2"));
+            }
             if f.platform() {
                 vs.push(arena.mk(DagNode::Str(exact_plan::page::HOST_PLATFORM.into())));
             }

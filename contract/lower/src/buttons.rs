@@ -212,31 +212,34 @@ impl Lowerer<'_> {
                 migrate: false,
             }));
         }
+        let titles = attrs.iter().find(|a| a.name == "-exact-sizing-titles");
         let bare = if let Some(context) = context {
             Some((Bare::Place, context.to_owned()))
         } else if let Some((longhand, written)) = disabled {
             Some((Bare::Drops(written), longhand))
         } else {
-            self.check_native_button(checked, children, span)
-                .err()
-                .map(|e| {
+            match self.check_native_button(checked, children, span) {
+                Ok(()) => None,
+                // Only the list of titles is refused, so the button stays native.
+                Err(e) if titles.is_some_and(|a| a.span == e.span) => return Err(e),
+                Err(e) => {
                     let kind = match e.id {
                         "lower-button-content" | "lower-button-style-attr" => Bare::Face,
                         "lower-button-style" => Bare::Style,
                         _ => Bare::Place,
                     };
-                    (kind, e.message)
-                })
+                    Some((kind, e.message))
+                }
+            }
         };
         if let Some((kind, reason)) = &bare {
             if let Some(style) = attrs.iter().find(|a| a.name == "buttonStyle") {
                 return err(
                     "lower-button-style",
-                    button_style_edit(kind, reason),
+                    button_style_edit(kind, reason, titles.is_some()),
                     style.span,
                 );
             }
-            let titles = attrs.iter().find(|a| a.name == "-exact-sizing-titles");
             if let (Bare::Face, Some(titles)) = (kind, titles) {
                 return err("lower-button-style-attr", reason.clone(), titles.span);
             }
@@ -498,10 +501,13 @@ enum Bare {
 
 /// A `buttonStyle` on a bare button: the edit that keeps the native button,
 /// when there is one, then the edit that makes the custom face knowingly
-/// custom, then why it is bare.
-fn button_style_edit(kind: &Bare, reason: &str) -> String {
-    let custom =
-        "for a custom face, remove `buttonStyle` (or write `appearance=\"none\"` without it)";
+/// custom, then why it is bare. A custom face takes no `-exact-sizing-titles` either.
+fn button_style_edit(kind: &Bare, reason: &str, titles: bool) -> String {
+    let custom = if titles {
+        "for a custom face, remove `buttonStyle` and `-exact-sizing-titles` (or write `appearance=\"none\"` without them)"
+    } else {
+        "for a custom face, remove `buttonStyle` (or write `appearance=\"none\"` without it)"
+    };
     match kind {
         // The reason leads: for the face it names the edit that keeps what
         // the attribute was for (LLP 1116.018).

@@ -35,6 +35,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 | `measure("id")` | The element's height. See [Natural height](#natural-height). The `id` must be a literal. | All five |
 | `rangeFrame(id, start, end)` | The box around some of a text field's characters | Web. macOS answers only for the current selection. |
 | `querySelectorAll(selector)` | The `id`s of the elements that carry a word you declared | Web |
+| `langOf(id)` | The language of the text there. See [the language of a section](contract.md#the-language-of-a-section) | All five |
 | `scrollMetrics(id)` | Where a scroller is and how much it holds. See [Is there more below?](#is-there-more-below) | Web |
 | `elementFromPoint(x, y)` | The `id` of the element in front at a point. See [What is under the pointer?](#what-is-under-the-pointer) | Web |
 | `elementsFromPoint(x, y)` | The `id`s of all elements at a point, front to back | Web |
@@ -52,7 +53,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 
 - **Actions only.** In a view, a `derive` or a `fn`, the compiler reports `type-geometry-outside-action`. To keep a measurement, store it in state.
 - **A read sees the layout from before the action.** If an action makes a box taller and then calls `frame`, it gets the old height. Read first, then write.
-- **A missing `id` does not fail.** All four numbers are 0 and `unavailable` is `true`. The compiler warns `lower-geometry-id` when no element can have the `id`. It cannot tell when an element's whole `id` is computed.
+- **A missing `id` does not fail.** All four numbers are 0 and `unavailable` is `true`, and `langOf` gives the page's language. The compiler warns `lower-geometry-id` when no element can have the `id`. It cannot tell when an element's whole `id` is computed.
 
 ## Natural height
 

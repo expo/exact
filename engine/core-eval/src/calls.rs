@@ -179,6 +179,7 @@ roster! {
         ToLowerCase => to_lower_case,
         ToUpperCase => to_upper_case,
         FirstGraphemes => first_graphemes,
+        CanonicalLocale => canonical_locale,
         Sin => sin,
         Cos => cos,
         Sqrt => sqrt,
@@ -209,6 +210,7 @@ roster! {
     Frame => frame,
     RangeFrame => range_frame,
     Measure => measure,
+    LangOf => lang_of,
     T => t,
 }
 
@@ -332,6 +334,9 @@ impl Args<'_> {
     }
     fn measure(&mut self) -> Result<Value, Trap> {
         self.scope.geometry(Stdlib::Measure, self.values, self.pc)
+    }
+    fn lang_of(&mut self) -> Result<Value, Trap> {
+        self.scope.geometry(Stdlib::LangOf, self.values, self.pc)
     }
     fn element_from_point(&mut self) -> Result<Value, Trap> {
         self.scope
@@ -618,6 +623,10 @@ impl Args<'_> {
     fn first_graphemes(&mut self) -> Result<Value, Trap> {
         let count = self.number(1)?;
         self.part(exact_stdlib::text::first_graphemes(self.text(0)?, count))
+    }
+    fn canonical_locale(&mut self) -> Result<Value, Trap> {
+        let tag = exact_stdlib::locale::canonical(self.text(0)?).unwrap_or_default();
+        Ok(Value::str(&tag))
     }
     /// Part of the first argument. The whole of it keeps its storage.
     fn part(&self, part: &str) -> Result<Value, Trap> {

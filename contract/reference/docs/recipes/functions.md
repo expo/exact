@@ -8,7 +8,8 @@ what to write for a name Contract lacks. The web's methods are called on their v
   `s.includes(t)` · `s.startsWith(t)` · `s.endsWith(t)` · `s.indexOf(t)` ·
   `s.slice(start, end?)` · `firstGraphemes(s, n)`, characters as people see them ·
   `s.split(sep)` · `s.replaceAll(find, with)` ·
-  `x.toString()` · `parseNumber(s) -> option<number>` · `encodeURIComponent(s)`.
+  `x.toString()` · `parseNumber(s) -> option<number>` · `encodeURIComponent(s)` ·
+  `canonicalLocale(tag)`, `"en-US"` for `"EN-us"`.
 - **Lists:** `x.length` and `x.isEmpty()` (text too) · `xs.map((x, i) => y)` ·
   `xs.filter(x => bool)` · `first(xs) -> option<T>` · `xs.at(i) -> option<T>` ·
   `xs.slice(start, end?)` · `xs.concat(ys)` · `xs.flat()` · `xs.includes(x)` ·
@@ -49,7 +50,8 @@ the natural logarithm. You can still use `log` as a page source in
 
 Host commands are statements: `focus(id)`, `blur()`, `showModal(id)`,
 `close(id)`, `copyText(s)`, `openURL(url)`, `share(…)`, `haptic(…)`, `scrollIntoView(id)`
-([grammar](../contract-grammar.md#host-commands)); in actions, `frame(id)`, `measure("id")` too.
+([grammar](../contract-grammar.md#host-commands)); in actions, `frame(id)`, `measure("id")` and
+`langOf(id)` too.
 
 On iOS, `haptic("success")` plays after the action commits. To use a custom pattern,
 set `apple.haptics.success` in `app.json` to a file such as `haptics/harvest.ahap`

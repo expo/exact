@@ -457,6 +457,9 @@ impl ClockState {
 pub(super) struct PublicationState<const SELECT: u32> {
     pub(super) scene: Scene,
     pub(super) generation: u32,
+    /// Whether the plan transforms or animates a box. The display reads its nodes only then.
+    #[cfg(not(exact_core_no_std))]
+    pub(super) moves: bool,
     pub(super) sites: publication::Sites<SELECT>,
     pub(super) numbers: NodeNumbers,
     pub(super) last: Option<publication::Projection>,
@@ -504,10 +507,17 @@ impl<const SELECT: u32> PublicationState<SELECT> {
         Ok((projection, numbers))
     }
 
-    pub(super) fn new(scene: Scene, generation: u32, sites: publication::Sites<SELECT>) -> Self {
+    pub(super) fn new(
+        scene: Scene,
+        generation: u32,
+        sites: publication::Sites<SELECT>,
+        _used: &exact_core_plan::Counts,
+    ) -> Self {
         Self {
             scene,
             generation,
+            #[cfg(not(exact_core_no_std))]
+            moves: crate::terminal_motion::declared(_used),
             sites,
             numbers: Default::default(),
             last: None,

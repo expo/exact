@@ -518,6 +518,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let window = make_window(used);
         let reply_epoch = (DATA && exact_core_plan::uses_data(plan, used)).then_some(epoch.clone());
         let sites = publication::Sites::new(shared.clone(), used, links)?;
+        let view = PublicationState::new(scene, generation, sites, used);
         let log = TurnLog {
             #[cfg(any(exact_native, exact_engine_development))]
             passwords: match input::fields::typed(SELECT) && used.contains_key("prop.type") {
@@ -552,7 +553,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             timing: ClockState::default(),
             #[cfg(feature = "ssr")]
             reply_failure: None,
-            view: PublicationState::new(scene, generation, sites),
+            view,
             kept: None,
             #[cfg(any(exact_wakelock, feature = "development"))]
             wake: wake::Holders::of(plan),
@@ -912,6 +913,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // A product without a router holds no entry, so it has none to replace.
         self.view.entries = entries;
         if ROUTES {
+            session.presentation_requests_projected();
             self.view.covered.clear();
             #[cfg(exact_native)]
             self.view.covered_headers.clear();

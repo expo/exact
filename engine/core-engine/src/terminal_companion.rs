@@ -247,7 +247,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let frame = reader.host_frame(row);
             let paint = reader.paint(site.declaration, row, [frame[2], frame[3]]);
             let declaration = (&*self.plan, site.declaration);
-            if self.view.sites.moves
+            if self.view.moves
                 && crate::terminal_motion::read(session, row.id, declaration, paint.as_ref())
                     != prev.motion
             {
@@ -892,7 +892,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         Some(paint.as_ref().and_then(|p| p.translate).unwrap_or_default());
                 }
             }
-            let moves = site_info.filter(|_| sites.moves);
+            let moves = site_info.filter(|_| self.view.moves);
             meta.motion = moves.and_then(|(_, site)| {
                 let declaration = (&*self.plan, site.declaration);
                 crate::terminal_motion::read(session, slot_id, declaration, paint.as_ref())

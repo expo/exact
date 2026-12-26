@@ -361,6 +361,7 @@ selection_flags! {
         vectors: true from selection::native(plan, "Svg"),
         template_icons: true from exact_apple_stamp::vectors::has_templates(plan),
         vector_metrics: true derived(base.vectors && exact_core_plan::native_tables::bound_vector_metrics(plan)),
+        vector_dashes: true derived(base.vectors && exact_vector::has_live_dashes(plan)),
         transport: true from !plan.fetches.is_empty(),
         clock: true from selection::clock(plan),
         frame_timers: true from plan.timers.iter().any(|t| t.frame),
@@ -580,6 +581,19 @@ pub fn macos_target_triple() -> &'static str {
     cfg!(target_arch = "x86_64")
         .then_some("x86_64-apple-darwin")
         .unwrap_or("aarch64-apple-darwin")
+}
+
+/// The conditions of the shared Swift sources that hold for a selection.
+pub fn swift_defines(selected: &SelectedPlan) -> Vec<String> {
+    let shown = selected.captured.is_some_and(|c| c.shown);
+    [
+        (shown, "CAPTURED_SHOWN"),
+        (selected.vector_dashes, "VECTOR_DASHES"),
+    ]
+    .into_iter()
+    .filter(|(holds, _)| *holds)
+    .flat_map(|(_, name)| ["-D".to_owned(), name.to_owned()])
+    .collect()
 }
 
 /// Swift target triple for `xcrun --sdk macosx swiftc`.

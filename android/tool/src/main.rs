@@ -122,6 +122,7 @@ fn run() -> Result<()> {
             flag("text_root", host::is_fixed_text(&plan));
             flag("viewport_scheme", host::reads_viewport_scheme(&plan));
             flag("offset_wake", host::reads_utc_offset(&plan));
+            flag("shared_streams", exact_core_plan::shares_streams(&plan));
         }
         [command, plan_file, app_dir, cache, out_dir] if command == "build-rust-modules" => {
             let plan = read_plan(Path::new(plan_file))?;

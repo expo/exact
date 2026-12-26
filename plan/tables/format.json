@@ -2351,6 +2351,19 @@
       "locale": true,
       "returns": "string",
       "_comment": "Milliseconds from now as Intl.RelativeTimeFormat's long form with `numeric: \"always\"`: `in 5 minutes`, `5 minutes ago` when negative. The count is rounded to a whole number, half away from zero. An omitted unit is `\"\"`, which takes the largest unit that fits the rounded count. A time that rounds to zero in the unit asked for takes the smaller unit that fits, and zero seconds are `now`. A month and a year are the mean Gregorian ones. A non-finite time prints `\"\"`. `locale` is `formatDate`'s."
+    },
+    {
+      "name": "canonicalLocale",
+      "params": ["string"],
+      "returns": "string",
+      "_comment": "A language tag in the order and case of RFC 5646 section 4.5, `\"\"` for an invalid one. As `Intl.getCanonicalLocales`, except that an outdated code keeps its spelling: `iw` stays `iw`, so that no host needs the alias table."
+    },
+    {
+      "name": "langOf",
+      "params": ["string"],
+      "page": true,
+      "returns": "string",
+      "_comment": "The `lang` of the element with this `id`, or of the nearest element around it that has one, read in an action from the last layout, as `frame` is. `page` marks the page's language, which the compiler supplies last and no call writes. It is the answer when no `lang` is around the element, or no shown element has the `id`."
     }
   ],
   "_sources": "LLP 1027 D2: the data seam's signatures. One row per data-source name the app's `resource` and `send` declarations use, with the parameter types and the result type every use agrees on (the compiler refuses a disagreement by name). An executor that marshals by shape \u2014 the TypeScript module's \u2014 reads this table at bind; a Rust crate ignores it. formatVersion 3.",
