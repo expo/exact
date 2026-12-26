@@ -906,7 +906,7 @@ bytes. To discard the pick, also declare `requires fs.write`, grant
 
 On macOS, a Swift provider can read files dropped from Finder on a view with
 `dropAccept="x-exact/file"`. Use the same `withFile` and `readFile` calls. Pass
-a path from the drop action's `e.files`, declare `requires fs.read` and grant
+the `path` of a file in the drop action's `e.files`, declare `requires fs.read` and grant
 `"fs.read app:/tmp"`.
 
 Leave out the `removeFile` step on macOS. `exact check macos` refuses a provider

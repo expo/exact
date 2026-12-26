@@ -64,7 +64,24 @@ const IMAGE_LOAD_ARGS: &[&str] = &["[e.target.naturalWidth,e.target.naturalHeigh
 const POINTER_ARGS: &[&str] = &["pointerPayload(e)"];
 const TEXT_POINTER_ARGS: &[&str] = &["pointerPayload(e,true)"];
 const INTERSECTION_ARGS: &[&str] = &["[e.isIntersecting,e.intersectionRatio]"];
-const DRAG_ARGS: &[&str] = &["[e.offsetX,e.offsetY,e.picked.map(f=>f.path),e.shiftKey,e.ctrlKey,e.altKey,e.metaKey,e.clientX,e.clientY,e.types,[]]"];
+macro_rules! picked {
+    () => {
+        "e.picked.map(f=>[f.path,f.name,f.type,f.size,f.width??null,f.height??null,f.duration??null])"
+    };
+}
+macro_rules! dragged {
+    ($items:literal) => {
+        concat!(
+            "[e.offsetX,e.offsetY,",
+            picked!(),
+            ",e.shiftKey,e.ctrlKey,e.altKey,e.metaKey,e.clientX,e.clientY,e.types,",
+            $items,
+            "]"
+        )
+    };
+}
+const DRAG_ARGS: &[&str] = &[dragged!("[]")];
+const DROP_TEXT_ARGS: &[&str] = &[dragged!("e.items")];
 const TRANSFORM_RELEASE_ARGS: &[&str] = &[
     "e.detail[0]",
     "e.detail[1]",
@@ -439,7 +456,7 @@ pub(crate) fn arguments(
         Carried::None => &[],
         Carried::Location => &["e.location"],
         Carried::Text => &[crate::control_emission::PAYLOAD, INPUT_DETAIL],
-        Carried::Files => &["e.picked.map(f=>[f.path,f.name,f.type,f.size,f.width??null,f.height??null,f.duration??null])"],
+        Carried::Files => &[picked!()],
         Carried::Checked => &[crate::control_emission::CHECKED, INPUT_DETAIL],
         Carried::Number => &[crate::control_emission::NUMBER, INPUT_DETAIL],
         Carried::Control => &[crate::control_emission::CONTROL, INPUT_DETAIL],

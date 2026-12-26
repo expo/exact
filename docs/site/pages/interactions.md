@@ -943,7 +943,7 @@ component App:
       text (over ? "Release to import" : status)
 ```
 
-[Drag, drop and reorder](contract-grammar.md#drag-drop-and-reorder) describes the paths in `e.files` and the selections that macOS refuses. iOS and Linux do not receive files dropped from other apps. To let a person choose files instead, use a [file input](controls.md#which-control-each-host-draws) on iOS, macOS or Linux. `exact check macos` refuses a file input in an app with an `origin` collection.
+[Drag, drop and reorder](contract-grammar.md#drag-drop-and-reorder) describes the records in `e.files` and the selections that macOS refuses. iOS and Linux do not receive files dropped from other apps. To let a person choose files instead, use a [file input](controls.md#which-control-each-host-draws) on iOS, macOS or Linux. `exact check macos` refuses a file input in an app with an `origin` collection.
 
 On the web, bind `drop` without `dropAccept` or `dragover`. If the `drop` action reads its event, supply a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). To show where the files can be dropped, bind `dragenter` and `dragleave`:
 
