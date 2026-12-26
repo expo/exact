@@ -9733,7 +9733,7 @@ Read the full message for this ID in the compiler output for your program.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
 On …, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action.
 On …, `…` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action.
-Remove `…` from scheduleLocal on …, or make the call in a component file for iOS or macOS chosen with `by platform`. On … a reminder shows when the call runs.
+Remove `…` from scheduleLocal on …, or make the call under `if page.platform == "ios":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.
 Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
 Remove tapUrl from scheduleLocal on …. Only Android and Linux open reminder paths.
@@ -9743,7 +9743,6 @@ Use … from … on … in a standalone app without ….
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
 `shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web only
-`…` does not support the `…` slice on `…`. …
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` from `launch` in app.json for iOS.
 … cannot load `exact:secrets`. Remove the import from this target's entry.

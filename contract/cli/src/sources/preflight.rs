@@ -363,6 +363,7 @@ impl Loader<'_, '_> {
     ) -> Vec<PreflightDiagnostic> {
         self.cx.page_target = target.map(str::to_owned);
         let (manifest, path, mut diagnostics, bytes) = document;
+        let inspected = diagnostics.len();
         let mut issues = Issues::new(&path, &mut diagnostics);
         if let Some(target) = target.filter(|target| !MODULE_TARGETS.contains(target)) {
             issues.named(
@@ -781,8 +782,7 @@ impl Loader<'_, '_> {
                 .cloned()
                 .map(|error| source_diagnostic(error, &self.root_given)),
         );
-        diagnostics.sort_unstable();
-        diagnostics.dedup();
+        let mut judged = diagnostics.split_off(inspected);
         if let (None, Some(src)) = (target, src) {
             let entry = Entry {
                 root: self.app_root,
@@ -793,8 +793,11 @@ impl Loader<'_, '_> {
                 data_module,
             };
             let document = (&manifest, path.as_path(), bytes.as_slice());
-            self.keep_refusals_of_hosts(&entry, app_root, document, check_watch, &mut diagnostics);
+            self.keep_refusals_of_hosts(&entry, app_root, document, check_watch, &mut judged);
         }
+        diagnostics.append(&mut judged);
+        diagnostics.sort_unstable();
+        diagnostics.dedup();
         if let (Some(paths), Some(lookups)) = (&mut self.cx.observed_paths, provider_lookups) {
             paths.extend(lookups);
         }

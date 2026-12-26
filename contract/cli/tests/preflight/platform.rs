@@ -172,6 +172,11 @@ const HOSTS: [&str; 6] = ["ios", "macos", "web", "android", "linux", "windows"];
 /// its button.
 fn counted(body: &str, more: &str) -> App {
     let app = App::new();
+    let used = [body, more].iter().any(|text| text.contains("show"));
+    let show = match used {
+        true => "  action show:\n    setAppBadge(count=due)\n",
+        false => "",
+    };
     app.write(
         "app.contract",
         &format!(
@@ -184,9 +189,7 @@ component App:
     let left = due - 1
     due = left
 {body}
-  action show:
-    setAppBadge(count=due)
-  view:
+{show}  view:
     column:
       button "Review" press=review disabled=(due == 0)
 {more}
