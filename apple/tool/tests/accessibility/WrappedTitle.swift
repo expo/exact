@@ -1,7 +1,8 @@
 import XCTest
 
 final class Observe: XCTestCase {
-  /// The size UIKit gives the same button here, in the test's own process.
+  /// The width UIKit gives the same button here, in the test's own process, and the height of its
+  /// title with 7 points above and below. `sizeThatFits` can add more around Arabic lines.
   @MainActor private func natural(
     _ title: String, _ size: String, width: CGFloat = 4096, like id: String = "ltr"
   ) -> CGSize {
@@ -29,7 +30,10 @@ final class Observe: XCTestCase {
     }
     button.configuration = config
     button.updateConfiguration()
-    return button.sizeThatFits(CGSize(width: width, height: 4096))
+    let size = button.sizeThatFits(CGSize(width: width, height: 4096))
+    button.bounds.size = CGSize(width: width == 4096 ? size.width : width, height: size.height)
+    button.layoutIfNeeded()
+    return CGSize(width: size.width, height: button.titleLabel!.bounds.height + 14)
   }
 
   @MainActor func testWrappedTitle() throws {
@@ -42,7 +46,7 @@ final class Observe: XCTestCase {
       app.launch()
       defer { app.terminate() }
       XCTAssertTrue(app.buttons["ltr"].waitForExistence(timeout: 10), app.debugDescription)
-      /// Whether the button has the height that UIKit needs for the whole title at its width.
+      /// Whether the button has the height of the whole title that UIKit draws at its width.
       func holdsTitle(_ id: String) -> Bool {
         let button = app.buttons[id]
         let needed = natural(button.label, size, width: button.frame.width, like: id)
