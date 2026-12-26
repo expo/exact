@@ -237,7 +237,7 @@ fn grouped_options_reach_the_scene_with_their_headings_and_lines() {
     assert_eq!((&**any, *title, none.len()), ("any", "Any", 0));
     let texts = |ids: &[u32]| ids.iter().map(|&id| text(id)).collect::<Vec<_>>();
     assert_eq!(texts(two), ["Basic", "Cloze"]);
-    assert_eq!(texts(lines)[1], "Listening\nA transcript on the front");
+    assert_eq!(texts(lines)[1], "Listening\t\nA transcript on the front");
     assert!(lines.iter().all(|&id| children(id).is_empty()));
 }
 

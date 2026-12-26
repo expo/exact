@@ -24,8 +24,9 @@ extension Snapshot {
 
   /// The options in their order, each with the group that holds it.
   fileprivate func selectOptions(_ id: UInt32) -> [SelectOption] {
-    children(id).flatMap { child -> [SelectOption] in
-      guard linksOptionGroups(), let kind = node(child)?.kind, kind != SceneKind.text.rawValue
+    guard linksOptionGroups() else { return children(id).map { selectOption($0) } }
+    return children(id).flatMap { child -> [SelectOption] in
+      guard let kind = node(child)?.kind, kind != SceneKind.text.rawValue
       else { return [selectOption(child)] }
       return children(child).map { selectOption($0, in: child) }
     }
@@ -34,9 +35,9 @@ extension Snapshot {
   private func selectOption(_ id: UInt32, in group: UInt32? = nil) -> SelectOption {
     var (label, (value, name)) = (text(id), option(id))
     var line: String?
-    if linksOptionLines(), let end = label.firstIndex(of: "\n") {
-      line = String(label[label.index(after: end)...])
-      label = String(label[..<end])
+    if linksOptionLines(), let end = label.range(of: "\t\n") {
+      line = String(label[end.upperBound...])
+      label = String(label[..<end.lowerBound])
     }
     let off = SceneFlag.disabled | SceneFlag.authoredInert
     let flags = (node(id)?.flags ?? 0) | (group.flatMap { node($0) }?.flags ?? 0)

@@ -782,8 +782,8 @@ impl Lowerer<'_> {
             }
         }
         if let Some((_, true)) = option_text {
-            // The menu of a host splits the text at its line break. HTML has `rows` on a
-            // `textarea` only, so a page prints nothing for it here.
+            // The menu of a host splits the text. HTML has `rows` on a `textarea` only, so a page
+            // prints nothing for it here.
             let rows = self.b.constant(&Value::Number(2.0));
             bindings.push(prop_row(exact_kernel_style::PropId::Rows, rows, IMPLIED));
         }

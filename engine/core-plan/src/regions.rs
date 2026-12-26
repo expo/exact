@@ -222,7 +222,7 @@ pub fn option_groups(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
     nodes(p, option_group)
 }
 
-/// Options whose text holds a title, a line break and the line under the title.
+/// Options whose text holds a title and the line under it.
 pub fn option_lines(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
     nodes(p, |p, n| {
         option(p, n)

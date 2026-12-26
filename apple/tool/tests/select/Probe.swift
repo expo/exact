@@ -337,8 +337,8 @@ struct Probe {
     scene.grouped = [10: [3, 4], 11: [5, 6], 12: []]
     scene.disabled = []
     scene.titles = [
-      2: "None", 3: "Basic", 4: "Cloze", 5: "Listening\nAudio on front",
-      6: "Listening\nTranscript on front", 10: "Installed", 11: "Suggested", 12: "Empty",
+      2: "None", 3: "Basic\nCards", 4: "Cloze", 5: "Listening\t\nAudio on front",
+      6: "Listening\t\nTranscript on front", 10: "Installed", 11: "Suggested", 12: "Empty",
     ]
     scene.values = [2: "", 3: "basic", 4: "cloze", 5: "listening", 6: "reading"]
     host.snapshot = scene
@@ -356,6 +356,8 @@ struct Probe {
     precondition(sections().map(\.title) == ["Installed", "Suggested"])
     precondition(sections().allSatisfy { $0.options.contains(.displayInline) })
     precondition((button.menu!.children[1] as! UIAction).title == "None")
+    let broken = action(0, 0)
+    precondition(broken.title == "Basic\nCards" && broken.subtitle == nil, "one text stays whole")
     precondition(button.menu!.selectedElements.map(\.title) == ["Listening"])
     precondition(button.currentTitle == "Listening", "the closed control shows the first text")
     precondition(button.configuration?.subtitle == nil)

@@ -263,10 +263,37 @@ fn an_option_holds_one_text_or_a_title_and_a_line() {
     let two = r#"text "Listening"|text "Audio on front""#;
     for (option, value, id) in [
         (two, "", "lower-option-value"),
-        (&format!("{two}|text \"More\"") as &str, value, "lower-option-text"),
-        (&format!("{two}|image \"a.png\"") as &str, value, "lower-option-text"),
-        (r#"text "Listening"|text "Audio on front" color="red""#, value, "lower-option-text"),
-        (r#"text "Audio on front""#, " \"Listening\" value=\"a\"", "lower-option-text"),
+        (
+            &format!("{two}|text \"More\"") as &str,
+            value,
+            "lower-option-text",
+        ),
+        (
+            &format!("{two}|image \"a.png\"") as &str,
+            value,
+            "lower-option-text",
+        ),
+        (
+            r#"text "Listening"|text "Audio on front" color="red""#,
+            value,
+            "lower-option-text",
+        ),
+        (
+            r#"text "Audio on front""#,
+            " \"Listening\" value=\"a\"",
+            "lower-option-text",
+        ),
+        (
+            r#"text "Listening" color="red""#,
+            value,
+            "lower-option-text",
+        ),
+        (r#"strong "Listening""#, value, "lower-option-text"),
+        (
+            r#"text "Listening""#,
+            " value=\"a\" rows=2",
+            "lower-attr-tag",
+        ),
     ] {
         let (found, message) = app(option, value);
         assert_eq!(found, id, "{option}: {message}");

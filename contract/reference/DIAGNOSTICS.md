@@ -8103,7 +8103,7 @@ component A:
 ```
 
 ```text
-4:7 [lower-option-text] an `option` holds a string, one `text`, or two: its title and the line under it. The menu draws both, so they take no attributes
+4:7 [lower-option-text] an `option` holds a string, one `text`, or two: its title and the line under it. The menu draws them, so they take no attributes, and an `option` holds nothing else
 ```
 
 ### `lower-option-value`

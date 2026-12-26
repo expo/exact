@@ -33,7 +33,7 @@ impl CoreLayoutDriver {
             }
             let label = match &*option.text {
                 "" => self.reservations.get(child).map_or("", |s| s.as_ref()),
-                text => text.split('\n').next().unwrap_or_default(),
+                text => text.split("\t\n").next().unwrap_or_default(),
             };
             if !label.is_empty() {
                 labels.push_str(label);

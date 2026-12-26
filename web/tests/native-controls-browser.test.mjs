@@ -232,7 +232,7 @@ test('an option shows its title and the line under it on one line', async () => 
 });
 test('two texts without a space between them fail that check', async () => {
   // The page prints the text, and its script writes it again.
-  const joined = s => ['\n', '\\n'].reduce((s, end) => once(s, `Listening${end}Transcript`, 'ListeningTranscript'), s);
+  const joined = s => ['\t\n', '\\t\\n'].reduce((s, end) => once(s, `Listening${end}Transcript`, 'ListeningTranscript'), s);
   const {texts} = await page('select-lines', optionLines, joined);
   expect(texts).toEqual([twoLines.texts[0], 'ListeningTranscript on front']);
 });

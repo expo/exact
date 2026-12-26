@@ -178,9 +178,9 @@ class SceneSelectView: MacFormView {
   private func option(_ id: UInt32, _ snapshot: Snapshot, _ off: Bool = false) -> Choice? {
     guard let node = snapshot.node(id) else { return nil }
     var (title, (value, name), line) = (snapshot.text(id), snapshot.option(id), "")
-    if macosHasOptionLines, let end = title.firstIndex(of: "\n") {
-      line = String(title[title.index(after: end)...])
-      title = String(title[..<end])
+    if macosHasOptionLines, let end = title.range(of: "\t\n") {
+      line = String(title[end.upperBound...])
+      title = String(title[..<end.lowerBound])
     }
     return Choice(
       title: title.isEmpty ? name ?? "" : title, value: value, name: name,

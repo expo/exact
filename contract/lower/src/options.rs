@@ -51,8 +51,11 @@ pub(crate) fn check_optgroup(
     Ok(())
 }
 
-/// The text of an `option` that holds one `text` or two, and whether it has two. A line break
-/// between them, which HTML shows as a space, tells a native menu where the second line begins.
+/// HTML shows these two characters as one space, and a title of an app does not hold them.
+const LINE: &str = "\t\n";
+
+/// The text of an `option` that holds one `text` or two, and whether it has two. `LINE` between
+/// them tells a native menu where the second line begins.
 pub(crate) fn held_text(
     tag: &str,
     positional: &[Expr],
@@ -61,6 +64,12 @@ pub(crate) fn held_text(
     span: Span,
 ) -> Result<Option<(Expr, bool)>, LowerError> {
     if tag != "option" {
+        return Ok(None);
+    }
+    if let Some(a) = attrs.iter().find(|a| a.name == "rows") {
+        return err("lower-attr-tag", "`rows` belongs on a `textarea`", a.span);
+    }
+    if children.is_empty() {
         return Ok(None);
     }
     let plain = |n: &Node| match n {
@@ -75,22 +84,17 @@ pub(crate) fn held_text(
         }
         _ => None,
     };
-    let texts = children
-        .iter()
-        .filter(|n| matches!(n, Node::Element { tag, .. } if tag == "text"))
-        .count();
     let lines: Option<Vec<_>> = children.iter().map(plain).collect();
-    if texts == 0 || texts == 1 && positional.is_empty() {
-        let text = lines.and_then(|mut lines| lines.pop());
-        return Ok(text.map(|text| (text, false)));
-    }
-    let lines = lines.filter(|_| positional.is_empty());
-    let Some(Ok([title, line])) = lines.map(<[Expr; 2]>::try_from) else {
-        return err(
-            "lower-option-text",
-            "an `option` holds a string, one `text`, or two: its title and the line under it. The menu draws both, so they take no attributes",
-            span,
-        );
+    let (title, line) = match lines.as_deref() {
+        Some([text]) if positional.is_empty() => return Ok(Some((text.clone(), false))),
+        Some([title, line]) if positional.is_empty() => (title, line),
+        _ => {
+            return err(
+                "lower-option-text",
+                "an `option` holds a string, one `text`, or two: its title and the line under it. The menu draws them, so they take no attributes, and an `option` holds nothing else",
+                span,
+            )
+        }
     };
     if !attrs.iter().any(|a| a.name == "value") {
         return err(
@@ -99,13 +103,13 @@ pub(crate) fn held_text(
             span,
         );
     }
-    if let (Expr::Str(title, _), Expr::Str(line, _)) = (&title, &line) {
-        return Ok(Some((Expr::Str(format!("{title}\n{line}"), span), true)));
+    if let (Expr::Str(title, _), Expr::Str(line, _)) = (title, line) {
+        return Ok(Some((Expr::Str([title, LINE, line].concat(), span), true)));
     }
     let parts = vec![
-        TemplatePart::Expr(title),
-        TemplatePart::Text("\n".into()),
-        TemplatePart::Expr(line),
+        TemplatePart::Expr(title.clone()),
+        TemplatePart::Text(LINE.into()),
+        TemplatePart::Expr(line.clone()),
     ];
     Ok(Some((Expr::Template(parts, span), true)))
 }
