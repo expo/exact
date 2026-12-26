@@ -122,21 +122,21 @@ fn seeded_a_trapped_read_throws_an_error_that_names_the_global() {
         "trapped.js",
         r#"
 export function read() {
-    return (()=>{throw new ReferenceError("Native code may not read `navigator`");})().userAgent;
+    return new function(){throw new ReferenceError("Native code may not read `navigator`")}().userAgent;
 }
 export function caught() {
     try {
-        return { window: (()=>{throw new ReferenceError("Native code may not read `window`");})(), ok: 1 };
+        return { window: new function(){throw new ReferenceError("Native code may not read `window`")}(), ok: 1 };
     } catch (error) {
         return error instanceof ReferenceError ? error.message : "another error";
     }
 }
 export function unreached(flag) {
-    return flag ? (()=>{throw new ReferenceError("Native code may not read `navigator`");})().userAgent : "safe";
+    return flag ? new function(){throw new ReferenceError("Native code may not read `navigator`")}().userAgent : "safe";
 }
 let kind = "absent";
 if (typeof navigator !== "undefined") {
-    kind = typeof (()=>{throw new ReferenceError("Native code may not read `navigator`");})().userAgent;
+    kind = typeof new function(){throw new ReferenceError("Native code may not read `navigator`")}().userAgent;
 }
 export function topLevel() { return kind; }
 "#,
