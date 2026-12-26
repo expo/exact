@@ -27,17 +27,13 @@ function serveCase(name,mutate){
  const scripts=routeScripts();
  const site=resolve(temp,name);
  let html,boot;
- if(name==='blur-shell-release'){
-  const [tag,path]=source.match(/<script src="(\/assets\/session\.[a-f0-9]+\.js)" integrity="[^"]+">/);
-  boot={path,body:mutate(readFileSync(resolve(site,path.slice(1)),'utf8'))};
-  // A mutated body does not have the integrity of the published file.
-  html=source.replace(tag,`<script src="${path}">`);
- }else if(name.startsWith('blur-store')&&!source.includes('const loadNav=')){
+ if(name==='blur-shell-release'||name.startsWith('blur-store')&&!source.includes('const loadNav=')){
   const map=JSON.parse(source.match(/<script type="importmap">([^<]+)<\/script>/)[1]);
-  const paths=Object.keys(map.integrity);
+  const text=path=>readFileSync(resolve(site,path.slice(1)),'utf8');
+  const paths=Object.keys(map.integrity).filter(path=>text(path).includes('function routeReceive('));
   expect(paths).toHaveLength(1);
-  boot=seedChunk(site,paths[0],mutate);
-  html=boot.seal(source);
+  if(mutate(text(paths[0]))!==text(paths[0]))boot=seedChunk(site,paths[0],mutate);
+  html=boot?boot.seal(source):source;
  }else html=scripts.edit(site,source,mutate);
  return Bun.serve({hostname:'127.0.0.1',port:0,fetch(request){
   const {pathname}=new URL(request.url);

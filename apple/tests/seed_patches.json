@@ -148,6 +148,7 @@
     "keeps-dialog-stack-private",
     "keeps-failure",
     "keeps-first-action-button",
+    "keeps-first-language",
     "keeps-first-spoken",
     "keeps-inactive-dialog",
     "keeps-outgoing-backing",
@@ -2512,6 +2513,15 @@
       "replace": "      if !host.seeded(\"keeps-first-spoken\") { Self.clear(element) }\n"
     },
     {
+      "file": "LabelLanguage.swift",
+      "seeds": [
+        "keeps-first-language"
+      ],
+      "infrastructure": false,
+      "find": "  shownLanguage(label.attributedText) == host.language(id)\n",
+      "replace": "  host.seeded(\"keeps-first-language\")\n    || shownLanguage(label.attributedText) == host.language(id)\n"
+    },
+    {
       "file": "TextStyle.swift",
       "seeds": [
         "dropped-weight",
@@ -2564,8 +2574,8 @@
       "file": "Typography.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)\n    {\n",
-      "replace": "    if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && !dropUL\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && (!collapse || isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!))\n    {\n"
+      "find": "    if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && typo?.projectsText != true && !hasLanguage(self, id) && !text.contains(\"\\t\")\n      && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)\n    {\n",
+      "replace": "    if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && !dropUL\n      && typo?.projectsText != true && !hasLanguage(self, id) && !text.contains(\"\\t\")\n      && (!collapse || isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!))\n    {\n"
     },
     {
       "file": "Typography.swift",

@@ -601,6 +601,18 @@ pub(super) fn check_command(
     if name == "copyText" && args.len() != 1 {
         return err("type-arity", "`copyText(value)` takes one argument", span);
     }
+    if name == "motion" {
+        let fits = matches!(args, [Expr::NamedArg(option, value, _)]
+            if option == "transition" && matches!(&**value, Expr::Str(s, _) if s == "none"));
+        if fits {
+            return Ok(());
+        }
+        return err(
+            "type-motion",
+            "`motion(transition=\"none\")` is the one form: the changes that this action makes show at once, and the next action plays each element's own `transition` again",
+            span,
+        );
+    }
     if name == "relaunch" && !args.is_empty() {
         return err("type-relaunch", "`relaunch()` takes no arguments", span);
     }

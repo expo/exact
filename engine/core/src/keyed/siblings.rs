@@ -98,6 +98,31 @@ impl<V> Part<V> {
     }
 }
 
+/// Whether the site at `path` is the one at `part` or stands under it.
+fn holds(part: &str, path: &str) -> bool {
+    path.strip_prefix(part)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', ':']))
+}
+
+/// Whether the site at `part` is one of the children of the node at `node`.
+fn is_child(node: &str, part: &str) -> bool {
+    let position = part.strip_prefix(node).and_then(|p| p.strip_prefix('/'));
+    position.is_some_and(|p| p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Edit the part of each level that holds `path`, from the outermost.
+fn along<V: Clone>(parts: &mut [Part<V>], path: &str, edit: &mut impl FnMut(&mut Part<V>)) {
+    let Some(part) = parts.iter_mut().find(|p| holds(&p.path, path)) else {
+        return;
+    };
+    edit(part);
+    if part.children.is_some() {
+        let mut below = part.child_slice().to_vec();
+        along(&mut below, path, edit);
+        part.children = Some(below.into());
+    }
+}
+
 /// Checks whether sorted `writes` contains `path` or any descendant (`path/...` or `path:...`).
 fn has_write_under(writes: &[String], path: &str) -> bool {
     let start = writes.partition_point(|w| w.as_str() < path);
@@ -138,6 +163,84 @@ impl<V: Clone + Default> Siblings<V> {
         if let Some(frame) = self.stack.last_mut() {
             frame.volatile = true;
         }
+    }
+
+    /// Whether no site can stand: none was rendered, or a new design left none.
+    pub fn is_empty(&self) -> bool {
+        self.parts.is_empty()
+    }
+
+    /// Leave the site that renders now no parts of its own: another owner keeps its rows.
+    pub fn clear(&mut self) {
+        self.parts.clear();
+    }
+
+    /// Whether every site stands: none reads a changed cell or holds a write.
+    pub fn stand(&self) -> bool {
+        !self.is_empty()
+            && self.writes.is_empty()
+            && (self.parts.iter())
+                .all(|p| (p.reads.as_ref()).is_none_or(|r| self.changed.is_disjoint(r)))
+    }
+
+    /// Leave each write that `kept` refuses to the owner of the rows it is under.
+    pub fn retain_writes(&mut self, kept: impl Fn(&str) -> bool) {
+        self.writes.retain(|w| kept(w));
+    }
+
+    /// The bytes that every site charges.
+    pub fn bytes(&self) -> usize {
+        self.parts.iter().map(|p| p.bytes).sum()
+    }
+
+    /// Render the site at `path` again, and each that holds it, whatever they read.
+    pub fn renew(&mut self, path: &str) {
+        along(&mut self.parts, path, &mut |part| part.volatile = true);
+    }
+
+    /// Count `rows` more rows and `bytes` more bytes at the site `path`, whose rows are
+    /// children of the node at `node`, since their owner changed them.
+    pub fn count(&mut self, node: &str, path: &str, rows: isize, bytes: isize) {
+        along(&mut self.parts, path, &mut |part| {
+            part.bytes = part.bytes.wrapping_add_signed(bytes);
+            if is_child(node, &part.path) {
+                part.rows = part.rows.wrapping_add_signed(rows);
+                part.old_rows = part.old_rows.wrapping_add_signed(rows);
+            }
+        });
+    }
+
+    /// How far this render moved the site at `path` among the children of the node at
+    /// `node`, or `None` where it rendered the site again or no longer reaches it.
+    pub fn moved(&self, node: &str, path: &str) -> Option<isize> {
+        let mut parts = &self.parts[..];
+        loop {
+            let at = parts.iter().position(|p| holds(&p.path, path))?;
+            if parts[at].reuse {
+                let earlier = match is_child(node, &parts[at].path) {
+                    true => &parts[..at],
+                    // The node stands, and all that it holds.
+                    false => &[],
+                };
+                let rows = |p: &Part<V>| p.rows as isize - p.old_rows as isize;
+                return Some(earlier.iter().map(rows).sum());
+            }
+            parts = parts[at].child_slice();
+        }
+    }
+
+    /// How many rows of the node at `node` stand before the site at `path` and were not
+    /// rendered with it, since their sites stand.
+    pub fn standing_before(&self, node: &str, path: &str) -> usize {
+        let mut parts = &self.parts[..];
+        while let Some(at) = parts.iter().position(|p| holds(&p.path, path)) {
+            if is_child(node, &parts[at].path) {
+                let standing = spans(&parts[..at]).filter(|p| p.reuse);
+                return standing.map(|p| p.rows).sum();
+            }
+            parts = parts[at].child_slice();
+        }
+        0
     }
 
     /// Panel selection needs every node. Retry a partial pass and prevent

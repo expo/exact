@@ -2,6 +2,7 @@ package exact.local.speech_synthesis
 
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import exact.android.ExactModuleContext
@@ -9,16 +10,24 @@ import java.util.Locale
 import java.util.UUID
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.startCoroutine
 import kotlin.coroutines.suspendCoroutine
 
 private fun ExactModuleContext.reader() = service(Reader::class.java) { Reader() }
 
-suspend fun speak(context: ExactModuleContext, text: String, lang: String): SpeechUtteranceInfo {
+suspend fun speak(
+    context: ExactModuleContext, text: String, lang: String, rate: Double?
+): SpeechUtteranceInfo {
     val reader = context.reader()
     return suspendCoroutine { reply ->
-        reader.main.post { suspend { reader.speak(context, text, lang) }.startCoroutine(reply) }
+        reader.main.post { suspend { reader.speak(context, text, lang, rate) }.startCoroutine(reply) }
     }
+}
+
+suspend fun speechSynthesisEnd(context: ExactModuleContext, utterance: String): SpeechSynthesisEnd {
+    val reader = context.reader()
+    return suspendCoroutine { reply -> reader.main.post { reader.end(utterance, reply) } }
 }
 
 suspend fun cancelSpeech(context: ExactModuleContext) {
@@ -57,6 +66,10 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
     private var initializing: Continuation<Int>? = null
     private var closed = false
     private var text = ""
+    private var began = false
+    // How the last utterances ended, for a caller that asks later.
+    private val ends = ArrayDeque<SpeechSynthesisEnd>()
+    private val waiting = mutableListOf<Continuation<SpeechSynthesisEnd>>()
     private val readers = mutableSetOf<Subscription>()
     private var state = idle
         set(value) {
@@ -86,10 +99,23 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
         if (Looper.myLooper() == Looper.getMainLooper()) action() else main.post(action)
     }
 
-    suspend fun speak(context: ExactModuleContext, input: String, lang: String): SpeechUtteranceInfo {
+    fun end(id: String, reply: Continuation<SpeechSynthesisEnd>) {
+        val end = ends.find { it.utterance == id }
+        when {
+            end != null -> reply.resume(end)
+            id.isNotEmpty() && id == state.utterance -> waiting.add(reply)
+            else -> reply.resumeWithException(
+                IllegalArgumentException("Pass the ID of one of the last utterances"))
+        }
+    }
+
+    suspend fun speak(
+        context: ExactModuleContext, input: String, lang: String, rate: Double?
+    ): SpeechUtteranceInfo {
         check(!closed)
         val app = checkNotNull(context.androidContext).applicationContext
         require(input.isNotEmpty() && lang.isNotEmpty())
+        require((rate ?: 1.0) in 0.1..10.0) { "Choose a rate from 0.1 to 10" }
         stop()
         if (engine == null) {
             val status = suspendCoroutine<Int> { reply ->
@@ -113,6 +139,11 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
         val voice = checkNotNull(engine)
         check(voice.setOnUtteranceProgressListener(this) == TextToSpeech.SUCCESS)
         check(voice.setLanguage(Locale.forLanguageTag(lang)) >= 0) { "Speech language unavailable" }
+        // The engine keeps the last rate, so every request sets it. It takes the place of the rate
+        // that the person chose in the settings, so start from that one. Zero is refused.
+        val normal = Settings.Secure.getInt(app.contentResolver, Settings.Secure.TTS_DEFAULT_RATE, 100)
+        val pace = maxOf(0.1, normal / 100.0 * (rate ?: 1.0))
+        check(voice.setSpeechRate(pace.toFloat()) == TextToSpeech.SUCCESS)
         val id = UUID.randomUUID().toString()
         checkNotNull(context.androidContext) { "Speech request retired" }
         check(voice.speak(input, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS)
@@ -130,16 +161,32 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
         }
     }
 
-    override fun onStart(id: String) {}
-    override fun onError(id: String) = onDone(id)
-    override fun onStop(id: String, interrupted: Boolean) = onDone(id)
-    override fun onDone(id: String) {
-        main.post { if (state.utterance == id) clear() }
+    // The names of the errors are those of the Web Speech API.
+    override fun onStart(id: String) { main.post { if (state.utterance == id) began = true } }
+    override fun onDone(id: String) = ended(id, null)
+    override fun onStop(id: String, interrupted: Boolean) =
+        ended(id, if (interrupted) "interrupted" else "canceled")
+    override fun onError(id: String) = ended(id, "synthesis-failed")
+    override fun onError(id: String, code: Int) = ended(id, when (code) {
+        TextToSpeech.ERROR_NETWORK, TextToSpeech.ERROR_NETWORK_TIMEOUT -> "network"
+        TextToSpeech.ERROR_NOT_INSTALLED_YET -> "voice-unavailable"
+        else -> "synthesis-failed"
+    })
+
+    private fun ended(id: String, error: String?) {
+        main.post { if (state.utterance == id) finish(error) }
     }
 
-    private fun clear() {
+    private fun finish(error: String?) {
+        val end = SpeechSynthesisEnd(utterance = state.utterance, error = error)
+        if (ends.size == 32) ends.removeFirst()
+        ends.addLast(end)
         text = ""
+        began = false
         state = idle
+        val callers = waiting.toList()
+        waiting.clear()
+        callers.forEach { it.resume(end) }
     }
 
     fun stop() {
@@ -150,7 +197,7 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
             engine = null
             pending.resume(TextToSpeech.ERROR)
         } else if (state !== idle) {
-            clear()
+            finish(if (began) "interrupted" else "canceled")
             engine?.stop()
         }
     }

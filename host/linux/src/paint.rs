@@ -908,9 +908,10 @@ fn node<'scene, const HARDWARE: bool>(
         }
         Some(clip)
     };
+    #[cfg(any(feature = "slider", feature = "toggles"))]
+    let look = (palette, alpha, flags);
     #[cfg(feature = "slider")]
     let delegated = if kind == Kind::Range && !delegated {
-        let look = (palette, alpha, flags);
         slider::draw::<HARDWARE>(
             view,
             &mut out.frame,
@@ -930,12 +931,11 @@ fn node<'scene, const HARDWARE: bool>(
         finish::<HARDWARE>(&mut out.frame, batch, native);
         let authored = snapshot.row::<Authored>(id);
         let on = authored.is_some_and(|(row, _)| row.state & state::CHECKED != 0);
-        let shape = (kind == Kind::Switch, on, flags & flag::DISABLED != 0);
-        toggles::draw(&mut out.frame, grid, rect, from.clip, shape, palette, alpha);
+        let shape = (kind == Kind::Switch, on);
+        toggles::draw(&mut out.frame, grid, rect, from.clip, shape, look);
         true
     } else if kind == Kind::Select && !delegated {
         finish::<HARDWARE>(&mut out.frame, batch, native);
-        let look = (flags & flag::DISABLED != 0, palette, alpha);
         toggles::select(view, &mut out.frame, id, rect, from.clip, look, native);
         true
     } else if kind == Kind::Progress && !delegated {
@@ -943,7 +943,7 @@ fn node<'scene, const HARDWARE: bool>(
         let row = snapshot.row::<Authored>(id).map(|(row, _)| *row);
         let row = row.filter(|row| row.state & state::VALUED != 0);
         let done = row.map(|row| row.value.min(1_000_000) as f32 / 1_000_000.);
-        toggles::progress(&mut out.frame, grid, rect, from.clip, done, palette, alpha);
+        toggles::progress(&mut out.frame, grid, rect, from.clip, done, look);
         true
     } else {
         delegated

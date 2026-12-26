@@ -1,7 +1,7 @@
 mod export;
 fn main() {
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    for name in ["snapshot", "revision", "observation"] {
+    for name in ["snapshot", "revision", "observation", "language"] {
         let source = format!("../src/{name}.rs");
         println!("cargo:rerun-if-changed={source}");
         let text = std::fs::read_to_string(source).unwrap();

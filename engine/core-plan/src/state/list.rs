@@ -407,6 +407,7 @@ pub(super) fn select(
     link
 }
 const FNS: rows::Fns = rows::Fns {
+    around: false,
     whole: |program, p, region, scope, previous, writes, live| {
         let site = SoleSite::root(region);
         let (nodes, list) = List::new(
@@ -427,7 +428,7 @@ const FNS: rows::Fns = rows::Fns {
             list(stored).stage(program, p, turn, parent, scope, changed, previous, writes)?;
         Ok(Some(Box::new(patch)))
     },
-    install: |stored, patch, live| {
+    install: |stored, patch, live, _| {
         (*patch.downcast::<Patch>().expect("window patch")).install(list_mut(stored), live);
     },
     staged: |patch| patch.downcast_ref::<Patch>().map(|p| &p.live),
