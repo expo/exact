@@ -72,8 +72,8 @@ fn check_seeds(notes: bool, claims: &[(&'static str, &'static str)]) {
     };
     let mut missed = vec![];
     for &(defect, oracle) in claims {
-        // The cost oracle reads counters only development builds keep.
-        let enabled = oracle != "cost" || cfg!(debug_assertions);
+        // Only a development build keeps the cost oracle's counters and can misnumber a node.
+        let enabled = cfg!(debug_assertions) || !(oracle == "cost" || defect == "misnumbered");
         let caught = enabled && !run(&Config::new([oracle], Some(defect))).is_empty();
         if notes {
             println!("SEED notes {defect} caught by {oracle}: {caught}");
