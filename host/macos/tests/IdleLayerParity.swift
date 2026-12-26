@@ -43,6 +43,7 @@ struct ExactSceneMeasureParagraph {
   var whitespace: UInt32 = 0
   var clamp: UInt32 = 0
   var wrap: UInt32 = 0
+  var field: UInt32 = 0
 }
 
 struct ExactSceneClipRect {

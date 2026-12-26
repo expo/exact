@@ -80,7 +80,8 @@ struct ExactSceneMeasureRun {
 }
 struct ExactSceneMeasureParagraph {
   var strut = ExactSceneTextStyle()
-  var whitespace: UInt32 = 0, clamp: UInt32 = 0, box_trim: UInt32 = 0, wrap: UInt32 = 0
+  var whitespace: UInt32 = 0, clamp: UInt32 = 0, box_trim: UInt32 = 0, wrap: UInt32 = 0,
+    field: UInt32 = 0
 }
 struct MacSmoothing: Hashable { func apply(to _: CGContext?) {} }
 struct MacInlineRuns: Hashable {
