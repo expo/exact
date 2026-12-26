@@ -5003,7 +5003,7 @@ component A:
 ### `analyze-handler-type`
 
 ```text
-`reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`
+`reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`. To move all the rows that the list's `bind` selects, take their keys as `string[]` in place of the string
 `…` supplies only numeric payload parameters
 ```
 
@@ -7322,8 +7322,9 @@ component Composer:
 A `ListActionEvent` needs string keys. Use a string key or pass the row key to a button action explicitly.
 Omit `scrollLeft` on a swipe row with a `ListActionEvent`. Its action closes the row when it finishes.
 Use a `ListActionEvent` on a button in a keyed list row. Outside the row, pass the key explicitly to an action taking a string.
-`reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`
+`reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`. To move all the rows that the list's `bind` selects, take their keys as `string[]` in place of the string
 `…` cannot complete a `ListActionEvent`. Pass the row key to an explicit button, for example `press=archive(card.id)` with `action archive(id: string)`, and send `archiveCards([id])`.
+`…` moves one row at a time, so `reorderdrop=…` cannot take `string[]`. Take the key of the row, `action …(key: string, before: string?)`, or target iOS or macOS.
 `…` supplies only numeric payload parameters
 `…` takes `…` where `…`'s `…` carries `…`
 `…` takes a `ListActionEvent`. Write one terminal `send` directly at the end of this action. Give it its own mutation. Omit `queue`, `parallel`, local effects and other writes to that mutation, or use a synchronous confirmation action.
@@ -8407,11 +8408,11 @@ component Row:
 ```contract
 component App:
   view:
-    box role="grid" aria-label="grid"
+    box role="listbox" aria-label="Fruits"
 ```
 
 ```text
-3:5 warning [lower-role-keys] Exact supplies no keys for `role="grid"`: the arrows do nothing. Give the group one Tab stop (a `tabindex=0` that follows the active member, or `aria-activedescendant` on the group) and write the keys in a `keydown` action.
+3:5 warning [lower-role-keys] Exact supplies no keys for `role="listbox"`: the arrows do nothing. Give the group one Tab stop (a `tabindex=0` that follows the active member, or `aria-activedescendant` on the group) and write the keys in a `keydown` action.
 ```
 
 ### `lower-root-region`
@@ -9746,7 +9747,7 @@ Use … from … on … in a standalone app without ….
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` from `launch` in app.json for iOS.
 … cannot load `exact:secrets`. Remove the import from this target's entry.
-… does not draw app surfaces yet. Build this app for iOS or macOS, or leave the canvas out.
+… does not draw app surfaces yet. Build this app for iOS, macOS or Linux, or leave the canvas out.
 … is not supported on `…`: …
 ```
 
