@@ -941,3 +941,27 @@ test('a page changes the cues of a swipe that is held', async () => {
     expect(await page.getByTestId('log').textContent()).toBe('- Again');
   });
 }, 60000);
+
+test('a change of cues keeps the place that the same update writes', async () => {
+  await withPhoto(`component App:
+  state cues = false
+  action toggle:
+    cues = !cues
+  view:
+    column padding-left=100:
+      box width=300 height=120 testId="card" translate=(cues ? "40px 0px" : "0px 0px") gesture=(cues ? "swipe(both, knee=64, haptic=both)" : "swipe(both, knee=64, haptic=none)"):
+        text "Card"
+      button "Cues" press=toggle
+`, async page => {
+    const card = page.getByTestId('card');
+    await page.getByRole('button').click();
+    const {x, y} = await card.boundingBox();
+    expect(x).toBe(140);
+    await page.mouse.move(x + 150, y + 60);
+    await page.mouse.down();
+    await page.mouse.move(x + 155, y + 60);
+    await page.mouse.move(x + 175, y + 60);
+    expect((await card.boundingBox()).x).toBe(160);
+    await page.mouse.up();
+  });
+}, 60000);

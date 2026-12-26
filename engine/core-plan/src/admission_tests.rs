@@ -1076,6 +1076,7 @@ fn only_a_host_that_plays_a_swipe_cue_takes_the_choice() {
     let none = r#""swipe(both, haptic = none , knee=64)""#;
     let bound = r#"(n > 1 ? "swipe(both, haptic=both)" : "swipe(both, haptic=none)")"#;
     let quiet = r#"(n > 1 ? "swipe(both, haptic=none)" : "swipe(both)")"#;
+    let cut = "`swipe(both, haptic=none${n > 1 ? \", knee=30\" : \"\"})`";
     let built = "`swipe(both, haptic=${n > 1 ? \"both\" : \"none\"})`";
     for (gesture, refused) in [
         (r#""swipe(both)""#, &[][..]),
@@ -1083,6 +1084,7 @@ fn only_a_host_that_plays_a_swipe_cue_takes_the_choice() {
         (none, &[UIKit]),
         (bound, &[UIKit, AppKit, Gtk]),
         (quiet, &[UIKit]),
+        (cut, &[UIKit]),
         (built, &[UIKit, AppKit, Gtk]),
         (r#""swipe(both, haptic=outward)""#, &[UIKit, AppKit, Gtk]),
     ] {

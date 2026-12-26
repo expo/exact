@@ -342,6 +342,8 @@ export async function engine({
   /*}else{*//*}percent*//*rules{*/// The module does not know `cancel-press` or `haptic`. Each node keeps the rules of its swipes, by program.
   /*knee{*/const CANCEL = /,\s*cancel-press\s*=\s*knee\b|\bcancel-press\s*=\s*knee\b\s*,?/g;
   /*}else{*//*}knee*//*haptic{*/const HAPTIC = /,\s*haptic\s*=\s*(outward|both|none)\b|\bhaptic\s*=\s*(outward|both|none)\b\s*,?/g;
+  // The module still refuses the option in every other clause.
+  const withoutCues = dsl => dsl.replace(/\bswipe\s*\([^)]*/g, swipe => swipe.replace(HAPTIC, ''));
   /*}else{*//*}haptic*/const rules = new Map();
   const rulesOf = (dsl, first) => {
     const swipes = new Map();
@@ -373,7 +375,7 @@ export async function engine({
   const vibrate = kind => globalThis.navigator?.vibrate?.(kind === 'commit' ? [12, 60, 12] : 12);
   /*}else{*//*}haptic*//*}else{*//*}rules*/const gestureProgram = {
     registerDsl(node, dsl) {
-      return w.m_gp_register_dsl?.(node, put(dsl/*knee{*/?.replace(CANCEL, '')/*}else{*//*}knee*//*haptic{*/?.replace(HAPTIC, '')/*}else{*//*}haptic*/ ?? '')) ?? 0;
+      return w.m_gp_register_dsl?.(node, put(/*haptic{*/withoutCues(/*}else{*//*}haptic*/dsl/*knee{*/?.replace(CANCEL, '')/*}else{*//*}knee*/ ?? ''/*haptic{*/)/*}else{*//*}haptic*/)) ?? 0;
     },
     registerSwipe(node, direction = 0, knee = 64, resistance = 0.2, committedTarget = null) {
       return w.m_gp_register_swipe?.(node, direction, knee, resistance, committedTarget != null ? 1 : 0, committedTarget ?? 0) ?? 0;
@@ -479,12 +481,11 @@ export async function engine({
             }
             /*}else{*//*}haptic*//*}else{*//*}rules*/onPresent?.(ev);
           } else if (ev.type === 'haptic') {
-            /*haptic{*/// The module plays each swipe outward.
-            if (ev.kind === 'commit' && rules.has(ev.node)) {
-              const chosen = [...rules.get(ev.node).values()].map(rule => rule.haptic);
-              if (chosen.includes('outward')) vibrate(ev.kind);
-              else if (chosen.length && !chosen.includes(undefined)) continue;
-            }
+            /*haptic{*/// The module plays each swipe outward. The next event that names a program names the one that plays.
+            const {programId} = events.slice(events.indexOf(ev)).find(next => next.programId) ?? {};
+            const choice = rules.get(ev.node)?.get(programId)?.haptic;
+            if (choice === 'outward') vibrate(ev.kind);
+            else if (choice) continue;
             /*}else{*//*}haptic*/onHaptic?.(ev);
           } else if (ev.type === 'commit') {
             const ok = targetEl?.isConnected && !inertAncestor(targetEl) && !targetEl.closest?.(':is([disabled],:disabled):not(fieldset)');
@@ -665,7 +666,8 @@ export async function engine({
     /*haptic{*/// Whether `dsl` changes only what the swipes of `el` play. A held one goes on.
     retune(el, dsl) {
       const kept = [...rules.get(viewId(el))?.values() ?? []];
-      if (!kept.length || !dsl || el.$gestureDsl?.replace(HAPTIC, '') !== dsl.replace(HAPTIC, '')) return false;
+      const rest = dsl => dsl && withoutCues(dsl).replace(/\s*([(),;=])\s*/g, '$1').trim();
+      if (!kept.length || !dsl || rest(el.$gestureDsl) !== rest(dsl)) return false;
       for (const {haptic} of rulesOf(dsl, 0).values()) {
         const rule = kept.shift();
         rule.haptic = haptic;
@@ -675,6 +677,7 @@ export async function engine({
       el.$gestureDsl = dsl;
       return true;
     },
+    holds(el) { return [...rules.get(viewId(el))?.values() ?? []].some(rule => rule.live); },
     /*}else{*//*}haptic*/swipe(el) {
       if (el.$swiping) return;
       el.$swiping = true;
@@ -883,7 +886,8 @@ export async function mountMotion(root, options = {}) {
     /*}else{*//*}photo*/
     /*haptic{*/if (record && dsl !== record.dsl && key === record.key && mo.retune(el, dsl)) {
       record.dsl = dsl;
-      return;
+      // The finger, and not the page, says where a held element is.
+      if (mo.holds(el)) return;
     }
     /*}else{*//*}haptic*/if (record && (dsl !== record.dsl || key !== record.key /*photo{*/ || record.target /*}else{*//*}photo*/)) {
       retire(el);

@@ -110,7 +110,7 @@ fn gesture_attr_lowers_to_exact_gesture_dataset_and_refuses_invalid_dsl() {
 fn every_gesture_that_a_choice_can_take_is_checked() {
     let lower = |gesture: &str| {
         let src = format!(
-            "component App:\n  state cues = true\n  state side = 0\n  view:\n    box gesture=({gesture})\n"
+            "component App:\n  state cues = true\n  state side = 0\n  state mode = \"card\"\n  view:\n    box gesture=({gesture})\n"
         );
         let file = contract_syntax::parse(&src).unwrap();
         let checked = contract_types::check(&file, crate::tags::style).unwrap();
@@ -121,6 +121,7 @@ fn every_gesture_that_a_choice_can_take_is_checked() {
         r#"cues ? "swipe(both, knee=64, haptic=both)" : "swipe(both, knee=64, haptic=none)""#,
         r#"cues ? "swipe(both, haptic=outward)" : """#,
         r#"cues ? (side > 0 ? "swipe(right)" : "swipe(left)") : """#,
+        r#"match parseNumber("1") { case some(n) => "swipe(right)", case none => "" }"#,
     ] {
         lower(valid).unwrap();
     }
@@ -138,6 +139,14 @@ fn every_gesture_that_a_choice_can_take_is_checked() {
             "swipe direction",
         ),
         (r#"cues ? " " : "swipe(left)""#, "must not be empty"),
+        (
+            r#"match parseNumber("1") { case some(n) => "swipe(left)", case none => "swipe(up)" }"#,
+            "swipe direction",
+        ),
+        (
+            r#"match mode { case "card" => "swipe(left)", case _ => "swipe(up)" }"#,
+            "swipe direction",
+        ),
     ] {
         let error = lower(invalid).unwrap_err();
         assert_eq!(error.id, "lower-gesture-spec", "{invalid}");

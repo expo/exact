@@ -977,7 +977,11 @@ pub(crate) fn swipe_cue(text: &str) -> bool {
     option_values(text, "haptic").any(|value| {
         !value
             .strip_prefix("none")
-            .is_some_and(|rest| rest.trim_start().starts_with([',', ')']))
+            .map(str::trim_start)
+            .is_some_and(|rest| {
+                // A piece can end here. What follows it can only end the word.
+                rest.is_empty() || rest.starts_with([',', ')'])
+            })
     })
 }
 

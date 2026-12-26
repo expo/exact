@@ -614,7 +614,7 @@ component Card:
 | Value | Feedback |
 | --- | --- |
 | `haptic=outward` | One cue each time the element passes the knee. It is the default on Android. |
-| `haptic=both` | A light tap each time the element passes the knee, and another when it comes back |
+| `haptic=both` | A light tap each time the element passes the knee, and another when it comes back. |
 | `haptic=none` | None. The swipe still calls its handler. |
 
 Small movements around the knee play nothing more: the next cue waits until the element has moved 4 logical pixels away from it. A change of `haptic` during a drag counts from the next crossing and leaves the drag as it is. Any other change of `gesture` ends the drag.

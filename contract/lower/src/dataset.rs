@@ -400,9 +400,13 @@ fn gesture_error(value: &Expr, choice: bool) -> Option<exact_motion::gesture::Ge
     match value {
         Expr::Str(text, _) if choice && text.is_empty() => None,
         Expr::Str(text, _) => exact_motion::gesture::parse_gesture_dsl(text).err(),
-        Expr::Ternary(_, yes, no, _) => {
-            gesture_error(yes, true).or_else(|| gesture_error(no, true))
-        }
+        Expr::Ternary(_, yes, no, _)
+        | Expr::Match {
+            some: yes,
+            none: no,
+            ..
+        } => gesture_error(yes, true).or_else(|| gesture_error(no, true)),
+        Expr::EnumMatch { arms, .. } => arms.iter().find_map(|arm| gesture_error(&arm.body, true)),
         _ => None,
     }
 }

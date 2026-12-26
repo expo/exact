@@ -414,3 +414,52 @@ test('a page plays the cues of a swipe as the motion crate does', async () => {
     navigator.vibrate = saved.vibrate;
   }
 });
+
+test('each swipe of a node plays its own cues, and only a swipe takes the option', async () => {
+  const saved = {files: globalThis.__files, vibrate: navigator.vibrate};
+  globalThis.__files = () => wasmBytes;
+  let now = 0;
+  const pulses = [];
+  navigator.vibrate = pattern => pulses.push(pattern);
+  const el = makeFakeElement(1);
+  el.offsetWidth = 256;
+  const mo = await engine({views: new Map([[1, el]]), viewId: () => 1, wall: () => now, controller: {animate() {}}});
+  const send = (type, x) => el.dispatch({type, clientX: 100 + x, clientY: 20, timeStamp: now += 100});
+  try {
+    mo.observe(1, ['0px 0px', 1, 0, 1, null]);
+    for (const [first, second, expected] of [
+      ['none', 'outward', []],
+      ['both', 'outward', [12]],
+      ['outward', 'none', [[12, 60, 12]]],
+    ]) {
+      mo.gesture(el, `swipe(right, haptic=${first}); swipe(left, haptic=${second})`);
+      send('pointerdown', 0);
+      send('pointermove', 5);
+      send('pointermove', 95);
+      send('pointerup', 95);
+      expect(pulses.splice(0), `${first} ${second}`).toEqual(expected);
+    }
+    mo.gesture(el, 'swipe(haptic=both, knee=25%)');
+    for (const [same, expected] of [
+      ['swipe(knee=25%)', []],
+      ['swipe( knee = 25% , haptic = none )', []],
+      ['swipe(haptic=both,knee=25%)', [12, 12]],
+    ]) {
+      send('pointerdown', 0);
+      send('pointerup', 0);
+      expect(mo.retune(el, same), same).toBe(true);
+      for (const x of [0, 5, 95, 35]) send(x ? 'pointermove' : 'pointerdown', x);
+      send('pointerup', 35);
+      expect(pulses.splice(0), same).toEqual(expected);
+    }
+    mo.gesture(el, 'swipe(right); detents(height, 1 20)');
+    expect(mo.retune(el, 'swipe(right, haptic=both); detents(height, 120)')).toBe(false);
+    for (const refused of ['pan(x, haptic=both)', 'swipe(right); detents(translate, 0, 300, haptic=none)']) {
+      expect(mo.gesture(el, refused), refused).toBeNull();
+    }
+  } finally {
+    mo.close();
+    globalThis.__files = saved.files;
+    navigator.vibrate = saved.vibrate;
+  }
+});

@@ -12,7 +12,8 @@ fn replay(line: &str, knee: &str) -> String {
     let (side, mut choice) = (words.next().unwrap(), words.next().unwrap());
     let mut shown = format!("{side} {choice}");
     let swipe = |choice: &str| match choice {
-        "outward" => format!("swipe({side}, knee={knee})"),
+        // The choice of a swipe that names none.
+        "outward" if knee == "64" => format!("swipe({side}, knee={knee})"),
         _ => format!("swipe({side}, haptic={choice}, knee={knee})"),
     };
     let (mut engine, mut runtime) = (Engine::new(), GestureRuntime::new());
