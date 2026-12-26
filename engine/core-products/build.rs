@@ -191,7 +191,26 @@ fn any_expression(output: &Path) {
         contract::compile(&every).unwrap().encode(),
     )
     .unwrap();
-    for (kind, source) in [("expression", app), ("text", lone), ("every", &every)] {
+    // A release that shares the census keys of controls and paragraphs with looks that it lacks.
+    let plain = format!(
+        r#"{app}      header:
+        text "Title" letter-spacing=1 white-space="pre-wrap"
+      input type="text" aria-label="Name"
+      input type="checkbox" role="checkbox" aria-label="On"
+      input type="range" min=0 max=10 step=1 aria-label="Level"
+      text "-" aria-hidden=true
+      box width=4 height=4 background-color="green" border-width=1
+      text:
+        text "a"
+        text "b" padding-left=4
+"#
+    );
+    for (kind, source) in [
+        ("expression", app),
+        ("text", lone),
+        ("every", &every),
+        ("plain", &plain),
+    ] {
         let app = contract::compile(source).unwrap();
         for (name, reach) in [("own", Reach::Plan), ("any", Reach::Expressions)] {
             let mut gaps = Default::default();

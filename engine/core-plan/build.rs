@@ -264,10 +264,14 @@ fn binding_index(out: &mut String, keys: &[String], kind: &str, rows: &[(u16, &s
 /// build of its core or of a tool reads the list, and every other product stays as it is.
 fn update_kinds() {
     println!("cargo:rustc-check-cfg=cfg(exact_update_kinds)");
-    let linked = match env::var_os("EXACT_CORE_LINKS") {
-        Some(links) => fs::read_to_string(links)
-            .expect("read the generated core links")
-            .contains(product::code_links::KINDS),
+    println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
+    let linked = match env::var_os("EXACT_CORE_LINKS").map(PathBuf::from) {
+        Some(links) => {
+            println!("cargo:rerun-if-changed={}", links.display());
+            fs::read_to_string(links)
+                .expect("read the generated core links")
+                .contains(product::code_links::KINDS)
+        }
         None => env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none(),
     };
     if linked {

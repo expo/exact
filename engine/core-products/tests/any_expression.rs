@@ -168,3 +168,60 @@ fn seeded_a_release_refuses_a_kind_that_its_own_plan_lacks() {
         assert!(every.is_ok(), "{name}: {:?}", every.err());
     }
 }
+
+/// Each update shares its element and attributes with the release, and lacks one native view.
+#[test]
+fn seeded_a_release_refuses_a_look_that_shares_its_census_keys() {
+    let run = |style: &str| format!("text:\n        text \"a\"\n        text \"b\" {style}");
+    for (view, kind) in [
+        ("input type=\"text\" aria-label=\"Name\"".to_owned(), None),
+        (
+            "input type=(count > 1 ? \"password\" : \"text\") aria-label=\"Name\"".into(),
+            Some("prop.type.password"),
+        ),
+        (
+            "input type=(name.includes(\"@\") ? \"password\" : \"text\") aria-label=\"Name\"".into(),
+            Some("prop.type.*"),
+        ),
+        (
+            "input type=\"checkbox\" role=\"switch\" aria-label=\"On\"".into(),
+            Some("control.switch"),
+        ),
+        (
+            "input type=\"range\" appearance=\"-exact-stepper\" min=0 max=10 step=1 aria-label=\"Level\"".into(),
+            Some("control.stepper"),
+        ),
+        (
+            "textarea aria-label=\"Note\"".into(),
+            Some("prop.semanticTag.textarea"),
+        ),
+        (
+            "label:\n        text \"On\"\n        input type=\"checkbox\"".into(),
+            Some("prop.semanticTag.label"),
+        ),
+        (
+            "dialog aria-label=\"Ask\":\n        text \"Sure?\"".into(),
+            Some("prop.semanticTag.dialog"),
+        ),
+        (run("padding-right=4"), None),
+        (run("background-color=\"green\""), Some("layout.run-pill")),
+        (run("border-top-width=1"), Some("layout.run-pill")),
+        (run("border-bottom-width=1"), Some("layout.run-pill")),
+    ] {
+        let source = format!(
+            "component App:\n  state count = 1\n  state name = \"\"\n  view:\n    column:\n      {view}\n"
+        );
+        let update = contract::compile(&source).unwrap_or_else(|why| panic!("{view}: {why}"));
+        let opened = product!(
+            include!(concat!(env!("OUT_DIR"), "/any-plain.any.rs")),
+            &update
+        );
+        match (opened, kind) {
+            (Ok(_), None) => {}
+            (Err(why), Some(kind)) => {
+                assert!(why.contains(&format!("{{{kind:?}: 1}}")), "{view}: {why}");
+            }
+            (opened, _) => panic!("{view}: expected {kind:?}, got {:?}", opened.err()),
+        }
+    }
+}

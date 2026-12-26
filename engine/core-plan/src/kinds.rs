@@ -28,9 +28,13 @@ pub fn kinds(plan: &Plan, used: &Counts) -> Vec<String> {
     let mut kinds: Vec<_> = used.keys().filter(|key| !open(key)).cloned().collect();
     for binding in plan.bindings.iter() {
         if binding.is_prop(PropId::Type) {
-            crate::closed_words(plan, &binding, |word| {
+            let closed = crate::closed_words(plan, &binding, |word| {
                 kinds.push(format!("prop.type.{}", word.to_ascii_lowercase()));
             });
+            // A value that only a run can tell needs the code of every type.
+            if !closed {
+                kinds.push("prop.type.*".into());
+            }
         }
     }
     for node in plan.nodes.iter() {
@@ -47,8 +51,12 @@ pub fn kinds(plan: &Plan, used: &Counts) -> Vec<String> {
     if crate::any_run(plan, |_| true) {
         kinds.push("layout.run".into());
     }
+    // The selection of native sources asks these two questions as well.
     if crate::pads_runs(plan) {
         kinds.push("layout.run-padding".into());
+    }
+    if crate::inline_pills(plan) {
+        kinds.push("layout.run-pill".into());
     }
     kinds.sort_unstable();
     kinds.dedup();

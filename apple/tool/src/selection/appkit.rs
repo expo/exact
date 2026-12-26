@@ -1,5 +1,6 @@
 //! Plan predicates for AppKit products, independent of host and archive configuration.
 use super::{has_prop, node_props};
+pub use exact_core_plan::inline_pills;
 pub use exact_core_plan::native_tables::{
     node_has, plan_uses_menu_placement, plan_uses_window_links,
 };
@@ -54,22 +55,6 @@ pub fn plan_uses_form_controls(plan: &Plan) -> bool {
                     .and_then(|b| super::literal_string(plan, b.expr)),
                 Some("button" | "progress")
             )
-    })
-}
-
-/// Whether a run inside a paragraph has a background or a border.
-pub fn inline_pills(plan: &Plan) -> bool {
-    use StyleId::*;
-    exact_core_plan::run_binds(plan, |b| {
-        [
-            BackgroundColor,
-            BorderWidthTop,
-            BorderWidthRight,
-            BorderWidthBottom,
-            BorderWidthLeft,
-        ]
-        .iter()
-        .any(|&style| b.is_style(style))
     })
 }
 
