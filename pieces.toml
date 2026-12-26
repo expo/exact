@@ -2298,6 +2298,7 @@ grow = [
   [6, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
   [481, "Let a browser test move the page's clock, reload, and check state, sends, layout, names, focus and failures with the rules of the hostless driver"],
   [27, "Let an app that calls an Exact package pass exact verify. `exact verify` stopped with `verify.incomplete` in an app that sends to an `@exact/` package, because no hostless model presents one."],
+  [23, "A browser test changes the page's viewport and waits for the frame that has the new size"],
 ]
 
 [[piece]]
