@@ -34,7 +34,8 @@ fn says(attrs: &[Attr], name: &str, value: &str) -> bool {
 /// What the children of an element have around them. A native button's press restyles no child,
 /// and nothing inside a paragraph or an `svg` can be named.
 fn around<'a>(outer: Pressed<'a>, tag: &'a str, attrs: &[Attr], line: u32) -> Pressed<'a> {
-    if !tags::tag(tag).is_some_and(|t| t.node_type == NodeType::View) {
+    let kind = tags::tag(tag).map(|t| t.node_type);
+    if !matches!(kind, Some(NodeType::View | NodeType::Pressable)) {
         None
     } else if !attrs.iter().any(|a| a.name == "press") {
         outer
@@ -47,7 +48,7 @@ fn around<'a>(outer: Pressed<'a>, tag: &'a str, attrs: &[Attr], line: u32) -> Pr
 fn remedy(pressed: Pressed, tag: &str, attrs: &[Attr]) -> Option<String> {
     let (owner, line) = pressed?;
     let kind = tags::tag(tag)?.node_type;
-    if !matches!(kind, NodeType::View | NodeType::Text) || tag == "button" {
+    if !matches!(kind, NodeType::View | NodeType::Text) {
         return None;
     }
     let id = attrs.iter().find(|a| a.name == "id").map(|a| &a.value);
