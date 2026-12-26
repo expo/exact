@@ -697,13 +697,11 @@ fn runtime_for(
     if has(Attachment::Frame) {
         out.push_str("if(row.event[1]==='Frame'){");
         out.push_if(hooks.window_scroll, "const state=windowLists.get(n);if(state?.scrollRecord){state.reportScroll=run;return;}");
-        out.push_str("let pending=false;n.addEventListener('scroll',()=>{if(pending)return;pending=true;");
-        out.push_str(choose(
-            hooks.scroll_before_sample,
-            "(typeof platformFrame==='number'&&n._offsets?queueMicrotask:requestAnimationFrame)",
-            "requestAnimationFrame",
-        ));
-        out.push_str("(()=>{pending=false;run({target:n,stopPropagation(){}})})},{passive:true});return;}");
+        out.extend([
+            "let pending=false;n.addEventListener('scroll',()=>{if(pending)return;pending=true;",
+            hooks.schedule_scroll,
+            "(()=>{pending=false;run({target:n,stopPropagation(){}})})},{passive:true});return;}",
+        ]);
     }
     out.push_if(
         pointers,

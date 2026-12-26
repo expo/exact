@@ -110,7 +110,7 @@ row_hooks! {
     window_reach: bool = false,
     window_measured_reach: (bool, bool) = (false, false),
     window_scroll: bool = false,
-    scroll_before_sample: bool = false,
+    schedule_scroll: &'static str = "requestAnimationFrame",
     window_margin: (bool, Option<crate::events::reach::EdgeMargin>) = (false, None),
     contained_reach: bool = true,
     row_input: bool = true,

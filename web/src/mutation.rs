@@ -907,8 +907,11 @@ pub(crate) fn script(
         crate::viewport_list::enabled(plan) && !row_hooks.retire.is_empty(),
         || std::mem::replace(&mut row_hooks.retire, "viewportRetire(node);".into()),
     );
+    if offsets && platform {
+        row_hooks.schedule_scroll =
+            "(platformFrame!==null&&n._offsets?queueMicrotask:requestAnimationFrame)";
+    }
     if offsets {
-        row_hooks.scroll_before_sample = platform;
         row_hooks
             .attrs
             .insert_str(0, "if(name==='scrollLeft'||name==='scrollTop')continue;");
@@ -1353,7 +1356,9 @@ pub(crate) fn script(
     let view_code = shapes.runtime(reached.len(), detached || module_url) + &view_functions;
     if let Some(readers) = f.input_readers.borrow().as_ref() {
         for (body, id) in readers {
-            definitions.push_str(&format!("function $inputs{id}(items,indices){{return [{body}]}}"));
+            definitions.push_str(&format!(
+                "function $inputs{id}(items,indices){{return [{body}]}}"
+            ));
         }
     }
     let view_start = shape_start + definitions.len();
