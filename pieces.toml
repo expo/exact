@@ -683,7 +683,8 @@ grow = [
   [30, "A web page has to know when an answer is current whatever way it draws, and to compare arguments that come from another answer"],
   [35, "Open a page whatever parameters other sites add to its address. An address such as `/a?_gl=abc` did not open its page."],
   [31, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
-  [239, "A client shell loads each large view on first use when its app uses press commands, modes, media, motion, a live reader or a module, reports what keeps it whole, and recovers when a view cannot be fetched."],
+  [21, "`exact check web` plans the development page too, and an image takes a symbol's name from a record or a state."],
+  [81, "Let a browser test move the page's clock and read its state, sends and failures"],
 ]
 
 [[piece]]
@@ -2160,6 +2161,7 @@ grow = [
   [1, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
   [1, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
   [18, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
+  [2, "Index once what each element of a plan holds. Admission asks a selection group, a hidden box and a line that shrinks to its box what they hold."],
 ]
 
 [[piece]]
@@ -2276,6 +2278,7 @@ grow = [
   [14, "Deny a kept-secret write before reading its value. `exact:secrets` checked the size of a value, and recorded it for the disclosure check, before it knew whether the call may write."],
   [285, "The queue's static checks reported no piece over its ceiling."],
   [6, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
+  [481, "Let a browser test move the page's clock, reload, and check state, sends, layout, names, focus and failures with the rules of the hostless driver"],
 ]
 
 [[piece]]
@@ -3353,6 +3356,7 @@ grow = [
   [7, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
   [10, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
   [9, "Compile only the plan validator that a product selects."],
+  [27, "Index once what each element of a plan holds. Admission asks a selection group, a hidden box and a line that shrinks to its box what they hold."],
 ]
 
 [[piece]]
@@ -4697,6 +4701,7 @@ interface = "contract/validate/src/lib.rs"
 ceiling = 900
 grow = [
   [2, "`exact verify` accepts a call of a local module's operation that answers nothing."],
+  [29, "`exact verify` reads a localized text as the compiler does, so an app with several languages is not reported as compiled wrongly."],
   [5, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
 ]
 
@@ -5242,7 +5247,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1382
+ceiling = 1383
 
 [[piece]]
 path = "host/windows/app"
