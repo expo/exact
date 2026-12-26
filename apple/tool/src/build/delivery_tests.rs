@@ -801,25 +801,54 @@ fn an_ios_update_brings_the_drawings_of_its_own_plan() {
 }
 
 #[test]
-fn an_ios_update_that_moves_a_drawing_needs_an_app_that_can() {
-    let source = |transition: &str| {
-        format!("component App:\n  state r = 4\n  action go:\n    r = 9\n  view:\n    column:\n      button \"Go\" press=go\n      svg width=24 height=24:\n        circle cx=12 cy=12 r=(r){transition}\n")
+fn an_ios_update_names_the_parts_of_the_drawing_code_that_it_needs() {
+    let source = |shape: &str| {
+        format!("component App:\n  state r = 4\n  action go:\n    r = 9\n  view:\n    column:\n      button \"Go\" press=go\n      svg width=24 height=24:\n        {shape}\n")
     };
-    let (still, installed) = drawing(&source(""));
-    let (plan, mut update) = drawing(&source(" transition=\"r 200ms\""));
-    let mut new = update
-        .linked_capabilities
-        .difference(&installed.linked_capabilities);
-    assert_eq!(new.next().unwrap(), "host.ios.v1.vectors-motion");
-    assert!(new.next().is_none());
-    check_ios_update(None, &plan, &update).unwrap();
-    update.linked_capabilities = installed.linked_capabilities;
-    check_ios_update(Some(&plan), &plan, &update).unwrap();
-    let error = check_ios_update(Some(&still), &plan, &update).unwrap_err();
-    assert!(
-        error.contains("lists no host.ios.v1.vectors-motion"),
-        "{error}"
-    );
+    let (still, installed) = drawing(&source("circle cx=12 cy=12 r=r"));
+    for (shape, parts) in [
+        (
+            "circle cx=12 cy=12 r=r transition=\"r 200ms\"",
+            &["moving"][..],
+        ),
+        (
+            "circle cx=12 cy=12 r=r stroke=\"red\" stroke-dasharray=4",
+            &["moving"],
+        ),
+        (
+            "circle r=4 clip-path=\"url(#c)\"\n        clipPath id=\"c\":\n          circle r=2",
+            &["clips"],
+        ),
+        (
+            "circle r=4 fill=\"url(#g)\"\n        linearGradient id=\"g\":\n          stop stop-color=\"red\"\n          stop offset=1 stop-color=\"blue\"",
+            &["gradients"],
+        ),
+        (
+            "circle r=4 fill=\"-exact-system-red\"",
+            &["color:system-red"],
+        ),
+        (
+            "circle r=4 stroke=\"red\" stroke-dasharray=4 pathLength=9",
+            &[],
+        ),
+    ] {
+        let (plan, mut update) = drawing(&source(shape));
+        let new: Vec<_> = update
+            .linked_capabilities
+            .difference(&installed.linked_capabilities)
+            .map(|name| name.strip_prefix("host.ios.v1.vectors-").unwrap())
+            .collect();
+        assert_eq!(new, parts, "{shape}");
+        check_ios_update(None, &plan, &update).unwrap();
+        update.linked_capabilities = installed.linked_capabilities.clone();
+        check_ios_update(Some(&plan), &plan, &update).unwrap();
+        let refused = check_ios_update(Some(&still), &plan, &update);
+        assert_eq!(refused.is_err(), !parts.is_empty());
+        if let Some(part) = parts.first() {
+            let error = refused.unwrap_err();
+            assert!(error.contains(&format!("vectors-{part}, ")), "{error}");
+        }
+    }
 }
 
 #[test]

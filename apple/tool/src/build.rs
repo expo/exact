@@ -480,10 +480,11 @@ fn build_at(
             .enumerate()
             .any(|(i, _)| exact_vector::lower::has_bound_path(&plan, i as u32));
         own.config.date_picker = hooks.date_picker.any();
+        own.config.color_well = hooks.color_well;
         own.config.sizing_titles = exact_core_plan::sizing_titles(&plan);
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
-        own.config.uikit.button_subtitles = enabled(exact_core_plan::button_subtitles);
-        sources.swift(own.config.uikit.button_subtitles, "glass/ButtonSubtitle");
+        own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
+        sources.swift(own.config.button_subtitles, "glass/ButtonSubtitle");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.appearance_acceptance, "tool/tests/appearance/Checks");
@@ -631,7 +632,8 @@ fn build_at(
             || hooks.stepper
             || hooks.switch_control
             || hooks.file_picker
-            || hooks.date_picker.any();
+            || hooks.date_picker.any()
+            || hooks.color_well;
         hooks.press_detail = reloadable || plan.reads_mouse_record();
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
@@ -685,8 +687,13 @@ fn build_at(
             || reloadable
             || hooks.needs_native_hints(&plan)
             || own.config.uikit.hatches
-            || (dedicated && !own.is_core() && (shortcuts || own.config.uikit.button_hints));
+            || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
         sources.swift(flags.nav_chrome, "swift/Chrome");
+        let segments = reloadable || selection::headers::controls(&plan).segments;
+        own.config.title_segments = flags.nav_chrome && segments;
+        sources.swift(own.config.title_segments, "title/TitleSegments");
+        let title_view = own.config.title_segments || own.config.uikit.leading_titles;
+        sources.swift(title_view, "title/TitleView");
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.uikit.shortcut_rows = !native_hints && shortcuts;
         sources.swift(hooks.alerts, "swift/Dialogs");
@@ -736,6 +743,10 @@ fn build_at(
                 || main_thread_paint
                 || flags.nav_chrome,
             &mut sources,
+        );
+        sources.swift(
+            navigation && appearance && hooks.native_tab_bar,
+            "tabs/ListPlace",
         );
         let plan_paints = selection::emits_paint(&plan);
         flags.box_paint = plan_paints || reloadable || hooks.notes_acceptance;
@@ -1229,6 +1240,14 @@ fn build_at(
             auth: auth.as_deref().map(auth::hooks),
             ..hooks
         };
+        let target = exact_module_schema::Target::Ios;
+        hooks.icon_items = exact_module_schema::local::info_keys(&manifest.json, target)?
+            .keys()
+            .any(|key| key.starts_with("UIApplicationShortcutItems"));
+        if origin.is_some() {
+            // An app with collections opens at its first page and takes no address.
+            (hooks.icon_rows, hooks.icon_items) = (false, false);
+        }
         hooks.prepare_background(&identifier, &manifest, &plan, app_bytecode.as_deref())?;
         hooks.select_image_readers(&plan, reloadable);
         keyboard_host = hooks.keyboard_host();

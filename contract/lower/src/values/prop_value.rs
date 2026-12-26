@@ -35,7 +35,7 @@ pub(crate) fn aria_bool_literal(value: &Expr) -> Option<Expr> {
 /// HTML's enumerated attributes with a Boolean IDL attribute.
 pub(crate) fn bool_words(prop: PropId) -> Option<(&'static str, &'static str)> {
     match prop {
-        PropId::Spellcheck => Some(("true", "false")),
+        PropId::Spellcheck | PropId::WritingSuggestions => Some(("true", "false")),
         PropId::Autocorrect => Some(("on", "off")),
         _ => None,
     }

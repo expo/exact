@@ -258,8 +258,8 @@ fn a_target_refuses_an_attribute_that_its_host_does_not_support() {
     let macos = on(&dir, None, &["macos"]);
     let why = &macos.findings[0].message;
     assert!(why.contains("`macos` cannot dismiss the keyboard"), "{why}");
-    let mut rows = macos.result["tests"].as_array().unwrap().iter();
-    assert!(rows.all(|row| row["passed"] != true), "{}", macos.result);
+    let row = &macos.result["tests"][0];
+    assert_eq!(row["unknown"], "The app did not compile.", "{row}");
 }
 
 #[test]
@@ -280,4 +280,174 @@ fn a_target_that_the_app_leaves_out_of_host_is_named() {
     // The run without a target tests the shared files of an app for any platform.
     std::fs::write(dir.0.join("app.test.contract"), WEB).unwrap();
     assert!(exact_test(&dir.0, "app.test.contract").findings.is_empty());
+}
+
+/// The whole program is compiled first, for no host, to check the arms that the target leaves out.
+#[test]
+fn a_page_that_names_only_its_targets_runs_as_each_of_them() {
+    let source = r#"enum Mobile = "ios" | "android"
+type Page = { platform: Mobile }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.platform == "ios":
+        text "iPhone" testId="ios-arm"
+      text page.platform testId="platform"
+"#;
+    let tests =
+        "test \"arms\":\n  expect text \"platform\" == \"ios\"\n  expect tree has \"ios-arm\"\n";
+    let dir = app(tests, &[("app.contract", source)]);
+    let ios = on(&dir, None, &["ios"]);
+    assert!(ios.findings.is_empty(), "{:?}", ios.findings);
+    let android = failed(&on(&dir, None, &["android"]));
+    assert!(android[0].contains("\"android\""), "{android:?}");
+    let web = on(&dir, None, &["web"]);
+    let why = &web.findings[0].message;
+    assert!(why.contains("Include it in the enum"), "{why}");
+    let neither = on(&dir, None, &["web", "macos"]);
+    assert_eq!(neither.findings.len(), 2, "{:?}", neither.findings);
+    for finding in &neither.findings {
+        assert_eq!(finding.lost.as_deref(), Some("Nothing ran."), "{finding:?}");
+    }
+}
+
+#[test]
+fn a_target_that_refuses_the_only_file_says_that_it_did_not_run() {
+    let out = on(&app(MACOS, &[]), None, &["ios", "macos"]);
+    assert_eq!(out.text, "ios: did not run\nmacos: 1 tests, 0 failed");
+    let [refusal] = &out.findings[..] else {
+        panic!("{:?}", out.findings)
+    };
+    assert!(refusal.message.starts_with("ios: "), "{refusal:?}");
+    assert_eq!(refusal.lost.as_deref(), Some("Its tests did not run."));
+}
+
+#[test]
+fn a_component_in_a_folder_reads_host_from_the_manifest_of_its_app() {
+    let host = r#"{"app":{"id":"example.testplat","name":"TestPlat"},"host":{"ios":{}}}"#;
+    let card = r#"component Card:
+  view:
+    text "Hi" testId="hi"
+
+test "hi":
+  expect text "hi" == "Hi"
+"#;
+    let dir = app(WEB, &[("app.json", host)]);
+    std::fs::create_dir(dir.0.join("screens")).unwrap();
+    std::fs::write(dir.0.join("screens/Card.contract"), card).unwrap();
+    let mut request = request(&dir.0, "screens/Card.contract");
+    request.args = [("target", Some(exact_op::Arg::Strings(vec!["macos".into()])))].into();
+    let out = crate::cli::authored_test(&request);
+    assert_eq!(failed(&out), [""; 0]);
+    let [finding] = &out.findings[..] else {
+        panic!("{:?}", out.findings)
+    };
+    let start = "macos: `host` in app.json names ios, not macos.";
+    assert!(finding.message.starts_with(start), "{finding:?}");
+}
+
+/// The origin-notes app, with `view` first in its column.
+fn collection(head: &str, view: &str) -> String {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/origin-notes");
+    let source = std::fs::read_to_string(fixture.join("app.contract")).unwrap();
+    let column = "    column:\n      input";
+    assert!(source.contains(column));
+    let source = source.replacen(column, &format!("    column:\n{view}      input"), 1);
+    format!("{head}{source}")
+}
+
+const LINK: &str = "use { ExtLink } from \"./links.contract\" by platform\n";
+
+#[test]
+fn a_test_answers_package_calls_in_an_app_with_an_origin_collection() {
+    let source = collection(LINK, "      ExtLink(url=\"https://example.com\")\n");
+    // A condition on the platform compiles the program of the target after the whole one.
+    let paged = source
+        .replacen(
+            "component Notes:\n",
+            "component Notes:\n  resource host = exactPage() as shape Host\n",
+            1,
+        )
+        .replacen(
+            "      ExtLink",
+            "      if host.platform == \"macos\":\n        text \"arm\" testId=\"macos-arm\"\n      ExtLink",
+            1,
+        )
+        .replacen(LINK, &format!("{LINK}type Host = {{ platform: string }}\n"), 1);
+    assert_eq!(paged.matches("host").count(), 2, "{paged}");
+    let tests = r#"test "link":
+  answer call "openBrowser" with {"dismissed":true}
+  expect text "impl" == "macos-native"
+  tap "impl"
+  expect text "closed" == "closed"
+"#;
+    let mut unanswered = Vec::new();
+    for (name, source) in [
+        ("plain", &*source),
+        ("paged", &paged),
+        ("no collection", APP),
+    ] {
+        let files = [("app.contract", source), ("links.contract", NATIVE)];
+        let dir = app(tests, &files);
+        for targets in [&[][..], &["web"]] {
+            let out = on(&dir, None, targets);
+            if !out.findings.is_empty() || !out.text.ends_with("1 tests, 0 failed") {
+                unanswered.push((name, targets, out.text, out.findings));
+            }
+        }
+        if name != "no collection" {
+            let macos = on(&dir, None, &["macos"]);
+            let why = &macos.findings[0].message;
+            assert!(why.contains("without collections"), "{why}");
+        }
+    }
+    assert!(unanswered.is_empty(), "{unanswered:#?}");
+}
+
+#[test]
+fn a_target_refuses_every_package_call_beside_a_collection() {
+    let tests = "test \"none\":\n  expect tree missing \"none\"\n";
+    let refused = |package: &str, call: &str, shape: &str, target: &'static str| {
+        let head = format!("use {{ {call}, {shape} }} from \"{{scope}}/{package}\"\n");
+        let read = match call {
+            "networkChanges" => format!("  resource answer = {call}() as shape {shape}\n"),
+            _ => format!(
+                "  mutation answer as shape {shape}\n  action ask:\n    send answer = {call}()\n"
+            ),
+        };
+        let root = "component Notes:\n";
+        let source = collection(&head, "").replacen(root, &format!("{root}{read}"), 1);
+        let json = format!(
+            r#"{{"app":{{"id":"example.testplat","name":"TestPlat"}},"packages":["{{scope}}/{package}"]}}"#
+        );
+        let dir = app(tests, &[("app.json", &json), ("app.contract", &source)]);
+        let out = on(&dir, None, &[target]);
+        let messages: Vec<_> = out.findings.iter().map(|f| f.message.as_str()).collect();
+        messages.join("\n")
+    };
+    for target in ["ios", "macos", "android"] {
+        for (call, shape) in [
+            ("getInfo", "DeviceInfo"),
+            ("networkChanges", "NetworkState"),
+        ] {
+            let why = refused("device", call, shape, target);
+            let words = format!("/device on {target} in a standalone app without collections.");
+            assert!(why.contains(&format!("Use {call} from ")), "{why}");
+            assert!(why.contains(&words), "{why}");
+        }
+    }
+    // These hosts have no provider for the call in any app.
+    for (package, call, shape, target) in [
+        ("device", "getInfo", "DeviceInfo", "tvos"),
+        ("device", "getInfo", "DeviceInfo", "windows"),
+        ("oauth", "refresh", "TokenBundle", "ios"),
+        ("oauth", "refresh", "TokenBundle", "tvos"),
+        ("oauth", "refresh", "TokenBundle", "windows"),
+    ] {
+        let why = refused(package, call, shape, target);
+        assert!(why.contains("choose a supported target"), "{target}: {why}");
+        assert_eq!(why.lines().count(), 1, "{why}");
+    }
+    assert_eq!(refused("device", "getInfo", "DeviceInfo", "web"), "");
 }

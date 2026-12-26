@@ -205,6 +205,11 @@ impl super::Page {
         };
         let dialog = dialog(plan, site);
         self.dialog_display |= dialog && display(true);
+        if dialog && props::literal(plan, site, AccessibilityRole).as_deref() == Some("alertdialog")
+        {
+            let rules = include_str!("alert.css").lines().skip(1).collect();
+            plan.facts.part_rules.borrow_mut().insert(rules);
+        }
         if !props::has_prop(plan, site, Popover) {
             return;
         }

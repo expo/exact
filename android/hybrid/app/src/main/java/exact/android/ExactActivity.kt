@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -667,6 +668,10 @@ open class ExactActivity : AudioActivity() {
         syncAuthFenceAsync()
     }
 
+    override fun onWindowAttributesChanged(params: WindowManager.LayoutParams) {
+        window.keepBarIcons { super.onWindowAttributesChanged(params) }
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         worldHost.onWindowFocusChanged(hasFocus)
@@ -1181,6 +1186,7 @@ open class ExactActivity : AudioActivity() {
                                     }) { id, blur ->
                                         val fields = if (sheet) dialogHost.topFields() else fieldHost
                                         fields?.applyFieldCommand(id, blur)
+                                        if (KEY_SURFACES) (if (sheet) sheetCanvas else canvasView)?.commandKeys(id, blur)
                                     }
                                 } else {
                                     commands.revealOn(canvasView, sheetCanvas) { it.revealRows(commands, true) }

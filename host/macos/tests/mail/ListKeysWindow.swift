@@ -137,5 +137,35 @@ extension ExactMacAppDelegate {
     }
     click("deck-3", .command)
     until("Command-click clears") { text("destination") == "-" }
+
+    // Without a selection a row opens, and its list has no keys. The other list stays a stop.
+    func toggle(_ expected: String) {
+      _ = host.performAccessiblePress(find("toggle")!)
+      until("the button") { text("selected") == expected }
+    }
+    func tab(to list: SceneScrollView, _ label: String) {
+      check(window.makeFirstResponder(search), "the search field again")
+      key(.tab, 48)
+      check(window.firstResponder === list.flippedDoc, label)
+    }
+    let command = #selector(NSResponder.selectAll(_:))
+    check(window.makeFirstResponder(cards), "the cards")
+    toggle("off")
+    check(!cards.flippedDoc.responds(to: command), "Select All without a selection")
+    key(.tab, 48)
+    check(window.firstResponder === decks.flippedDoc, "Tab from the cards without a selection")
+    click("C")
+    until("click C without a selection") { text("heard") == "open C" }
+    check(window.firstResponder === decks.flippedDoc, "a row that opens took the focus")
+    tab(to: decks, "Tab stops at the cards without a selection")
+    toggle("")
+    tab(to: cards, "Tab passes the cards with a selection")
+    check(cards.flippedDoc.responds(to: command), "Select All with a selection")
+    // A list without a row has nothing to select.
+    for left in [nil, "A"] {
+      _ = host.performAccessiblePress(find("empty")!)
+      until("the rows") { ["A", "C"].contains { find($0) != nil } == (left != nil) }
+      tab(to: left == nil ? decks : cards, "Tab with \(left ?? "no row")")
+    }
   }
 }

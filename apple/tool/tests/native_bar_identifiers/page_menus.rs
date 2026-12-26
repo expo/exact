@@ -318,3 +318,87 @@ final class Observe: XCTestCase {{
     );
     ui::run_xctest(&device, "testMenuDialog", &test)
 }
+
+#[test]
+#[ignore = "drives a linked release app on the iOS simulator"]
+fn a_page_menu_opens_a_submenu_and_keeps_it_current() -> exact_apple_tool::Result<()> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = dir.path().join("submenu.contract");
+    fs::write(
+        &path,
+        r#"component App:
+  state picked = "none"
+  state started = false
+  state late = false
+  task turn when started:
+    after(8000, finish)
+  action move(deck: string):
+    picked = deck
+  action start:
+    started = true
+  action finish:
+    late = true
+  view:
+    column width="100%" height="100%" padding=32 gap=16:
+      button "Start" press=start
+      button "Actions" popovertarget="card-menu"
+      column id="card-menu" popover="auto" role="menu" aria-label="Card options":
+        button "Copy" press=move("copy") popovertarget="card-menu" popovertargetaction="hide"
+        button popovertarget="deck-menu":
+          image (late ? "symbol:star" : "symbol:bookmark")
+          text "Move to deck"
+        button "Archive" popovertarget="archive-menu" disabled=true
+      column id="deck-menu" popover="auto" role="menu" aria-label="Move to deck":
+        button "Core" press=move("core") popovertarget="deck-menu" popovertargetaction="hide"
+        button (late ? "Level 3" : "Level 4") press=move(late ? "three" : "four") popovertarget="card-menu" popovertargetaction="hide"
+      column id="archive-menu" popover="auto" role="menu":
+        button "Old" press=move("old") popovertarget="archive-menu" popovertargetaction="hide"
+      text (late ? "late" : "early")
+      text picked
+"#,
+    )
+    .map_err(|e| e.to_string())?;
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let app = build::build_app_core_from(options, "submenu", &path)?;
+    let device = Simulator::named_for_automation(&format!("submenu-{}", std::process::id()))?;
+    device.install(&app)?;
+    let test = format!(
+        r#"import XCTest
+final class Observe: XCTestCase {{
+  @MainActor func testSubmenu() {{
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "{}")
+    app.launch()
+    func tap(_ name: String) {{
+      let button = app.buttons[name].firstMatch
+      XCTAssertTrue(button.waitForExistence(timeout: 10), "\(name): \(app.debugDescription)")
+      button.tap()
+    }}
+    func shows(_ text: String) {{
+      XCTAssertTrue(
+        app.staticTexts[text].waitForExistence(timeout: 10), "\(text): \(app.debugDescription)")
+    }}
+    tap("Actions")
+    XCTAssertTrue(app.buttons["Archive"].waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertFalse(app.buttons["Archive"].isEnabled, "a disabled submenu opens")
+    tap("Move to deck")
+    tap("Core")
+    shows("core")
+    tap("Start")
+    tap("Actions")
+    tap("Move to deck")
+    XCTAssertTrue(app.buttons["Level 4"].waitForExistence(timeout: 5), app.debugDescription)
+    shows("late")
+    tap("Level 3")
+    shows("three")
+    XCTAssertTrue(app.buttons["Copy"].waitForNonExistence(timeout: 10))
+  }}
+}}"#,
+        app.identifier
+    );
+    ui::run_xctest(&device, "testSubmenu", &test)
+}

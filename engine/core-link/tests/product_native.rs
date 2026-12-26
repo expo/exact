@@ -2,88 +2,46 @@
 //! `border-color` on iOS, and open scalar/corner style bindings (`P9`-verified against `hello`).
 
 #[test]
-fn closed_explicit_border_color_admits_without_current_color_and_seed_refuses() {
-    let explicit = r##"component App
+fn a_border_links_on_apple_hosts_with_or_without_a_colour() {
+    let links = exact_core_link::dynamic(exact_core_plan::StyleColumn::Ios);
+    let drawn = r#"border-width=1 border-style="solid""#;
+    for border in [
+        r#"border="1px solid""#.into(),
+        r#"border-width="0.125rem" border-style="solid""#.into(),
+        r#"border-width=1 border-style=(picked ? "solid" : "none")"#.into(),
+        format!("{drawn} color=ink"),
+        format!(r##"{drawn} border-color=(picked ? "#1C1B19" : "#E6E1D9")"##),
+        format!(r##"{drawn} border-color=(picked ? "#1C1B19" : "currentcolor")"##),
+        format!(r##"{drawn} border-color=(picked ? "#1C1B19" : "unset")"##),
+        // A shorthand sets the colour that a closed choice then replaces.
+        r#"border="1px solid" border-color=line"#.into(),
+        format!("{drawn} border-color=(picked ? line : other)"),
+    ] {
+        let source = format!(
+            r##"component App
   state picked = false
-  view
-    view width=80 height=40 border-width=1 border-style="solid" border-color=(picked ? "#1C1B19" : "#E6E1D9")
-"##;
-    let plan = contract::compile(explicit).unwrap();
-    let ios_links = exact_core_link::dynamic(exact_core_plan::StyleColumn::Ios);
-    let missing = ios_links.admit(&plan).unwrap().missing;
-    assert!(
-        !missing.contains_key("paint.border-current-colour"),
-        "closed explicit border-color must not require currentColor on iOS: {missing:?}"
-    );
-    // W1 seed: if any arm evaluates to `currentcolor`, admission on iOS (`role_paint = false`)
-    // must still surface `paint.border-current-colour`.
-    let current = explicit.replace("\"#E6E1D9\"", "\"currentcolor\"");
-    let seed_plan = contract::compile(&current).unwrap();
-    let seed_missing = ios_links.admit(&seed_plan).unwrap().missing;
-    assert_eq!(
-        seed_missing.get("paint.border-current-colour"),
-        Some(&1),
-        "W1 seed arm with currentcolor must trigger paint.border-current-colour on iOS: {seed_missing:?}"
-    );
-
-    // Closed derive border-color overriding shorthand `border="1px solid"` admits on iOS.
-    let via_derive = r##"component App
-  state picked = false
+  state ink = "#1C1B19"
   derive line = picked ? "#1C1B19" : "#E6E1D9"
+  derive other = picked ? "#2a3754" : "#e2e8f0"
   view
-    view width=80 height=40 border="1px solid" border-color=line
-"##;
-    let derive_plan = contract::compile(via_derive).unwrap();
-    let derive_missing = ios_links.admit(&derive_plan).unwrap().missing;
-    assert!(
-        !derive_missing.contains_key("paint.border-current-colour"),
-        "border=\"1px solid\" overridden by closed-arm derive border-color must admit on iOS: {derive_missing:?}"
-    );
+    view width=80 height=40 {border}
+"##
+        );
+        let plan = contract::compile(&source).unwrap();
+        let missing = links.admit(&plan).unwrap().missing;
+        assert!(missing.is_empty(), "{border}: {missing:?}");
+        exact_core_link::admit_ios(&plan, false).unwrap_or_else(|e| panic!("{border}: {e}"));
+        for emit in [exact_core_link::emit_uikit, exact_core_link::emit_appkit] {
+            emit(&plan, false, false, true, false).unwrap_or_else(|e| panic!("{border}: {e}"));
+        }
+        exact_core_link::emit_native_with_colours(&plan, false, false, true, false, true)
+            .unwrap_or_else(|e| panic!("{border}: {e}"));
+    }
+}
 
-    // Ternary choosing between two closed-arm derives (e.g. `region == "All" ? accent : border`)
-    // must admit without `paint.border-current-colour` on literal-colour Apple hosts.
-    let nested_derive = r##"component App
-  state dark = false
-  state active = true
-  derive accent = dark ? "#60a5fa" : "#1d4ed8"
-  derive border = dark ? "#2a3754" : "#e2e8f0"
-  view
-    button border-width=1 border-style="solid" border-color=(active ? accent : border) aria-label="Filter"
-      text "All"
-"##;
-    let nested_plan = contract::compile(nested_derive).unwrap();
-    let nested_missing = ios_links.admit(&nested_plan).unwrap().missing;
-    assert!(
-        !nested_missing.contains_key("paint.border-current-colour"),
-        "ternary over closed-arm derives in border-color must admit without currentColor: {nested_missing:?}"
-    );
-
-    // W1 seed: `border="1px solid"` alone (without explicit border-color) must still refuse.
-    let bare_shorthand = r##"component App
-  view
-    view width=80 height=40 border="1px solid"
-"##;
-    let bare_plan = contract::compile(bare_shorthand).unwrap();
-    let bare_missing = ios_links.admit(&bare_plan).unwrap().missing;
-    assert_eq!(
-        bare_missing.get("paint.border-current-colour"),
-        Some(&1),
-        "bare border=\"1px solid\" with implicit currentcolor must refuse on iOS: {bare_missing:?}"
-    );
-    // Build-time literal-colour macOS emission (`literal_colours = true`) must also refuse bare
-    // `border="1px solid"` at build time rather than waiting for runtime boot (`P13`), and must
-    // admit the ternary-over-closed-derives plan cleanly.
-    let mac_err =
-        exact_core_link::emit_native_with_colours(&bare_plan, false, false, true, false, true)
-            .unwrap_err();
-    assert!(
-        mac_err.contains("paint.border-current-colour"),
-        "literal-colour build admission must catch paint.border-current-colour: {mac_err}"
-    );
-    exact_core_link::emit_native_with_colours(&nested_plan, false, false, true, false, true)
-        .expect("literal-colour build admission must admit ternary over closed derives");
-
-    // `rem` font sizes (`font-size="0.66rem"`) must admit cleanly across iOS and Web columns.
+#[test]
+fn rem_font_sizes_admit_on_ios() {
+    let ios_links = exact_core_link::dynamic(exact_core_plan::StyleColumn::Ios);
     let rem_font = "component App:\n  view:\n    text \"Small\" font-size=\"0.66rem\"\n";
     let rem_plan = contract::compile(rem_font).unwrap();
     let rem_missing = ios_links.admit(&rem_plan).unwrap().missing;

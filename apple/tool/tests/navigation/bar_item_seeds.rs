@@ -56,6 +56,16 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "missing leading heading",
         ),
         (
+            "if row.flags & chromeSegmentFlag != 0 { segments.append(id) }",
+            "",
+            "missing title segments",
+        ),
+        (
+            "(2048 | chromeSegmentFlag)",
+            "2048",
+            "a tab became a bar button",
+        ),
+        (
             "arranged ? nil : row",
             "row",
             "arrangement kept a second heading beside its large title",

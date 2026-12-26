@@ -110,8 +110,6 @@ impl<const SELECT: u32> Sites<SELECT> {
             selectable_paragraphs: links.publishes_selectable_text::<SELECT>(plan, _uses),
             #[cfg(not(exact_core_no_std))]
             focus_bubbles,
-            #[cfg(not(exact_core_no_std))]
-            moves: crate::terminal_motion::declared(_uses),
             #[cfg(exact_native)]
             field_policy: focus_bubbles
                 || has("handlers.event.submit")
@@ -183,7 +181,11 @@ impl<const SELECT: u32> Sites<SELECT> {
         // `layout.control-metrics`; the native button it admits requires a `type` binding,
         // which is a property word.
         let control = if ty != NodeType::Control {
-            None
+            // A host without the system's colour picker keeps the text field.
+            (exact_core_plan::COLOR_WELLS
+                && ty == NodeType::TextInput
+                && s.control(plan) == Some("color"))
+            .then_some(exact_schema::ControlKind::Color)
         } else if SELECT & exact_core_plan::PROPERTY_WORDS != 0 {
             let property = |field| row.map_or(Ok(None), |r| r.properties.owned(field));
             let role = property(RoleTokens)?;

@@ -41,7 +41,8 @@ fn fullscreen_commands_and_changes_name_their_supported_hosts() {
             out.findings
         );
         for name in ["requestFullscreen", "exitFullscreen", "fullscreenchange"] {
-            let supported = host == "web" || host == "macos" && name == "exitFullscreen";
+            let window = matches!(host, "linux" | "macos") && name == "exitFullscreen";
+            let supported = host == "web" || window;
             let refusal = out.findings.iter().find(|f| f.message.contains(name));
             assert_eq!(
                 refusal.is_none(),
@@ -78,12 +79,12 @@ component App:
     ];
     for host in ["ios", "android", "linux", "windows", "macos", "web"] {
         let (out, _) = run(&format!("exact check {host}"), files);
-        let supported = matches!(host, "macos" | "web" | "windows");
+        let supported = !matches!(host, "ios" | "android");
         assert_eq!(out.exit_code == 0, supported, "{host}: {:?}", out.findings);
         for name in ["requestFullscreen", "exitFullscreen"] {
             let mut messages = out.findings.iter().map(|f| &f.message);
-            let refused =
-                messages.any(|m| m.contains(name) && m.contains("Only the web, macOS and Windows"));
+            let refused = messages
+                .any(|m| m.contains(name) && m.contains("Only the web, macOS, Linux and Windows"));
             assert_eq!(refused, !supported, "{host}: {name} {:?}", out.findings);
         }
     }

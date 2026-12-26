@@ -407,11 +407,16 @@ pub const FRAME_SIZING_KEY: &str = "exact-frame-sizing";
 pub const BLOCK_HANDLES: &str = "-exact-block-handles";
 /// Reserved dataset key for the editor upgrade.
 pub const BLOCK_HANDLES_KEY: &str = "exact-block-handles";
+/// The part of an element's box where its layout pan can start.
+pub const PAN_START: &str = "-exact-pan-start";
+/// Reserved dataset key for the start of a layout pan.
+pub const PAN_START_KEY: &str = "exact-pan-start";
 
 /// Reserved dataset keys carry literal browser declarations without adding layout nodes.
 pub const PAINT_PARTS: &[(&str, &str, &str)] = &[
     (FRAME_SIZING, FRAME_SIZING_KEY, FRAME_SIZING),
     (BLOCK_HANDLES, BLOCK_HANDLES_KEY, BLOCK_HANDLES),
+    (PAN_START, PAN_START_KEY, PAN_START),
     (
         "::slider-track height",
         "exact-slider-track-height",
@@ -483,6 +488,7 @@ pub(crate) fn part_key(name: &str) -> Option<&'static str> {
 pub fn part_value(property: &str, value: &str) -> bool {
     match property {
         BLOCK_HANDLES => value == "true",
+        PAN_START => value == "auto" || pan_start_band(value),
         FRAME_SIZING => matches!(value, "auto" | "content-height"),
         "transition" => {
             use exact_motion::{Property, TimingFunction, TransitionProperty, Transitions};
@@ -518,9 +524,36 @@ pub fn part_value(property: &str, value: &str) -> bool {
     }
 }
 
+/// A side of the box, a space and a positive length in pixels.
+fn pan_start_band(value: &str) -> bool {
+    value.split_once(' ').is_some_and(|(side, length)| {
+        matches!(
+            side,
+            "left" | "right" | "top" | "bottom" | "inline-start" | "inline-end"
+        ) && length.strip_suffix("px").is_some_and(|n| {
+            n.starts_with(|c: char| c.is_ascii_digit())
+                && n.ends_with(|c: char| c.is_ascii_digit())
+                && n.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                && n.parse::<f32>().is_ok_and(|n| n > 0.0 && n.is_finite())
+        })
+    })
+}
+
+/// Whether a value is a literal, or a choice between literals, that `accepts` admits.
+fn literals(value: &Expr, accepts: fn(&str) -> bool) -> bool {
+    match value {
+        Expr::Str(text, _) => accepts(text),
+        Expr::Ternary(_, yes, no, _) => literals(yes, accepts) && literals(no, accepts),
+        _ => false,
+    }
+}
+
 pub(crate) fn paint_part(name: &str) -> bool {
     name.starts_with("::selection ")
-        || matches!(name, "scrollbar-color" | FRAME_SIZING | BLOCK_HANDLES)
+        || matches!(
+            name,
+            "scrollbar-color" | FRAME_SIZING | BLOCK_HANDLES | PAN_START
+        )
         || name.starts_with("::backdrop ")
         || name.starts_with("::color-swatch ")
         || name.starts_with("::slider-")
@@ -632,6 +665,21 @@ impl Lowerer<'_> {
                 } else if matches!(a.value, Expr::Bool(true, _)) {
                     if let Some(sites) = &mut self.sites {
                         sites.block_handles.get_or_insert(a.span);
+                    }
+                    words.push(a);
+                }
+                continue;
+            }
+            if a.name == PAN_START {
+                if !literals(&a.value, |start| part_value(PAN_START, start)) {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-value",
+                        message: r#"Set `-exact-pan-start` to `auto` or to a side and a positive length in px, as in "inline-start 20px". The sides are left, right, top, bottom, inline-start and inline-end. Write a literal or a choice between literals."#.into(),
+                        span: a.span,
+                    });
+                } else if !literals(&a.value, |start| start == "auto") {
+                    if let Some(sites) = &mut self.sites {
+                        sites.pan_start.get_or_insert(a.span);
                     }
                     words.push(a);
                 }

@@ -134,6 +134,8 @@ struct Model {
     viewport: (u32, u32),
     /// The size last asked of the worker.
     wanted: (u32, u32),
+    /// The window fills its display.
+    full: bool,
     scale: u32,
     dirty: bool,
     passive_scroll: bool,
@@ -203,6 +205,7 @@ impl Model {
             waker,
             viewport: (0, 0),
             wanted: (0, 0),
+            full: false,
             scale: ONE,
             dirty: false,
             passive_scroll: false,
@@ -283,6 +286,14 @@ impl Model {
             }
         }
         self.physical().map(|_| ())
+    }
+    /// The worker starts with a size, so this comes after it.
+    fn fill(&mut self, full: bool) -> Result<(), String> {
+        if std::mem::replace(&mut self.full, full) == full {
+            return Ok(());
+        }
+        let told = self.input.send(Action::Screen(full));
+        told.map_err(|_| "app stopped".into())
     }
     fn fit(&mut self, size: (u32, u32)) {
         if refresh_labels(self.scale, self.scale, self.viewport != size) {

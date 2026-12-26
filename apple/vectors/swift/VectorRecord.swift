@@ -37,6 +37,10 @@ public struct VectorShape {
   public var miter: CGFloat = 4
   public var dashes: [CGFloat] = []
   public var dashOffset: CGFloat = 0
+  #if VECTOR_DASHES
+    /// The outline's length in dash units (SVG 2 §9.6.1). Without it a dash unit is a user unit.
+    var pathLength: CGFloat?
+  #endif
   #if VECTOR_MOTION
     /// A rect, circle or ellipse, which draws nothing without area. A path draws its line.
     var closed = false
@@ -104,7 +108,7 @@ public enum VectorRecordError: Error {
 }
 
 private let kappa: CGFloat = 0.5522848
-private let maxComputedDashes: CGFloat = 1000
+let maxComputedDashes: CGFloat = 1000
 private let minDashPeriod: CGFloat = 0.25
 let dashScale: CGFloat = 64
 private let runtimeMaxWireBytes = 65_536
@@ -303,20 +307,21 @@ extension VectorRecord {
           path: builtPath, fill: fill, fillOpacity: fillOpacity, evenOdd: bits & 4 != 0,
           stroke: stroke, strokeOpacity: strokeOpacity, width: width, cap: cap, join: join,
           miter: miter, dashes: dashes, dashOffset: dashOffset)
-        if !s.dashes.isEmpty {
+        #if !VECTOR_DASHES
+          guard !live else { throw VectorRecordError.kind(kind) }
+        #endif
+        // The layer measures an outline whose dashes move, and cuts them itself.
+        if !s.dashes.isEmpty && !live {
           let period = s.dashes.reduce(0, +)
           guard period >= minDashPeriod,
             (pathLen / period) * CGFloat(s.dashes.count) <= maxComputedDashes
           else { throw VectorRecordError.budgetExceeded }
-          #if !VECTOR_MOTION
-            guard !live else { throw VectorRecordError.kind(kind) }
-          #endif
           // Static dashes cut the path once, measured at 64 times its
           // size so the dash lengths follow the curve as closely as a
-          // browser measures it. Core Animation cuts moving ones.
+          // browser measures it.
           var up = CGAffineTransform(scaleX: dashScale, y: dashScale)
           var down = CGAffineTransform(scaleX: 1 / dashScale, y: 1 / dashScale)
-          if !live, let big = s.path.copy(using: &up),
+          if let big = s.path.copy(using: &up),
             let back = big.copy(
               dashingWithPhase: s.dashOffset * dashScale, lengths: s.dashes.map { $0 * dashScale }
             ).copy(using: &down)
@@ -336,7 +341,7 @@ extension VectorRecord {
     let rows = try (0..<rowCount).map { index in
       let site = try r.u32()
       let what = try r.u8()
-      #if VECTOR_MOTION
+      #if VECTOR_DASHES
         guard what <= 7 else { throw VectorRecordError.invalidRow }
       #else
         guard what <= 6 else { throw VectorRecordError.invalidRow }
@@ -427,6 +432,17 @@ extension VectorRecord {
           default: throw VectorRecordError.kind(curve)
           }
           nodes[node].motion[what] = t
+        }
+      }
+    #endif
+    #if VECTOR_DASHES
+      if flags & 128 != 0 {
+        for _ in 0..<(try r.u16()) {
+          let (node, units) = (Int(try r.u16()), try r.f())
+          guard nodes.indices.contains(node), nodes[node].dashed, units > 0 else {
+            throw VectorRecordError.invalidRow
+          }
+          nodes[node].shape?.pathLength = units
         }
       }
     #endif
