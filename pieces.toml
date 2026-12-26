@@ -2318,6 +2318,7 @@ grow = [
   [2, "Give the named hosts of a session their own file. `session/src/hosts.rs` held 1,498 of the 1,500 lines that a file may have."],
   [6, "Give the socket and the loop of a session their own files. `session/src/lib.rs` held 1,471 of the 1,500 lines that a file may have."],
   [47, "A declared stream opens a dropped connection again after a growing delay, and a test of the app plays the same delays on its clock."],
+  [44, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
 ]
 
 [[piece]]
@@ -3415,6 +3416,7 @@ grow = [
   [12, "The failure of a resource that layout refused names the box and the solver's reason."],
   [6, "Give buttons and scrolling in a plan their own files. `engine/core-plan/src/sites.rs` held 1,476 of the 1,500 lines that a file may have."],
   [3, "Give the Android admission of a plan its own file. `engine/core-link/src/native.rs` held 1,439 of the 1,500 lines that a file may have."],
+  [795, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
 ]
 
 [[piece]]
