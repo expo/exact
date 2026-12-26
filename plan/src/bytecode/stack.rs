@@ -691,7 +691,8 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                         | Stdlib::ElementFromPoint
                         | Stdlib::ElementsFromPoint
                         | Stdlib::QuerySelectorAll
-                        | Stdlib::ScrollMetrics => return None,
+                        | Stdlib::ScrollMetrics
+                        | Stdlib::LangOf => return None,
                         _ => {}
                     }
                     self.call(plan, call, &mut stack)?

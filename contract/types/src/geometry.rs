@@ -3,7 +3,8 @@
 //! literal, so the runner can answer it before the action's body runs.
 //! `elementFromPoint(x, y)` and `elementsFromPoint(x, y)` (LLP 1094 D10)
 //! read the same boxes; `querySelectorAll` (LLP 1075.003 §9.1) reads the
-//! mounted tree. `scrollMetrics(id)` reads one scroller. All are action reads.
+//! mounted tree. `scrollMetrics(id)` reads one scroller, and `langOf(id)` the language
+//! around an element. All are action reads.
 //!
 //! A derive or a view that read layout would feed layout back into the tree
 //! it lays out, the loop LLP 1039 D5 declines. An action reads once, at the
@@ -66,6 +67,7 @@ pub(super) fn check_call(
             | Stdlib::ElementsFromPoint
             | Stdlib::QuerySelectorAll
             | Stdlib::ScrollMetrics
+            | Stdlib::LangOf
     ) {
         return Ok(());
     }
@@ -82,6 +84,13 @@ pub(super) fn check_call(
         return err(
             "type-duplicate-shape",
             "`scrollMetrics` answers the compiler's shape `ScrollMetrics`; name the app's type another way",
+            span,
+        );
+    }
+    if f == Stdlib::LangOf && !scope.in_action() {
+        return err(
+            "type-geometry-outside-action",
+            "`langOf` reads the elements on the screen, which only an action may do. Read it in an action and keep the answer in state",
             span,
         );
     }

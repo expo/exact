@@ -894,6 +894,7 @@ component NotFound:
             &stub_kt,
             r#"package exact.android
 class TextMeasurer
+class ExactActivity
 class ExactFieldHost {
     class ExactEditText(context: android.content.Context) : android.widget.EditText(context) {
         var port = 0
@@ -1041,6 +1042,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/LayoutMotionStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/KeyboardMotionStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/KeyboardDismissalStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/KeySurfaceStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactWindowInsets.kt"))
             .arg(root.join("app/src/main/java/exact/android/WindowFont.kt"))
             .arg(root.join("app/src/main/java/exact/android/ListRevealsStub.kt"))

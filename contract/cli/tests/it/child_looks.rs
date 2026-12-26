@@ -158,6 +158,94 @@ fn a_name_that_is_not_in_reach_is_refused_with_the_ones_that_are() {
 }
 
 #[test]
+fn a_dead_press_says_where_its_rows_show() {
+    let warned = |source: &str| {
+        let (plan, warnings) = contract::compile_warned(source);
+        plan.unwrap();
+        let mut dead = warnings.into_iter().filter(|w| w.id == "lower-state-dead");
+        dead.next().map(|w| w.message)
+    };
+    let held = |tag: &str| format!("{tag}:\n  :active:\n    opacity=0.5\n");
+    let said = |children: &str| warned(&row("", children)).unwrap();
+    let start = "`:active` never holds here: the node writes no `press`, so its rows never show";
+    let pressed = ". To show them while the `column` on line 7 is pressed, ";
+    for (children, place) in [
+        (held("view#dot"), "put them under `#dot:` in its `:active:` block"),
+        (
+            format!("if on:\n  view:\n{}", nested(&nested(&held("text \"A\"")))),
+            "name this element, as `text#name`, and put them under `#name:` in the other's `:active:` block",
+        ),
+        (
+            held("image \"symbol:add\" alt=\"A\" id=\"dot\""),
+            "put them under `#dot:` in its `:active:` block",
+        ),
+        (
+            held("svg#dot viewBox=\"0 0 1 1\" aria-label=\"A\""),
+            "put them under `#dot:` in its `:active:` block",
+        ),
+    ] {
+        assert_eq!(said(&children), format!("{start}{pressed}{place}"));
+    }
+    // The compiler takes what the message says, and has nothing left to warn of.
+    for child in [
+        "view#dot",
+        "image \"symbol:add\" alt=\"A\" id=\"dot\"",
+        "svg#dot viewBox=\"0 0 1 1\" aria-label=\"A\"",
+    ] {
+        let moved = row(
+            ":active:\n  #dot:\n    opacity=0.5\n",
+            &format!("{child}\n"),
+        );
+        assert_eq!(warned(&moved), None);
+    }
+    // No block of the row can name these.
+    let each = format!("for item in items key=item:\n{}", nested(&held("view")));
+    let ids = ["(on ? \"a\" : \"b\")", "\"1\"", "\"a b\"", "\"if\"", "\"\""];
+    for children in ids
+        .map(|id| held(&format!("view id={id}")))
+        .into_iter()
+        .chain([each])
+    {
+        assert_eq!(said(&children), start, "{children}");
+    }
+    // A `#name:` block takes literals only, and no other name.
+    for rows in [
+        "opacity=(on ? 0.5 : 1)\n",
+        "#icon:\n      opacity=0.5\n  view#icon\n",
+    ] {
+        let children = format!("view#dot:\n  :active:\n    {rows}");
+        assert_eq!(said(&children), start, "{children}");
+    }
+    // An element names no child that another component writes, used in it or put in its slot.
+    let dot = held("view#dot");
+    let used = format!(
+        "{}component Dot():\n  view:\n{}",
+        row("", "Dot()\n"),
+        nested(&nested(&dot))
+    );
+    assert_eq!(warned(&used).unwrap(), start);
+    let filled = row("", &dot).replace(
+        "column press=flip role=\"button\" aria-label=\"Row\"",
+        "Row(onPress=flip)",
+    );
+    let filled = format!("{filled}component Row(onPress: action):\n  slot\n  view:\n    column press=onPress role=\"button\" aria-label=\"Row\":\n      children\n");
+    assert_eq!(warned(&filled).unwrap(), start);
+    // A native button's press restyles no child. One that the app draws does.
+    for (look, native) in [("", true), (" appearance=\"none\"", false)] {
+        let button = format!(
+            "button press=flip aria-label=\"A\"{look}:\n{}",
+            nested(&held("view#dot"))
+        );
+        let alone = row("", &button).replace(" press=flip role=\"button\" aria-label=\"Row\"", "");
+        let message = warned(&alone).unwrap();
+        assert!(message.starts_with(start), "{message}");
+        let owner = "while the `button` on line 8 is pressed";
+        assert_eq!(message.contains(owner), !native, "{message}");
+        assert_eq!(message == start, native, "{message}");
+    }
+}
+
+#[test]
 fn a_childs_shadow_is_none_of_the_section_that_names_it() {
     let section = "list listStyle=\"inset-grouped\":\n  section background-color=\"transparent\":\n    :hover:\n      #dot:\n        box-shadow=\"0px 1px 2px #000000\"\n    view aria-label=\"A\" role=\"group\":\n      view#dot\n";
     let plan = compile(&row("", section)).unwrap();

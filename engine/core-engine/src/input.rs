@@ -1140,7 +1140,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 };
                 value.clear();
                 // A veto belongs to the entire key route, including capture handlers.
-                #[cfg(exact_host_appkit)]
+                #[cfg(any(exact_host_appkit, all(exact_android_canvas, exact_key_routes)))]
                 let prior = self.session.as_mut().unwrap().drain_commands();
                 let deliver = |engine: &mut Self| {
                     #[cfg(any(exact_host_appkit, exact_key_routes))]
@@ -1153,19 +1153,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     engine.deliver_key(id, EventKind::Key, event, writes)
                 };
                 let verdict = deliver(self);
-                #[cfg(exact_host_appkit)]
+                #[cfg(any(exact_host_appkit, all(exact_android_canvas, exact_key_routes)))]
                 {
                     let session = self.session.as_mut().unwrap();
                     let allowed = session.drain_named_commands("preventDefault").is_empty();
                     if request == 0 {
-                        // Direct windows read the decision before returning to AppKit.
+                        // The host reads the decision before it does what the platform does with the key.
                         self.view.native_decision = NativeDecision::new(
                             request,
                             target.node,
                             target.generation,
                             u32::from(allowed),
                         );
-                    } else if !allowed {
+                    }
+                    #[cfg(exact_host_appkit)]
+                    if request != 0 && !allowed {
                         self.window.prevented_key = Some(request);
                     }
                     session.restore_commands(prior);

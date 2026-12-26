@@ -31,6 +31,8 @@ HEALTH = "com.apple.developer.healthkit"
 ICLOUD_CONTAINERS = "com.apple.developer.icloud-container-identifiers"
 ICLOUD_ENVIRONMENT = "com.apple.developer.icloud-container-environment"
 ICLOUD_SERVICES = "com.apple.developer.icloud-services"
+ICLOUD_UBIQUITY = "com.apple.developer.ubiquity-container-identifiers"
+ICLOUD = (ICLOUD_SERVICES, ICLOUD_CONTAINERS, ICLOUD_ENVIRONMENT, ICLOUD_UBIQUITY)
 KEYCHAIN = "keychain-access-groups"
 APP_PREFIX = "$(AppIdentifierPrefix)"
 IOS_IDENTIFIER = r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"
@@ -584,19 +586,19 @@ def allows(allowed, value):
                for v in (value if isinstance(value, list) else [value]))
 
 
-def icloud_container(grants, identifier):
-    """The rule of cloudkit_container in plan/analysis/src/device.rs, held to the same cases."""
+def icloud_container(grant, grants, identifier):
+    """The rule of icloud_container in plan/analysis/src/device.rs, held to the same cases."""
     named = []
     for line in grants:
         words = line.split() if isinstance(line, str) else []
-        if words[:1] == ["device.cloudkit"]:
+        if words[:1] == [grant]:
             name = " ".join(words[1:])
             check(not name or name.startswith("iCloud.") and re.fullmatch(IOS_IDENTIFIER, name),
-                  f"app.json grants: `{line}`: write `device.cloudkit`, or `device.cloudkit iCloud.<name>` "
+                  f"app.json grants: `{line}`: write `{grant}`, or `{grant} iCloud.<name>` "
                   "for a container other than `iCloud.<bundle ID>`, and rebuild.")
             named.append(name)
-    check(named, "Approve device.cloudkit in app.json grants or remove the provider and rebuild.")
-    check(len(named) == 1, "app.json grants: `device.cloudkit` is granted twice: keep one line and rebuild.")
+    check(named, f"Approve {grant} in app.json grants or remove the provider and rebuild.")
+    check(len(named) == 1, f"app.json grants: `{grant}` is granted twice: keep one line and rebuild.")
     return named.pop() or "iCloud." + identifier
 
 
@@ -653,14 +655,19 @@ def profile_grants(profile, meta):
         check(permissions.get(HEALTH) is True,
               "Enable HealthKit for the App ID and regenerate the distribution profile.")
         grants[HEALTH] = True
-    container = meta.get("icloud_container")
-    if container:
+    icloud = {service: meta[field] for service, field in
+              (("CloudDocuments", "icloud_documents"), ("CloudKit", "icloud_container")) if meta.get(field)}
+    if icloud:
+        containers = sorted(set(icloud.values()))
         # App Store Connect refuses a CloudKit app without the Production environment.
-        for key, value in ((ICLOUD_SERVICES, ["CloudKit"]), (ICLOUD_CONTAINERS, [container]),
-                           (ICLOUD_ENVIRONMENT, "Production")):
+        requests = {ICLOUD_SERVICES: list(icloud), ICLOUD_CONTAINERS: containers,
+                    ICLOUD_ENVIRONMENT: "Production"}
+        if "CloudDocuments" in icloud:
+            requests[ICLOUD_UBIQUITY] = [icloud["CloudDocuments"]]
+        for key, value in requests.items():
             check(allows(permissions.get(key), value),
-                  "Turn on iCloud with CloudKit for the App ID, assign it the container "
-                  f"{container} and regenerate the distribution profile. "
+                  "Turn on iCloud for the App ID, assign it the container "
+                  f"{' and '.join(containers)} and regenerate the distribution profile. "
                   f"It must allow {key} = {json.dumps(value)}.")
             grants[key] = value
     if permissions.get("beta-reports-active"):
@@ -747,7 +754,7 @@ def distribution(app, meta):
               f"Rebuild with the approved {KEYCHAIN} entitlement.")
     if allowed is not None:
         check(ent.get(HEALTH) is allowed.get(HEALTH), f"Rebuild with the approved {HEALTH} entitlement.")
-        for key in ("aps-environment", APPLE_SIGN_IN, ICLOUD_SERVICES, ICLOUD_CONTAINERS, ICLOUD_ENVIRONMENT):
+        for key in ("aps-environment", APPLE_SIGN_IN, *ICLOUD):
             check(ent.get(key) == allowed.get(key), f"Rebuild with the approved {key} entitlement.")
         check(all(k in allowed and value == allowed[k] for k, value in ent.items()),
               "unexpected entitlement on signed application")
@@ -932,7 +939,7 @@ def sign_apple(root, meta, work, out):
                    provisioningProfiles={meta["id"]: profile},
                    signingCertificate=identity,
                    manageAppVersionAndBuildNumber=False, uploadSymbols=False)
-    if meta.get("icloud_container"):
+    if meta.get("icloud_container") or meta.get("icloud_documents"):
         options["iCloudContainerEnvironment"] = "Production"
     plist = work / "options.plist"
     plist.write_bytes(plistlib.dumps(options))
@@ -1042,9 +1049,11 @@ def approve(app, root, approval, platform, version, build):
                     check(isinstance(grants, list) and name in grants,
                           f"Approve {name} in app.json grants or remove the provider and rebuild.")
                     meta[flag] = True
-            if "device.cloudkit" in selected:
-                check(isinstance(grants, list), "List device.cloudkit in app.json grants and rebuild.")
-                meta["icloud_container"] = icloud_container(grants, meta["id"])
+            for name, field in (("device.cloudkit", "icloud_container"),
+                                ("device.icloud-documents", "icloud_documents")):
+                if name in selected:
+                    check(isinstance(grants, list), f"List {name} in app.json grants and rebuild.")
+                    meta[field] = icloud_container(name, grants, meta["id"])
             if "device.calls" in selected or "device.calls" in grants:
                 check(isinstance(grants, list) and "device.calls" in selected
                       and "device.calls" in grants and "media.microphone" in grants,

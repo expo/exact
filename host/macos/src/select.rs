@@ -250,6 +250,7 @@ selection_flags! {
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
         sizing_titles: true from exact_core_plan::sizing_titles(plan),
+        button_subtitles: true from exact_core_plan::button_subtitles(plan),
         date_picker: true derived(base.day_picker || base.time_picker || base.date_time_picker),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
@@ -360,6 +361,7 @@ selection_flags! {
         vectors: true from selection::native(plan, "Svg"),
         template_icons: true from exact_apple_stamp::vectors::has_templates(plan),
         vector_metrics: true derived(base.vectors && exact_core_plan::native_tables::bound_vector_metrics(plan)),
+        vector_dashes: true derived(base.vectors && exact_vector::has_live_dashes(plan)),
         transport: true from !plan.fetches.is_empty(),
         clock: true from selection::clock(plan),
         frame_timers: true from plan.timers.iter().any(|t| t.frame),
@@ -443,7 +445,10 @@ selection_flags! {
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
             || exact_core_link::plan_uses_glass_button(plan),
         button_face: true [hint] from exact_core_link::plan_uses_button_face(plan),
-        button_accent: true derived(base.button_face && uses_accent_button(plan)),
+        button_accent: true derived(base.button_face && uses_button(plan, "push-accent")),
+        button_tint: true derived(base.button_face
+            && (uses_button(plan, "push-accent") || uses_button(plan, "glass-accent"))
+            && (exact_core_link::plan_uses_accent_color(plan) || exact_core_link::app_accent(plan).is_some())),
         box_shadow: true [hint] from exact_core_link::plan_uses_box_shadow(plan),
         gradient: true from exact_core_link::plan_uses_gradient(plan),
         text_selection: true from exact_core_plan::uses_text_selection(plan),
@@ -578,6 +583,19 @@ pub fn macos_target_triple() -> &'static str {
         .unwrap_or("aarch64-apple-darwin")
 }
 
+/// The conditions of the shared Swift sources that hold for a selection.
+pub fn swift_defines(selected: &SelectedPlan) -> Vec<String> {
+    let shown = selected.captured.is_some_and(|c| c.shown);
+    [
+        (shown, "CAPTURED_SHOWN"),
+        (selected.vector_dashes, "VECTOR_DASHES"),
+    ]
+    .into_iter()
+    .filter(|(holds, _)| *holds)
+    .flat_map(|(_, name)| ["-D".to_owned(), name.to_owned()])
+    .collect()
+}
+
 /// Swift target triple for `xcrun --sdk macosx swiftc`.
 pub fn swift_target_triple(minimum_os: &str) -> String {
     let arch = cfg!(target_arch = "x86_64")
@@ -619,7 +637,8 @@ fn has_style(plan: &Plan, id: StyleId) -> bool {
     plan.bindings.iter().any(|b| b.is_style(id))
 }
 
-fn uses_accent_button(plan: &Plan) -> bool {
+/// Whether a button can have a style that AppKit draws as `look`.
+fn uses_button(plan: &Plan, look: &str) -> bool {
     plan.bindings
         .iter()
         .filter(|b| b.is_prop(PropId::ButtonStyle))
@@ -627,7 +646,7 @@ fn uses_accent_button(plan: &Plan) -> bool {
             let mut accent = false;
             let closed = exact_core_plan::closed_words(plan, &b, |name| {
                 accent |= exact_schema::button_style(name)
-                    .is_some_and(|style| style.macos.trim_start_matches('~') == "push-accent");
+                    .is_some_and(|style| style.macos.trim_start_matches('~') == look);
             });
             accent || !closed
         })

@@ -11,6 +11,8 @@ gradle -p android/hybrid/tests/material \
     --project-cache-dir "$PWD/target/android/gradle" testDebugUnitTest
 ```
 
+The hourly unit `android-hybrid-jvm` runs the same command.
+
 `MinContentTest` and `LanguageTest` measure text here too, because they need Android's own line
 breaker and fonts.
 

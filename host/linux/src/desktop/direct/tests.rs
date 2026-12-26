@@ -295,5 +295,10 @@ fn seeded_dialog_retains_native_presentation() {
             "      scroll document height=90:\n        text \"Long\"\n"
         )));
         assert!(!supports(&plan(dialog)));
+        for command in ["requestFullscreen", "exitFullscreen"] {
+            let action = format!("component Page:\n  action turn:\n    {command}()\n");
+            let plan = format!("{prefix}{page}").replacen("component Page:\n", &action, 1);
+            assert!(!supports(&contract::compile(&plan).unwrap()), "{command}");
+        }
     }
 }

@@ -347,9 +347,12 @@ pub fn symbol(source: &str) -> Option<&'static str> {
     })
 }
 
+use exact_core_plan::native_tables::NativeTables;
+const WINDOW: NativeTables = NativeTables::GTK.with_full_screen();
+
 pub fn desktop_links() -> exact_core_plan::Links {
     exact_core_plan::Links {
-        native: Some(&exact_core_plan::native_tables::NativeTables::GTK),
+        native: Some(&WINDOW),
         styles: Some(&motion::STYLES),
         ..exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true)
     }
@@ -365,8 +368,7 @@ pub fn window_links(plan: &Plan) -> exact_core_plan::Links {
     let links = desktop_links();
     #[cfg(feature = "tray")]
     if status_item(plan) {
-        use exact_core_plan::native_tables::NativeTables;
-        const KEPT: &NativeTables = &NativeTables::GTK.with_kept_window();
+        const KEPT: &NativeTables = &WINDOW.with_kept_window();
         return exact_core_plan::Links {
             columns: Some(exact_core_link::STATUS_COLUMNS),
             native: Some(KEPT),
