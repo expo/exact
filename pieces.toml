@@ -6685,6 +6685,7 @@ grow = [
   [6, "Open a dialog from a menu item on every host. An item of an iOS menu can carry `commandfor` and `command=\"show-modal\"`."],
   [29, "An iOS or macOS app with signed updates draws each svg in the shape of the plan that runs, and it refuses an update whose drawings or font table it cannot take, by name."],
   [284, "The Mac shows the root tabs of an app in the sidebar of its window, with keyboard and accessibility selection."],
+  [6, "Move the macOS dialog and menu links to their own file."],
 ]
 
 [[piece]]
