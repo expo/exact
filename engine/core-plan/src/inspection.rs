@@ -1236,9 +1236,13 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         a.count(ordinal("node", catalog::NODES, ty as u16), count, true);
     }
     a.count_str("nodes.arm", arm_nodes, true);
-    // The web's page takes the click itself. A portable engine presents no gesture.
+    // `PressClaim` decides on iOS and macOS, and the web's page takes the click itself. A portable
+    // engine presents no gesture.
     #[cfg(not(any(exact_core_product, exact_core_no_std)))]
-    if host != AdmissionHost::Portable {
+    if matches!(
+        host,
+        AdmissionHost::Gtk | AdmissionHost::AndroidCanvas | AdmissionHost::AndroidHybrid
+    ) {
         presentation::cancel_press_sites(p, |at| {
             if let Some(at) = at {
                 site(at, presentation::CANCEL_PRESS);

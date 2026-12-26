@@ -983,7 +983,7 @@ fn android_pan_needs_one_drag_owner() {
 }
 
 #[test]
-fn a_native_host_refuses_a_swipe_that_cancels_a_press_at_its_knee() {
+fn android_and_linux_refuse_a_swipe_that_cancels_a_press_at_its_knee() {
     use AdmissionHost::*;
     let refused = |gesture: &str, host| {
         let source = format!(
@@ -1018,7 +1018,7 @@ fn a_native_host_refuses_a_swipe_that_cancels_a_press_at_its_knee() {
             .copied();
         (count.unwrap_or(0), sites)
     };
-    for host in [Gtk, UIKit, AppKit, AndroidCanvas, AndroidHybrid] {
+    for host in [Gtk, AndroidCanvas, AndroidHybrid] {
         for (gesture, expected) in [
             (r#""swipe(both, knee=64)""#, (0, 0)),
             (r#""swipe(both, cancel-press=knee)""#, (1, 1)),
@@ -1032,10 +1032,9 @@ fn a_native_host_refuses_a_swipe_that_cancels_a_press_at_its_knee() {
             assert_eq!(refused(gesture, host), expected, "{} {gesture}", host as u8);
         }
     }
-    assert_eq!(
-        refused(r#""swipe(both, cancel-press=knee)""#, Portable),
-        (0, 0)
-    );
+    for host in [UIKit, AppKit, Portable] {
+        assert_eq!(refused(r#""swipe(both, cancel-press=knee)""#, host), (0, 0));
+    }
 }
 
 #[cfg(exact_native)]
