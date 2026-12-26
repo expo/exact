@@ -106,7 +106,7 @@ impl Surface for Lines {
                 tell(format!("pressed {} {}\\n", p.at[0], p.at[1]));
             }
             Input::Key(key) if key.down && key.code == "KeyR" => self.runs = !self.runs,
-            Input::Key(key) if key.down => cx.send(key.code).unwrap(),
+            Input::Key(key) if key.down && key.code == "KeyO" => cx.send("other").unwrap(),
             Input::Key(key) if !key.down => tell("released\\n".into()),
             _ => {}
         }
