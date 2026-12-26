@@ -992,14 +992,14 @@ test.each(engines)('%s: a press on the box of a task ticks it and moves nothing'
       expect(await count()).toBe('3/2');
       await refuse.click();
       // A change is reported once, also when the action moves the focus into the field or out of it.
-      for(const [from,to] of [['Other','Page'],['Page','Other']]){
+      for(const [from,to,counted] of [['Other','Page','4/3'],['Page','Other','5/4']]){
         await page.getByLabel(from).focus();
         await field.evaluate((n,to)=>n.addEventListener('input',()=>document.querySelector(`[aria-label=${to}]`).focus(),{once:true}),to);
         await box('Send');
         await other.focus();
+        expect(await count()).toBe(counted);
       }
       expect(await model()).toBe(source);
-      expect(await count()).toBe('5/4');
 
       // The gutter beside the box belongs to it, and a backward selection stays.
       await field.focus();
@@ -1150,6 +1150,7 @@ test.each(engines)('%s: a press on the box of a task ticks it and moves nothing'
         await field.evaluate((n,at)=>n.setSelectionRange(at,at),start);
         await cdp.send('Input.imeSetComposition',{text:'に',selectionStart:1,selectionEnd:1});
         await box('Book',20);
+        expect(await line('Book').textContent()).toContain('に☑');
         await cdp.send('Input.insertText',{text:'日本'});
         const rest=text.slice(start).replace('[ ]','[x]');
         expect(await model()).toBe(text.slice(0,start)+'日本'+rest);

@@ -795,6 +795,7 @@ component App:
     ["if(type==='insertFromPaste'&&!propose(type,data))return;", ''],
     ["propose('deleteByCut')&&", ''],
     ['if(!propose(type,data)||!runs.includes(run))return;', ''],
+    ['if(closed()||overLimit(text))return false;', 'if(closed()||!box&&overLimit(text))return false;'],
     ["propose(k==='z'&&!e.shiftKey?'historyUndo':'historyRedo')", "history(k==='z'&&!e.shiftKey)"],
   ]);
 }, 60000);
