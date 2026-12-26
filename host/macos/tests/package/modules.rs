@@ -69,6 +69,54 @@ fn selected_entities_outlive_their_rows() {
 }
 
 #[test]
+#[ignore = "presses a button that calls Swift some thousand times in an AppKit window"]
+fn thousands_of_presses_leave_room_for_the_replies_of_their_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let module = app.join("modules/speaker");
+    fs::create_dir_all(module.join("apple")).unwrap();
+    for (path, text) in [
+        (
+            app.join("app.json"),
+            r#"{"app":{"id":"test.exact.speaker","name":"Speaker"},"packages":["local/speaker"]}"#,
+        ),
+        (
+            module.join("module.contract"),
+            "module:\n  async silence() -> unit\n",
+        ),
+        (
+            module.join("apple/Speaker.swift"),
+            r#"import ExactAppModules
+import ExactModules
+
+final class SpeakerModule: ExactModule {
+  func silence(context: CallContext, args: LocalSpeaker_SilenceArgs) async throws {}
+}
+"#,
+        ),
+        (
+            app.join("app.contract"),
+            r#"use silence from "local/speaker"
+component App:
+  state n = 0
+  action stop:
+    silence()
+    n = n + 1
+  view:
+    button `Stopped ${n}` press=stop testId="stop"
+"#,
+        ),
+    ] {
+        fs::write(path, text).unwrap();
+    }
+    let cache = workspace_root().join("target/macos-speaker");
+    let host = exact_macos::build::build_or_stamp_dev_host(app, &cache).unwrap();
+    let script = format!("{}bench-press:stop:3000", "press:stop;".repeat(100));
+    let probe = run_with_probe_and_script(&host.executable, &app.join("probe.json"), Some(&script));
+    assert_eq!(probe_texts(&probe), ["Stopped 3100"]);
+}
+
+#[test]
 #[ignore = "launches a tabbed app and presses a tab in an AppKit window"]
 fn tabs_with_symbols_stay_in_the_page() {
     let dir = tempfile::tempdir().unwrap();

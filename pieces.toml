@@ -3377,6 +3377,7 @@ grow = [
   [21, "A test that cannot run without a host names a layout that a state changes, with its line."],
   [13, "Keep a query's panic in its call, and follow deletions and broken links in dev. Three gaps for an app that brings its own Rust:"],
   [2, "A Mac draws the tabs that an app wrote, because AppKit has no bar in their place."],
+  [7, "An action that is refused because 64 of its calls still wait says so, and the steps of a macOS script leave the main queue room to answer them."],
   [89, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
 ]
 
@@ -4562,6 +4563,7 @@ grow = [
   [2, "An iOS page can keep its navigation bar clear or opaque while it scrolls, and keep it minimized until the scroll reaches the top."],
   [4, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
   [15, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
+  [1, "An action that is refused because 64 of its calls still wait says so, and the steps of a macOS script leave the main queue room to answer them."],
 ]
 
 [[piece]]
@@ -6519,6 +6521,7 @@ grow = [
   [257, "The iOS and macOS presenters, the engine and the compiler gain the press on an inline atom, which only an app with atompress links."],
   [1, "Bring back an unsaved package after the app stops. A document of a Swift module that was never saved now comes back at the next launch if the app stopped."],
   [5, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
+  [10, "An action that is refused because 64 of its calls still wait says so, and the steps of a macOS script leave the main queue room to answer them."],
   [2, "A blurred inset shadow draws the same way on screen and in a picture, and its spread keeps the authored opacity."],
   [35, "A large paste into a macOS textarea is reported once, and AppKit's own edits have the names of a browser."],
   [136, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
