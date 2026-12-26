@@ -1069,6 +1069,7 @@ grow = [
   [14, "Lets an app with its own Swift module run its app.ts from the prebuilt module SDK, and refuses by name a host pack that cannot."],
   [14, "The iOS build writes the passkey domain into the entitlements of an app that uses the package."],
   [7, "A video can float above other apps on iOS and macOS with the commands and events of the web, and apps without them link none of it."],
+  [1, "The device table feeds the module grants of both Apple hosts, with a Bluetooth row, its background rule and a test for each host."],
 ]
 
 [[piece]]
@@ -2148,6 +2149,7 @@ grow = [
   [50, "The iPad tab bar can turn into a sidebar, and each tab keeps its screens while the tabs beside it change."],
   [7, "Move three more groups out of files near the line limit."],
   [2, "A box with a swipe gesture moves under a click-drag on macOS and sends its action, and apps without one link none of it"],
+  [5, "The device table feeds the module grants of both Apple hosts, with a Bluetooth row, its background rule and a test for each host."],
 ]
 
 [[piece]]
@@ -4651,6 +4653,7 @@ grow = [
   [58, "An app on macOS can send texts to a local document in an `iframe` and start it again. Only an app with these commands links the code."],
   [9, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
   [3, "Android serves the passkeys package: the build stages its adapter and checks the grant."],
+  [50, "The device table feeds the module grants of both Apple hosts, with a Bluetooth row, its background rule and a test for each host."],
 ]
 
 [[piece]]
