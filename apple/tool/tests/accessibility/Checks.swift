@@ -186,7 +186,8 @@ final class AccessibilityChecks {
       host.views.values.first { $0.accessibilityIdentifier == name }
     }
     guard let page = view("page") as? UIScrollView, let wave = view("wave"),
-      let marker = view("marker"), let back = view("back"), let narrow = view("narrow"),
+      let marker = view("marker"), let take = view("take"), let back = view("back"),
+      let narrow = view("narrow"),
       let screen = host.window?.screen,
       let presses = snapshot.order.first(where: { snapshot.text($0).contains(" presses") })
     else {
@@ -195,7 +196,7 @@ final class AccessibilityChecks {
     }
     host.layoutIfNeeded()
     func points() -> [[Double]] {
-      [wave, marker, back].map { view in
+      [wave, marker, take, back].map { view in
         let point = view.accessibilityActivationPoint
         let frame = view.convert(view.bounds, to: screen.coordinateSpace)
         let share = (point.x - frame.minX) / frame.width * 100

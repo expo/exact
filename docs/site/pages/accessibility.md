@@ -296,20 +296,20 @@ On iOS, a person can double-tap and hold with VoiceOver, then drag. The app gets
 component App:
   state progress = 80
   state width = 0
-  action measure(r: ResizeObserverEntry):
-    width = r.contentRect.width
+  action sized(w: number, h: number):
+    width = w
   action seek(e: PointerEvent):
-    progress = width > 0 ? clamp(e.offsetX * 100 / width, 0, 100) : progress
+    progress = width > 0 ? max(0, min(100, e.offsetX * 100 / width)) : progress
   action restart:
     progress = 0
   view:
     main:
-      column role="button" aria-label="Recording" height=80 resize=measure press=restart pointerdown=seek -exact-accessibility-activation-point=`${progress}% 50%`:
-        box width=`${progress}%` height="100%" background-color="-exact-tint"
+      column role="button" aria-label="Recording" height=80 resize=sized press=restart pointerdown=seek -exact-accessibility-activation-point=`${progress}% 50%`:
+        box width=`${progress}%` height="100%" background-color="AccentColor"
 ```
 
 - The value is a point in the element, written as in `transform-origin`: a distance from the left edge, then one from the top edge. Use percentages, lengths such as `20px`, or words such as `right top`. The left edge is the left one in a right-to-left layout too.
-- Give the element a `role` and a name, so that VoiceOver can reach it.
+- Give a box a `role` and a name, so that VoiceOver can reach it. A `text` or a control needs neither.
 - The point follows the element as the page scrolls or the element changes its size.
 - A double tap without holding still runs `press`, without a pointer.
 - iOS uses the point from version 17. Before that, and for a computed text that is no point, the touch starts in the middle.

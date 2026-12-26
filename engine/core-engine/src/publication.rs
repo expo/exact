@@ -1060,7 +1060,12 @@ impl<const SELECT: u32> Sites<SELECT> {
             exact_scene::Role::None as u32,
         );
         let role = authored.unwrap_or(default_role as u32);
-        if authored.is_some() || state.0 != 0 {
+        // UIKit gives a plain text its access itself, unless the text has this row.
+        #[cfg(all(exact_access_options, not(exact_host_appkit)))]
+        let placed = carried_ref.is_some_and(carried::places_touch);
+        #[cfg(not(all(exact_access_options, not(exact_host_appkit))))]
+        let placed = false;
+        if authored.is_some() || state.0 != 0 || placed {
             if helpers::custom_segments::<SELECT>(role, row) {
                 state.0 |= exact_scene::state::CUSTOMSEGMENTS;
             }

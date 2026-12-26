@@ -171,7 +171,12 @@ fn a_control_description_links_just_the_hint_reader() {
         let mut source = String::new();
         hooks.emit(&mut source);
         let names = source.contains("applyAccessAdvice(");
-        assert_eq!(names, reloadable || element.contains("-exact-input-labels"));
+        let options = [
+            "-exact-input-labels",
+            "-exact-accessibility-activation-point",
+        ];
+        let used = options.iter().any(|option| element.contains(option));
+        assert_eq!(names, reloadable || used);
         names || source.contains(".accessibilityHint =")
     };
     let toggle = r#"input type="checkbox" switch aria-label="Daily reminder""#;
@@ -188,6 +193,10 @@ fn a_control_description_links_just_the_hint_reader() {
     assert!(!reader(r#"button "Favorites""#, false));
     assert!(reader(
         r#"button "Favorites" -exact-input-labels=["Starred"]"#,
+        false
+    ));
+    assert!(reader(
+        r#"text "Take 3" -exact-accessibility-activation-point="80% 50%""#,
         false
     ));
     assert!(!reader(r#"button "Favorites" title="Favorites""#, false));

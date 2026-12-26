@@ -243,6 +243,12 @@ pub(super) fn command(
     if hooks.context_events {
         directory.as_mut_os_string().push("-context");
     }
+    if hooks.button_hints {
+        directory.as_mut_os_string().push("-advisory");
+    }
+    if hooks.access_options {
+        directory.as_mut_os_string().push("-access");
+    }
     if images {
         directory.as_mut_os_string().push("-img");
     }
@@ -277,6 +283,8 @@ pub(super) fn command(
         (hooks.popover_anchor, "exact_popover_anchor"),
         (hooks.background_layers, "exact_background_layers"),
         (hooks.context_events, "exact_context_events"),
+        (hooks.button_hints, "exact_advisory"),
+        (hooks.access_options, "exact_access_options"),
         (selected.localized, "exact_localized"),
         (selected.bundle_version, "exact_bundle_version"),
         (!selected.system_spacing, super::NO_SYSTEM_SPACING),

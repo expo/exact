@@ -1314,6 +1314,11 @@ pub(super) fn advisory(
     Ok((!hint.is_empty()).then_some(hint))
 }
 
+#[cfg(all(exact_access_options, not(exact_host_appkit)))]
+pub(super) fn places_touch(set: &dyn Set) -> bool {
+    column_text(set, PropId::AccessibilityActivationPoint).is_some()
+}
+
 /// What the accessibility of Apple's platforms reads beside the advice, which it follows:
 /// the names for Voice Control, then where a touch of VoiceOver starts. The point is a share
 /// of the width and an offset, then the same of the height. U+0001 stands before each part.

@@ -106,7 +106,7 @@ fn the_start_of_a_touch_follows_the_page() {
         "../../../../apple/tool/tests/accessibility/activation-point.contract"
     ))
     .unwrap();
-    let (mut engine, mut scene, nodes) = mount(plan, &["wave", "marker", "back"]);
+    let (mut engine, mut scene, nodes) = mount(plan, &["wave", "marker", "back", "take"]);
     for share in ["0.8", "0.25"] {
         let row = |node| {
             let row = scene.row::<exact_scene::AdvisoryTitle>(node);
@@ -116,6 +116,10 @@ fn the_start_of_a_touch_follows_the_page() {
         assert_eq!(row(nodes[0]), Some(wave));
         assert_eq!(row(nodes[1]).as_deref(), Some("\u{1}\u{1}1 0 0 8"));
         assert_eq!(row(nodes[2]), None);
+        // A plain text has its own access row, and a place that is no point leaves the middle.
+        let take = (share == "0.8").then_some("\u{1}\u{1}0 0 1 0");
+        assert_eq!(row(nodes[3]).as_deref(), take);
+        assert!(scene.row::<exact_scene::Authored>(nodes[3]).is_some());
         if share == "0.8" {
             let press = Event::Press { node: nodes[2] };
             assert_eq!(engine.post(press), Verdict::Queued);
