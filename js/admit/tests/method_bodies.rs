@@ -25,6 +25,7 @@ fn a_method_of_a_package_traps_as_a_function_does() {
             "export const a = { class: 1 }; export function g() { return READ; }",
             "export const a = b.class; export function g() { return READ; }",
             "export const a = () => READ;",
+            "export const a = (get = () => READ) => get();",
         ] {
             let src = shape.replace("READ", global);
             let report = admit(&src, ModuleOrigin::NodeModules);
@@ -33,10 +34,46 @@ fn a_method_of_a_package_traps_as_a_function_does() {
             let (out, _) =
                 admit_and_rewrite_traps(&src, ModuleOrigin::NodeModules, Default::default())
                     .unwrap();
-            assert!(out.contains("throw new ReferenceError"), "{out}");
+            assert!(
+                out.contains("new function(){throw new ReferenceError("),
+                "{out}"
+            );
             assert!(!admit(&src, ModuleOrigin::AppAuthored).passed(), "{src}");
         }
     }
+}
+
+#[test]
+fn a_trap_takes_the_place_of_the_read_alone() {
+    let package = |src: &str| {
+        admit_and_rewrite_traps(src, ModuleOrigin::NodeModules, Default::default())
+            .unwrap_or_else(|report| panic!("{src}: {report:?}"))
+            .0
+    };
+    let trap = |name: &str| {
+        format!(
+            "new function(){{throw new ReferenceError(\"Native code may not read `{name}`\")}}()"
+        )
+    };
+    // `new` takes the trap for its constructor. A trap that began with a parenthesis would call
+    // what the line before it ends with.
+    assert_eq!(
+        package("class A { constructor() { this.at = new Date(); } }"),
+        format!(
+            "class A {{ constructor() {{ this.at = new {}(); }} }}",
+            trap("Date")
+        )
+    );
+    assert_eq!(
+        package("class A { m(a) { if (a) b()\nwindow.alert() } }"),
+        format!(
+            "class A {{ m(a) {{ if (a) b()\n{}.alert() }} }}",
+            trap("window")
+        )
+    );
+    let src = "class A { m() { return { setTimeout(f) { f(); } }; } }";
+    let report = admit(src, ModuleOrigin::NodeModules);
+    assert!(report.admitted_traps.is_empty(), "{report:?}");
 }
 
 #[test]
@@ -55,6 +92,10 @@ fn code_of_a_package_that_runs_as_it_loads_stays_refused() {
         // An assignment to a global has no place for a throw.
         "class A { m() { window = 1; } }",
         "class A { m() { return [...window]; } }",
+        "class A { m() { window++; } }",
+        "class A { m() { [window] = [1]; } }",
+        // A type is no read.
+        "export const f = x => x as window;",
     ] {
         let report = admit(src, ModuleOrigin::NodeModules);
         let refused: Vec<_> = report.findings.iter().map(|f| &f.symbol).collect();

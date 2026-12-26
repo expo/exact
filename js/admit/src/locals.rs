@@ -8,7 +8,7 @@ use oxc_ast::{
     AstKind,
 };
 use oxc_parser::{Parser, ParserReturn};
-use oxc_semantic::{NodeId, Semantic, SemanticBuilder, SymbolFlags, SymbolId};
+use oxc_semantic::{AstNodes, NodeId, Semantic, SemanticBuilder, SymbolFlags, SymbolId};
 use oxc_span::{GetSpan, SourceType, Span};
 use std::collections::{HashMap, HashSet};
 
@@ -33,8 +33,8 @@ pub(crate) struct Locals {
     pub unproved_members: HashSet<usize>,
     // Ibex evaluates an asserted operand even in `typeof window!`.
     pub asserted_typeof: HashSet<usize>,
-    // The outermost function bodies, in source order.
-    functions: Vec<Span>,
+    // Reads of an unbound host global in a function body.
+    pub function_reads: HashSet<usize>,
     // Erased spans in source order and whether they end a statement.
     types: Vec<(Span, bool)>,
 }
@@ -42,11 +42,6 @@ pub(crate) struct Locals {
 impl Locals {
     pub fn runtime_key(&self, start: usize, end: usize) -> bool {
         self.runtime_members.contains(&end) || self.data_properties.contains(&start)
-    }
-
-    pub fn in_function(&self, at: usize) -> bool {
-        let after = self.functions.partition_point(|f| f.start as usize <= at);
-        after > 0 && at < self.functions[after - 1].end as usize
     }
 
     pub fn erase_types(&self, tokens: &mut Vec<super::Tok<'_>>) {
@@ -200,17 +195,6 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
     };
     for node in nodes.iter() {
         let span = match node.kind() {
-            kind @ (AstKind::FunctionBody(_) | AstKind::ArrowFunctionExpression(_)) => {
-                let body = match kind {
-                    AstKind::ArrowFunctionExpression(arrow) => arrow.body.span(),
-                    kind => kind.span(),
-                };
-                let last = locals.functions.last();
-                if last.is_none_or(|outer| outer.end <= body.start) {
-                    locals.functions.push(body);
-                }
-                continue;
-            }
             AstKind::IdentifierReference(id)
                 if matches!(scope, Scope::Confined)
                     && matches!(id.name.as_str(), "Function" | "globalThis")
@@ -326,6 +310,16 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
             {
                 id.span
             }
+            AstKind::IdentifierReference(id) if super::is_host_global(&id.name) => {
+                let read = id.reference_id.get().is_some_and(|r| {
+                    let reference = scoping.get_reference(r);
+                    reference.symbol_id().is_none() && reference.is_read() && !reference.is_write()
+                });
+                if read && in_function_body(nodes, node.id(), id.span) {
+                    locals.function_reads.insert(id.span.start as usize);
+                }
+                continue;
+            }
             _ => continue,
         };
         locals
@@ -341,6 +335,16 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
         );
     }
     locals
+}
+
+/// Parameters and their defaults are outside the body. So are a class's computed names, static
+/// blocks and field initializers, unless a function holds the class.
+fn in_function_body(nodes: &AstNodes<'_>, id: NodeId, read: Span) -> bool {
+    nodes.ancestor_kinds(id).any(|kind| match kind {
+        AstKind::FunctionBody(_) => true,
+        AstKind::ArrowFunctionExpression(arrow) => arrow.body.span().contains_inclusive(read),
+        _ => false,
+    })
 }
 
 fn unmodified(sem: &Semantic<'_>, name: &str) -> bool {
