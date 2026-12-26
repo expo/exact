@@ -63,7 +63,7 @@ export const sections: NavSection[] = [
         route: 'editors',
         path: '/docs/editors',
         source: 'site/pages/editors.md',
-        description: 'Set up Zed, Neovim, Helix or VS Code to check unsaved Contract files and navigate between declarations and uses.',
+        description: 'Install the VS Code or Zed extension, or set up Neovim or Helix, to check unsaved Contract files and navigate between declarations and uses.',
       },
       {
         route: 'migration',
@@ -113,6 +113,7 @@ export const sections: NavSection[] = [
           'read-a-page-from-a-local-module': 'Call a local module from a Contract resource, page through search results and refresh the current query.',
           'cancel-a-thumbnail-read-when-its-key-changes': 'Key a read by size and URL, so resizing a window retires the old request and its late answer cannot replace the new one.',
           'implement-the-same-member-on-each-host': 'Find the entry file, libraries and resources each host reads, and link an Apple framework or an Android AAR.',
+          'give-a-module-a-server-address': 'List a setting under env in app.json, read it in app.ts and pass it to the provider as an argument.',
           'pin-swift-dependencies': 'Resolve the remote Swift packages of every module together, and commit the one Package.resolved file that iOS and macOS builds read.',
           'reuse-a-swift-package-result': "Convert a Swift package's own type to the type Exact generates, and keep SQLiteData inside a static framework.",
           'build-for-a-phone': 'Build an unsigned IPA or a test-signed APK for a preview, and sign a development build for your own iPhone.',

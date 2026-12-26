@@ -99,6 +99,8 @@ pub use images::{image_loader_swift, plan_uses_image_load, uses_image_data, Imag
 mod origin;
 pub use origin::{admit_ios_collection, collection_declaration_range, fixed_answers};
 mod list_placement;
+mod moments;
+pub use moments::link as link_moments;
 mod origin_product;
 pub use origin_product::{
     build as build_origin_product, build_probe as build_origin_probe,
@@ -514,7 +516,13 @@ fn build_at(
         if hooks.navigation_acceptance {
             sources.group(
                 "tool/tests/navigation",
-                &["Checks", "HeaderChecks", "LateScroll", "ModalRaceSupport"],
+                &[
+                    "Checks",
+                    "HeaderChecks",
+                    "LateScroll",
+                    "ModalRaceSupport",
+                    "NativeCard",
+                ],
             );
             sources.swift(development, "tool/tests/navigation/SheetPicker");
         }
@@ -601,7 +609,7 @@ fn build_at(
         hooks.select_gestures(&plan, &own, resident);
         own.config.gestures = hooks.gestures;
         let separator_keys = shared_submit || selection::separator_keys(&plan);
-        sources.swift(separator_keys, "swift/Separator");
+        sources.swift(separator_keys, "accessibility/Separator");
         let disclosures = reloadable || selection::disclosures(&plan);
         sources.swift(disclosures, "swift/Disclosure");
         sources.swift(disclosures && hooks.field, "swift/HiddenEditor");
@@ -1095,13 +1103,22 @@ fn build_at(
         hooks.fields_acceptance =
             development && matches!(app, "apple-fields" | "phase-field-composition");
         sources.swift(hooks.field_keys, "keyboard/FieldKeys");
+        sources.swift(
+            hooks.field_keys && hooks.key_releases,
+            "keyboard/KeyRelease",
+        );
         let key_canvas = canvas_config.is_some_and(|config| config.key_canvas);
         // A development host for a canvas links the key route only for an app that hears keys.
         let key_surface = hooks.field_keys && (key_canvas || enabled(selection::key_box));
         sources.swift(key_surface, "keyboard/KeySurface");
+        if separator_keys {
+            registry += selection::separator_base(key_surface);
+        }
         sources.swift(key_canvas, "keyboard/KeyCanvas");
         sources.focus(key_surface);
-        sources.swift(hooks.hover, "swift/Hover");
+        sources.swift(hooks.hover, "hover/Hover");
+        let hover_event = reloadable || plan.takes_event_record(exact_plan::EventKind::Hover, 1);
+        sources.swift(hooks.hover && hover_event, "hover/HoverBox");
         let character = reloadable || plan.names_character();
         swift_link::context_sources(&mut sources, &hooks, character, own.is_tier2());
         sources.swift(hooks.fields_acceptance, "tool/tests/fields/Checks");
@@ -1193,6 +1210,10 @@ fn build_at(
         hooks.prepare_background(&identifier, &manifest, &plan, app_bytecode.as_deref())?;
         hooks.select_image_readers(&plan, reloadable);
         keyboard_host = hooks.keyboard_host();
+        sources.swift(
+            keyboard_host && enabled(selection::keyboard_drag),
+            "keyboard/KeyboardDrag",
+        );
         hooks.select_editors(search && origin.is_none(), keyboard_host, &mut sources);
         let chrome = flags.nav_chrome;
         let menus = own.config.bar_menus && hooks.alerts;
@@ -1315,6 +1336,8 @@ fn build_at(
         let appliers = ["Applier", "ApplierTake", "ApplierApply", "Snapshot"];
         sources.group("swift", &appliers);
         sources.push(root().join("apple/scene/SceneReads.swift"));
+        hooks.attach_window_sources(&mut sources);
+        link_moments(&out, &mut sources).map_err(|e| e.to_string())?;
         if simulator_dev && own.packages.selected() && !own.packages.can_reuse_host() && !hooks.sdui
         {
             cache = out.parent().map(Path::to_owned);
@@ -1322,7 +1345,6 @@ fn build_at(
         }
         #[cfg(test)]
         if let BuildAction::ListSwift(_, linked) = action {
-            hooks.attach_window_sources(&mut sources);
             own.mark(&mut sources);
             linked.record(&sources, &hooks, &flags, &own)?;
             return Ok(None);
@@ -1343,7 +1365,6 @@ fn build_at(
                 &mut sources,
             )?;
         }
-        hooks.attach_window_sources(&mut sources);
         hooks
     } else {
         sources.push(root().join("apple/swift/Reference.swift"));

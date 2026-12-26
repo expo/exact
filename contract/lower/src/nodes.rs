@@ -3,6 +3,10 @@
 use super::*;
 
 use crate::class::omitted_style_rows;
+use crate::state_looks::StateLooks;
+
+/// [`ElementStep::rows`] of a grouped list: its sections stand between it and its rows.
+const GROUPED: u8 = 3;
 
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
@@ -80,6 +84,8 @@ impl Lowerer<'_> {
         let grouped_row = self.sites.is_some() && placed_row;
         let omitted = self.without_inherited(attrs);
         let attrs = omitted.as_ref().unwrap_or(attrs);
+        let named = self.split_named(attrs, *instance);
+        let attrs = named.own.as_ref().unwrap_or(attrs);
         // Two layout refusals the compiler can make without measuring
         // (LLP 1017 P1c; the measured ones are bake's). Conservative:
         // only the case nothing on the path can bound is refused.
@@ -101,7 +107,7 @@ impl Lowerer<'_> {
             sheet.retain(|a| grouped::shadow::part(std::slice::from_ref(a)).is_none());
         }
         let attrs = unmarked.as_ref().unwrap_or(attrs);
-        // A `delete=` no list row expanded does nothing (`lower-delete-row`).
+        // A `delete=` that nothing expanded does nothing (`lower-delete-row`).
         let kept = swipe_rows::stray(attrs);
         let attrs = kept.as_ref().unwrap_or(attrs);
         // The props the tag's package declares, written on the tag, are the
@@ -311,11 +317,15 @@ impl Lowerer<'_> {
             (*span, *instance),
         )?;
         decorations::check_field(tag, expanded)?;
+        let in_text = matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"));
         if let Some(atoms) = atoms::check_field(tag, expanded)? {
             if let Some(sites) = &mut self.sites {
                 sites.atoms.get_or_insert(atoms);
                 if !expanded.iter().any(|a| a.name == "atomFaces") {
                     sites.undrawn_atoms.get_or_insert(atoms);
+                }
+                if in_text || tag == "textarea" {
+                    sites.apple_atoms.get_or_insert(atoms);
                 }
             }
         }
@@ -373,7 +383,6 @@ impl Lowerer<'_> {
             self.note_transform(&a.value, a.span);
         }
         self.check_svg(tag, parent_tag, expanded)?;
-        let in_text = matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"));
         let vertical =
             shorthands::check_writing_mode(expanded, tag == "text" && !in_text && !in_svg)?;
         if vertical.is_some() {
@@ -455,7 +464,9 @@ impl Lowerer<'_> {
         let authored_children = children;
         let children: &[Node] = face.as_deref().unwrap_or(authored_children.as_slice());
         controls::check_nesting(tag, parent_tag, *span)?;
-        controls::check_search_results(tag, parent_tag, expanded)?;
+        search::check_results(tag, parent_tag, expanded)?;
+        search::check_placement(tag, self.in_header, expanded)?;
+        search::check_scopes(tag, self.in_header, expanded)?;
         controls::check_neutral_value(kind, expanded)?;
         controls::check_link_interactions(tag, t.node_type, expanded)?;
         crate::tables::check(tag, parent_tag, self.in_dl_group, expanded, children, *span)?;
@@ -507,7 +518,20 @@ impl Lowerer<'_> {
         let cells = cells::rows(tag, expanded, children, grouped_list);
         // A cell's row is no state part's target (LLP 1121 D8).
         // @ref LLP 1116.020 D1 — a cell's `delete=`, its swipe.
-        let swiped = cells.then(|| swipe_rows::cells(children)).flatten();
+        // A grouped list's section, and the column that holds the section's rows.
+        let holds_rows = self.row_depth == GROUPED || self.row_depth == 2 && tag == "column";
+        let swiped = if !children.iter().any(swipe_rows::says) {
+            None
+        } else if cells {
+            Some(swipe_rows::in_swipes(children, &swipe_rows::cell))
+        } else if !holds_rows && cells::cards(tag, expanded) {
+            let class =
+                |attrs: &[Attr], fixed: &[_]| Some(self.class_rows_over(attrs, fixed).ok()??.1);
+            let card = |node: &Node| swipe_rows::card(node, &class);
+            Some(swipe_rows::in_swipes(children, &card))
+        } else {
+            None
+        };
         // A row list is a flex item of its column like any carousel;
         // CSS's own fix keeps its spacers' extent from widening that
         // column: `min-width: 0`, unless the author set one (LLP 1070
@@ -603,20 +627,28 @@ impl Lowerer<'_> {
         } else {
             None
         };
+        let run = t.node_type == NodeType::Text
+            && parent_tag
+                .and_then(tags::tag)
+                .is_some_and(|p| p.node_type == NodeType::Text);
+        let from_around = self.child_looks(
+            tag,
+            &named,
+            (parent, arm),
+            *instance,
+            (target, run),
+            scope,
+            locals,
+        )?;
         let has_state_part = expanded
             .iter()
             .any(|a| contract_syntax::state::state_of(&a.name).is_some());
-        if has_state_part
-            && parent_tag
-                .and_then(tags::tag)
-                .is_some_and(|p| p.node_type == NodeType::Text)
-            && t.node_type == NodeType::Text
-        {
+        if run && (has_state_part || !named.rows.is_empty()) {
             let host = |a: &&Attr| {
                 contract_syntax::state::state_of(&a.name)
                     .is_some_and(|(s, _)| matches!(s, "active" | "hover" | "focus-visible"))
             };
-            if let Some(a) = expanded.iter().find(host) {
+            if let Some(a) = expanded.iter().chain(&named.rows).find(host) {
                 return err(
                     "lower-state-target",
                     "a state part on a run inside a paragraph: a run's press, hover and focus are its paragraph's; put the part on the paragraph or make the run a box",
@@ -858,7 +890,7 @@ impl Lowerer<'_> {
                 }
                 None => a,
             };
-            if let Some(e) = crate::handlers::unheard_toggle(tag, expanded, a) {
+            if let Some(e) = crate::handlers::unheard_toggle(tag, expanded, a, self.in_header) {
                 self.errors.push(e);
                 continue;
             }
@@ -1092,236 +1124,27 @@ impl Lowerer<'_> {
             );
         }
         if t.node_type.is_text_leaf() {
-            // Regions have no node of their own: a `for`, `if` or `match`
-            // among a paragraph's runs produces only its runs (LLP 1011.002
-            // D1). An image in the text is the paragraph's own child, never
-            // a run's: its box is placed in the paragraph.
-            fn run(c: &Node, images: bool) -> bool {
-                match c {
-                    Node::Element { tag, .. } => {
-                        matches!(tag.as_str(), "text" | "strong" | "em" | "time")
-                            || images && tag == "image"
-                    }
-                    Node::Use { .. } | Node::Children { .. } => false,
-                    region => region.children().all(|c| run(c, images)),
-                }
-            }
-            // A `text` that holds runs, not a string or a `time` value.
-            let paragraph = !in_text
-                && tags::paragraph(tag)
-                && positional.is_empty()
-                && !expanded.iter().any(|a| a.name == "text");
-            // Columns lay a paragraph's lines out apart, which an image's
-            // place is not read from (LLP 1011.002, "Not built").
-            fn has_image(c: &Node) -> bool {
-                match c {
-                    Node::Element { tag, .. } => tag == "image",
-                    Node::Use { .. } | Node::Children { .. } => false,
-                    region => region.children().any(has_image),
-                }
-            }
-            let columns = vertical.or_else(|| {
-                expanded.iter().find(|a| {
-                    matches!(a.name.as_str(), "columns" | "column-count" | "column-width")
-                })
-            });
-            if let Some(a) = columns.filter(|_| children.iter().any(has_image)) {
-                if a.name == "writing-mode" {
-                    return err(
-                        "lower-attr-tag",
-                        "Move the inline `image` outside the `text` or remove `writing-mode`.",
-                        a.span,
-                    );
-                }
-                return err(
-                    "lower-attr-tag",
-                    format!(
-                        "`{}`: a multi-column `text` holds no `image` in its text",
-                        a.name
-                    ),
-                    a.span,
-                );
-            }
-            if let Some(bad) = children.iter().find(|c| !run(c, paragraph)) {
-                return err(
-                    "lower-leaf-children",
-                    if paragraph {
-                        "a text paragraph holds `text`, `strong`, `em` or `time` runs and `image`s"
-                    } else {
-                        "this holds `text`, `strong`, `em` or `time` runs; an `image` is the child of a `text` paragraph that holds runs alone"
-                    },
-                    bad.span(),
-                );
-            }
+            text_children::check(tag, positional, expanded, vertical, children)?;
         }
-        if let Some(styles) = &mut self.text_styles {
-            let mut style = warnings::TextStyle {
-                native: native_font,
-                parent_horizontal_flex: self.parent_horizontal_flex,
-                font: expanded
-                    .iter()
-                    .rev()
-                    .find(|a| matches!(a.name.as_str(), "font" | "font-size"))
-                    .cloned(),
-                layout: expanded
-                    .iter()
-                    .filter(|a| {
-                        matches!(
-                            a.name.as_str(),
-                            "width"
-                                | "min-width"
-                                | "max-width"
-                                | "display"
-                                | "position"
-                                | "flex"
-                                | "flex-direction"
-                                | "flex-basis"
-                                | "flex-grow"
-                                | "popover"
-                        )
-                    })
-                    .cloned()
-                    .collect(),
-            };
-            styles
-                .entry((*span, *instance, tag.clone()))
-                .and_modify(|known| {
-                    // A shared slot can have different parents but the same own style.
-                    if let Some(previous) = known.as_mut() {
-                        if previous.parent_horizontal_flex != style.parent_horizontal_flex {
-                            previous.parent_horizontal_flex = None;
-                            style.parent_horizontal_flex = None;
-                        }
-                    }
-                    if known.as_ref() != Some(&style) {
-                        *known = None;
-                    }
-                })
-                .or_insert(Some(style));
-        }
-        // @ref LLP 1121 D8 — its host-known states' looks, each row lowered
-        // as the node's own literal rows are (before the node is made: a
-        // refusal leaves no node behind).
-        let (mut look_rows, mut look_sites, mut look_omissions) =
-            (Vec::new(), Vec::new(), Vec::new());
-        for (state, attrs) in states.as_ref().map_or(&[][..], |s| s.looks.as_slice()) {
-            let mut bindings = Vec::new();
-            // Each row's origin, for the map: its part's place, the class's
-            // (by its span, as a base row's: a rewrite moves rows across
-            // `class_len`, never their spans) or the node's.
-            let mut origins = Vec::new();
-            let named = match state.as_str() {
-                "hover" => "hover",
-                _ => "focus-visible",
-            };
-            for a in attrs {
-                if capture_omissions && self.inherited_attr(a) {
-                    look_omissions.extend(omitted_style_rows(a));
-                }
-                let (mut handlers, mut surface) = (Vec::new(), None);
-                self.attr(
-                    tag,
-                    None,
-                    (a, attrs),
-                    scope,
-                    locals,
-                    &mut bindings,
-                    &mut handlers,
-                    &mut surface,
-                    None,
-                    &font,
-                )?;
-                if self.sites.is_none() {
-                    continue;
-                }
-                let of = match &class_label {
-                    Some(label) if class_spans.contains(&a.span) => {
-                        Origin::Class(label.clone(), None)
-                    }
-                    _ => Origin::Own(None),
-                };
-                origins.resize(
-                    bindings.len(),
-                    Origin::State {
-                        of: Box::new(of),
-                        state: named,
-                        span: a.span,
-                    },
-                );
-            }
-            if bindings.is_empty() {
-                continue;
-            }
-            if self.sites.is_some() {
-                look_sites.push((named, sites::style_rows(&bindings, &origins)));
-            }
-            let state = match state.as_str() {
-                "hover" => 1,
-                _ => 2,
-            };
-            look_rows.push((state, bindings));
-        }
-        // Synthesize navigation IR props from declarative `routes` when not authored explicitly (LLP 1212 D2/D3).
-        let is_first_root = parent_tag.is_none() && arm.is_none() && order == 0;
-        let has_prop = |rows: &[BindingsRow], prop: exact_kernel_style::PropId| {
-            rows.iter()
-                .any(|b| b.kind == BindingKind::Prop && b.id == prop as u16)
-        };
-        if is_first_root {
-            if let Some(meta) = self.declared_routes.clone() {
-                if !has_prop(&bindings, exact_kernel_style::PropId::NavigationKey) {
-                    let key_expr = routes::top_id_expr(&meta.slot, *span);
-                    let key_code = self.expr_code(&key_expr, scope, locals)?;
-                    bindings.push(prop_row(
-                        exact_kernel_style::PropId::NavigationKey,
-                        key_code,
-                        IMPLIED,
-                    ));
-                }
-                if !has_prop(&bindings, exact_kernel_style::PropId::NavigationBack) {
-                    let back_code = self.b.constant(&Value::str(&meta.back));
-                    bindings.push(prop_row(
-                        exact_kernel_style::PropId::NavigationBack,
-                        back_code,
-                        IMPLIED,
-                    ));
-                }
-                if let Some(origins) = &mut origins {
-                    origins.resize(bindings.len(), Origin::Tag);
-                }
-            }
-        } else if let Some(entry_var) = self.route_entry_var.as_deref() {
-            let nav_exprs = self.declared_routes.as_ref().map(|meta| {
-                let arm_name = self.route_arm_name.as_deref();
-                (
-                    routes::entry_id_expr(entry_var, *span),
-                    meta.scroll_expr(entry_var, arm_name, *span),
-                )
-            });
-            if let Some((key_expr, scroll_expr)) = nav_exprs {
-                if !has_prop(&bindings, exact_kernel_style::PropId::NavigationKey) {
-                    let key_code = self.expr_code(&key_expr, scope, locals)?;
-                    bindings.push(prop_row(
-                        exact_kernel_style::PropId::NavigationKey,
-                        key_code,
-                        IMPLIED,
-                    ));
-                }
-                if let Some(scroll_expr) = scroll_expr {
-                    if !has_prop(&bindings, exact_kernel_style::PropId::NavigationScroll) {
-                        let scroll_code = self.expr_code(&scroll_expr, scope, locals)?;
-                        bindings.push(prop_row(
-                            exact_kernel_style::PropId::NavigationScroll,
-                            scroll_code,
-                            IMPLIED,
-                        ));
-                    }
-                }
-                if let Some(origins) = &mut origins {
-                    origins.resize(bindings.len(), Origin::Tag);
-                }
-            }
-        }
+        self.record_text_style(tag, native_font, expanded, *span, *instance);
+        // Before the node is made: a refusal leaves no node behind.
+        let looks = states.as_ref().map_or(&[][..], |s| s.looks.as_slice());
+        let class = class_label.as_deref().map(|label| (label, &class_spans));
+        let StateLooks {
+            rows: mut look_rows,
+            sites: look_sites,
+            omissions: mut look_omissions,
+        } = self.state_looks(tag, looks, class, scope, locals, &font)?;
+        look_rows.extend(from_around);
+        let first_root = parent_tag.is_none() && arm.is_none() && order == 0;
+        self.bind_navigation(
+            first_root,
+            *span,
+            scope,
+            locals,
+            &mut bindings,
+            &mut origins,
+        )?;
         let group = if tag == "fieldset" {
             self.group_scope(children, scope, arm, *span, &mut bindings, &mut origins)?
         } else {
@@ -1407,6 +1230,14 @@ impl Lowerer<'_> {
                 });
             }
         }
+        if !named.rows.is_empty() {
+            if let Some(sites) = &mut self.sites {
+                sites
+                    .pressed_children
+                    .extend(child_looks::pressed(&named.rows));
+            }
+            self.name_children(id, *instance, named.rows);
+        }
         let children = if let Some(actions) = actions {
             std::borrow::Cow::Owned(actions)
         } else if let Some(sections) = sections {
@@ -1454,7 +1285,7 @@ impl Lowerer<'_> {
             // A row that says `delete=` is its swipe's `scroll` (swipe_rows.rs):
             // the author's row is the scroll's content, a row still.
             rows: if grouped_list {
-                3
+                GROUPED
             } else if cells
                 || self.row_depth == 1 && expanded.iter().any(|a| a.name == "swipeTrailing")
             {

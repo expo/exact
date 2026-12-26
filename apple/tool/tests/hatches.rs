@@ -213,7 +213,7 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
         .find(prompt_anchor)
         .expect("prompt field restore hooks in Applier.swift");
     let prompt_end = applier_src[prompt_start..]
-        .find("\n#endif\nprivate func closeMaterialHost")
+        .find("\n#endif\n@inline(__always) func syncBoxShadowTransformHook")
         .expect("end of prompt field restore hooks in Applier.swift")
         + prompt_start
         + 8;

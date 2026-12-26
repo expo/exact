@@ -287,6 +287,10 @@ pub(crate) struct State<E: Engine> {
     scripted: BTreeSet<Ticket>,
     /// Calls that were ever in `scripted`.
     waited: BTreeSet<Ticket>,
+    /// The numbers of the requests that `app.ts` waits for.
+    requests: BTreeSet<u64>,
+    /// The unanswered calls of the session actor: the epoch each was asked in, and its source.
+    actor_calls: BTreeMap<Ticket, (u64, String)>,
     asking: Option<replies::Asking>,
     /// The session was rebuilt, so the functions of `app.ts` that run belong to its past.
     pub(crate) restarted: bool,
@@ -378,6 +382,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             withheld: BTreeSet::new(),
             scripted: BTreeSet::new(),
             waited: BTreeSet::new(),
+            requests: BTreeSet::new(),
+            actor_calls: BTreeMap::new(),
             asking: None,
             restarted: false,
             sends: Default::default(),

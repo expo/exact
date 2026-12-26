@@ -90,7 +90,11 @@ pub fn text_method(name: &str) -> Option<TextMethod> {
 pub fn appkit_command(name: &str) -> bool {
     matches!(
         name,
-        "hideWindow" | "setWindowOpacity" | "exitFullscreen" | PAGE_ZOOM_COMMAND
+        "hideWindow"
+            | "setWindowOpacity"
+            | "exitFullscreen"
+            | "requestFullscreen.window"
+            | PAGE_ZOOM_COMMAND
     )
 }
 
@@ -131,9 +135,9 @@ pub use queries::{
     dialog_commands_required, direct_dialog_commands_required, document_command,
     document_commands_required, frame_command, haptic_commands_required, has_app_sources,
     hears_paste, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
-    open_url_required, paste_html_required, root_font_command_required, share_html_required,
-    share_required, shares_stream, shares_streams, sounds_required, surface_resource_reads,
-    uses_range_frame, FRAME_EVENTS,
+    open_url_required, paste_html_required, root_font_command_required, route_sheets,
+    share_html_required, share_required, shares_stream, shares_streams, sounds_required,
+    surface_resource_reads, uses_range_frame, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -146,14 +150,14 @@ pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
 pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
-pub use runs::{any_run, pads_runs, run_binds};
+pub use runs::{any_run, pads_runs, run_binds, symbol_runs};
 pub use sites::literal_text;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, cuts_middle,
-    enclosing_row, file_inputs, follows_box_around, gaps_lines, handles, keyboard_dismissal,
-    mount_parents, needs_clips, needs_date_picker, needs_slider_text, needs_switch, needs_toggle,
-    node_bindings, permanent_title, plain_line, range_input, range_inputs, shrinks_one_line,
-    sizing_titles, BindingKey, Site,
+    disclosures, enclosing_row, file_inputs, follows_box_around, gaps_lines, handles,
+    hosts_spinbutton, keyboard_dismissal, mount_parents, needs_clips, needs_date_picker,
+    needs_slider_text, needs_switch, needs_toggle, node_bindings, own_spinbutton, permanent_title,
+    plain_line, range_input, range_inputs, shrinks_one_line, sizing_titles, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -810,7 +814,7 @@ impl Links {
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.compositionend"))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
-                .or_else(|| metadata(support::ATOM_PRESS && apple && key == "handlers.event.atompress"))
+                .or_else(|| metadata(support::ATOM_PRESS && (apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.atompress"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
                     "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror")))

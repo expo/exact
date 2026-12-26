@@ -5,7 +5,10 @@ use std::{env, fs, process};
 /// The questions about a plan, sorted, one a line.
 const QUERIES: &[&str] = &[
     "--has-accent-color",
+    "--has-access-actions",
     "--has-app-sources",
+    "--has-atom-faces",
+    "--has-atom-press",
     "--has-audio",
     "--has-backdrop-blur",
     "--has-background-playback=<app.json>",
@@ -19,8 +22,10 @@ const QUERIES: &[&str] = &[
     "--has-color-scheme",
     "--has-colour-roles",
     "--has-composition-end",
+    "--has-context-menus",
     "--has-date-picker",
     "--has-dialogs",
+    "--has-disclosures",
     "--has-field-commands",
     "--has-field-sizing",
     "--has-font-typography",
@@ -128,6 +133,8 @@ fn main() {
                         .unwrap_or_else(|e| fail(e))
                 }
                 "--has-media-artwork" => exact_core_link::plan_uses_media_artwork(&plan),
+                "--has-atom-faces" => exact_core_plan::atom_faces(&plan),
+                "--has-atom-press" => exact_core_plan::atom_press(&plan),
                 "--has-audio" => native_tables::uses_audio(&plan),
                 "--has-transforms" => exact_core_link::plan_uses_android_transforms(&plan),
                 "--has-gradients" => exact_core_link::plan_uses_gradient(&plan),
@@ -173,6 +180,7 @@ fn main() {
                 }
                 "--has-color-scheme" => exact_core_link::plan_uses_color_scheme(&plan),
                 "--has-caret-color" => bindings.iter().any(|b| b.is_style(StyleId::CaretColor)),
+                "--has-access-actions" => exact_core_plan::access_actions(&plan),
                 "--has-accent-color" => exact_core_link::plan_uses_accent_color(&plan),
                 "--has-head" => exact_core_link::plan_uses_head(&plan),
                 "--has-colour-roles" => exact_core_link::plan_uses_android_palette(&plan),
@@ -182,6 +190,7 @@ fn main() {
                 "--has-slider" => exact_core_plan::needs_slider(&plan),
                 "--has-sizing-titles" => exact_core_plan::sizing_titles(&plan),
                 "--has-date-picker" => exact_core_plan::needs_date_picker(&plan),
+                "--has-disclosures" => exact_core_plan::disclosures(&plan),
                 "--has-invokers" => native_tables::uses_invokers(&plan),
                 "--has-keyboard-dismissal" => exact_core_plan::keyboard_dismissal(&plan),
                 "--has-dialogs" => {
@@ -193,7 +202,13 @@ fn main() {
                     plan.router.is_some()
                         && bindings.iter().any(|b| b.is_prop(PropId::NavigationSource))
                 }
-                "--has-popover-anchor" => native_tables::popover_anchor(&plan),
+                "--has-context-menus" => exact_core_link::plan_uses_context_menus(&plan),
+                // A menu that a finger asks for opens at a point, as another opens at its anchor.
+                "--has-popover-anchor" => {
+                    native_tables::popover_anchor(&plan)
+                        || bindings.iter().any(|b| b.is_prop(PropId::ContextPopover))
+                            && bindings.iter().any(|b| b.is_prop(PropId::Popover))
+                }
                 "--has-popovers" => bindings.iter().any(|b| b.is_prop(PropId::Popover)),
                 "--has-composition-end" => exact_core_link::plan_uses_composition_end(&plan),
                 "--has-field-sizing" => exact_core_link::plan_uses_growing_textarea(&plan),

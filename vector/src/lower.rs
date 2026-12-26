@@ -16,6 +16,7 @@ use exact_svg_parse::{
 use crate::{record::*, Catalogue};
 
 mod gradient;
+mod motion;
 
 /// One `svg` lowered, with what the trial's checks need beside the record.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -34,6 +35,8 @@ pub struct Lowered {
     /// Gradients in the user space of the shapes they paint.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub gradients: Vec<Gradient>,
+    #[serde(skip)]
+    pub motions: Vec<Motion>,
 }
 
 /// What the build refuses, by name, with its fix.
@@ -154,6 +157,11 @@ fn live_length(ty: NodeType, id: StyleId) -> bool {
     }
 }
 
+/// Whether [`shape_wire`] can send an outline without area, which only a host with motion clears.
+pub(crate) fn keeps_flat_outlines(plan: &Plan) -> bool {
+    (0..plan.nodes.len() as u32).any(|site| has_bound_path(plan, site) && motion::may_move(plan, site))
+}
+
 /// A literal outline stays only in the shared catalogue.
 pub fn has_bound_path(plan: &Plan, site: u32) -> bool {
     let node = plan.node(NodesId(site));
@@ -237,6 +245,7 @@ struct Inherited {
     masked: bool,
     /// The references that paint the fill and the stroke. The shape holds `Current` in their place.
     gradients: [Option<u16>; 2],
+    motion: motion::PaintMotion,
 }
 
 impl Inherited {
@@ -261,6 +270,7 @@ impl Default for Inherited {
             clip_even_odd: false,
             masked: false,
             gradients: [None; 2],
+            motion: [None; 2],
         }
     }
 }
@@ -282,6 +292,7 @@ struct Scratch<'a> {
     /// Gradient references in reading order, and the nodes each paints.
     paints: Vec<(u32, StyleId, String)>,
     painted: Vec<(u16, u16)>,
+    motions: Vec<Motion>,
     node_ids: Vec<Option<String>>,
     /// Dedupes rows by (site, what).
     rows: HashMap<(u32, u8), u16>,
@@ -368,6 +379,7 @@ pub(crate) fn lower_catalogue_inner<'a, const META: bool>(
         l.scratch.refusals.clear();
         l.scratch.record = Record::default();
         l.scratch.node_ids.clear();
+        l.scratch.motions.clear();
         l.scratch.rows.clear();
         (l.scratch.node_limit_refused, l.scratch.row_limit_refused) = (false, false);
         let (test_id, size) = l.root(i);
@@ -375,7 +387,8 @@ pub(crate) fn lower_catalogue_inner<'a, const META: bool>(
         let clips = l.resolve_clips();
         if l.scratch.refusals.is_empty() {
             let (node_ids, record) = (std::mem::take(&mut l.scratch.node_ids), std::mem::take(&mut l.scratch.record));
-            out.push(Lowered { site: i, test_id, size, node_ids, record, clips, gradients });
+            let motions = std::mem::take(&mut l.scratch.motions);
+            out.push(Lowered { site: i, test_id, size, node_ids, record, clips, gradients, motions });
         } else {
             refusals.append(&mut l.scratch.refusals);
         }
@@ -541,7 +554,9 @@ impl<'a, const META: bool> Lowering<'a, META> {
             }
         }
         self.refuse_regions(site);
-        let inherited = self.paint(site, &b, &Inherited::default());
+        let mut inherited = self.paint(site, &b, &Inherited::default());
+        let list = self.transitions(site, NodeType::Svg, false);
+        inherited.motion = Self::paint_motion(&b, &list, [None; 2]);
         self.scratch.bindings_buf = b;
         let kids = slice_by_site(self.children, site, |&(p, _, _)| p);
         self.scratch.record.nodes.reserve(kids.len().min(u16::MAX as usize));
@@ -660,6 +675,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let radius = ty == NodeType::SvgCircle && take_metric(StyleId::R);
         let width = take_metric(StyleId::StrokeWidth);
         let alpha = take_metric(StyleId::StrokeOpacity);
+        let dash_offset = self.catalogue == Catalogue::Uikit && take_metric(StyleId::StrokeDashoffset);
         let (mut test_id, mut live_path, mut text) = (None, false, [None; 6]);
         for &(id, v) in &b.props {
             match PropId::from_wire(id) {
@@ -717,6 +733,9 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 }
                 continue;
             }
+            if s == StyleId::Transition {
+                continue;
+            }
             if definition && v == Value::Bound {
                 self.dynamic_style(site, s, "Write a literal inside the definition");
                 continue;
@@ -770,6 +789,11 @@ impl<'a, const META: bool> Lowering<'a, META> {
             lengths[GEOMETRY.iter().position(|&k| k == StyleId::R).unwrap()] = Some(1.0);
         }
         let mut paint = self.paint(site, &b, inherited);
+        let list = self.transitions(site, ty, definition);
+        paint.motion = Self::paint_motion(&b, &list, inherited.motion);
+        let outline_motion = self.outline_motion(site, ty, &b, radius, &list);
+        let dash_motion =
+            if dash_offset { motion::timing(&list, exact_motion::Property::StrokeDashoffset) } else { None };
         self.scratch.bindings_buf = b;
         let kids = slice_by_site(self.children, site, |&(p, _, _)| p);
         if container {
@@ -882,7 +906,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
             None => [None; 2],
         };
         let gradient = fill.is_some() || stroke.is_some();
-        if gradient && (live_path || radius) || stroke.is_some() && (width || alpha) {
+        if gradient && (live_path || radius) || stroke.is_some() && (width || alpha || dash_offset) {
             return self.refuse(
                 site,
                 "a gradient on bound geometry or a bound stroke",
@@ -904,20 +928,25 @@ impl<'a, const META: bool> Lowering<'a, META> {
             return;
         };
         let stroked = index + if split { 1 + u16::from(paint.shape.fill != Paint::None) } else { 0 };
+        let dashed = paint.strokes() && !paint.shape.dashes.is_empty();
         for (on, what) in [
             (live_path, Dynamic::Path(index)),
             (radius && !live_path, Dynamic::Radius(index)),
             (width, Dynamic::StrokeWidth(stroked)),
             (alpha, Dynamic::StrokeOpacity(stroked)),
+            (dashed && dash_offset, Dynamic::DashOffset(stroked)),
         ] {
             if on {
                 self.row(site, what);
             }
         }
+        self.moves(index, Moving::Outline, outline_motion);
+        self.moves(stroked, Moving::DashOffset, dash_motion.filter(|_| dashed));
         if META {
             self.scratch.node_ids.push(test_id);
         }
         if let Some(g) = geometry {
+            let moves = paint.motion;
             let shape = paint.into_shape(g);
             if split {
                 self.scratch.record.nodes.push(Node { parent, transform, opacity, shape: None });
@@ -925,19 +954,20 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 let outlined = Shape { fill: Paint::None, ..shape };
                 let parts = [
                     (filled.fill != Paint::None, filled, fill),
-                    (outlined.stroke != Paint::None || width || alpha, outlined, stroke),
+                    (outlined.stroke != Paint::None || width || alpha || dash_offset, outlined, stroke),
                 ];
                 for (_, shape, reference) in parts.into_iter().filter(|p| p.0) {
                     self.shape_node(
                         Node { parent: Some(index), transform: None, opacity: 1.0, shape: Some(shape) },
                         reference,
+                        moves,
                     );
                     if META {
                         self.scratch.node_ids.push(None);
                     }
                 }
             } else {
-                self.shape_node(Node { parent, transform, opacity, shape: Some(shape) }, fill.or(stroke));
+                self.shape_node(Node { parent, transform, opacity, shape: Some(shape) }, fill.or(stroke), moves);
             }
         } else {
             self.scratch.record.nodes.push(Node { parent, transform, opacity, shape: None });
@@ -947,10 +977,13 @@ impl<'a, const META: bool> Lowering<'a, META> {
         }
     }
 
-    fn shape_node(&mut self, node: Node, gradient: Option<u16>) {
-        let nodes = &mut self.scratch.record.nodes;
-        self.scratch.painted.extend(gradient.map(|g| (nodes.len() as u16, g)));
-        nodes.push(node);
+    fn shape_node(&mut self, node: Node, gradient: Option<u16>, moves: motion::PaintMotion) {
+        let index = self.scratch.record.nodes.len() as u16;
+        self.scratch.painted.extend(gradient.map(|g| (index, g)));
+        if let Some(shape) = &node.shape {
+            self.moves_paint(index, shape, moves);
+        }
+        self.scratch.record.nodes.push(node);
     }
 
     fn define(
@@ -1201,12 +1234,15 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 Seg::Move(at(PropId::X1), at(PropId::Y1)),
                 Seg::Line(at(PropId::X2), at(PropId::Y2)),
             ])),
-            _ => basic_shape(ty, len),
+            _ => basic_shape(ty, len, false),
         }
     }
 }
 
-fn basic_shape(ty: NodeType, len: impl Fn(StyleId) -> Option<f32>) -> Option<Geometry> {
+/// A shape without area draws nothing (SVG 2 §10). `flat` keeps the outline
+/// of one that a transition can open or close.
+fn basic_shape(ty: NodeType, len: impl Fn(StyleId) -> Option<f32>, flat: bool) -> Option<Geometry> {
+    let sized = |a: f32, b: f32| a > 0.0 && b > 0.0 || flat && a >= 0.0 && b >= 0.0;
     match ty {
         NodeType::SvgCircle | NodeType::SvgEllipse => {
             let (rx, ry) = if ty == NodeType::SvgCircle {
@@ -1216,7 +1252,7 @@ fn basic_shape(ty: NodeType, len: impl Fn(StyleId) -> Option<f32>) -> Option<Geo
                 let (a, b) = (len(StyleId::Rx), len(StyleId::Ry));
                 a.or(b).zip(b.or(a))?
             };
-            (rx > 0.0 && ry > 0.0).then(|| Geometry::Ellipse {
+            sized(rx, ry).then(|| Geometry::Ellipse {
                 cx: len(StyleId::Cx).unwrap_or(0.0),
                 cy: len(StyleId::Cy).unwrap_or(0.0),
                 rx,
@@ -1225,7 +1261,7 @@ fn basic_shape(ty: NodeType, len: impl Fn(StyleId) -> Option<f32>) -> Option<Geo
         }
         NodeType::SvgRect => {
             let (w, h) = (len(StyleId::Width).unwrap_or(0.0), len(StyleId::Height).unwrap_or(0.0));
-            if !(w > 0.0 && h > 0.0) {
+            if !sized(w, h) {
                 return None;
             }
             let (a, b) = (len(StyleId::Rx).filter(|v| *v >= 0.0), len(StyleId::Ry).filter(|v| *v >= 0.0));
@@ -1258,8 +1294,12 @@ pub fn shape_wire(plan: &Plan, site: u32, read: impl Fn(u16) -> Option<f32>) -> 
         }
         lengths[i] = Some(n);
     }
-    let geometry = basic_shape(ty, |s| lengths[GEOMETRY.iter().position(|&k| k == s)?])?;
-    let mut bytes = outline_header(geometry.wire_kind(), 24);
+    let len = |s| lengths[GEOMETRY.iter().position(|&k| k == s)?];
+    let moves = motion::may_move(plan, site);
+    let geometry = basic_shape(ty, len, moves)?;
+    // Kind 4 is a rect whose square corners are ones with radius zero, so that they can open.
+    let kind = geometry.wire_kind() + (moves && ty == NodeType::SvgRect) as u8;
+    let mut bytes = outline_header(kind, 24);
     geometry.write(&mut bytes);
     Some(bytes)
 }
@@ -1277,7 +1317,7 @@ pub const REFUSED: &[&str] = &[
     "markers",
     "nested svg",
     "foreignObject",
-    "animations and transitions",
+    "animations",
     "pathLength",
     "percentage lengths",
     "paint-order",

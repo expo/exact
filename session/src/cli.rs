@@ -102,6 +102,8 @@ pub struct TypeScriptInput<'a> {
     /// Given where the session has a store for `exact:secrets`. Elsewhere the build refuses
     /// the import.
     pub secrets: Option<ReservedSecrets>,
+    /// The sources that share the session actor.
+    pub actor: &'a [String],
 }
 
 /// The names `exact:secrets` cannot use.

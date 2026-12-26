@@ -150,7 +150,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   /*files{*/
   const files = new Map();
   function temporaryFile(blob) {
-    const path = `app:/tmp/${crypto.randomUUID()}`;
+    const path = `app:/tmp/${Math.random().toString(36).slice(2)}`;
     files.set(path, blob);
     return path;
   }

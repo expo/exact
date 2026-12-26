@@ -148,10 +148,14 @@ pub struct Sites {
     /// The `files=` of each share request and its literal file paths, keyed as `commands`, for
     /// hosts that share less.
     pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), (Span, Vec<Span>)>,
+    /// The rows that a press gives a named child, for the hosts that leave them out.
+    pub pressed_children: Vec<(Span, String)>,
     /// First node with inline atoms, for host admission.
     pub atoms: Option<Span>,
-    /// First node whose atoms no Apple host draws: those without `atomFaces`.
+    /// First node whose atoms no native host draws: those without `atomFaces`.
     pub undrawn_atoms: Option<Span>,
+    /// First node whose atoms no Android canvas draws: a `textarea`, or a `text` inside another.
+    pub apple_atoms: Option<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
     /// First drop that needs a host with section-local row positions.
@@ -595,8 +599,10 @@ impl Sites {
             split_read: None,
             form_width: None,
             share_files: Default::default(),
+            pressed_children: Vec::new(),
             atoms: None,
             undrawn_atoms: None,
+            apple_atoms: None,
             backdrop: None,
             section_reorder: None,
             textarea_dismissal: None,

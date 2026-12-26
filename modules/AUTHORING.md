@@ -603,8 +603,9 @@ module:
     command focus() once
 ```
 
-Write each member on one line. Only a list of arguments in parentheses can
-continue on the lines below.
+Declare types above `module:` and members below it. Write each member on
+one line. Only a list of arguments in parentheses can continue on the lines
+below.
 
 A declaration describes all the members the provider must implement.
 Keep helper functions private. Import a shared record with
@@ -1010,6 +1011,52 @@ to `read` changes the module interface and requires a new app build.
 
 Android, the web and Linux use their own [provider entries](#implement-the-same-member-on-each-host)
 with the same Contract. Linux supports required scalar arguments.
+
+## Give a module a server address
+
+A provider cannot read `app.json` or `.env`. Read the address in `app.ts`
+and pass it to the module as an argument. This works on the web, iOS,
+Android and macOS.
+
+List the setting in `app.json`, and write `LEDGER_URL=https://ledger.example`
+in the `.env` file beside it:
+
+```json
+{
+  "app": { "id": "org.example.ledger", "name": "Ledger" },
+  "env": ["LEDGER_URL"],
+  "modules": ["app-sources"],
+  "packages": ["local/ledger"]
+}
+```
+
+```ts
+export function server(): string {
+  return import.meta.env.LEDGER_URL ?? "";
+}
+```
+
+The operation in `modules/ledger/module.contract` takes the address:
+
+```text
+module:
+  read openBooks(server: string) -> string
+```
+
+```contract
+use openBooks from "local/ledger"
+
+component App:
+  resource address = server() as shape string
+  resource books = openBooks(server=address) when address != "" as shape string
+  view:
+    text books
+```
+
+Only the web reads `app-sources`. It runs `app.ts` as [trusted browser
+code](https://exact.expo.dev/docs/learn/typescript), which can read settings but
+cannot call the module, so call the module from Contract. The value ships
+with the app. Keep secrets out of it.
 
 ## Cancel a thumbnail read when its key changes
 
@@ -1859,11 +1906,12 @@ component App:
 
 ### Share one observation between a list and its count
 
-In a native app, resources that read a `latest-value` stream with the same
-arguments share one call of your provider. The list and the count below both ask
-for every bird, so Exact calls `observeDeck` once. A search gives the list a call
-of its own, and the count keeps the first one. The first call ends when neither
-reads it.
+Resources that read a `latest-value` stream with the same arguments share one
+call of your provider and take each value together. This holds on iOS, macOS,
+tvOS, Android, Windows and the web, and in `exact test`. Linux has no module
+streams. The list and the count below both ask for every bird, so Exact calls
+`observeDeck` once. A search gives the list a call of its own, and the count
+keeps the first one. The first call ends when neither reads it.
 
 Declare the stream in `modules/cards/module.contract`.
 
@@ -1967,19 +2015,16 @@ component App:
         text row
 ```
 
+- The list and the count never show different values of one call, and a
+  resource that waits for them to agree is not closed in between.
 - A resource that joins a running call shows its latest value at once.
 - An error reaches every resource that reads the call. `refresh` then opens a new
   call for the resource that you name.
 - While a call runs, `refresh` replaces it for every resource that reads it. The
   others keep their value until the new call answers.
-- A new value reaches every resource that reads the call in one update, so a
-  condition that compares `page.count` with `all.count` sees the same value in
-  both. If that update is refused, each resource takes the value on its own, and
-  only a resource that cannot take it fails.
 - A `lossless(n)` or `loss-tolerant(n)` stream is never shared.
-- On the web and in `exact test`, each resource has its own call. Two resources
-  take their values one after the other, so a condition that compares them can
-  briefly see different values.
+- In a test, one [`answer events`](https://github.com/expo/exact/blob/main/docs/site/pages/testing.md#answer-a-stream)
+  for either resource answers both.
 
 ### Rebuild the Swift adapter with the app
 

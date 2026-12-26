@@ -6,6 +6,9 @@ public class Path {
     public enum Direction { CW, CCW }
     public enum Op { DIFFERENCE, INTERSECT, UNION, XOR, REVERSE_DIFFERENCE }
 
+    public enum FillType { WINDING, EVEN_ODD }
+    public void setFillType(FillType type) {}
+
     public RectF lastRoundRect;
     public float[] lastRadii;
     public int moveCount;

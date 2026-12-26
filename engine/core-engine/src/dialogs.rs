@@ -223,6 +223,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_ref().expect("mounted dialog target");
         let live = |(node, g)| session.shown_target(&self.view.numbers, node, g).is_some();
         let scene = self.view.scene.snapshot();
+        // Its host knows whether the search of a header is open (LLP 1263.002 D1).
+        let is_search = |id| {
+            scene
+                .item(id)
+                .is_some_and(|item| item.node.kind == Kind::Field as u32)
+                && scene.row::<exact_scene::ChromeItem>(id).is_some()
+        };
         let is_sheet = |id| {
             cfg!(exact_host_appkit)
                 && matches!(scene.row::<exact_scene::Dialog>(id), Some((r, _)) if r.kind == 1)
@@ -240,6 +247,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let source = command.popover.and_then(|p| p.source);
             let pos = open.iter().position(|&(node, _)| node == id);
             match (command.action, pos) {
+                (Close, None) if is_search(id) => {}
                 (Close | Hide, None) => return false,
                 (Show, Some(i)) if open[i].1.is_none() || open[i].1 == source => return false,
                 (Show, Some(i)) => open[i].1 = source,
