@@ -2229,6 +2229,7 @@ grow = [
   [2, "A package view on iOS and macOS receives a prop that is one of several names."],
   [290, "An app draws a canvas in Rust with its own shaders on iOS and macOS, tests it without a GPU, and is told by name on the hosts that cannot draw it."],
   [8, "Back returns to a large title whose text size changed while it was on screen."],
+  [4, "A latest-value stream delivers while there are no display frames."],
   [418, "Send hardware keys to a focused canvas or box on iOS."],
   [16, "Show each route header and bottom toolbar in the bars of every iOS app."],
   [75, "Give each visit its own list selection."],
