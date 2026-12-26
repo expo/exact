@@ -66,6 +66,7 @@ library! {
     webkit_user_content_filter_unref(gpointer);
     webkit_user_content_manager_new() -> Obj;
     webkit_user_content_manager_add_filter(Obj, gpointer);
+    webkit_user_content_manager_remove_filter(Obj, gpointer);
     webkit_user_content_manager_add_script(Obj, gpointer);
     webkit_user_content_manager_register_script_message_handler(Obj, Text, Text) -> gboolean;
     webkit_user_content_manager_register_script_message_handler_with_reply(Obj, Text, Text) -> gboolean;
@@ -252,8 +253,8 @@ impl WebKit {
         )
     }
 
-    /// A content manager that applies a list of blocking rules.
-    pub async fn content(&self, rules: Bytes) -> Option<Object> {
+    /// A content manager that applies a list of blocking rules, and the list.
+    pub async fn content(&self, rules: Bytes) -> Option<(Object, Filter)> {
         let folder = tempfile::tempdir().ok()?;
         let path = folder.path().to_str()?;
         let store: Object = unsafe {
@@ -282,16 +283,19 @@ impl WebKit {
             },
         )
         .await?;
-        let content = self.open_content();
-        unsafe {
-            (self.webkit_user_content_manager_add_filter)(raw(&content), filter);
-            (self.webkit_user_content_filter_unref)(filter);
-        }
-        Some(content)
+        let filter = Filter(filter, self.webkit_user_content_filter_unref);
+        let content = unsafe { from_glib_full((self.webkit_user_content_manager_new)()) };
+        self.apply(&content, &filter, true);
+        Some((content, filter))
     }
 
-    pub fn open_content(&self) -> Object {
-        unsafe { from_glib_full((self.webkit_user_content_manager_new)()) }
+    /// Start or stop applying a list to what the pages of a content manager load.
+    pub fn apply(&self, content: &Object, filter: &Filter, on: bool) {
+        let change = match on {
+            true => self.webkit_user_content_manager_add_filter,
+            false => self.webkit_user_content_manager_remove_filter,
+        };
+        unsafe { change(raw(content), filter.0) }
     }
 
     /// Run a script at the start of the page, in a world of its own.
@@ -450,6 +454,15 @@ impl WebKit {
             );
             context
         }
+    }
+}
+
+/// A compiled list of blocking rules.
+pub struct Filter(gpointer, unsafe extern "C" fn(gpointer));
+
+impl Drop for Filter {
+    fn drop(&mut self) {
+        unsafe { (self.1)(self.0) }
     }
 }
 

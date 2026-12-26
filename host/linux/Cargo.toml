@@ -113,7 +113,7 @@ exact-data-actor-api = { path = "../../data/actor-api" }
 exact-vector = { path = "../../vector" }
 sha2 = "0.10"
 tempfile = "3"
-exact-linux-api = { path = "api", features = ["local-photos","account","script","query-clock","transfers","tray"] }
+exact-linux-api = { path = "api", features = ["local-photos","account","script","query-clock","transfers","tray","reader"] }
 contract = { path = "../../contract/cli" }
 png = "0.18"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "webp"]}
@@ -202,7 +202,7 @@ drag-trial = ["transfers"]
 glass-trial = ["desktop"]
 transfers = ["rustix/process", "dep:tempfile", "dep:scraper", "commands", "exact-linux-api/transfers", "drag-source"]
 # Pages in an `iframe`. WebKitGTK opens with the first one (LLP 1231.000 D20).
-reader = ["desktop", "exact-core-engine/document-reader", "dep:tempfile", "dep:libloading"]
+reader = ["desktop", "exact-linux-api/reader", "exact-core-engine/document-reader", "dep:tempfile", "dep:libloading"]
 guest-trial = ["reader", "dep:getrandom", "exact-linux-api/bundled-page"]
 page-activities = ["vulkan-canvas", "guest-trial", "exact-linux-api/page-activities"]
 world-trial = ["desktop"]

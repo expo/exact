@@ -36,6 +36,11 @@ fn check(handlers: &str) -> exact_plan::Plan {
 fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"org.example.notes","name":"Notes"}}"#,
+    )
+    .unwrap();
     fs::write(root.join("note.html"), "<p>Draft</p>").unwrap();
     let data = "data:text/html;charset=utf-8;base64,SGk=";
     for (handlers, files) in [
@@ -96,6 +101,8 @@ fn seeded_a_window_refuses_a_page_it_cannot_show() {
     }
     let web = "https://example.invalid/";
     refused(&frame(web, "allow-popups"), "with a web page needs");
+    // Without an id, two apps would share the cookies that their pages keep.
+    refused(&frame(web, "allow-same-origin"), "set app.id");
     for handler in ["message=received", "navigate=moved"] {
         let plan = check(&format!(r#""{web}" sandbox="allow-scripts" {handler}"#));
         refused(&plan, handler.split('=').next().unwrap());

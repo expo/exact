@@ -290,9 +290,9 @@ impl Tab {
     }
 }
 
-type Asked = Arc<Mutex<Vec<(String, bool)>>>;
+type Asked = Arc<Mutex<Vec<(String, String)>>>;
 
-/// Serve one page at every path and note each path with whether it came with the cookie.
+/// Serve one page at every path and note each path with the head of its request.
 fn server() -> (String, Asked) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let home = format!("http://{}", listener.local_addr().unwrap());
@@ -319,10 +319,14 @@ fn answer(mut stream: std::net::TcpStream, port: u16, seen: &Asked) {
     }
     let head = String::from_utf8_lossy(&head).into_owned();
     let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
+    let inner = match path.as_str() {
+        "/again" => format!("http://localhost:{port}/inner"),
+        _ => "about:blank".into(),
+    };
     let body = format!(
-        r#"<body style="margin:0"><style>a{{display:block;height:100px}}</style><a href="http://localhost:{port}/other">Out</a><a href="/next">Next</a><a href="file:///etc/hostname">File</a><script>document.body.dataset.ran = 1; if (location.pathname == "/leave") location = "http://localhost:{port}/left"</script>"#
+        r#"<body style="margin:0"><style>a{{display:block;height:100px}}</style><a href="http://localhost:{port}/other">Out</a><a href="/next">Next</a><a href="file:///etc/hostname">File</a><script>document.body.dataset.ran = 1; if (location.pathname == "/leave") location = "http://localhost:{port}/left"</script><button style="display:block;height:100px" onclick="location = 'http://localhost:{port}/left'">Leave</button><iframe hidden src="{inner}"></iframe>"#
     );
-    seen.lock().unwrap().push((path, head.contains("seen=1")));
+    seen.lock().unwrap().push((path, head));
     let length = body.len();
     let _ = write!(
         stream,
@@ -370,9 +374,31 @@ fn seeded_a_web_page_stays_at_its_address_and_in_its_sandbox() {
         until("a page with scripts", || leaves.loads() == 1).await;
         glib::timeout_future(Duration::from_millis(500)).await;
         assert_eq!(leaves.run(RAN).await, Some(1.));
+        press(&leaves, 350.).await;
+        glib::timeout_future(Duration::from_millis(500)).await;
         assert_eq!(leaves.address(), format!("{home}/leave"));
         assert_eq!(opened.borrow().len(), 1);
+        press(&leaves, 50.).await;
+        until("a link from a page with scripts", || {
+            opened.borrow().len() == 2
+        })
+        .await;
+        let went = |path: &str| asked.lock().unwrap().iter().any(|(at, _)| at == path);
+        assert!(!went("/left"), "the other site had a request");
         leaves.window.destroy();
+
+        let mut again = Tab::new(shared.clone(), &format!("{home}/again"), "allow-scripts");
+        for (loads, whole) in [(1, false), (2, true)] {
+            until("a page to load again", || again.loads() == loads).await;
+            again.mount.ask(Ask::Reload { whole });
+        }
+        until("the last load", || again.loads() == 3).await;
+        let heads = asked.lock().unwrap().clone();
+        let heads = heads.iter().filter(|(path, _)| path == "/again");
+        let past_caches = heads.map(|(_, head)| head.contains("Cache-Control: no-cache"));
+        assert_eq!(past_caches.collect::<Vec<_>>(), [false, false, true]);
+        assert!(went("/inner"), "a frame of a page shows another site");
+        again.window.destroy();
 
         // Only `allow-same-origin` keeps a cookie for the next start of the app.
         for (path, sandbox, start, kept) in [
@@ -386,7 +412,9 @@ fn seeded_a_web_page_stays_at_its_address_and_in_its_sandbox() {
             until(path, || tab.loads() == 1).await;
             glib::timeout_future(Duration::from_millis(1500)).await;
             let list = asked.lock().unwrap().clone();
-            assert!(list.contains(&(path.to_owned(), kept)), "{path}: {list:?}");
+            let sent = list.iter().find(|(at, _)| at == path);
+            let sent = sent.map(|(_, head)| head.contains("seen=1"));
+            assert_eq!(sent, Some(kept), "{path}: {list:?}");
             assert_eq!(folder.exists(), !sandbox.is_empty());
             tab.window.destroy();
         }

@@ -604,6 +604,9 @@ fn refuse(owner: &Weak<Load>) {
 }
 
 const RULE: &[u8] = br#"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^data:"},"action":{"type":"ignore-previous-rules"}}]"#;
+/// WebKit does not tell whether the page or a frame in it takes a step. This rule stops only the
+/// page, before its request.
+const LEAVING: &[u8] = br#"[{"trigger":{"url-filter":".*","resource-type":["document"],"load-context":["top-frame"]},"action":{"type":"block"}}]"#;
 const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'; script-src";
 
 async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()> {
@@ -614,7 +617,7 @@ async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()>
                 "{POLICY} {}",
                 if scripts { "'unsafe-inline'" } else { "'none'" }
             );
-            let content = webkit.content(glib::Bytes::from_static(RULE)).await?;
+            let content = webkit.content(glib::Bytes::from_static(RULE)).await?.0;
             if scripts {
                 listen(&webkit, &content, owner, "null", false)?;
             }
@@ -624,7 +627,7 @@ async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()>
                 ..Guest::new(network, &content, &policy)
             };
             let view = prepare(&webkit, owner, guest)?;
-            navigation(&webkit, &view, owner, "about:blank".into());
+            navigation(&webkit, &view, owner, "about:blank".into(), |_| ());
             // WebKit's hidden text input traps Tab even on a page with nothing to focus.
             view.set_can_focus(scripts);
             // Standards mode keeps body metrics independent of the old viewport.
@@ -637,7 +640,9 @@ async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()>
         }
         Page::Web(sandbox) => {
             let network = app.network(&webkit, has(&sandbox, "allow-same-origin"))?;
-            let content = webkit.open_content();
+            let rule = glib::Bytes::from_static(LEAVING);
+            let (content, leaving) = webkit.content(rule).await?;
+            webkit.apply(&content, &leaving, false);
             // The page gets the flags that the attribute gives a frame.
             let policy = format!("sandbox {sandbox}");
             let guest = Guest {
@@ -647,7 +652,10 @@ async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()>
             };
             let view = prepare(&webkit, owner, guest)?;
             let source = owner.upgrade()?.grant.source.clone();
-            navigation(&webkit, &view, owner, String::new());
+            let guard = webkit.clone();
+            navigation(&webkit, &view, owner, String::new(), move |leaves| {
+                guard.apply(&content, &leaving, leaves);
+            });
             webkit.load(&view, &source);
         }
         #[cfg(feature = "guest-trial")]
@@ -663,7 +671,7 @@ pub(super) fn check_process() -> Result<(), String> {
     gtk4::init().map_err(|e| e.to_string())?;
     let webkit = App::default().webkit()?;
     let probe = async {
-        let content = webkit.content(glib::Bytes::from_static(RULE)).await?;
+        let content = webkit.content(glib::Bytes::from_static(RULE)).await?.0;
         let network = webkit.network(None);
         let policy = format!("{POLICY} 'none'");
         let view = webkit.view(&Guest::new(&network, &content, &policy).properties(&webkit))?;
@@ -793,8 +801,14 @@ fn origin(address: &str) -> Option<String> {
 }
 
 /// The page stays at its own address. A link that the person presses opens in their browser when
-/// it leads elsewhere.
-fn navigation(webkit: &Rc<WebKit>, view: &Widget, owner: &Weak<Load>, expected: String) {
+/// it leads elsewhere. `leaving` hears before each other step whether it leaves the site.
+fn navigation(
+    webkit: &Rc<WebKit>,
+    view: &Widget,
+    owner: &Weak<Load>,
+    expected: String,
+    leaving: impl Fn(bool) + 'static,
+) {
     let first = Cell::new(true);
     let (webkit, owner) = (webkit.clone(), owner.clone());
     view.connect_local("decide-policy", false, move |values| {
@@ -846,6 +860,7 @@ fn navigation(webkit: &Rc<WebKit>, view: &Widget, owner: &Weak<Load>, expected: 
             (load.app.browse)(&step.address);
             return allow(false);
         }
+        leaving(!home(&step.address));
         let inside = web || step.address.starts_with("about:");
         allow(load.web() && kind == webkit::NAVIGATION && inside)
     });

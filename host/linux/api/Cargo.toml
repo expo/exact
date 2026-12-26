@@ -10,6 +10,7 @@ publish = false
 local-photos = ["dep:jpeg-decoder"]
 commands = []
 tray = ["commands", "exact-core-plan/kept-window"]
+reader = []
 transfers = ["commands"]
 activities = ["query-clock", "dep:exact-plan-analysis"]
 activity-queries = ["activities"]
@@ -55,3 +56,5 @@ sha2 = "0.10"
 
 [dev-dependencies]
 exact-linux-api = { path = ".", features = ["local-photos"] }
+contract = { path = "../../../contract/cli" }
+tempfile = "3"

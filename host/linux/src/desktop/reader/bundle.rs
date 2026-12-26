@@ -41,7 +41,7 @@ impl Bundle {
             r#"[{{"trigger":{{"url-filter":".*"}},"action":{{"type":"block"}}}},{{"trigger":{{"url-filter":"^{origin}/"}},"action":{{"type":"ignore-previous-rules"}}}}]"#
         );
         let rules = glib::Bytes::from_owned(rules.into_bytes());
-        let content = webkit.content(rules).await?;
+        let content = webkit.content(rules).await?.0;
         listen(&webkit, &content, owner, &origin, true)?;
         let network = webkit.network(None);
         let guest = Guest {
@@ -50,7 +50,7 @@ impl Bundle {
             ..Guest::new(&network, &content, POLICY)
         };
         let view = prepare(&webkit, owner, guest)?;
-        navigation(&webkit, &view, owner, url.clone());
+        navigation(&webkit, &view, owner, url.clone(), |_| ());
         let current = owner.clone();
         view.connect_local("close", false, move |_| {
             refuse(&current);

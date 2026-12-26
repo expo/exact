@@ -133,7 +133,7 @@ component App:
 - A page of the web needs an `https://` address. It runs scripts only with `allow-scripts`. Give the `iframe` a `height`.
 - `load` runs once each time the page has loaded.
 - A page of the web stays on its own site. A link that the person presses and that leads elsewhere opens in their browser. A page opens no window, saves no file and reads no file of the computer.
-- All pages of the app share one private session, which ends with the app. To keep the cookies and storage of a web page, write `sandbox="allow-scripts allow-same-origin"`.
+- All pages of the app share one private session, which ends with the app. To keep the cookies and storage of a web page, add `allow-same-origin` to its `sandbox` and set `app.id` in `app.json`.
 - Tab goes into the page and out of it. The wheel scrolls the app while the pointer is over a document that shows in full.
 
 The check refuses `navigate`, the other events that report where a page goes, and `close`. An app with a collection, an account, Rust packages or queries, live activities, `exactDelivery()`, signed updates, server regions or a game cannot have an `iframe` on Linux.

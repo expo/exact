@@ -293,7 +293,8 @@ fn describe_inner(
         payload,
         dev,
     };
-    if declared.is_none() && (app.provider(plan).submits() || plan.root_settings_required()) {
+    let saves = app.provider(plan).submits() || plan.root_settings_required();
+    if declared.is_none() && (saves || frames::keeps(plan)) {
         return Err("set app.id in app.json so that what this Linux app saves is its own".into());
     }
     app.images.documents = documents;
@@ -839,6 +840,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if kind == NodeType::WebView {
             if !page && !frames::shows(app) {
                 return Err(frames::REFUSAL.into());
+            }
+            if !page && cfg!(not(feature = "reader")) {
+                return Err(READER_REPAIR.into());
             }
             checked_bindings.extend(metadata::page_bindings(p, n));
             continue;

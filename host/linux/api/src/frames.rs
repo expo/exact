@@ -1,6 +1,7 @@
 //! What each `iframe` of a GTK window shows (LLP 1231.000 D20).
 use super::{App, Plan};
 use exact_core_link::reader::{self, Web};
+use exact_core_plan::{vocab::PropId, BindingKey};
 use exact_plan::EventKind::{Load, Message};
 use std::{collections::BTreeMap, path::Path};
 
@@ -12,6 +13,16 @@ const BYTES: usize = 4 * 1024 * 1024;
 /// Whether a plan has an `iframe`. Only some presenters link the code for it.
 pub fn iframe(plan: &Plan) -> bool {
     reader::selected(plan)
+}
+
+/// Whether a page keeps cookies and storage, which the folder of the app holds.
+pub(super) fn keeps(plan: &Plan) -> bool {
+    let mut sandboxes = plan
+        .bindings
+        .iter()
+        .filter(|b| b.is_prop(PropId::Sandbox))
+        .filter_map(|b| b.direct_text(plan));
+    sandboxes.any(|s| s.split_ascii_whitespace().any(|t| t == "allow-same-origin"))
 }
 
 pub(super) fn shows(app: &App) -> bool {
