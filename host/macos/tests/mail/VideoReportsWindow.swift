@@ -49,10 +49,14 @@ extension ExactMacAppDelegate {
     guard log().first == "play", log().dropFirst().allSatisfy(isTime) else {
       fatalError("a start: \(log())")
     }
-    // The person pauses with the system controls, which change the player itself.
+    // The person pauses with the system controls, which change the player itself. A stopped player
+    // can correct its time once more.
     player().pause()
-    until("a pause") { log().last == "pause" }
-    guard isTime(log().dropLast().last!) else { fatalError("no time before a pause: \(log())") }
+    until("a pause") { log().contains("pause") }
+    guard isTime(log().prefix { $0 != "pause" }.last!) else {
+      fatalError("no time before a pause: \(log())")
+    }
+    run(0.4)
     press("toggle")
     clear()
 
@@ -77,7 +81,8 @@ extension ExactMacAppDelegate {
     until("a second pass") { log().contains { (Double($0) ?? 9) < 2 } }
     guard log().allSatisfy(isTime) else { fatalError("a new loop: \(log())") }
     press("toggle")
-    until("a pause of a looping video") { log().last == "pause" }
+    until("a pause of a looping video") { log().contains("pause") }
+    run(0.4)
     clear()
 
     // The looper fails before the player has an item.
