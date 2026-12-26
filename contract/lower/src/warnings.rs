@@ -181,6 +181,7 @@ pub(crate) fn with_text_styles(
     out.extend(crate::swipe_rows::unplaced(
         &root.view,
         &checked.file.styles,
+        cx.shortcut_platform,
     ));
     // @ref LLP 1116.011 D2.1 — a RoundButton label of more than a word.
     out.extend(parts::round_button_label(checked));

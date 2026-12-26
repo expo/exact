@@ -411,6 +411,62 @@ fn a_destructive_button_in_a_repeated_row_asks_for_delete() {
     assert!(warned(&row("    for n in notes key=n.id\n      row\n        text n.title\n        dialog id=`ask-${n.id}` role=\"alertdialog\" aria-label=\"Delete?\"\n          button press=remove(n.id) destructive=true\n            text \"Delete\"\n        column popover=\"auto\" id=`menu-${n.id}` role=\"menu\"\n          button press=remove(n.id) destructive=true role=\"menuitem\"\n            text \"Delete\"")).is_empty());
 }
 
+/// The advice moves a button's press to the row's swipe. A button that also opens a
+/// confirmation would lose it, and a row that has a swipe already keeps its own.
+#[test]
+fn a_destructive_button_that_opens_a_confirmation_is_no_swipe() {
+    let list = |button: &str, row: &str| {
+        app(&format!(
+            "list listStyle=\"plain\" flex=1\n  section\n    for n in notes key=n.id\n      row{row}\n        text n.title\n        button press=remove(n.id) destructive=true {button}\n          text \"Delete\"\ndialog id=\"ask\" popover=\"auto\" role=\"alertdialog\" aria-label=\"Delete?\"\n  text \"Delete it?\"\n  button \"Delete\" commandfor=\"ask\" command=\"close\" press=remove(\"1\")"
+        ))
+    };
+    let hinted = |source: &str, host: Option<&str>| -> Vec<String> {
+        let path = std::path::Path::new("app.contract");
+        let report =
+            contract::CompileSession::new().check_path_source_for_target(path, source, host);
+        assert!(report.ok, "{:?}", report.diagnostics);
+        let found = report.diagnostics.into_iter();
+        found
+            .filter(|d| d.error.id == "lower-row-delete-button")
+            .map(|d| d.error.message)
+            .collect()
+    };
+    for button in [
+        "commandfor=\"ask\" command=\"show-modal\"",
+        "commandfor=\"ask\" command=\"toggle-popover\"",
+        "popovertarget=\"ask\"",
+    ] {
+        for host in [None, Some("ios"), Some("macos")] {
+            assert!(
+                hinted(&list(button, ""), host).is_empty(),
+                "{button} {host:?}"
+            );
+        }
+    }
+    for edge in ["swipeLeading", "swipeTrailing"] {
+        let row = format!(" id=`row-${{n.id}}` swipeContent=`row-${{n.id}}` {edge}=\"pin\"");
+        assert!(hinted(&list("", &row), Some("ios")).is_empty(), "{edge}");
+    }
+    // A host that refuses `delete=` gets no advice to write it, and one that draws the swipe
+    // hears about itself alone.
+    let plain = list("", "");
+    for host in ["web", "linux", "windows"] {
+        assert!(hinted(&plain, Some(host)).is_empty(), "{host}");
+    }
+    for (host, offer) in [
+        (None, "iOS, macOS and Android offer it"),
+        (Some("ios"), "iOS offers it"),
+        (Some("macos"), "macOS offers it"),
+        (Some("android"), "Android offers it"),
+    ] {
+        let found = hinted(&plain, host);
+        assert!(
+            found.len() == 1 && found[0].contains(&format!("on the row and {offer} as a swipe")),
+            "{host:?} {found:?}"
+        );
+    }
+}
+
 /// A `list` holding a `section` with no `appearance` is neither form, grouped
 /// or cells, and draws its rows as written: Duo Notes' list. Each form, an
 /// opt-out, a class that says `appearance`, a windowed list of section rows
