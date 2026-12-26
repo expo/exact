@@ -610,7 +610,7 @@ pub(super) fn host_defines(
     ]
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct SwiftFlags {
     pub scene_admission: bool,
     pub field_change: bool,
@@ -852,6 +852,7 @@ pub(super) fn compile_and_link(
             ctx.own.packages.background_calls,
             "background/BackgroundModules",
         );
+        sources.swift(ctx.own.module_tasks, "background/ModuleTasks");
         attach(clipboard::Adapter::Background {
             has_exact_modules: clipboard,
         })?;

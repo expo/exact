@@ -186,6 +186,8 @@ row_hooks! {
     pan_switch: bool = false,
     fieldset: bool = false,
     source_selection: bool = false,
+    /// A `select multiple` has a `change`.
+    choices: bool = false,
     /// A field sends the presses on its atoms.
     field_press: bool = false,
     retain_events: bool = false,
