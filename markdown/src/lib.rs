@@ -17,9 +17,10 @@
 //! and keep line endings; `~~` strikethrough (one tilde stays literal);
 //! inline links, autolinks, bare `http(s)` URLs; backslash escapes; fenced
 //! code outside quotes; `- * +` and `1.` `1)` lists with `[ ]` tasks; quotes
-//! by depth; rules; GFM pipe tables with the alignment row ignored; footnote
-//! references and one-paragraph definitions; figures. Not setext headings,
-//! indented code, reference links, HTML (inert text) or nested block trees.
+//! by depth; rules; GFM pipe tables with the alignment row ignored and `\|` a
+//! pipe everywhere in a cell; footnote references and one-paragraph
+//! definitions; figures. Not setext headings, indented code, reference links,
+//! HTML (inert text) or nested block trees.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -45,11 +46,11 @@ pub use block::{
 };
 pub use block_move::BlockMove;
 pub use edit::{edit, edit_ranges, Command, Edit};
-pub use pieces::{pieces, pieces_with, spoken, AtomPiece, Piece, Role};
+pub use pieces::{pieces, pieces_cell, pieces_with, spoken, AtomPiece, Piece, Role};
 pub use reply::{reply_runs, ReplyRun};
 pub use segment::{
-    embed, plain, plain_range, plain_with, segments, segments_with_fences, table_segments, video,
-    Embed, Provider, Segment,
+    embed, plain, plain_cell, plain_range, plain_with, segments, segments_with_fences,
+    table_segments, video, Embed, Provider, Segment,
 };
 pub use selection::{selection, selection_ranges, Selection};
 pub use style::{

@@ -110,6 +110,13 @@ pub(crate) fn fixed_slot(plan: &Plan, id: u32) -> bool {
 /// The value of a condition that never changes. It may read a derived value, which the plan makes of
 /// an enum argument.
 pub(crate) fn constant_condition(plan: &Plan, region: &exact_plan::RegionsRow) -> Option<bool> {
+    let when = region.kind == exact_plan::RegionKind::When;
+    Some(when.then(|| constant_arm(plan, region))?? == 0)
+}
+
+/// The arm that an `if` or a `match` always takes, when its subject never changes.
+pub(crate) fn constant_arm(plan: &Plan, region: &exact_plan::RegionsRow) -> Option<usize> {
+    use exact_plan::{RegionKind, Value};
     // In a shared component an input has only an empty placeholder for its value.
     fn reads_input(plan: &Plan, code: Code) -> bool {
         exact_plan::bytecode::instructions(plan.code(code)).any(|read| {
@@ -121,11 +128,12 @@ pub(crate) fn constant_condition(plan: &Plan, region: &exact_plan::RegionsRow) -
             })
         })
     }
-    if region.kind != exact_plan::RegionKind::When || reads_input(plan, region.subject) {
+    if region.kind == RegionKind::Each || reads_input(plan, region.subject) {
         return None;
     }
-    match constants::evaluate(plan, region.subject)? {
-        exact_plan::Value::Bool(yes) => Some(yes),
+    match (region.kind, constants::evaluate(plan, region.subject)?) {
+        (RegionKind::When, Value::Bool(yes)) => Some(usize::from(!yes)),
+        (RegionKind::Match, Value::Option(value)) => Some(usize::from(value.is_none())),
         _ => None,
     }
 }

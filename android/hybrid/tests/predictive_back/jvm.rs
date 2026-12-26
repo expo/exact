@@ -421,20 +421,28 @@ fn check_parity(jdk: &tools::Jdk, classpath: &std::ffi::OsStr, dir: &Path, cases
     );
 }
 
+/// Run a Kotlin test on changes that the engine sent.
 #[cfg(exact_native)]
-fn check_zoom(jdk: &tools::Jdk, classpath: &std::ffi::OsStr, dir: &Path) {
-    let changes = dir.join("route-zoom.bin");
-    fs::write(&changes, zoom::fixture()).unwrap();
+fn check_changes(
+    jdk: &tools::Jdk,
+    classpath: &std::ffi::OsStr,
+    dir: &Path,
+    test: &str,
+    changes: Vec<u8>,
+) {
+    let file = dir.join("changes.bin");
+    fs::write(&file, changes).unwrap();
     let out = jdk
         .command("java")
         .arg("-cp")
         .arg(classpath)
-        .args(["exact.android.RouteZoomTest".as_ref(), changes.as_os_str()])
+        .arg(format!("exact.android.{test}"))
+        .arg(&file)
         .output()
-        .expect("invoke RouteZoomTest");
+        .unwrap_or_else(|error| panic!("invoke {test}: {error}"));
     assert!(
         out.status.success(),
-        "RouteZoomTest exited with {}\nstderr: {}",
+        "{test} exited with {}\nstderr: {}",
         out.status,
         tools::diagnostic(&out.stderr)
     );
@@ -1034,7 +1042,8 @@ for f in "$java_dir"/*.kt; do
     case "$base" in
         LayoutPanStub.kt|ChildOrderStub.kt|ExactSymbolStub.kt|ImageStoreStub.kt|ImageEventsStub.kt|ImageSizesStub.kt|\
         Tier2HostStub.kt|DeadlineWakeStub.kt|ExactVideoHostStub.kt|ExactFontRegistryStub.kt|\
-        ExactDialogHostStub.kt|ExactPredictiveBackStub.kt|LayoutMotionStub.kt|RouteZoomStub.kt)
+        ExactDialogHostStub.kt|ExactPredictiveBackStub.kt|LayoutMotionStub.kt|RouteZoomStub.kt|\
+        SharedElementsStub.kt)
             continue
             ;;
     esac
@@ -1044,6 +1053,7 @@ full_sources+=(
     "$java_dir/pan/LayoutPan.kt"
     "$java_dir/layout/LayoutMotion.kt"
     "$java_dir/motion/RouteZoom.kt"
+    "$java_dir/motion/SharedElements.kt"
     "$java_dir/clock/DeadlineWake.kt"
     "$java_dir/media/MediaSource.kt"
     "$java_dir/order/ChildOrder.kt"
@@ -1061,7 +1071,7 @@ full_sources+=(
 for f in "$java_dir/predictiveback/"*.kt "$java_dir/images/"*.kt "$java_dir/tier2/"*.kt; do
     full_sources+=("$f")
 done
-full_sources+=("$hybrid_root/tests/jvm/PredictiveBackTest.kt" "$hybrid_root/tests/jvm/RouteZoomTest.kt")
+full_sources+=("$hybrid_root/tests/jvm/PredictiveBackTest.kt" "$hybrid_root/tests/jvm/RouteZoomTest.kt" "$hybrid_root/tests/jvm/SharedElementsTest.kt")
 run_kotlinc "$stage/full-classes" "${full_sources[@]}"
 
 mkdir -p "$stage/jvm-stubs"
@@ -1072,6 +1082,12 @@ done < <(find "$hybrid_root/tests/jvm/stubs" -name '*.java' | sort)
 if [ "${#stub_java[@]}" -gt 0 ]; then
     javac -source 17 -target 17 -cp "$android_jar" -d "$stage/jvm-stubs" "${stub_java[@]}"
 fi
+
+mkdir -p "$stage/flight-stubs"
+javac -source 17 -target 17 -cp "$android_jar" -d "$stage/flight-stubs" \
+    "$hybrid_root/tests/jvm/flight/LayoutNative.java" \
+    "$hybrid_root/tests/jvm/nv_stubs/android/view/Choreographer.java" \
+    "$hybrid_root/tests/jvm/gesture_stubs/android/animation/"*.java
 "#;
 
     let compiler = kotlinc();
@@ -1102,5 +1118,24 @@ fi
     .unwrap();
     check_parity(&jdk, &classpath, stage.path(), &parity_cases);
     #[cfg(exact_native)]
-    check_zoom(&jdk, &classpath, stage.path());
+    {
+        check_changes(
+            &jdk,
+            &classpath,
+            stage.path(),
+            "RouteZoomTest",
+            zoom::fixture(),
+        );
+        let stubs = stage.path().join("flight-stubs").into_os_string();
+        let paths =
+            [stubs, classpath].map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>());
+        let classpath = std::env::join_paths(paths.concat()).unwrap();
+        check_changes(
+            &jdk,
+            &classpath,
+            stage.path(),
+            "SharedElementsTest",
+            flight::fixture(),
+        );
+    }
 }

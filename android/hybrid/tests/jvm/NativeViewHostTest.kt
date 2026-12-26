@@ -294,10 +294,10 @@ object NativeViewHostTest {
 
     private fun testNativeEventsWireOrdinals(expectedOrdinals: List<Int>) {
         val log = ArrayList<Pair<Int, String>>()
-        var lastSize = 0f to 0f
+        val sizes = ArrayList<Triple<Float, Float, Float?>>()
         val events = ExactNativeEvents(
             emit = { kind, value -> log.add(kind to value) },
-            onIntrinsicSize = { w, h -> lastSize = w to h },
+            onIntrinsicSize = { w, h, baseline -> sizes.add(Triple(w, h, baseline)) },
         )
         events.press()
         events.focus()
@@ -309,12 +309,17 @@ object NativeViewHostTest {
         events.load()
         events.message("hello")
         events.submit()
+        events.intrinsicSize(120f, 48f, 30f)
         events.intrinsicSize(120f, 48f)
 
         val expectedPayloads = listOf("", "", "", "Enter", "", "", "v2", "", "hello", "")
         val expected = expectedOrdinals.zip(expectedPayloads)
         requireEquals(expected, log, "wire ordinals match exact_scene::NativeEvent")
-        requireEquals(120f to 48f, lastSize, "intrinsic size callback")
+        requireEquals(
+            listOf(Triple(120f, 48f, 30f), Triple(120f, 48f, null)),
+            sizes,
+            "intrinsic size and first baseline callback",
+        )
     }
 
     private fun testGeometryInertDisabledHiddenTransformsAndSheetOverride() {

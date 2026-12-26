@@ -64,7 +64,7 @@ pub(super) struct Control {
     pub description: String,
     pub meta: exact_core_engine::TerminalNodeMeta,
     pub motion: Option<Box<motion::Motion>>,
-    /// A box inside moves, and can leave this one without being cut off.
+    /// What moves inside can leave this box without being cut off.
     pub spills: bool,
     pub menu: Option<Box<layers::Command>>,
     #[cfg(all(feature = "commands", feature = "origin"))]
@@ -86,6 +86,7 @@ pub(super) struct Control {
     pub modal: bool,
     pub font: Option<f32>,
     pub ink: Option<u32>,
+    pub language: exact_schema::Language,
     pub style: Option<exact_scene::TextStyle>,
 }
 
@@ -141,6 +142,8 @@ pub(super) struct Frame {
     pub asks: Vec<(u32, crate::host::asks::Ask)>,
     pub title: Option<String>,
     pub url: String,
+    /// The visits of the page and of the dialog over it.
+    pub visits: [u64; 2],
     pub live: Vec<(Target, bool, String)>,
     // None retains the presented ground. One native-endian RGB24 word fills the viewport.
     pub background: Option<Background>,
@@ -596,6 +599,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     parts,
                     folded: disclosure::folded(scene),
                     url: surface.engine.url(),
+                    visits: [visits.page, active],
                     title: if read_only {
                         Some("Settings won’t be saved in this window".into())
                     } else {

@@ -347,7 +347,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 refused_layout += 1;
                 c.refused_layout = true;
             }
-        } else if words && host != UIKit && key == "style.press_haptic" {
+        } else if words && !apple && key == "style.press_haptic" {
             c.check_press_target = code::selected_press_cue::<SELECT>(p, &b, links.property_mask);
         } else if let Some(rule) = rule {
             match scan.literal(&code_at(b.expr)) {
@@ -621,6 +621,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         .native
         .filter(|t| host == AdmissionHost::Portable && t.desktop_audio);
     let has_drag_start = lookup("handlers.event.scrolldragstart").is_some();
+    let has_drag_end = lookup("handlers.event.scrolldragend").is_some();
     let has_refresh = lookup("handlers.event.refresh").is_some();
     #[cfg(not(exact_core_no_std))]
     let android_motion = styled
@@ -852,6 +853,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 }
                 E::Scrolldragstart if has_drag_start && !is_refresh_owner(n.node_type) => {
                     Some("handlers.scrolldragstart-target")
+                }
+                E::Scrolldragend if has_drag_end && !is_refresh_owner(n.node_type) => {
+                    Some("handlers.scrolldragend-target")
                 }
                 E::Refresh if has_refresh && !is_refresh_owner(n.node_type) => {
                     Some("handlers.refresh-target")

@@ -3,8 +3,9 @@
 use exact_core_engine::{ParagraphFacts, TerminalNodeMeta};
 use exact_scene::{
     text::{AxisOffer, Measurement, Paragraph, ResolvedStyle, StyledPlatform, WhiteSpace},
-    Metrics,
+    Metrics, TextLanguage,
 };
+use exact_schema::Language;
 use pangocairo::pango::{self, prelude::FontMapExt};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -27,6 +28,7 @@ pub(crate) struct Run {
     italic: bool,
     pub decoration: u8,
     pub ink: Option<u32>,
+    language: Language,
 }
 
 impl Run {
@@ -109,6 +111,11 @@ impl Run {
         }
         if f.numeric != 0 {
             add(pango::AttrFontFeatures::new("tnum=1").into());
+        }
+        // Pango reads an unspecified language from the process locale.
+        if self.language != Language::default() {
+            let language = pango::Language::from_string(self.language.tag());
+            add(pango::AttrLanguage::new(&language).into());
         }
         if self.decoration & 1 != 0 {
             add(pango::AttrInt::new_underline(pango::Underline::Single).into());
@@ -304,6 +311,7 @@ impl Measurer {
                     ..Default::default()
                 },
                 italic: s.font_style as u8 != 0,
+                language: s.language,
                 ..Default::default()
             }
             .apply(&attrs, start);
@@ -356,7 +364,19 @@ impl Measurer {
     }
 }
 
-pub(crate) fn from_meta(m: &TerminalNodeMeta, end: u32, ink: Option<u32>) -> Run {
+/// The language a text inherits.
+pub(crate) fn language(scene: &exact_scene::Snapshot, node: u32) -> Language {
+    scene
+        .row::<TextLanguage>(node)
+        .map_or_else(Language::default, |(_, tag)| Language::parse(tag))
+}
+
+pub(crate) fn from_meta(
+    m: &TerminalNodeMeta,
+    end: u32,
+    ink: Option<u32>,
+    language: Language,
+) -> Run {
     let mut face = m.paragraph.unwrap_or_default();
     if m.semantic_tag.as_deref() == Some("strong") && face.weight == 0 {
         face.weight = 700;
@@ -367,6 +387,7 @@ pub(crate) fn from_meta(m: &TerminalNodeMeta, end: u32, ink: Option<u32>) -> Run
         italic: m.font_slant != 0 || m.semantic_tag.as_deref() == Some("em"),
         decoration: m.text_decoration_line,
         ink,
+        language,
     }
 }
 

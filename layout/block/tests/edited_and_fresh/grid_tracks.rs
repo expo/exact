@@ -161,6 +161,35 @@ fn a_box_as_wide_as_its_longest_word_does_not_hold_its_column() {
     }
 }
 
+/// A column of 80 reaches into the padding of a grid of 60, as the box in its first item cannot be
+/// narrower. Once it can, the column is 60 wide, as in Chromium. The second item needs no more,
+/// though its text is 120 wide in one line.
+#[test]
+fn a_column_as_wide_as_a_box_that_shrank_fits_the_grid_again() {
+    let mut s = BoxStyle {
+        size: [px(60.), LengthValue::Auto],
+        padding: [px(20.); 4],
+        ..style(Display::Grid)
+    };
+    s.grid.columns = vec![GridTrackSize::Auto];
+    s.grid.rows = vec![GridTrackSize::Length(px(48.)); 4];
+    let least = BoxStyle {
+        min_size: [px(80.), LengthValue::Auto],
+        ..style(Display::Block)
+    };
+    let given = |width| sized(px(width), LengthValue::Auto);
+    // One line of the first box is still 80 wide after the first edit, and 40 after the second.
+    for (before, after) in [(least, style(Display::Block)), (given(80.), given(40.))] {
+        let first = node(style(Display::Block), vec![text(before, 2)]);
+        let mut items = vec![first];
+        items.extend([3, 1, 1].map(|words| text(style(Display::Block), words)));
+        let (tree, edits) = (node(s.clone(), items), [Edit::Style(2, after)]);
+        assert_fresh(tree.clone(), &edits);
+        let boxes = turns(&ConstraintSpace::default(), &tree, &edits, Lay::Edited).0;
+        assert_eq!([0, 1].map(|n| boxes[n][3].2.width), [units(80), units(60)]);
+    }
+}
+
 /// `align-content` puts space before the first row and between the rows, so an edited row
 /// alone in its row starts where the browsers have it, not at the edge or a gap from the next.
 #[test]

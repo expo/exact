@@ -882,6 +882,14 @@ pub fn keyboard_dismissal(p: &Plan) -> bool {
             .any(|b| b.is_prop(PropId::KeyboardDismissMode))
 }
 
+/// Whether a scroller hears a finger begin or end a drag of it.
+pub fn scroll_drags(p: &Plan) -> bool {
+    use exact_plan::EventKind::{Scrolldragend, Scrolldragstart};
+    p.handlers
+        .iter()
+        .any(|h| matches!(h.event, Scrolldragstart | Scrolldragend))
+}
+
 /// The canvases and boxes that take keys: each has `tabindex` and `keydown`.
 pub fn key_surfaces(p: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
     crate::native_tables::listeners(p, EventKind::Key)

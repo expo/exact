@@ -679,9 +679,11 @@ fn a_disabled_press_cue_needs_no_presenter() {
             + r#"      text "Open diary" href="/" -exact-press-haptic="selection"
 "#;
         std::fs::write(&entry, active).unwrap();
-        let (code, report) = run(&["check", "ios"]);
-        assert_eq!(code, 0, "{report}");
-        for host in ["--strict", "android", "macos"] {
+        for host in ["ios", "macos"] {
+            let (code, report) = run(&["check", host]);
+            assert_eq!(code, 0, "{report}");
+        }
+        for host in ["--strict", "android"] {
             let (code, report) = run(&["check", host]);
             assert_eq!(code, 1, "{report}");
             let finding = &report["findings"][0];

@@ -91,7 +91,7 @@ component Search:
 
 The screens of a stack share the `outlet`. Here the outermost element of each one has `position="absolute"` and `inset=0`, so it fills the box around the `outlet`. A screen without them starts where the screen below it started, and is as tall as its content.
 
-This app passes `exact check` on the web, iOS, macOS and Android. For Linux, remove `split width=320 minWidth=700 empty=NoMessage` and the route's `modal`.
+This app passes `exact check` on the web, iOS, macOS, Android and Linux. For Windows, remove `empty=NoMessage`.
 
 `follow` replaces an open message at the top of the stack, so `back(nav)` returns to the list. The browser keeps its own history. After you follow links to two messages, the browser's Back button returns to the first message.
 
@@ -428,7 +428,7 @@ Below `minWidth`, the app shows one screen at a time, and the message opens on t
 - The split needs a route line. A list and a detail in one window do not split by themselves.
 - The detail must be a route indented under the split route, and not a `modal` one (`route-split-leaf`).
 - A split can hold one more split, for three columns.
-- Linux refuses `empty`.
+- Windows refuses `empty`.
 
 A page can change its own column while the split is open. In a hand-written stack, give the list's pane a computed `navigationSplit`:
 
@@ -446,7 +446,7 @@ column navigationKey=`${e.id}` navigationSplit=pane:
 
 The columns move at once, and the URL stays the same. Each visit to the list has its own value. `splitCollapsed` does not change when a page hides its column.
 
-`navigationSplit="split"` on the first pane of a hand-written stack means the same as the route line. Without a split route, `navigationSplit=320`, with a number, splits only the published web page, from 900 pixels. iOS, macOS and Android ignore it, and Linux refuses it.
+`navigationSplit="split"` on the first pane of a hand-written stack means the same as the route line. Without a split route, `navigationSplit=320`, with a number, splits only the published web page, from 900 pixels. iOS, macOS and Android ignore it, and Linux and Windows refuse it.
 
 ## Sheets
 
@@ -477,7 +477,7 @@ Otherwise it shows as a full page, so include a way back such as Cancel. For exa
 - An action uses `open` to show the modal route together with a parent page that was not on the screen.
 - A guard redirects to the modal route, and no page that was on the screen is left under it.
 
-On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. Keep `navigationDetent` for dialogs and popovers. On a route, iOS, macOS, Android and Linux refuse it.
+On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. Keep `navigationDetent` for dialogs and popovers. On a route, iOS, macOS, Android, Linux and Windows refuse it.
 
 Three other route options change the presentation.
 
@@ -486,6 +486,23 @@ Three other route options change the presentation.
 - `inspector` is a column at the trailing edge, beside the page it belongs to. macOS and iOS 26 or later show the column when that page is the second column of a `split` and the window has room. Everywhere else the route is a sheet, as with `modal`. Nest it under the route of that page.
 
 [Recipe: edit in a sheet](../../@main/contract/reference/docs/recipes/edit-sheet.md) fills a form from a row and saves it.
+
+### Let a page ask for a sheet
+
+In a stack that you write with `for e in stack(nav)`, a page whose route line has no `modal` can still open as a sheet on iOS and macOS. Set `navigationPresentation` to `"modal"` on the page's outer element, the one with `navigationKey`. The value can be computed for each visit:
+
+```text
+main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+  for e in stack(nav) key=e.id:
+    column navigationKey=`${e.id}` navigationPresentation=(e.name == "add" ? "modal" : "") background-color="-exact-background" position="absolute" inset=0:
+```
+
+- With an empty value, a page whose route line has no `modal` opens as an ordinary pushed screen.
+- On iOS, macOS and Android, a computed value works only inside a navigation root: put `navigationKey` on the app's outer root element, or `navigationBack` on an enclosing element. Outside one, the page opens in place.
+- The value can read state or `exactViewport()`. An open page then changes its presentation when the value changes.
+- On Android the page covers the whole window, as a `modal` route without `detents` does. For a sheet with heights there, write `modal` and `detents` on the route line.
+- In a browser, a computed `"modal"` makes the page a modal dialog with the size that you give it, not a sheet. The page below stays visible behind it, so set a `background-color`. For a sheet in the browser, write `modal` on the route line and leave out `navigationPresentation`.
+- Linux and Windows refuse the attribute.
 
 ### Return a choice from a sheet
 

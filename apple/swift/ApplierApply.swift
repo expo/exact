@@ -1027,7 +1027,7 @@ extension SessionView {
         : n.flags & SceneFlag.scrolls != 0
           ? PlatformScroll.self
           : (n.kind == SceneKind.box.rawValue ? PlatformBox.self : PlatformLabel.self)
-      if n.kind == SceneKind.canvas.rawValue { type = canvasViewType() ?? type }
+      if n.kind == SceneKind.canvas.rawValue { type = canvasViewType(id) ?? type }
       if n.kind == SceneKind.video.rawValue { type = videoViewType(self, id) ?? type }
       if n.kind == SceneKind.nativeview.rawValue { type = nativeViewType(self) ?? type }
       if n.kind == SceneKind.text.rawValue { type = tier2TextViewType(id) ?? type }

@@ -225,3 +225,41 @@ fn mac_layout_transition_selects_among_closed_durations() {
         );
     }
 }
+
+#[test]
+fn a_press_links_only_the_look_and_cues_that_its_plan_has() {
+    let config = MacosAppConfig::defaults_for("Press");
+    for (row, command, [look, press, action]) in [
+        ("", "", [false; 3]),
+        (
+            " -exact-press-opacity=1 -exact-press-haptic=\"none\"",
+            "",
+            [false; 3],
+        ),
+        (" -exact-press-opacity=0.5", "", [true, false, false]),
+        (
+            " -exact-press-haptic=\"selection\"",
+            "",
+            [false, true, false],
+        ),
+        ("", "    haptic(\"success\")\n", [false, false, true]),
+    ] {
+        let source = format!(
+            "component App:\n  state n = 0\n  action add:\n    n = n + 1\n{command}  view:\n    button \"Add\" press=add{row}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let (header, swift) = emit_links(&select_for_plan(&plan, &config, true));
+        for (part, linked) in [
+            ("CABasicAnimation(keyPath: path)", look),
+            ("enum MotionPressFlag", look),
+            ("HapticFeedback.press(host, event)", press),
+            // The scene of an app without a cue on an element has no such row.
+            ("ExactScenePressCue", press),
+            ("let takeHapticCommands = ", action),
+            ("enum HapticCue", press || action),
+        ] {
+            assert_eq!(swift.contains(part), linked, "{part} for {source}");
+        }
+        assert_eq!(header.contains("take_haptics("), action, "{source}");
+    }
+}

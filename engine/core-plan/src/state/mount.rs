@@ -265,6 +265,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     let mut state = State {
         #[cfg(not(exact_core_no_std))]
         settings: admitted.settings.clone(),
+        #[cfg(not(exact_core_no_std))]
+        layout_reads: LayoutReads::of(used),
         #[cfg(not(exact_core_product))]
         sent: admitted
             .development
@@ -596,9 +598,12 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         }
         // Phase 2: enforce route guards (Allow / Hold / Redirect) before router-dependent work.
         let (_, link) = state.routing().ok_or("link the guarded router")?;
-        let writes =
-            (link.operations.guards)(p, &state, &changes, &state.settled_guard_resources, true)
-                .ok_or("route guard redirect refused at boot")?;
+        // A server renders no tab beside the page that a guard refuses, but answers with the redirect.
+        state.settled.clean = (!links.mounts_scene()).then(BTreeSet::new);
+        let mut settled = state.settled.clone();
+        let writes = (link.operations.guards)(p, &state, &changes, &mut settled, true)
+            .ok_or("route guard redirect refused at boot")?;
+        state.settled = settled;
         for (index, value) in writes.slots.into_iter().flatten() {
             state
                 .graph

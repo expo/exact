@@ -17,7 +17,7 @@ pub(super) fn selection_actions(
     host: Option<&str>,
 ) -> Result<(), contract_lower::LowerError> {
     use contract_syntax::{Expr, Node};
-    let edits_plain_text = |tag: &str, attrs: &[contract_syntax::Attr]| {
+    let edits_plain_text = |tag: &str, words: &[Expr], attrs: &[contract_syntax::Attr]| {
         let kind = attrs.iter().rev().find(|a| a.name == "type");
         contract_syntax::edits_text(contract_syntax::payload_control(tag, attrs))
             && kind.is_none_or(|a| {
@@ -26,19 +26,26 @@ pub(super) fn selection_actions(
             })
             && (attrs.iter().rev().find(|a| a.name == "multiple"))
                 .is_none_or(|a| matches!(a.value, Expr::Bool(false, _)))
+            && !(words.iter()).any(|word| contract_syntax::is_input_multiple(tag, word))
     };
     for component in &file.components {
         let root = component.view.as_slice();
         for siblings in std::iter::once(root).chain(Node::walk(root).flat_map(Node::child_lists)) {
             let mut editor = None;
             for node in siblings {
-                let Node::Element { tag, attrs, .. } = node else {
+                let Node::Element {
+                    tag,
+                    positional,
+                    attrs,
+                    ..
+                } = node
+                else {
                     editor = None;
                     continue;
                 };
                 let menu = word(attrs, "-exact-menu").filter(|_| tag == "button");
                 let Some(menu) = menu.filter(|menu| contract_syntax::selection_menu(menu)) else {
-                    editor = word(attrs, "id").filter(|_| edits_plain_text(tag, attrs));
+                    editor = word(attrs, "id").filter(|_| edits_plain_text(tag, positional, attrs));
                     continue;
                 };
                 let fix = if !matches!(host, None | Some("ios" | "macos")) {

@@ -13,8 +13,8 @@ use std::sync::Arc;
 struct Tap;
 impl HostEvent for Tap {
     fn input(&self) -> Option<surface::Input<'_>> {
-        let (phase, at) = (Phase::Down, [0.0; 2]);
-        Some(surface::Input::Pointer(Pointer { phase, at }))
+        let pointer = Pointer::new(Phase::Down, [0.0; 2]);
+        Some(surface::Input::Pointer(pointer))
     }
 }
 

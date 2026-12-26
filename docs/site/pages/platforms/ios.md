@@ -132,9 +132,9 @@ component App:
 - A link opens its address. A button runs its action. If the button's page is covered, or the app has to start, the app opens that page first.
 - After a new start, the title finds the button again. Put a count that changes in the second text.
 - A `disabled` button is not listed.
-- An app with collections lists no rows, and `exact check ios` refuses `icon` there.
+- An app with collections lists no rows, and `exact check ios` refuses `icon` there. If the collection keeps records [for each account](../sign-in.md#keep-records-per-account), `exact check macos` refuses it too.
 
-On macOS the same rows are in the menu of the Dock.
+On macOS the rows are in the menu of the Dock, where a `disabled` button stays listed but cannot be chosen.
 
 For rows that are there before the first launch, list them in `app.json`. Each opens the path in `url`:
 
