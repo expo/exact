@@ -25,6 +25,8 @@ private func drawExitShadows<T: UIView>(
 final class MotionHost: NSObject {
   private struct PressState {
     var row: ExactScenePressFeedback
+    // The control whose press the row shows: the node itself, or one around it.
+    let owner: UInt32
     weak var control: UIControl?
     var isPressed: Bool = false
   }
@@ -146,6 +148,11 @@ final class MotionHost: NSObject {
       syncKeyframes(id, on: session)
       syncPress(id, on: session)
     }
+    // A control can get another view while the children that it names stay as they are.
+    for (id, state) in pressStates
+    where state.owner != id && touched.contains(state.owner) && !touched.contains(id) {
+      syncPress(id, on: session)
+    }
     timelines.sync(self, session)
   }
 
@@ -187,7 +194,7 @@ final class MotionHost: NSObject {
       guard let press = pressStates[id] else { continue }
       if press.isPressed {
         applyPressVisual(id, row: press.row, pressed: true, animated: false, on: session)
-      } else if let layer = press.control?.layer {
+      } else if let layer = session.views[id]?.layer {
         if press.row.flags & MotionPressFlag.hasScale != 0 {
           cancelStalePressTransform(id, layer: layer, target: layer.transform, on: session)
         }
@@ -438,11 +445,8 @@ final class MotionHost: NSObject {
   func resetRecycled(_ id: UInt32, _ view: UIView, on session: SessionView) {
     self.session = session
     timelines.remove(id)
-    let old = pressStates.removeValue(forKey: id)?.control
-    old?.removeTarget(self, action: nil, for: .allEvents)
-    if let control = view as? UIControl, control !== old {
-      control.removeTarget(self, action: nil, for: .allEvents)
-    }
+    unhook(pressStates.removeValue(forKey: id)?.control)
+    (view as? UIControl)?.removeTarget(self, action: nil, for: .allEvents)
     let paintLayer = paintLayerFor(id, on: session)
     let siblings = keyframePaint(paintLayer, session, id)
     clearPress(id, view.layer, paintLayer, on: session)
@@ -489,7 +493,7 @@ final class MotionHost: NSObject {
 
     // An explicit press animation masks model updates. Let a moving channel take
     // over while a stationary one finishes its press curve.
-    if let press, let layer = press.control?.layer, let session {
+    if let press, let session, let layer = session.views[id]?.layer {
       if press.row.flags & MotionPressFlag.hasScale != 0,
         !CATransform3DEqualToTransform(layer.transform, matrix)
       {
@@ -510,11 +514,13 @@ final class MotionHost: NSObject {
       retirePress(id, departing: false, on: session)
       return
     }
-    let control = session.views[id] as? UIControl
+    let above = { (node: UInt32) in UInt32(exactly: snapshot.parent(node)) }
+    var owner = id
+    for _ in 0..<(row.flags >> MotionPressFlag.upShift) { owner = above(owner) ?? owner }
+    let control = session.views[owner] as? UIControl
     let previous = pressStates[id]
     let same = previous?.control === control
     if !same {
-      previous?.control?.removeTarget(self, action: nil, for: .allEvents)
       control?.addTarget(
         self, action: #selector(handlePressDown), for: [.touchDown, .touchDragEnter])
       control?.addTarget(
@@ -523,9 +529,13 @@ final class MotionHost: NSObject {
     }
     let enabled = control?.isEnabled == true && control?.isUserInteractionEnabled == true
     let held = same && previous?.isPressed == true
-    pressStates[id] = PressState(row: row, control: control, isPressed: held && enabled)
-    if held, var released = previous?.row {
-      if enabled {
+    pressStates[id] = PressState(
+      row: row, owner: owner, control: control, isPressed: held && enabled)
+    if !same { unhook(previous?.control) }
+    // A child keeps its view, and so its pressed look, when its control gets another.
+    let kept = owner != id && previous?.isPressed == true
+    if held || kept, var released = previous?.row {
+      if held && enabled {
         released.flags &=
           ~row.flags
           & (MotionPressFlag.hasOpacity | MotionPressFlag.hasScale | MotionPressFlag.hasBg)
@@ -533,16 +543,25 @@ final class MotionHost: NSObject {
       if released.flags != 0 {
         applyPressVisual(id, row: released, pressed: false, animated: false, on: session)
       }
-      if enabled { applyPressVisual(id, row: row, pressed: true, animated: false, on: session) }
-    } else if enabled, let control,
-      control.layer.animation(forKey: "exact.press.transform") != nil
-        || control.layer.animation(forKey: "exact.press.opacity") != nil
+      if held && enabled {
+        applyPressVisual(id, row: row, pressed: true, animated: false, on: session)
+      }
+    } else if enabled, let view = session.views[id],
+      view.layer.animation(forKey: "exact.press.transform") != nil
+        || view.layer.animation(forKey: "exact.press.opacity") != nil
     {
       inheritPressRelease(
-        from: control.layer, to: independentLayer(paintLayerFor(id, on: session), beside: control),
+        from: view.layer, to: independentLayer(paintLayerFor(id, on: session), beside: view),
         shadows: outerShadowLayers(session, id)
       )
     }
+  }
+
+  /// Stop listening to a control that no row shows any more.
+  private func unhook(_ control: UIControl?) {
+    guard let control, !pressStates.values.contains(where: { $0.control === control })
+    else { return }
+    control.removeTarget(self, action: nil, for: .allEvents)
   }
 
   @objc private func handlePressDown(_ control: UIControl) {
@@ -554,13 +573,13 @@ final class MotionHost: NSObject {
   }
 
   private func setPressed(_ control: UIControl, _ pressed: Bool) {
-    let id = UInt32(truncatingIfNeeded: control.tag)
-    guard let session, var state = pressStates[id], state.control === control,
-      state.isPressed != pressed
-    else { return }
-    state.isPressed = pressed
-    pressStates[id] = state
-    applyPressVisual(id, row: state.row, pressed: pressed, animated: true, on: session)
+    let owner = UInt32(truncatingIfNeeded: control.tag)
+    guard let session else { return }
+    for (id, state) in pressStates
+    where state.owner == owner && state.control === control && state.isPressed != pressed {
+      pressStates[id]?.isPressed = pressed
+      applyPressVisual(id, row: state.row, pressed: pressed, animated: true, on: session)
+    }
   }
 
   private func flushElapsedEnterSpecs(
@@ -677,7 +696,7 @@ final class MotionHost: NSObject {
 
   private func retirePress(_ id: UInt32, departing: Bool, on session: SessionView) {
     guard let old = pressStates.removeValue(forKey: id) else { return }
-    old.control?.removeTarget(self, action: nil, for: .allEvents)
+    unhook(old.control)
     if departing { return }
     clearPress(id, session.views[id]?.layer, paintLayerFor(id, on: session), on: session)
     if old.isPressed {

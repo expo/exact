@@ -165,6 +165,7 @@ pub fn simulator_link_fields(
     [
         ("associatedDomains", "associated_domains_unlinked"),
         ("keychainGroups", "keychain_groups_unlinked"),
+        ("appGroups", "app_groups_unlinked"),
     ]
     .into_iter()
     .filter(|(key, _)| manifest.json["host"]["ios"][key].get(0).is_some())
@@ -852,6 +853,7 @@ pub fn module_supplies(reason: &NativeReason, local: bool, app_code: bool) -> bo
         "surface_not_linked"
         | "associated_domains_unlinked"
         | "keychain_groups_unlinked"
+        | "app_groups_unlinked"
         | "clipboard_writer_unlinked"
         | "core_engine_unsupported" => true,
         _ => false,

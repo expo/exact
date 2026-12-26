@@ -6,6 +6,7 @@ use crate::{
     CompileError, Origin, SourceMap,
 };
 use contract_syntax::Span;
+use exact_core_plan::clipboard_identity::{PACKAGE_ID as CLIPBOARD, WRITE_TEXT};
 use exact_kernel_style::PropId;
 use exact_module_schema::local;
 use exact_plan::{BindingKind, Opcode, Plan, StrId};
@@ -559,18 +560,42 @@ pub(crate) fn saved_entry_admission(
 }
 
 /// A saved action keeps a built-in command's opcode even when it has no module row.
-fn uses_clipboard_writer(plan: &Plan) -> bool {
-    plan.module_named("copyText").is_none()
-        && plan.actions.iter().any(|action| {
-            let code = plan.read_code(plan.code(action.body)).0;
-            exact_plan::bytecode::instructions(code)
-                .flatten()
-                .any(|op| {
-                    op.op == Opcode::Command
-                        && plan.strings.get(op.args[0] as usize).is_some()
-                        && plan.str(StrId(op.args[0] as u32)) == "copyText"
-                })
-        })
+fn uses_clipboard_writer(plan: &Plan, package: &str) -> bool {
+    if package != CLIPBOARD {
+        return false;
+    }
+    let Some(command) = exact_core_plan::builtin_clipboard_command(plan) else {
+        return false;
+    };
+    plan.actions.iter().any(|action| {
+        let code = plan.read_code(plan.code(action.body)).0;
+        exact_plan::bytecode::instructions(code)
+            .flatten()
+            .any(|op| {
+                op.op == Opcode::Command
+                    && plan
+                        .strings
+                        .get(op.args[0] as usize)
+                        .is_some_and(|name| name == command)
+            })
+    })
+}
+
+#[test]
+fn a_saved_copy_action_without_a_handler_needs_no_native_writer() {
+    let mut plan = crate::compile(
+        r#"component App:
+  action copy:
+    copyText("tea")
+  view:
+    button "Copy" press=copy
+"#,
+    )
+    .unwrap();
+    assert!(exact_core_plan::clipboard_writer_required(&plan));
+    plan.handlers.clear();
+    assert!(!exact_core_plan::clipboard_writer_required(&plan));
+    assert!(uses_clipboard_writer(&plan, CLIPBOARD));
 }
 
 fn encode_admission(
@@ -610,9 +635,7 @@ fn encode_admission(
                                 && plan.str(view.tag)
                                     == exact_module_schema::local::view_tag(&row.name, name)
                         }))
-                    || (row.name == "@exact/clipboard"
-                        && name == "writeText"
-                        && uses_clipboard_writer(plan))
+                    || (name == WRITE_TEXT && uses_clipboard_writer(plan, &row.name))
             });
         }
     }
@@ -1063,8 +1086,8 @@ fn saved_requirements(
         match admission_requirements(&mut declaration, row, &mut declarations) {
             Ok(requirements) => {
                 let mut operations = row.operations.clone();
-                if row.name == "@exact/clipboard" && uses_clipboard_writer(plan) {
-                    operations.insert("writeText".into());
+                if uses_clipboard_writer(plan, &row.name) {
+                    operations.insert(WRITE_TEXT.into());
                 }
                 let kind = declaration.json["kind"].as_str();
                 let interface = match kind {

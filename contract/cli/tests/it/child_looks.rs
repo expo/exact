@@ -260,7 +260,7 @@ fn a_host_without_it_names_the_press_and_shows_the_resting_style_of_the_rest() {
     );
     for (name, source, line, hosts) in [
         ("hover", row(FADE, "view#dot\n"), 0, &[][..]),
-        ("fade", fade, 10, &["ios", "android", "linux", "windows"]),
+        ("fade", fade, 10, &["linux", "windows"]),
         (
             "ink",
             ink,
@@ -286,10 +286,50 @@ fn a_host_without_it_names_the_press_and_shows_the_resting_style_of_the_rest() {
                 error.message.starts_with(&format!("`{target}` ")),
                 "{error}"
             );
-            // macOS takes the first row, so it names the second.
-            assert_eq!(error.span.line, line + u32::from(target == "macos"));
+            // A host that takes the first row names the second.
+            let some = matches!(target, "ios" | "android" | "macos");
+            assert_eq!(error.span.line, line + u32::from(some));
             let plan = compile(&source).unwrap();
             assert!(contract::check_plan_target(&plan, target, None, &path).is_err());
+        }
+    }
+}
+
+#[test]
+fn a_host_that_shows_one_press_refuses_a_second_and_a_pair_of_factors() {
+    let files = crate::diagnostics::App::new("child-presses");
+    let name = |rows: &str| format!(":active:\n  #dot:\n    {rows}\n");
+    let fade = name("opacity=0.5");
+    let own = "view#dot:\n  :active:\n    opacity=0.2\n";
+    let inner = format!("view:\n{}  view#dot\n", nested(&fade));
+    for (file, parts, children, says) in [
+        ("one", name("scale=0.5"), "view#dot scale=\"1 2\"\n", ""),
+        ("own", fade.clone(), own, "shows one press on an element"),
+        ("two", fade, inner.as_str(), "shows one press on an element"),
+        (
+            "pair",
+            name("scale=\"0.5 2\""),
+            "view#dot\n",
+            "by one number",
+        ),
+        ("flip", name("scale=-1"), "view#dot\n", "from 0 up"),
+        ("gone", name("scale=0"), "view#dot\n", ""),
+    ] {
+        let path = files.write(&format!("{file}.contract"), &row(&parts, children));
+        for target in ["web", "ios", "android", "macos"] {
+            let compiled = compile_path_ported_for_target(&path, target);
+            if says.is_empty() || matches!(target, "web" | "macos") {
+                assert!(
+                    compiled.is_ok(),
+                    "{file} for {target}: {:?}",
+                    compiled.err()
+                );
+                continue;
+            }
+            let errors = compiled.err().unwrap();
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert!(errors[0].message.contains(says), "{}", errors[0]);
+            assert_ne!(errors[0].span.line, 0);
         }
     }
 }

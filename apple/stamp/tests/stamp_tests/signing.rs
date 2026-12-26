@@ -393,6 +393,63 @@ fn seeded_shared_keychain_groups_keep_each_bundles_default_first() {
 }
 
 #[test]
+fn seeded_app_groups_reach_the_app_and_its_extensions() {
+    use exact_apple_stamp::plist::Entitlements;
+    use serde_json::json;
+
+    let app = TempDir::new().unwrap();
+    let id = "org.example.store";
+    let manifest = |host: &str, groups| json!({"app":{"id":id,"name":"Test"},"host":{(host):{"appGroups":groups}}});
+    let shared = "group.org.example.shared";
+    for groups in [
+        json!(shared),
+        json!(["org.example.shared"]),
+        json!(["group."]),
+        json!(["group.*"]),
+        json!([shared, shared]),
+    ] {
+        write_hello_app(app.path(), manifest("ios", groups));
+        let error = contract::Manifest::read(app.path()).unwrap_err();
+        assert!(error.contains("/host/ios/appGroups"), "{error}");
+    }
+    for host in [
+        "android", "macos", "linux", "windows", "tvos", "watchos", "web",
+    ] {
+        write_hello_app(app.path(), manifest(host, json!([shared])));
+        let error = contract::Manifest::read(app.path()).unwrap_err();
+        assert!(
+            error.contains(&format!("/host/{host}/appGroups"))
+                && error.contains("host.ios.appGroups"),
+            "{error}"
+        );
+    }
+    let entitlement = "com.apple.security.application-groups";
+    let inbox = format!("group.{id}.share");
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let plain = development_plan(app.path(), sdk, manifest("ios", json!([])));
+        assert!(plain.stampable && !plain.entitlements.contains(entitlement));
+        let plan = development_plan(app.path(), sdk, manifest("ios", json!([shared])));
+        assert!(plan.entitlements.contains(&format!(
+            "<key>{entitlement}</key><array><string>{shared}</string></array>"
+        )));
+        // A Simulator template cannot gain the entitlement sections.
+        assert_eq!(plan.stampable, sdk == SdkTarget::Device);
+        assert_eq!(plan.module_link, sdk == SdkTarget::Simulator);
+
+        let mut source = contract::Manifest::read(app.path()).unwrap();
+        source.json["share_target"] = json!({"action":"/"});
+        source.json["host"]["ios"]["appGroups"] = json!([shared, inbox]);
+        let grants = Entitlements::new(&source, id, sdk, true, false, false);
+        assert_eq!(grants.application_groups, [inbox.as_str(), shared]);
+        let share = grants.share_extension(&source);
+        assert_eq!(share.application_groups, grants.application_groups);
+        let widget = grants.widget_extension(&source);
+        assert_eq!(widget.application_groups, [shared, inbox.as_str()]);
+        assert!(grants.watch_app(&source).application_groups.is_empty());
+    }
+}
+
+#[test]
 fn seeded_associated_domains_require_a_simulator_link_even_without_keychain() {
     let app = TempDir::new().unwrap();
     let domain = "applinks:example.org";

@@ -729,7 +729,7 @@ On macOS the list selects as a system table does. A click on a row gives the lis
 | Command-A, Edit > Select All | Selects every row |
 | Home, End, Page Up, Page Down | Scrolls and selects nothing |
 
-Disabled rows are left out. The row that an arrow key reaches scrolls into view. A selection longer than the bound of the state, such as `string[100]`, changes nothing. A text field that has the focus keeps its own keys. An app's `keydown` action hears the arrow keys and the four keys that scroll before the list answers them. If your action handles such a key itself, call `preventDefault()` in it.
+Disabled rows are left out. The row that an arrow key reaches scrolls into view. A selection longer than the bound of the state, such as `string[100]`, changes nothing. A text field that has the focus keeps its own keys. An app's `keydown` action hears the arrow keys and the four keys that scroll before the list answers them. If your action handles such a key itself, call `preventDefault()` in it. Command-A is a command of the Edit menu and does not reach `keydown`.
 
 To select one row at a time, such as the destination of a move, bind an optional key instead of a list. A click, a tap or an arrow key replaces the key, and `none` clears it. A key that names no row selects nothing. A removed row clears the state. The rows have no circles on iOS, and a tap on the selected row keeps it. Show the selection in the row's own style:
 
@@ -745,7 +745,7 @@ component Move:
       button "Move" disabled=(destination == none)
 ```
 
-In both forms a tap or a click on a row selects it and does not run its `press`. With an optional list this holds only while the list is `some`. While it is `none`, the arrow keys and Command-A do nothing. The web, Android, Linux and Windows refuse `bind` on a list.
+In both forms a tap or a click on a row selects it and does not run its `press`. With an optional list this holds only while the list is `some`. While it is `none`, Tab passes the list by on macOS, and the arrow keys and Command-A leave its rows alone. The web, Android, Linux and Windows refuse `bind` on a list.
 
 A grouped list, such as a settings screen, is a `list` with a `listStyle` of `"inset-grouped"`, `"grouped"` or `"plain"`, and a `section` for each group. `delete` on a row is its swipe to delete.
 

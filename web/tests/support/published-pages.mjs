@@ -40,6 +40,7 @@ export function publishedPages() {
     const build = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app,
       '--out', out, '--json', ...flags], {cwd: root});
     expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
+    writeFileSync(out + '.json', build.stdout);
     return {site: out, regions: JSON.parse(build.stdout.toString()).result.regions};
   }
 
