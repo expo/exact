@@ -812,6 +812,22 @@ pub fn sizing_titles(p: &Plan) -> bool {
         .any(|b| b.is_prop(PropId::TextReservation))
 }
 
+/// Whether content that `display` hides follows the control that opens it, as in a `details`.
+pub fn disclosures(p: &Plan) -> bool {
+    let binds = |n: &NodesRow, found: fn(&BindingsRow) -> bool| {
+        node_bindings(p, n).any(|b| found(&b) && b.direct_text(p).is_none())
+    };
+    p.nodes.iter().enumerate().any(|(at, opener)| {
+        binds(&opener, |b| b.is_prop(PropId::AccessibilityExpanded))
+            && opener.parent.is_some()
+            && p.nodes
+                .iter()
+                .skip(at + 1)
+                .find(|n| n.parent == opener.parent)
+                .is_some_and(|content| binds(&content, |b| b.is_style(StyleId::Display)))
+    })
+}
+
 /// Whether the drag of a scroller can put a field's keyboard away (`keyboardDismissMode`).
 pub fn keyboard_dismissal(p: &Plan) -> bool {
     p.nodes

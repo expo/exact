@@ -633,6 +633,8 @@ extension SessionView {
     syncAppMenuCommands(
       self, snapshot, revision, whole: whole, changed: touched.union(resnapRoots), removed: removed,
       reordered: reordered)
+    // The items of the page go after those of the sidebar.
+    syncMacSidebar(self, snapshot, revision)
     if macosHasNavChrome {
       syncAppToolbarChrome(
         self, snapshot, revision, whole: whole, changed: touched, removed: removed,
@@ -645,7 +647,6 @@ extension SessionView {
       if !whole { syncAppSmoothing(self, snapshot, revision, mounted: newlyMountedIds) }
     }
     syncMacTabs(self, snapshot, placementIds)
-    syncMacSidebar(self, snapshot, revision)
     syncMacWorkspace(self, snapshot, whole, touched, removed, revision)
     if macosHasScroll { for restore in readers { restore() } }
     positions.apply(self, revision, touched, mounted: newlyMountedIds)

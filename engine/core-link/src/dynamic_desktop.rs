@@ -8,7 +8,8 @@ pub const fn dynamic_desktop(column: StyleColumn) -> Links {
         .with_scroll_spacing()
         .with_text_export()
         .with_web_links()
-        .with_kept_window();
+        .with_kept_window()
+        .with_full_screen();
     #[cfg(not(feature = "frame-moves"))]
     const NATIVE: &NativeTables = &WINDOW;
     #[cfg(feature = "frame-moves")]
