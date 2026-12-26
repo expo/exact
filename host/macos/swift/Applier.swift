@@ -591,7 +591,7 @@ extension SessionView {
         fitRouteContent(self, targetParent, id)
       }
       if node.kind == SceneKind.field.rawValue { fieldMaterials.place(view, node, snapshot) }
-      if view is SceneBoxView || view is SceneScrollView,
+      if view is SceneBoxView || isMacScrollView(view),
         attachedOrMoved || whole || touched.contains(id)
       {
         applyAppBoxShadow(view, id, snapshot, self)
@@ -1188,7 +1188,7 @@ extension SessionView {
           } catch { presentRefusal(String(describing: error)) }
           (view as? SceneLinkTextView)?.textView.needsDisplay = true
           view.needsDisplay = true
-          if view is SceneScrollView { applyAppBoxShadow(view, id, snapshot, self) }
+          if isMacScrollView(view) { applyAppBoxShadow(view, id, snapshot, self) }
         }
       }
     }
