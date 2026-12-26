@@ -73,7 +73,18 @@ pub const APP_BUILDER: exact_session::cli::AppBuilder = exact_session::cli::AppB
     typescript: |input| {
         use exact_js_ts_build::{calls, PublicEnv};
         let env = PublicEnv::for_app(input.settings, input.api_bases.keys().cloned());
-        calls::compile(input.app, input.declarations, input.sources, false, &env)
+        let (app, declarations, sources) = (input.app, input.declarations, input.sources);
+        match input.secrets {
+            Some(names) => calls::compile_keeping_secrets(
+                app,
+                declarations,
+                sources,
+                &env,
+                names.auth,
+                names.headers,
+            ),
+            None => calls::compile(app, declarations, sources, false, &env),
+        }
     },
     rust: rust_answers,
 };

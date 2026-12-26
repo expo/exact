@@ -324,6 +324,26 @@ impl<
                 let whole = arguments.get(1) == Some(&Value::Bool(true));
                 self.asks.push((id.into(), pages::Ask::Reload { whole }));
             }
+            #[cfg(feature = "pages")]
+            ("navigate", Some(id)) => {
+                let address = arguments.get(1).and_then(Value::as_str).unwrap_or_default();
+                match exact_core_link::reader::page_address(address) {
+                    Some(address) => self.asks.push((id.into(), pages::Ask::Navigate(address))),
+                    None => {
+                        eprintln!("navigate takes an http or https address or about:blank, not {address:?}");
+                        self.asks.push((id.into(), pages::Ask::Refused));
+                    }
+                }
+            }
+            #[cfg(feature = "pages")]
+            ("traverseHistory", Some(id)) => {
+                if let Some(Value::Number(delta)) = arguments.get(1) {
+                    self.asks
+                        .push((id.into(), pages::Ask::Traverse(*delta as i32)));
+                }
+            }
+            #[cfg(feature = "pages")]
+            ("stopLoading", Some(id)) => self.asks.push((id.into(), pages::Ask::Stop)),
             ("blur", _) => {
                 self.blur = self.editor.as_ref().map(|e| e.field);
                 self.stale |= self.blur.is_some();

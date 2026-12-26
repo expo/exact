@@ -246,7 +246,7 @@ structs! {
     PropertyDecl { span, kind, name, lines }
     PropertyLine { span, form }
     FnDecl { name, params, ret, body, span }
-    SourceDecl { name, params, profile, shape, lines, span }
+    SourceDecl { name, params, profile, shape, lines, streamed, span }
     SourceLine { key, words, span }
     ModuleDecl { name, declared, package, extension, kind, options, words, answers, args, raised, hold, budget, handler, live, request, sync, data_only, imported, view_only, command_view, substitute, span }
     PlatformWords { platform, package, words }
@@ -332,7 +332,7 @@ record_variants! {
         Emit { target, event, payload, held, refused, span }, ReleaseEmit { name, refused, span },
         DeferFetch { prefix, method, span }, ReleaseFetch { prefix, method, times, span },
         DeferCall { source, span }, ReleaseCall { source, times, span },
-        AnswerFetch { prefix, method, status, headers, body, span }, FailFetch { prefix, kind, times, span }, FailCall { source, kind, times, span }, PassFetch { prefix, span }, Request { method, path, body, persona, status, span }, Type { target, text, append, span }, TypeRefusal { target, text, append, span }, Key { target, key, phase, duration, span },
+        AnswerFetch { prefix, method, status, headers, body, span }, FailFetch { prefix, kind, times, span }, FailCall { source, kind, times, span }, FailSecret { name, span }, PassFetch { prefix, span }, Request { method, path, body, persona, status, span }, Type { target, text, append, span }, TypeRefusal { target, text, append, span }, Key { target, key, phase, duration, span },
         Pick { target, paths, span }, Authorize { cancel, span }, Clipboard { target, edit, text, span },
         Clock { arg, span }, Reload { span }, Close { span }, Back { span }, Resize { width, height, span }, Screenshot { path, span }, ExpectRefusal { target, span }, ExpectTree { target, present, span }, ExpectDisabled { target, disabled, span }, ExpectFocused { target, span },
         Fold { degrees, span }, Rotate { orientation, span }, KeyboardHeight { points, span }, AwaitKeyboard { overlap, span },
@@ -635,6 +635,7 @@ impl Step {
             | Step::FailFetch { span, .. }
             | Step::AnswerCall { span, .. }
             | Step::FailCall { span, .. }
+            | Step::FailSecret { span, .. }
             | Step::DeferSend { span, .. }
             | Step::ReleaseSend { span, .. }
             | Step::Emit { span, .. }

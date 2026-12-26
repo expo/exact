@@ -314,7 +314,11 @@ fn native_hosts_refuse_the_files_they_cannot_share_where_they_are_written() {
     session.set_contract_overlay(path, source);
     let paths = ["\"app:/data/", "\"app:/cache/", "`app:/data/"];
     let apple = ["cannot share files yet", "canShareFiles", "`text=`"];
-    let android = ["cannot share pictures or files yet", "`text=`", "`url=`"];
+    let android = [
+        "cannot share pictures or files yet",
+        "canShareFiles",
+        "`url=`",
+    ];
     for (host, words, starts) in [
         ("ios", apple, &paths[..]),
         ("macos", apple, &paths),
@@ -379,6 +383,29 @@ component Card:
     for test in ["!page.canSharePictures", r#"page.platform == "android""#] {
         let errors = android(test).err().expect("a picture that Android shares");
         assert_eq!((errors.len(), errors[0].span.line), (1, 16), "{errors:?}");
+    }
+    // Only the web shares a file by its path, so a guarded call is for the web alone.
+    for host in ["ios", "macos", "android"] {
+        for (test, admitted) in [
+            ("page.canShareFiles", true),
+            (r#"page.platform == "web""#, true),
+            ("!page.canShareFiles", false),
+        ] {
+            let source = r##"type Page = { canShareFiles: bool, platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  action send:
+    if TEST:
+      share(files=["app:/data/notes.txt"])
+    else:
+      share(text="Notes")
+  view:
+    button "Share" press=send
+"##;
+            session.set_contract_overlay(path, source.replace("TEST", test));
+            let checked = session.check_target(path, Some(host), &mut Default::default());
+            assert_eq!(checked.is_ok(), admitted, "{host} {test}");
+        }
     }
 }
 
@@ -640,7 +667,7 @@ component Item(id: number):
 }
 
 #[test]
-fn cancel_local_requires_the_linux_session_owner() {
+fn cancel_local_requires_a_host_that_removes_reminders() {
     let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
     let source = r#"use cancelLocal as dismiss from "@exact/notifications"
 component App:
@@ -650,8 +677,10 @@ component App:
     button "Clear" press=clear
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
-    contract::check_plan_target(&plan, "linux", Some(&map), path).unwrap();
-    for host in ["ios", "macos", "android", "web"] {
+    for host in ["android", "linux"] {
+        contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
+    }
+    for host in ["ios", "macos", "web"] {
         let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
         assert!(errors[0].message.contains("cancelLocal"), "{errors:?}");
     }
