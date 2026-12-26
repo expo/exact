@@ -111,9 +111,11 @@ browser that does not report week data gives 7.
 | `safeAreaTop`, `safeAreaRight`, `safeAreaBottom`, `safeAreaLeft` | `number` | Web, iOS, Android, macOS | 0 |
 | `keyboardHeight` | `number` | Web, iOS, Android | 0 |
 | `prefersColorScheme` | `string` | Web, iOS, macOS | `"light"` |
-| `prefersReducedMotion` | `bool` | Web, iOS, Android | `false` |
-| `prefersReducedTransparency` | `bool` | Web, iOS | `false` |
-| `prefersContrast` | `string` | Web, iOS | `"no-preference"` |
+| `prefersReducedMotion` | `bool` | Web, iOS, macOS, Android, Linux | `false` |
+| `prefersReducedTransparency` | `bool` | Web, iOS, macOS | `false` |
+| `prefersContrast` | `string` | Web, iOS, macOS | `"no-preference"` |
+| `differentiateWithoutColor` | `bool` | iOS, macOS | `false` |
+| `showBorders` | `bool` | iOS 26.1 and macOS 26.1 or later | `false` |
 | `screenReader` | `string` | iOS and macOS (`"on"` or `"off"`) | `"unknown"` |
 | `accessibilityTextSize` | `bool` | iOS | `false` |
 | `arrangementAvailable` | `bool` | iOS 27.1 or later | `false` |

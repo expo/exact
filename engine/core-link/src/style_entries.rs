@@ -277,6 +277,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                     if id == StyleId::TextShadow { "text" } else { "new" }, s.layers()
                 ),
                 Declaration::Palette(p) => format!("Palette(vec!{p:?}.into())"),
+                #[cfg(any(not(exact_core_product), exact_vectors))]
                 Declaration::Dashes(d) => format!("Dashes({d:?}.into())"),
                 Declaration::Transition(list) => format!(
                     "{{ use exact_core_plan::presentation::{{CssList, TransitionTiming}}; Transition(CssList(std::borrow::Cow::Borrowed(&{:?}))) }}", list.0

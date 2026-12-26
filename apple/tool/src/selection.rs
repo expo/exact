@@ -1295,6 +1295,14 @@ fn reads_viewport(plan: &Plan, names: &[&str]) -> bool {
 
 pub use exact_core_plan::reads_resource;
 
+pub fn color_differentiation(plan: &Plan) -> bool {
+    reads_viewport(plan, &["differentiateWithoutColor"])
+}
+
+pub fn show_borders(plan: &Plan) -> bool {
+    reads_viewport(plan, &["showBorders"])
+}
+
 /// Preferences need reports on trait changes even at a fixed window size.
 pub fn viewport_preferences(plan: &Plan) -> bool {
     reads_viewport(
@@ -1304,6 +1312,8 @@ pub fn viewport_preferences(plan: &Plan) -> bool {
             "prefersReducedMotion",
             "prefersReducedTransparency",
             "prefersContrast",
+            "differentiateWithoutColor",
+            "showBorders",
             "prefersColorScheme",
         ],
     )

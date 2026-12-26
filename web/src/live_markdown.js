@@ -18,6 +18,27 @@ Promise.resolve().then(()=>WebAssembly.instantiate(Uint8Array.from(atob('/*reade
     }/*}else{*//*}editor*/
     if(turn(()=>{})!=='Accepted')readerUnavailable();
   }).catch(readerUnavailable);
+// The part of a text that the reader takes: all of it, or its whole lines within the bytes of
+// the limit, without the blank lines at their end. Undefined when only blank lines fit.
+function readerPart(text,limit){
+  const {read}=new TextEncoder().encodeInto(text,new Uint8Array(limit));
+  if(read===text.length)return text;
+  let end=text.lastIndexOf('\n',read);
+  for(let at;(at=end-(text[end-1]==='\r'))>0&&text[at-1]==='\n';)end=at-1;
+  const part=text.slice(0,Math.max(end,0));
+  if(part.trim())return part;
+}
+// The rest of a text over the limit, as its source. The line break before it ends the last
+// line above, so a selection across both has it. A table ends without one.
+function pushRest(rows,text,end,key){
+  const table=rows.at(-1)?.tag==='div';
+  let last=rows;
+  // An item without text has only its marker, a `span`.
+  while(last.at(-1)?.children&&last.at(-1).tag!=='span')last=last.at(-1).children;
+  const attrs={style:'white-space:pre-wrap;'};
+  if(!table)last.push({tag:'span',key:'break-'+key,attrs,text:'\n',range:[end,end+1]});
+  rows.push({tag:'div',key:'rest-'+key,attrs,text:text.slice(end+1),range:[end+1,text.length]});
+}
 // The keyed element owns its current source and rendered result. Removing
 // the element releases both, and moving it preserves both.
 function patchMarkdown(node,{text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*atoms{*/,kinds,faces,atompress/*}else{*//*}atoms*/}){
@@ -39,14 +60,20 @@ function patchMarkdown(node,{text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*at
   const preview=node.parentElement,range=preview?._sourceRange;
   if(liveReader&&node._markdown!==undefined&&range)
     queueMicrotask(()=>clearSource(preview,range));/*}else{*//*}preview*/
-  const children=liveReader&&liveMarkdown(text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*editor{*/,links,tables/*}else{*//*}editor*//*atoms{*/,node._atoms/*}else{*//*}atoms*/);
+  const part=liveReader?readerPart(text,/*editor{*/links||tables?65536:/*}else{*//*}editor*/16384):undefined;
+  let children=part!==undefined&&liveMarkdown(part,key/*mapped{*/,mapped/*}else{*//*}mapped*//*editor{*/,links,tables/*}else{*//*}editor*//*atoms{*/,node._atoms/*}else{*//*}atoms*/);
   node._markdown=liveReader?text:undefined;
   node._text=null;
+  if(children&&part.length<text.length/*editor{*/&&links!==1/*}else{*//*}editor*/)pushRest(children,text,part.length,key);
   /*editor{*/if(children&&links===1){
     const caption=readerCaption(children).trim().split('\n',1)[0];
-    node._rows=node._ranges=null;
-    node.title=caption;node.textContent=caption;
-    return;
+    if(caption||part===text){
+      node._rows=node._ranges=null;
+      node.title=caption;node.textContent=caption;
+      return;
+    }
+    // No line within the limit has words.
+    children=undefined;
   }/*}else{*//*}editor*//*ranges{*/
   /*mapped{*/if(mapped)/*}else{*//*}mapped*/node._ranges=children&&leaves(children).map(({text,range})=>[text.length,...range]);/*}else{*//*}ranges*/
   if(children){
@@ -59,7 +86,8 @@ function patchMarkdown(node,{text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*at
       a.onkeydown=e=>{if(e.key==='Enter')e.stopPropagation()};
     }/*}else{*//*}editor*/
   }else{
-    node._rows=null;
+    node._rows=null;/*editor{*/
+    if(links===1)node.removeAttribute('title');/*}else{*//*}editor*/
     if(node.firstElementChild||node.textContent!==text)node.textContent=text;
   }
 }
@@ -72,14 +100,12 @@ function patchMarkdown(node,{text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*at
 }/*}else{*//*}editor*//*ranges{*/
 function leaves(rows){return rows.flatMap(row=>row.children?leaves(row.children):[row])}/*}else{*//*}ranges*//*editor{*/
 function tablePieces(text,key,links,parts/*atoms{*/,atoms/*}else{*//*}atoms*/){
-  let pos=0,count=0;
+  let pos=0,total=0;
   const next=()=>{const n=parts.getUint32(pos,true);pos+=4;return n};
   function piece(){
     const a=next(),b=next(),source=text.slice(a,b),id='p'+pos+'-'+key;
     const runs=liveMarkdown(source,id,links/*atoms{*/,false,atoms,a/*}else{*//*}atoms*/)??[{tag:'span',key:id,attrs:{},text:source,range:[0,b-a]}];
-    const texts=leaves(runs);
-    count+=Math.max(1,texts.length);
-    for(const run of texts)run.range=run.range.map(n=>n+a);
+    for(const run of leaves(runs))run.range=run.range.map(n=>n+a);
     return runs;
   }
   const box=(tag,children,attrs={})=>({tag,children,attrs,key:tag+pos+'-'+key});
@@ -91,23 +117,23 @@ function tablePieces(text,key,links,parts/*atoms{*/,atoms/*}else{*//*}atoms*/){
       const rows=[],width=parts.getUint32(pos,true),at=parts.getUint32(pos+4,true);
       const line=text.slice(text.indexOf('\n',at)+1).split('\n',1)[0];
       const rule=line.match(/:?-+:?/g)??[];
-      if(rule.length!==width||n*width>512)return;
+      if(rule.length!==width)return;
+      // Empty cells fill short rows. A short source can ask for millions of them.
+      total+=n*width;
       const align=rule.map(s=>!s.endsWith(':')?'left':s.startsWith(':')?'center':'right');
       for(let r=0;r<n;r++){
         const cells=[],size=next();
-        for(let c=0;c<width;c++){
+        for(let c=0;c<(total>65536?Math.min(size,width):width);c++){
           const runs=c<size?piece():[],style='text-align:'+align[c]+';';
           const cell=r===0?box('th',runs,{style,scope:'col'}):box('td',runs,{style});
           cell.key+='-'+c;
           cells.push(cell);
-          if(count>512)return;
         }
         if(size>width)pos+=8*(size-width);
         rows.push(box('tr',cells));
       }
       out.push(box('div',[box('table',[box('thead',rows.slice(0,1)),box('tbody',rows.slice(1))])],{class:'exact-markdown-table'}));
     }
-    if(count>512)return;
   }
   return out;
 }/*}else{*//*}editor*/
@@ -126,11 +152,8 @@ function atomTables(text,kinds,faces,press){
   return [kinds,JSON.stringify(rows.map(([source,label,,title,color,backgroundColor,direction,ariaLabel])=>
     ({source,label,title,color:/*theme{*/css(color)/*}else{*/color/*}theme*/,backgroundColor:/*theme{*/css(backgroundColor)/*}else{*/backgroundColor/*}theme*/,direction,ariaLabel}))),press];
 }/*}else{*//*}atoms*/function liveMarkdown(text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*editor{*/,links,tables/*}else{*//*}editor*//*atoms{*/,atoms,base=0/*}else{*//*}atoms*/){
-  /*editor{*/const limit=links||tables?65536:16384;/*}else{*//*}editor*/
-  if(text.length>/*editor{*/limit/*}else{*/16384/*}editor*/)return;
   try{
     const bytes=new TextEncoder().encode(text);
-    if(bytes.length>/*editor{*/limit/*}else{*/16384/*}editor*/)return;
     const reader=liveReader,addr=reader.prepare(bytes.length);
     new Uint8Array(reader.memory.buffer,addr,bytes.length).set(bytes);
     /*editor{*/if(tables&&text.includes('|')){

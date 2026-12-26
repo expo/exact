@@ -834,7 +834,8 @@ pub(super) fn guarded_turn(plan: &Plan, forgets: bool) -> Checked<[(&'static str
     let guards = !plan.route_guards.is_empty();
     let settled = crate::resource::sources::guards_wait(plan);
     let part = crate::routes::codec::keeps_part(plan);
-    let fence = guards && crate::routes::operations(plan).reset;
+    let marks = guards || plan.facts.route_options.fresh.is_some();
+    let fence = marks && crate::routes::operations(plan).reset;
     let calls = crate::routes::fence_calls(plan);
     let tabs = crate::routes::refusable_tabs(plan);
     let refused = fence && tabs;

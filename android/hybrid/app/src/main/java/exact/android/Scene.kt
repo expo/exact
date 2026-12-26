@@ -92,6 +92,7 @@ const val ROLE_IMAGE = 6
 const val ROLE_ALERT = 7
 const val ROLE_CHECKBOX = 15
 const val ROLE_COMBOBOX = 18
+const val ROLE_GROUP = 37
 const val ROLE_LINK = 39
 const val ROLE_LISTBOX = 40
 const val ROLE_LOG = 42
@@ -570,7 +571,7 @@ class SceneState : ElementActionOwner() {
 
             var request: ScrollRequest? = null
             val oldGen = node.generation
-            val oldExposable = if (touchedIds != null && !isNew) CanvasAccessibility.isExposableNode(node) else false
+            val oldExposable = if (touchedIds != null && !isNew) CanvasAccessibility.mayExpose(node) else false
             val oldExpandedState = if (stateChanged != null && !isNew) CanvasAccessibility.expandedStateOf(node) else 0
             val oldKind = node.kind
             val oldRole = node.role
@@ -808,7 +809,7 @@ class SceneState : ElementActionOwner() {
                 if (!axTopologyChanged && (
                     isNew ||
                         oldGen != node.generation ||
-                        oldExposable != CanvasAccessibility.isExposableNode(node) ||
+                        oldExposable != CanvasAccessibility.mayExpose(node) ||
                         SPINBUTTONS && oldHearsArrows != node.hearsArrows ||
                         oldParent != node.parentId ||
                         oldInert != node.inert ||
