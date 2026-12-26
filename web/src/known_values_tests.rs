@@ -349,3 +349,88 @@ component Pill(size: string, n: number):
         }
     }
 }
+
+/// A page chain's identity follows its expressions when the values that they read are worked out.
+#[test]
+fn a_page_chain_builds_beside_a_decided_condition() {
+    let page = |size: &str, query: &str, gate: &str| {
+        build(&format!(
+            r#"type Page = {{ items: string[4], next: string? }}
+source posts(after: string, size: string) -> Page:
+  url "https://api.example.com/posts?after={{after}}&size={{size}}"
+component App:
+  state term = "new"
+  derive size = "ten"
+  derive query = term + "!"
+  derive again = query
+  resource feed = posts(cursor ?? {query}, {size})
+    pages cursor: string
+    next page => page.next
+    limit 3
+    when {gate}
+  action advance:
+    more feed
+    term = "old"
+  view:
+    column:
+      text feed.length.toString()
+      button "More" press=advance
+      if size == "ten":
+        text term
+"#
+        ))
+        .unwrap()
+    };
+    let written = page("\"ten\"", "query", "query != \"\"");
+    assert_eq!(
+        page("size", "again", "size == \"ten\" && query != \"\""),
+        written
+    );
+}
+
+/// `exact check` and a build refuse a state in a kept condition alike, also when the build then
+/// leaves the condition out.
+#[test]
+fn a_refusal_in_a_condition_that_the_compiler_kept_stands() {
+    for test in ["true", "false"] {
+        let error = build(&format!(
+            r#"type Row = {{ id: string }}
+source rows() -> Row[]:
+  url "https://api.example.com/rows"
+component App:
+  resource list = rows()
+  view:
+    column:
+      text list.length.toString()
+      svg viewBox="0 0 24 24":
+        if {test}:
+          Dot(name="cart")
+component Dot(name: string):
+  state ink = name == "cart" ? "red" : "blue"
+  view:
+    circle r=8 fill=ink
+"#
+        ))
+        .unwrap_err();
+        assert!(error.contains("finite constant alternatives"), "{error}");
+    }
+}
+
+/// Only what is left out, or a value that takes an expression's place, needs a check of the whole
+/// plan. Reading through a name and working out a part of an expression do not.
+#[test]
+fn a_plan_that_keeps_every_side_is_not_checked_twice() {
+    for (text, checked) in [
+        ("again", false),
+        ("`${1 + 1} ${again}`", false),
+        ("(1 + 1 == 2 ? again : s)", true),
+        ("known", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state s = \"x\"\n  derive known = \"k\"\n  derive first = s + \"!\"\n  derive again = first\n  view:\n    column:\n      text {text}\n"
+        ))
+        .unwrap();
+        assert_eq!(decides(&plan), checked, "{text}");
+        assert!(settle(plan.clone(), &Default::default()).is_ok());
+    }
+}

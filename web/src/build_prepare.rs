@@ -141,6 +141,9 @@ pub(crate) fn prepare_for(
             )
         };
         if let Err(errors) = check(unpruned) {
+            if source.1.unpruned().is_none() {
+                return Err(errors);
+            }
             // The page can depend on state that its emitted plan has outside the condition.
             let mut lifted = unpruned.clone();
             bindings::lift_constant_arms(&mut lifted.0);

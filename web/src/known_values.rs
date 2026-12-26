@@ -17,12 +17,14 @@ const TEXT_MAX: usize = 256;
 /// The longest chain of derived values to read through.
 const CHAIN_MAX: usize = 64;
 
-/// Whether [`settle`] changes the plan. The caller then checks the plan as it is first, because a
-/// refusal can stand in the code that this pass leaves out.
+/// Whether [`settle`] leaves out a side of a condition or writes a value where an expression stood.
+/// The caller then checks the plan as it is first, because a refusal can stand in what is left out
+/// and some attributes admit only a literal.
 pub(crate) fn decides(plan: &Plan) -> bool {
     let mut derives = Derives::default();
     let expression = |code| {
-        Body::read(plan, plan.code(code), &[], &mut derives).is_some_and(|body| body.changed)
+        Body::read(plan, plan.code(code), &[], &mut derives)
+            .is_some_and(|body| !body.decided.is_empty() || body.changed && body.value.is_some())
     };
     decided(plan).next().is_some() || expressions(plan).into_iter().any(expression)
 }
@@ -49,14 +51,13 @@ pub(crate) fn settle(
     notes.append(&mut b.expansions);
     let mut plan = b.finish().map_err(|error| error.to_string())?;
     plan.each_code_mut(&mut |code| *code = settled.get(code).copied().unwrap_or(*code));
-    let regions: Vec<_> = decided(&plan).collect();
-    if !regions.is_empty() {
-        let mut b = PlanBuilder::from_plan(plan);
-        let guards = crate::baked_arms::guards(&mut b, regions);
-        plan = b.finish().map_err(|error| error.to_string())?;
-        for (region, subject) in guards {
-            plan.regions[region].subject = subject;
-        }
+    crate::app_data::rekey_pages(&mut plan)?;
+    let regions = decided(&plan).collect();
+    let mut b = PlanBuilder::from_plan(plan);
+    let guards = crate::baked_arms::guards(&mut b, regions);
+    let mut plan = b.finish().map_err(|error| error.to_string())?;
+    for (region, subject) in guards {
+        plan.regions[region].subject = subject;
     }
     compact(&mut plan);
     Ok((plan, notes))
@@ -240,10 +241,12 @@ impl Body {
     fn read(plan: &Plan, code: &[u8], notes: &[Expansion], derives: &mut Derives) -> Option<Self> {
         let cx = &mut Context { plan, derives };
         let body = Self::settle(cx, code, notes, Vec::new())?;
-        let shared: Vec<_> = notes.iter().filter_map(|note| body.shares(note)).collect();
+        let mut shared: Vec<_> = notes.iter().filter_map(|note| body.shares(note)).collect();
         if shared.is_empty() {
             return Some(body);
         }
+        // Where two calls begin together, the outer one holds their arguments back until it ends.
+        shared.sort_by_key(|call| std::cmp::Reverse(call.range.end));
         Self::settle(cx, code, notes, shared)
     }
 

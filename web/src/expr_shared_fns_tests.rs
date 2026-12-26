@@ -442,6 +442,33 @@ component App:
     assert_eq!(long(&decided), 1);
 }
 
+/// A call that begins its caller's body with the caller's own arguments keeps the caller shared.
+#[test]
+fn a_function_that_begins_with_a_call_is_printed_once() {
+    let uses: String = (0..8)
+        .map(|i| format!("      text describe(\"word {i}\", n)\n"))
+        .collect();
+    let html = build(&format!(
+        r#"fn counted(a: string, n: number) -> string = n > 1 ? `${{a}} has ${{n}} of them` : `${{a}} has just one`
+fn describe(a: string, n: number) -> string =
+  counted(a, n) + " and " + a + (n > 3 ? ` are more than three, ${{n}}` : " are few")
+component App:
+  state n = 0
+  state s = "q"
+  action more:
+    n = n + 1
+    s = "r"
+  view:
+    column:
+      button `${{n}}` press=more
+{uses}      text ["a", s].map(x => x + "!").join(",")
+"#
+    ))
+    .unwrap();
+    let script = html.split_once("<script").unwrap().1;
+    assert_eq!(script.matches("are more than three").count(), 1, "{script}");
+}
+
 /// An action that joins lists counts every step of its turn, also those of a function it calls.
 #[test]
 fn an_action_that_counts_its_steps_prints_the_body_in_place() {
