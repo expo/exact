@@ -487,7 +487,7 @@ extension NSWindow {
       atRoot || selectionTabOrigin(origin) != nil || (origin as? NSControl)?.isMacTabStop == true
     guard
       offer || origin is SceneControlView || isMacRouteDivider(origin)
-        || macTabFocusNode(origin) != nil
+        || macListKeyView(origin) != nil || macTabFocusNode(origin) != nil
     else { return false }
     if offer, host.editorData.delivered !== event,
       host.dispatchMacKeyEvent(event, tabOrigin: macKeyboardNavigation ? firstResponder : nil)
