@@ -78,8 +78,10 @@ prevents linking.
 
 The installed CLI uses the simulator SDK pinned by the toolchain.
 If you built the CLI from source, keep Git and the Exact checkout available.
-Each invocation prepares the SDK from that checkout, including `--once`.
-Keep `exact dev ios` open to share that work across saves.
+The first run prepares the SDK from that checkout, also with `--once`. Later
+runs [reuse it](../docs/site/pages/platforms/ios.md#run-the-app-in-the-simulator)
+until Exact's source files, its revision, Xcode, Rust, the CLI or a build
+environment variable changes.
 
 Use lowercase words separated by hyphens for the slug.
 Keep the directory under the app root, or [link to a shared
@@ -4275,9 +4277,11 @@ export async function keepNights(): Promise<boolean> {
   iOS". For example, `resource kept = keepNights() as shape bool`. That
   line also runs it when the app opens.
 - `runBackgroundTask` returns `true` when the handler completed its task.
-  One handler runs at a time and a second call waits. After 30 seconds, or
-  when iOS ends the app's time, pending calls are cancelled and the result is
-  `false`.
+  If the handler returns `false` or a string other than `"done"`, Exact does
+  not retry and `runBackgroundTask` returns `false` so the module can run the
+  task again. One handler runs at a time and a second call waits. After 30
+  seconds, or when iOS ends the app's time, pending calls are cancelled and
+  the result is `false`.
 - The handler has no access to the app's state. It can await the `async`
   operations of `local/*` packages, but not `fetch`. They run on a new instance
   of the module, so keep what both need outside it, such as in `UserDefaults`,

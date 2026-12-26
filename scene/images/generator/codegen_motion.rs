@@ -706,6 +706,12 @@ pub fn decode_wire(bytes: &[u8]) -> Result<WireMotion, &'static str> {{
     Ok(WireMotion {{ enter, exit, timeline }})
 }}
 
+/// Whether the row names a timeline, read from its header alone.
+pub fn names_timeline(wire: &str) -> bool {{
+    let header = wire.get(..8).and_then(|text| decode_base64(text).ok());
+    header.is_some_and(|bytes| bytes.get(4) == Some(&TIMELINE_VERSION))
+}}
+
 pub fn decode_base64_wire(wire: &str) -> Result<WireMotion, &'static str> {{
     decode_wire(&decode_base64(wire)?)
 }}"#,
