@@ -505,6 +505,7 @@ pub(crate) fn script(
         misfit: crate::resource::sources::misfit(plan),
         account: crate::admission::auth::declared(plan),
         modules: !plan.modules.is_empty(),
+        shares: crate::commands::sends_share(plan),
         timeouts: plan.has_timeouts(),
     };
     if transport.mutations {
@@ -572,7 +573,7 @@ pub(crate) fn script(
             (instances && instance_slots.snapshot(plan)).then_some(&instance_slots),
         )?;
         let template = plan.facts.replies.transport(plan, template, launch)?;
-        let runtime = transaction_with_requests(
+        let mut runtime = transaction_with_requests(
             &template,
             local,
             launch,
@@ -586,6 +587,9 @@ pub(crate) fn script(
                 .as_deref()
                 .map(|runtime| (runtime, crate::viewport_list::enabled(plan))),
         )?;
+        if transport.shares {
+            runtime.push_str(&crate::outbound::script(plan));
+        }
         crate::admission::auth::runtime(plan, census.web_auth.as_ref(), runtime)?
     };
     let runtime = crate::bindings::cache_turn(plan, &runtime, instances, data_module)?;

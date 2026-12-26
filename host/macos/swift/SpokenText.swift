@@ -7,6 +7,13 @@ import ObjectiveC
   private typealias Attributes = AttributeScopes.AccessibilityAttributes
   private var elements: [UInt32: NSView] = [:]
 
+  private final class Spoken {
+    let text: NSAttributedString
+    let isName: Bool
+
+    init(_ text: NSAttributedString, isName: Bool) { (self.text, self.isName) = (text, isName) }
+  }
+
   /// Runs after each scene that AppKit shows.
   mutating func applied(_ host: SessionView) {
     guard let scene = host.snapshot else { return }
@@ -18,7 +25,8 @@ import ObjectiveC
           punctuation: .init(Attributes.IncludesPunctuationAttribute.name))
       else { continue }
       next[id] = view
-      objc_setAssociatedObject(view, Self.key, text, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      let spoken = Spoken(text, isName: view.accessibilityRole() != .staticText)
+      objc_setAssociatedObject(view, Self.key, spoken, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
     let live = Set(next.values.map(ObjectIdentifier.init))
     for view in elements.values where !live.contains(ObjectIdentifier(view)) {
@@ -33,9 +41,12 @@ import ObjectiveC
       ? view.accessibilityValue() as? String : view.accessibilityLabel()
   }
 
-  static func held(_ view: NSView) -> NSAttributedString? {
-    objc_getAssociatedObject(view, key) as? NSAttributedString
+  private static func spoken(_ view: NSView) -> Spoken? {
+    objc_getAssociatedObject(view, key) as? Spoken
   }
+
+  static func held(_ view: NSView) -> NSAttributedString? { spoken(view)?.text }
+  static func holdsName(_ view: NSView) -> Bool { spoken(view)?.isName == true }
 }
 
 extension SceneIdentifiedView {
@@ -51,10 +62,11 @@ extension SceneIdentifiedView {
   /// this answers with the attribute that a SwiftUI view answers with.
   private static let spokenName = NSAccessibility.Attribute(rawValue: "AXAttributedDescription")
 
+  /// AppKit asks for these names when a text reads its stored heading level to answer with its role,
+  /// so this must not ask for the role.
   override func accessibilityAttributeNames() -> [NSAccessibility.Attribute] {
     let names = super.accessibilityAttributeNames()
-    return accessibilityRole() == .staticText || MacSpokenText.held(self) == nil
-      ? names : names + [Self.spokenName]
+    return MacSpokenText.holdsName(self) ? names + [Self.spokenName] : names
   }
 
   override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {

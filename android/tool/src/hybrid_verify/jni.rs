@@ -73,6 +73,12 @@ pub(crate) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
         ("TimePickerStubKt", false, &[]),
         ("SelectHost", exact_core_link::plan_uses_select(plan), &[]),
         ("SelectMenuStubKt", false, &[]),
+        (
+            "KeyframesNative",
+            exact_core_link::plan_uses_entry_keyframes(plan),
+            &["play"],
+        ),
+        ("KeyframesStubKt", false, &[]),
         ("PlacementNative", placement, &["scale", "answer", "scroll"]),
         ("SettingsNative", settings, &["createApp"]),
         ("LocalCalls", calls, &["take", "complete", "sample"]),

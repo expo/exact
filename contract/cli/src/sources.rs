@@ -412,6 +412,7 @@ impl Loader<'_, '_> {
                         if !escaped.is_empty() {
                             return Err(escaped.into_iter().map(CompileError::from).collect());
                         }
+                        crate::share::name_sends(file, |span| self.shown(span.source_id as usize))?;
                         crate::modules::desugar(file, &scopes)?;
                         crate::modules::service_types(file, manifest)
                     };

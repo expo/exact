@@ -8,7 +8,7 @@
 //! space for the title before wrapping. A symbol button stays an accessory.
 
 use super::cell::text_lines;
-use super::{attr, field_kind, hidden, m, n, s, ClassRows, Count, MARK};
+use super::{attr, count, field_kind, hidden, m, n, s, ClassRows, Count, MARK};
 use contract_syntax::{Attr, Expr, Node, Span};
 
 /// The width a text keeps beside its row's trailing button: about ten
@@ -63,8 +63,11 @@ pub(super) fn boxed(
     }
     let texts = |k: usize| text_lines(std::slice::from_ref(&children[k]));
     // The value can be there only sometimes, as a progress bar's "Goal met" is.
-    let second =
-        |k: usize| matches!(texts(k), Some((_, 1))) && matches!(&counts[k].0, Count::Known(1));
+    let second = |k: usize| {
+        !count::is(&children[k])
+            && matches!(texts(k), Some((_, 1)))
+            && matches!(&counts[k].0, Count::Known(1))
+    };
     let text = texts(title) == Some((1, 1));
     let rows = written(&children[title], class);
     // Two texts before a field are its labels, and that row wraps as a whole.

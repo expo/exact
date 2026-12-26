@@ -416,6 +416,34 @@ fn push_event() -> ShapeDecl {
     }
 }
 
+/// An icon has no room for more, and every host holds this number.
+const BADGE_MAX: i64 = i32::MAX as i64;
+
+fn badge(name: &str, args: Vec<FieldDecl>, doc: &str) -> OperationDecl {
+    OperationDecl {
+        name: name.into(),
+        slice: "badge".into(),
+        affinity: ExecutionAffinity::Main,
+        sync_from_owner: false,
+        args,
+        result: TypeRef::Unit,
+        errors: vec!["PermissionDenied".into(), "Unavailable".into()],
+        resources: vec![],
+        coordinators: vec![],
+        contention: ContentionPolicy::Queue,
+        retain_lease_across_callbacks: false,
+        callbacks: vec![],
+        durable: None,
+        grants: vec![GrantSpec::Capability {
+            name: "notifications.deliver".into(),
+        }],
+        read_only: false,
+        requires_user_activation: false,
+        requires_foreground: false,
+        doc: doc.into(),
+    }
+}
+
 pub fn schema() -> ModuleSchema {
     let limited = |target, binding: &str, allowed_values, reason: &str| TargetSupport {
         target,
@@ -489,6 +517,18 @@ pub fn schema() -> ModuleSchema {
                 doc: "Withdraw a local reminder that the app posted.".into(),
             },
             SliceDecl {
+                name: "badge".into(),
+                link_unit: "exact_pkg_notifications_badge".into(),
+                shared_rust_core: None,
+                host_services: vec![],
+                grants: vec![GrantSpec::Capability {
+                    name: "notifications.deliver".into(),
+                }],
+                contributions: vec![],
+                required_config_keys: vec![],
+                doc: "The number on the app's icon.".into(),
+            },
+            SliceDecl {
                 name: "push".into(),
                 link_unit: "exact_pkg_notifications_push".into(),
                 shared_rust_core: Some("exact-pkg-notifications".into()),
@@ -536,32 +576,32 @@ pub fn schema() -> ModuleSchema {
                 limited(
                     Target::Ios,
                     "UNUserNotificationCenter",
-                    vec!["local".into(), "dismiss".into(), "push".into()],
+                    vec!["local".into(), "dismiss".into(), "push".into(), "badge".into()],
                     "Remove pushEvents() on iOS. Use it on the web.",
                 ),
                 limited(
                     Target::Android,
                     "NotificationManagerFcm",
                     vec!["local".into(), "dismiss".into(), "push".into()],
-                    "Remove pushEvents() on Android. Use it on the web.",
+                    "Remove pushEvents(), setAppBadge() and clearAppBadge() on Android. Android has no call that sets the number on an icon: a launcher counts the notifications.",
                 ),
                 limited(
                     Target::Web,
                     "createNotificationsSession",
-                    vec!["local".into(), "push".into(), "events".into()],
+                    vec!["local".into(), "push".into(), "events".into(), "badge".into()],
                     "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it.",
                 ),
                 limited(
                     Target::Macos,
                     "UNUserNotificationCenter",
-                    vec!["local".into(), "dismiss".into()],
-                    "macOS supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush() and pushEvents().",
+                    vec!["local".into(), "dismiss".into(), "badge".into()],
+                    "macOS supports scheduleLocal, cancelLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush() and pushEvents().",
                 ),
                 limited(
                     Target::Linux,
                     "org.freedesktop.portal.Notification",
                     vec!["local".into(), "dismiss".into()],
-                    "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
+                    "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web.",
                 ),
                 refused(Target::Windows, desktop),
                 refused(Target::Tvos, "tvOS does not show interactive notification banners."),
@@ -689,6 +729,17 @@ pub fn schema() -> ModuleSchema {
                 requires_foreground: false,
                 doc: "Withdraw a local reminder. An unknown id has no effect.".into(),
             },
+            badge(
+                "setAppBadge",
+                vec![FieldDecl {
+                    name: "count".into(),
+                    ty: TypeRef::Int { min: Some(0), max: Some(BADGE_MAX) },
+                    optional: false,
+                    doc: "The number to show. Zero clears it.".into(),
+                }],
+                "Show a number on the app's icon.",
+            ),
+            badge("clearAppBadge", vec![], "Clear the number on the app's icon."),
             OperationDecl {
                 name: "subscribePush".into(),
                 slice: "push".into(),
@@ -786,7 +837,7 @@ impl L1Reducer for NotificationsReducer {
     fn initial_state(&self) -> ReducerState {
         ReducerState {
             session: json!({ "subscribed": false }),
-            durable: json!({ "scheduled": [] }),
+            durable: json!({ "scheduled": [], "badge": 0 }),
         }
     }
 
@@ -811,6 +862,20 @@ impl L1Reducer for NotificationsReducer {
                         }
                     }
                 }
+                (
+                    next,
+                    vec![ReducerEffect::Reply {
+                        request_id: *request_id,
+                        result: Ok(Json::Null),
+                    }],
+                )
+            }
+            ReducerInput::Call {
+                request_id,
+                operation,
+                args,
+            } if matches!(operation.as_str(), "setAppBadge" | "clearAppBadge") => {
+                next.durable["badge"] = args.get("count").cloned().unwrap_or(json!(0));
                 (
                     next,
                     vec![ReducerEffect::Reply {

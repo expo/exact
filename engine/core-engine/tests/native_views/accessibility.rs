@@ -141,6 +141,29 @@ fn an_own_spinbutton_speaks_its_text_or_its_number() {
     }
 }
 
+#[test]
+fn only_an_alert_that_asks_for_it_is_critical() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      dialog id="plain" role="alertdialog" aria-label="Delete?" testId="plain":
+        text "The row goes."
+        button "Cancel" commandfor="plain" command="close"
+      dialog id="lost" role="alertdialog" -exact-severity="critical" aria-label="Quit?" testId="lost":
+        text "The last save failed."
+        button "Cancel" commandfor="lost" command="close"
+"#,
+    )
+    .unwrap();
+    let (_, scene, nodes) = mount(plan, &["plain", "lost"]);
+    let critical = |node: u32| {
+        let row = scene.row::<exact_scene::Authored>(node).unwrap().0;
+        row.state & exact_scene::state::CRITICAL != 0
+    };
+    assert_eq!([0, 1].map(|i| critical(nodes[i])), [false, true]);
+}
+
 /// Bit 9 says that there is a neutral value, and bits 10 to 31 say where on the track it is.
 #[test]
 fn slider_neutral_value_follows_its_bounds_and_clears_without_moving_the_thumb() {

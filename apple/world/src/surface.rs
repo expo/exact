@@ -2,9 +2,10 @@
 use crate::{AppleDeviceEvent, Sides, WorldSession};
 use exact_game_host::{Made, Refusal};
 use exact_game_mount::Posted;
+pub use exact_game_os_text::Face;
 use exact_game_surface::HostEvent;
 pub use exact_gpu_surface::Surface;
-use exact_gpu_surface::{Input, Key, Phase, Pointer};
+use exact_gpu_surface::{Glyphs, Input, Key, Phase, Pointer};
 
 /// The places of the queue that moves leave free, for the presses and keys that must end.
 const KEPT: usize = 16;
@@ -28,7 +29,18 @@ pub fn make<S: Surface + 'static>(
     name: &'static str,
     sides: Sides,
 ) -> Result<Made<AppleDeviceEvent>, Refusal> {
-    exact_game_surface::make::<S, _>(name, sides.shaders, sides.draw, sides.link)
+    let fonts = sides.fonts;
+    let glyphs = move || glyphs(fonts);
+    exact_game_surface::make::<S, _>(name, sides.shaders, sides.draw, sides.link, glyphs)
+}
+#[cfg(target_vendor = "apple")]
+fn glyphs(fonts: &'static [Face]) -> Box<dyn Glyphs> {
+    Box::new(exact_game_os_text::SystemGlyphs::new(fonts))
+}
+/// A test on another system has no Core Text.
+#[cfg(not(target_vendor = "apple"))]
+fn glyphs(_fonts: &'static [Face]) -> Box<dyn Glyphs> {
+    Box::new(exact_gpu_surface::Boxes)
 }
 
 impl WorldSession {

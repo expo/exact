@@ -499,6 +499,11 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("name", "view", "name=\"station\""),
         ("markup", "view", "markup=\"markdown\""),
         (
+            "-exact-fallback-title",
+            "view",
+            r#"-exact-fallback-title="Close""#,
+        ),
+        (
             "-exact-lift-shape",
             "view",
             r#"-exact-lift-shape="inset(0)""#,
@@ -772,7 +777,7 @@ fn every_content_part_ends_with_one_working_call() {
         .filter_map(|l| l.strip_prefix("component "))
         .map(|name| name.trim_end_matches(':').trim_end_matches('{').trim())
         .collect();
-    assert_eq!(parts.len(), 9, "{parts:?}");
+    assert_eq!(parts.len(), 10, "{parts:?}");
     let dir = std::env::temp_dir().join(format!("exact-parts-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("app.contract");
@@ -822,9 +827,15 @@ fn every_content_part_ends_with_one_working_call() {
                 );
             }
         }
+        // `Count` goes in a link's row.
+        let place = if *part == "Count" {
+            "list listStyle=\"inset-grouped\"\n        section\n          link href=\"/\"\n            text \"Notes\"\n            "
+        } else {
+            ""
+        };
         // `press=toggle` and `press=pick(…)` name the author's own actions.
         let app = format!(
-            "use {part} from \"exact:content\"\n\ncomponent App\n  state running = false\n  state picked = \"\"\n  action toggle\n    running = !running\n  action pick(a: string)\n    picked = a\n  view\n    column\n      {call}\n"
+            "use {part} from \"exact:content\"\n\ncomponent App\n  state running = false\n  state picked = \"\"\n  action toggle\n    running = !running\n  action pick(a: string)\n    picked = a\n  view\n    column\n      {place}{call}\n"
         );
         std::fs::write(&path, &app).unwrap();
         let (compiled, warnings) = contract::compile_path_all_warned(&path, false);

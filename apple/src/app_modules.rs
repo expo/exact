@@ -127,6 +127,7 @@ pub fn provider_reply(success: bool, body: &[u8]) -> Result<&[u8], CallFailure> 
     let (kind, code) = match body {
         b"busy" => (CallFailureKind::Unavailable, Some("busy")),
         b"invalidArgument" => (CallFailureKind::BadArguments, Some("invalidArgument")),
+        b"PermissionDenied" => (CallFailureKind::Unavailable, Some("PermissionDenied")),
         _ => (CallFailureKind::Unavailable, None),
     };
     Err(CallFailure::with_source_code(

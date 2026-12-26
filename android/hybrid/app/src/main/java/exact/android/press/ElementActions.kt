@@ -34,15 +34,18 @@ internal fun SceneState.forgetElementActions(node: SceneNode) {
 }
 
 /** The button, while a person can press it in the window with the given root. */
-private fun SceneState.offered(id: Int, root: Int): SceneNode? = nodes[id]?.takeIf {
+private fun SceneState.offered(id: Int, view: ExactCanvasView): SceneNode? = nodes[id]?.takeIf {
+    var drawn = true
     it.isPressable && !it.isDisabled && !it.isPointerNone && it.width > 0f && it.height > 0f &&
-        !isEffectivelyAxHidden(id) && walkScrollChain(it, root) {}
+        !isEffectivelyAxHidden(id) && walkScrollChain(it, view.renderRootOverride) { node ->
+            if (node.hasKeyframes && node.foundOpacity(view.restingTransform(node.id)) <= 0f) drawn = false
+        } && drawn
 }
 
-internal fun SceneState.offerElementActions(info: AccessibilityNodeInfo, owner: SceneNode, root: Int) {
+internal fun SceneState.offerElementActions(info: AccessibilityNodeInfo, owner: SceneNode, view: ExactCanvasView) {
     val actions = elementActions[owner] ?: return
     for (id in actions.buttons) {
-        val button = offered(id, root) ?: continue
+        val button = offered(id, view) ?: continue
         val name = button.label.ifEmpty { StringBuilder().also { descendantText(button, it) }.toString() }
         actions.read[id] = button.generation
         info.addAction(AccessibilityAction(ELEMENT_ACTION_BASE or id, name))
@@ -50,8 +53,8 @@ internal fun SceneState.offerElementActions(info: AccessibilityNodeInfo, owner: 
 }
 
 /** The button that an action of the element presses now. A screen reader can hold an earlier action. */
-internal fun SceneState.elementActionButton(owner: SceneNode, action: Int, root: Int): SceneNode? {
+internal fun SceneState.elementActionButton(owner: SceneNode, action: Int, view: ExactCanvasView): SceneNode? {
     val actions = elementActions[owner] ?: return null
     val id = actions.buttons.find { ELEMENT_ACTION_BASE or it == action } ?: return null
-    return offered(id, root)?.takeIf { it.generation == actions.read[id] }
+    return offered(id, view)?.takeIf { it.generation == actions.read[id] }
 }

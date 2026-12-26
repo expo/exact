@@ -18,7 +18,7 @@ fn literal(kind: N) -> &'static str {
     match kind {
         N::View | N::Text => "<div></div>",
         N::List | N::ScrollView => "<div style=\"overflow-y:auto;\"></div>",
-        N::Image => "<img src=\"/image.svg\" loading=\"lazy\" decoding=\"async\">",
+        N::Image => "<img alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\">",
         N::TextInput => "<input>",
         N::Control => "<button type=\"button\"></button>",
         N::Pressable => "<button type=\"button\" style=\"background:none;border:0;padding:0;font:inherit;color:inherit;\"></button>",
@@ -316,16 +316,16 @@ fn cases() -> Value {
                     format!(" {name}=\"{}\"", super::escape(&text))
                 };
                 let fixed = if id == P::ImageSource {
-                    " loading=\"lazy\" decoding=\"async\""
+                    " alt=\"\" loading=\"lazy\" decoding=\"async\""
                 } else if id == P::Loading {
-                    " src=\"/image.svg\" decoding=\"async\""
+                    " alt=\"\" src=\"/image.svg\" decoding=\"async\""
                 } else if id == P::Decoding {
-                    " src=\"/image.svg\" loading=\"lazy\""
+                    " alt=\"\" src=\"/image.svg\" loading=\"lazy\""
                 } else if id == P::Fetchpriority {
                     if text == "high" {
-                        " src=\"/image.svg\" loading=\"eager\" decoding=\"async\""
+                        " alt=\"\" src=\"/image.svg\" loading=\"eager\" decoding=\"async\""
                     } else {
-                        " src=\"/image.svg\" loading=\"lazy\" decoding=\"async\""
+                        " alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\""
                     }
                 } else if id == P::TimeFormat {
                     " data-exact-epoch=\"0\""

@@ -117,7 +117,12 @@ const SLICES: &[(&str, &str, Android)] = &[
     (
         "@exact/notifications",
         "events",
-        Refused("Remove pushEvents() on Android"),
+        Refused("Remove pushEvents(), setAppBadge() and clearAppBadge() on Android"),
+    ),
+    (
+        "@exact/notifications",
+        "badge",
+        Refused("Android has no call that sets the number on an icon"),
     ),
     (
         "@exact/background",
