@@ -97,7 +97,7 @@ fn recovery_is_selected_by_the_group_that_can_lose_its_stop() {
 }
 
 #[test]
-fn only_a_page_with_a_menu_ships_home_and_end() {
+fn only_a_page_with_a_menu_ships_the_keys_to_its_ends() {
     for (list, keys, ends) in [
         (r#"row role="menu""#, Keys::Roving, true),
         (r#"row role="menu" popover="auto""#, Keys::Menus, true),
@@ -124,11 +124,13 @@ fn only_a_page_with_a_menu_ships_home_and_end() {
         assert_eq!((script.keys, script.ends), (Some(keys), ends), "{list}");
         for fragment in [false, true] {
             let script = install(script, fragment);
-            assert_eq!(script.contains("Home"), ends, "{list}");
+            for part in ["Home", "PageUp", "End", "PageDown", "edge"] {
+                assert_eq!(script.contains(part), ends, "{list} {part}");
+            }
             assert_eq!(script.contains("scrollIntoView"), ends, "{list}");
-            // Home and End open no menu.
+            // These keys open no menu.
             let opens = ends && keys == Keys::Menus;
-            assert_eq!(script.contains("enters=i<4&&"), opens, "{list}");
+            assert_eq!(script.contains("enters=!edge&&"), opens, "{list}");
             assert!(!script.contains("/*"), "{list}");
         }
     }
