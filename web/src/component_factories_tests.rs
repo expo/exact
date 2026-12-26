@@ -483,7 +483,7 @@ component Box:
 }
 
 /// Neither a shared component nor one written in place takes an event that the commands
-/// cannot act on, also when an input runs as a press.
+/// cannot act on, also when an input runs as a press. A focus event ignores the command.
 #[test]
 fn a_component_refuses_events_that_cannot_be_acted_on() {
     let page = |uses: usize, development: bool, field: &str| {
@@ -512,13 +512,12 @@ component Field:
     };
     let focus = "column tabindex=0 focus=act(\"box\"):\n      text \"box\"";
     let input = "input type=\"text\" aria-label=\"Name\" input=act";
-    for field in [focus, input] {
-        for (uses, development) in [(1, false), (2, false), (2, true)] {
-            let result = page(uses, development, field);
-            let messages: Vec<_> = result.findings.iter().map(|f| f.message.as_str()).collect();
-            let refused = messages.iter().any(|m| m.contains("preventDefault needs"));
-            assert!(refused, "{uses} {development} {field}: {messages:?}");
-        }
+    assert_eq!(page(1, false, focus).exit_code, 0);
+    for (uses, development) in [(1, false), (2, false), (2, true)] {
+        let result = page(uses, development, input);
+        let messages: Vec<_> = result.findings.iter().map(|f| f.message.as_str()).collect();
+        let refused = messages.iter().any(|m| m.contains("preventDefault needs"));
+        assert!(refused, "{uses} {development}: {messages:?}");
     }
 }
 

@@ -725,6 +725,67 @@ fn a_box_with_a_new_root_follows_an_edit_after_a_read() {
     assert!(missed.is_empty(), "{missed:?}");
 }
 
+/// The popup is as wide as the content of a label in its flow.
+#[test]
+fn a_popup_follows_a_label_that_was_fixed() {
+    label_that_was_fixed(0, 120);
+}
+
+/// An absolute label gives its popup no width.
+#[test]
+fn a_label_that_was_fixed_and_is_absolute_follows_its_content() {
+    label_that_was_fixed(2, 0);
+}
+
+/// A label in a popup turns from `position: fixed` to the position `to`, and its content gets
+/// narrower in the next turn, or in the same one after a read.
+fn label_that_was_fixed(to: u16, popup_width: i32) {
+    use exact_core::layout_seam::{Constraints, LayoutKind::Container};
+    use exact_core::style_ir::{Display, StylePropId as P, StyleValue as V};
+    let position = |keyword| (P::POSITION, V::Keyword(keyword));
+    let wide = |width: i32| {
+        [
+            (P::WIDTH, V::Length(width * 64)),
+            (P::HEIGHT, V::Length(1024)),
+        ]
+    };
+    for read in [false, true] {
+        let mut s = exact_core::CoreSession::new(1);
+        s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+        let [popup, label, content] = s
+            .turn(|t| {
+                let bounds = Constraints::new(19200, 30720);
+                let mut node = |parent, style: &[_]| {
+                    t.layout_node("", parent, Container, bounds, generated::site(style))
+                };
+                let page = node(None, &[position(1)])?;
+                // The fast path leaves this box's margin, and so the page, to the general solver.
+                let centered = node(Some(page), &[position(2), (P::MARGIN_RIGHT, V::Auto)])?;
+                node(Some(centered), &wide(60))?;
+                let row = node(Some(page), &[(P::DISPLAY, V::Display(Display::Flex))])?;
+                let above = (P::MARGIN_TOP, V::Length(-192));
+                let item = node(Some(row), &[position(1), above])?;
+                let popup = node(Some(item), &[position(2)])?;
+                let label = node(Some(popup), &[position(4)])?;
+                Ok([popup, label, node(Some(label), &wide(200))?])
+            })
+            .unwrap();
+        s.turn(|t| {
+            t.set_layout_style(label, generated::site(&[position(to)]))?;
+            if read {
+                t.layout_rect(popup)?;
+                t.set_layout_style(content, generated::site(&wide(120)))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        s.turn(|t| t.set_layout_style(content, generated::site(&wide(120))))
+            .unwrap();
+        let widths = [popup, label].map(|id| s.layout_output(id).unwrap().rect.width / 64);
+        assert_eq!(widths, [popup_width, 120], "after a read: {read}");
+    }
+}
+
 /// Metadata has no box, and what it holds has none, under any parent and as a root. It keeps
 /// none when the box around it goes, which leaves its children without a parent, nor when a
 /// caption around it leaves its button and becomes a box itself.

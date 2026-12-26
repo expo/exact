@@ -5,6 +5,7 @@ use std::{env, fs, process};
 /// The questions about a plan, sorted, one a line.
 const QUERIES: &[&str] = &[
     "--has-accent-color",
+    "--has-access-actions",
     "--has-app-sources",
     "--has-atom-faces",
     "--has-atom-press",
@@ -21,6 +22,7 @@ const QUERIES: &[&str] = &[
     "--has-color-scheme",
     "--has-colour-roles",
     "--has-composition-end",
+    "--has-context-menus",
     "--has-date-picker",
     "--has-dialogs",
     "--has-field-commands",
@@ -33,6 +35,7 @@ const QUERIES: &[&str] = &[
     "--has-head",
     "--has-hit-slop",
     "--has-hrefs",
+    "--has-image-blur",
     "--has-image-events",
     "--has-image-sizes",
     "--has-images",
@@ -141,6 +144,7 @@ fn main() {
                 "--has-border-patterns" => exact_core_link::plan_uses_border_patterns(&plan),
                 "--has-box-shadows" => exact_core_link::plan_uses_box_shadow(&plan),
                 "--has-hit-slop" => exact_core_link::plan_uses_hit_slop(&plan),
+                "--has-image-blur" => exact_core_link::plan_uses_foreground_blur(&plan),
                 "--has-press-feedback" => exact_core_link::plan_uses_press_feedback(&plan),
                 "--has-scene-overflow" => exact_core_link::plan_uses_android_overflow(&plan),
                 "--has-rounded-clips" => exact_core_link::plan_uses_android_rounded_clips(&plan),
@@ -175,6 +179,7 @@ fn main() {
                 }
                 "--has-color-scheme" => exact_core_link::plan_uses_color_scheme(&plan),
                 "--has-caret-color" => bindings.iter().any(|b| b.is_style(StyleId::CaretColor)),
+                "--has-access-actions" => exact_core_plan::access_actions(&plan),
                 "--has-accent-color" => exact_core_link::plan_uses_accent_color(&plan),
                 "--has-head" => exact_core_link::plan_uses_head(&plan),
                 "--has-colour-roles" => exact_core_link::plan_uses_android_palette(&plan),
@@ -195,7 +200,13 @@ fn main() {
                     plan.router.is_some()
                         && bindings.iter().any(|b| b.is_prop(PropId::NavigationSource))
                 }
-                "--has-popover-anchor" => native_tables::popover_anchor(&plan),
+                "--has-context-menus" => exact_core_link::plan_uses_context_menus(&plan),
+                // A menu that a finger asks for opens at a point, as another opens at its anchor.
+                "--has-popover-anchor" => {
+                    native_tables::popover_anchor(&plan)
+                        || bindings.iter().any(|b| b.is_prop(PropId::ContextPopover))
+                            && bindings.iter().any(|b| b.is_prop(PropId::Popover))
+                }
                 "--has-popovers" => bindings.iter().any(|b| b.is_prop(PropId::Popover)),
                 "--has-composition-end" => exact_core_link::plan_uses_composition_end(&plan),
                 "--has-field-sizing" => exact_core_link::plan_uses_growing_textarea(&plan),

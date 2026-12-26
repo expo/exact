@@ -9,7 +9,7 @@ import java.nio.ByteBuffer
 internal const val INLINE_ATOMS = false
 internal const val ATOM_PRESS = 0
 
-typealias AtomNode = ControlNode
+typealias AtomNode = ContextNode
 internal typealias AtomHit = ToggleHit
 internal typealias Atom = IntRange
 

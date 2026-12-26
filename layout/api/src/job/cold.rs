@@ -1,5 +1,6 @@
 //! Session-scoped cold inline dispatch across registered solvers.
 use super::*;
+use crate::incremental::{within, Reads};
 use core::num::NonZeroU64;
 
 impl LayoutCheckpoints {
@@ -72,6 +73,9 @@ pub struct ColdObs {
     /// The parent read only the max-content width, and `intrinsic_sizes` holds the
     /// lower bound for min-content that a max-content-only question answers.
     pub max_content_only: bool,
+    /// The parent read only that the widths allow the one it gave the child: `intrinsic_sizes`
+    /// has the most the minimum and the least the maximum can be for that.
+    pub allows: bool,
     /// Set for a record that holds its fragment while a resize waits to be recorded.
     pub held: bool,
 }
@@ -80,6 +84,8 @@ pub struct ColdObs {
 pub(crate) struct ColdObsSink {
     pub(crate) records: Vec<ColdObs>,
     pub(crate) bookmarks: Vec<(NodeKey, FragmentId, u64)>,
+    /// The layouts this pass put into the caches. What they rest on is in `records`.
+    kept: Vec<(NodeKey, FragmentId)>,
     pub(crate) pass_serial: u64,
     pub(crate) last_serial: u64,
     pub(crate) drained_questions: u32,
@@ -92,6 +98,7 @@ impl ColdObsSink {
     pub(crate) fn reset(&mut self, pass_serial: u64) {
         self.records.clear();
         self.bookmarks.clear();
+        self.kept.clear();
         self.pass_serial = pass_serial;
         self.last_serial = 0;
     }
@@ -103,6 +110,7 @@ impl ColdObsSink {
             self.records = Vec::new();
         }
         self.bookmarks.clear();
+        self.kept.clear();
         if self.bookmarks.capacity() > 32 {
             self.bookmarks = Vec::new();
         }
@@ -113,6 +121,7 @@ impl ColdObsSink {
     pub(crate) fn clear(&mut self) {
         self.records.clear();
         self.bookmarks.clear();
+        self.kept.clear();
         self.last_serial = 0;
     }
 
@@ -144,6 +153,8 @@ type General<'a> =
 pub struct WidthMemos {
     pub(super) pages: Pages<(u32, Option<(bool, MinMaxSizes)>)>,
     pub(super) run: u32,
+    /// Whether this run declined widths as `declines_for_edit` says.
+    declined_for_edit: bool,
 }
 impl WidthMemos {
     /// The most memos that keep their room.
@@ -164,6 +175,7 @@ impl WidthMemos {
     /// Starts another run.
     pub(crate) fn forget(&mut self, arena: &FragmentArena) {
         self.run = self.run.wrapping_add(1);
+        self.declined_for_edit = false;
         if self.run == 0 || self.pages.len() > Self::KEPT {
             self.retire(arena);
         }
@@ -241,19 +253,35 @@ impl<'a> ColdContext<'a> {
         }
     }
 
+    /// Whether an edit records. The solver that asks then declines a box's widths for that reason
+    /// alone, and the resizes after the edit ask for them again.
+    pub fn declines_for_edit(&mut self) -> bool {
+        let edits = self.edits();
+        self.intrinsic_memos.declined_for_edit |= edits;
+        edits
+    }
+
     /// Whether an earlier question found that the fast path has no max-content width for `node`.
     /// Where the general solver can answer for a box in it, it is asked again.
     pub fn width_refused(&self, node: NodeKey) -> bool {
         let memos = &self.intrinsic_memos;
+        let holds = |run| run == memos.run || run == !memos.run && self.edits();
         let found = memos.pages.get(&node);
-        self.general.is_none() && found.is_some_and(|f| f.0 == memos.run && f.1.is_none())
+        self.general.is_none() && found.is_some_and(|f| holds(f.0) && f.1.is_none())
     }
 
     /// Keeps that the fast path has none, unless a budget that ends may have been the reason.
-    pub fn refuse_width(&mut self, node: NodeKey, budget: &Budget) {
+    /// The container of `node` needs it.
+    pub fn refuse_width(&mut self, tree: &dyn LayoutTree, node: NodeKey, budget: &Budget) {
         if budget.remaining >= UNBOUNDED {
-            let run = self.intrinsic_memos.run;
-            self.intrinsic_memos.pages.insert(node, (run, None));
+            let of_edit = self.edits() && self.intrinsic_memos.declined_for_edit;
+            let memos = &mut *self.intrinsic_memos;
+            // The complement of a run holds for its edit, not for the resizes that keep its widths.
+            let run = if of_edit { !memos.run } else { memos.run };
+            memos.pages.insert(node, (run, None));
+            if let Some(row) = tree.parent(node) {
+                self.note_misfit(row);
+            }
         }
     }
 
@@ -340,12 +368,23 @@ impl<'a> ColdContext<'a> {
         outer
     }
 
-    /// The fast path declines `node` for its styles or those of its children.
+    /// The fast path declines `node` for its styles or those of its children, or as it finds no
+    /// content width for one. A resize does not change the styles. If a size is why the width is
+    /// missing, the note keeps the box from the fast path longer than needed.
     #[inline]
     pub fn note_misfit(&mut self, node: NodeKey) {
         if self.recording && self.resizes() {
             self.misfit = Some(node);
         }
+    }
+
+    /// Whether the box around `child` is noted ([`Self::note_misfit`]), and tried only to place
+    /// again what stands in it: another height leaves its width.
+    #[inline]
+    pub fn only_places(&self, tree: &dyn LayoutTree, child: NodeKey) -> bool {
+        self.recording
+            && !self.state.declined.is_empty()
+            && (tree.parent(child)).is_some_and(|node| self.state.is_misfit(tree, node))
     }
 
     /// Whether the turn only resizes a root.
@@ -408,7 +447,11 @@ impl<'a> ColdContext<'a> {
     pub fn keep_layout(&mut self, node: NodeKey, solver: Solver, id: FragmentId) {
         let arena = &self.state.arena;
         let cache = self.state.caches.cache_for(arena, node);
+        let recorded = !self.recording || cache.held().any(|held| held == id);
         cache.store(solver, CacheKind::Layout, id);
+        if !recorded {
+            self.work.cold_obs.kept.push((node, id));
+        }
     }
 
     #[inline]
@@ -453,6 +496,16 @@ impl<'a> ColdContext<'a> {
     pub fn has_patched(&self, node: NodeKey) -> bool {
         self.patches
             && (self.state.patched_live.contains_key(&node) || self.state.holds_patched(node))
+    }
+
+    /// Whether the general solver places the rows of a long scrolled list as they are.
+    pub fn keeps_rows(
+        &self,
+        tree: &dyn LayoutTree,
+        (node, info): (NodeKey, &NodeInfo<'_>),
+        space: &ConstraintSpace,
+    ) -> bool {
+        info.children.len() >= 16 && self.state.keeps_rows(tree, (node, info), space)
     }
 
     /// Whether `fragment`, which `prev` placed for `node`, holds a layout that a boundary has
@@ -505,19 +558,34 @@ impl<'a> ColdContext<'a> {
         answer
     }
 
-    /// Snapshot current `(records, bookmarks)` lengths for rollback on cold decline.
+    /// Snapshot current `(records, bookmarks, kept layouts)` lengths for rollback on cold decline.
     #[inline]
-    pub fn obs_mark(&self) -> (usize, usize) {
-        self.obs()
-            .map_or((0, 0), |s| (s.records.len(), s.bookmarks.len()))
+    pub fn obs_mark(&self) -> (usize, usize, usize) {
+        self.obs().map_or((0, 0, 0), |s| {
+            (s.records.len(), s.bookmarks.len(), s.kept.len())
+        })
     }
 
     /// Roll back recorded cold observations to `mark` after a solver declines.
     #[inline]
-    pub fn truncate_obs(&mut self, mark: (usize, usize)) {
+    pub fn truncate_obs(&mut self, mark: (usize, usize, usize)) {
         if let Some(s) = self.obs_mut() {
             s.records.truncate(mark.0);
             s.bookmarks.truncate(mark.1);
+            if s.kept.len() > mark.2 {
+                self.forget_kept(mark.2);
+            }
+        }
+    }
+
+    /// Takes the layouts kept since `from` out of the caches, as their records are dropped. A later
+    /// run takes a layout it finds there as recorded, so an edit in it would follow older records.
+    #[cold]
+    #[inline(never)]
+    fn forget_kept(&mut self, from: usize) {
+        for (node, id) in self.work.cold_obs.kept.drain(from..) {
+            let cache = self.state.caches.cache_for(&self.state.arena, node);
+            cache.forget(id);
         }
     }
 
@@ -609,6 +677,10 @@ impl<'a> ColdContext<'a> {
                         || asked(|q, obs| match q {
                             ObservedEntry::Intrinsic(_, a) => {
                                 obs.max_content_only || !a.input().max_content_only
+                            }
+                            ObservedEntry::Allows(_, a) => {
+                                let limits = obs.intrinsic_sizes.filter(|_| obs.allows);
+                                limits.is_some_and(|limits| within(a.sizes, limits))
                             }
                             ObservedEntry::Box(..) => false,
                         }))
@@ -800,6 +872,14 @@ pub(crate) struct Declined {
 }
 
 impl JobState {
+    /// Whether `node`, or a box in it, was noted and no style or child has changed since.
+    #[inline(never)]
+    fn is_misfit(&self, tree: &dyn LayoutTree, node: NodeKey) -> bool {
+        self.deferred.resizes
+            && (self.declined.get(&node))
+                .is_some_and(|d| d.misfit.is_some() && d.misfit == tree.natural_gen())
+    }
+
     /// Whether the fast path leaves out the box that `q` asks. A long list may still be patched,
     /// and what is in a box that keeps its width, as in `prev`, often needs no layout.
     fn leaves_out(
@@ -812,9 +892,6 @@ impl JobState {
         if self.declined.is_empty() {
             return false;
         }
-        let Some(declined) = self.declined.get_mut(&node) else {
-            return false;
-        };
         if let QuestionKind::Layout(space) = &q.kind {
             let keeps_width = |prev| {
                 let (id, epoch) = self.arena.with(prev, |f| f.key);
@@ -822,14 +899,13 @@ impl JobState {
                 epoch == tree.epoch(node)
                     && (old.fixed[0], old.available[0]) == (space.fixed[0], space.available[0])
             };
-            if self.deferred.resizes
-                && declined.misfit.is_some()
-                && declined.misfit == tree.natural_gen()
-                && !prev.is_some_and(keeps_width)
-            {
+            if self.is_misfit(tree, node) && !prev.is_some_and(keeps_width) {
                 return true;
             }
         }
+        let Some(declined) = self.declined.get_mut(&node) else {
+            return false;
+        };
         let left_out = declined.left > 0 && tree.children(node).len() < 16;
         declined.left -= u8::from(left_out);
         left_out
@@ -1005,7 +1081,12 @@ impl<T: LayoutTree> Asking<'_, T> {
                     .intern_space_for(&msp, info.deps, info.hints)
             });
             let child_epoch = info.epoch;
+            let reads = match rec.ineligible {
+                true => Reads::More,
+                false => Reads::Answer,
+            };
             if let Some((inp, sizes)) = intrinsic_input {
+                let limits = rec.allows && !rec.ineligible;
                 self.record_observation_inner(
                     caller,
                     rec.child,
@@ -1013,7 +1094,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                     CacheInput::Intrinsic(inp),
                     FrameAnswer::Intrinsic(sizes),
                     None,
-                    rec.ineligible,
+                    if limits { Reads::Limits } else { reads },
                 );
             }
             if let Some(ms_id) = measure_space {
@@ -1024,7 +1105,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                     CacheInput::Box(CacheKind::Measure, ms_id, child_epoch),
                     FrameAnswer::Layout(rec.fragment),
                     None,
-                    rec.ineligible,
+                    reads,
                 );
                 self.state.arena.release_space(ms_id);
             }
@@ -1035,7 +1116,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                 CacheInput::Box(CacheKind::Layout, space_id, child_epoch),
                 FrameAnswer::Layout(rec.fragment),
                 child_run,
-                rec.ineligible,
+                reads,
             );
             if rec.intrinsic_sizes.is_some() && !self.tree.children(rec.child).is_empty() {
                 if let Some(obs) = self.state.caches.observation_mut(&rec.child) {
@@ -1202,6 +1283,9 @@ impl<T: LayoutTree> Asking<'_, T> {
             }
             let res = frame.try_answer_cold_inline(&q.kind, &ctx, &mut cold, budget);
             let transient = cold.take_transient_decline();
+            if !matches!(res, Some(Ok(_))) {
+                cold.truncate_obs((0, 0, 0));
+            }
             match &res {
                 Some(Ok(_)) => {
                     used_cold = true;

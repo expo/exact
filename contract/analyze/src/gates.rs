@@ -434,7 +434,7 @@ fn settled<'a>(
 }
 
 /// The statements of a body and of every block and call in it, without the blocks themselves.
-fn statements(body: &[Stmt]) -> Vec<&Stmt> {
+pub fn statements(body: &[Stmt]) -> Vec<&Stmt> {
     let mut out = Vec::new();
     for s in body {
         match s {

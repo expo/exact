@@ -245,7 +245,7 @@ internal class AtomSpan(
     }
 }
 
-open class AtomNode : ControlNode() {
+open class AtomNode : ContextNode() {
     internal var atoms: AtomText? = null
 }
 

@@ -1,0 +1,354 @@
+use super::*;
+use std::{io::Cursor, time::Duration};
+
+const FIXTURE: &str = include_str!("../tests/request-adoption/app.contract");
+const LIMITS: Limits = Limits {
+    requests: 4,
+    waves: 3,
+    reply_bytes: 1 << 20,
+    total_bytes: 1 << 21,
+    fetch_timeout: Duration::from_secs(10),
+    render_timeout: Duration::from_secs(30),
+};
+
+fn server(source: &str) -> Server {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.contract"), source).unwrap();
+    let manifest = include_str!("../tests/request-adoption/app.json");
+    std::fs::write(dir.path().join("app.json"), manifest).unwrap();
+    prepare(dir.path()).unwrap_or_else(|errors| panic!("{errors:?}"))
+}
+
+fn answer(url: &str) -> String {
+    match url.rsplit_once('/').unwrap() {
+        ("https://shop.example/api/product", id) => {
+            json!({"name": format!("Lamp {id}"), "price": 40}).to_string()
+        }
+        ("https://shop.example/api/stock", _) => json!({"left": 3}).to_string(),
+        _ => panic!("unexpected request {url}"),
+    }
+}
+
+fn replaced(edits: &[(&str, &str)]) -> String {
+    edits.iter().fold(FIXTURE.to_owned(), |source, (from, to)| {
+        assert_eq!(source.matches(from).count(), 1, "{from}");
+        source.replacen(from, to, 1)
+    })
+}
+
+fn render(
+    server: &Server,
+    url: &str,
+    limits: Limits,
+    reply: impl Fn(&str) -> (u16, String) + Sync,
+) -> Answer {
+    render_interactive(server, url, limits, |get| {
+        let (status, body) = reply(get.url);
+        Ok(Upstream {
+            status,
+            headers: vec![],
+            body: Cursor::new(body.into_bytes()),
+        })
+    })
+    .expect("a request route")
+}
+
+fn found(url: &str) -> (u16, String) {
+    (200, answer(url))
+}
+
+/// The data in a document, as a browser reads it, with the attributes of its element.
+fn data(html: &str) -> (String, serde_json::Value) {
+    let (_, rest) = html
+        .split_once("<script type=\"application/json\"")
+        .unwrap();
+    let (attributes, rest) = rest.split_once('>').unwrap();
+    let (text, _) = rest.split_once("</script>").unwrap();
+    (attributes.to_owned(), serde_json::from_str(text).unwrap())
+}
+
+#[test]
+fn the_document_is_the_published_page_with_the_settled_markup_and_its_answers() {
+    let server = server(FIXTURE);
+    for id in ["7", "8"] {
+        let page = render(&server, &format!("/products/{id}"), LIMITS, found);
+        assert_eq!((page.status, &page.refusal), (200, &None));
+        assert!(page.html.contains(&format!(">Lamp {id}</h1>")), "{page:?}");
+        let (attributes, answers) = data(&page.html);
+        assert!(attributes.contains(&format!("data-exact-url=\"/products/{id}\"")));
+        assert_eq!(
+            answers["1"][format!("https://shop.example/api/stock/{id}")],
+            json!({"status": 200, "body": "{\"left\":3}"})
+        );
+        // Everything after the data is the published page's own.
+        let (_, scripts) = page
+            .html
+            .rsplit_once("</script><script data-exact-route")
+            .unwrap();
+        let shell = server
+            .interactive
+            .values()
+            .next()
+            .unwrap()
+            .1
+            .as_ref()
+            .unwrap();
+        assert!(shell.parts[3].ends_with(scripts));
+        let headers: BTreeMap<_, _> = page.headers().collect();
+        assert_eq!(headers["Cache-Control"], "no-store");
+    }
+}
+
+#[test]
+fn a_failure_keeps_what_the_upstream_said_out_of_the_document() {
+    let server = server(FIXTURE);
+    let page = render(&server, "/products/7", LIMITS, |url| {
+        if url.contains("/stock/") {
+            (503, "internal detail".into())
+        } else {
+            found(url)
+        }
+    });
+    assert!(page.html.contains("Ask in the shop"), "{page:?}");
+    assert!(!page.html.contains("internal detail"));
+    let (_, answers) = data(&page.html);
+    assert_eq!(
+        answers["1"]["https://shop.example/api/stock/7"],
+        json!({"status": 503})
+    );
+}
+
+/// What the document says of the stock, whose request got `reply`.
+fn failed_stock(source: &str, reply: (u16, &str), shown: &str) -> serde_json::Value {
+    let page = render(&server(source), "/products/7", LIMITS, |url| {
+        if url.contains("/stock/") {
+            (reply.0, reply.1.into())
+        } else {
+            found(url)
+        }
+    });
+    assert!(page.html.contains(&format!(">{shown}</div>")), "{page:?}");
+    assert!(!page.html.contains("internal detail"), "{page:?}");
+    data(&page.html).1["1"]["https://shop.example/api/stock/7"].clone()
+}
+
+#[test]
+fn a_reply_that_does_not_decode_stays_out_of_the_document() {
+    for body in [
+        "<!doctype html><title>internal detail</title>",
+        r#"{"left":"internal detail"}"#,
+        r#"{"right":3,"why":"internal detail"}"#,
+        "\u{feff}{\"left\":3,\"why\":\"internal detail\"}",
+    ] {
+        let sent = failed_stock(FIXTURE, (200, body), "Ask in the shop");
+        assert_eq!(sent, json!({"kind": "Decode"}), "{body}");
+    }
+}
+
+#[test]
+fn a_document_gives_the_reason_of_a_failure_that_the_app_reads() {
+    let told = replaced(&[(
+        r#"text failed(shelf) ? "Ask in the shop" : `${shelf.left} left`"#,
+        r#"text (match failure(shelf) { case some(f) => `${f.code}:${f.reason}`, case none => "none" })"#,
+    )]);
+    let body = r#"{"reason":"Sold out","why":"internal detail"}"#;
+    for (reply, shown, sent) in [
+        (
+            (503, body),
+            "Sold out:Sold out",
+            json!({"status": 503, "code": "Sold out", "reason": "Sold out"}),
+        ),
+        (
+            (503, "internal detail"),
+            "error:",
+            json!({"status": 503, "code": "error", "reason": ""}),
+        ),
+        (
+            (200, body),
+            "shape:",
+            json!({"kind": "Decode", "code": "shape", "reason": ""}),
+        ),
+    ] {
+        assert_eq!(failed_stock(&told, reply, shown), sent);
+    }
+    let sent = failed_stock(FIXTURE, (503, body), "Ask in the shop");
+    assert_eq!(sent, json!({"status": 503}), "no view reads the reason");
+}
+
+#[test]
+fn an_answer_that_a_guard_waits_for_is_in_the_document_at_any_length() {
+    let guarded = replaced(&[
+        (
+            "render=request\n",
+            "render=request:\n      when access.open else redirect shop\n",
+        ),
+        (
+            "type Stock",
+            "type Access = {\n  open: bool,\n  note: string,\n}\ntype Stock",
+        ),
+        (
+            "source stock",
+            "source gate() -> Access:\n  url \"https://shop.example/api/access/now\"\nsource stock",
+        ),
+        (
+            "  action again",
+            "  resource access = gate() as shape Access else empty()\n  action again",
+        ),
+    ]);
+    let note = json!({"open": true, "note": "x".repeat(512 * 1024)});
+    let page = render(&server(&guarded), "/products/7", LIMITS, |url| {
+        if url.contains("/access/") {
+            (200, note.to_string())
+        } else {
+            found(url)
+        }
+    });
+    assert_eq!((page.status, &page.left_out), (200, &BTreeSet::new()));
+    assert!(page.html.contains(">Lamp 7</h1>"));
+    let (attributes, answers) = data(&page.html);
+    assert!(attributes.starts_with(" data-exact-answers=\"0 1 2\""));
+    assert_eq!(
+        answers["2"]["https://shop.example/api/access/now"]["body"],
+        note.to_string()
+    );
+}
+
+/// The metadata of the settled view stands where the published page has its own.
+#[test]
+fn the_title_and_the_metadata_are_those_of_the_settled_view() {
+    let title = r#"head title=(item.name == "" ? "Product" : item.name)"#;
+    let about = "description=`About ${item.name}`";
+    for (head, published) in [
+        (format!("        {title} {about}\n"), "About "),
+        (
+            format!("        {title}\n        if item.name != \"\":\n          head {about}\n"),
+            "",
+        ),
+    ] {
+        let source = replaced(&[("      if open:\n", &format!("      if open:\n{head}"))]);
+        // The head entries of the app follow the metadata of a page.
+        let manifest = r#"{"app":{"id":"dev.exact.web.request-adoption","name":"Request adoption"},"host":{"web":{"head":[{"meta":{"name":"shop","content":"lamps"}}]}}}"#;
+        let app = tempfile::tempdir().unwrap();
+        std::fs::write(app.path().join("app.contract"), &source).unwrap();
+        std::fs::write(app.path().join("app.json"), manifest).unwrap();
+        let built = crate::prepare(&crate::Build {
+            app: app.path().into(),
+            out: app.path().join("site"),
+            development: false,
+            fragment: None,
+        });
+        let head = |html: &str| html.split_once("</head>").unwrap().0.to_owned();
+        let files = built.unwrap().files;
+        let mut heads = files
+            .iter()
+            .filter(|(name, _)| name.ends_with(".html"))
+            .map(|(_, html)| head(std::str::from_utf8(html).unwrap()));
+        let shell = heads
+            .find(|head| head.contains("<title>Product</title>"))
+            .expect("the published page of the route");
+        assert!(shell.ends_with(r#"name="shop">"#), "{shell}");
+        let server = prepare(app.path()).unwrap_or_else(|errors| panic!("{errors:?}"));
+        let page = render(&server, "/products/7", LIMITS, |url| {
+            if url.contains("/product/") {
+                (200, json!({"name": "A & <b>", "price": 40}).to_string())
+            } else {
+                found(url)
+            }
+        });
+        let tags = |name: &str, description: &str| {
+            [
+                format!("<title>{name}</title>"),
+                format!(r#"<meta name="description" content="{description}">"#),
+            ]
+        };
+        let name = "A &amp; &lt;b&gt;";
+        let [title, description] = tags(name, &format!("About {name}"));
+        let [old_title, old_description] = tags("Product", published);
+        let old_description = if published.is_empty() {
+            ""
+        } else {
+            &old_description
+        };
+        let head = head(&page.html);
+        assert!(
+            head.contains(&title) && head.contains(&description),
+            "{head}"
+        );
+        let head = head.replace(&title, &old_title);
+        assert_eq!(head.replace(&description, old_description), shell);
+    }
+}
+
+#[test]
+fn an_answer_over_the_limit_is_named_and_left_to_the_browser() {
+    let server = server(FIXTURE);
+    let sized = |bytes: usize| {
+        let frame = json!({"name": "", "price": 1}).to_string().len();
+        let body = json!({"name": "x".repeat(bytes - frame), "price": 1}).to_string();
+        assert_eq!(body.len(), bytes);
+        render(&server, "/products/7", LIMITS, move |url| {
+            if url.contains("/product/") {
+                (200, body.clone())
+            } else {
+                found(url)
+            }
+        })
+    };
+    assert!(sized(512 * 1024).left_out.is_empty());
+    let page = sized(512 * 1024 + 1);
+    assert_eq!(page.left_out, BTreeSet::from(["item".to_owned()]));
+    let (attributes, answers) = data(&page.html);
+    assert!(
+        attributes.starts_with(" data-exact-answers=\"1\"")
+            && attributes.contains("data-exact-rest")
+    );
+    assert_eq!(answers.as_object().unwrap().len(), 1);
+}
+
+#[test]
+fn the_bounds_and_refusals_of_a_document_without_scripts_hold() {
+    let server = server(FIXTURE);
+    let limits = Limits {
+        requests: 1,
+        ..LIMITS
+    };
+    let over = render(&server, "/products/7", limits, |_| panic!("no request"));
+    assert_eq!(over.status, 502);
+    assert!(render_interactive(
+        &server,
+        "/",
+        LIMITS,
+        |_| -> io::Result<Upstream<Cursor<Vec<u8>>>> { panic!("a build route") }
+    )
+    .is_none());
+    // The form without scripts still refuses the button.
+    let plain = render_compiled(
+        &server,
+        "/products/7",
+        LIMITS,
+        |_| -> io::Result<Upstream<Cursor<Vec<u8>>>> { panic!("no request") },
+    );
+    assert!(plain.unwrap().refusal.unwrap().contains("event handlers"));
+    let clock = FIXTURE
+        .replacen(
+            "  action again",
+            "  resource local = exactTime()\n  action again",
+            1,
+        )
+        .replacen("text item.name", "text local.locale", 1);
+    let page = render(&self::server(&clock), "/products/7", LIMITS, |_| {
+        panic!("no request")
+    });
+    assert_eq!(page.status, 500);
+    assert!(page.refusal.unwrap().contains("published shell"));
+}
+
+#[test]
+fn an_app_without_a_request_route_keeps_its_script() {
+    let plan = |source: &str| contract::compile(source).unwrap();
+    let census = Census::default();
+    let on = plan(FIXTURE);
+    assert!(crate::request_answers::enabled(&Plan::new(&on), &census));
+    let off = plan(&FIXTURE.replace("render=request", "render=client"));
+    assert!(!crate::request_answers::enabled(&Plan::new(&off), &census));
+}

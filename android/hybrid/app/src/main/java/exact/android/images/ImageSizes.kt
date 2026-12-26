@@ -18,7 +18,9 @@ internal const val IMAGE_SIZES = true
 // Bit 6 is a field flag on text inputs. On images it requests the file dimensions.
 internal const val FLAG_IMAGE_SIZE = 1 shl 6
 
-internal class Decoded(val bitmap: Bitmap, val natural: Size)
+internal class Decoded(val bitmap: Bitmap, val natural: Size) {
+    fun with(bitmap: Bitmap) = Decoded(bitmap, natural)
+}
 
 internal fun decodeImage(src: ImageDecoder.Source, configure: ImageDecoder.OnHeaderDecodedListener): Decoded {
     lateinit var natural: Size
