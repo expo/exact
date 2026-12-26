@@ -866,6 +866,36 @@ component App:
 }
 
 #[test]
+fn the_level_of_a_playing_sound_needs_no_grant_and_names_the_web() {
+    let app = App::new();
+    app.manifest(&json!({
+        "app": {"id": "example.voice", "name": "Voice"},
+        "packages": ["@exact/media"]
+    }));
+    app.write(
+        "app.contract",
+        r#"use playbackLevel from "@exact/media"
+component App:
+  resource level = playbackLevel(id="note") as shape number
+  view:
+    audio "note.mp3" id="note" autoplay=true
+      text `Level ${level}`
+"#,
+    );
+    contract::preflight(&app.0, Some("web")).unwrap();
+    for host in ["ios", "macos", "android", "linux", "windows", "tvos"] {
+        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
+        assert_eq!(errors.len(), 1, "{host}: {errors:?}");
+        let remedy = &errors[0].remedy;
+        assert!(remedy.contains(host), "{remedy}");
+        assert!(
+            remedy.ends_with("Use playbackLevel only in a web app."),
+            "{remedy}"
+        );
+    }
+}
+
+#[test]
 fn network_changes_need_no_grant_and_name_supported_hosts() {
     let app = App::new();
     app.write(

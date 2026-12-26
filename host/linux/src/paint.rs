@@ -113,11 +113,20 @@ pub(crate) fn scroll_limit(scene: &Snapshot, owner: &exact_scene::Node) -> f32 {
         .map_or(0., |(extent, _)| (extent.height - owner.height).max(0.))
 }
 
-#[cfg(feature = "pointing")]
 pub(crate) fn scroll_width(scene: &Snapshot, owner: &exact_scene::Node) -> f32 {
     scene
         .row::<exact_scene::ScrollExtent>(owner.node)
         .map_or(0., |(extent, _)| (extent.width - owner.width).max(0.))
+}
+
+/// Change a distance from the left edge of the content into one from its start, or back. Content
+/// that continues to the left starts at the right edge.
+pub(crate) fn from_start(owner: &exact_scene::Node, across: f32, most: f32) -> f32 {
+    if owner.flags & flag::LAYOUTRTL != 0 {
+        most - across
+    } else {
+        across
+    }
 }
 
 /// One painted frame, with what input is aimed at while it is shown.
@@ -1040,12 +1049,12 @@ fn node<'scene, const HARDWARE: bool>(
                 .copied()
                 .unwrap_or(0.0)
                 .clamp(0.0, most);
-            #[cfg(feature = "pointing")]
             let wide = scroll_width(snapshot, &record);
             #[cfg(feature = "pointing")]
             let across = view.across.and_then(|all| all.get(&id));
-            #[cfg(feature = "pointing")]
-            let across = across.map_or(0., |x| x.clamp(0., wide));
+            #[cfg(not(feature = "pointing"))]
+            let across = None::<&f32>;
+            let across = from_start(&record, across.map_or(0., |x| x.clamp(0., wide)), wide);
             out.scrollers.push(Scroller {
                 node: id,
                 port: rect.intersect(from.clip.rect),
@@ -1060,10 +1069,10 @@ fn node<'scene, const HARDWARE: bool>(
                 // A native viewport moves its own backgrounds together with its children.
                 below.clip = Clip::to(Rect::default());
             } else {
+                below.origin.0 -= across.round();
                 below.origin.1 -= offset.round();
                 #[cfg(feature = "pointing")]
                 {
-                    below.origin.0 -= across.round();
                     below.edges = (Some(y), y + h + most - offset.round());
                 }
             }

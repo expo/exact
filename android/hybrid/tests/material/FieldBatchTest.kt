@@ -1,7 +1,9 @@
 package exact.android
 
 import android.app.Activity
+import android.os.Parcelable
 import android.os.SystemClock
+import android.util.SparseArray
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -49,7 +51,7 @@ class FieldBatchTest {
 
     private fun edit(id: Int) = fields.bindings.getValue(id).view
 
-    private fun mount(first: Int, second: Int = 0) {
+    private fun mount(first: Int = 0, second: Int = 0) {
         val box = SceneNode(1)
         box.kind = KIND_BOX
         box.width = 200f
@@ -87,6 +89,20 @@ class FieldBatchTest {
     @Test fun aBatchThatLosesTheFocusIsUndone() = cutBatch(0)
 
     @Test fun aTextareaUndoesItToo() = cutBatch(FLAG_FIELD_MULTILINE)
+
+    /** A keyboard with an undo of its own knows a field by `EditorInfo.fieldId`. Android takes it from the id of the view. */
+    @Test fun aKeyboardCanTellTheFieldsApart() {
+        mount()
+        val ids = listOf(2, 3, 4).map { edit(it).id }.filter { it != View.NO_ID }
+        assertEquals("Undo in one field would write the text of another", 3, ids.toSet().size)
+        scene.nodes.getValue(3).generation++
+        fields.sync(darkMode = false)
+        assertTrue("Undo in a view that another field took over would write the text of the first", edit(3).id !in ids)
+        edit(2).setText("secret")
+        val saved = SparseArray<Parcelable>()
+        page.saveHierarchyState(saved)
+        assertTrue("Android would save the text and give it to another field", listOf(2, 3, 4).none { saved.indexOfKey(edit(it).id) >= 0 })
+    }
 
     private fun cutBatch(what: Int) {
         mount(what)

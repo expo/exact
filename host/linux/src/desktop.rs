@@ -19,6 +19,8 @@ pub mod camera;
 #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
 #[path = "../trials/gtk/canvas.rs"]
 pub mod canvas;
+#[cfg(feature = "clipboard-read")]
+mod clipboard_read;
 #[cfg(feature = "commands")]
 mod commands;
 #[cfg(all(feature = "commands", any(feature = "local", feature = "reads")))]

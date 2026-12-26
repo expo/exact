@@ -19,6 +19,9 @@ On **iOS, Android, macOS and Linux**, Contract can call
 - Standalone iOS, macOS and Android apps without collections can record
   audio and read the level with [`@exact/media`](#exactmedia).
   On iOS this requires an app without Canvas drawers or `worlds`.
+- Standalone Android apps without collections, and Linux apps without
+  collections or `app.ts`, can read the clipboard's text with
+  [`readText`](#exactclipboard).
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation). On iOS, the app must
   also omit Canvas drawers and `worlds`.
@@ -88,7 +91,7 @@ Check each package's entry for browser requirements.
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas and markers and read the visible bounds | `Map` with MapLibre GL JS |
-| [`@exact/media`](#exactmedia) | Record audio or video and take photos | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto` |
+| [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel` |
 | [`@exact/notifications`](#exactnotifications) | Local reminders and push notifications | `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `pushEvents` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported` |
@@ -103,8 +106,8 @@ Contract imports operations, result shapes, sets of names such as
 `barcode-scanner` view from `@exact/barcode-scanner`, the web `shader` surface
 from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` stream from `@exact/media`, the `networkChanges` stream from
-`@exact/device` and, on the web, the `pushEvents` stream from
-`@exact/notifications`.
+`@exact/device` and, on the web, the `playbackLevel` stream from
+`@exact/media` and the `pushEvents` stream from `@exact/notifications`.
 For other standard streams and views, such as `transferProgress` or
 `Viewfinder`, `exact check` reports
 `contract-module-stream-unsupported` or
@@ -414,8 +417,11 @@ The web, iOS, Android, macOS and Linux accept `writeText` as a statement.
 Windows refuses it. Use the [`copyText` built-in](BUILTINS.md#copy-text)
 with the `clipboard.write` grant on Windows.
 
-Only the web supports `readText` and `writeHtml`.
-`writeHtml` sanitizes the HTML, writes it with a plain-text copy and
+Android, Linux and the web support `readText`. On iOS and macOS, use the
+[`paste` event](BUILTINS.md#read-the-html-of-a-paste) of a text field to receive the text that a
+person pastes. On Windows, let a person paste into a text field.
+
+Only the web supports `writeHtml`. It sanitizes the HTML, writes it with a plain-text copy and
 returns the sanitized HTML. The HTML keeps `ruby`, `rt` and `rp` without
 their attributes. The plain text omits the contents of `rt` and `rp`, so
 `<ruby>日<rt>ひ</rt></ruby>` pastes as `日` into a plain-text field.
@@ -428,8 +434,37 @@ their attributes. The plain text omits the contents of `rt` and `rp`, so
 | `writePng` | `png: bytes` | none | `clipboard.write` |
 
 `ClipboardText` is `{ text: string? }`, with no text when the clipboard
-is empty. Call `readText` from an action that a person starts, such as a
-button press. All six targets refuse a Contract import of `writePng` with
+is empty or holds only pictures or files. Send `readText` to a mutation
+from an action that a person starts, such as a button press.
+
+```contract
+use readText, ClipboardText from "@exact/clipboard"
+
+component App:
+  mutation pasted as shape ClipboardText
+  derive address = match pasted { case some(c) => c.text ?? "Nothing to paste", case none => "" }
+  action paste:
+    send pasted = readText()
+  view:
+    column:
+      button "Paste an address" press=paste
+      text (failed(pasted) ? "Could not read the clipboard" : address)
+```
+
+A timer or a task at launch cannot read the clipboard: the call fails, and
+the system shows the person nothing. On Android and Linux the call also
+fails for more than 1 MiB of text. From Android 12, the system can tell
+the person that the app pasted from the clipboard. On Linux, a read fails
+after five seconds when the app that copied the text does not answer, and
+the app can open a dialog, copy or read again meanwhile.
+
+In [`exact test`](../docs/site/pages/testing.md), `readText` returns what the
+app copied with `writeText` or `copyText`, and never the computer's clipboard.
+A test does not check for a press, so a timer's call succeeds there too.
+To stand for text from another app, use
+`answer call "readText" with {"text":"https://example.org"}`.
+
+All six targets refuse a Contract import of `writePng` with
 `contract-module-bytes` because Contract cannot pass its `bytes` argument.
 On the web, [call it from `app.ts`](#call-a-package-from-typescript) with a
 `Uint8Array`.
@@ -622,7 +657,9 @@ On macOS the definition opens beside the word, and `lookUp` answers `true` at
 once. `element` is the `id` of the element that shows the word, which can be
 one word or a whole sentence. Without it, the definition opens at the element
 that was pressed. Nothing opens and `lookUp` answers `false` if the word is
-scrolled out of sight, or if no element or more than one has the `id`.
+scrolled out of sight, if no element has the `id`, or if several elements on
+the open screen have it. An element on a covered screen of a navigation stack
+or in an `inert` part of the view does not count, so it can use the same `id`.
 
 ### `@exact/in-app-browser`
 
@@ -808,7 +845,7 @@ only when `status` is `"located"`.
 | `status` | Meaning |
 |---|---|
 | `"located"` | `coords` holds the position. |
-| `"prompt"` | Android needs a press before it can ask. Call again from a button. |
+| `"prompt"` | Android could not open the permission dialog, or interrupted it without an answer. Call again from a button. |
 | `"denied"` | The person or a device setting refused. |
 | `"unavailable"` | The device cannot find its position, or the Android app is no longer on the screen. |
 | `"timeout"` | No position arrived within 15 seconds. |
@@ -966,7 +1003,8 @@ records video with sound. The web records audio and takes photos.
 Standalone iOS, Android and macOS apps can use the two audio operations
 [where packages run](#where-packages-run). The same iOS apps can use the
 three video operations. All four hosts support the
-[`audioLevel` stream](#show-a-live-recording-level).
+[`audioLevel` stream](#show-a-live-recording-level). On the web,
+[`playbackLevel`](#show-the-level-of-a-playing-sound) follows a playing `audio`.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -1085,6 +1123,46 @@ component App:
           row width=6 height=max(2, peak * 60) background-color="AccentColor"
 ```
 
+#### Show the level of a playing sound
+
+On the web, `playbackLevel(id="…")` reads how loud an `audio` is at the
+moment that is heard, about every 60 ms. Silence is 0 and full scale is 1.
+Add `@exact/media` to `packages`. It needs no microphone and no grant.
+
+```contract
+use playbackLevel from "@exact/media"
+
+component App:
+  resource level = playbackLevel(id="note") as shape number
+  state paused = true
+  action toggle:
+    paused = !paused
+  action halted:
+    paused = true
+  view:
+    column gap=20:
+      audio "assets/note.m4a" id="note" paused=paused pause=halted ended=halted
+      button (paused ? "Play" : "Pause") press=toggle
+      row width=200 height=12:
+        row width=(200 * level) height=12 background-color="AccentColor"
+```
+
+The level includes the element's `volume` and `muted`, but not the volume
+of the device. It is 0 at a pause, at the end and while the sound waits for
+its file. A slow view gets the latest value. In a list, give the `audio` of
+each row its own `id`, such as `id=note.id`.
+
+When a sound starts to play, the page also reads its file for the level. Until
+it has the file, the level is 0. The resource fails, and the sound plays on, if
+
+- the file comes from another site that does not allow the page to read it
+  with [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS),
+- the sound is longer than 10 minutes, or
+- it is a live stream.
+
+After a failure, run `retry level` in an action, for example when it changes
+the `src`. Other hosts refuse `playbackLevel`.
+
 ### `@exact/notifications`
 
 The web supports local reminders and Web Push. Standalone macOS and Android
@@ -1094,7 +1172,8 @@ collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.packag
 `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
 calls such as `startActivity`. Linux reminder windows also exclude command
 controls such as checkboxes and shortcuts, clipboard writes, `exactPage`,
-network requests, remote images and other native modules or views.
+network requests, remote images and other native modules or views. Without
+collections or `app.ts`, they can use [`readText`](#exactclipboard).
 Standalone iOS apps without
 collections, Canvas drawers or `worlds` support both `scheduleLocal` and
 registration with Apple Push Notification service (APNs).

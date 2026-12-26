@@ -111,8 +111,19 @@ const VIDEO_PICTURE: bool = cfg!(any(
     exact_video_picture,
     not(any(exact_core_product, target_os = "android"))
 ));
+/// Whether this product can draw the system's colour well, as UIKit and AppKit do.
+pub const COLOR_WELLS: bool = cfg!(all(
+    exact_native,
+    not(target_os = "linux"),
+    any(
+        exact_color_input,
+        not(any(exact_core_product, exact_android_canvas))
+    )
+));
 /// Whether a reveal can run an action with its result (LLP 1070.000 §1).
 const REVEAL_RESULTS: bool = cfg!(any(not(exact_core_product), exact_reveal_results));
+/// Whether a row can say that its swipe actions opened or closed (LLP 1263.004 D14).
+pub const SWIPE_TOGGLES: bool = cfg!(any(not(exact_core_product), exact_swipe_toggles));
 /// Whether a field gives an action its range and takes it back (LLP 1258.001 D3.2).
 const TEXT_RANGES: bool = cfg!(any(not(exact_core_product), exact_text_ranges));
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
@@ -138,7 +149,7 @@ pub use queries::{
     hears_paste, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
     open_url_required, paste_html_required, root_font_command_required, route_sheets, routes_keys,
     share_html_required, share_required, shares_stream, shares_streams, sounds_required,
-    surface_resource_reads, uses_range_frame, FRAME_EVENTS,
+    surface_resource_reads, uses_media_seek, uses_range_frame, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -166,7 +177,7 @@ pub use sites::{
     button_symbol, implicit_control_size, measured_button_style, needs_button_face,
     needs_button_metrics, needs_system_spacing, writes_system_spacing,
 };
-pub use sites::{needs_slider, needs_stepper};
+pub use sites::{needs_color_well, needs_slider, needs_stepper};
 pub mod visibility;
 pub use exact_scroll_placement::{
     Ack as PlacementAck, Payload as PlacementPayload, Request as PlacementRequest,
@@ -179,6 +190,8 @@ pub use state::DevelopmentLaunch;
 pub use state::HistoryStep;
 #[cfg(not(exact_core_no_std))]
 pub use state::LayoutReads;
+#[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+pub use state::OpenSwipe;
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, geometry_auxiliary, geometry_bar,
     geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,
@@ -493,6 +506,11 @@ pub fn access_actions(plan: &Plan) -> bool {
 /// Whether an element names keys that press it.
 pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
+}
+
+/// Whether an element declares the language of the texts in it.
+pub fn text_language(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::Lang)
 }
 
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
@@ -824,6 +842,7 @@ impl Links {
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.selectionchange")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.compositionend"))
+                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && key == "handlers.event.compositionstart"))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
                 .or_else(|| metadata(support::ATOM_PRESS && (apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.atompress"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))
@@ -841,10 +860,10 @@ impl Links {
                     || (support::WHEEL_ROWS && support::APPKIT_WHEEL_EVENTS.contains(&key)))))
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
-                    "command.fastSeek" => apple && AUDIO_REPORTS,
+                    "command.fastSeek" => (apple && AUDIO_REPORTS) || (support::SEEK_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => apple && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
-                    "command.scrollIntoView.then" => apple && REVEAL_RESULTS,
+                    "command.scrollIntoView.then" | "command.setSelectionRange.then" => apple && REVEAL_RESULTS,
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" | "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,

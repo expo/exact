@@ -57,7 +57,7 @@ ${signOut}    nav = reset(nav, "/login")
     window.rounds = new BroadcastChannel('rounds');
     window.rounds.onmessage = () => { window.heard++; };
   });
-  const windows = [], opens = types ? 'home' : 'login';
+  const windows = [];
   // What each window has sent since the last reading. A window hears a round after everything that
   // was sent before it, so the answers to that are out before the next round.
   const sent = async () => {
@@ -76,7 +76,7 @@ ${signOut}    nav = reset(nav, "/login")
     const window = i ? await context.newPage() : page;
     windows.push(window);
     await window.goto(url);
-    await heading(window, opens);
+    await heading(window, 'home');
     await window.getByText(`Allowed ${!!types}`, {exact: true}).waitFor();
     expect((await sent()).slice(0, i)).toEqual(Array(i).fill(0));
   }
@@ -657,8 +657,8 @@ component App:
     await heading(page, 'account');
   });
 
-// The guard of the other tab still waits for its answer when the field takes the sign-out back. The
-// refusal that comes with the answer is news to the other windows.
+// The guard of the other tab has let the visitor in and asks again after the field has taken the
+// sign-out back. The refusal that comes with the answer is news to the other windows.
 published('a guard that refuses after a field took a sign-out back sends a signal', 'windows-refused', `${session}${tabs}
 component App:
   resource session = getSession() as shape Session else empty()
@@ -670,19 +670,21 @@ component App:
   view:
     column:
       h1 top(nav).name
+      text \`Signed in \${session.signedIn}\`
       button "Sign out" press=out
       if top(nav).name == "home":
         input blur=stay aria-label="Draft"
 `, '/', async page => {
-    const asked = Promise.withResolvers(), answer = Promise.withResolvers();
+    const answer = Promise.withResolvers();
+    let signedIn = true;
     await page.context().addInitScript(countSignals);
     await page.context().route('https://session.invalid/**', async route => {
-      asked.resolve();
-      await answer.promise;
-      await route.fulfill({json: {signedIn: false}, headers: cors});
+      if (!signedIn) await answer.promise;
+      await route.fulfill({json: {signedIn}, headers: cors});
     });
     await page.goto(new URL('/', page.url()).href);
-    await asked.promise;
+    await page.getByText('Signed in true', {exact: true}).waitFor();
+    signedIn = false;
     await page.getByRole('textbox').focus();
     await page.getByRole('button', {name: 'Sign out'}).evaluate(node => node.click());
     expect(await page.evaluate(() => window.sent)).toBe(0);
@@ -833,7 +835,7 @@ component App:
 const rows = Array.from({length: 60}, (_, i) => `      text "Row ${i}"\n`).join('');
 const plain = tabs.replaceAll('  tab ', '  ').replace('client:', 'client');
 for (const [what, name, routes, state, out, home] of [
-  ['a state', 'windows-large-state', tabs.replace('session.signedIn', 'allowed'), '  state allowed = false\n', '', 'login'],
+  ['a state', 'windows-large-state', tabs.replace('session.signedIn', 'allowed'), '  state allowed = false\n', '', 'home'],
   ['a server', 'windows-large-server', plain, `  resource session = getSession() as shape Session else empty()
   mutation ended as shape Session
 `, '    send ended = endSession()\n', 'home'],

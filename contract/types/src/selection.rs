@@ -38,14 +38,32 @@ pub(super) fn range_text_args(
     )
 }
 
-/// `setSelectionRange("id", start, end[, direction])`: HTML's method, its
-/// field named first by `id`.
+/// `setSelectionRange("id", start, end[, direction][, then=action(values)])`: HTML's method, its
+/// field named first by `id`. `then=` runs once with what the field has selected.
 pub(super) fn selection_range_args(
     args: &[Expr],
     scope: &Scope,
     shapes: &Shapes,
     span: Span,
 ) -> Result<(), TypeError> {
+    const ID: &str = "type-set-selection-range";
+    let usage = || {
+        err(
+            ID,
+            "`setSelectionRange(\"id\", start, end)` or `setSelectionRange(\"id\", start, end, \"backward\")`: the node's `id`, the UTF-16 offsets, and optionally `forward`, `backward` or `none`. `then=action` comes last",
+            span,
+        )
+    };
+    let args = match args {
+        [args @ .., Expr::NamedArg(name, value, at)] if name == "then" => {
+            crate::checks::commands::then_option(ID, value, *at, scope, shapes)?;
+            args
+        }
+        _ => args,
+    };
+    if args.iter().any(|a| matches!(a, Expr::NamedArg(..))) {
+        return usage();
+    }
     let types: Vec<Ty> = args
         .iter()
         .map(|a| infer(a, scope, shapes))
@@ -55,11 +73,7 @@ pub(super) fn selection_range_args(
     {
         return Ok(());
     }
-    err(
-        "type-set-selection-range",
-        "`setSelectionRange(\"id\", start, end)` or `setSelectionRange(\"id\", start, end, \"backward\")`: the node's `id`, the UTF-16 offsets, and optionally `forward`, `backward` or `none`",
-        span,
-    )
+    usage()
 }
 
 /// The DOM event record a handler's event offers its action as an optional
@@ -95,7 +109,7 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "selectionchange" => Some("Selection"),
         // The target as HTML's `input` and `change` leave it: its value, checked state and selection.
         "input" | "change" | "beforeinput" | "fieldselection" => Some("InputEvent"),
-        "compositionend" => Some("CompositionEvent"),
+        "compositionstart" | "compositionend" => Some("CompositionEvent"),
         "focus" | "blur" | "focusin" | "focusout" => Some("FocusEvent"),
         "resize" => Some("DOMRectReadOnly"),
         "intersect" => Some("IntersectionObserverEntry"),

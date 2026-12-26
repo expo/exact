@@ -203,7 +203,9 @@ pub(super) fn plan_refusals(
             if native.is_some_and(|kind| !kind.appkit_supported()) {
                 literal_string(plan, b.expr).map(|word| ("control", word))
             } else if node.node_type == NodeType::TextInput as u8 {
-                unsupported_field_type(plan, &b).map(|word| ("field", word))
+                unsupported_field_type(plan, &b)
+                    .filter(|word| *word != "color")
+                    .map(|word| ("field", word))
             } else {
                 None
             }
@@ -274,6 +276,17 @@ pub(super) fn plan_refusals(
         out.push(keyed(
             format!("command.{}", exact_core_plan::PAGE_ZOOM_COMMAND),
             "Page zoom requires a standalone AppKit session with window commands",
+        ));
+    }
+    if is_origin && !plan.selection_actions().is_empty() {
+        out.push(keyed(
+            "command.setSelectionRange.then",
+            "setSelectionRange with then= requires a standalone Mac app",
+        ));
+    } else if !plan.selection_actions().is_empty() && !selection::native(plan, "Field") {
+        out.push(keyed(
+            "command.setSelectionRange.then",
+            "setSelectionRange with then= needs an `input` or a `textarea` in the app",
         ));
     }
     if is_origin && !plan.reveal_actions().is_empty() {

@@ -268,6 +268,41 @@ private fun anIdCrossesAsItsString() {
     session.close()
 }
 
+/** The wire has bytes as base64 text, which must be the only text for them. */
+private fun bytesCrossInEachPlace() {
+    val session = Session("bytes")
+    fun blank(photo: Answer.() -> Unit) = session.call("blank") { list(listOf(photo), 1) { record(1) { it() } } }
+    val all = ByteArray(256) { it.toByte() }
+    for ((photo, masked) in listOf(all to true, all to false, byteArrayOf() to true)) {
+        val scan = Arguments(session.call("scan") {
+            list(listOf(photo), 1) {
+                record(2) {
+                    boolean(masked)
+                    bytes(it)
+                }
+            }
+        }.bytes())
+        scan.record(3) {
+            val mask = scan.option { scan.bytes() }
+            check(mask.contentEquals(if (masked) ByteArray(photo.size) { photo[it].toInt().inv().toByte() } else null))
+            val pages = scan.list(9) {
+                scan.record(2) { scan.number() to scan.list(2) { scan.bytes().toList() } }
+            }
+            check(pages == photo.toList().chunked(100).mapIndexed { i, strip -> i + 1.0 to listOf(strip, emptyList()) })
+            check(scan.bytes().contentEquals(photo))
+        }
+        scan.end()
+        val blank = Arguments(blank { bytes(photo) }.bytes())
+        check(blank.bytes().contentEquals(ByteArray(photo.size)))
+        blank.end()
+    }
+    for (text in listOf("AB==", "AAB=", "AA", "A===", "AA=A", "-_-_", "AAA\n")) {
+        check(blank { text(text) }.declined()) { text }
+    }
+    check(blank { number(1.0) }.declined())
+    session.close()
+}
+
 private fun aLosslessStreamWaitsForThePage() {
     val session = Session("lossless")
     val page = Page()
@@ -432,6 +467,7 @@ fun main() {
     }
     aRecordKeepsItsDeclaredOrder()
     anIdCrossesAsItsString()
+    bytesCrossInEachPlace()
     aProviderKeepsItsStateForOneSession()
     aCancelledCallLeavesTheThreadToTheNext()
     aPanicEndsTheProvider()

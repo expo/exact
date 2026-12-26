@@ -88,6 +88,7 @@ const HOST_TOOL: bool = !cfg!(any(
 pub(crate) const URL_ROWS: bool = HOST_TOOL || crate::ANDROID_URL_BRIDGE;
 pub(crate) const SHARE_ROWS: bool = HOST_TOOL || crate::host_facts::NATIVE_SHARE;
 pub(crate) const FRAME_ROWS: bool = HOST_TOOL || cfg!(exact_android_frames);
+pub(crate) const SEEK_ROWS: bool = HOST_TOOL || cfg!(exact_media_seek);
 pub(crate) const WHEEL_ROWS: bool = cfg!(any(not(exact_core_product), exact_native));
 pub(crate) const FIELD_PAINT: bool = HOST_TOOL || cfg!(exact_field_decorations);
 pub(crate) const INLINE_ATOMS: bool = HOST_TOOL || cfg!(exact_inline_atoms);
@@ -191,7 +192,13 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         }
         #[cfg(any(not(exact_core_product), exact_geometry_observers))]
         "handlers.event.intersect" if !appkit && host != crate::AdmissionHost::UIKit => None,
-        "handlers.event.toggle" if !appkit && host != crate::AdmissionHost::UIKit => None,
+        "handlers.event.toggle"
+            if !appkit
+                && host != crate::AdmissionHost::UIKit
+                && !(canvas && crate::SWIPE_TOGGLES) =>
+        {
+            None
+        }
         "command.showPopover" | "command.hidePopover" if !apple => None,
         "style.resize" | "style.overscroll_behavior_y" if !appkit => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips, exact_vector_gradients))]

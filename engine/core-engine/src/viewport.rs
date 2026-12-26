@@ -946,8 +946,8 @@ pub(super) fn measure_points<const SELECT: u32>(
     platform: Box<dyn StyledPlatform>,
 ) -> MeasurePoints {
     use exact_schema::{
-        AxisOffer, Direction, FontStyle, OverflowWrap, Paragraph, TextAlign, TextMeasureRequest,
-        TextOverflow, TextRun, TextStyle, TextWrapStyle, WhiteSpace,
+        AxisOffer, Direction, FontStyle, Language, OverflowWrap, Paragraph, TextAlign,
+        TextMeasureRequest, TextOverflow, TextRun, TextStyle, TextWrapStyle, WhiteSpace,
     };
     let base = measure_style();
     let plain = measure_paragraph(base);
@@ -960,6 +960,12 @@ pub(super) fn measure_points<const SELECT: u32>(
             font_variant_numeric: r.face.numeric,
             line_height: r.leading,
             letter_spacing: f32::from_bits(r.typography.spacing),
+            // An editor draws what a person types in the system's language.
+            language: if r.field {
+                Language::default()
+            } else {
+                Language::from_bytes(r.typography.language.bytes())
+            },
             ..base
         };
         let direction = match r.direction {
@@ -999,6 +1005,7 @@ pub(super) fn measure_points<const SELECT: u32>(
                         font_variant_numeric: run.face.numeric,
                         line_height: run.leading.or(r.leading),
                         letter_spacing: run.letter_spacing,
+                        language: Language::from_bytes(run.language.bytes()),
                         ..base
                     };
                     let shown = hyphens.shown(alloc::borrow::Cow::Borrowed(run.text));
@@ -1355,17 +1362,15 @@ pub(super) fn publish_overflow<const SELECT: u32>(
     publish(sides, content_width, content_height);
     // The host clamps the offset to its trailing edge. The request goes out once there is
     // something to scroll and then stays the same, so later content leaves the reader in place.
-    // Right to left, the content lies before the offsets a host can reach, so nothing goes out.
     #[cfg(exact_native)]
     if SELECT & exact_core_plan::CARRIED != 0
         && content_width > width
-        && row
-            .layout
-            .is_some_and(|l| l.direction != exact_core_plan::Direction::Rtl)
         && exact_core_plan::lists::scroll_opens_at_end(&row.properties)
         && (SELECT & exact_core_plan::WINDOWS == 0 || core.list_total_count(row.id).is_none())
     {
-        let end = exact_scene::ScrollPosition::new(node, 1, f32::MAX, 0.);
+        let left = style.is_some_and(|s| s.scrolls_left());
+        let end = if left { f32::MIN } else { f32::MAX };
+        let end = exact_scene::ScrollPosition::new(node, 1, end, 0.);
         side(sides, end);
     }
     Ok(())

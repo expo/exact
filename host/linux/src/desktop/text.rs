@@ -49,6 +49,7 @@ pub(super) fn runs(
             m,
             title.len() as u32,
             palette.text_ink(scene, id),
+            language(scene, id),
         ));
     }
     let space = companion.nodes.get(&node).map(|m| m.white_space);
@@ -66,7 +67,7 @@ pub(super) fn attrs(c: &Control) -> pango::AttrList {
         start = run.end;
     }
     if c.runs.is_empty() {
-        let mut run = from_meta(&c.meta, u32::MAX, c.ink);
+        let mut run = from_meta(&c.meta, u32::MAX, c.ink, c.language);
         run.face.size = c.font.unwrap_or_default();
         if let Some(style) = c.style {
             run.face.weight = style.weight as u16;

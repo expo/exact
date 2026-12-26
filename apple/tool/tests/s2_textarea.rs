@@ -114,8 +114,8 @@ fn seeded_sources(
     seed(
         "stale-range",
         "FieldRangeUIKit.swift",
-        "guard snapshot?.header.revision == (",
-        "guard $active || snapshot?.header.revision == (",
+        "snapshot?.header.revision == (",
+        "$active || snapshot?.header.revision == (",
         "selection followed focus into a newer scene",
     );
     seed(

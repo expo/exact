@@ -56,15 +56,20 @@ reinstalls the bundle and relaunches the app. Press Read again to see
 save. Exact names the file and links a new executable.
 
 Reuse lasts for one run of `exact dev`. It covers plain Swift providers,
-including shared Apple sources, and one self-contained Swift library in
+including shared Apple sources, and one Swift library in
 `ios/SDK/<Product>/`. Use SwiftPM’s default source layout with Swift files
 only. For example, import `MeterKit` in `Meter.swift` and return
 `reading()` from `read`. Changing the string in
 `ios/SDK/MeterKit/Sources/MeterKit/Reading.swift` triggers a new link even
 when the provider and `modules/Package.resolved` stay the same.
 
-Exact links on every save for packages with dependencies, custom target
-paths, exclusions, build settings or resources. It builds a library that
+The library can depend on packages from Git, such as SQLiteData.
+[Pin them](#pin-swift-dependencies) in `modules/Package.resolved`. A changed
+pin triggers a new link.
+
+Exact links on every save for a library that depends on a package at a
+local path, uses a build plugin or has custom target paths, exclusions,
+build settings or resources. It builds a library that
 uses `#filePath` or another source location directive in place so it sees
 the original paths. Toolchain and Rust providers, frameworks, resource
 bundles and inputs Exact cannot verify also require a new link.
@@ -1292,8 +1297,19 @@ module’s later calls in that session fail too. Save files under
 directory first.
 
 Arguments and results are those of a Linux operation, as in
-`type Page = { rows: Row[], best: Row? }`. A result has no bytes or enums. A
-provider in Rust can [send a stream](#send-a-stream-from-rust) on Android. On
+`type Page = { rows: Row[], best: Row? }`. A result has no enums.
+
+On Android, `bytes` can also be an argument, a result, or part of a result,
+as in `type Thumbnail = { pixels: bytes, width: number }`. In Rust they are a
+`Vec<u8>`. Call such an operation from `app.ts`, where they are a
+`Uint8Array`, because Contract has no bytes. A call copies its bytes several
+times within the 64 MiB of memory that `app.ts` has. On an Android 16 emulator,
+1 MB crossed to a module and back, and 3 MB was too much. Keep a larger file
+under `context.data_dir()` and pass its name. On iOS and macOS, a module whose
+operations use `bytes` needs a provider in Swift. Linux and Windows refuse such
+a module, because `app.ts` cannot call a module there.
+
+A provider in Rust can [send a stream](#send-a-stream-from-rust) on Android. On
 other hosts, streams need a provider in the host’s own folder, if that host has
 them. So do views, published values and `present` operations on every host.
 
@@ -3538,6 +3554,12 @@ For camera capture, supply a localized, nonblank purpose in
 Ask for access from the foreground request. For example, call
 `try await self.context.request(.camera, for: call)` in Swift or
 `context.requestPermission("android.permission.CAMERA")` in Kotlin.
+
+In Kotlin, `requestPermission` returns `false` when access is denied. It
+throws `SecurityException` if Android interrupts the request without an
+answer, and the call fails unless you catch it. To report that case, catch
+the exception and return your own result, such as `"unanswered"` from an
+operation declared `-> string`.
 
 On Apple, `media.microphone` needs a nonblank purpose in
 `apple.permissions.NSMicrophoneUsageDescription`, and `photos.library`

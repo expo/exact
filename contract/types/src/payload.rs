@@ -67,6 +67,7 @@ handlers! {
     // `preventDefault()` keeps it open.
     "beforeunload",
     "beforeinput",
+    "compositionstart",
     "compositionend",
     // `MIDIInput`'s event (LLP 1125 D8), heard as `beforeunload` is: by every
     // mounted element that declares it; it may hand its action a
@@ -194,6 +195,7 @@ pub fn handler_payload(attr: &str) -> Option<&'static str> {
     match attr {
         "change"
         | "input"
+        | "compositionstart"
         | "compositionend"
         | "keydown"
         | "key"
@@ -276,6 +278,11 @@ fn payload(event: &str, control: Option<&str>) -> Vec<(&'static str, &'static st
         ("change" | "input", Some("range")) => one("value", "number", "the range's new `value`"),
         ("change" | "input", Some("file")) => one("files", "Picked[]", "the picked `files`"),
         ("change" | "input", Some("select")) => one("value", "string", "the select's new `value`"),
+        ("compositionstart", _) => one(
+            "value",
+            "string",
+            "the field’s value before the composition",
+        ),
         ("compositionend", _) => one("value", "string", "the field’s settled value"),
         ("change" | "input", _) => one("value", "string", "the field's new `value`"),
         ("keydown" | "key" | "keycapture" | "keyup", _) => {

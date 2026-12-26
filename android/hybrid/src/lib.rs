@@ -65,6 +65,8 @@ mod placement;
 pub mod player;
 #[cfg(all(exact_native, exact_dialogs))]
 mod route_sheets;
+#[cfg(exact_media_seek)]
+mod seeks;
 #[cfg(all(exact_native, any(exact_android_shortcuts, not(target_os = "android"))))]
 mod shortcuts;
 #[cfg(all(exact_native, exact_geometry_observers))]
@@ -152,6 +154,12 @@ pub const FLAG_KEYBOARD_ON_DRAG: u32 = exact_scene::flag::FIELDLITERAL;
 
 /// On a scroller, its drag takes the software keyboard along. Only a field sets this bit elsewhere.
 pub const FLAG_KEYBOARD_FOLLOWS: u32 = exact_scene::flag::FIELDCOMPUTED;
+
+/// On a scroller, a pull at its top sends `refresh`. Only a field sets this bit elsewhere.
+pub const FLAG_REFRESH: u32 = exact_scene::flag::FIELDINPUT;
+
+/// On a scroller, its refresh indicator stays. Only a field sets this bit elsewhere.
+pub const FLAG_REFRESHING: u32 = exact_scene::flag::FIELDCHANGE;
 
 /// Wire flag bit (`1 << 17`, repurposing `AUTHOREDINERT`, which travels in `inert: u8`)
 /// forwarding `exact_scene::flag::FIELDBARE` onto Android `SceneNode.flags`.
@@ -293,7 +301,12 @@ pub struct Session {
     pub(crate) snapshot_auth_epoch: u64,
     #[cfg(all(exact_native, exact_dialogs))]
     pub(crate) dialogs: dialogs::DialogHostState,
-    #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
+    #[cfg(any(
+        exact_list_reveals,
+        exact_field_commands,
+        exact_android_frames,
+        exact_media_seek
+    ))]
     host_commands: Vec<exact_core_engine::HostCommand>,
     #[cfg(all(exact_native, exact_native_views))]
     pub(crate) live_native_views: BTreeSet<u32>,
@@ -619,7 +632,12 @@ impl Session {
             sent_backdrops: Vec::new(),
             #[cfg(all(exact_native, exact_hrefs))]
             snapshot_auth_epoch,
-            #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
+            #[cfg(any(
+                exact_list_reveals,
+                exact_field_commands,
+                exact_android_frames,
+                exact_media_seek
+            ))]
             host_commands: Vec::new(),
             #[cfg(all(exact_native, exact_dialogs))]
             dialogs: dialogs::DialogHostState {

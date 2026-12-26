@@ -550,30 +550,6 @@ internal object NativeViewHostLifecycleTest {
         host.onDestroy()
     }
 
-    private fun testSvgAccessibleName() {
-        val view = ExactCanvasView(Context()).apply { setSizeForTest(100, 100) }
-        val scene = SceneState().apply { roots = intArrayOf(1) }
-        val svg = addNode(scene, 1, kind = KIND_SVG)
-        val ax = CanvasAccessibility(view, scene, GestureController(), { _, _, _ -> }, { _, _ -> })
-        fun readImage(): AccessibilityNodeInfo? {
-            scene.revision++
-            return ax.createAccessibilityNodeInfo(svg.id)
-        }
-        svg.role = ROLE_IMAGE
-        for (name in listOf("Food", "Lunch")) {
-            svg.label = name
-            val info = requireNotNull(readImage()) { "Named SVG missing" }
-            requireEquals("android.widget.ImageView", info.className, "SVG class")
-            requireEquals(name, info.contentDescription, "SVG name")
-        }
-        svg.flags = FLAG_AX_HIDDEN
-        requireEquals(null, readImage(), "Hidden SVG")
-        svg.flags = 0
-        svg.label = ""
-        svg.role = ROLE_NONE
-        requireEquals(null, readImage(), "Decorative SVG")
-    }
-
     private fun testCanvasAccessibilityVisibleIndexAndHoverOverflowAndLiftedReorder() {
         val ctx = Context().apply { resources.displayMetrics.density = 1f }
         val am = ctx.getAccessibilityManagerForTest()

@@ -6,7 +6,7 @@ use exact_module_schema::local::LinuxAccess;
 use exact_pkg_clipboard::writer::{ClipboardWriter, Target};
 use futures_channel::mpsc::{unbounded, UnboundedReceiver};
 use futures_util::{
-    future::{select, Either},
+    future::{join, select, Either},
     StreamExt,
 };
 use gtk4::{prelude::*, Widget, Window};
@@ -63,6 +63,8 @@ pub(super) struct Inbox {
     foreground: Arc<crate::providers::Foreground>,
     #[cfg(feature = "clipboard")]
     writer: ClipboardWriter,
+    #[cfg(feature = "clipboard-read")]
+    pub(super) reads: Option<super::clipboard_read::Reads>,
 }
 
 impl Inbox {
@@ -75,11 +77,19 @@ impl Inbox {
             .iter()
             .filter_map(|b| Some((b.package, b.present?)))
             .collect();
-        if factories.is_empty() && !cfg!(feature = "clipboard") {
+        if factories.is_empty() && !cfg!(any(feature = "clipboard", feature = "clipboard-read")) {
             return Ok(None);
         }
         let (tx, requests) = unbounded();
-        calls.connect(Box::new(move |notice| tx.unbounded_send(notice).is_ok()));
+        #[cfg(feature = "clipboard-read")]
+        let (reader, reads) = unbounded();
+        calls.connect(Box::new(move |notice| {
+            #[cfg(feature = "clipboard-read")]
+            if let Notice::Read(request) = notice {
+                return reader.unbounded_send(request).is_ok();
+            }
+            tx.unbounded_send(notice).is_ok()
+        }));
         Ok(Some(Self {
             session: registry.session.clone(),
             #[cfg(feature = "camera")]
@@ -90,6 +100,8 @@ impl Inbox {
             #[cfg(feature = "clipboard")]
             writer: ClipboardWriter::open(1, 1, Target::Linux, true)
                 .ok_or("Linux clipboard writer could not start")?,
+            #[cfg(feature = "clipboard-read")]
+            reads: Some(super::clipboard_read::Reads::new(reads)),
         }))
     }
 
@@ -200,26 +212,35 @@ pub(super) async fn serve(
     parent.connect_is_active_notify(update.clone());
     parent.connect_map(update.clone());
     parent.connect_unmap(update);
-    while let Some(notice) = inbox.requests.next().await {
-        match notice {
-            #[cfg(feature = "clipboard")]
-            Notice::Write(owner, text) => {
-                let active = owner.upgrade().is_some()
-                    && parent.is_mapped()
-                    && parent.is_active()
-                    && !card.is_open();
-                if let Some(request) = inbox.writer.begin(&text, active) {
-                    let written = write_text(parent, &text).unwrap_or(false);
-                    inbox.writer.finish(request, written);
+    // A read goes on beside a presentation, and both end with the window.
+    #[cfg(feature = "clipboard-read")]
+    let reads = inbox.reads.take().unwrap().serve(parent);
+    #[cfg(not(feature = "clipboard-read"))]
+    let reads = std::future::ready(());
+    let present = async {
+        while let Some(notice) = inbox.requests.next().await {
+            match notice {
+                #[cfg(feature = "clipboard")]
+                Notice::Write(owner, text) => {
+                    let active = owner.upgrade().is_some()
+                        && parent.is_mapped()
+                        && parent.is_active()
+                        && !card.is_open();
+                    if let Some(request) = inbox.writer.begin(&text, active) {
+                        let written = write_text(parent, &text).unwrap_or(false);
+                        inbox.writer.finish(request, written);
+                    }
                 }
+                Notice::Open(request) => {
+                    let result = inbox.show(parent, &card, &request).await;
+                    request.finish(result);
+                }
+                // `connect` gives a read its own queue.
+                Notice::Cancel(_) | Notice::Read(_) => {}
             }
-            Notice::Open(request) => {
-                let result = inbox.show(parent, &card, &request).await;
-                request.finish(result);
-            }
-            Notice::Cancel(_) => {}
         }
-    }
+    };
+    join(reads, present).await;
     std::future::pending().await
 }
 

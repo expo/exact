@@ -15,7 +15,7 @@ impl super::core_product::Selected {
         let hatches = self.config.uikit.hatches;
         let audio = self.config.playback.audio;
         let keys = self.config.uikit.shortcut_rows;
-        let hints = self.config.uikit.button_hints;
+        let hints = self.config.button_hints;
         if !native && !admission && (keys || hints) {
             Standalone(keys, hints, typography, vectors, images, tier2).headers()
         } else if audio || hatches || self.config.uikit.field_decorations {

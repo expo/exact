@@ -435,8 +435,11 @@ impl Loader<'_, '_> {
         for module in &mut self.units[unit].file.modules {
             if linked || !name.starts_with("local/") || !module.declared.contains('.') {
                 // A whole-module import brings in only what TypeScript can call.
+                let stream = (declaration.as_ref())
+                    .is_some_and(|d| !d["streams"][module.declared.as_str()].is_null());
                 let callable = linked
-                    || !presses.contains(module.declared.as_str())
+                    || !stream
+                        && !presses.contains(module.declared.as_str())
                         && (!name.starts_with("local/")
                             || module.kind != contract_syntax::ModuleKind::Source);
                 module.imported |= all && callable || names.contains(&module.declared);

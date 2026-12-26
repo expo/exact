@@ -100,11 +100,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
     /// What this turn can read from the last layout. A hook can evaluate write arguments
     /// outside the admitted plan, so it can read all of it.
-    pub fn layout_reads(&self, plan: LayoutReads) -> LayoutReads {
-        let hooked = self.state.as_ref().is_some_and(|s| s.action_hook.is_some());
+    pub fn layout_reads(&self) -> LayoutReads {
+        let Some(state) = self.state.as_ref() else {
+            return LayoutReads::default();
+        };
+        let hooked = state.action_hook.is_some();
         LayoutReads {
-            any: plan.any || hooked,
-            langs: plan.langs || hooked,
+            any: state.layout_reads.any || hooked,
+            langs: state.layout_reads.langs || hooked,
         }
     }
 

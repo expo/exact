@@ -23,7 +23,11 @@ fn placed_buttons_select_menu_commands_independently_of_shortcuts() {
             source.contains("UIMenuSystem.main.setNeedsRebuild()"),
             commands
         );
-        (commands, source.contains("ExactSceneMenuCommand"))
+        assert_eq!(
+            source.contains("class IconMenu") && source.contains("updateIconMenu(self"),
+            reloadable || crate::selection::icon_rows(plan)
+        );
+        (commands, source.contains("class MenuBindings"))
     };
     assert!(!crate::selection::native_hints(&keys));
     assert!(!crate::selection::window_keys(&keys));

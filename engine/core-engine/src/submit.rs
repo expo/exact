@@ -1018,15 +1018,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
     #[cfg(all(exact_native, any(not(exact_core_product), exact_composition)))]
-    pub(super) fn composition_end(
+    pub(super) fn composition(
         &mut self,
         id: SlotId,
+        kind: EventKind,
         request: u64,
         value: &str,
         writes: &mut Vec<Write>,
     ) -> Verdict {
         // The low bit marks secure text. The rest counts the UTF-8 bytes before the whole value.
-        let Some((data, settled)) = usize::try_from(request >> 1)
+        let Some((data, whole)) = usize::try_from(request >> 1)
             .ok()
             .and_then(|n| value.split_at_checked(n))
         else {
@@ -1034,8 +1035,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         self.deliver_action_args(
             id,
-            EventKind::Compositionend,
-            &[Value::str(settled), Value::record(vec![Value::str(data)])],
+            kind,
+            &[Value::str(whole), Value::record(vec![Value::str(data)])],
             writes,
         )
     }
