@@ -581,6 +581,40 @@ fn android_links_press_feedback_and_only_the_keyframes_it_plays() {
 }
 
 #[test]
+fn only_an_animation_that_names_a_drag_uses_drag_timelines() {
+    let scroller = r#"scroll scroll-timeline="--feed" height=90"#;
+    for (root, timeline, animation, uses) in [
+        ("column", "", "breathe 1s", false),
+        ("column", r#""auto""#, "breathe 1s", false),
+        ("column", r#""scroll()""#, "breathe 1s", false),
+        (scroller, r#""--feed""#, "breathe 1s", false),
+        ("column", r#""--grade""#, "breathe 1s", true),
+        (scroller, r#""--grade""#, "breathe 1s", true),
+        ("column", r#""--missing""#, "breathe 1s", true),
+        (
+            "column",
+            r#"(count > 1 ? "--grade" : "auto")"#,
+            "breathe 1s",
+            true,
+        ),
+        ("column", r#""--grade""#, "none", false),
+    ] {
+        let timeline = match timeline {
+            "" => String::new(),
+            value => format!(" animation-timeline={value}"),
+        };
+        let plan = feedback_plan(&format!(
+            "{root}:\n        box gesture=\"swipe(right)\" -exact-drag-timeline=\"--grade x\":\n          text \"Good\" animation=\"{animation}\"{timeline} animation-range=\"0px 64px\""
+        ));
+        assert_eq!(
+            crate::plan_uses_drag_timelines(&plan),
+            uses,
+            "{root} {timeline} {animation}"
+        );
+    }
+}
+
+#[test]
 fn android_placement_keeps_the_screen_and_clipboard_providers() {
     let plan = contract::compile(
         r#"component App:
@@ -899,6 +933,39 @@ component App
     ))
     .unwrap();
     assert!(admit_ios(&view, false).is_err());
+}
+
+#[test]
+fn ios_drag_timeline_shares_its_name_with_the_animation_it_drives() {
+    use exact_core_plan::{paint::Timeline, Declaration};
+    let source = r#"keyframes fade
+  from opacity=0
+  to opacity=1
+component App
+  view
+    box gesture="swipe(right)" -exact-drag-timeline="--grade x"
+      text "Good" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px"
+"#;
+    let parsed = |source: &str, id| {
+        let plan = contract::compile(source).unwrap();
+        admit_ios(&plan, false).unwrap();
+        let b = plan.bindings.iter().find(|b| b.is_style(id)).unwrap();
+        let value = exact_core_plan::literal_value(&plan, &b).unwrap();
+        crate::parse_style(&plan, &b, &value).unwrap()
+    };
+    for (axis, horizontal) in [(" x", true), (" y", false), ("", false)] {
+        let source = source.replace(" x\"", &format!("{axis}\""));
+        let Declaration::Timeline(Timeline::Consumer(name)) =
+            parsed(&source, StyleId::AnimationTimeline)
+        else {
+            panic!("missing name")
+        };
+        assert_eq!(
+            parsed(&source, StyleId::DragTimeline),
+            Declaration::Timeline(Timeline::Drag(name, horizontal)),
+            "{axis}"
+        );
+    }
 }
 
 #[test]

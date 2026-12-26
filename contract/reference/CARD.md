@@ -100,7 +100,7 @@ button: disabled buttonStyle destructive; on press
 link: href; on press
 input: value type inputmode min max step maxlength placeholder enterkeyhint autocomplete autocapitalize autofocus disabled readonly checked name accept multiple; on input change submit select selectionchange beforeinput
 textarea: value placeholder maxlength enterkeyhint; on input change select selectionchange beforeinput
-select: value disabled; on change
+select: value disabled multiple; on change
 option "…": value
 time: datetime format
 progress: value max start end
@@ -109,15 +109,16 @@ scroll: scrollTop navigationScroll keyboardDismissMode; on scroll scrollend
 dialog: closedby; on cancel close
 
 parts: use X from "exact:content"; an option is none or some(…)
-SummaryCard(label="Streak", value="12", detail="days in a row", progress=some(0.4), symbol=some("symbol:star"))
+SummaryCard(label="Streak", value="12", detail="days", progress=some(0.4), symbol=some("symbol:star"))
 StatBar(label="Protein", value="82 g", fraction=0.7, tint=none)
 RingProgress(label="Steps", value="6,200", fraction=0.62, tint=none)
 DoneMark(caption="Mon", done=true)
 EmptyState(symbol="symbol:sparkles", title="No habits yet", message="Add one to start a streak.")
 RowText(title="Oat milk", detail="2 in stock", value=some("$3.50"))
 Badge(label="Requested", tint=some("#fdf1d8"), ink=some("#8a5800"))
+Count(value=3)
 RoundButton(label="Start", tint=some("-exact-system-green"), press=toggle, disabled=false, testId="start")
-AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="answer-paris")
+AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="paris")
 
 test steps (app.test.contract; contract/reference/docs/contract-grammar.md)
 expect refusal "saved"
@@ -169,7 +170,7 @@ a second screen, a sheet: Bind Cancel to `navigationBack` (`pattern list-detail`
             text("New", role="heading")
             button(press=save, buttonStyle="bordered-prominent", aria-label="Save"):
               image("symbol:checkmark")
-a confirmation: Or open with `showModal(id)`.
+a confirmation: Or `showModal(id)`.
   state n = 1
   action remove:
     n = 0
@@ -229,8 +230,8 @@ composing a screen: One primary action: `buttonStyle="filled"`. Put `input(type=
     button("Log", buttonStyle="filled")
 
 rules
-- Payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.
-- Text `input`/`change` can add an `InputEvent`.
+- Payload comes last: text (field/select/date), string[] (multiple; option selected), bool (checkbox), number (range), none (press/submit). `change=set(id)` calls `set(id, payload)`.
+- Text `input`/`change` may add `InputEvent`.
 
 ```contract
 component App:
@@ -245,7 +246,7 @@ component App:
       input(value=low, input=edit, inputmode="decimal", min=-40, aria-label="Low")
       input(type="checkbox", switch, checked=on, change=setOn, aria-label="On")
 ```
-- `select(value=v, change=set)` holds `option("Label", value="x")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav:`, `tab`, `select(nav, name)`.
+- `select(value=v, change=set)` holds `option("A", value="a")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav:`, `tab`, `select(nav, name)`.
 - A negative `min` adds ± to `inputmode="decimal"`.
 - `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
 - `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.

@@ -95,6 +95,7 @@ class ExactClipboardSession(
         admit("writeHtml", context, needsActivation = false)
         val raw = args.html.toByteArray(Charsets.UTF_8)
         if (raw.size > MAX_CLIPBOARD_BYTES) throw tooLarge("clipboard HTML")
+        args.text?.let { if (utf8Length(it) > MAX_CLIPBOARD_BYTES) throw tooLarge("clipboard text") }
         val clean: String
         val plain: String
         try {

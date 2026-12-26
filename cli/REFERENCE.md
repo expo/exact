@@ -1309,13 +1309,12 @@ speech, Apple/Android storage, web camera, maps or reading-text, Windows
 global-shortcuts or screen-capture, Mac/Windows desktop-window, audio or midi on
 standalone iOS, Android, web, or speech-synthesis on those and macOS.
 `exact module inspect ios` lists members and grants.
---receipt FILE saves a push candidate.
 
 Hosts: none; it takes no host.
 Target: <action>, required. Use new, install or inspect.
 Arguments:
   <name>  required. Module name, or ios, android, macos or web for inspect.
-  --receipt <string>  optional. Write the candidate to a new file.
+  --receipt <string>  optional. For inspect: save a push candidate in this new file.
   --app <string>  optional. The app directory.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
@@ -5266,7 +5265,7 @@ For play or app-store use --release, --store-input, --expect and a fresh --out.
 --plan checks offline without signing and exits zero even if blocked.
 Linux emits a portable GTK 4 app. --release adds an unsigned x86-64 .deb
 with --version. Windows emits an x64 folder. --release adds a zip of it.
-Xcode links Swift modules. For IPA or APK use --profile app-drop.
+Xcode links Swift modules. Share IPA or APK: --profile app-drop.
 
 Hosts: web, ios, android, macos, windows, linux; optional (with none, builds for the web).
 Target: none.

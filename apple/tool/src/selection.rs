@@ -382,6 +382,11 @@ pub(crate) fn shortcuts(plan: &Plan) -> bool {
     native_property(plan, &[PropId::AccessibilityKeyShortcuts])
 }
 
+/// Whether a button can name a button of a game controller.
+pub fn pad_buttons(plan: &Plan) -> bool {
+    exact_core_plan::names_shortcut(plan, exact_stdlib::shortcut::names_gamepad)
+}
+
 /// Whether a button can name Command-Z, with or without Shift. A computed value can name it later.
 pub(crate) fn undo_button(plan: &Plan) -> bool {
     let undoes = |chord: &str| {
@@ -689,6 +694,13 @@ fn gesture_carried_style(id: u32) -> bool {
         StyleId::from_bit(id),
         Some(Translate | TranslatePercent | TranslateZ | Scale | Opacity | TouchAction)
     )
+}
+/// A page of a stack paints its outer element.
+pub fn page_fills(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|n| {
+        has_prop(plan, &n, PropId::NavigationKey)
+            && node_styles(plan, &n).any(|b| b.is_style(StyleId::BackgroundColor))
+    })
 }
 /// A wrapped sheet heading needs the styled presenter to centre each line.
 pub fn text_styles(plan: &Plan) -> bool {

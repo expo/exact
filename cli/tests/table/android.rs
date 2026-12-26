@@ -961,6 +961,42 @@ fn android_check_warns_about_each_keyboard_event_it_does_not_send() {
 }
 
 #[test]
+fn a_check_names_each_widget_attribute_that_its_screen_reader_does_not_get() {
+    let source = r#"component App:
+  view:
+    column role="grid" aria-label="Month" aria-rowcount=6 aria-readonly=true:
+      row role="row" aria-rowindex=2:
+        text "4" role="gridcell"
+"#;
+    let warned = |target: &str| {
+        let out = run_app(&format!("exact check {target}"), source);
+        assert_eq!(out.exit_code, 0, "{target}: {:?}", out.findings);
+        let about = |f: &&exact_diag::Diagnostic| f.message.contains("its screen reader");
+        let read = |f: &exact_diag::Diagnostic| {
+            assert_eq!(f.id, "check.warning", "{f:?}");
+            assert!(f.message.contains("`aria-label`"), "{f:?}");
+            let attribute = f.message.split('`').nth(1).unwrap().to_owned();
+            (f.range.as_ref().unwrap().line, attribute)
+        };
+        out.findings
+            .iter()
+            .filter(about)
+            .map(read)
+            .collect::<Vec<_>>()
+    };
+    let named = |uses: &[(usize, &str)]| {
+        Vec::from_iter(uses.iter().map(|(line, name)| (*line, name.to_string())))
+    };
+    let readonly = (3, "aria-readonly");
+    let numbers = [(3, "aria-rowcount"), (4, "aria-rowindex")];
+    let mut mac = warned("macos");
+    mac.sort();
+    assert_eq!(mac, named(&[readonly, numbers[0], numbers[1]]));
+    assert_eq!(warned("android"), named(&[readonly]));
+    assert_eq!(warned("linux"), named(&numbers));
+}
+
+#[test]
 fn android_check_accepts_the_keys_of_a_canvas_and_of_what_is_around_it() {
     let warned = |tab: &str, action: &str| {
         let source = format!(
@@ -1085,6 +1121,40 @@ fn linux_locates_independent_refusals_beside_a_video() {
 }
 
 #[test]
+fn only_android_wraps_an_input() {
+    let app = br#"component App:
+  state address = ""
+  state applied = ""
+  action apply:
+    applied = address
+  view:
+    column:
+      input bind=address -exact-text-axis="vertical" field-sizing="content" width="100%" max-height="5rem" enterkeyhint="done" submit=apply aria-label="Address"
+      text applied
+"#;
+    for host in ["web", "android", "ios", "macos", "linux", "windows"] {
+        let (report, _) = run(
+            &format!("exact check {host}"),
+            &[
+                ("app.contract", app),
+                ("app.json", include_bytes!("../../../apps/hello/app.json")),
+            ],
+        );
+        assert_eq!(
+            report.exit_code,
+            i32::from(host != "android"),
+            "{host} {report:?}"
+        );
+        let named = report.findings.iter().any(|d| {
+            let message = d.message.to_lowercase();
+            (message.contains("exact-text-axis") || message.contains("textaxis"))
+                && message.contains("overflow-wrap=\"break-word\"")
+        });
+        assert_eq!(named, host != "android", "{host} {report:?}");
+    }
+}
+
+#[test]
 fn android_hears_a_drag_end_and_the_other_hosts_name_it() {
     let app = |container: &str| {
         format!(
@@ -1142,9 +1212,9 @@ fn android_hears_a_drag_end_and_the_other_hosts_name_it() {
     );
 }
 
-const COPY: &str = include_str!("../../../modules/packages/clipboard/tests/copy/app.contract");
+const COPY: &str = include_str!("../../../modules/packages/clipboard/tests/sensitive/app.contract");
 const COPY_CONFIG: &[u8] =
-    include_bytes!("../../../modules/packages/clipboard/tests/copy/app.json");
+    include_bytes!("../../../modules/packages/clipboard/tests/sensitive/app.json");
 
 /// Runs a command on the app that copies HTML and a secret. Each finding must hold every part.
 fn copies(op: &str, entry: &str, found: &[&[&str]]) {
@@ -1168,14 +1238,17 @@ fn copies(op: &str, entry: &str, found: &[&[&str]]) {
 
 #[test]
 fn each_host_refuses_the_clipboard_writes_that_it_lacks() {
-    for op in ["exact check android", "exact check web"] {
+    for op in [
+        "exact check android",
+        "exact check linux",
+        "exact check web",
+    ] {
         copies(op, COPY, &[]);
     }
     let html = "`writeHtml` from `@exact/clipboard` is not available on";
     for (host, instead) in [
         ("ios", "with `writeText`"),
         ("macos", "with `writeText`"),
-        ("linux", "with `writeText`"),
         ("windows", "with `copyText`"),
     ] {
         copies(&format!("exact check {host}"), COPY, &[&[html, instead]]);

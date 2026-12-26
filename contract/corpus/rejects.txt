@@ -321,6 +321,23 @@ component A:
   view:
     image src="picture.png"
 ---
+== lower-option-text
+component A:
+  view:
+    select aria-label="Type":
+      option value="listening":
+        text "Listening"
+        text "Audio on front"
+        text "Transcript on back"
+---
+== lower-option-value
+component A:
+  view:
+    select aria-label="Type":
+      option:
+        text "Listening"
+        text "Audio on front"
+---
 == lower-one-root
 component A:
   view:
@@ -1090,6 +1107,16 @@ component A
   resource page = exactPage() as shape Page
   view
     text (page.focused ? "yes" : "no")
+---
+== bake-activities-field
+# LLP 1126.001 WP9: a push-to-start token can be absent.
+type Activities = {
+  pushToStartToken: string,
+}
+component A
+  resource activities = exactActivities() as shape Activities
+  view
+    text activities.pushToStartToken
 ---
 == lower-scheme-color
 # LLP 1069.000 D1: a colour branches on the system's scheme; `light-dark()` does it.
@@ -2142,6 +2169,12 @@ component A:
     seek = seek + 30
   view:
     audio "assets/a.mp3" seekforward=skip
+---
+== lower-media-source
+component A:
+  view:
+    video "assets/a.mp4":
+      source "assets/a.webm" type="video/webm"
 ---
 == contract-sequence-body
 component A:
@@ -3802,6 +3835,12 @@ component App:
     column:
       button "Go" press=go
       text "Empty"
+---
+== type-dial
+component App:
+  state name = "hue"
+  view:
+    text `${dial(name)}`
 ---
 == type-set-mode
 component App:

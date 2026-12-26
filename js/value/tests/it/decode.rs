@@ -1,5 +1,6 @@
 use exact_js_value::{
-    from_json, from_json_text, reply_from_json_slice, reply_from_json_text, Shape,
+    from_json, from_json_text, options_from_json_text, reply_from_json_slice, reply_from_json_text,
+    Shape,
 };
 use exact_plan::Value;
 use serde_json::Value as Json;
@@ -479,4 +480,19 @@ fn omitted_defaulted_fields_fill_their_defaults_and_required_fields_still_refuse
             assert!(error.contains(defect), "{error}");
         }
     }
+}
+
+#[test]
+fn a_call_can_name_an_absent_option_that_the_record_lacks() {
+    let read = |text| options_from_json_text(text, &record());
+    let expected = from_json_text(r#"{"name":"a","count":1,"enabled":null}"#, &record());
+    let call = r#"{"name":"a","count":1,"enabled":null,"sensitive":null}"#;
+    assert_eq!(read(call), expected);
+    let passed = read(r#"{"name":"a","count":1,"enabled":null,"sensitive":true}"#).unwrap_err();
+    assert!(
+        passed.contains("`sensitive` is not in the shape"),
+        "{passed}"
+    );
+    let missing = read(r#"{"count":1,"enabled":null,"sensitive":null}"#).unwrap_err();
+    assert!(missing.contains("`name` is missing"), "{missing}");
 }

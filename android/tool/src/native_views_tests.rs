@@ -1324,7 +1324,12 @@ fn contacts_through_generated_calls() {
 fn clipboard_through_generated_calls() {
     run_generated_calls("clipboard", "paste", "exact.android.ReadTextTestKt");
     let doubles = ["android-write"];
-    run_with_doubles("clipboard", "copy", "exact.android.WriteTestKt", &doubles);
+    run_with_doubles(
+        "clipboard",
+        "sensitive",
+        "exact.android.WriteTestKt",
+        &doubles,
+    );
 }
 
 #[test]

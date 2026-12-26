@@ -2,6 +2,8 @@
 use super::*;
 #[path = "account_browser.rs"]
 mod browser;
+#[path = "account_password.rs"]
+mod password;
 use crate::{host::viewport, reads, Painted};
 use backend::{Backend, Surface};
 use browser::Browser;
@@ -9,13 +11,14 @@ use browser::Browser;
 mod product;
 use api::account::Transport;
 use exact_auth_door::{
-    AccountDoor, DoorCapability, DoorConfig, Exchanged, Phase, RefreshTicket, Refreshing,
+    AccountDoor, DoorCapability, DoorConfig, Exchanged, Phase, Proof, RefreshTicket, Refreshing,
     SharedStore, SignInStep, SignInTicket,
 };
 use exact_auth_oauth::AuthError;
 use exact_engine_api::{Engine, Reply};
 use exact_origin_state::time::{launching_with, WallPoll};
 use exact_secrets::LeasedBackend;
+use gtk4::gio::{prelude::CancellableExt, Cancellable};
 pub use product::run as run_product;
 #[cfg(feature = "script")]
 pub use product::run_script as run_script_product;
@@ -50,7 +53,7 @@ pub(super) fn wait(
 }
 
 enum Answer {
-    Callback(SignInTicket, Result<String, AuthError>),
+    Proof(SignInTicket, Result<Proof, AuthError>),
     Exchange(SignInTicket, Exchanged),
     Refresh(RefreshTicket, Refreshing),
     Profile(DoorCapability, Reply),
@@ -74,7 +77,8 @@ fn profile(reply: Reply, subject: &str) -> Reply {
 #[cfg(feature = "script")]
 type Calls = script::AccountCalls<DoorCapability>;
 
-type Authorize = Arc<dyn Fn(&str) -> Result<String, AuthError> + Send + Sync>;
+/// Runs the person's step off the worker. The cancellable ends when the attempt does.
+type Authorize = Arc<dyn Fn(&SignInStep, &Cancellable) -> Result<Proof, AuthError> + Send + Sync>;
 
 struct Session<'a, B: LeasedBackend + 'static> {
     #[cfg(feature = "script")]
@@ -89,6 +93,7 @@ struct Session<'a, B: LeasedBackend + 'static> {
     send: Sender<Answer>,
     input: Sender<Action>,
     authorize: Authorize,
+    asking: Option<(SignInTicket, Cancellable)>,
     transport: Transport,
     endpoint: String,
     agent: ureq::Agent,
@@ -132,7 +137,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
         }
         for answer in self.answers.try_iter() {
             match answer {
-                Answer::Callback(ticket, callback) => self.door.authorized(&ticket, callback),
+                Answer::Proof(ticket, proof) => self.door.proved(&ticket, proof),
                 Answer::Exchange(ticket, reply) => self.door.exchanged(&ticket, reply),
                 Answer::Refresh(ticket, reply) => self.door.refreshed(&ticket, reply),
                 Answer::Profile(cap, reply) => self.door.deliver(&cap, reply),
@@ -145,6 +150,10 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             });
         }
         let outbound = self.door.take_outbound();
+        let attempt = self.door.attempt();
+        if let Some((_, ended)) = self.asking.take_if(|(asked, _)| Some(&*asked) != attempt) {
+            ended.cancel();
+        }
         if self
             .retry_generation
             .is_some_and(|g| g != self.door.generation())
@@ -163,16 +172,17 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
         }
         let transport = self.transport;
         for step in outbound.sign_in {
+            let ticket = step.ticket().clone();
+            if let SignInStep::Exchange { .. } = step.step() {
+                self.task(move || {
+                    Answer::Exchange(ticket, step.exchange_with(&transport).unwrap())
+                });
+                continue;
+            }
             let authorize = self.authorize.clone();
-            self.task(move || {
-                let ticket = step.ticket().clone();
-                match step.step() {
-                    SignInStep::Authorize { url } => Answer::Callback(ticket, authorize(url)),
-                    SignInStep::Exchange { .. } => {
-                        Answer::Exchange(ticket, step.exchange_with(&transport).unwrap())
-                    }
-                }
-            });
+            let cancel = Cancellable::new();
+            self.asking = Some((ticket.clone(), cancel.clone()));
+            self.task(move || Answer::Proof(ticket, authorize(step.step(), &cancel)));
         }
         for work in outbound.refresh {
             self.task(move || {
@@ -403,7 +413,11 @@ fn present(
     } = browser;
     let (send, notices) = unbounded();
     let dialogs = browser::listen(target.clone(), notices);
-    let authorize: Authorize = Arc::new(move |url| route.authorize(url, &send));
+    let title = name.clone();
+    let authorize: Authorize = Arc::new(move |step, cancel| match step {
+        SignInStep::Authorize { url } => route.authorize(url, &send).map(Proof::Callback),
+        _ => route.ask(&title, &send, cancel),
+    });
     let dev = options.dev;
     let result = window(
         name,
@@ -515,6 +529,7 @@ fn run<B: LeasedBackend + 'static>(
         send,
         input: channels.input.clone(),
         authorize,
+        asking: None,
         transport,
         endpoint,
         agent: reads::agent(),

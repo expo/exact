@@ -326,6 +326,78 @@ final class Observe: XCTestCase {
     }
   }
 
+  func testPagerKeepsItsPage() { turnedPager([]) }
+  func testSeededPagerLosesItsPage() { turnedPager(["--applier-seed", "snap-forgets-stop"]) }
+
+  /// A turn of the phone resizes the pages. The page on screen stays there.
+  private func turnedPager(_ arguments: [String]) {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launchArguments = arguments
+    app.launch()
+    defer {
+      XCUIDevice.shared.orientation = .portrait
+      app.terminate()
+    }
+    XCTAssertTrue(app.scrollViews["pager"].waitForExistence(timeout: 10))
+    func rests(_ what: String) {
+      // The middle of the page, and of the card, is the middle of the screen.
+      for (rail, card) in [("pager", 2), ("cards", 2), ("mirrored", 2)] {
+        let (port, label) = (app.scrollViews[rail], app.staticTexts["\(rail) \(card)"])
+        func start() -> CGFloat {
+          let width = rail == "cards" ? 0.6 * port.frame.width : port.frame.width
+          let left = port.frame.midX - width / 2
+          return rail == "mirrored" ? label.frame.maxX - left - width : label.frame.minX - left
+        }
+        let there = NSPredicate { _, _ in label.exists && abs(start()) < 1 }
+        let arrival = XCTNSPredicateExpectation(predicate: there, object: nil)
+        XCTAssertEqual(
+          XCTWaiter.wait(for: [arrival], timeout: 5), .completed,
+          "\(rail) \(what): its page is \(start()) from its place")
+      }
+    }
+    for _ in 0..<2 {
+      app.scrollViews["pager"].swipeLeft()
+      app.scrollViews["cards"].swipeLeft()
+      app.scrollViews["mirrored"].swipeRight()
+    }
+    rests("after two swipes")
+    for (what, orientation) in [
+      ("on its side", UIDeviceOrientation.landscapeLeft), ("upright again", .portrait),
+    ] {
+      let width = app.frame.width
+      XCUIDevice.shared.orientation = orientation
+      let turned = NSPredicate { _, _ in app.frame.width != width }
+      _ = XCTWaiter.wait(
+        for: [XCTNSPredicateExpectation(predicate: turned, object: nil)], timeout: 10)
+      rests(what)
+      // On its side the strip ends beside the camera, and a page is as wide as the strip.
+      let page = app.scrollViews["pager"].frame.width
+      XCTAssertEqual(numbers(app.staticTexts["at"].label), [2 * page], what)
+    }
+    // A page that arrives in front of it does not take its place.
+    app.buttons["Before"].tap()
+    rests("after a page before it")
+    // A page that arrives during a turn ends it at the page it turned to. The finger lifts before
+    // the middle of the page, where that page arrives.
+    app.buttons["Join"].tap()
+    let pager = app.scrollViews["pager"]
+    let start = pager.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5))
+    let end = pager.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5))
+    start.press(forDuration: 0.01, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+    let ended = NSPredicate { _, _ in app.staticTexts["ends"].label == "ends 1, joins at 0" }
+    let turn = XCTNSPredicateExpectation(predicate: ended, object: nil)
+    XCTAssertEqual(
+      XCTWaiter.wait(for: [turn], timeout: 5), .completed,
+      "a page during a turn: \(app.staticTexts["ends"].label)")
+    let there = NSPredicate { _, _ in
+      abs(app.staticTexts["pager 3"].frame.minX - pager.frame.minX) < 1
+    }
+    let arrival = XCTNSPredicateExpectation(predicate: there, object: nil)
+    XCTAssertEqual(
+      XCTWaiter.wait(for: [arrival], timeout: 5), .completed, "a page during a turn moved the pager"
+    )
+  }
+
   func testPhotoContacts() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
@@ -627,6 +699,53 @@ final class Observe: XCTestCase {
         "the field left the keyboard at \(held.y): \(color)")
     }
     XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+  }
+
+  // The card is blue on white. Its own mark is white and shows a swipe right. The mark below it is
+  // black and shows a swipe left.
+  func testDragTimeline() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let card = app.descendants(matching: .any)["Card"].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 10))
+    let rest = card.frame
+    let start = CGPoint(x: rest.midX, y: rest.minY + 20)
+    for finger in [0.0, 24, 44, 60, -40] {
+      var picture: XCUIScreenshot?
+      let taken = DispatchSemaphore(value: 0)
+      DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
+        picture = XCUIScreen.main.screenshot()
+        taken.signal()
+      }
+      let held = CGPoint(x: start.x + finger, y: start.y)
+      // Lifting where the drag began grades nothing.
+      try touches([[(start, 0), (held, 0.5), (held, 3), (start, 3.5), (start, 3.8)]])
+      XCTAssertEqual(taken.wait(timeout: .now() + 5), .success)
+      let shot = try XCTUnwrap(picture)
+      func red(_ x: Double, _ y: Double) throws -> Double {
+        Double(try pixel(CGPoint(x: x, y: y), of: shot)[0]) / 255
+      }
+      // The gesture keeps the first points of a drag for itself, so read where the card is.
+      let edge = try stride(from: rest.minX - 80, to: rest.maxX, by: 1.0 / 3).first {
+        try red($0, start.y) < 0.5
+      }
+      let moved = try XCTUnwrap(edge) - rest.minX
+      XCTAssertTrue(abs(moved) <= abs(finger) + 1, "the card is at \(moved)")
+      XCTAssertEqual(finger != 0, abs(moved) > 8, "the card is at \(moved)")
+      let good = try red(rest.minX + 100 + moved, rest.minY + 80)
+      let again = 1 - (try red(rest.minX - 90, rest.minY + 210))
+      XCTAssertEqual(good, min(max(moved / 64, 0), 1), accuracy: 0.03, "right at \(moved)")
+      XCTAssertEqual(again, min(max(-moved / 64, 0), 1), accuracy: 0.03, "left at \(moved)")
+      print("UIKIT FIELD drag timeline moved=\(moved) right=\(good) left=\(again)")
+      XCTAssertTrue(app.staticTexts["Graded none"].exists, "a drag that came back graded the card")
+    }
+    let shot = XCUIScreen.main.screenshot()
+    let mark = try pixel(CGPoint(x: rest.minX + 100, y: rest.minY + 80), of: shot)
+    XCTAssertLessThan(mark[0], 8, "the mark stayed after the drag")
+    let end = CGPoint(x: start.x + 110, y: start.y)
+    try touches([[(start, 0), (end, 0.4), (end, 0.6)]])
+    XCTAssertTrue(app.staticTexts["Graded Good"].waitForExistence(timeout: 5))
   }
 
   private func pixel(_ point: CGPoint, of picture: XCUIScreenshot) throws -> [UInt8] {

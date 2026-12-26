@@ -362,6 +362,38 @@ fn smoothed_text_typechecks_without_a_field() {
     typecheck_host(&config, selected);
 }
 
+#[test]
+fn only_an_app_with_a_field_asks_appkit_for_its_border() {
+    let mut config = super::MacosAppConfig::defaults_for("Notes");
+    for (element, field) in [
+        ("text \"Log\"", false),
+        ("input value=\"\" aria-label=\"Title\"", true),
+        ("textarea value=\"\" aria-label=\"Notes\"", true),
+    ] {
+        // Core runs on a worker only in an app with a virtual list.
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      {element}
+      list virtualized=true height=100:
+        for i in range(8) key=`r${{i}}`:
+          text `Row ${{i}}`
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        for worker in [false, true] {
+            config.worker_engine = worker;
+            let selected = super::select_for_plan(&plan, &config, true);
+            assert_eq!((selected.field, selected.worker_engine), (field, worker));
+            let (_, links) = crate::links::emit_with_updates(&selected, true, false, true);
+            let sampled = links.contains("  _ = macFieldBorder\n  return exact_");
+            assert_eq!(sampled, field, "{element}");
+            assert_eq!(links.contains("withFieldBorder"), field && worker);
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn buttons_in_the_designs_accent_typecheck_without_an_accent_color() {
@@ -896,9 +928,14 @@ fn compiled_plan_and_app_bindings_decide_reuse() {
     let (compatible, report) = requirements(&app, &config, dir, false);
     assert!(compatible, "{report}");
     assert!(requirements(&app, &config, dir, true).1["missing"] == serde_json::json!(["worlds"]));
-    for file in ["app.ts", "delivery.json"] {
-        fs::write(dir.join(file), "").unwrap();
-        assert!(!requirements(&app, &config, dir, false).0);
+    let actor = r#"{"app":{"id":"org.example.hello","name":"Hello"},"dataActor":{"scope":"session-reset","sources":["notes"]}}"#;
+    for (file, text, binding) in [
+        ("delivery.json", "", "delivery"),
+        ("app.json", actor, "data_actor"),
+    ] {
+        fs::write(dir.join(file), text).unwrap();
+        let (_, report) = requirements(&app, &config, dir, false);
+        assert_eq!(report["missing"], serde_json::json!([binding]));
         fs::remove_file(dir.join(file)).unwrap();
     }
     config.store = true;
@@ -999,11 +1036,12 @@ fn missing_native_features_prevent_reuse() {
     assert!(host.capabilities().contains("core.select_control"));
     assert!(host.capabilities().contains("vector_metrics"));
     assert!(host.capabilities().contains("vector_dashes"));
+    assert!(host.capabilities().contains("vector_loops"));
     let mut app = host.clone();
     app.dialog_commands = false;
     assert!(app.capabilities().is_subset(&host.capabilities()));
     app.prepare_editor = true;
-    app.archive_plan.clipboard_writer = true;
+    app.archive_plan.wakelock = true;
     app.archive_plan.mac_table = true;
     let missing = app
         .capabilities()
@@ -1012,9 +1050,9 @@ fn missing_native_features_prevent_reuse() {
         .collect::<Vec<_>>();
     assert_eq!(
         missing,
-        ["core.clipboard_writer", "core.mac_table", "prepare_editor"]
+        ["core.mac_table", "core.wakelock", "prepare_editor"]
     );
-    app.widen("14.0");
+    assert!(app.widen(&crate::MacosAppConfig::defaults_for("trial")));
     assert_eq!(app.archive_plan.uikit, Default::default());
     assert!(app.capabilities().contains("core.mac_table"));
     app.reader_navigations.push(1);

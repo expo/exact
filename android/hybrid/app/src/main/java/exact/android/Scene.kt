@@ -457,6 +457,8 @@ class SceneState : ShortcutOwner() {
         }
         val renewedIds = if (renewedCount == 0) SceneNode.EMPTY_INTS else IntArray(renewedCount) { buf.int }
         if (LAYOUT_PANS) retireChangedPan(removedIds, renewedIds)
+        // Another document can use the same ids.
+        if (SCROLL_SNAP) holdStops(if (generation == previousGeneration) nodes else emptyMap(), renewedIds)
 
         editableChanged = whole
         gesturesChanged = whole
@@ -738,11 +740,13 @@ class SceneState : ShortcutOwner() {
             }
 
             if ((mask and MASK_CLIP) != 0) {
-                node.clipEnabled = buf.get().toInt() != 0
+                val clip = buf.get().toInt()
+                node.clipEnabled = clip and 1 != 0
                 node.clipX = buf.float
                 node.clipY = buf.float
                 node.clipW = buf.float
                 node.clipH = buf.float
+                if (SCROLL_CLIP) node.readScrollClip(clip, buf)
             }
 
             if ((mask and MASK_SCROLL) != 0) {
@@ -788,6 +792,7 @@ class SceneState : ShortcutOwner() {
                 if (CONTEXT_MENUS) node.readContext(buf)
                 if (PRESS_FEEDBACK) readPress(node, buf)
                 if (ELEMENT_ACTIONS) readElementActions(node, buf)
+                if (ACCESS_SETS) readAccessSet(node, buf)
                 if (SHARED_ELEMENTS) shared.read(this, node, buf)
                 if (SHORTCUTS) readShortcuts(node, buf)
                 if (DATE_PICKERS) removePicker(id)
@@ -1008,6 +1013,12 @@ class SceneState : ShortcutOwner() {
             for (sid in scrollableIds) markAncestors(sid, scrollAncestors)
         }
 
+        if (SCROLL_SNAP) keepStops(nodes, { LIST_PLACEMENT && placements.owns(it) }) {
+            dirtyVisual.add(it.id)
+            if (trackAx) axTopologyChanged = true
+            if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
+        }
+
         for (i in 0 until dirtyVisual.size) {
             markEnclosingRowDirty(dirtyVisual[i])
         }
@@ -1182,16 +1193,22 @@ class SceneState : ShortcutOwner() {
         collectText(node, it.title, it)
     }
 
+    /**
+     * The words in `node`. As its `name`, a label inside stands for what it is on, and a control inside
+     * is left out, because it is a stop of its own.
+     */
     fun descendantText(
         node: SceneNode,
         sb: StringBuilder,
         skipNestedLive: Boolean = false,
+        name: Boolean = false,
         transformFor: ((Int) -> GestureController.TransformState?)? = null,
-    ) = collectText(node, sb, null, skipNestedLive, transformFor)
+    ) = collectText(node, sb, null, skipNestedLive, name, transformFor)
 
     private fun collectText(
         node: SceneNode, sb: StringBuilder, caption: ButtonCaption?,
         skipNestedLive: Boolean = false,
+        name: Boolean = false,
         transformFor: ((Int) -> GestureController.TransformState?)? = null,
     ) {
         if (node.kind == KIND_FIELD || node.isEditable) return
@@ -1206,13 +1223,15 @@ class SceneState : ShortcutOwner() {
                 caption.symbol = part
                 caption.leading = sb.isEmpty()
             }
-            val text = if (caption == null) part.text else part.text.trim()
+            val label = if (name && part !== node) part.label else ""
+            val text = if (caption == null) label.ifEmpty { part.text } else part.text.trim()
             val paragraphStart = if (start < 0) sb.length else start
             if (text.isNotEmpty()) {
                 if (caption != null && caption.face == null) caption.face = part
                 if (sb.isNotEmpty() && sb.length == paragraphStart) sb.append(' ')
                 sb.append(text)
             }
+            if (label.isNotEmpty()) continue
             val children = if (PAINT_ORDER) part.readingChildren else part.children
             for (i in children.lastIndex downTo 0) {
                 val child = nodes[children[i]] ?: continue
@@ -1220,7 +1239,8 @@ class SceneState : ShortcutOwner() {
                 if (caption != null) {
                     if (child.shownWidth != 0f || child.shownHeight != 0f || child.opacity <= 0f) continue
                 } else {
-                    if (child.inert || child.isAxHidden) continue
+                    if (child.inert || child.isAxHidden || ACCESS_SETS && child.isTreeItem) continue
+                    if (name && child.isPressable && part.kind != KIND_TEXT) continue
                     if (skipNestedLive && (child.isAxLive || child.isAxLiveOff)) continue
                     if (child.foundOpacity(transformFor?.invoke(child.id)) <= 0f) continue
                 }

@@ -106,7 +106,7 @@ cargo run --locked -p exact-cli --bin exact -- check ios ../my-app/app.contract
 
 Exact 3 has 23 `@exact/*` packages: `auth-session`, `background`, `barcode-scanner`, `clipboard`, `contacts`, `device`, `dictionary`, `in-app-browser`, `keyboard`, `local-auth`, `local-network`, `local-server`, `location`, `maps`, `media`, `notifications`, `oauth`, `passkeys`, `photos`, `shader`, `sign-in`, `translation` and `webview`.
 
-Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-packages-run) before porting a package call. The web runs selected operations. iOS, Android, macOS and Linux support `writeText` from `@exact/clipboard` as a statement. Standalone Android apps without collections, and Linux apps without collections or `app.ts`, also support `readText` from a button press. Those Android apps also support `writeHtml`. Standalone iOS, macOS and Android apps without collections support `scheduleLocal` and `cancelLocal`. Adding a grant cannot enable a missing operation.
+Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-packages-run) before porting a package call. The web runs selected operations. iOS, Android, macOS and Linux support `writeText` from `@exact/clipboard` as a statement. Standalone Android apps without collections, and Linux apps without collections or `app.ts`, also support `readText` from a button press. Both also support `writeHtml`, those Linux apps `writeUrl` and `clipboardKinds`, and the web `writeHtml` and `writeUrl`. Standalone iOS, macOS and Android apps without collections support `scheduleLocal` and `cancelLocal`. Adding a grant cannot enable a missing operation.
 
 On the web, record audio with `@exact/media`. Standalone iOS, macOS and Android apps without collections can use the same calls. On iOS the app must also omit Canvas drawers and `worlds`.
 
@@ -147,7 +147,22 @@ To compare the next screen with a safe-area guide on the first one, write `remem
 
 ## Migrate an SVG chart to iOS
 
-UIKit can update a path's `d` value, but the build fixes the number of shapes in each `svg`. If `exact check ios` reports `host.ios.vector` for a loop of independent paths, move the loop outside the `svg`. Give each series a stable ID so it keeps its identity when paths change or coincide.
+iOS and macOS draw a `for` loop inside an `svg`, as the web does. Give each series a stable ID as its key. The order of the list is the paint order. A series that stays in the list keeps its shapes when you add, remove or move another one.
+
+```contract
+type Series = { id: string, d: string }
+component App:
+  state series = [Series(id="sales", d="M0 0L10 10"), Series(id="costs", d="M0 10L10 0")]
+  view:
+    svg width=20 height=20 viewBox="0 0 20 20":
+      g opacity=0.8:
+        for s in series key=s.id:
+          path d=s.d stroke=(s.id == "sales" ? "#127654" : "#8a3ffc") fill="none"
+```
+
+The `opacity` and `clip-path` of a group apply to all its series together. On iOS, define a `clipPath` or gradient beside the loop, because a definition inside a loop is refused. The chart keeps its size when the list is empty.
+
+On Linux and Windows the build fixes the number of shapes in each `svg`. If `exact check linux` or `exact check windows` refuses a loop of independent paths, move the loop outside the `svg`:
 
 ```contract
 type Series = { id: string, d: string }
@@ -160,7 +175,7 @@ component App:
           path d=s.d stroke="#127654" fill="none"
 ```
 
-The column keeps the chart's size even when the list is empty. Give every SVG the original dimensions, `viewBox` and `preserveAspectRatio` so the paths line up in list order. Keep paths that share a clip, blending or group opacity in one drawing. Splitting them can change how overlaps look.
+The column keeps the chart's size. Give every SVG the original dimensions, `viewBox` and `preserveAspectRatio` so the paths line up in list order. Paths that share a clip, blending or group opacity belong in one drawing, because splitting them can change how overlaps look.
 
 ## Shade the inside of an SVG stroke on the web
 
@@ -232,10 +247,10 @@ On the web, iOS, Android, macOS and Linux, replace the `answer` dispatcher with 
 | Exact 2 feature | What to use in Exact 3 |
 | --- | --- |
 | Authenticated requests | A static site can use a [public OAuth client](sign-in.md#sign-in-from-a-static-site). For a cookie session, set [`auth.web.origin`](sign-in.md#sign-in-on-the-web) to a separate account server. The iOS and single-window macOS account builds can fill a `{secret:name}` header from the data protection Keychain. macOS sign-in is unverified for distribution. Linux account requests are limited to the issuer's `GET /api/me`. [Android](sign-in.md#sign-in-on-android) can read the signed-in identity for this activity. It discards the token after UserInfo. For two APIs, see [paired Apple clients](sign-in.md#sign-in-to-two-apis-on-apple-hosts) or [browser PKCE](sign-in.md#sign-in-from-a-static-site). |
-| A live feed | The web supports [declared server-sent events](../../@main/web/DATA.md#follow-a-declared-stream) and [declared WebSocket streams](../../@main/contract/reference/docs/recipes/socket-ticket.md), which can also send JSON messages. iOS, Android, macOS, Linux and Windows refuse `event_streams`, which both forms need. The old `fetch` option `exactStream` cannot open a WebSocket in an Exact 3 app source. WebSocket support for data actors is planned for web, iOS and Android. |
+| A live feed | The web, iOS and macOS support [declared server-sent events](../../@main/web/DATA.md#follow-a-declared-stream). The web also supports [declared WebSocket streams](../../@main/contract/reference/docs/recipes/socket-ticket.md), which can send JSON messages. Android, Linux and Windows refuse `event_streams`, which both forms need. The old `fetch` option `exactStream` cannot open a WebSocket in an Exact 3 app source. WebSocket support for data actors is planned for web, iOS and Android. |
 | Files for a named source | On iOS, macOS and Android, [install the storage module](../../@main/modules/AUTHORING.md#keep-files-between-launches). On iOS, an account app keeps its [files separate by account](../../@main/modules/AUTHORING.md#files-for-a-signed-in-account-on-ios). On the web, enable `app-sources` and use `import.meta.storage.fs`. |
 | A setting or draft | Declare [root state with `persist`](data.md#save-a-small-value). Web, iOS, Android, macOS and Linux can save it. On the web, `web_settings.slots` can [import an older key](../../@main/web/DATA.md#offline-data-on-the-web) on the same origin. |
-| Durable rows | macOS and Linux support local collections. iOS, Linux and single-window macOS apps support account collections. [macOS sign-in](sign-in.md#try-sign-in-on-macos) is unverified for distribution. Local iOS collections are limited to a qualification build. Web and Android refuse both forms. See [offline web storage](../../@main/web/DATA.md#offline-data-on-the-web) for alternatives. |
+| Durable rows | macOS and Linux support local collections. iOS, Linux and macOS apps support account collections. [macOS sign-in](sign-in.md#try-sign-in-on-macos) is unverified for distribution. Local iOS collections are limited to a qualification build. Web and Android refuse both forms. See [offline web storage](../../@main/web/DATA.md#offline-data-on-the-web) for alternatives. |
 
 For an app that scans labels, [port the image source](../../@main/modules/AUTHORING.md#port-a-label-scanner) with `exact module install scanner` on iOS and macOS.
 

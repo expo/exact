@@ -750,11 +750,15 @@ fn expression_call(c: &Component, name: &str) -> Option<Span> {
                 .iter()
                 .find_map(|e| in_expr(e, name))
                 .or_else(|| {
-                    attrs.iter().find_map(|a| match &a.value {
-                        Expr::Call(n, args, _) if n == name && handler_attr(&a.name) => {
-                            args.iter().find_map(|e| in_expr(e, name))
-                        }
-                        value => in_expr(value, name),
+                    attrs.iter().find_map(|a| {
+                        let (action, switch) = contract_syntax::switched_handler(&a.name, &a.value);
+                        let condition = switch.and_then(|s| in_expr(s.condition, name));
+                        condition.or_else(|| match action {
+                            Expr::Call(n, args, _) if n == name && handler_attr(&a.name) => {
+                                args.iter().find_map(|e| in_expr(e, name))
+                            }
+                            value => in_expr(value, name),
+                        })
                     })
                 }),
             n => n.exprs().find_map(|e| in_expr(e, name)),
@@ -915,6 +919,9 @@ fn refine_element_handlers(
     let file = control == Some("file");
     let range = control == Some("range");
     let choice = match control {
+        Some("select") if contract_syntax::select_multiple(tag, attrs) => {
+            Ty::List(Box::new(Ty::String))
+        }
         Some("select") => crate::ids::choice_ty(attrs, scope, shapes),
         _ => Ty::String,
     };
@@ -936,7 +943,8 @@ fn refine_element_handlers(
             );
         }
         if shapes.is_host_handler(tag, a) {
-            let (name, args): (&str, &[Expr]) = match &a.value {
+            let action = contract_syntax::switched_handler(&a.name, &a.value).0;
+            let (name, args): (&str, &[Expr]) = match action {
                 Expr::Ident(n, _) => (n, &[]),
                 Expr::Call(n, args, _) => (n, args),
                 _ => continue,
@@ -1018,7 +1026,16 @@ fn refine_element_handlers(
                     | "resize" => vec![Ty::Number, Ty::Number],
                     "transformgeometry" => vec![Ty::Number; 4],
                     "transformrelease" => vec![Ty::Number; 6],
-                    "reorderdrop" => vec![Ty::String, Ty::Option(Box::new(Ty::String))],
+                    "reorderdrop" => {
+                        let taken = ct.actions[ai].get(args.len()..).unwrap_or_default();
+                        let keys = matches!(taken.first(), Some(Ty::List(_)));
+                        let item = if keys {
+                            Ty::List(Box::new(Ty::String))
+                        } else {
+                            Ty::String
+                        };
+                        vec![item, Ty::Option(Box::new(Ty::String))]
+                    }
                     _ => vec![],
                 };
                 if matches!(event, "press" | "delete")
