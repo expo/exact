@@ -491,3 +491,26 @@ fn scroll_document_binds_an_expression_too() {
         assert!(error.message.contains(says), "{src}: {}", error.message);
     }
 }
+
+#[test]
+fn scroll_document_allows_unbounded_height_with_overflow_visible() {
+    let page = |attrs: &str| {
+        format!("component A\n  view\n    scroll {attrs}\n      text \"a\"\n")
+    };
+    for admitted in [
+        "document height=\"auto\" overflow-y=\"visible\"",
+        "document overflow-y=\"visible\"",
+        "document=true height=\"auto\" overflow-y=\"visible\"",
+    ] {
+        contract::compile(&page(admitted)).unwrap_or_else(|e| panic!("{admitted}: {e}"));
+    }
+    for refused in [
+        "document",
+        "document height=\"auto\"",
+        "document=false overflow-y=\"visible\"",
+        "height=\"auto\" overflow-y=\"visible\"",
+    ] {
+        let error = contract::compile(&page(refused)).unwrap_err();
+        assert_eq!(error.id, "lower-scroll-unbounded", "{refused}: {error}");
+    }
+}

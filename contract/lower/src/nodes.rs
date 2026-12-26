@@ -581,7 +581,8 @@ impl Lowerer<'_> {
             );
         }
         if tag == "scroll" {
-            scroll_bounds::check(expanded, self.parents, *span)?;
+            let is_doc = matches!(positional.as_slice(), [word] if contract_syntax::is_scroll_document(tag, word));
+            scroll_bounds::check(expanded, is_doc, self.parents, *span)?;
         }
         controls::check_zero_size(tag, expanded, children, *span)?;
         let site = self.sites.as_mut().map(|s| &mut s.system_spacing);
