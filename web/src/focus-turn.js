@@ -15,7 +15,8 @@ turn=(...args)=>{
   let result;
   try{result=commitBrowserTurn(...args);}
   finally{browserCommands=previous;}
-  if(result==='Accepted'){
+  if(result==='Accepted'){/*loop{*/
+    soundCommand.leave();/*}else{*//*}loop*/
     /*glides{*/const moving=[...gliding].map(node=>[node,node.scrollLeft,node.scrollTop]);/*}else{*//*}glides*/
     /*commit-blur{*/if(previous&&routeBlur.field)previous.push(...commands/*covered{*/.map(([apply,target,key,from=visit])=>[apply,target,key,from])/*}else{*//*}covered*/);else /*}else{*//*}commit-blur*/for(const [apply,target,key/*covered{*/,from=visit/*}else{*//*}covered*/] of commands)/*covered{*/{
       commandVisit=from;

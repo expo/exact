@@ -1,5 +1,5 @@
+import AppKit
 import ExactModules
-import Foundation
 
 // Force the byte-copy path on the small pick without duplicating the large archive.
 func fclonefileat(_ source: Int32, _ dir: Int32, _ path: String, _ flags: UInt32) -> Int32 {
@@ -23,7 +23,44 @@ struct PickedFileTest {
     return info.resident_size
   }
 
+  /// Two pages in windows of their own, and one in none, ask for theirs.
+  @MainActor static func windows() throws {
+    _ = NSApplication.shared
+    let call = CallContext(
+      sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: .app, userActivation: false,
+      foreground: false)
+    func page(_ window: NSWindow?) -> (ExactSDKHost, ExactModuleContext, ExactNativeView) {
+      let (view, module) = (ExactNativeView(), ExactModuleContext())
+      window?.contentView = view
+      let host = ExactSDKHost(anchor: view)
+      host.begin(call) { true }
+      host.bind(module, call, grants: [])
+      return (host, module, view)
+    }
+    let own = (0..<2).map { _ in
+      NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+    }
+    let pages = own.map(page)
+    for (window, page) in zip(own, pages) {
+      window.isReleasedWhenClosed = false
+      let found = try page.1.window(call)
+      precondition(found === window, "The window of another page")
+    }
+    pages[0].0.retire(call.requestId)
+    do {
+      _ = try pages[0].1.window(call)
+      preconditionFailure("A call that ended has a window")
+    } catch ModuleCallError.cancelled {}
+    let bare = page(nil)
+    do {
+      _ = try bare.1.window(call)
+      preconditionFailure("A page without a window has one")
+    } catch ModuleCallError.declaredRefusal {}
+    withExtendedLifetime(bare.2) {}
+  }
+
   @MainActor static func main() async throws {
+    try windows()
     let manager = FileManager.default
     let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? manager.removeItem(at: root) }
