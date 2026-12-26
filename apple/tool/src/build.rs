@@ -538,7 +538,7 @@ fn build_at(
             .map_err(|(_, message)| Failure::check(message))?;
         own.config.uikit.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         own.config.share_html = commands.share_html;
-        own.config.reveal_results = commands.reveal_results;
+        own.config.reveal_results = commands.reveal_results || commands.selection_results;
         own.config.text_ranges = commands.text_ranges;
         hooks.field = commands.field;
         hooks.canvas_keyboard = canvas_config.is_some_and(|config| config.canvas_keyboard);

@@ -702,7 +702,7 @@ impl MountedRegion {
 
 struct PreparedEffects {
     commands: Vec<(String, Vec<Value>)>,
-    /// For each reveal among the commands that names an action.
+    /// For each command that names an action for its result.
     #[cfg(any(not(exact_core_product), exact_reveal_results))]
     around: Vec<reveals::Around>,
     timer_updates: Vec<timers::TimerUpdate>,
@@ -784,7 +784,7 @@ fn install<const DATA: bool, const SELECT: u32>(
     let mut around = around.into_iter();
     for (name, args) in commands {
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
-        if name.starts_with(exact_plan::REVEAL_THEN) {
+        if exact_plan::command_result(&name).is_some() {
             let around = around.next().unwrap_or_default();
             let ticket = state.reveals.wait(&name, args, around);
             state
@@ -1050,7 +1050,7 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
             return Ok(());
         }
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
-        if plan.str(name).starts_with(exact_plan::REVEAL_THEN) {
+        if exact_plan::command_result(plan.str(name)).is_some() {
             self.turn.around.push(self.context.addresses().collect());
         }
         self.turn.commands.push((plan.str(name).to_owned(), args));

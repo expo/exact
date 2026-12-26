@@ -105,6 +105,29 @@ pub struct TextRange {
     pub mode: RangeMode,
     pub generation: u32,
     pub revision: u64,
+    #[cfg(any(not(exact_core_product), exact_reveal_results))]
+    pub ticket: u32,
+}
+
+impl TextRange {
+    fn new(offsets: [u32; 2], mode: RangeMode) -> Self {
+        Self {
+            offsets,
+            mode,
+            generation: 0,
+            revision: 0,
+            #[cfg(any(not(exact_core_product), exact_reveal_results))]
+            ticket: 0,
+        }
+    }
+
+    /// The host answers this ticket with what the field has selected. Zero asks for no answer.
+    pub fn ticket(&self) -> u32 {
+        #[cfg(any(not(exact_core_product), exact_reveal_results))]
+        return self.ticket;
+        #[cfg(not(any(not(exact_core_product), exact_reveal_results)))]
+        0
+    }
 }
 
 /// What the host is told about a reveal's target before it starts.
@@ -200,12 +223,10 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         {
             Some(TextRange(
                 id,
-                Box::new(crate::TextRange {
-                    offsets: [*a, *b].map(selection_offset),
-                    mode: range_mode(tail)?,
-                    generation: 0,
-                    revision: 0,
-                }),
+                Box::new(crate::TextRange::new(
+                    [*a, *b].map(selection_offset),
+                    range_mode(tail)?,
+                )),
             ))
         }
         ("setRangeText", args) => Some(ReplaceText(id, replacement(args)?)),
@@ -481,6 +502,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "scrollIntoView" => reveal_targets && !(hostless_lists && n == 7),
             #[cfg(any(not(exact_core_product), exact_reveal_results))]
             name if name.starts_with(exact_plan::REVEAL_THEN) => reveal_targets,
+            #[cfg(any(not(exact_core_product), exact_reveal_results))]
+            name if name.starts_with(exact_plan::SELECTION_THEN) => apple && !authored,
             "openURL" => {
                 n == 1
                     && (apple || exact_core_plan::ANDROID_URL_BRIDGE || cfg!(feature = "web-links"))
@@ -496,10 +519,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // Whether the command before this one is a reveal that the host will carry out.
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
         let mut reveals = false;
+        // Whether it is a selection.
+        #[cfg(any(not(exact_core_product), exact_reveal_results))]
+        let mut selects = false;
         for (name, args) in drained {
             #[cfg(any(not(exact_core_product), exact_reveal_results))]
             {
                 let revealed = core::mem::take(&mut reveals);
+                let selected = core::mem::take(&mut selects);
                 if let Some(ticket) = reveal_results::ticket(&name, &args) {
                     // The host learns the ticket before the scroll begins.
                     let pending = &mut self.window.pending_host_commands;
@@ -513,6 +540,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         TicketTarget::Missing
                     };
                     pending.insert(at, RevealTicket(ticket, target));
+                    continue;
+                }
+                if let Some(ticket) = reveal_results::selection_ticket(&name, &args) {
+                    let pending = &mut self.window.pending_host_commands;
+                    // The arguments named no range. The host answers for a field that is not there.
+                    if !selected {
+                        let none = crate::TextRange::new([0; 2], RangeMode::None);
+                        pending.push(TextRange(String::new(), Box::new(none)));
+                    }
+                    if let Some(TextRange(_, range)) = pending.last_mut() {
+                        range.ticket = ticket;
+                    }
                     continue;
                 }
             }
@@ -599,6 +638,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(any(not(exact_core_product), exact_reveal_results))]
             {
                 reveals = matches!(command, Reveal(..));
+                selects = matches!(command, TextRange(..));
             }
             self.window.pending_host_commands.push(command);
         }
@@ -793,12 +833,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 BlurField(id) => node(&id).map(BlurField),
                 SelectText(id) => node(&id).map(SelectText),
                 RemoveAllRanges => Some(RemoveAllRanges),
-                TextRange(id, mut range) => node(&id).and_then(|n| {
+                TextRange(id, mut range) => {
                     let scene = self.view.scene.snapshot();
-                    range.generation = scene.item(n)?.node.generation;
-                    range.revision = scene.header.revision;
-                    Some(TextRange(n, range))
-                }),
+                    let found = node(&id).and_then(|n| Some((n, scene.item(n)?.node.generation)));
+                    // No node has the number 0, so the host finds no field and says so.
+                    let found = found.or((range.ticket() != 0).then_some((0, 0)));
+                    found.map(|(n, generation)| {
+                        range.generation = generation;
+                        range.revision = scene.header.revision;
+                        TextRange(n, range)
+                    })
+                }
                 #[cfg(any(not(exact_core_product), exact_text_ranges))]
                 CommitRange(commit) => Some(CommitRange(commit)),
                 ReplaceText(id, edit) => node(&id).map(|n| ReplaceText(n, edit)),

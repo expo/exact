@@ -919,7 +919,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // A product without a router holds no entry, so it has none to replace.
         self.view.entries = entries;
         if ROUTES {
-            session.presentation_requests_projected();
+            session.pane_requests_projected();
             self.view.covered.clear();
             #[cfg(exact_native)]
             self.view.covered_headers.clear();
