@@ -64,7 +64,7 @@ fn run_with(provider: api::Provider, commands: bool) -> Result<(), String> {
         _ => return Err("Unexpected Linux account arguments".into()),
     };
     if arg == Some("--protocol") {
-        println!("{}", provider.protocol());
+        entry::print_protocol(provider);
         return Ok(());
     }
     let path = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -80,7 +80,7 @@ fn run_with(provider: api::Provider, commands: bool) -> Result<(), String> {
     if dev && !app.dev {
         return Err("Use a development build for --dev".into());
     }
-    let mut options = Options::collection(commands, &plan, dev);
+    let mut options = Options::collection(&app.id, commands, &plan, dev);
     options.hint_delays = app.hint_delays;
     let callback = arg.filter(|_| !dev);
     let system = installed(&app.id) == path;

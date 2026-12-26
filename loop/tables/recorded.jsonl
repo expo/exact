@@ -1728,3 +1728,5 @@
 {"command":"prepare: bun install --frozen-lockfile\ncheck: CARGO_INCREMENTAL=0 CHROME_NO_SANDBOX=1 bun test web/tests/webmcp-browser.test.mjs --timeout 60000","build_prepare":"cargo build --locked -p exact-cli --bin exact","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"CARGO_INCREMENTAL=0 CHROME_NO_SANDBOX=1 bun test web/tests/webmcp-browser.test.mjs --timeout 60000","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"env RUSTFLAGS='--cfg=exact_game_two_contacts --cfg=exact_world_snapshot' cargo test --manifest-path game/Cargo.toml -p exact-apple-world -p exact-game-surface -p meter-view","seconds":10.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test --locked -p exact-linux --features commands,origin,tray,signed-live,clipboard,script-http --lib","seconds":1.0,"build_seconds":180.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-linux --lib --features notifications,origin,context-menus,tray -- providers::portal_tests desktop::reminders desktop::origin","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}

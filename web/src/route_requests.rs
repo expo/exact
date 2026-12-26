@@ -251,7 +251,12 @@ pub(crate) fn document(
         super::ROUTE_ENCODER.trim_end(),
     );
     let definitions = super::url_prelude(plan) + encoder;
-    let options = request_options(",referrer", plan.has_timeouts(), false);
+    let options = request_options(
+        ",referrer",
+        plan.has_timeouts(),
+        false,
+        plan.facts.development,
+    );
     let send = if eager {
         let response = response_body(RESPONSE, true, keep_headers)?;
         let response = crate::live_reads::tagged(plan, response);
@@ -852,7 +857,12 @@ pub(crate) fn wire_transport(
         let sender = if launch {
             format!("function sendRequest(entry,referrer,held){{const {{capability,request,forced=false}}=entry;(held?.reply??fetchRequest(request,entry.controller=new AbortController(),forced,referrer)){response};}}")
         } else {
-            let options = request_options(",referrer", transport.timeouts, transport.bare);
+            let options = request_options(
+                ",referrer",
+                transport.timeouts,
+                transport.bare,
+                transport.development,
+            );
             format!("function sendRequest(entry,referrer){{const {{capability,request,forced=false}}=entry,controller=entry.controller=new AbortController();{options}fetch(request.url,options){response};}}")
         };
         startup_carrier(&sender, launch, transport)
@@ -865,7 +875,12 @@ pub(crate) fn wire_transport(
             };
             format!("const e=book.get(capability),held=launch?.take({target},request,forced,routeTop()[2]);if(held)e.controller=held.controller;(held?held.reply:fetchRequest(request,controller,forced))")
         } else {
-            let options = request_options("", transport.timeouts, transport.bare);
+            let options = request_options(
+                "",
+                transport.timeouts,
+                transport.bare,
+                transport.development,
+            );
             format!("{options}fetch(request.url,options)")
         };
         format!("function carry(capability,request,controller,forced){{{send}{response};}}")
@@ -956,8 +971,12 @@ const TIME_LIMIT: &str = concat!(
 /// WebKit's `fetch` rejects with an `AbortError`, whatever the reason of the abort.
 const OWN_LIMIT: &str = "const why=entry.controller?.signal.reason;if(reply.kind==='Refused'&&why?.name==='TimeoutError')Object.assign(reply,{kind:'Timeout',message:why.message});";
 
-fn request_options(referrer: &str, timeouts: bool, bare: bool) -> String {
-    let limit = pick(timeouts, TIME_LIMIT);
+fn request_options(referrer: &str, timeouts: bool, bare: bool, development: bool) -> String {
+    let limit = pick(timeouts, TIME_LIMIT).replacen(
+        "setTimeout",
+        crate::admission::clock::deadline(development),
+        1,
+    );
     let cache = pick(
         !bare,
         "if(request.method==='GET')options.cache=forced?'reload':'default';",

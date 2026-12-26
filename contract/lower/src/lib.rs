@@ -907,7 +907,7 @@ fn lower_body<'a>(
         );
     }
     l.tools(file)?;
-    l.timers(file, &scope)?;
+    l.timers(&scope)?;
     l.sequences(&root.sequences, &scope)?;
     // The view, inlined (by `expand`, above).
     let view = &root.view;
