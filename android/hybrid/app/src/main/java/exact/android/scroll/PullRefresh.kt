@@ -20,7 +20,7 @@ internal const val FLAG_REFRESH = FLAG_FIELD_INPUT
 internal const val FLAG_REFRESHING = FLAG_FIELD_CHANGE
 
 private const val REFRESH = 28
-private const val AX_REFRESH = 0x02040000
+private const val AX_REFRESH = 0x02050000
 
 // Sizes in dp, times in ms and the motion are those of SwipeRefreshLayout and CircularProgressDrawable
 // (developer.android.com/reference/androidx/swiperefreshlayout/widget/SwipeRefreshLayout).
