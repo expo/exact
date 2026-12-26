@@ -48,6 +48,8 @@ On **iOS, Android, macOS and Linux**, Contract can call
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner). On iOS, the app must also
   omit Canvas drawers and `worlds`.
+- Standalone iOS apps without collections, Canvas drawers or `worlds`, and web
+  apps, can read the [level of a playing sound](#show-the-level-of-a-playing-sound).
 - Standalone iOS, macOS and Android apps without collections, and web apps,
   can use [`@exact/passkeys`](#exactpasskeys). On iOS, the app must also omit
   Canvas drawers and `worlds`.
@@ -112,9 +114,9 @@ Contract imports operations, result shapes, sets of names such as
 `BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS,
 Android and web `barcode-scanner` view from `@exact/barcode-scanner`, the web
 `shader` surface from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
-`audioLevel` stream from `@exact/media`, the `networkChanges` stream from
-`@exact/device`, the `nearbyServices` stream from `@exact/local-network` and,
-on the web, the `playbackLevel` stream from `@exact/media` and the `pushEvents`
+`audioLevel` and `playbackLevel` streams from `@exact/media`, the `networkChanges`
+stream from `@exact/device`, the `nearbyServices` stream from
+`@exact/local-network` and, on the web, the `pushEvents`
 stream from `@exact/notifications`.
 For other standard streams and views, such as `transferProgress` or
 `Viewfinder`, `exact check` reports
@@ -916,15 +918,12 @@ seconds there.
 iOS and macOS ask the person when the search starts. Android asks nothing. On
 Android 17 a person can take the access away in Settings.
 
-The app's own requests use HTTPS, which few devices at home speak. For
-`http://${host}:${port}`, call the device from an [app-owned
-module](AUTHORING.md):
-
-- On iOS and macOS, set `appTransportSecurity.allowsLocalNetworking` to `true`
-  under `host.ios` and `host.macos` in `app.json`. `URLSession` then accepts
-  plain HTTP to local hosts.
-- On Android, open a `Socket`. The system's HTTP clients refuse plain HTTP in a
-  built app.
+To talk to a device that you found, call a function in `app.ts` that requests
+`http://${host}:${port}`, with the grant `net.fetch local-network`. See [Talk to
+a device on the local
+network](../docs/site/pages/typescript.md#talk-to-a-device-on-the-local-network).
+A device that speaks something other than HTTP needs an [app-owned
+module](AUTHORING.md).
 
 In `app.test.contract`, send the services with `answer events`.
 
@@ -1133,8 +1132,9 @@ records video with sound. The web records audio and takes photos.
 Standalone iOS, Android and macOS apps can use the two audio operations
 [where packages run](#where-packages-run). The same iOS apps can use the
 three video operations. All four hosts support the
-[`audioLevel` stream](#show-a-live-recording-level). On the web,
-[`playbackLevel`](#show-the-level-of-a-playing-sound) follows a playing `audio`.
+[`audioLevel` stream](#show-a-live-recording-level). On the web and in the same
+iOS apps, [`playbackLevel`](#show-the-level-of-a-playing-sound) follows a playing
+`audio`.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -1255,9 +1255,10 @@ component App:
 
 #### Show the level of a playing sound
 
-On the web, `playbackLevel(id="…")` reads how loud an `audio` is at the
-moment that is heard, about every 60 ms. Silence is 0 and full scale is 1.
-Add `@exact/media` to `packages`. It needs no microphone and no grant.
+On the web and in a standalone iOS app without collections, Canvas drawers or
+`worlds`, `playbackLevel(id="…")` reads how loud an `audio` is at the moment
+that is heard, about every 60 ms. Silence is 0 and full scale is 1. Add
+`@exact/media` to `packages`. It needs no microphone and no grant.
 
 ```contract
 use playbackLevel from "@exact/media"
@@ -1282,7 +1283,10 @@ of the device. It is 0 at a pause, at the end and while the sound waits for
 its file. A slow view gets the latest value. In a list, give the `audio` of
 each row its own `id`, such as `id=note.id`.
 
-When a sound starts to play, the page also reads its file for the level. Until
+An iOS app that reads a level measures each of its sounds as the player decodes
+it. For a live stream (HLS) the resource fails, and the sound plays on.
+
+When a sound starts to play, a web page also reads its file for the level. Until
 it has the file, the level is 0. The resource fails, and the sound plays on, if
 
 - the file comes from another site that does not allow the page to read it
