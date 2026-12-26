@@ -276,6 +276,11 @@ internal class CanvasAccessibility(
     }
 
     private fun reconcileSavedVisitFocus() {
+        // A section can close in a sheet too, which saves no visits.
+        if (DISCLOSURES && enabled && stale && axFocusedId != HOST_VIEW_ID && isRestoreSurfaceReady()) {
+            refresh()
+            maybeRestorePendingAxFocus()
+        }
         if (!enabled || view.renderRootOverride != 0 || !isRestoreSurfaceReady()) return
         if (stale && (axFocusedId != HOST_VIEW_ID || savedAxFocusByVisit.isNotEmpty())) {
             refresh()
@@ -439,6 +444,11 @@ internal class CanvasAccessibility(
             axFocusedId = HOST_VIEW_ID
             axFocusedGeneration = 0
             sendVirtual(lost, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED)
+            val opener = if (DISCLOSURES) scene.openerOf(lost) else null
+            if (DISCLOSURES && opener != null) {
+                savedAxFocusByVisit.remove(scene.enclosingEntryVisit(lost))
+                pendingRestoreAxTarget = packTarget(opener.id, opener.generation)
+            }
         }
         if (savedAxFocusByVisit.isNotEmpty()) {
             savedAxFocusByVisit.entries.removeIf { (visit, packed) ->
@@ -843,6 +853,7 @@ internal class CanvasAccessibility(
         if (node.label.isNotEmpty()) {
             info.contentDescription = node.label
         }
+        if (INLINE_ATOMS && !node.isDisabled && !node.isPointerNone) node.describeAtoms(info)
         if (info.isClickable) {
             info.addAction(AccessibilityAction.ACTION_CLICK)
             when (expandCollapseActionOf(node)) {
@@ -989,6 +1000,11 @@ internal class CanvasAccessibility(
             sendVirtual(node.id, AccessibilityEvent.TYPE_VIEW_CLICKED)
             return true
         }
+        val atom = if (INLINE_ATOMS) node.atomNamed(action) else null
+        if (INLINE_ATOMS && atom != null) {
+            view.pressAtom(node.id, atom, 0)
+            return true
+        }
         if (!node.isReorderHandle || node.reorderHandleDisabled) return false
         if (action == AX_REORDER_UP && gestures.performReorderAction(virtualViewId, 0, 0L)) {
             view.announceForAccessibility("Moved up")
@@ -1022,9 +1038,10 @@ internal class CanvasAccessibility(
 
     internal companion object {
         const val EVENT_INTERVAL_MS = 100L
-        const val AX_REORDER_UP = 0x1001
-        const val AX_REORDER_DOWN = 0x1002
-        const val AX_REORDER_LIST_BASE = 0x1100
+        // Android 10 refuses an action of ours with a number below 0x01000000. The platform's are there.
+        const val AX_REORDER_UP = 0x02010000
+        const val AX_REORDER_DOWN = 0x02020000
+        const val AX_REORDER_LIST_BASE = 0x02030000
         internal const val SCOPED_LIVE_ID_BASE = -1_000_000
 
         internal fun scopedLiveVirtualId(nodeId: Int): Int = SCOPED_LIVE_ID_BASE - nodeId

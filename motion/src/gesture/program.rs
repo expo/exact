@@ -168,6 +168,17 @@ pub enum CommitDirection {
     Either,
 }
 
+impl CommitDirection {
+    /// Whether a release at `x` commits.
+    pub(crate) fn commits(self, x: f64, threshold: f64) -> bool {
+        match self {
+            Self::Positive => x >= threshold,
+            Self::Negative => x <= -threshold,
+            Self::Either => x.abs() >= threshold,
+        }
+    }
+}
+
 /// Release settling rule executed on main at finger lift (`LLP 1215.001` D2).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReleaseRule {
@@ -269,6 +280,9 @@ pub struct SingleProgram {
     /// Percentage of the element's layout width that a swipe takes as its knee, over 0 and at
     /// most 100.
     pub knee_percent: Option<f64>,
+    /// Whether a swipe takes the press under it when it reaches its knee, and not only when it
+    /// commits.
+    pub press_ends_at_knee: bool,
 }
 
 /// Paired `(Translate, Scale)` Gesture Program for photo pan+pinch (`LLP 1215.001` D1, D3).
@@ -393,6 +407,7 @@ impl GestureProgram {
             initial_value: None,
             scroll: ScrollPolicy::DirectionalLock,
             knee_percent: None,
+            press_ends_at_knee: false,
         })
     }
 
@@ -442,6 +457,7 @@ impl GestureProgram {
             initial_value: None,
             scroll: ScrollPolicy::DirectionalLock,
             knee_percent: None,
+            press_ends_at_knee: false,
         })
     }
 
@@ -478,6 +494,7 @@ impl GestureProgram {
             initial_value: None,
             scroll: ScrollPolicy::DirectionalLock,
             knee_percent: None,
+            press_ends_at_knee: false,
         })
     }
 

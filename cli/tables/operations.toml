@@ -31,6 +31,7 @@
 #                 exists | integer), required, help; refused by id when
 #                 missing or malformed; an integer declares its inclusive
 #                 bounds as min and max, and a value outside them is refused
+#                 `many`: an optional string that may stand more than once
 #   side_effects  what it changes outside its output: writes-files, network,
 #                 spawns, device
 #   progress      none (one envelope at the end) | events
@@ -119,7 +120,8 @@ verbs = 57 # Serve editor sessions over LSP (LLP 1209.009 D3).
 # Native cache management and build tracing guidance (LLP 1172.008.002).
 # +51 covers the app folder that `check`, `test` and `verify` take.
 # The LSP command adds 435 bytes for its help page and list entry (LLP 1209.009 D3).
-help_bytes = 51265
+# +135 names the platforms that `test --target` takes (LLP 1172.025 A4).
+help_bytes = 51400
 
 [[flag]]
 name = "json"
@@ -2091,6 +2093,9 @@ handler = "crate::ops::verify::test"
 target = { name = "file", required = false, many = true, help = "Test or component files or folders (default app.test.contract)." }
 hosts = ["web"]
 without_host = "runs hostless"
+args = [
+    { name = "target", type = "string", required = false, many = true, omit_if_absent = true, help = "Run as ios, macos, tvos, android, web, linux or windows. Repeatable." },
+]
 side_effects = ["writes-files", "spawns"]
 progress = "none"
 cancellation = "instant"
@@ -2100,6 +2105,7 @@ output = """
   "tests":{"type":"array","items":{"type":"object","additionalProperties":false,
     "required":["file","name","failures","injected","carrier_asks","inputs","checkpoint"],
     "properties":{"file":{"type":"string"},"name":{"type":"string"},"failures":{"type":"array","items":{"type":"string"}},
+      "platform":{"type":"string","description":"The platform that --target names."},
       "unknown":{"type":"string","description":"Why the test could not run."},
       "injected":{"type":"array","items":{"type":"object"}},"carrier_asks":{"type":"integer"},
       "held_sends":{"type":"object","description":"Pending reply counts by clock settle line and mutation slot.",

@@ -151,7 +151,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             _ => None,
         };
-        let mut session = contract::CompileSession::new();
+        let mut session = contract::CompileSession::for_target(None);
         session.set_contract_overlays(texts);
         let replay_design = saved_design.is_some();
         if let Some((path, text)) = saved_design {

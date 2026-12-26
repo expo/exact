@@ -591,8 +591,10 @@ extension SessionView {
         fitRouteContent(self, targetParent, id)
       }
       if node.kind == SceneKind.field.rawValue { fieldMaterials.place(view, node, snapshot) }
-      if let box = view as? SceneBoxView, attachedOrMoved || whole || touched.contains(id) {
-        applyAppBoxShadow(box, id, snapshot, self)
+      if view is SceneBoxView || isMacScrollView(view),
+        attachedOrMoved || whole || touched.contains(id)
+      {
+        applyAppBoxShadow(view, id, snapshot, self)
         if !appOuterShadowCarriers(self, id).isEmpty {
           inOrder = false
           if !whole && attachedOrMoved { markDirtyParent(targetParent) }
@@ -631,6 +633,8 @@ extension SessionView {
     syncAppMenuCommands(
       self, snapshot, revision, whole: whole, changed: touched.union(resnapRoots), removed: removed,
       reordered: reordered)
+    // The items of the page go after those of the sidebar.
+    syncMacSidebar(self, snapshot, revision)
     if macosHasNavChrome {
       syncAppToolbarChrome(
         self, snapshot, revision, whole: whole, changed: touched, removed: removed,
@@ -644,7 +648,6 @@ extension SessionView {
       if !whole { syncAppSmoothing(self, snapshot, revision, mounted: newlyMountedIds) }
     }
     syncMacTabs(self, snapshot, placementIds)
-    syncMacSidebar(self, snapshot, revision)
     syncMacWorkspace(self, snapshot, whole, touched, removed, revision)
     if macosHasScroll { for restore in readers { restore() } }
     positions.apply(self, revision, touched, mounted: newlyMountedIds)
@@ -1190,6 +1193,7 @@ extension SessionView {
           } catch { presentRefusal(String(describing: error)) }
           (view as? SceneLinkTextView)?.textView.needsDisplay = true
           view.needsDisplay = true
+          if isMacScrollView(view) { applyAppBoxShadow(view, id, snapshot, self) }
         }
       }
     }

@@ -169,8 +169,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         numbers: &mut NodeNumbers,
     ) -> Result<Projection, String> {
         let reader = core.reader();
+        let len = reader.len() as usize;
         let mut tables = Tables {
-            items: Vec::with_capacity(reader.len() as usize),
+            items: Vec::with_capacity(len + structure::spare(len)),
             roots: numbers
                 .numbers(&reader, self.roots.iter().copied())
                 .map_err(fault)?,

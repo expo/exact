@@ -86,6 +86,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (verdict, writes) = self.land_reply(cap, Some(reply), None, false);
         self.record(Cause::Deliver(cap.record.ticket()), verdict, writes)
     }
+
+    /// Whether `body` gives the declared value to a request that is out. Nothing is kept of it.
+    #[cfg(feature = "ssr")]
+    pub fn reads_body(&self, cap: &Capability, body: &[u8]) -> bool {
+        let session = self.session.as_ref();
+        self.http_owner(cap).is_some() && session.is_some_and(|s| s.reads_http(cap.record, body))
+    }
+
     pub fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict> {
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
         let stream = if DATA { self.stream_state(cap) } else { None };
@@ -792,7 +800,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// `stream` is the state of a shared provider call, which no resource's ticket tells.
-    fn admit(&self, cap: &Capability, stream: Option<TicketState>) -> Result<(), Verdict> {
+    pub(crate) fn admit(
+        &self,
+        cap: &Capability,
+        stream: Option<TicketState>,
+    ) -> Result<(), Verdict> {
         if cap.info.session != self.view.scene.session() {
             return Err(Verdict::WrongSession);
         }

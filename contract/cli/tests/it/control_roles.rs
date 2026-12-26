@@ -709,6 +709,15 @@ component App:
       button "Show" popovertarget="q"
       input id="q" popover="auto" aria-label="Find" toggle=changed
 "#,
+        r#"component App:
+  state open = false
+  action changed(e: ToggleEvent):
+    open = e.newState == "open"
+  view:
+    column:
+      button "Show" popovertarget="q"
+      input id="q" popover=(open ? "manual" : "auto") aria-label="Find" toggle=changed
+"#,
     ] {
         std::fs::write(&path, other).unwrap();
         contract::compile_path_ported_for_target(&path, "web").unwrap();
