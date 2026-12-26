@@ -1014,11 +1014,16 @@ pub mod inset_readers;
 mod mac_markdown;
 #[cfg(exact_native)]
 mod native;
+#[cfg(any(exact_range_frames, not(exact_core_product)))]
+mod ranges;
 mod viewport;
 pub use exact_engine_api::{
     ContentOwnerId, ControllerMargins, LayoutRegions, NavigationClearance, OwnerSample,
     ScrollClearance, ScrollMeasurement, ScrollTerms, ViewportSample,
 };
+#[cfg(any(exact_range_frames, not(exact_core_product)))]
+#[doc(hidden)]
+pub use ranges::*;
 pub use viewport::*;
 
 #[cfg(exact_button_metrics)]

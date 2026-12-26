@@ -533,13 +533,23 @@ pub(crate) fn parent_summary_eq(style: &BoxStyle, a: &Fragment, b: &Fragment) ->
     if a.size != b.size || a.index != b.index || a.baselines != b.baselines {
         return false;
     }
-    let edges_observable = style.leaf_sizing == LeafSizing::Button
+    // A table without a shared baseline has it at the content edge of a cell.
+    let edges_observable = style.part == Some(BoxPart::TableCell)
+        || style.leaf_sizing == LeafSizing::Button
         || (style.display == Display::Block
             && style.overflow[0] == Overflow::Visible
             && style.overflow[1] == Overflow::Visible)
         || a.break_token.is_some()
         || b.break_token.is_some();
+    // A flex column adds the captions of a table to its flex basis or height. One that changes
+    // in content of the same height moves the rows, or itself.
+    let captions_observable = style.display == Display::Table
+        && [style.flex_basis, style.size[1]] != [LengthValue::Auto; 2];
+    fn offsets(f: &Fragment) -> impl Iterator<Item = LayoutPoint> + '_ {
+        f.children.iter().map(|child| child.offset)
+    }
     a.overflow_for_parent(style) == b.overflow_for_parent(style)
+        && (!captions_observable || offsets(a).eq(offsets(b)))
         && (!edges_observable || (a.padding == b.padding && a.border == b.border))
         && a.bfc_block_offset == b.bfc_block_offset
         && a.self_collapsing == b.self_collapsing

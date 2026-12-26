@@ -1090,6 +1090,16 @@ component Entry(title: string):
     let (plan, _) = lower_with_census(source, None, crate::ComponentTier::Frames, false);
     assert_eq!(plan.component_uses.len(), 2);
     lower_with_census(source, None, crate::ComponentTier::Inline, false);
+    let read = source.replace(
+        "    focus(fieldID)",
+        "    focus(fieldID)\n    lang = canonicalLocale(langOf(fieldID))",
+    );
+    let read = read.replace("  derive fieldID", "  state lang = \"\"\n  derive fieldID");
+    lower_with_census(&read, None, crate::ComponentTier::Frames, false);
+    // An app's own function of that name could hand the id on.
+    let own = format!("fn langOf(id: string) -> string = id\n{read}");
+    let error = contract_syntax::parse(&own).unwrap_err();
+    assert!(error.message.contains("private"), "{error:?}");
     let keyed = source.replace(r#"Entry(title="Back")"#, r#"Entry(title="Back") key="b""#);
     lower_with_census(&keyed, None, crate::ComponentTier::Frames, false);
     let routed = source.replace(

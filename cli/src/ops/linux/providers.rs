@@ -19,16 +19,19 @@ impl Sources {
             clipboard: exact_core_link::app_clipboard_writer(plan, &root.join("app.json"))?,
             ..Self::default()
         };
-        let (release, reminders) = local::linux_providers(
-            root,
-            plan,
-            exact_pkg_notifications::schema,
-            // Planning works without the SDK. Link binds the installed source.
-            &[],
-        )?;
-        if let Some(schema) = reminders {
+        // Planning works without the SDK. Link binds the installed source.
+        let (release, standard) = local::linux_providers(root, plan, &[], |id| match id {
+            local::NOTIFICATIONS => Some(exact_pkg_notifications::schema()),
+            local::clipboard::PACKAGE_ID => Some(exact_pkg_clipboard::schema()),
+            _ => None,
+        })?;
+        for schema in standard {
+            let file = match schema.package_id.as_str() {
+                local::NOTIFICATIONS => REMINDERS,
+                _ => READER,
+            };
             out.stage.files.insert(
-                "src/reminders.json".into(),
+                file.into(),
                 serde_json::to_vec(&schema).map_err(|e| e.to_string())?,
             );
         }
@@ -36,7 +39,7 @@ impl Sources {
             return Err("Linux modules do not support protocol callbacks".into());
         }
         for (id, digest) in &release.implementations {
-            if id == local::NOTIFICATIONS {
+            if !id.starts_with("local/") {
                 continue;
             }
             let schema = local::load(root, id, Target::Linux)?;
@@ -68,12 +71,28 @@ impl Sources {
         Ok((sources, input))
     }
 
-    fn bind_reminders(&mut self, host: &Path) -> Result<(), String> {
-        if !self.stage.files.contains_key("src/reminders.json") {
-            return Ok(());
+    fn bind_standard(&mut self, host: &Path) -> Result<(), String> {
+        for (file, id, source) in [
+            (
+                REMINDERS,
+                local::NOTIFICATIONS,
+                "src/providers/notifications.rs",
+            ),
+            (
+                READER,
+                local::clipboard::PACKAGE_ID,
+                "src/desktop/clipboard_read.rs",
+            ),
+        ] {
+            if self.stage.files.contains_key(file) {
+                self.bind(id, &host.join(source))?;
+            }
         }
-        let path = host.join("src/providers/notifications.rs");
-        let bytes = fs::read(&path).map_err(|e| format!("Linux SDK {}: {e}", path.display()))?;
+        Ok(())
+    }
+
+    fn bind(&mut self, id: &str, path: &Path) -> Result<(), String> {
+        let bytes = fs::read(path).map_err(|e| format!("Linux SDK {}: {e}", path.display()))?;
         let file = self
             .stage
             .files
@@ -83,8 +102,8 @@ impl Sources {
             serde_json::from_slice(file).map_err(|e| e.to_string())?;
         let digest = release
             .implementations
-            .get_mut(local::NOTIFICATIONS)
-            .ok_or("Missing Linux reminder provider")?;
+            .get_mut(id)
+            .ok_or_else(|| format!("Missing Linux provider for {id}"))?;
         *digest = exact_module_schema::digest::sha256_hex(&bytes);
         *file = serde_json::to_vec(&release).map_err(|e| e.to_string())?;
         Ok(())
@@ -98,7 +117,13 @@ impl Sources {
         let mut main = String::new();
         let mut packages = String::new();
         let mut views = String::new();
-        let reminders = self.stage.files.contains_key("src/reminders.json");
+        let reminders = self.stage.files.contains_key(REMINDERS);
+        // The release lists its packages by name, and `@exact/` comes before `local/`.
+        if self.stage.files.contains_key(READER) {
+            packages.push_str(
+                "exact_linux::providers::Package::clipboard_reader(include_bytes!(\"clipboard.json\"))?,\n",
+            );
+        }
         if reminders {
             packages.push_str("reminders,");
         }
@@ -133,6 +158,9 @@ impl Sources {
             .insert("src/main.rs".into(), main.into_bytes());
     }
 }
+
+const REMINDERS: &str = "src/reminders.json";
+const READER: &str = "src/clipboard.json";
 
 const PACKAGE: &str = r#"
 pub mod api;
@@ -240,21 +268,60 @@ component Notes:
     .unwrap();
     let (app, plan, _) = super::compile(root, false, None).unwrap();
     let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
+    let source = "src/providers/notifications.rs";
+    binds_installed_source(&mut sources, root, local::NOTIFICATIONS, source);
+}
+
+/// The release holds the digest of the source that the app links, so another SDK changes it.
+#[cfg(test)]
+fn binds_installed_source(sources: &mut Sources, root: &Path, id: &str, source: &str) {
     let host = root.join("linux-sdk/host/linux");
-    assert!(sources
-        .bind_reminders(&host)
-        .unwrap_err()
-        .contains("notifications.rs"));
-    fs::create_dir_all(host.join("src/providers")).unwrap();
+    let source = host.join(source);
+    let missing = sources.bind_standard(&host).unwrap_err();
+    assert!(missing.contains(source.to_str().unwrap()), "{missing}");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
     for body in ["original", "replacement"] {
-        fs::write(host.join("src/providers/notifications.rs"), body).unwrap();
-        sources.bind_reminders(&host).unwrap();
+        fs::write(&source, body).unwrap();
+        sources.bind_standard(&host).unwrap();
         let release: local::Release =
             serde_json::from_slice(&sources.stage.files["src/release.json"]).unwrap();
-        assert_eq!(
-            release.implementations[local::NOTIFICATIONS],
-            exact_module_schema::digest::sha256_hex(body.as_bytes())
-        );
+        let digest = exact_module_schema::digest::sha256_hex(body.as_bytes());
+        assert_eq!(release.implementations[id], digest);
+    }
+}
+
+#[test]
+fn only_an_app_that_reads_the_clipboard_links_its_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/packages/clipboard/tests/paste");
+    fs::copy(fixture.join("app.json"), root.join("app.json")).unwrap();
+    let source = fs::read_to_string(fixture.join("app.contract")).unwrap();
+    let writer = r#"use writeText from "@exact/clipboard"
+component App:
+  action copy:
+    writeText(text="one")
+  view:
+    button "Copy" press=copy
+"#;
+    for (source, reads) in [(source.as_str(), true), (writer, false)] {
+        fs::write(root.join("app.contract"), source).unwrap();
+        let (app, plan, _) = super::compile(root, false, None).unwrap();
+        let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
+        assert!(sources.clipboard);
+        assert_eq!(sources.stage.files.contains_key(READER), reads);
+        sources.main(b"");
+        let main = String::from_utf8_lossy(&sources.stage.files["src/main.rs"]);
+        assert_eq!(main.contains("Package::clipboard_reader"), reads, "{main}");
+        if reads {
+            let source = "src/desktop/clipboard_read.rs";
+            assert!(Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../host/linux")
+                .join(source)
+                .exists());
+            binds_installed_source(&mut sources, root, local::clipboard::PACKAGE_ID, source);
+        }
     }
 }
 
@@ -284,7 +351,7 @@ pub(super) fn link(
         .with_file_name("linux-sdk");
     let io = |e: std::io::Error| format!("Linux module SDK {}: {e}", sdk.display());
     let host = sdk.join("host/linux");
-    sources.bind_reminders(&host)?;
+    sources.bind_standard(&host)?;
     use api::providers::Transport;
     let (extra, lock) = match api::providers::transport(app, plan) {
         Transport::Offline => ("desktop", "Provider.lock"),
@@ -302,6 +369,9 @@ pub(super) fn link(
             features.push_str(&format!(r#"", "{name}"#));
         }
         lock = row.lock.to_owned();
+    }
+    if sources.stage.files.contains_key(READER) {
+        features.push_str(r#"", "clipboard-read"#);
     }
     let menus = data.collection.is_some() && api::menus(plan);
     if api::context_menus(plan) || menus {

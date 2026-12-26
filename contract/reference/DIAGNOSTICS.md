@@ -3283,7 +3283,7 @@ component App:
 
 ```text
 `…` is not a name of this file, and only a module's operation takes named arguments here. If a module of the app declares `…`, add it to the names of that module's `use` line, as in `use … from "local/name"`. A function of the app's own code takes its arguments in order, without names
-named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`; another call's arguments are positional
+named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`, `setSelectionRange`; another call's arguments are positional
 ```
 
 ### `type-not-a-record`
@@ -4291,7 +4291,7 @@ component A:
 ```
 
 ```text
-4:5 [type-set-selection-range] `setSelectionRange("id", start, end)` or `setSelectionRange("id", start, end, "backward")`: the node's `id`, the UTF-16 offsets, and optionally `forward`, `backward` or `none`
+4:5 [type-set-selection-range] `setSelectionRange("id", start, end)` or `setSelectionRange("id", start, end, "backward")`: the node's `id`, the UTF-16 offsets, and optionally `forward`, `backward` or `none`. `then=action` comes last
 ```
 
 ### `type-shape-recursive`
@@ -4578,7 +4578,7 @@ component A:
 ```
 
 ```text
-3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameMessage`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
+3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameMessage`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `Grapheme`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
 ```
 
 ### `type-unknown-action`
@@ -7828,7 +7828,9 @@ component App:
 ### `lower-menu-placement`
 
 ```text
-`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone, `status` or `selection` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field
+`-exact-menu="icon"` lists a row on iOS only in an app without collections. Write `dock` to list it in the Dock of the Mac
+`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon` and `separator`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`
+a button with `-exact-menu="selection only"` has no box, so `display` has no effect. Remove it, and put the button inside `if` to take the action away
 ```
 
 ### `lower-menu-remove`
@@ -7888,7 +7890,7 @@ missing prop `…` on `…`
 ### `lower-named-argument`
 
 ```text
-named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`; another call's arguments are positional
+named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`, `setSelectionRange`; another call's arguments are positional
 ```
 
 ### `lower-native-attr`
@@ -8055,8 +8057,10 @@ Read the full message for this ID in the compiler output for your program.
 ### `lower-option-parent`
 
 ```text
-`option` belongs in a `select`
-a `select` holds `option`s, not `…`
+`…` belongs in a `select`
+a `select` holds `option`s and `optgroup`s, not `…`
+an `optgroup` holds `option`s, not `…`
+an `optgroup` holds no other `optgroup`: put both directly in the `select`
 ```
 
 ### `lower-pages-input`
@@ -9703,7 +9707,8 @@ Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
 Remove tapUrl from scheduleLocal on …. Only Android and Linux open reminder paths.
 Remove … for `…` or choose a supported target. …
-Use openBrowser from … on … in a standalone app without ….
+Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
+Use … from … on … in a standalone app without ….
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
 `shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web only
@@ -10305,7 +10310,7 @@ component A:
 ```
 
 ```text
-[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedTransparency, prefersContrast, prefersColorScheme, colorGamut, dynamicRange, displayMode, fullscreen, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, gpuTier, accessibilityTextSize, update
+[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedTransparency, prefersContrast, differentiateWithoutColor, showBorders, prefersColorScheme, colorGamut, dynamicRange, displayMode, fullscreen, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, gpuTier, accessibilityTextSize, update
 ```
 
 ### `bake-zero-size`
@@ -10525,6 +10530,18 @@ Write a value of type ….
 `…` of `…` is called from data code alone: its answer would become a mutation's value in `state`; call it in `app.ts`, and send what the server answers
 ```
 
+### `module-name-global`
+
+```text
+…nothing in scope declares `…`, so this reads the global `…` of the window or worker…. Declare or import the `…` you mean, or write `globalThis.…` for the global
+```
+
+### `module-name-undeclared`
+
+```text
+nothing in scope declares `…`, and a browser has no global `…`, so this throws a ReferenceError when it runs…. Declare or import it, or write `globalThis.…` if another script defines it
+```
+
 ### `quick-actions-root`
 
 ```text
@@ -10685,6 +10702,7 @@ Rebuild the plan for … to read exactPage().platform
 ### `style-undrawn`
 
 ```text
+`text-fit` is not drawn on web for a text that wraps: browsers shrink only a line that does not wrap, so they cut this text off at its own font size (…). iOS and macOS shrink it. For the web, choose a `font-size` that fits, or write `white-space="nowrap"` for one line
 `…` is not drawn on …: …. The node draws there as if it were unset (…). `contract vocab …` says what each host does
 ```
 
@@ -10775,7 +10793,7 @@ Read the full message for this ID in the compiler output for your program.
 ```text
 `AccentColor` is …:1 as a link's text on the page in …: below …:1, WCAG's ratio for text; the web and iOS draw a link in the accent, so … its … side or give the link a `color` (the first at line …)
 `AccentColor` is …:1 under a prominent button's white label in …: below …:1, a control label's ratio; UIKit keeps the label white on any tint, so leave the accent unsaid (the platform's blue) or deepen its … side (the first at line …)
-`…` on `…` is …:1 in… …: below …:1, WCAG's ratio for text…
+`…` on `…` is …:1 in… ……: below …:1, WCAG's ratio for text……
 ```
 
 ### `forma-cycle`
@@ -10805,6 +10823,24 @@ a cycle: …
 `…` is outside `…`'s range; a value out of range is refused, not clamped
 a colour dial has no range
 a … dial has a closed range: `in low..high`
+```
+
+### `forma-dial-runtime`
+
+```text
+`in …..…` does not end on a step of `…`, which changes while the app runs: from …, each step adds …
+`step=…`: the step of `…`, which changes while the app runs, is a number above 0
+`…` changes while the app runs, so its line needs a range and a step: `…: number = … in … step=… runtime`
+`…` changes while the app runs, which no host shows yet. Remove `runtime`
+`…` has `persist` without `runtime`: only a dial that changes while the app runs has a value to keep
+`…` has … values: a dial that changes while the app runs has at most …, so that the check looks at each; use a larger step
+`…` is a …: only a `number` dial can change while the app runs
+`…` mixes `…` in with `color-mix()`, which cannot follow a dial that changes while the app runs yet. Write `oklch(L C …)`
+`…` reads `…` and `…`. A token, and a token with its `pair`, can follow one run-time dial
+`…` reads `…`, which changes while the app runs. Only a colour can follow it
+`…` replaces a colour role and cannot follow `…` yet. Give the colour a name of its own, such as `accent.fill`
+`…` uses `…` in a form that the hosts do not compute. Write `oklch(L C …)`, with `calc(c0 + c1 * pow(max(0, cos((… - peak) * 1deg)), n))` for a chroma that depends on it
+`…`'s default `…` is not on a step: from …, each step adds …
 ```
 
 ### `forma-duplicate`

@@ -273,6 +273,11 @@ fn bar_menu_needs_a_local_target_and_actionable_rows() {
             "image (checked ? \"symbol:heart\" : \"symbol:star\")\n                text i\n                text \"Details\"",
         );
     assert!(!crate::selection::leading_titles(&plan));
+    let segments = |plan| crate::selection::headers::controls(plan).segments;
+    let tabs =
+        "h2 \"Page\"\n            row role=\"tablist\":\n              button \"One\" role=\"tab\"";
+    assert!(!segments(&plan));
+    assert!(segments(&compile(&source.replace("h2 \"Page\"", tabs))));
     let large = source.replace("h2 ", r#"h1 text-align="start" "#);
     assert!(!crate::selection::leading_titles(&compile(&large)));
     for (attr, selected) in [

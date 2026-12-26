@@ -121,6 +121,28 @@ component Badge:
 }
 
 #[test]
+fn the_advice_for_an_unbounded_page_scroller_works_on_every_host() {
+    let page =
+        |words: &str| format!("component App:\n  view:\n    scroll {words}:\n      text \"Row\"\n");
+    let advice = "height=\"100dvh\"";
+    for host in ["web", "ios", "android", "macos", "linux", "windows"] {
+        for (words, is_page) in [
+            ("document", true),
+            ("document=true", true),
+            ("document=false", false),
+        ] {
+            let out = check(host, &page(words));
+            let names = |text: &str| out.findings.iter().any(|f| f.message.contains(text));
+            assert_ne!(out.exit_code, 0, "{host} {words}");
+            assert_eq!(names(advice), is_page, "{host} {words}: {:?}", out.findings);
+            assert_eq!(names("max-height=400"), !is_page, "{host} {words}");
+        }
+        let out = check(host, &page(&format!("document {advice}")));
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+}
+
+#[test]
 fn transform_lists_of_css_are_web_only() {
     let sway = |rule: &str| {
         format!("fn lean(on: bool) -> string:\n  on ? \"skewX(5deg)\" : \"none\"\nkeyframes k:\n{rule}component App:\n  view:\n    box animation=\"k 1s\"\n")

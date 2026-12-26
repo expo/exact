@@ -358,10 +358,6 @@ component App:
             text "Next"
 "#;
     for invalid in [
-        source.replace(
-            "button popovertarget=`area-",
-            "button popovertarget=`scroll-",
-        ),
         source.replace("id=`area-", "id=`options-"),
         source.replace(
             "popovertarget=`options-${e.id}` popovertargetaction",
@@ -552,6 +548,101 @@ fn page_menu_routes_the_choice(source: &str) {
     assert_eq!(h.engine.run(), Verdict::Accepted);
     assert!(h.apply(&Op::Present).starts_with("taken"));
     assert!(checked(&h));
+}
+
+#[test]
+fn a_page_button_opens_a_menu_with_submenus() {
+    use crate::failure_tests::{Host, Op};
+    use exact_scene::{DialogPart, Invocation, Text};
+    let source = r#"component App:
+  state picked = "none"
+  action move(deck: string):
+    picked = deck
+  view:
+    main:
+      button "Actions" popovertarget="card-menu" testId="open"
+      column id="card-menu" popover="auto" role="menu" testId="menu":
+        button "Move to deck" popovertarget="deck-menu" testId="row"
+      column id="deck-menu" popover="auto" role="menu" testId="submenu":
+        button "Core" press=move("core") popovertarget="deck-menu" popovertargetaction="hide" testId="core"
+      text picked testId="picked"
+"#;
+    let row = r#"        button "Move to deck" popovertarget="deck-menu" testId="row"
+"#;
+    let from = source.find("      column id=\"deck-menu\"").unwrap();
+    let submenu = &source[from..source.find("      text picked").unwrap()];
+    let indent = |text: &str| {
+        let lines = text.lines().map(|line| format!("  {line}\n"));
+        lines.collect::<String>()
+    };
+    let without = source.replace(submenu, "");
+    let inside = format!("{row}{}", indent(submenu));
+    let section = format!("        column role=\"group\":\n{}", indent(&inside));
+    for source in [
+        source.to_owned(),
+        source.replace(
+            "\"deck-menu\" popovertargetaction",
+            "\"card-menu\" popovertargetaction",
+        ),
+        source.replace(
+            row,
+            &format!("{row}        button \"Also move\" popovertarget=\"deck-menu\"\n"),
+        ),
+        source.replace(
+            submenu,
+            &format!("{submenu}      button \"Decks\" popovertarget=\"deck-menu\"\n"),
+        ),
+        without.replace(row, &inside),
+        without.replace(row, &section),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let mut h = Host::new(&plan);
+        let opened = h.apply(&Op::Open("/"));
+        let taken = h.apply(&Op::Present);
+        assert!(taken.starts_with("taken"), "{opened}, {taken}\n{source}");
+        let [open, menu, row, submenu, core] =
+            ["open", "menu", "row", "submenu", "core"].map(|name| h.node(name));
+        let target = |id| h.scene.row::<Invocation>(id).unwrap().0.target;
+        let owner = |id| h.scene.row::<DialogPart>(id).unwrap().0.owner;
+        assert_eq!((target(open), owner(row)), (menu, menu));
+        assert_eq!((target(row), owner(core)), (submenu, submenu));
+        h.apply(&Op::Press("core"));
+        assert!(h.apply(&Op::Present).starts_with("taken"));
+        let picked = h.node("picked");
+        assert_eq!(h.scene.row::<Text>(picked).unwrap().1, "core");
+    }
+    // The first menu keeps another row while the one with the submenu is away.
+    let away = source.replace(
+        "\"deck-menu\" popovertargetaction",
+        "\"card-menu\" popovertargetaction",
+    );
+    let away = away.replace(
+        row,
+        &format!(
+            "        button \"Top\" press=move(\"top\") popovertarget=\"card-menu\" popovertargetaction=\"hide\" testId=\"top\"\n        if picked != \"top\":\n  {row}"
+        ),
+    );
+    let plan = contract::compile(&away).unwrap();
+    let mut h = Host::new(&plan);
+    h.apply(&Op::Open("/"));
+    assert!(h.apply(&Op::Present).starts_with("taken"));
+    h.apply(&Op::Press("top"));
+    let taken = h.apply(&Op::Present);
+    assert!(taken.starts_with("taken"), "{taken}\n{away}");
+    for invalid in [
+        source.replace(row, &row.replace("deck-menu", "other")),
+        source.replace(
+            submenu,
+            &format!("{submenu}        button \"Back\" popovertarget=\"card-menu\"\n"),
+        ),
+        source.replace(submenu, &submenu.repeat(2)),
+    ] {
+        let plan = contract::compile(&invalid).unwrap();
+        let mut h = Host::new(&plan);
+        h.apply(&Op::Open("/"));
+        let refused = h.apply(&Op::Present);
+        assert!(refused.contains("UIKit requires"), "{refused}\n{invalid}");
+    }
 }
 
 #[test]

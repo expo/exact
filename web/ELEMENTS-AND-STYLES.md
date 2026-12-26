@@ -72,7 +72,9 @@ Each possible role must be a constant string. The web publisher rejects `role=(r
 
 To show a local date, bind epoch milliseconds with `time datetime=event.at`. Add `format="relative"` for a live age. The browser sets the UTC `datetime` and updates the label. For a page without script, use formatted `text`.
 
-Describe each file image and standalone symbol with `alt="A train approaching the station"` or `alt=caption`. Use `alt=""` for decoration. A named control already hides its unlabelled symbols. Local PNG, JPEG, WebP and GIF assets supply intrinsic dimensions and scale proportionally when you set one axis. Use `loading="eager"` for a hero image above the fold.
+Describe each file image and standalone symbol with `alt="A train approaching the station"` or `alt=caption`. Use `alt=""` for decoration.
+
+A symbol or file image inside a named control needs no `alt`, as in `button aria-label="Save"` around `image "/image.svg"`. Unless it has `aria-hidden=true`, that image still needs an `alt` when it sets its own `role`, `tabindex`, `title` or `aria-hidden`. Local PNG, JPEG, WebP and GIF assets supply intrinsic dimensions and scale proportionally when you set one axis. Use `loading="eager"` for a hero image above the fold.
 
 For a local image that changes, give the publisher each complete path. For example, `image(name == "red" ? "assets/red.png" : "assets/blue.png", alt="Swatch")` publishes both files. A template such as `` `./assets/${name}.png` `` can also publish the file selected by the initial state. The publisher treats `assets/`, `./assets/` and `/assets/` as the same app directory. It checks images and video posters in the initial HTML. A path first computed after a press can still be missing.
 
@@ -119,7 +121,7 @@ A click, Space or Enter on the summary runs `toggle` once. A button, link or fie
 
 A `text` in the summary stands beside the browser's marker. With `line-clamp=1` it ends in an ellipsis. `display="flex"` on the summary removes the marker.
 
-Quick taps on a row of small buttons, such as a stepper, zoom the page in Safari on iPhone. Set `touch-action="manipulation"` on the row to prevent that on the web; the native iOS host refuses the value.
+Quick taps on a row of small buttons, such as a stepper, zoom the page in Safari on iPhone. Set `touch-action="manipulation"` on the row to prevent that on the web. iOS, Linux and Windows refuse the value. For an app that also runs there, put it in [a style for the web only](../docs/site/pages/styles.md#give-a-platform-its-own-styles).
 
 To let a person show a password, change the field's type between `text` and `password`, as in `input type=(shown ? "text" : "password")`. The field keeps its value and selection.
 
@@ -190,8 +192,8 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `canvas` | Drawing only. Otherwise refused because a drawing surface needs its renderer and lifecycle. |
 | `article`, `aside`, `audio`, `button`, `caption`, `dd`, `details`, `dialog`, `dl`, `dt`, `em`, `fieldset` | HTML element of the same name |
 | `footer`, `h1`, `h2`, `h3`, `h4`, `h5`, `h6`, `header`, `hr`, `iframe`, `input`, `label` | HTML element of the same name |
-| `legend`, `li`, `main`, `nav`, `ol`, `option`, `progress`, `section`, `select`, `strong`, `summary`, `table` | HTML element of the same name |
-| `tbody`, `td`, `textarea`, `tfoot`, `th`, `thead`, `time`, `tr`, `ul`, `video` | HTML element of the same name |
+| `legend`, `li`, `main`, `nav`, `ol`, `optgroup`, `option`, `progress`, `section`, `select`, `strong`, `summary` | HTML element of the same name |
+| `table`, `tbody`, `td`, `textarea`, `tfoot`, `th`, `thead`, `time`, `tr`, `ul`, `video` | HTML element of the same name |
 | `input type="radio"` | Refused. control Radio projection: radio needs controlled group selection; use a select. |
 | `circle`, `clipPath`, `defs`, `ellipse`, `feBlend`, `feColorMatrix`, `feComponentTransfer`, `feComposite`, `feConvolveMatrix`, `feDiffuseLighting`, `feDisplacementMap`, `feDistantLight` | SVG element of the same name |
 | `feDropShadow`, `feFlood`, `feFuncA`, `feFuncB`, `feFuncG`, `feFuncR`, `feGaussianBlur`, `feMergeNode`, `feMerge`, `feMorphology`, `feOffset`, `fePointLight` | SVG element of the same name |

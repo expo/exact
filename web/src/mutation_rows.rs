@@ -66,6 +66,7 @@ pub(super) fn hooks(
     }
     // A split's page and route files share one patcher, so any route can need it.
     row_hooks.holds_leaving = crate::leaving::holds_state(cap_plan);
+    row_hooks.option_groups = exact_core_plan::option_groups(cap_plan).next().is_some();
     let range_retire = optional(
         crate::viewport_list::enabled(plan) && !row_hooks.retire.is_empty(),
         || std::mem::replace(&mut row_hooks.retire, "viewportRetire(node);".into()),
@@ -171,6 +172,7 @@ pub(super) fn hooks(
     row_hooks.primary = plan.names_primary();
     row_hooks.paste_outside = events::pastes_outside(plan);
     row_hooks.drag_record = events::drag_record(plan);
+    row_hooks.drop_tokens = events::drops::DropTokens::of(plan);
     row_hooks.hover_record = events::hover_record(plan);
     row_hooks.paste_html = exact_core_plan::paste_html_required(plan);
     row_hooks.route_blur = route_blur;

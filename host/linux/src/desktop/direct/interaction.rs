@@ -355,6 +355,7 @@ impl Model {
             root.port = Some(worker::Port {
                 extent: (w, bottom),
                 hide_bars: false,
+                leftward: false,
                 joins_press: false,
                 quiet: None,
                 rows: None,
@@ -427,6 +428,10 @@ impl Model {
                 let parent: &Placed = &self.placed[at];
                 let owner = &self.frame.controls[parent.index];
                 origin = (parent.rect.x, parent.rect.y - parent.top);
+                // This display does not scroll sideways. Such content starts at its right end.
+                if let Some(port) = owner.port.as_ref().filter(|port| port.leftward) {
+                    origin.0 -= (port.extent.0 - owner.rect.w).max(0);
+                }
                 (within, round) = (parent.within, parent.round);
                 let edges = owner.inner.as_ref().and_then(|i| i.clip);
                 if let Some(edges) = edges.or(owner.port.as_ref().map(|_| [0; 4])) {

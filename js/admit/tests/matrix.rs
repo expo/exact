@@ -84,6 +84,48 @@ fn only_cooked_fetch_grant_lines_reach_the_app_check() {
 }
 
 #[test]
+fn seeded_grants_join_only_strings_that_the_file_fixes() {
+    let before = "const api = 'https://api.test';\nexport const cdn = `https://cdn.test`;\n\
+        const list = ['clock'];\nlet port = '1';\nconst a = b, b = a, joined = ['clock'].join();\nimport { far } from './far';\n";
+    for (value, lines) in [
+        (
+            "`net.fetch ${api}\nclock`",
+            "net.fetch https://api.test\nclock",
+        ),
+        (
+            "['net.fetch ' + api, `net.fetch ${cdn}`].join('\\n')",
+            "net.fetch https://api.test\nnet.fetch https://cdn.test",
+        ),
+        ("('clock' as const)", "clock"),
+        ("['clock'].join()", "clock"),
+    ] {
+        let source = format!("{before}export const grants = {value};");
+        let export = check_app_grants(&source).expect(value).expect(value);
+        assert_eq!(export.lines, lines, "{value}");
+    }
+    let many = vec!["'clock\\n'"; 100].join(" + ");
+    let source = format!("export const grants = {many};");
+    assert!(check_app_grants(&source).is_ok());
+    for value in [
+        "list.join('\\n')",
+        "['clock', ...list].join('\\n')",
+        "`net.fetch ${far}`",
+        "`net.fetch https://a.test:${port}`",
+        "a",
+        "['clock'].map(x => x).join('\\n')",
+        "joined",
+        "below; const below = 'clock'",
+        "grants",
+    ] {
+        let source = format!("{before}export const grants = {value};");
+        let error = check_app_grants(&source).expect_err(value);
+        assert_eq!(error.position(&source), (7, 1), "{value}");
+        assert!(error.message.contains("standalone export const"), "{value}");
+        assert!(error.message.contains("declared above it"), "{value}");
+    }
+}
+
+#[test]
 fn seeded_sqlite_open_is_refused_only_as_a_grant() {
     let parse = |text: &str| entry_source("app.ts".as_ref(), text, Default::default());
     let control = r#"
@@ -102,7 +144,7 @@ fn seeded_sqlite_open_is_refused_only_as_a_grant() {
             crypto.random`;"#,
         r#"export const grants = 'clock\nsqlite\u002eopen app:/data/items.db';"#,
     ] {
-        let error = parse(entry).unwrap_err();
+        let error = parse(entry).unwrap_err().message;
         assert!(
             error.contains("sqlite.open") && error.contains("Remove"),
             "{error}"
@@ -182,7 +224,7 @@ fn seeded_stateless_entry_refuses_timer_grants() {
         ("export function run() {}", supplied),
     ] {
         assert_eq!(
-            entry_source(path, source, grants).unwrap_err(),
+            entry_source(path, source, grants).unwrap_err().message,
             error.message
         );
     }

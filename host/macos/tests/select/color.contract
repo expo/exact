@@ -1,0 +1,28 @@
+component Tint:
+  state tint = "#336699"
+  state strict = "#102030"
+  state locked = false
+  state removed = false
+  state log = ""
+  action preview(next: string):
+    tint = next
+    log = `${log}input ${next};`
+  action save(next: string):
+    log = `${log}change ${next};`
+  action reset:
+    tint = "#ff0000"
+  action refuse(next: string):
+    log = `${log}refused ${next};`
+  action lock:
+    locked = !locked
+  action remove:
+    removed = true
+  view:
+    column align-items="flex-start":
+      input type="color" value=tint input=preview change=save disabled=locked aria-label="Highlight color"
+      if !removed:
+        input type="color" value=strict change=refuse aria-label="Fixed color"
+      button "Reset" press=reset aria-label="Reset"
+      button "Lock" press=lock aria-label="Lock"
+      button "Remove" press=remove aria-label="Remove"
+      text `Log ${log}`

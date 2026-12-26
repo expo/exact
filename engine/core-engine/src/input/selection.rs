@@ -26,7 +26,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::Dropped;
         }
         let session = self.session.as_ref().expect("mounted selection");
-        // AppKit also posts measurements without a handler and replacement inputs.
+        // AppKit also posts replacement inputs.
         if !cfg!(exact_host_appkit)
             && (kind != EventKind::Selectionchange || session.handler(slot, kind).is_none())
         {
@@ -54,20 +54,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .reader()
                 .get(slot)
                 .and_then(|row| row.properties.string(StringProperty::Value));
-            if !sample.changed || !value.is_some_and(|text| text == sample.text) {
+            if !value.is_some_and(|text| text == sample.text) {
                 return Verdict::Dropped;
             }
         }
-        let measurement = sample.bounds.filter(|_| current).and_then(|rect| {
-            let row = session.reader().get(slot)?;
-            let id = row.properties.owned(StringProperty::Id).ok()??;
-            Some((id, sample.offsets, rect))
-        });
         let session = self.session.as_mut().unwrap();
-        if !session.observe_selection(revision, target.node, measurement) {
+        if !session.observe_selection(revision) {
             return Verdict::Dropped;
         }
-        if !sample.changed || session.handler(slot, kind).is_none() {
+        if session.handler(slot, kind).is_none() {
             return Verdict::Accepted;
         }
         #[cfg(any(not(exact_core_product), exact_text_ranges))]
@@ -140,7 +135,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !input && !selection {
             return Verdict::Dropped;
         }
-        self.session.as_mut().unwrap().forget_selection_frame();
         let value = Value::str(edit.text);
         let record = |kind, data| {
             input_record(

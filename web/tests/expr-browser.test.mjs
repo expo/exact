@@ -176,6 +176,27 @@ test('a hint keeps whole characters through edits and presses', async () => {
   }
 });
 
+test('a language tag and the language around an element are the engine’s', async () => {
+  const {html, ids, tags, presses} = data.languages;
+  await show(html, ids);
+  for (const [tag, expected] of tags) {
+    const found = await evaluate(`(() => {
+      const field = document.querySelector('input'), tag = ${JSON.stringify(tag)};
+      field.value = tag;
+      field.dispatchEvent(new Event('input', {bubbles:true}));
+      let valid = true;
+      try { Intl.getCanonicalLocales(tag); } catch { valid = false; }
+      return [${texts}.tag, valid];
+    })()`);
+    expect(found, JSON.stringify(tag)).toEqual([expected, expected !== '']);
+  }
+  const found = [];
+  for (const [id] of presses) found.push([id, await evaluate(`document.querySelector('[data-testid="${id}"]').click();(${texts}).seen`)]);
+  expect(found).toEqual(presses);
+  expect(presses.map(([, seen]) => seen)).toEqual([
+    'JA-jp', 'fr', 'de', 'en', 'es', 'en', 'it', 'es', 'es', '', 'fr', 'fr', 'es']);
+});
+
 test('Save follows the scalar limit and keeps the spelling of each edit', async () => {
   expect(data.html).not.toContain('$scalars');
   const {html, edits} = data.scalars;

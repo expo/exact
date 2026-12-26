@@ -442,6 +442,9 @@ pub(crate) fn attr_refusal(tag: &str, a: &Attr, replacement: Option<&str>) -> Lo
         None if matches!(a.name.as_str(), "pointercancel" | "touchcancel" | "lostpointercapture") => {
             "; a cancelled pointer ends with `pointerup` (its `buttons` 0), so the `pointerup` handler that ends a hold covers it".into()
         }
+        None if a.name == "compositionupdate" => {
+            "; each change during a composition is an `input` whose `InputEvent` has `isComposing` true. `compositionstart` and `compositionend` mark its two ends".into()
+        }
         // LLP 1055.000 §8: the end of a motion is not an event.
         None if matches!(
             a.name.as_str(),
@@ -766,6 +769,7 @@ fn lint_components(
                                 && !(tag == "dialog" && a.name == "bind")
                                 && a.name != "slot"
                                 && !(tag == "details" && a.name == "open")
+                                && !(tag == "optgroup" && a.name == "label")
                                 && a.name != crate::row_look::ROW_LOOK
                                 && a.name != crate::grouped::CARD_INSET
                                 && !native::leftover(tag, a)

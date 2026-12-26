@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "../../packages/in-app-browser/src/identity.rs"]
 pub mod browser;
+#[path = "../../packages/clipboard/src/identity.rs"]
+pub mod clipboard;
 #[path = "../../packages/contacts/src/identity.rs"]
 pub mod contacts;
 #[path = "../../packages/device/src/identity.rs"]
@@ -478,9 +480,16 @@ fn add_sources(
         let mut keyed = schema.streams.iter().filter(|st| !st.args.is_empty());
         let keyed = keyed.find(|_| matches!(target, Target::Linux | Target::Tvos));
         let files = if let Some(st) = keyed {
+            let remedy = match target {
+                Target::Linux => {
+                    "Linux has no streams, so declare a keyed `read` and refresh its resource"
+                }
+                _ => "Replace it with a parameterless revision stream and a keyed `read`",
+            };
             refusal = Some(format!(
-                "`{}` cannot take stream arguments on {}. Replace it with a parameterless revision stream and a keyed `read`.",
-                st.name, target.as_str()
+                "`{}` cannot take stream arguments on {}. {remedy}.",
+                st.name,
+                target.as_str()
             ));
             vec![]
         } else if targets.contains(&target) {
@@ -916,6 +925,7 @@ pub fn provider_interface(id: &str) -> &str {
             | MAPS
             | webview::PACKAGE_ID
             | browser::PACKAGE_ID
+            | clipboard::PACKAGE_ID
             | contacts::PACKAGE_ID
             | device::PACKAGE_ID
             | local_auth::PACKAGE_ID
@@ -970,44 +980,62 @@ pub fn standalone_ios_refusals(
     })
 }
 
+/// Send a standard package's call to its linked provider.
+pub fn bind_provider(m: &mut contract_syntax::ModuleDecl) {
+    // The host writes the clipboard itself. A plan keeps one package for each extension, so the
+    // reader needs its own.
+    if m.package == clipboard::PACKAGE_ID {
+        m.extension = "clipboard-read".into();
+    }
+    m.package.insert_str(0, "local/");
+}
+
 pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
-    let ios = target == "ios";
     for m in &mut file.modules {
-        let Some((slice, _)) = m
-            .request
-            .strip_prefix("schema:")
-            .and_then(|s| s.split_once(':'))
-        else {
-            continue;
-        };
-        let linked = match (m.package.as_str(), slice, m.declared.as_str()) {
-            (media::PACKAGE_ID, media::VIDEO, name) => ios && media::VIDEO_CALLS.contains(&name),
-            (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
-            | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
-            | (device::PACKAGE_ID, device::CORE, _)
-            | (local_auth::PACKAGE_ID, local_auth::CORE, _)
-            | (passkeys::PACKAGE_ID, _, _) => {
-                matches!(target, "ios" | "macos" | "android")
-            }
-            (contacts::PACKAGE_ID, contacts::CORE, contacts::SELECT)
-            | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
-                matches!(target, "ios" | "android")
-            }
-            (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
-            (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "web"),
-            (dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
-                matches!(target, "ios" | "macos")
-            }
-            (NOTIFICATIONS, "local", SCHEDULE) => {
-                matches!(target, "ios" | "macos" | "android" | "linux")
-            }
-            (NOTIFICATIONS, "dismiss", CANCEL) => matches!(target, "android" | "linux"),
-            (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
-            _ => false,
-        };
-        if linked {
-            m.package.insert_str(0, "local/");
+        let slice = request_slice(&m.request);
+        if slice.is_some_and(|slice| links_call(&m.package, slice, &m.declared, target)) {
+            bind_provider(m);
         }
+    }
+}
+
+/// The slice that a package call's `schema:<slice>:<digest>` request names.
+pub fn request_slice(request: &str) -> Option<&str> {
+    let (slice, _) = request.strip_prefix("schema:")?.split_once(':')?;
+    Some(slice)
+}
+
+/// Whether the target's host links a provider for this call of a standard package.
+pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> bool {
+    match (package, slice, declared) {
+        (media::PACKAGE_ID, media::VIDEO, name) => {
+            target == "ios" && media::VIDEO_CALLS.contains(&name)
+        }
+        (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
+        | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
+        | (device::PACKAGE_ID, device::CORE, _)
+        | (local_auth::PACKAGE_ID, local_auth::CORE, _)
+        | (passkeys::PACKAGE_ID, _, _) => {
+            matches!(target, "ios" | "macos" | "android")
+        }
+        (contacts::PACKAGE_ID, contacts::CORE, contacts::SELECT)
+        | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
+            matches!(target, "ios" | "android")
+        }
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT) => {
+            matches!(target, "android" | "linux")
+        }
+        (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
+        (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "web"),
+        (dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
+            matches!(target, "ios" | "macos")
+        }
+        (NOTIFICATIONS, "local", SCHEDULE) => {
+            matches!(target, "ios" | "macos" | "android" | "linux")
+        }
+        (NOTIFICATIONS, "dismiss", CANCEL) => matches!(target, "android" | "linux"),
+        (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
+        _ => false,
     }
 }
 
@@ -1046,6 +1074,25 @@ pub fn browser_provider(
         &[(browser::CORE, &[browser::OPEN])],
         include_bytes!("../../registry/declarations/in-app-browser.json"),
     )
+}
+
+/// The operation carries the grant, because the other operations of its slice write.
+pub fn clipboard_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    let mut schema = linked_slice(
+        plan,
+        id,
+        schema,
+        &[(clipboard::CORE, &[clipboard::READ_TEXT])],
+        include_bytes!("../../registry/declarations/clipboard.json"),
+    )?;
+    schema.slices[0].grants = schema.operations[0].grants.clone();
+    // A read changes nothing that another read must wait for.
+    schema.operations[0].resources.clear();
+    Ok(schema)
 }
 
 pub fn contacts_provider(

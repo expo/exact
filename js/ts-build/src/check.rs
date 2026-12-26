@@ -44,7 +44,7 @@ pub fn types(
     let mut config = serde_json::json!({
         "compilerOptions": {
             "target": "ES2020", "module": "ESNext", "moduleResolution": "bundler", "strict": true,
-            "allowImportingTsExtensions": work.allow_ts_extensions,
+            "allowImportingTsExtensions": true,
             "noEmit": true, "skipLibCheck": true, "lib": [
                 "ES2020", "ES2021.String", "ES2022.Array", "ES2022.Object", "ES2022.String",
                 "ES2023.Array", "DOM"
@@ -215,7 +215,7 @@ fn diagnostic<'a>(
     error
 }
 
-fn export_position(source: &str, name: Option<&str>) -> (u32, u32) {
+pub(super) fn export_position(source: &str, name: Option<&str>) -> (u32, u32) {
     let arena = Allocator::default();
     let parsed = Parser::new(&arena, source, SourceType::ts()).parse();
     let offset = parsed

@@ -849,6 +849,8 @@ fn check_report(
                             .map(|_| exact_core_link::ANDROID_FILTER_REPAIR.into())
                     }
                     (_, "android", "prop.navigationDetent") => Some(ANDROID_DETENT.into()),
+                    // The repair for every other host follows.
+                    (_, "android", "value.style.fit") => None,
                     _ => exact_macos::format_refusal_guidance(k).1,
                 },
                 &mut findings,
@@ -1061,6 +1063,13 @@ fn check_report(
                 let manifest = map.admitted_manifest().map(|(m, _)| m);
                 warned.extend(ios::unplaced_tabs(&plan, manifest));
                 sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
+            }
+            let account = (host == "ios" && is_origin)
+                .then(|| exact_apple_tool::build::one_account_window(&plan));
+            if let Some(message) = account.flatten() {
+                let mut warning = Diagnostic::new(ids::CHECK_WARNING, message);
+                warning.range = exact_apple_tool::build::collection_declaration_range(map);
+                findings.push(warning);
             }
             let warned = contract::by_message(warned).into_iter();
             for (sites, message) in warned.chain(sources.map(|why| ([].into(), why))) {

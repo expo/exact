@@ -53,6 +53,8 @@ pub(crate) struct Selection {
     geometry: bool,
     range: bool,
     metrics: bool,
+    /// Whether an action reads the language around an element, or the page's.
+    pub(crate) lang: bool,
     /// Whether an action calls `elementFromPoint`, and `elementsFromPoint`.
     point: (bool, bool),
     popover: bool,
@@ -60,6 +62,8 @@ pub(crate) struct Selection {
     pub(crate) picture: bool,
     pub(crate) media_seek: bool,
     element_command: bool,
+    /// A `setSelectionRange` with `then=`.
+    selection_result: bool,
     pub(crate) fields: bool,
     pub(crate) field_command: Cell<bool>,
     pub(crate) block_moves: Cell<bool>,
@@ -367,6 +371,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     Some(Stdlib::Frame | Stdlib::Measure) => seen.geometry = true,
                     Some(Stdlib::RangeFrame) => seen.range = true,
                     Some(Stdlib::ScrollMetrics) => seen.metrics = true,
+                    Some(Stdlib::LangOf) => seen.lang = true,
                     Some(Stdlib::ElementFromPoint) => seen.point.0 = true,
                     Some(Stdlib::ElementsFromPoint) => seen.point.1 = true,
                     Some(Stdlib::QuerySelectorAll) => seen.browser = true,
@@ -402,6 +407,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.module_command |= name == "saveFile";
                     seen.element_command |=
                         matches!(name, "scrollBy" | "setSelectionRange" | "showPicker");
+                    seen.selection_result |= name.starts_with(exact_plan::SELECTION_THEN);
                     seen.picture |=
                         matches!(name, "requestPictureInPicture" | "exitPictureInPicture");
                     seen.media_seek |= name == "fastSeek";
@@ -439,6 +445,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             || seen.geometry
             || seen.range
             || seen.metrics
+            || seen.lang
             || seen.point != (false, false)
             || seen.popover
             || seen.element_command
@@ -456,6 +463,21 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
         seen
     })
 }
+/// The command after a `setSelectionRange` with `then=`: `run` is the body of the action, whose
+/// first parameters are the values that the call holds for it.
+pub(crate) fn selection_then(plan: &Plan, action: ActionsId, held: &[String], run: &str) -> String {
+    let names =
+        |range: std::ops::Range<usize>| crate::resource::comma(range.map(|i| format!("p{i}")));
+    let count = plan.action(action).params.len as usize;
+    let mode = crate::window_mode::argument(plan);
+    let after = format!("({})=>({mode})=>{{{run}}}", names(held.len()..count));
+    if held.is_empty() {
+        return format!("selectionThen({after});");
+    }
+    let bound = names(0..held.len());
+    format!("selectionThen((({bound})=>{after})({}));", held.join(","))
+}
+
 /// Whether the browser can refuse this command outside a press.
 pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
     !matches!(
@@ -470,7 +492,8 @@ pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
             | "exitFullscreen"
             | "blur"
             | "scrollIntoView"
-    ) && !(plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name))
+    ) && !name.starts_with(exact_plan::SELECTION_THEN)
+        && !(plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name))
 }
 fn reached<'a>(plan: &'a Plan, codes: Vec<Code>) -> impl Iterator<Item = &'a str> {
     crate::active::walk(plan, codes)
@@ -1119,6 +1142,9 @@ pub(crate) fn wire(
             let metrics = include_str!("scroll-metrics.js");
             script.push_str(&crate::page_scroll::select(plan, "page", metrics));
         }
+        if selection.lang {
+            script.push_str(&crate::focus::language(covers));
+        }
         let (one, all) = selection.point;
         if one || all {
             let point = select_template(include_str!("element-from-point.js"), "one", one);
@@ -1132,6 +1158,11 @@ pub(crate) fn wire(
         );
         let command = crate::page_scroll::select(plan, "page", "function elementCommand([method,id,...args],key){focusById(id,key,node=>{/*page{*/if(method==='scrollBy'&&node.matches('$page')&&node.getClientRects().length)node=window;/*}else{*//*}page*/if(method==='showPicker'){if(node.type==='file')node.value='';node.showPicker?.()}else if(method==='scrollBy'||node.selectionStart!=null)node[method](...args)})}");
         script.push_if(selection.element_command, command.as_str());
+        if selection.selection_result {
+            script.push_str(&crate::events::compact_script(include_str!(
+                "selection-result.js"
+            )));
+        }
     }
     if popovers
         && plan

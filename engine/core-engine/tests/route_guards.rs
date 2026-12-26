@@ -391,21 +391,309 @@ fn back_from_a_refused_visit_shows_the_page_under_it() {
 
 #[test]
 fn the_page_that_a_guard_names_opens_once() {
-    for routes in [
+    let mut engine = visits(
         r#"  home "/"
     when allowed else redirect login
   private "/private"
 "#,
-        r#"  tab home "/"
+    );
+    let router = |engine: &CoreEngine| format!("{:?}", engine.slot_by_name("nav"));
+    assert_eq!(engine.url(), "/login?next=%2F");
+    let opened = router(&engine);
+    press(&mut engine, "more");
+    assert_eq!(router(&engine), opened);
+}
+
+#[test]
+fn a_tab_that_nobody_was_let_into_moves_nobody() {
+    // The guard names a page beside the tabs, the open tab, and a third tab.
+    for (target, asked) in [
+        ("login", "/login?next=%2Fprivate"),
+        ("home", "/"),
+        ("help", "/help"),
+    ] {
+        let next = if target == "login" {
+            "\n    ?next: string = \"\""
+        } else {
+            ""
+        };
+        let source = format!(
+            r#"
+routes nav:
+  tab home "/":
+    plain "/plain"
+  tab private "/private":
+    when allowed else redirect {target}
+    detail "/detail"
+  tab help "/help"
+  login "/login"{next}
+component App:
+  state allowed = false
+  action allow(to: bool):
+    allowed = to
+  action follow(url: string):
+    nav = push(nav, url)
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    column navigationKey=`${{top(nav).id}}`:
+      text `${{allowed}}`
+      button "Allow" press=allow(true) testId="allow"
+      button "Refuse" press=allow(false) testId="refuse"
+      button "Plain" press=follow("/plain") testId="plain"
+      button "Detail" press=follow("/detail") testId="detail"
+      button "Home" press=pick("home") testId="home"
+      button "Private" press=pick("private") testId="private"
+"#
+        );
+        let mut engine = opened(&source, "/");
+        assert_eq!(engine.url(), "/", "{target}");
+        press(&mut engine, "plain");
+        assert_eq!(engine.url(), "/plain", "{target}");
+        let saved = engine.export_nav_snapshot().unwrap();
+        press(&mut engine, "private");
+        assert_ne!(engine.url(), "/private", "{target}");
+        press(&mut engine, "home");
+        let left = if target == "help" { "/plain" } else { "/" };
+        assert_eq!(engine.url(), left, "{target}");
+        let mut next = opened(&source, "/");
+        assert!(next.restore_nav_snapshot(&saved).is_err(), "{target}");
+        assert_eq!(next.url(), "/", "{target}");
+
+        // Losing the access leads to the page that the guard names, also where the visitor has not
+        // opened the tab. That happens once.
+        for open in [false, true] {
+            press(&mut next, "allow");
+            press(&mut next, "plain");
+            if open {
+                press(&mut next, "private");
+                press(&mut next, "detail");
+                press(&mut next, "home");
+            }
+            let saved = next.export_nav_snapshot().unwrap();
+            let epoch = next.navigation_epoch();
+            press(&mut next, "refuse");
+            let named = asked.replace("private", "plain");
+            assert_eq!(next.url(), named, "{target}, opened {open}");
+            assert_ne!(next.navigation_epoch(), epoch, "{target}, opened {open}");
+            assert!(next.restore_nav_snapshot(&saved).is_err(), "{target}");
+            press(&mut next, "home");
+            press(&mut next, "plain");
+            assert_eq!(next.url(), "/plain", "{target}, opened {open}");
+        }
+    }
+}
+
+#[test]
+fn a_refused_tab_keeps_nothing_of_the_last_person() {
+    // The view can ask the first guard. The page of the second one stays mounted.
+    for guard in [r#"person != """#, r#"person != "" && zero + 1 == 1"#] {
+        let source = r#"
+routes nav:
+  tab home "/" Home
+  tab account "/account" Account:
+    ?q: string = ""
+    when GUARD else redirect login
+  login "/login" Home
+    ?next: string = ""
+component App:
+  state person = ""
+  state zero = 0
+  state count = 0
+  action enter(name: string):
+    person = name
+  action more:
+    count = count + 1
+  action visit(url: string):
+    nav = open(nav, url)
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    column navigationKey=`${top(nav).id}`:
+      column:
+        outlet
+      row role="tablist" aria-label="Sections":
+        button "Home" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home") testId="home"
+        button "Account" role="tab" aria-controls="panel-account" aria-selected=(nav.tab == "account") press=pick("account") testId="account"
+      button "Ann" press=enter("Ann") testId="ann"
+      button "Bo" press=enter("Bo") testId="bo"
+      button "Out" press=enter("") testId="out"
+      button `More ${count}` press=more testId="more"
+      button "Find" press=visit("/account?q=private#part") testId="find"
+component Home:
+  view:
+    text "Home"
+component Account:
+  state draft = ""
+  action write:
+    draft = "written"
+  view:
+    column:
+      button "Write" press=write testId="write"
+      if draft != "":
+        text draft testId="draft"
+"#
+        .replace("GUARD", guard);
+        let router = |engine: &CoreEngine| format!("{:?}", engine.slot_by_name("nav"));
+        for open in ["account", "find"] {
+            let mut engine = opened(&source, "/");
+            let first = router(&engine);
+            press(&mut engine, "more");
+            assert_eq!(router(&engine), first, "nobody has opened the tab");
+            // The address that a refused visitor asked for does not wait for the next person.
+            press(&mut engine, "find");
+            assert_ne!(engine.url(), "/account?q=private");
+            press(&mut engine, "home");
+            assert!(!router(&engine).contains("private"));
+            press(&mut engine, "home");
+            assert_eq!(engine.url(), "/");
+            press(&mut engine, "ann");
+            press(&mut engine, open);
+            press(&mut engine, "write");
+            assert!(find(&mut engine, "draft").is_some());
+            press(&mut engine, "home");
+            let saved = engine.export_nav_snapshot().unwrap();
+            assert!(opened(&source, "/").restore_nav_snapshot(&saved).is_err());
+
+            press(&mut engine, "out");
+            assert_eq!(engine.url(), "/login?next=%2F");
+            assert_eq!(find(&mut engine, "draft"), None);
+            let left = router(&engine);
+            assert!(
+                !left.contains("private") && !left.contains("part"),
+                "{left}"
+            );
+            press(&mut engine, "more");
+            assert_eq!(router(&engine), left, "a later turn makes no other visit");
+
+            press(&mut engine, "account");
+            assert_eq!(engine.url(), "/login?next=%2Faccount");
+            press(&mut engine, "home");
+            press(&mut engine, "bo");
+            press(&mut engine, "account");
+            assert_eq!(engine.url(), "/account");
+            assert_eq!(find(&mut engine, "draft"), None);
+        }
+    }
+}
+
+#[test]
+fn a_tab_that_a_guard_let_in_resets_the_router_when_it_is_refused() {
+    let source = r#"
+routes nav:
+  tab home "/":
+    plain "/plain"
+  tab first "/first"
+    when one else redirect login
+  tab second "/second"
+    ?q: string = ""
+    when two else redirect login
+  login "/login"
+component App:
+  state one = false
+  state two = false
+  action set(first: bool, second: bool, url: string):
+    one = first
+    two = second
+    nav = go(nav, url)
+  action leave:
+    nav = open(open(nav, "/second"), "/plain")
+    two = false
+  view:
+    column navigationKey=`${top(nav).id}`:
+      button "First" press=set(true, false, "/plain") testId="first"
+      button "Second" press=set(false, true, "/plain") testId="second"
+      button "Second at login" press=set(false, true, "/login") testId="secondAtLogin"
+      button "Look" press=set(false, true, "/second?q=1") testId="look"
+      button "Neither" press=set(false, false, "/plain") testId="neither"
+      button "Leave" press=leave testId="leave"
+"#;
+    for turns in [
+        // The reset for the first tab lets the visitor into the second one.
+        &["first", "second", "neither"][..],
+        // So does a turn on the page that the first guard names.
+        &["first", "secondAtLogin", "neither"],
+        // The app makes a new visit of the tab in the turn that refuses it.
+        &["look", "leave"],
+    ] {
+        let mut engine = opened(source, "/");
+        let (last, turns) = turns.split_last().unwrap();
+        turns.iter().for_each(|turn| press(&mut engine, turn));
+        let epoch = engine.navigation_epoch();
+        press(&mut engine, last);
+        assert_ne!(engine.navigation_epoch(), epoch, "{turns:?}");
+        assert!(engine.url().starts_with("/login"), "{turns:?}");
+        press(&mut engine, "neither");
+        assert_eq!(engine.url(), "/plain", "{turns:?}");
+    }
+}
+
+#[test]
+fn a_tab_is_asked_about_with_the_page_that_a_redirect_opens() {
+    let source = r#"
+routes nav:
+  tab home "/"
   tab private "/private"
     when allowed else redirect login
-"#,
-    ] {
-        let mut engine = visits(routes);
-        let router = |engine: &CoreEngine| format!("{:?}", engine.slot_by_name("nav"));
-        assert_eq!(engine.url(), "/login?next=%2F");
-        let opened = router(&engine);
-        press(&mut engine, "more");
-        assert_eq!(router(&engine), opened);
+  tab help "/help"
+    when top(nav).name == "login" else redirect login
+  login "/login"
+component App:
+  state allowed = false
+  action allow(to: bool):
+    allowed = to
+    nav = select(nav, "home")
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    column navigationKey=`${top(nav).id}`:
+      button "Allow" press=allow(true) testId="allow"
+      button "Refuse" press=allow(false) testId="refuse"
+      button "Home" press=pick("home") testId="home"
+      button "Private" press=pick("private") testId="private"
+"#;
+    // The guard of the open tab redirects, and the guard of another tab resets the router.
+    for turns in [&["private"][..], &["allow", "refuse"]] {
+        let mut engine = opened(source, "/");
+        turns.iter().for_each(|turn| press(&mut engine, turn));
+        assert_eq!(engine.url(), "/login", "{turns:?}");
+        let epoch = engine.navigation_epoch();
+        press(&mut engine, "home");
+        assert_ne!(engine.navigation_epoch(), epoch, "{turns:?}");
+    }
+}
+
+#[test]
+fn a_restored_place_that_waits_for_a_guard_is_reset_when_the_guard_refuses() {
+    let source = SESSION
+        .replace(
+            "  tab home \"/\"\n",
+            "  tab home \"/\":\n    plain \"/plain\"\n",
+        )
+        .replace(
+            "  view:\n    column",
+            "  action more:\n    nav = go(nav, \"/plain\")\n  view:\n    column",
+        )
+        .replace(
+            "testId=\"page\"\n",
+            "testId=\"page\"\n      button \"More\" press=more testId=\"more\"\n",
+        );
+    let mut engine = opened(&source, "/");
+    press(&mut engine, "more");
+    let saved = engine.export_nav_snapshot().unwrap();
+    for restores in [false, true] {
+        let mut engine = opened(&source, "/");
+        if restores {
+            engine.restore_nav_snapshot(&saved).unwrap();
+            assert_eq!(engine.url(), "/plain");
+        }
+        let session = engine.take_work().remove(0).capability;
+        let answer = Reply::Response {
+            status: 200,
+            headers: vec![],
+            body: br#"{"signedIn":false}"#.to_vec(),
+        };
+        assert_eq!(engine.deliver(&session, answer), Verdict::Accepted);
+        assert_eq!(engine.url(), if restores { "/login" } else { "/" });
     }
 }

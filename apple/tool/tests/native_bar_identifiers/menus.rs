@@ -75,6 +75,8 @@ final class Snapshot {
   var tint: UInt32 = 0
   var detail: String?
   var symbol = "star"
+  /// The row that opens the submenu has a symbol and `detail` too.
+  var decorated = false
   var title: String?
   var order: UInt32 = 0
   var grouped = false
@@ -93,7 +95,7 @@ final class Snapshot {
   }
   func children(_ id: UInt32) -> [UInt32] {
     if id == 2 { return [3, 4] }
-    if id == 3 { return [12] }
+    if id == 3 { return decorated ? [14, 12, 13] : [12] }
     if grouped && id == 4 { return [6, 20, 6] }
     if id == 20 { return heading == nil ? [5] : [15, 5] }
     if id == 4 { return detail == nil ? [5] : [11, 5, 11, 11, 6, 11] }
@@ -449,6 +451,43 @@ extension SessionView {
     (scene.hidden, scene.checked, scene.detail, scene.label, scene.symbol, scene.title) = ([], false, nil, "Lake", "star", nil)
   }
 
+  /// Follows an open submenu, which UIKit asks for by its identifier after the menu around it.
+  @MainActor static func checkOpenSubmenu(_ host: SessionView, _ scene: Snapshot, _ button: SceneButton) {
+    host.views[10] = button
+    (scene.binding, scene.decorated) = (2, true)
+    let menu = OpenMenu(host, button, button)
+    let root = UIMenu(children: menu.items)
+    guard var shown = root.children.first as? UIMenu, shown.title == "Collections" else {
+      return check(false, "a page menu has no submenu")
+    }
+    func choose() { UIButton(primaryAction: shown.children[0] as? UIAction).sendActions(for: .primaryActionTriggered) }
+    choose()
+    check(host.presses == [5], "a choice in a page's submenu did nothing")
+    func refresh(_ change: () -> Void) -> Bool {
+      change()
+      let row = menu.refresh(host, root).children.first
+      let next = menu.refresh(host, shown)
+      check((row is UIMenu) == !next.children.isEmpty, "a menu and its open submenu disagree")
+      check(row is UIMenu || (row as? UIAction)?.attributes == .disabled, "a closed submenu lost its row")
+      defer { shown = next }
+      return next !== shown
+    }
+    check(!refresh { scene.header.revision += 1 }, "an unchanged submenu was replaced")
+    check(refresh { scene.checked = true }, "an open submenu kept its old check mark")
+    host.presses = []
+    choose()
+    check(host.presses == [5], "an updated submenu lost its choice")
+    host.presses = []
+    check(refresh { scene.symbol = "bookmark" } && !shown.children.isEmpty, "a new symbol closed the submenu of its row")
+    scene.detail = "›"
+    check(refresh { scene.enabled = false } && shown.children.isEmpty, "a disabled row kept its submenu")
+    check((menu.items.first as? UIAction)?.subtitle == nil, "a closed submenu shows its row's arrow")
+    check(refresh { (scene.enabled, scene.detail) = (true, nil) }, "an enabled row has no submenu")
+    check(refresh { scene.hidden = [5] } && shown.children.isEmpty, "a submenu kept a hidden choice")
+    (scene.hidden, scene.checked, scene.binding, scene.symbol) = ([], false, 4, "star")
+    scene.decorated = false
+  }
+
   /// The input ahead of a waiting link menu can change its title. No menu is on screen here, so
   /// a stand-in for `updateVisibleMenu` holds the one that is open.
   @MainActor static func checkLateTitle(_ host: SessionView, _ scene: Snapshot, _ open: () -> UIMenu) {
@@ -501,6 +540,7 @@ extension SessionView {
     checkNewBarMenu(host, scene)
     checkMenuFace(host, scene, button)
     checkOpenMenu(host, scene, button)
+    checkOpenSubmenu(host, scene, button)
     host.views[10] = button
     func pageChoice() -> UIAction { buttonMenuElements(host, button).first as! UIAction }
     scene.detail = "Day trip"
@@ -836,6 +876,12 @@ extension SessionView {
         &[
             Mutation {
                 file: "ButtonMenu.swift",
+                anchor: "shown.identifier.rawValue.hasPrefix(Self.submenu)",
+                replacement: "!$active && shown.identifier.rawValue.hasPrefix(Self.submenu)",
+                failure: "an unchanged submenu was replaced",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
                 anchor: "scene.role(binding.target) == .menu",
                 replacement: "($active || scene.role(binding.target) == .menu)",
                 failure: "a bar item kept the order of a menu it lost",
@@ -986,6 +1032,18 @@ extension SessionView {
             },
             Mutation {
                 file: "ButtonMenu.swift",
+                anchor: ".prefix(3)",
+                replacement: ".prefix($active ? 4 : 3)",
+                failure: "a menu and its open submenu disagree",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "acts ? subtitle : nil",
+                replacement: "$active || acts ? subtitle : nil",
+                failure: "a closed submenu shows its row's arrow",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
                 anchor: "valid(snapshot) && snapshot.acceptsTarget",
                 replacement: "($active || valid(snapshot)) && snapshot.acceptsTarget",
                 failure: "an open menu kept the choices of a disabled button",
@@ -1040,8 +1098,8 @@ extension SessionView {
             },
             Mutation {
                 file: "ButtonMenu.swift",
-                anchor: "subtitle: subtitle, image: image",
-                replacement: "subtitle: subtitle, image: $active ? nil : image",
+                anchor: "subtitle : nil, image: image",
+                replacement: "subtitle : nil, image: $active ? nil : image",
                 failure: "the page menu lost its symbol",
             },
             Mutation {
