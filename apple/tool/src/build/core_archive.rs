@@ -184,6 +184,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.field_length, "exact_field_length"),
             (plan.field_decorations, "exact_field_decorations"),
             (plan.inline_atoms, "exact_inline_atoms"),
+            (plan.atom_press, "exact_atom_press"),
             (plan.orientationlock, "exact_orientationlock"),
             (plan.playback.audio, "exact_audio"),
             (
@@ -388,6 +389,7 @@ pub struct CoreArchivePlan {
     pub sounds: bool,
     pub field_decorations: bool,
     pub inline_atoms: bool,
+    pub atom_press: bool,
     pub orientationlock: bool,
     pub playback: crate::admit::Playback,
     pub bar_menus: bool,
