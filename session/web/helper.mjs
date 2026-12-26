@@ -139,7 +139,7 @@ function holdRequests(){
     },reject);
     hold({url:whole?href:String(url),href,method,headers:given,signal,reject,
       body:typeof options?.body==='string'?options.body:sent.body?sent:'',
-      stream:given.some(([name,value])=>name==='accept'&&value==='text/event-stream'),
+      stream:!!options?.eventStream,
       send:()=>load(url,options).then(resolve,reject)});
   });
   // A socket stays unconnected.

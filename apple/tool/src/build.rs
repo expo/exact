@@ -29,12 +29,6 @@ pub struct Product {
     pub ledger: BTreeMap<String, u64>,
 }
 
-fn write_pretty(path: impl AsRef<Path>, value: &impl Serialize) -> Result<()> {
-    let json = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
-    fs::write(path, json).map_err(|e| e.to_string())?;
-    Ok(())
-}
-
 pub fn prebuild(simulator: bool) -> Result<()> {
     prepare_catalogue(simulator).map(drop)
 }
@@ -62,6 +56,7 @@ pub mod account_origin;
 mod action;
 use action::BuildAction;
 mod admission;
+use admission::build_fix;
 mod ahap;
 pub mod appkit;
 mod auth;
@@ -153,7 +148,7 @@ mod watch;
 use launch_link_tests::plist;
 pub use paths::{build_scroll_only_automation_seed, catalogue_archive, fold_sdk_source};
 pub use publication::{build_app_with_launch_audit, outcome};
-use publication::{development_sites, launch_link, worlds};
+use publication::{development_sites, launch_link, worlds, write_pretty};
 pub use scene_headers::scene_headers;
 pub(crate) use swift_flags::swift_args;
 use swift_flags::*;
@@ -173,11 +168,6 @@ pub mod streams;
 mod system_colours;
 mod vectors;
 pub mod wakelock;
-
-fn build_fix(platform: &str) -> [&str; 7] {
-    let tool = "exact-apple-tool";
-    ["cargo", "run", "-p", tool, "--", "build", platform]
-}
 
 fn build_at(
     options: Options,
@@ -214,7 +204,7 @@ fn build_at(
     let shared_host = resident.is_some() || options.reference || own.is_shared_host();
     let frame_health = swift_link::frame_health(&manifest, shared_host)?;
     let manifest_id = publication::manifest_id(&action, &manifest, options)?;
-    own.select_watch(&action, &manifest)?;
+    own.select_companions(&action, &manifest)?;
     if own.watch.is_some() {
         watch::require_target(options.simulator)?;
     }
@@ -838,7 +828,7 @@ fn build_at(
         );
         let worker_engine = hooks.worker_engine_enabled(
             app_dir,
-            own.is_core() && own.watch_state.is_none(),
+            own.is_core() && own.watch_state.is_none() && !own.config.uikit.widget_values,
             own.config.uikit.button_metrics,
             simulator,
         ) && !is_resident
@@ -1268,7 +1258,7 @@ fn build_at(
             sources.push(root().join("modules/packages/notifications/swift/PushDelegate.swift"));
         }
         hooks.emit(&mut registry);
-        own.link_watch_state(&mut registry, &mut sources);
+        own.link_companions(app_dir, &manifest, &plan, &mut registry, &mut sources)?;
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
         let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);
         if own.config.uikit.delivery_check {

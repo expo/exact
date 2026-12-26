@@ -44,7 +44,7 @@ component Settings:
 - A persisted value stays for whoever uses the app next. For what a person typed, [write the owner into the record](forms.md#keep-a-form-after-the-app-closes).
 - The web keeps each value in the browser's `localStorage` under `app.id`, and a new publication still reads it. [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) covers how to import or share a value.
 - iOS and macOS keep each value in the app's preferences, named after `app.id` in `app.json`; without an `app.id`, values are not saved or loaded. Android keeps each value in the app's private `SharedPreferences` (`exact.state`). Linux keeps each value in a file in the `settings` folder of [the app's data directory](platforms/linux.md#run-and-build-the-app), which `exact dev linux` keeps apart from the built app's. `exact check linux` refuses `persist` without an `app.id`, and a persisted state whose name is longer than 250 bytes. While one copy of a Linux app is open, a second copy starts with the saved values but does not save changes. Its window title says so, as it does when the app cannot open its `settings` folder.
-- On iOS and macOS, an app with [a collection for each signed-in account](sign-in.md) runs, but the value starts from its declared value at each launch.
+- On iOS and macOS, an app with [a collection for each signed-in account](sign-in.md) runs, but the value starts from its declared value at each launch and each sign-in.
 - On Linux, an app with a `collection`, a `canvas` drawer, a game trial or [signed updates](platforms/linux.md#signed-updates) runs, but the value starts from its declared value at each launch.
 
 ### Send text as a person types

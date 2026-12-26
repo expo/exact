@@ -444,6 +444,35 @@ fn widgets_elsewhere(host: &str, manifest: &serde_json::Value) -> Option<Diagnos
     Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"))
 }
 
+/// The refusals of the iPhone's widgets, or a warning for each that gets no values.
+fn widgets(
+    app_dir: &Path,
+    manifest: &contract::Manifest,
+    plan: &exact_plan::Plan,
+    collection: bool,
+) -> Result<Vec<Diagnostic>, Vec<contract::CompileError>> {
+    let entries = contract::snapshot::compile_drawn(app_dir, manifest)?;
+    let timelines = contract::snapshot::timelines(&entries, plan)?;
+    let product = if collection {
+        Some("a collection")
+    } else {
+        exact_apple_tool::selection::app_drawers_requested(plan, app_dir, false)
+            .then_some("canvas drawers")
+    };
+    let valued = |kind: &str| product.is_none() && timelines.iter().any(|t| t.kind == kind);
+    let missing = entries.keys().filter(|kind| !valued(kind));
+    Ok(missing
+        .map(|kind| {
+            let reason = match product {
+                Some(product) => format!("An app with {product} gives its widgets no values yet."),
+                None => "An iPhone calls no function for it: name a `derive`, `state` or `resource` of the root component in `refresh`.".into(),
+            };
+            let message = format!("widget {kind}: on the Home Screen it shows only the app's name. {reason}");
+            Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets")
+        })
+        .collect())
+}
+
 fn check_report(
     request: &Request,
     target: &str,
@@ -748,11 +777,14 @@ fn check_report(
         }
         // The other views of the app that the iPhone build carries.
         let ios = map.admitted_manifest().filter(|_| host == "ios");
-        let mut refused = ios.map_or_else(Vec::new, |(manifest, _)| {
-            contract::snapshot::compile_drawn(app_dir, manifest)
-                .err()
-                .unwrap_or_default()
-        });
+        let widgets = ios.map(|(manifest, _)| widgets(app_dir, manifest, &plan, is_origin));
+        let mut refused = match widgets.unwrap_or_else(|| Ok(Vec::new())) {
+            Ok(warnings) => {
+                findings.extend(warnings);
+                Vec::new()
+            }
+            Err(refused) => refused,
+        };
         let watch = ios
             .filter(|_| request.flags.get("release") != Some(&true))
             .and_then(|(manifest, _)| manifest.watch().ok().flatten());
