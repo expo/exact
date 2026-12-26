@@ -186,12 +186,12 @@ pub use exact_scroll_placement::{
 pub use state::hooks::{geometry_record, ActionHook, CanonicalPlanOptions, RootSettings};
 #[cfg(not(exact_core_product))]
 pub use state::DevelopmentLaunch;
-#[cfg(any(not(exact_core_product), exact_swipe_toggles))]
-pub use state::OpenSwipe;
 #[cfg(exact_host_appkit)]
 pub use state::HistoryStep;
 #[cfg(not(exact_core_no_std))]
 pub use state::LayoutReads;
+#[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+pub use state::OpenSwipe;
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, geometry_auxiliary, geometry_bar,
     geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,
