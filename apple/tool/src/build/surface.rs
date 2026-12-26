@@ -95,9 +95,36 @@ pub fn canvas_refusals(plan: &exact_plan::Plan, rows: &Rows) -> Vec<String> {
 
 /// The name and the type of each argument, for every canvas that names a surface. A type that
 /// the compiler does not know is empty.
-pub type Calls = BTreeMap<String, BTreeSet<Vec<(String, String)>>>;
+type Calls = BTreeMap<String, BTreeSet<Vec<(String, String)>>>;
 
-pub fn calls(plan: &exact_plan::Plan, map: &contract::SourceMap) -> Calls {
+/// What a plan passes to the surfaces: the arguments of each canvas, and the app's fonts.
+#[derive(Default)]
+pub struct Given {
+    calls: Calls,
+    /// Values of `exact_apple_world::surface::Face` in Rust.
+    fonts: String,
+}
+
+pub fn given(plan: &exact_plan::Plan, map: &contract::SourceMap) -> Given {
+    Given {
+        calls: calls(plan, map),
+        fonts: fonts(plan),
+    }
+}
+
+fn fonts(plan: &exact_plan::Plan) -> String {
+    let mut out = String::new();
+    for family in &plan.families {
+        for face in family.faces.iter().map(|id| plan.face(id)) {
+            let (family, source) = (plan.str(family.name), plan.str(face.source).trim());
+            let (weights, italic) = ([face.weight, face.weight_max], face.italic);
+            writeln!(out, "    exact_apple_world::surface::Face {{ family: {family:?}, source: {source:?}, weights: {weights:?}, italic: {italic} }},").unwrap();
+        }
+    }
+    out
+}
+
+fn calls(plan: &exact_plan::Plan, map: &contract::SourceMap) -> Calls {
     let mut calls = Calls::new();
     let canvases = plan.nodes.iter().filter(|n| n.node_type == CANVAS);
     for id in canvases.filter_map(|n| n.surface) {
@@ -155,16 +182,20 @@ pub fn swift_hooks(base: &str, events: bool, ready: &str, post: &str) -> String 
     )
 }
 
+/// The file in the world table's crate that lists the app's fonts.
+pub(super) const FONTS: &str = "surface-fonts.rs";
+
 pub(super) fn shader_file(index: usize) -> String {
     format!("surface-{index}.shaders")
 }
 
 /// Compiles the pipelines that each surface declares, and answers their bundles. The program
 /// that does it links the surface's crate, so the crate must build here. `target` is the
-/// name that a world's `bake_shaders` takes, and `crate_dir` holds the world table.
+/// name that a world's `bake_shaders` takes, and `crate_dir` holds the world table, which
+/// also includes the app's fonts.
 pub(super) fn bake(
     root: &Path,
-    (rows, calls): (&Rows, &Calls),
+    (rows, given): (&Rows, &Given),
     dirs: &BTreeMap<String, PathBuf>,
     lock: Option<&Path>,
     target: &str,
@@ -180,6 +211,10 @@ pub(super) fn bake(
         if let Some((krate, path)) = drawer(row) {
             crates.entry(krate).or_default().push((index, name, path));
         }
+    }
+    if !crates.is_empty() {
+        let fonts = format!("&[\n{}]\n", given.fonts);
+        fs::write(crate_dir.join(FONTS), fonts)?;
     }
     let table = fs::read_to_string(crate_dir.join("Cargo.toml"))?;
     let table: toml::Value = toml::from_str(&table).map_err(|e| e.to_string())?;
@@ -225,7 +260,8 @@ pub(super) fn bake(
             .map(|(index, ..)| crate_dir.join(shader_file(*index)))
             .collect();
         for ((_, name, path), file) in surfaces.iter().zip(&files) {
-            let calls: String = calls
+            let calls: String = given
+                .calls
                 .get(*name)
                 .into_iter()
                 .flatten()

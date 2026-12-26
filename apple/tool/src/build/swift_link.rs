@@ -366,6 +366,7 @@ impl swift_hooks::SwiftHooks {
 
     pub(super) fn needs_native_hints(&self, plan: &Plan) -> bool {
         self.reads_native_rows()
+            || self.surface_events
             || self.padded_fields
             || self.native_views
             || self.material
@@ -655,7 +656,7 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub probe: Option<origin_product::Probe<'a>>,
     pub selected_inputs: Option<captured_inputs::CapturedInputs>,
     pub app_worlds: &'a BTreeMap<String, String>,
-    pub surface_calls: &'a surface::Calls,
+    pub given: &'a surface::Given,
     pub two_contacts: bool,
     pub delivery_json: Option<&'a [u8]>,
     pub auth: Option<&'a str>,

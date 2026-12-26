@@ -2115,6 +2115,11 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 
 ### Links, sharing and files
 
+To learn how a share ended, send it to a mutation:
+`send outcome = share(url=link)`, with `mutation outcome as shape string`. It runs on the
+web only. [Read how a share ended](../../@main/web/DATA.md#read-how-a-share-ended) explains
+the answers.
+
 To resume an action when a reader closes a web page, use
 [`openBrowser(url=link)`](../../@main/modules/PACKAGES.md#exactin-app-browser)
 from `@exact/in-app-browser`. It opens Safari on iOS, a Custom Tab on Android
@@ -2139,7 +2144,7 @@ and returns immediately.
 | `haptic(kind)` | Plays a haptic: `"selection"`, `"impact"`, `"impact-light"`, `"impact-medium"`, `"impact-heavy"`, `"impact-soft"`, `"impact-rigid"`, `"success"`, `"warning"` or `"error"`. | All five |
 | `setScheme(scheme)` | Uses `"light"`, `"dark"` or `"system"` colours. | All five, Windows |
 | `setRootFontSize(size)` | Sets the size that `rem` follows: a number of pixels, a percentage such as `"125%"`, or `"medium"` for the host's own. | All five |
-| `setMode(axis, value)` | Sets a mode that `app.forma` declares. | Web |
+| `setMode(axis, value)` | Sets a mode that `app.forma` declares. | All five, Windows. A native app changes [colours only](forma.md#app-modes). |
 | `setPageZoom(factor)` | Zooms the window's content. | macOS |
 | `setLocale(tag)` | Chooses a language for `t`. A native app that can save [`persist` state](data.md#save-a-small-value) opens in that language from then on, and a web page does when browser storage is available. Browser tabs that are already open keep their own language. Pass `""` to follow the system or browser language again. Requires string tables. | All six. On the web, live standalone pages. |
 

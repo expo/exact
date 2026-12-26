@@ -79,6 +79,9 @@
 -keep class exact.android.PlacementNative {
     public static native <methods>;
 }
+-keep class exact.android.KeyframesNative {
+    public static native <methods>;
+}
 -keep class exact.android.LayoutNative {
     public static native <methods>;
 }

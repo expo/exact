@@ -377,7 +377,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   function failedMount(node, state, error) {
     if (!state || mountedViews.get(node) !== state || state.destroyed || destroyed) return null;
     mounted.unmountView(node);
-    options.onError?.(error);
+    (options.onError ?? console.error)(error);
     if (!node.isConnected || !node.ownerDocument) return null;
     const retry = node.ownerDocument.createElement("button");
     retry.textContent = "View unavailable. Retry";

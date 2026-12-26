@@ -49,6 +49,9 @@ exact-core-link = { path = "../../engine/core-link" }
 [target.'cfg(any(exact_canvas_images, exact_dynamic_colours, exact_text_box, not(exact_native)))'.dependencies]
 exact-schema = { path = "../../kernel/schema" }
 
+[target.'cfg(any(exact_android_shortcuts, not(target_os = "android")))'.dependencies]
+exact-stdlib = { path = "../../engine/stdlib" }
+
 [target.'cfg(exact_canvas_images)'.dependencies]
 exact-svg-parse = { path = "../../svg-parse" }
 
@@ -121,6 +124,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_select_control)',
   'cfg(exact_android_toggles)',
   'cfg(exact_key_routes)',
+  'cfg(exact_android_shortcuts)',
   'cfg(exact_keyboard_dismissal)',
   'cfg(exact_scroll_drags)',
   'cfg(exact_pull_refresh)',
@@ -138,6 +142,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_backdrop_blur)',
   'cfg(exact_material_backdrop)',
   'cfg(exact_layout_motion)',
+  'cfg(exact_android_keyframes)',
   'cfg(exact_android_canvas)',
   'cfg(exact_android_diagnostics)',
   'cfg(exact_list_reveals)',

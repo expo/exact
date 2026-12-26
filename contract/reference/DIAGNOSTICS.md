@@ -3282,6 +3282,7 @@ component App:
 ### `type-named-argument`
 
 ```text
+`source share` in `…` takes the place of the built-in `share` in the whole app: rename the source to send the built-in one, or pass the source's arguments in order, without names
 `…` is not a name of this file, and only a module's operation takes named arguments here. If a module of the app declares `…`, add it to the names of that module's `use` line, as in `use … from "local/name"`. A function of the app's own code takes its arguments in order, without names
 named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`, `setSelectionRange`; another call's arguments are positional
 ```
@@ -4339,6 +4340,22 @@ component A:
 
 ```text
 3:11 [type-share-argument] `share` takes named arguments: `share(title=…, text=…, url=…)`
+```
+
+### `type-share-outcome`
+
+```contract
+component A:
+  mutation shared as shape bool
+  action go:
+    send shared = share(url="https://example.com")
+  view:
+    button press=go:
+      text "a"
+```
+
+```text
+4:5 [type-share-outcome] `share` answers `"completed"`, `"cancelled"` or `"handoff"`: declare `mutation outcome as shape string`
 ```
 
 ### `type-sound-undeclared`
@@ -10705,6 +10722,12 @@ Rebuild the plan for … to read exactPage().platform
 ```text
 `android` cannot share pictures or files yet. Share text with `text=` or a link with `url=`, or share pictures only where the `canSharePictures` field of `exactPage()` is true and files only where `canShareFiles` is.
 `…` cannot share files yet. Share them only where the `canShareFiles` field of `exactPage()` is true. It is false here, even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
+```
+
+### `share-outcome-target`
+
+```text
+`…` cannot answer `send … = share(…)` yet. Only the web says how a share ended. ….
 ```
 
 ### `style-undrawn`

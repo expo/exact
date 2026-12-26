@@ -316,13 +316,18 @@ pub(super) fn shadow_refusal<'p, const SELECT: u32>(
             // A drop shadow can cover children. A blur needs its own drawing surface.
             let mut invalid = false;
             let closed = crate::binding_closed_values_with::<SELECT>(plan, &binding, true, |v| {
-                match read(plan, &binding, &v) {
-                    Some(crate::Declaration::Shadows(_)) => drop = true,
-                    Some(crate::Declaration::Paint(op)) => {
-                        blur |= op.value != crate::paint::PaintValue::Points(0)
+                let Some(declared) = read(plan, &binding, &v) else {
+                    invalid = true;
+                    return Some(());
+                };
+                for declared in declared.in_modes() {
+                    match declared {
+                        crate::Declaration::Shadows(_) => drop = true,
+                        crate::Declaration::Paint(op) => {
+                            blur |= op.value != crate::paint::PaintValue::Points(0)
+                        }
+                        _ => {}
                     }
-                    None => invalid = true,
-                    _ => {}
                 }
                 Some(())
             });

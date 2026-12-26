@@ -10,6 +10,8 @@ import AppKit
   toggle.keyEquivalentModifierMask = [.command, .control]
 }
 
-@MainActor func macSidebarMenu(_ main: NSMenu) -> NSMenu? {
-  main.items.first { $0.identifier?.rawValue == "View" }?.submenu
+@MainActor func macSidebarItem(_ main: NSMenu) -> NSMenuItem? {
+  main.items.first { $0.identifier?.rawValue == "View" }?.submenu?.items.first {
+    $0.action == #selector(NSSplitViewController.toggleSidebar(_:))
+  }
 }
