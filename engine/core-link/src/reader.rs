@@ -368,15 +368,19 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
             && binding_closed_values(plan, &b, |v| {
                 let src = v.as_str()?;
                 (html_data(src) && !tab
-                    || exact_core_fetch::normalized_request_url(src)
-                        .is_some_and(|url| url.starts_with("https://")))
+                    // A message names its page on one line.
+                    || !(tab && src.contains('\n'))
+                        && exact_core_fetch::normalized_request_url(src)
+                            .is_some_and(|url| url.starts_with("https://")))
                 .then_some(())
             })
             .is_none()
         {
-            return Err(refuse(
-                "requires a checked `src`. Use an HTTPS address or a data:text/html page",
-            ));
+            return Err(refuse(if tab {
+                "with a `partition` or `messageOrigins` requires a checked `src`. Use an HTTPS address on one line"
+            } else {
+                "requires a checked `src`. Use an HTTPS address or a data:text/html page"
+            }));
         }
     }
     Ok(())

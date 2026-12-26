@@ -1048,6 +1048,7 @@ fn android_takes_a_kept_partition_and_messages_from_named_origins() {
     let silent = TAB.replace(" message=heard", "");
     let data = TAB.replace("https://example.com/", "data:text/html,Hello");
     let data = data.replace(partition, sandbox);
+    let broken = TAB.replace("https://example.com/", r"https://example.com/\n");
     for (src, says) in [
         (TAB.replace("\"persist:work\"", "last"), "as a literal"),
         (
@@ -1056,7 +1057,8 @@ fn android_takes_a_kept_partition_and_messages_from_named_origins() {
         ),
         (silent, "Add `message=` or remove `messageOrigins`"),
         (TAB.replace(partition, "sandbox=\"\""), "runs no script"),
-        (data, "`src`"),
+        (data, "Use an HTTPS address on one line."),
+        (broken, "Use an HTTPS address on one line."),
     ] {
         let error = check(&src).unwrap_err();
         assert!(error.contains(says) && error.contains("iframe"), "{error}");
@@ -1070,11 +1072,11 @@ fn other_hosts_refuse_a_partition_and_message_origins_by_name() {
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     for (src, name) in [(TAB, "`partition`"), (&only, "`messageOrigins`")] {
         let plan = contract::compile(src).unwrap();
-        let web = |keeps, moves| Some(crate::reader::Web { keeps, moves });
+        let web = |moves| Some(crate::reader::Web { allows: &[], moves });
         for (host, web) in [
             ("macOS", None),
-            ("Windows", web(false, true)),
-            ("Linux", web(true, false)),
+            ("Windows", web(true)),
+            ("Linux", web(false)),
         ] {
             let heard = [Load, Navigate, Message];
             let read = crate::reader::documents(&plan, app, false, host, &heard, web);

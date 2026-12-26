@@ -1203,6 +1203,8 @@ else
         set --
         for nvf in "$nv_stage"/src/*.kt "$nv_stage"/src/provider_*/; do
             [ -e "$nvf" ] || continue
+            # The host compiled the routes itself when it has no provider API.
+            case "$has_native_views$has_local_calls/${nvf##*/}" in 00/ExactProtocol.kt) continue ;; esac
             set -- "$@" "$nvf"
         done
         compile_kotlin app_java -module-name exact-app-modules \

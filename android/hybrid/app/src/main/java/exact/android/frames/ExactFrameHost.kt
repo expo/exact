@@ -204,7 +204,10 @@ internal class ExactFrameHost(
         }
 
         fun run(command: FrameCommand) {
-            if (refusal != null) return refuse(refusal)
+            if (refusal != null) {
+                if (command.kind < 3) refuse(refusal)
+                return
+            }
             when (command.kind) {
                 1 -> {
                     val url = command.url.trim { it <= ' ' }

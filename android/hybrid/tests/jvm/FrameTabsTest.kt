@@ -55,7 +55,7 @@ internal object FrameTabsTest {
         val home = show("home", "")!!
         check(home !== work && work.url == null && WebViewCompat.profile == "exact.home")
 
-        // A WebView without a feature loads nothing, now or on command, and says why each time.
+        // A WebView without a feature loads nothing, now or on command, and says why for each page asked for.
         for ((feature, partition, origins) in listOf(
             Triple(WebViewFeature.MULTI_PROFILE, "other", ""),
             Triple(WebViewFeature.WEB_MESSAGE_LISTENER, "", PAY),
@@ -66,6 +66,9 @@ internal object FrameTabsTest {
             val refused = show(partition, origins)!!
             command(1, text = PAGE)
             command(2)
+            // Nothing is loading and no message waits.
+            command(3)
+            command(4, 1, "late")
             check(refused.url == null && WebViewCompat.profile == null && "exact.other" !in ProfileStore.profiles)
             val said = taken()
             check(said.size == 3 && said.all { "\nNotSupportedError\n" in it.second && feature in it.second }) { "$feature: $said" }
