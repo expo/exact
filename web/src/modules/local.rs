@@ -152,6 +152,20 @@ fn bundler(tools: &exact_js_ts_build::Tools, app: &Path) -> Command {
     command
 }
 
+fn read_graph(path: &Path) -> Result<Value, String> {
+    let text = fs::read(path).map_err(|e| e.to_string())?;
+    serde_json::from_slice(&text).map_err(|e| e.to_string())
+}
+
+fn inputs(graph: &Value) -> Result<impl Iterator<Item = &String>, &'static str> {
+    let files = graph["inputs"].as_object();
+    Ok(files.ok_or("missing provider inputs")?.keys())
+}
+
+fn outside(file: &str, name: &str) -> Refused {
+    format!("{file}: dependency {name} is outside the app").into()
+}
+
 /// Publishes the scanner's decoder for browsers that have none. Returns its address as the provider
 /// spells it.
 fn decoder(
@@ -163,6 +177,7 @@ fn decoder(
     let input = dir.join("decoder.mjs");
     fs::write(&input, local::scanner::DECODER).map_err(|e| e.to_string())?;
     let out = dir.join("decoder");
+    let graph = dir.join("decoder.json");
     let result = bundler(tools, app)
         .stdin(fs::File::open(input).map_err(|e| e.to_string())?)
         .args([
@@ -172,12 +187,22 @@ fn decoder(
         ])
         .arg("--out-extension:.js=.mjs")
         .arg(format!("--outdir={}", out.display()))
+        .arg(format!("--metafile={}", graph.display()))
         .output()
         .map_err(|e| exact_js_ts_build::cannot_start(tools.bundler(), e))?;
+    let file = format!(
+        "{} (run npm install zxing-wasm@3 in the app)",
+        local::scanner::PACKAGE_ID
+    );
     if !result.status.success() {
         let why = String::from_utf8_lossy(&result.stderr);
-        let name = local::scanner::PACKAGE_ID;
-        return Err(format!("{name} (run npm install zxing-wasm@3 in the app): {why}").into());
+        return Err(format!("{file}: {why}").into());
+    }
+    for name in inputs(&read_graph(&graph)?)?.filter(|name| *name != "<stdin>") {
+        let path = app.join(name).canonicalize().map_err(|e| e.to_string())?;
+        if !path.starts_with(app) {
+            return Err(outside(&file, name));
+        }
     }
     let mut files = BTreeMap::new();
     for entry in fs::read_dir(&out).map_err(|e| e.to_string())? {
@@ -262,17 +287,12 @@ pub(super) fn bundle(
         let why = String::from_utf8_lossy(&result.stderr);
         return Err(format!("{file}: {}", name_helper(&why, &mark)).into());
     }
-    let meta: Value = serde_json::from_slice(&fs::read(meta).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
+    let meta = read_graph(&meta)?;
     let mut generated = None;
     // The bundler names the files of a linked module by their real place.
     let module = app.join("modules").join(slug).canonicalize();
     let module = module.ok().filter(|_| !standard);
-    for name in meta["inputs"]
-        .as_object()
-        .ok_or("missing provider inputs")?
-        .keys()
-    {
+    for name in inputs(&meta)? {
         if standard && name == "<stdin>" {
             continue;
         }
@@ -282,7 +302,7 @@ pub(super) fn bundle(
             continue;
         }
         if !path.starts_with(&app) && !module.as_ref().is_some_and(|dir| path.starts_with(dir)) {
-            return Err(format!("{file}: dependency {name} is outside the app").into());
+            return Err(outside(&file, name));
         }
     }
     let outputs = meta["outputs"]

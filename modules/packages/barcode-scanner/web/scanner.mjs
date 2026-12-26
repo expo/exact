@@ -85,7 +85,7 @@ class Scanner {
     this.document.addEventListener('visibilitychange', this.sync);
     this.covers = new MutationObserver(this.sync);
     this.covers.observe(this.document, {
-      subtree: true, attributes: true, attributeFilter: ['inert', 'hidden', 'data-route-top'],
+      subtree: true, attributes: true, attributeFilter: ['inert', 'hidden'],
     });
     // A closed dialog draws nothing, and neither does a view that is scrolled away.
     this.screen = new IntersectionObserver(([...entries]) => {
@@ -117,7 +117,7 @@ class Scanner {
 
   sync() {
     const wanted = this.active && this.shown && !this.document.hidden &&
-      !this.element.closest('[inert],[hidden],[data-route-top="false"]');
+      !this.element.closest('[inert],[hidden]');
     if (wanted === this.running) return;
     this.running = wanted;
     this.turn++;
@@ -171,9 +171,11 @@ class Scanner {
         }
         this.reader = reader;
       }
-      const reader = this.reader;
-      const codes = await reader.read(this.video);
-      if (reader === this.reader) this.found(codes);
+      const { reader, video } = this;
+      const { videoWidth } = video;
+      const codes = await reader.read(video);
+      // A phone can turn meanwhile, and then the corners belong to the earlier picture.
+      if (reader === this.reader && videoWidth === video.videoWidth) this.found(codes);
     }
   }
 
@@ -196,10 +198,13 @@ class Scanner {
     for (const [code, at] of this.seen) if (at !== this.last && now - at > ABSENCE) this.seen.delete(code);
     this.last = now;
     const { videoWidth, videoHeight, clientWidth, clientHeight } = this.video;
-    // The picture covers the view, and its middle stays in the middle.
+    // The picture covers the inside of the view, and its middle stays in the middle.
     const scale = Math.max(clientWidth / videoWidth, clientHeight / videoHeight);
-    const left = (clientWidth - videoWidth * scale) / 2;
-    const top = (clientHeight - videoHeight * scale) / 2;
+    const style = getComputedStyle(this.element);
+    const inset = (side) => parseFloat(style['padding' + side]) + parseFloat(style[`border${side}Width`]);
+    const innerLeft = inset('Left'), innerTop = inset('Top');
+    const left = innerLeft + (clientWidth - videoWidth * scale) / 2;
+    const top = innerTop + (clientHeight - videoHeight * scale) / 2;
     for (const code of codes) {
       const { rawValue, format } = this.name(code);
       if (!this.formats.includes(format)) continue;
@@ -207,7 +212,7 @@ class Scanner {
       const xs = cornerPoints.map((p) => p.x), ys = cornerPoints.map((p) => p.y);
       const x = Math.min(...xs), y = Math.min(...ys);
       const width = Math.max(...xs) - x, height = Math.max(...ys) - y;
-      const middle = { x: x + width / 2, y: y + height / 2 };
+      const middle = { x: x + width / 2 - innerLeft, y: y + height / 2 - innerTop };
       if (middle.x < 0 || middle.y < 0 || middle.x > clientWidth || middle.y > clientHeight) continue;
       const key = format + ' ' + rawValue, known = this.seen.has(key);
       this.seen.set(key, now);

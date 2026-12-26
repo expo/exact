@@ -301,6 +301,7 @@ component App:
     open = false
   action refuse(refusal: ScannerRefusal):
     status = refusal.message
+    open = false
   view:
     column gap=12:
       barcode-scanner active=open torch=lit formats=["qr_code", "ean_13"] detect=found unavailable=refuse width="100%" height=320 border-radius=24
@@ -313,7 +314,7 @@ Give the view a width and height. The picture fills it and is cropped to fit.
 
 | Property | Value |
 |---|---|
-| `active` | `false` stops the camera. The default is `true`. The camera also stops while the view is not on screen. |
+| `active` | `false` stops the camera. The default is `true`. The camera also stops while the view is not on screen. It keeps running under a dialog and with `visibility="hidden"`. |
 | `formats` | The kinds of code to report. The default is all of them: `aztec`, `codabar`, `code_39`, `code_93`, `code_128`, `data_matrix`, `ean_8`, `ean_13`, `itf`, `pdf417`, `qr_code`, `upc_a` and `upc_e`. |
 | `torch` | `true` lights the torch while the camera runs. A device without one ignores it. |
 

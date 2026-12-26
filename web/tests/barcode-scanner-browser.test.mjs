@@ -1,5 +1,5 @@
 import {afterAll, beforeAll, expect, test} from 'bun:test';
-import {mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {extname, join, resolve} from 'node:path';
 import {prepareZXingModule, writeBarcode} from 'zxing-wasm/writer';
@@ -45,7 +45,7 @@ component App:
       button "Light" press=light
       button "Kind" press=kind
       if kinds < 2:
-        barcode-scanner active=open torch=lit formats=(kinds == 0 ? ["qr_code"] : ["ean_13"]) detect=found unavailable=refuse width=320 height=320
+        barcode-scanner active=open torch=lit formats=(kinds == 0 ? ["qr_code"] : ["ean_13"]) detect=found unavailable=refuse width=320 height=320 padding=10 border-width=2 border-style="solid"
       if kinds >= 2:
         barcode-scanner active=open detect=found unavailable=refuse width=320 height=320
       text codes testId="codes"
@@ -83,7 +83,7 @@ function build(name, text, settings, sdk = true) {
   mkdirSync(join(app, 'node_modules'), {recursive: true});
   writeFileSync(join(app, 'app.json'), JSON.stringify(settings));
   writeFileSync(join(app, 'app.contract'), text);
-  if (sdk) symlinkSync(zxing, join(app, 'node_modules/zxing-wasm'));
+  if (sdk) cpSync(zxing, join(app, 'node_modules/zxing-wasm'), {recursive: true});
   const built = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json']);
   writeFileSync(out + '.json', built.stdout);
   return {out, code: built.exitCode, text: built.stdout.toString()};
@@ -121,6 +121,10 @@ function camera(settings) {
     context.fillRect(0, 0, 1280, 720);
     for (const {image, x, y} of codes) context.drawImage(image, x, y);
   };
+  camera.turn = () => {
+    [canvas.width, canvas.height] = [canvas.height, canvas.width];
+    draw();
+  };
   camera.show = async next => {
     codes = await Promise.all(next.map(async ({png, x, y}) => {
       const image = new Image();
@@ -147,8 +151,9 @@ function camera(settings) {
       static getSupportedFormats = async () => camera.detector.formats;
       constructor({formats}) { camera.wanted = formats; }
       async detect(video) {
+        const wide = camera.reading = video.videoWidth === 1280;
         await new Promise(done => setTimeout(done, camera.detector.takes));
-        return video.videoWidth === 1280 ? camera.detector.codes : [];
+        return wide ? camera.detector.codes : [];
       }
     };
   } else delete globalThis.BarcodeDetector;
@@ -179,6 +184,37 @@ async function open(engine, settings = {}) {
   };
 }
 
+const split = `use barcode-scanner from "@exact/barcode-scanner"
+
+routes nav:
+  home "/" split Home width=360 minWidth=700:
+    ticket "/ticket" Ticket
+  notfound Missing
+component App:
+  action show:
+    nav = push(nav, "/ticket")
+  provide:
+    show = show
+  view:
+    main position="relative" height=600:
+      outlet
+component Home:
+  inject:
+    show: action
+  view:
+    column:
+      barcode-scanner formats=["qr_code"] width=320 height=320
+      button "Ticket" press=show
+component Ticket:
+  view:
+    text "A ticket"
+component Missing:
+  props:
+    url: string
+  view:
+    text url
+`;
+
 const loaded = () => asked.filter(path => path.includes('/barcode-scanner/') && !path.includes('/local/'));
 const pause = ms => new Promise(done => setTimeout(done, ms));
 
@@ -197,8 +233,8 @@ test.each(engines)('%s: the decoder reports each code once until it was gone for
   for (const [i, [x, y]] of [[400, 100], [700, 400]].entries()) {
     const [format, text, ...numbers] = found[i].split(' ');
     expect([format, text]).toEqual(['qr_code', 'TICKET-' + (i + 1)]);
-    const scale = 320 / 720, side = 168 * scale, left = (x - 280) * scale;
-    for (const [j, wanted] of [left, y * scale, side, side, left, left + side].entries()) {
+    const scale = 320 / 720, side = 168 * scale, left = 12 + (x - 280) * scale;
+    for (const [j, wanted] of [left, 12 + y * scale, side, side, left, left + side].entries()) {
       expect(Math.abs(Number(numbers[j]) - wanted), found[i]).toBeLessThan(2);
     }
   }
@@ -219,6 +255,29 @@ test.each(engines)('%s: the decoder reports each code once until it was gone for
   expect(await live()).toBe(1);
   expect(errors).toEqual([]);
 }, 90000);
+
+test.each(engines)('%s: a covered page stops its camera, and the list beside a detail keeps it', async engine => {
+  site = publish('split', split, manifest);
+  try {
+    const {page, press, until, live, errors} = await open(engine);
+    for (const width of [600, 900]) {
+      await page.setViewportSize({width, height: 800});
+      await until(1);
+      await press('Ticket');
+      await page.getByText('A ticket').waitFor();
+      if (width === 600) await until(0);
+      else {
+        await pause(300);
+        expect(await live()).toBe(1);
+      }
+      await page.goBack();
+      await until(1);
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    site = join(work, 'app-site');
+  }
+}, 60000);
 
 test.each(engines)('%s: the camera stops wherever nobody sees the view', async engine => {
   const {page, press, live, until, errors} = await open(engine);
@@ -301,10 +360,21 @@ test('a detector of the browser that knows the formats needs no decoder', async 
   expect((await codes(2))[1]).toStartWith('ean_13 0036000291452 ');
   expect(await page.evaluate(() => camera.wanted)).toEqual(['ean_13']);
   expect(loaded()).toEqual([]);
+  // The phone turns while a picture is read: its corners say nothing about the new picture.
+  await press('Scan');
+  await page.evaluate(() => { camera.detector.takes = 1000; });
+  await press('Scan');
+  await page.waitForFunction(() => camera.reading);
+  await page.evaluate(() => camera.turn());
+  await page.waitForFunction(() => document.querySelector('video').videoWidth === 720);
+  await pause(1500);
+  expect(await read()).toHaveLength(2);
+  await page.evaluate(() => { camera.turn(); camera.detector.takes = 0; });
+  await codes(3);
   // The next view asks for formats that this detector does not know.
   await show(code('Codabar', 'A12345B', 400, 260));
   await press('Kind');
-  expect((await codes(3))[2]).toStartWith('codabar A12345B ');
+  expect((await codes(4))[3]).toStartWith('codabar A12345B ');
 }, 60000);
 
 test('a camera that cannot run gives a reason and a sentence to show', async () => {
@@ -396,6 +466,11 @@ test('the build asks for the decoder and records a policy that admits its worker
   const missing = build('bare', source, manifest, false);
   expect(missing.code).not.toBe(0);
   expect(missing.text).toContain('npm install zxing-wasm@3');
+  // The folder above the app has the package, which another checkout of the app may lack.
+  cpSync(zxing, join(work, 'above/node_modules/zxing-wasm'), {recursive: true});
+  const above = build('above/app', source, manifest, false);
+  expect(above.code).not.toBe(0);
+  expect(above.text).toContain('is outside the app');
   const reader = publish('reader', source.replace('text refused', 'text refused markup="markdown"'), {...manifest, web_live_markdown: true});
   const {found} = await staticPublication(reader)('/');
   expect(found.policy).toContain("; worker-src 'self';");
