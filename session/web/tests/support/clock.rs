@@ -461,3 +461,84 @@ component App:
     assert_eq!(run.shown("state"), "true l");
     run.host.send(Record::Close).result.unwrap();
 }
+
+/// The keyed read asks again in the first task, and the second task reads its answer.
+#[test]
+fn a_step_waits_for_a_keyed_read() {
+    let source = r#"component App:
+  state keys = [1]
+  state log = ""
+  resource answers = ask(n) for n in keys as shape number
+  task first mount:
+    after(3600000, change)
+  task second mount:
+    after(3600010, late)
+  action change:
+    keys = [2]
+  action late:
+    log = answers.map(n => `${n}`).join(",")
+  view:
+    text log testId="log"
+"#;
+    let mut run = launch("", source);
+    run.clock(Some(HOUR + 10.));
+    assert_eq!(run.shown("log"), "2");
+    run.host.send(Record::Close).result.unwrap();
+}
+
+#[test]
+fn a_timer_that_throws_a_string_stops_the_clock() {
+    let source = "component App:\n  view:\n    text \"Ready\" testId=\"state\"\n";
+    let mut run = launch("", source);
+    run.probe(
+        "(self.late=0,setTimeout(()=>{throw 'gone'},3600000),setTimeout(()=>late++,7200000),true)",
+    );
+    let step = Record::Clock {
+        by_ms: Some(3. * HOUR),
+    };
+    let refusal = run.host.send(step).result.unwrap_err();
+    assert_eq!(refusal.message, "clock `+10800000`: gone");
+    assert!(run.clock(Some(0.)) <= HOUR);
+    assert_eq!(run.probe("late"), 0);
+    run.host.send(Record::Close).result.unwrap();
+}
+
+/// A document that the browser puts back can be hours behind the clock.
+#[test]
+fn an_overdue_interval_fires_once() {
+    let source = "component App:\n  view:\n    text \"Ready\" testId=\"state\"\n";
+    let mut run = launch("", source);
+    run.probe(
+        "(self.beats=0,setInterval(()=>beats++,600000),exactSessionClock.follow(7200000),true)",
+    );
+    let limit = Instant::now() + Duration::from_secs(30);
+    while run.probe("beats") == 0 && Instant::now() < limit {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // A timer without a delay runs after each one that is already due.
+    run.probe("(setTimeout(()=>setTimeout(()=>self.passed=true,20),20),true)");
+    while run.probe("self.passed??false") == false && Instant::now() < limit {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(run.probe("beats"), 1);
+    run.host.send(Record::Close).result.unwrap();
+}
+
+/// A browser timer waits at most 2,147,483,647 ms.
+#[test]
+fn settle_reaches_a_deadline_beyond_one_browser_timer() {
+    let source = r#"component App:
+  state log = ""
+  task month mount:
+    after(3000000000, late)
+  action late:
+    log = "l"
+  view:
+    text log testId="log"
+"#;
+    let mut run = launch("", source);
+    let now = run.clock(None);
+    assert_eq!(run.shown("log"), "l", "{now}");
+    assert!((2_900_000_000. ..=3_000_000_000.).contains(&now), "{now}");
+    run.host.send(Record::Close).result.unwrap();
+}

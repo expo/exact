@@ -206,6 +206,10 @@ pub(crate) fn wire(
         .replace(HOOKS[1], &prepare);
     let mut helper = String::from(include_str!("clock.js"));
     helper.patch("setTimeout", deadline(plan.facts.development))?;
+    if plan.facts.development {
+        const WAIT: &str = "Math.min(2147483647,Math.ceil(t.at-n))";
+        helper.patch(WAIT, &format!("{WAIT},Math.ceil(t.at-n)"))?;
+    }
     if instances {
         helper.before("const t=T.reduce", "if(clockRunning)return;")?;
         helper.patch(

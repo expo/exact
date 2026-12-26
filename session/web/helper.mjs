@@ -179,7 +179,11 @@ function followClock(offset,fireLimit,movableDate){
     task.wake=later(()=>{if(!held)fire(id,task);},Math.max(0,Math.ceil(task.at-now())));
   }
   function fire(id,task){
-    if(task.every){task.at=Math.max(task.at+task.every,now());arm(id,task);}
+    if(task.every){
+      const next=task.at+task.every,time=now();
+      task.at=next>time?next:time+task.every;
+      arm(id,task);
+    }
     else tasks.delete(id);
     task.run();
   }
@@ -196,9 +200,11 @@ function followClock(offset,fireLimit,movableDate){
   // A held time is rounded up, so that a timer never reads a date before its deadline.
   self.Date=movableDate(()=>held?Math.ceil(held.date+held.at-held.from):wall.now()+offset);
   self.exactSessionMoved=()=>held?offset+Math.ceil(held.at-held.from):offset;
-  self.exactDeadline=(run,delay)=>{
-    const id=set(run,Math.max(0,delay));
-    tasks.get(id).deadline=true;
+  // `wait` can be longer than the browser's longest timer, `delay`.
+  self.exactDeadline=(run,delay,wait=delay)=>{
+    const id=set(run,Math.max(0,delay)),task=tasks.get(id);
+    task.at=now()+Math.max(0,wait);
+    task.deadline=true;
     return id;
   };
   function first(eligible=()=>true){
@@ -231,7 +237,7 @@ function followClock(offset,fireLimit,movableDate){
           if(fired===4096){refused=fireLimit;break;}
           held.at=Math.max(held.at,task.at);
           const calls=new Set(host.calling()),before=host.refusal();
-          try{fire(id,task);}catch(error){refused=error.message;break;}
+          try{fire(id,task);}catch(error){refused=String(error?.message??error);break;}
           const limit=real()+5000;
           do await turn();
           while(host.calling().some(call=>!calls.has(call))&&real()<limit);
