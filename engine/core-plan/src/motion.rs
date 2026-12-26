@@ -135,6 +135,8 @@ impl Timeline {
         match self {
             Self::Source(id) => out.source = *id,
             Self::Horizontal(x) => out.horizontal = *x,
+            // `none` leaves the element to its scroll timeline.
+            Self::Drag(0, _) => {}
             Self::Drag(id, x) => (out.source, out.horizontal, out.drag) = (*id, *x, true),
             Self::Scope(ids) => out.scope = ids,
             Self::Consumer(id) => out.consumer = *id,

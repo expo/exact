@@ -1192,13 +1192,13 @@ component App
         let value = exact_core_plan::literal_value(&plan, &b).unwrap();
         crate::parse_style(&plan, &b, &value).unwrap()
     };
-    let Declaration::Timeline(Timeline::Consumer(name)) =
-        parsed(source, StyleId::AnimationTimeline)
-    else {
-        panic!("missing name")
-    };
     for (axis, horizontal) in [(" x", true), (" y", false), ("", false)] {
         let source = source.replace(" x\"", &format!("{axis}\""));
+        let Declaration::Timeline(Timeline::Consumer(name)) =
+            parsed(&source, StyleId::AnimationTimeline)
+        else {
+            panic!("missing name")
+        };
         assert_eq!(
             parsed(&source, StyleId::DragTimeline),
             Declaration::Timeline(Timeline::Drag(name, horizontal)),
