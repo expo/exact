@@ -127,6 +127,8 @@ fn name_helper(why: &str, mark: &str) -> String {
 
 pub(super) struct Bundle {
     pub path: String,
+    /// The operations that work without a recent press.
+    pub press_free: Vec<String>,
     pub needs_activation: bool,
     /// The provider can start a worker of `modules/web`.
     pub workers: bool,
@@ -293,8 +295,11 @@ pub(super) fn bundle(
     let digest = Sha256::digest(bytes.as_bytes());
     let name = format!("exact-pkg/local/{slug}/{digest:x}.mjs");
     assets.insert(name.clone(), bytes.into_bytes());
+    let free = schema.operations.iter();
+    let free = free.filter(|op| !op.requires_user_activation);
     Ok(Bundle {
         path: name,
+        press_free: free.map(|op| op.name.clone()).collect(),
         needs_activation: schema
             .operations
             .iter()

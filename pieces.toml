@@ -924,6 +924,7 @@ grow = [
   [5, "`exact check <host>` says when errors in the app kept it from asking the host."],
   [8, "Keep a query's panic in its call, and follow deletions and broken links in dev. Three gaps for an app that brings its own Rust:"],
   [4, "`exact check` refuses `--stdin-as` without `--stdin`, so an editor never gets a result for a saved file in place of its buffer."],
+  [3, "An app sends requests from app.ts on Linux and Windows: host/linux holds the sender and the worker that can end a request, host/linux/api chooses the Linux program for an app that sends and checks its module, host/windows/app connects both to the window, and cli adds the certificates that such a Linux package needs."],
 ]
 
 [[piece]]
@@ -5294,6 +5295,7 @@ grow = [
   [3, "A page of a Windows app can show a picture that the app's own native module saved."],
   [27, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
   [2, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
+  [5, "An app sends requests from app.ts on Linux and Windows: host/linux holds the sender and the worker that can end a request, host/linux/api chooses the Linux program for an app that sends and checks its module, host/windows/app connects both to the window, and cli adds the certificates that such a Linux package needs."],
 ]
 
 [[piece]]
@@ -5844,6 +5846,7 @@ grow = [
   [4, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
   [18, "A keyboard on a Linux panel, the system's own included, stops at a field's maxlength, and an input type to which HTML gives no maxlength reports none."],
   [37, "A Linux menu opens beside the box that position-anchor names, in the painted window and in the GTK window, and moves to its button when the box is gone."],
+  [171, "An app sends requests from app.ts on Linux and Windows: host/linux holds the sender and the worker that can end a request, host/linux/api chooses the Linux program for an app that sends and checks its module, host/windows/app connects both to the window, and cli adds the certificates that such a Linux package needs."],
 ]
 
 [[piece]]
@@ -5953,6 +5956,7 @@ grow = [
   [1, "Linux opens a page with navigationSource without a zoom instead of refusing the app."],
   [5, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
   [6, "A Linux menu opens beside the box that position-anchor names, in the painted window and in the GTK window, and moves to its button when the box is gone."],
+  [55, "An app sends requests from app.ts on Linux and Windows: host/linux holds the sender and the worker that can end a request, host/linux/api chooses the Linux program for an app that sends and checks its module, host/windows/app connects both to the window, and cli adds the certificates that such a Linux package needs."],
 ]
 
 [[piece]]
@@ -6531,6 +6535,7 @@ grow = [
   [35, "A large paste into a macOS textarea is reported once, and AppKit's own edits have the names of a browser."],
   [136, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
   [45, "A right click or a Control-click on a toolbar button opens the button's menu."],
+  [210, "A macOS app that sets maxlength cuts typing, pastes, drops and committed compositions in its fields and text areas, and an iOS account app links the same limit as other iOS apps."],
 ]
 
 [[piece]]
