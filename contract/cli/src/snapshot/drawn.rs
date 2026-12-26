@@ -108,11 +108,11 @@ pub fn compile_drawn(
     app: &Path,
     manifest: &Manifest,
 ) -> Result<BTreeMap<String, Entry>, Vec<CompileError>> {
+    if manifest.json["widgets"].get(0).is_none() {
+        return Ok(BTreeMap::new());
+    }
     let mut entries = compile_entries(app, manifest)?;
     entries.retain(|_, entry| matches!(entry.declaration, Declaration::Widget(_)));
-    if entries.is_empty() {
-        return Ok(entries);
-    }
     let located = |all: Vec<PreflightDiagnostic>| {
         all.into_iter()
             .map(PreflightDiagnostic::compile_error)

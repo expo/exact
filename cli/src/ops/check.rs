@@ -429,6 +429,13 @@ pub(super) fn check_source(
     check_report(request, target, path, session, &mut report)
 }
 
+/// The build that has the app's widgets, for a host that has none.
+fn widgets_elsewhere(host: &str, manifest: &serde_json::Value) -> Option<Diagnostic> {
+    manifest["widgets"].get(0).filter(|_| host != "ios")?;
+    let message = format!("`widgets` in app.json has no effect on {host}. An iPhone app has them: run `exact build ios`.");
+    Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"))
+}
+
 fn check_report(
     request: &Request,
     target: &str,
@@ -476,6 +483,8 @@ fn check_report(
         session.set_contract_overlay(&path, report.files[&report.file].as_str());
         if host == "web" {
             target_findings = exact_static_web::check_session(&path, session);
+            let manifest = (path.parent()).and_then(|app| contract::Manifest::read(app).ok());
+            target_findings.extend(manifest.and_then(|m| widgets_elsewhere(host, &m.json)));
             // The web refuses what the compile for no host only warns about.
             (report.diagnostics).retain(|d| contract_lower::undescribed(&d.error.id).is_none());
             if !report.ok && target_findings.iter().any(is_error) {
@@ -716,10 +725,7 @@ fn check_report(
                 findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual(key));
             }
         }
-        if host != "ios" && settings.is_some_and(|m| m["widgets"].get(0).is_some()) {
-            let message = format!("`widgets` in app.json has no effect on {host}. An iPhone app has them: run `exact build ios`.");
-            findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"));
-        }
+        findings.extend(settings.and_then(|m| widgets_elsewhere(host, m)));
         let instead = match host {
             "web" | "android" => None,
             "ios" => Some("A world on iOS receives two fingers: name it in `apple.twoFingerWorlds` instead."),
