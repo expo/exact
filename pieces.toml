@@ -4769,6 +4769,7 @@ grow = [
   [1, "Protocol handlers and background audio of an app without a native module enter its release record"],
   [218, "The installable desktop-window module adds its Swift provider, its declaration and the accessor that gives a provider the window of the calling page."],
   [268, "An app can let a person choose contacts in the system's picker on iOS, Android and the web, and receives only the names, numbers and addresses that the person chose."],
+  [78, "Keep module IDs distinct in Kotlin, Rust and TypeScript. An operation that takes `Id<Card>` and `Id<Deck>` refused a swapped call in Contract and Swift, but its Kotlin, Rust and TypeScript bindings took plain strings, so the same mistake compiled there."],
 ]
 
 [[piece]]
@@ -5054,6 +5055,7 @@ grow = [
   [12, "A build packages the files that `assets` in app.json lists for the app's own modules, and refuses a missing one."],
   [6, "An Android app sends requests from app.ts through `exact:http`: a worker thread with its own VM keeps the page answering, and each hop is one connection to the address that the grants allowed. The Android build learns from the app's bytecode whether app.ts sends requests, so that only such an app gets the HTTP client."],
   [8, "An app can let a person choose contacts in the system's picker on iOS, Android and the web, and receives only the names, numbers and addresses that the person chose."],
+  [12, "Keep module IDs distinct in Kotlin, Rust and TypeScript. An operation that takes `Id<Card>` and `Id<Deck>` refused a swapped call in Contract and Swift, but its Kotlin, Rust and TypeScript bindings took plain strings, so the same mistake compiled there."],
 ]
 
 [[piece]]
