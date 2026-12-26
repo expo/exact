@@ -2270,7 +2270,7 @@ exact clock: Advance the session clock.
 
 Usage: exact clock [host] <advance>
 
-Advance virtual time by +<ms> or settle to the next deadline. Unavailable with open ios --live.
+Advance by +<ms> or settle to the next deadline. Web also runs in real time. Not with ios --live.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <advance>, required. +<ms> or settle.

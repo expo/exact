@@ -16,5 +16,9 @@
     input:hostInput,requests:work.flatMap(w=>{const e=book.get(capabilities.find(c=>c.ticket===w.ticket));return e.status==='Pending'?[{...w,target:e.resource===undefined?hostTargets[1][/*instances{*/mutations[e.mutation].base??/*}else{*//*}instances*/e.mutation]:hostTargets[0][e.resource]}]:[];}),
     capabilities,cancelled:cancelled.slice()}),
   cancelled:()=>cancelled.splice(0),
+  // A clock step waits for these calls between two timers, and stops at a new refusal.
+  calling:()=>capabilities.filter(c=>{const e=book.get(c);return e.status==='Pending'&&e.request?.appSource!==undefined;}).length+
+    (typeof resources==='undefined'?0:resources.filter(row=>row.appEsm&&row.pending&&!row.active).length),
+  refusal:()=>turn.error,
   reply:/*reply.host*/
 };
