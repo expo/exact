@@ -134,7 +134,7 @@ mod state;
 pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
-pub use mounts::{ancestor_nodes, ComponentCache, Mounts};
+pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
 pub use sites::literal_text;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, cuts_middle,
@@ -281,18 +281,22 @@ pub struct Decoder {
 }
 
 impl Decoder {
+    #[inline]
     pub const fn new(properties: u32, paged: bool) -> Self {
         Self::select(properties, paged, false, false)
     }
 
+    #[inline]
     pub const fn with_failures(properties: u32, paged: bool) -> Self {
         Self::select(properties, paged, true, false)
     }
 
+    #[inline]
     pub const fn with_timer_delays(properties: u32, paged: bool, failures: bool) -> Self {
         Self::select(properties, paged, failures, true)
     }
 
+    #[inline]
     const fn select(properties: u32, paged: bool, failures: bool, timer_delays: bool) -> Self {
         let tables = exact_plan::input::Tables {
             components: properties & DECODE_COMPONENTS != 0,
@@ -316,6 +320,7 @@ impl Decoder {
         }
     }
 
+    #[inline]
     pub const fn with_field_defaults(self) -> Self {
         #[cfg(exact_field_defaults)]
         {
@@ -335,6 +340,7 @@ impl Decoder {
         }
     }
 
+    #[inline]
     pub const fn with_functions(self) -> Self {
         #[cfg(exact_functions)]
         {
@@ -348,6 +354,7 @@ impl Decoder {
     }
 
     #[cfg_attr(not(exact_live_reads), allow(unused_mut))]
+    #[inline]
     pub const fn with_live_reads(mut self) -> Self {
         #[cfg(exact_live_reads)]
         {
@@ -358,6 +365,7 @@ impl Decoder {
     }
 
     #[cfg_attr(not(exact_timeouts), allow(unused_mut))]
+    #[inline]
     pub const fn with_timeouts(mut self) -> Self {
         #[cfg(exact_timeouts)]
         {
@@ -367,6 +375,7 @@ impl Decoder {
         self
     }
 
+    #[inline]
     pub const fn with_refusals(mut self) -> Self {
         self.tables.refusals = true;
         self.validate = self.tables.validator();
