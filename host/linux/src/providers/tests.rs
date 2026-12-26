@@ -279,11 +279,11 @@ impl Pasting {
             ),
             (
                 "app.json",
-                r#"{"app":{"id":"test.paste","name":"Paste"},"packages":["@exact/clipboard","local/meter"],"grants":["clipboard.read"]}"#,
+                r#"{"app":{"id":"test.paste","name":"Paste"},"packages":["CLIPBOARD","local/meter"],"grants":["clipboard.read"]}"#,
             ),
             (
                 "app.contract",
-                r#"use readText, ClipboardText from "@exact/clipboard"
+                r#"use readText, ClipboardText from "CLIPBOARD"
 use read from "local/meter"
 component App:
   mutation pasted as shape ClipboardText
@@ -299,6 +299,7 @@ component App:
 "#,
             ),
         ] {
+            let text = text.replace("CLIPBOARD", exact_pkg_clipboard::PACKAGE_ID);
             fs::write(root.join(file), text).unwrap();
         }
         let entry = root.join("app.contract");
