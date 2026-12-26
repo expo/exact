@@ -97,7 +97,7 @@ component App:
 
 The web, macOS, Linux and Windows accept the attribute on a `list` or `scroll`, and it has no effect there.
 
-On iOS, a `textarea` can take the attribute itself. `exact check` refuses it on a `textarea` for every other host. For Android, omit it there and call `blur()` from a Done button.
+On iOS, a `textarea` can take the attribute itself. The web accepts it there too, without effect: the browser moves its own keyboard. `exact check` refuses it on a `textarea` for every other host. For Android, omit it there and call `blur()` from a Done button.
 
 ## Keyboard
 
@@ -1266,7 +1266,7 @@ component App:
 
 ### Confirm before removing a row
 
-On the web, bind one `dialog` to an optional item. Put it beside the container of repeated rows so removing a row keeps the dialog mounted. Setting `pending = some(id)` opens the dialog. Its title and its close action read the same ID even if the selection changes.
+Bind one `dialog` to an optional item. Put it beside the container of repeated rows so removing a row keeps the dialog mounted. Setting `pending = some(id)` opens the dialog. Its title and its close action read the same ID even if the selection changes.
 
 ```contract
 component Orders:
@@ -1288,8 +1288,8 @@ component Orders:
       column:
         for id in orders key=id:
           button `Remove order ${id}` press=ask(id)
-      dialog id="remove" role="alertdialog" bind=pending close=finish aria-labelledby="question":
-        text `Remove order ${target}?` id="question"
+      dialog id="remove" role="alertdialog" bind=pending close=finish aria-label=`Remove order ${target}?`:
+        text "You cannot undo this."
         button "Cancel" commandfor="remove" command="close"
         button "Remove" press=confirm destructive=true commandfor="remove" command="close"
 ```
@@ -1298,7 +1298,9 @@ Remove records the choice. When the dialog closes, including on Cancel or Escape
 
 Assigning a different item closes the first dialog and opens a fresh one. Reset the choice in `ask` so it belongs to that opening. `finish` can also assign a different item to ask a second question. An action can assign `pending` once, and `pending` cannot use `persist`.
 
-iOS, macOS, Android, Linux and Windows refuse `bind` on a `dialog`. For those hosts, omit `bind`, call `showModal("remove")` in `ask` and clear `pending` in `finish`. The same form works on the web. Linux and Windows also refuse `aria-labelledby`, so name the dialog with `aria-label` there.
+To close the dialog from an action, write `pending = none`. That runs no `finish`, because no item is left to act on.
+
+This works on the web, iOS, macOS, Android, Linux and Windows. On iOS, macOS and Android, `role="alertdialog"` shows the system's own alert.
 
 ### Card insets
 
