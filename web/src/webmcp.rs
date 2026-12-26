@@ -82,3 +82,21 @@ pub(crate) fn runtime(plan: &Plan) -> Result<String, String> {
     }
     Ok(crate::events::compact_script(&source).replace("/*tools*/", &rows))
 }
+
+/// Report each turn's verdict to the tools, before the turn returns it.
+pub(crate) fn turn(plan: &Plan, runtime: &mut String) -> Result<(), String> {
+    if !enabled(plan) {
+        return Ok(());
+    }
+    let tail = "turn.error=error;";
+    let anchor = "return verdict;";
+    let at = runtime.find(tail).and_then(|start| {
+        let rest = &runtime[start..];
+        rest.find(anchor).map(|at| start + at)
+    });
+    runtime.insert_str(
+        at.ok_or("The page's turn does not end in its verdict")?,
+        "turn.settled?.(verdict);",
+    );
+    Ok(())
+}

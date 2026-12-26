@@ -83,17 +83,20 @@ Add this `intents` entry to `app.json`.
 `exact --static-web build` registers each tool that has a face with the `web` door. There is
 nothing to add to the app. The browser needs `document.modelContext`, which Chrome has behind
 `chrome://flags/#enable-webmcp-testing`, on `https` or `localhost`. In any other browser, or
-on a LAN address over plain `http`, the page works without tools.
+on a LAN address over plain `http`, the page works without tools. The WebMCP draft has since
+renamed this interface and its hints; a build uses the names that browsers have today.
 
 A call runs the action as a press does, and calls run one after another. The assistant gets
 the arguments' types and each parameter's `description`. Every call answers one object:
 
-- **`outcome`:** `ok`; `failed` (`fails when` is true); `refused`; `superseded` (something else
+- **`outcome`:** `ok`; `failed` (`fails when` is true, or the page could not work out `returns`
+  or `fails when`); `refused`; `superseded` (something else
   on the page replaced the request it waited for); `timeout` (its requests took over 10
   seconds); or `interrupted` (the page closed).
 - **`certainty`:** `none` (nothing changed), `applied`, or `uncertain` (read before calling again).
 - **`reason`**, when refused: `arguments`, `unavailable` (`available when` is false),
-  `cancelled` (before it ran) or `refused-commit` (the page undid the action). `message` says more.
+  `cancelled` (before it ran) or `refused-commit` (the page undid the action, or could not work
+  out `available when`). `message` says more.
 - **`value`:** what `returns` gives after the action's requests have settled.
 - **`skipped`:** commands in the action that would move the person's view, such as `focus`. A
   call does not run them.

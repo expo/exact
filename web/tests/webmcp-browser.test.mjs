@@ -212,17 +212,289 @@ test('calls run one after another and end when their work has settled', () =>
     const replaced = await start(page, 'save', {id:'c'});
     await next();
     await click('Save');
-    expect(await answer(page, replaced)).toMatchObject({outcome:'superseded', certainty:'uncertain'});
+    expect(await answer(page, replaced)).toEqual({...ended, outcome:'superseded', certainty:'uncertain',
+      message:'Something else on the page replaced the request `keep`. ' + uncertain});
     await reply(await next());
+  }, manifest(savingFaces)), 60000);
 
+test('the page answers its calls when it closes', () =>
+  exerciseSource(saving, both, async page => {
+    await standIn(page);
+    const next = await hold(page);
+    await page.goto('https://app.test/');
     const open = await start(page, 'save', {id:'d'});
     await next();
     const held = await start(page, 'note', {text:'held'});
+    // The browser can show the page again from its back/forward cache, so its calls go on.
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true})));
+    expect(await page.evaluate(() => agent.list().length)).toBe(2);
+    await page.evaluate(calls => {
+      for (const call of calls) agent.answer(call).then(answer => { sessionStorage[call] = JSON.stringify(answer); });
+    }, [open, held]);
+    await page.reload();
+    const [first, second] = await page.evaluate(calls => calls.map(call => JSON.parse(sessionStorage[call] ?? null)), [open, held]);
+    expect(first).toMatchObject({outcome:'interrupted', certainty:'uncertain'});
+    expect(second).toEqual(refused('unavailable', 'The page has closed'));
+
     await page.evaluate(() => document.body.dispatchEvent(new Event('exact-retire')));
-    expect(await answer(page, open)).toMatchObject({outcome:'interrupted', certainty:'uncertain'});
-    expect(await answer(page, held)).toEqual(refused('unavailable', 'The page has closed'));
     expect(await page.evaluate(() => agent.list())).toEqual([]);
   }, manifest(savingFaces)), 60000);
+
+const queued = `source keep(id: string) -> number:
+  url "https://notes.example/keep"
+  method "POST"
+  body json
+
+component App:
+  mutation saved as shape number queue
+  tool save writes "Save two notes." = save
+    returns match saved { case some(v) => v, case none => 0 }
+  action save(id: string):
+    send saved = keep(id)
+    send saved = keep(\`\${id}2\`)
+  view:
+    column:
+      button "Save" press=save("pressed")
+      text \`Saved: \${match saved { case some(v) => v, case none => 0 }}\` width=(match saved { case some(v) => v, case none => 20 })
+`;
+
+// Its panes stay while the reader moves, so a turn that recovers from a refused reply sends nothing.
+const covered = `routes nav:
+  home "/" render=build
+  about "/about" render=build
+
+type Reply = { ok: bool, size: number }
+
+source keep(id: string) -> Reply:
+  url "https://notes.example/keep"
+  method "POST"
+  body json
+source check(id: string) -> Reply:
+  url "https://notes.example/check/{id}"
+
+component App:
+  state trips = 0
+  mutation saved as shape Reply
+  resource checked = check("a") when failed(saved) as shape Reply
+  tool addTrip writes additive closed "Add a trip." = addTrip
+    returns \`\${trips} trips\`
+  action addTrip(id: string):
+    trips = trips + 1
+    send saved = keep(id)
+  action count:
+    trips = trips + 1
+  action follow(url: string):
+    nav = push(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigationBack="back" navigate=follow:
+      button "Save" press=addTrip("pressed")
+      button "Count" press=count
+      text \`Trips: \${trips}\`
+      a href=path("home") "Home"
+      a href=path("about") "About"
+      text (failed(saved) ? "Failed" : "Fine") width=(match saved { case some(v) => v.size, case none => 90 })
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=\`\${visit.id}\`:
+            text \`This is \${visit.name}\`
+`;
+
+test('a page with a tool recovers from a refused reply as a page without one', async () => {
+  const recovers = async face => {
+    const seen = [];
+    await exerciseSource(covered, both, async (page, {click, show}) => {
+      const sent = [];
+      await standIn(page);
+      const next = await hold(page);
+      await page.goto('https://app.test/');
+      page.on('request', request => sent.push(new URL(request.url()).pathname));
+      await click('Save');
+      await (await next()).fulfill({json:{ok:true, size:-1}, headers:{'Access-Control-Allow-Origin':'*'}});
+      await show('Failed');
+      // Any request of the recovery has started when a later one has.
+      await page.evaluate(() => fetch('https://app.test/index.html'));
+      seen.push([...sent]);
+    }, manifest({addTrip:{title:'Add Trip', ...face}}));
+    return seen;
+  };
+  const without = await recovers({doors:['apple']});
+  expect(without).toEqual([['/keep', '/index.html'], ['/keep', '/index.html']]);
+  expect(await recovers({})).toEqual(without);
+}, 60000);
+
+test('a call waits for each of the sends that it queued', () =>
+  exerciseSource(queued, both, async page => {
+    await standIn(page);
+    const next = await hold(page);
+    await page.goto('https://app.test/');
+    const saved = await start(page, 'save', {id:'a'});
+    for (const [body, json] of [['{"id":"a"}', 30], ['{"id":"a2"}', 40]]) {
+      const route = await next();
+      expect(route.request().postData()).toBe(body);
+      await route.fulfill({json, headers:{'Access-Control-Allow-Origin':'*'}});
+    }
+    expect(await answer(page, saved)).toEqual(ok(40));
+  }, manifest({save:{title:'Save'}})), 60000);
+
+const cities = `source zone() -> string:
+  url "https://notes.example/zone"
+
+component App:
+  state city = "Oslo"
+  state stored = 0
+  resource place = locate(city) as shape string
+  resource hour = zone() as shape string
+  mutation kept as shape string queue then landed
+  tool visit reads "Show a city." = visit
+    returns place
+  tool keep writes "Keep two cities." = keep
+    returns stored
+  action visit(name: string):
+    city = name
+  action keep(name: string):
+    send kept = store(name)
+    send kept = store(\`\${name}2\`)
+  action landed:
+    stored = stored + 1
+  view:
+    column:
+      text \`At \${place}\`
+      text \`Hour \${hour}\`
+      button "Rome" press=visit("Rome")
+`;
+const served = `export async function locate(name: string): Promise<string> { return name; }
+export async function store(name: string): Promise<string> { return name; }
+`;
+// The published module, whose calls the test answers.
+const heldModule = `const reply = name => new Promise(done => asked.push([name, done]));
+export {reply as locate, reply as store};`;
+
+test('a call waits for the reads and sends that app.ts serves', () =>
+  exerciseSource(cities, both, async (page, {show, click}) => {
+    await standIn(page);
+    await page.addInitScript(() => {
+      globalThis.asked = [];
+      // Call a tool as soon as the browser has it.
+      const {registerTool} = document.modelContext;
+      document.modelContext.registerTool = (tool, options) => {
+        if (tool.name === 'keep') globalThis.eager = tool.execute({name:'early'}, {});
+        return registerTool(tool, options);
+      };
+    });
+    await page.route('https://app.test/**/*.mjs', route => route.fulfill({contentType:'text/javascript', body:heldModule}));
+    const next = await hold(page);
+    const settle = async (name, value) => {
+      await page.waitForFunction(name => asked.some(row => row[0] === name), name);
+      await page.evaluate(([name, value]) => asked.splice(asked.findIndex(row => row[0] === name), 1)[0][1](value), [name, value]);
+    };
+    await page.goto('https://app.test/');
+    // The page has started its own reads before it offers a tool, so they are no part of the call.
+    await settle('early', '');
+    await settle('early2', '');
+    expect(await page.evaluate(() => eager)).toEqual(ok(2));
+    await (await next()).fulfill({json:'noon', headers:{'Access-Control-Allow-Origin':'*'}});
+    await show('Hour noon');
+    await settle('Oslo', 'Oslo, Norway');
+    await show('At Oslo, Norway');
+
+    const visit = await start(page, 'visit', {name:'Lima'});
+    await settle('Lima', 'Lima, Peru');
+    expect(await answer(page, visit)).toEqual(ok('Lima, Peru'));
+    const replaced = await start(page, 'visit', {name:'Cairo'});
+    await page.waitForFunction(() => asked.some(row => row[0] === 'Cairo'));
+    await click('Rome');
+    expect(await answer(page, replaced)).toEqual({...ended, outcome:'superseded',
+      message:'Something else on the page replaced the request `locate`.'});
+    const failing = await start(page, 'keep', {name:'x'});
+    await settle('x', '');
+    await settle('x2', '');
+    expect(await answer(page, failing)).toEqual(ok(4));
+  }, manifest({visit:{title:'Visit'}, keep:{title:'Keep'}}), {'app.ts':served}), 60000);
+
+const panel = `component App:
+  state open = true
+  state log = ""
+  tool note writes "Add a note." = note
+    returns log
+    available when log != "blocked;"
+  action note(text: string):
+    log = \`\${log}\${text};\`
+  action close:
+    open = false
+  action entered:
+    log = \`\${log}in;\`
+  action left:
+    log = \`\${log}out;\`
+  view:
+    column:
+      text \`Log: \${log}\`
+      button "Close" press=close
+      if open:
+        input aria-label="Name" focus=entered blur=left
+`;
+
+test('a call that arrives while the page is being patched runs once, in its own turn', () =>
+  exerciseSource(panel, both, async (page, {show, edit}) => {
+    await standIn(page);
+    await page.goto('https://app.test/');
+    await edit('Name').focus();
+    await show('Log: in;');
+    // The patch takes the focused field away, and the browser reports that at once.
+    const [during, noted] = await page.evaluate(async () => {
+      let started, during;
+      addEventListener('blur', () => {
+        started = [agent.start('note', {text:'a'}), agent.start('note', {text:'b'})];
+        during = document.body.textContent.includes('a;');
+      }, {capture:true, once:true});
+      document.querySelector('button').click();
+      return [during, await Promise.all(started.map(call => agent.answer(call)))];
+    });
+    expect(during).toBe(false);
+    const text = await page.getByText(/^Log/).textContent();
+    expect(noted.map(({outcome, value}) => [outcome, value?.match(/[ab]/g).join('')])).toEqual([['ok', 'a'], ['ok', 'ab']]);
+    expect([...text.matchAll(/[ab];/g)]).toHaveLength(2);
+  }, manifest({note:{title:'Note'}})), 60000);
+
+const ratios = `component App:
+  state total = 1
+  state people = 1
+  tool split writes "Split the total." = share
+    returns total / people
+  tool share writes "Set the people." = share
+    returns people
+    fails when people < 0
+    available when people > 0
+  action share(count: number):
+    people = count
+  view:
+    text \`People: \${people}\`
+`;
+
+test('a call whose turn the page refuses says what became of its action', () =>
+  exerciseSource(ratios, [[]], async (page, {show, file}) => {
+    await standIn(page);
+    const undone = {...refused('refused-commit'), message:expect.any(String)};
+    await page.goto('https://app.test/');
+    expect(await call(page, 'split', {count:0})).toEqual(undone);
+    await show('People: 1');
+    expect(await call(page, 'split', {count:2})).toEqual(ok(0.5));
+
+    // No checked clause throws, so make each one throw in turn.
+    const html = readFileSync(new URL(file), 'utf8');
+    for (const [clause, answered, people] of [
+      ['available', {...undone, message:'no answer'}, 'People: 1'],
+      ['returns', {...ended, outcome:'failed', certainty:'uncertain', reason:'refused-commit', message:'no answer. ' + uncertain}, 'People: 3'],
+      ['fails', {...ended, outcome:'failed', certainty:'uncertain', reason:'refused-commit', message:'no answer. ' + uncertain}, 'People: 3'],
+    ]) {
+      const at = html.lastIndexOf(clause + ':()=>');
+      expect(at).toBeGreaterThan(0);
+      const body = html.slice(0, at) + clause + ":()=>{throw Error('no answer')},_:()=>" + html.slice(at + clause.length + 5);
+      await page.route('https://app.test/', route => route.fulfill({contentType:'text/html', body}));
+      await page.goto('https://app.test/');
+      expect(await call(page, 'share', {count:3})).toEqual(answered);
+      await show(people);
+    }
+  }, manifest({split:{title:'Split'}, share:{title:'Share'}})), 60000);
 
 const trips = `routes nav:
   home "/" render=build

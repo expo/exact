@@ -4,14 +4,8 @@
 if (document.modelContext?.registerTool) {
   const waiting = [], registered = new AbortController();
   const uncertain = 'It may have taken effect. Read before calling again.';
-  let running = null, $skipped;
-  const commit = turn;
-  // A clause reads the page's caches, which belong to a turn.
-  const ask = clause => {
-    let value;
-    if (clause) commit(() => { value = clause(); });
-    return value;
-  };
+  // `settle` answers for the call in the turn that is running, once that turn has a verdict.
+  let running = null, settle = null, $skipped;
   /*development{*/r.toolCalls = [];/*}else{*//*}development*/
   const answer = (call, outcome, certainty, reason = '', value = null, message = '') => {
     clearTimeout(call.timer);
@@ -26,12 +20,17 @@ if (document.modelContext?.registerTool) {
     queueMicrotask(next);
   };
   const refuse = (reason, message) => end('refused', 'none', reason, null, message);
-  const finish = call => {
+  // `returns` and `fails` read the page's caches, which belong to a turn.
+  const finish = call => turn(() => {
     if (running !== call) return;
-    const value = ask(call.tool.returns) ?? null;
-    if (ask(call.tool.fails)) end('failed', 'uncertain', '', value, uncertain);
-    else end('ok', 'applied', '', value);
-  };
+    const {returns, fails} = call.tool;
+    let value = null, failed = false;
+    settle = verdict => verdict !== 'Accepted'
+      ? end('failed', 'uncertain', 'refused-commit', null, turn.error.message + '. ' + uncertain)
+      : failed ? end('failed', 'uncertain', '', value, uncertain) : end('ok', 'applied', '', value);
+    if (returns) value = returns() ?? null;
+    if (fails) failed = fails();
+  });
   // The arguments in the action's order. `required` lists every parameter in that order.
   const check = ({properties, required}, input) => {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('The arguments must be an object');
@@ -47,50 +46,85 @@ if (document.modelContext?.registerTool) {
     });
   };
   /*work{*/
-  // What the page waits for: each read and send that is out, and each reply whose action is due.
-  const open = () => [
-    /*reads{*/...resources.filter(row => row.pending || row.pendingMore).map(row => row.active),/*}else{*//*}reads*/
-    /*writes{*/...mutations.flatMap(m => [...m.active, ...(m.waiting ?? []), Number.isFinite(m.due) && m]),/*}else{*//*}writes*/
-  ].filter(Boolean);
-  const added = before => open().filter(item => !before.includes(item));
-  // A turn that settles work of the call hands it the work that the turn starts.
-  turn = body => {
-    const call = running;
-    if (!call?.work) return commit(body);
-    const before = open(), result = commit(body), now = open();
+  // What the page waits for, each with the row or send that names its source: the reads and sends
+  // that are out, and the replies whose action is due. A read that `app.ts` serves is known by its
+  // number.
+  const open = () => new Map([
+    /*reads{*/...resources.filter(row => row.pending || row.pendingMore)
+      .map(row => [row.appEsm ? row.seq : row.active, row]),/*}else{*//*}reads*/
+    /*writes{*/...mutations.flatMap(m => [...[...m.active, ...(m.waiting ?? [])].map(sent => [sent, sent]),
+      [Number.isFinite(m.due) && m, m]]),/*}else{*//*}writes*/
+  ].filter(([item]) => item));
+  const named = ({source}) => /*writes{*/Array.isArray(source) ? source[1] : sourceNames[source] ?? /*}else{*//*}writes*/source;
+  // Whether an item left the page without an answer.
+  const dropped = (item, {appEsm}) => /*reads{*/appEsm ? !resources.some(row => row.seq === item) : /*}else{*//*}reads*/item.controller?.signal.aborted;
+  let before = open();
+  const follow = () => {
+    const call = running, now = open(), added = [...now].filter(([item]) => !before.has(item));
+    before = now;
+    if (!call?.work) return;
     let settled = false, lost;
-    for (const item of call.work) if (!now.includes(item)) {
+    for (const [item, from] of call.work) if (!now.has(item)) {
       call.work.delete(item);
-      if (item.controller?.signal.aborted) lost = item;
+      if (dropped(item, from)) lost = from;
       else settled = true;
     }
-    if (settled) for (const item of added(before)) call.work.add(item);
-    else if (lost && call === running) end('superseded', lost.mutation === undefined ? 'applied' : 'uncertain');
-    if (!call.work.size) queueMicrotask(() => finish(call));
-    return result;
+    // The turn that settles some of the call's work can replace the rest. That is the call's own.
+    if (settled) for (const [item, from] of added) call.work.set(item, from);
+    else if (lost) {
+      const sent = lost.mutation !== undefined;
+      return end('superseded', sent ? 'uncertain' : 'applied', '', null,
+        'Something else on the page replaced the request `' + named(lost) + '`.' + (sent ? ' ' + uncertain : ''));
+    }
+    if (!call.work.size) {
+      call.work = null;
+      queueMicrotask(() => finish(call));
+    }
   };
   /*}else{*//*}work*/
-  const next = () => {
-    if (running || !waiting.length) return;
-    const call = running = waiting.shift(), {tool} = call;
-    if (ask(tool.available) === false) return refuse('unavailable', 'The tool is not available now');
-    let args;
-    try {
-      args = check(tool.inputSchema, call.input);
-    } catch (error) {
-      return refuse('arguments', error.message);
-    }
-    call.timer = setTimeout(() => end('timeout', 'uncertain', '', null, uncertain), 10000);
-    $skipped = call.skipped;
-    /*work{*/const before = open();/*}else{*//*}work*/
-    const verdict = turn(tool.run(...args));
-    // A refused turn has put back everything it changed.
-    if (verdict !== 'Accepted') return refuse('refused-commit', turn.error?.message ?? 'The page has closed');
-    /*work{*/call.work = new Set(added(before));
-    if (!call.work.size) /*}else{*//*}work*/finish(call);
+  // Each turn of the page ends with this call (`webmcp.rs`).
+  turn.settled = verdict => {
+    const own = settle;
+    settle = null;
+    own?.(verdict);
+    /*work{*/follow();
+    // A refused reply can be marked failed without a turn.
+    if (verdict !== 'Accepted') queueMicrotask(follow);/*}else{*//*}work*/
   };
+  // A turn can put its body off, so the body takes the call.
+  const next = () => {
+    if (!running && waiting.length) turn((...mode) => {
+      if (running || !waiting.length) return;
+      const call = running = waiting.shift(), {tool} = call;
+      let refusal;
+      settle = verdict => {
+        // A refused turn has put back everything it changed.
+        if (verdict !== 'Accepted') refuse('refused-commit', turn.error.message);
+        else if (refusal) refuse(...refusal);
+        /*work{*/else {
+          call.work = new Map([...open()].filter(([item]) => !before.has(item)));
+          call.timer = setTimeout(() => end('timeout', 'uncertain', '', null, uncertain), 10000);
+        }/*}else{*/else queueMicrotask(() => finish(call));/*}work*/
+      };
+      if (tool.available && !tool.available()) {
+        refusal = ['unavailable', 'The tool is not available now'];
+        return;
+      }
+      let args;
+      try {
+        args = check(tool.inputSchema, call.input);
+      } catch (error) {
+        refusal = ['arguments', error.message];
+        return;
+      }
+      $skipped = call.skipped;
+      tool.run(...args)(...mode);
+    });
+  };
+  const closed = call => answer(call, 'refused', 'none', 'unavailable', null, 'The page has closed');
   const execute = (tool, input, signal) => new Promise(resolve => {
     const call = {tool, input: input ?? {}, resolve, skipped: [], cancelled: false};
+    if (registered.signal.aborted) return closed(call);
     const cancel = () => {
       call.cancelled = true;
       const at = waiting.indexOf(call);
@@ -103,11 +137,15 @@ if (document.modelContext?.registerTool) {
     signal?.addEventListener('abort', cancel, {once: true});
     next();
   });
-  r.addEventListener('exact-retire', () => {
+  const retire = event => {
+    // The browser can show the page again from its back/forward cache.
+    if (event.persisted) return;
     registered.abort();
-    for (const call of waiting.splice(0)) answer(call, 'refused', 'none', 'unavailable', null, 'The page has closed');
+    waiting.splice(0).forEach(closed);
     if (running) end('interrupted', 'uncertain', '', null, uncertain);
-  }, {once: true});
+  };
+  r.addEventListener('exact-retire', retire, {signal: registered.signal});
+  addEventListener('pagehide', retire, {signal: registered.signal});
   for (const tool of [/*tools*/]) {
     const {run, returns, fails, available, ...described} = tool;
     // Without `exposedTo`, no frame of another origin sees the tool.

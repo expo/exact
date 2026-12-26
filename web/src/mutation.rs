@@ -809,6 +809,7 @@ pub(crate) fn script(
             .values()
             .for_each(|b| definitions.push_str(b));
     }
+    crate::webmcp::turn(plan, &mut runtime)?;
     js.push_str(&crate::control_emission::compact(&runtime));
     let omit_dead_each = !development
         && !plan
@@ -1040,7 +1041,6 @@ pub(crate) fn script(
     js.push_if(!plan.component_def_timers.is_empty(), "const timedCommit=commitView;commitView=(...args)=>{const staged=clockStage();timedCommit(...args);clockStaged=staged;};");
     js.push_if(drawing && delivery, "const drawCommit=commitView;commitView=(...args)=>{const n=drawBatch.length;try{drawCommit(...args);}catch(e){drawBatch.length=n;throw e;}finishDraw();};");
     js.push_if(platform && (controls.ordinary || !remove_script), remove);
-    js.push_str(&tools);
     let boot::Boot {
         opening,
         asks,
@@ -1055,6 +1055,7 @@ pub(crate) fn script(
         first.as_ref(),
         (published, &boot_validation),
         locals,
+        &tools,
     )?;
     let tail_length = js.len();
     if plan.facts.tx_split {
