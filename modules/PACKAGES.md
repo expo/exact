@@ -1267,8 +1267,9 @@ use setAppBadge, clearAppBadge from "@exact/notifications"
 component App:
   state due = 3
   action review:
-    due = due - 1
-    setAppBadge(count=due)
+    let left = due - 1
+    due = left
+    setAppBadge(count=left)
   action skip:
     due = 0
     clearAppBadge()
