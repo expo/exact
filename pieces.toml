@@ -4726,6 +4726,7 @@ grow = [
   [430, "@exact/barcode-scanner: a live camera view for iOS with its schema, provider, sightings rule and declaration, requested in a public issue"],
   [40, "An Android app can receive push messages through Firebase Cloud Messaging. The package pins the libraries with a checksum for each archive and reviews what they may add, so that no app author has to. The provider, the service that shows a message without the app's activity, the build's checks of the Firebase settings and the tests that hold them together belong to the same behaviour."],
   [196, "Info.plist keys of an app, with the ones Exact writes itself refused by name"],
+  [5, "An app that sets an Info.plist key without a native module gets a release record, so an update cannot change the key unnoticed"],
 ]
 
 [[piece]]
