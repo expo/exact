@@ -46,6 +46,7 @@ pub(crate) fn prop_syntax(name: &str, prop: PropId) -> PropSyntax {
         PropId::ReturnPresses => PropSyntax::Words(&["descendants", "none", "default"], "`-exact-return-presses` takes \"descendants\" or \"none\" on a container, or \"default\" on one alert or header button"),
         PropId::ButtonRole => PropSyntax::Words(&["close", "cancel", "confirm"], "`-exact-button-role` takes \"close\", \"cancel\" or \"confirm\""),
         PropId::Severity => PropSyntax::Words(&["critical"], "`-exact-severity` takes \"critical\""),
+        PropId::TransferEffect => PropSyntax::Words(&["copy", "move"], "`effectAllowed` takes \"copy\" (the default) or \"move\""),
         PropId::SearchBarPlacement => PropSyntax::Words(&["automatic", "stacked"], "`searchBarPlacement` takes \"stacked\" (the field has a row of its own below the title) or \"automatic\" (the default)"),
         PropId::SearchScopeActivation => PropSyntax::Words(&["text-entry"], "`searchScopeActivation` takes \"text-entry\". Without it, the scopes appear with the search"),
         PropId::WritingSuggestions => PropSyntax::Words(&["true", "false"], "`writingsuggestions` takes true or false"),

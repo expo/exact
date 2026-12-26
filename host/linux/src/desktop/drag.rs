@@ -398,7 +398,7 @@ impl Display {
                 return None;
             }
             let (source, lift) = hit.site.source.clone()?;
-            let public = provider::prepare(source.public(), &ui.photos)?;
+            let public = provider::prepare(source.public()?, &ui.photos)?;
             let icon = preview::capture(&root, &widget, point, lift, hit.palette);
             preparing.replace(Some((ui.frame.get(), hit.target, source, icon)));
             Some(public)

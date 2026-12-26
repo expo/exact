@@ -79,7 +79,7 @@ macro_rules! dragged {
             picked!(),
             ",e.shiftKey,e.ctrlKey,e.altKey,e.metaKey,e.clientX,e.clientY,e.types,",
             $items,
-            "]"
+            ",e.dropEffect]"
         )
     };
 }
