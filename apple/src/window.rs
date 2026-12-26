@@ -518,7 +518,11 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
             let replacement = commit.replacement.as_deref();
             parts.extend((replacement.unwrap_or("").chars()).map(|c| (97, u32::from(c))));
             parts.push((98, replacement.is_some().into()));
-            fixed(90..=96, node, &[mount, edits, start, end, ticket[0], ticket[1]])
+            fixed(
+                90..=96,
+                node,
+                &[mount, edits, start, end, ticket[0], ticket[1]],
+            )
         }
         HostCommand::ReplaceText(node, edit) => {
             parts.reserve(usize::from(edit.range.is_some()) * 2 + edit.text.chars().count() + 1);

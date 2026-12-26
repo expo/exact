@@ -1,6 +1,7 @@
 //! `commitTextRange` on its way to the field's editor and back (LLP 1258.001 D3.2).
 use super::*;
 
+#[cfg(exact_native)]
 const STATUSES: [&str; 6] = [
     "applied",
     "current",
@@ -46,12 +47,14 @@ impl RangeCommit {
 }
 
 /// The `TextRange` an action receives.
+#[cfg(exact_native)]
 pub(super) fn range(offsets: [u32; 2], text: &str) -> Value {
     let [start, end] = offsets.map(|offset| Value::Number(offset.into()));
     Value::record(vec![start, end, Value::str(text)])
 }
 
 /// The host's `start end #text`.
+#[cfg(exact_native)]
 pub(super) fn parse(words: &str) -> Option<Value> {
     let mut words = words.split(' ');
     let mut offset = || words.next()?.parse().ok();
@@ -60,6 +63,7 @@ pub(super) fn parse(words: &str) -> Option<Value> {
 }
 
 /// The host's `status` or `status start end #text` as a `RangeResult`.
+#[cfg(exact_native)]
 fn result(answer: &str) -> Option<Value> {
     let (status, range) = match answer.split_once(' ') {
         Some((status, range)) => (status, Value::some(parse(range)?)),
@@ -93,6 +97,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Settle the mutation whose commit the host has answered.
+    #[cfg(exact_native)]
     pub(super) fn finish_range_commit(
         &mut self,
         ticket: u64,

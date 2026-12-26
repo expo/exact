@@ -439,8 +439,8 @@ final class FieldChecks {
           field, editMenuForCharactersIn: range, suggestedActions: system)
       }
     } else {
-      menu = host!.textView(
-        input as! UITextView, editMenuForTextIn: range, suggestedActions: system)
+      let area = input as! UITextView
+      menu = area.delegate?.textView?(area, editMenuForTextIn: range, suggestedActions: system)
     }
     return menu?.children ?? []
   }
