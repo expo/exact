@@ -784,12 +784,17 @@ for (const engine of ['chromium', 'firefox']) test(engine + ' returns a released
   state count = 0
   action move(to: number):
     place = to
+  state kept = 160
   action other:
     count = count + 1
+  action drop(vx: number, vy: number, e: PanEvent):
+    kept = kept + e.dx
   view:
     column:
       box width=56 height=56 gesture="pan(x)" translate=\`\${place}px 0px\`
+      box width=56 height=56 gesture="pan(x)" translate=\`\${kept}px 0px\` panrelease=drop testId="kept"
       button "Near" press=move(40)
+      button "Held" press=move(90)
       button "Far" press=move(160)
       button "Other" press=other
       text \`\${count} others\`
@@ -797,7 +802,7 @@ for (const engine of ['chromium', 'firefox']) test(engine + ' returns a released
     const left = () => box.evaluate(el => el.getBoundingClientRect().x);
     // The mouse holds the box, so a script presses the buttons.
     const press = name => page.getByRole('button', {name}).evaluate(el => el.click());
-    const drag = async (from, edit, to) => {
+    const drag = async (from, edit, to, springs = 1) => {
       await page.mouse.move(from + 20, 20);
       await page.mouse.down();
       // The pan counts from the first move.
@@ -807,7 +812,8 @@ for (const engine of ['chromium', 'firefox']) test(engine + ' returns a released
       if (edit) await press(edit);
       expect(await left()).toBe(from + 50);
       await page.mouse.up();
-      expect(await box.evaluate(el => el.getAnimations().length)).toBe(1);
+      if (springs) expect(await box.evaluate(el => el.getAnimations().length)).toBe(1);
+      else expect(await left()).toBe(to);
       await box.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
       expect(await left()).toBe(to);
       await press('Other');
@@ -818,12 +824,53 @@ for (const engine of ['chromium', 'firefox']) test(engine + ' returns a released
     await press('Near');
     await drag(40, null, 40);
     await drag(40, 'Far', 160);
-    // The style names the very place where the finger holds the box.
-    await press('Near');
-    await press('Far');
     await drag(160, 'Near', 40);
-    expect(await page.getByText('4 others').count()).toBe(1);
+    // The style names the very place where the mouse holds the box.
+    await drag(40, 'Held', 90, 0);
+    await page.emulateMedia({reducedMotion: 'reduce'});
+    await drag(90, null, 90, 0);
+    await page.emulateMedia({reducedMotion: 'no-preference'});
+    expect(await page.getByText('6 others').count()).toBe(1);
+    // The release action writes the place where the mouse lets go.
+    const kept = page.getByTestId('kept');
+    await page.mouse.move(180, 76);
+    await page.mouse.down();
+    await page.mouse.move(200, 76);
+    await page.mouse.move(250, 76);
+    await page.mouse.up();
+    expect(await kept.evaluate(el => [el.getBoundingClientRect().x, el.getAnimations().length])).toEqual([210, 0]);
   }, engine);
+}, 60000);
+
+test('a page update leaves the height that a finger holds', async () => {
+  // The second finger ends the pan alone. The style has the touch-action that the gestures need.
+  await withPhoto(`component App:
+  state wide = 200
+  action widen:
+    wide = wide + 10
+  view:
+    column:
+      box width=\`\${wide}px\` height=100 touch-action="none" gesture="pan(x); height-drag(min=0, max=400, detents=60 400); pinch(min-delta=0); simultaneous(0,1); simultaneous(1,2); exclusive(2,0)"
+      button "Wider" press=widen
+`, async (page, box) => {
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, ...at) => cdp.send('Input.dispatchTouchEvent', {
+      type, touchPoints: at.map(([x, y], id) => ({id, x, y})),
+    });
+    const place = () => box.evaluate(el => [el.offsetWidth, el.offsetHeight, el.getBoundingClientRect().x]);
+    const widen = () => page.getByRole('button', {name: 'Wider'}).evaluate(el => el.click());
+    await touch('touchStart', [80, 30]);
+    for (const at of [[90, 40], [100, 60]]) await touch('touchMove', at);
+    expect(await place()).toEqual([200, 80, 10]);
+    await widen();
+    expect(await place()).toEqual([210, 80, 10]);
+    await touch('touchStart', [100, 60], [150, 60]);
+    for (const width of [220, 230]) {
+      await widen();
+      expect(await place()).toEqual([width, 80, 0]);
+    }
+    await touch('touchEnd');
+  });
 }, 60000);
 
 const pan = ' gesture="pan" panrelease=pan', tap = ' gesture="tap(taps=2)" dblclick=tap';

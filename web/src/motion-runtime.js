@@ -447,7 +447,8 @@ export async function engine({
               /*}else{*//*}surface*/
               api.animate?.({ op: 'animate', id: ev.node, property: ev.property, delay: 0, duration: 0, values: [] });
             } else if (targetEl && (ev.kind === 'ended' || ev.kind === 'cancelled')) {
-              /*surface{*/targetEl.$live = undefined;/*}else{*//*}surface*/
+              /*surface{*/for (const p in targetEl.$live) if (targetEl.$live[p][0] === ev.programId) delete targetEl.$live[p];
+              /*}else{*//*}surface*/
               if (ev.property === 'translate' && w.m_gp_translate_target(ev.node)) {
                 applyLiveProp(targetEl, ev.property, [0, 1, 2, 3].map(i => w.m_scratch(i)));
               } else if (ev.committedTarget) {
@@ -459,7 +460,7 @@ export async function engine({
             /*}else{*//*}haptic*/onEvent?.(ev, { ancestorScrollAxes });
           } else if (ev.type === 'present') {
             if (targetEl) applyLiveProp(targetEl, ev.property, ev.value);
-            /*surface{*/if (targetEl) (targetEl.$live ??= {})[ev.property] = ev.value;/*}else{*//*}surface*/
+            /*surface{*/if (targetEl) (targetEl.$live ??= {})[ev.property] = [ev.programId, targetEl.style[ev.property]];/*}else{*//*}surface*/
             /*rules{*/const rule = rules.get(ev.node)?.get(ev.programId);
             /*knee{*/// The release can be the first sample past the knee. Its click can land outside the element.
             if (sample?.isTrusted && targetEl && rule?.takesPress && rule.sides.some(side => side * ev.value[0] >= rule.knee)) {
@@ -625,15 +626,19 @@ export async function engine({
     restyle(el) {
       const {style, $touchAction: own, $live: live} = el;
       if (own === undefined) return;
-      const written = style.touchAction !== own;
+      let written = style.touchAction !== own, held;
       if (written) style.touchAction = own;
-      // The browser can round a number, so compare the place as the browser spells it. During a
-      // drag the page can write the very place where the finger is.
-      if (style.translate === el.$translate && !(written && live)) return;
-      el.$translate = style.translate;
+      // The browser can round a number, so compare each value as the browser spells it.
+      for (const prop in live) {
+        held = true;
+        written ||= style[prop] !== live[prop][1];
+      }
+      // During a drag the page can write the very place where the finger is.
+      if (style.translate === el.$translate && !(written && held)) return;
       // The page plays its own transitions. The engine only ends a return to the old place.
       observe(viewId(el), transformValues(el), 'environment');
-      for (const prop in live) applyLiveProp(el, prop, live[prop]);
+      for (const prop in live) style[prop] = live[prop][1];
+      el.$translate = style.translate;
       applyBatch(lower());
     },
     /*}else{*//*}surface*/
