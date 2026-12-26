@@ -62,7 +62,7 @@ pub use exact_core_data::{
 };
 pub use exact_core_eval::{untyped, ReadSite, Trap};
 #[cfg(not(exact_core_no_std))]
-pub use paint::parse_keyframe_animation;
+pub use paint::{named_animations, parse_keyframe_animation};
 mod field;
 pub mod icons;
 pub use field::style_refusal;
@@ -798,7 +798,7 @@ impl Links {
             }
             support::lookup_for(key, uikit, host)
                 .filter(|rule| {
-                    (canvas_styles || !matches!(key, "style.rotate" | "style.rotate_axis" | "style.background_image" | "style.layout_transition"))
+                    (canvas_styles || host == AdmissionHost::Gtk && matches!(key, "style.rotate" | "style.rotate_axis") || !matches!(key, "style.rotate" | "style.rotate_axis" | "style.background_image" | "style.layout_transition"))
                         && (!matches!(rule, Lower::Style(exact_core::style_ir::StylePropId::WRITING_MODE)) || self.native.is_some_and(|n| n.vertical_text))
                         // A terminal cell has one size.
                         && (!cfg!(exact_text_fit) || !terminal || key != "style.fit")

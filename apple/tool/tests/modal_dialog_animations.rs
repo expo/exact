@@ -580,9 +580,9 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
     let modal_cancel_seed =
         build_modal_seed("modal-cancel-seed", &modal_path, &modal_cancel_seed_src)?;
 
-    // W1 seed 3: dropping applyModalBackGuardsHook in presentWaitingModals MUST fail retry_back_guards.
+    // W1 seed 3: dropping applyBackGuards in presentWaitingModals MUST fail retry_back_guards.
     let modal_guard_seed_src =
-        nav_src.replacen("    applyModalBackGuardsHook(self, desired)\n", "", 1);
+        nav_src.replacen("applyBackGuards(desired.flatMap(\\.entries))", "", 1);
     assert_ne!(modal_guard_seed_src, nav_src);
     let modal_guard_seed = build_modal_seed("modal-guard-seed", &nav_path, &modal_guard_seed_src)?;
 
@@ -777,8 +777,8 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
     );
     assert_ne!(dialog_race_s1, dialogs_src, "W1 seed 6 close anchor missed");
     let dialog_race_s2 = dialog_race_s1.replacen(
-        "      if pendingShows[i.target] != nil {\n        removePendingShow(i.target)\n      } else if controllers[i.target].map(isRetiring) == true\n        || presented[i.target] == nil\n      {",
-        "      if controllers[i.target]?.presentingViewController == nil {",
+        "      if pendingShows[i.target] != nil {\n        removePendingShow(i.target)\n      } else if stands(i.target) {\n        close(i.target)\n      } else {\n        show(i.target, invoker: id)\n      }",
+        "      if controllers[i.target]?.presentingViewController == nil {\n        show(i.target, invoker: id)\n      } else {\n        close(i.target)\n      }",
         1,
     );
     assert_ne!(
@@ -786,7 +786,7 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
         "W1 seed 6 toggle anchor missed"
     );
     let dialog_race_seed_src = dialog_race_s2.replacen(
-        "          guard presented[node] == nil || controllers[node].map(isRetiring) == true else {\n            continue\n          }\n          if code == 1 && !beforeModal(node) { return true }\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else {\n          removePendingShow(node)\n          if presented[node] != nil, controllers[node].map(isRetiring) != true {\n            close(node, timing: .afterPostedTurn)\n          }\n        }",
+        "          if stands(node) { continue }\n          if code == 1 && !beforeModal(node) { return true }\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else {\n          removePendingShow(node)\n          if stands(node) { close(node, timing: .afterPostedTurn) }\n        }",
         "          guard presented[node] == nil else { continue }\n          if code == 1 && !beforeModal(node) { return true }\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else if presented[node] != nil, controllers[node]?.isBeingDismissed != true {\n          close(node, timing: .afterPostedTurn)\n        }",
         1,
     );

@@ -623,6 +623,18 @@ impl<
         self.stale = true;
     }
 
+    /// Answer `prefers-reduced-motion` in the app's styles.
+    pub fn reduce_motion(&mut self, reduced: bool) -> Result<(), String> {
+        let preferences = self.engine.viewport_sample().preferences;
+        if (preferences & 1 != 0) == reduced {
+            return Ok(());
+        }
+        self.engine
+            .resize_preferences(preferences & !1 | u32::from(reduced));
+        self.stale = true;
+        self.settle()
+    }
+
     /// Run every turn that is ready, answer the calls and the HTTP work they release, do
     /// what their actions ask of the host, and apply the revision they publish, which is
     /// acknowledged when its frame is presented ([`Host::present`]). This is the one place

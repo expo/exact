@@ -22,6 +22,8 @@ mod live;
 mod menus;
 #[path = "desktop/metadata.rs"]
 mod metadata;
+#[path = "desktop/moving_boxes.rs"]
+mod moving_boxes;
 
 #[path = "desktop/reader.rs"]
 mod reader;

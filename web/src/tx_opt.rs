@@ -508,7 +508,7 @@ let routeHref=r=>{{{external}if(typeof r!='string'||/\\p{{Cc}}/u.test(r)||(r=r.r
 const current=()=>record??=readRecord();\
 function readRecord(){{const s=historyEntry().getState();if(!s)return {{}};if(typeof s.scope==='string'&&s.scope.startsWith(scopeKey))return s;const {{scope,router,visitState,focus,focusVisit,focusFrame,scroll,kept,at,left,...host}}=s;return host;}}\
 const routeAddress=()=>location.pathname+location.search;{open}\
-const start=current(),routeScope=start.scope||scopeKey+crypto.randomUUID();\
+const start=current(),routeScope=start.scope||scopeKey+Math.random();\
 let nav={TX_COLD_NAV_MARK};\
 if(start.router?.stack?.at(-1)?.[2]===routeAddress())nav={restore_router};\
 if(start.scope){{const at=historyEntry().index;for(const e of navigation.entries()){{const s=e.index===at?start:e.getState();const next=s?.router?.next;if(s?.scope===routeScope&&next>nav.next)nav.next=next;}}}}\
@@ -759,12 +759,11 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
           if(r.contains(node))trace(node);
           return path;
         }
-        const publication=routeScope.slice(0,-36);
         let left=r._left;
         r._left=false;
         if(left){
           const {key,node}=left;
-          left={key,publication,at:Date.now(),focus:routeTrace(node),focusVisit:routeTop()[0]",
+          left={key,publication:scopeKey,at:Date.now(),focus:routeTrace(node),focusVisit:routeTop()[0]",
     );
     tail_part.patch("focus=routePath(node)", "focus=routeTrace(node)")?;
     // Back can recreate a visit with a new ID. Its frame identifies which key to update.
@@ -812,7 +811,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         "let node=routeNode(record.focus",
         &format!(
             "const key=historyEntry().key,\
-from=left?.key===key?left:navigation.entries().map(e=>e.getState()?.left).filter(l=>l?.key===key&&l.publication===publication&&!(l.at<=record.at)).sort((a,b)=>b.at-a.at)[0];\
+from=left?.key===key?left:navigation.entries().map(e=>e.getState()?.left).filter(l=>l?.key===key&&l.publication===scopeKey&&!(l.at<=record.at)).sort((a,b)=>b.at-a.at)[0];\
 if(from){{const {{focus,focusVisit,focusFrame{scroll}}}=from;if(from===left)left=null;\
 {save}({{focus,focusVisit,focusFrame{scroll}}});record={read};}}\
 let node=routeNode(record.focus"

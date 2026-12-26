@@ -31,23 +31,21 @@ class SnapScroll: SnapScrollBase {
   }
   view.snapSettle = nil
   view.snapDragOrigin = origin
-  #if !os(tvOS)
-    let id = UInt32(clamping: scroll.tag)
-    let inset = scroll.adjustedContentInset
-    var pages = false
-    if let scene = host.snapshot, let port: ExactSceneSnapPort = scene.row(id, .snapport),
-      inset.left == 0, inset.right == 0, scroll.maximumZoomScale == 1,
-      scroll.contentSize.height + inset.top + inset.bottom <= scroll.bounds.height + 0.5
-    {
-      let credit = reorderCredit(host, id)
-      pages =
-        credit.left == 0 && credit.right == 0
-        && scene.snapAreas.pagesByWidth(
-          id, port, origin: scrollBorder(scroll), width: scroll.bounds.width,
-          content: scroll.contentSize.width)
-    }
-    if pages != scroll.isPagingEnabled { scroll.isPagingEnabled = pages }
-  #endif
+  let id = UInt32(clamping: scroll.tag)
+  let inset = scroll.adjustedContentInset
+  var pages = false
+  if let scene = host.snapshot, let port: ExactSceneSnapPort = scene.row(id, .snapport),
+    inset.left == 0, inset.right == 0, scroll.maximumZoomScale == 1,
+    scroll.contentSize.height + inset.top + inset.bottom <= scroll.bounds.height + 0.5
+  {
+    let credit = reorderCredit(host, id)
+    pages =
+      credit.left == 0 && credit.right == 0
+      && scene.snapAreas.pagesByWidth(
+        id, port, origin: scrollBorder(scroll), width: scroll.bounds.width,
+        content: scroll.contentSize.width)
+  }
+  if pages != scroll.isPagingEnabled { scroll.isPagingEnabled = pages }
 }
 
 /// The side to which a release flicks, or 0. A finger that turned back flicks to the stop behind the
@@ -92,9 +90,7 @@ extension SessionView {
     }
     // UIKit projects from the interrupted destination. A second clamp
     // from the fractional drag origin would consume the previous page twice.
-    #if !os(tvOS)
-      guard !scroll.isPagingEnabled else { return }
-    #endif
+    guard !scroll.isPagingEnabled else { return }
     let size = scroll.bounds.size
     let inset = scroll.adjustedContentInset
     let credit = reorderCredit(self, id)

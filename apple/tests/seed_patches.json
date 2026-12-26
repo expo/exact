@@ -1118,8 +1118,8 @@
         "presents-dialog-twice"
       ],
       "infrastructure": false,
-      "find": "          guard presented[node] == nil || controllers[node].map(isRetiring) == true else {\n            continue\n          }\n          if code == 1 && !beforeModal(node) { return true }\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else {\n          removePendingShow(node)\n          if presented[node] != nil, controllers[node].map(isRetiring) != true {\n            close(node, timing: .afterPostedTurn)\n          }\n",
-      "replace": "          guard presented[node] == nil || controllers[node].map(isRetiring) == true else {\n            continue\n          }\n          if code == 1 && !beforeModal(node) { return true }\n          #if DEVELOPMENT\n            if host?.seeded(\"presents-dialog-twice\") == true { duplicateAfterPresentation = node }\n          #endif\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else {\n          removePendingShow(node)\n          if presented[node] != nil, controllers[node].map(isRetiring) != true {\n            #if DEVELOPMENT\n              if host?.seeded(\"ignores-dialog-close\") == true { continue }\n            #endif\n            close(node, timing: .afterPostedTurn)\n          }\n"
+      "find": "          if stands(node) { continue }\n          if code == 1 && !beforeModal(node) { return true }\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else {\n          removePendingShow(node)\n          if stands(node) { close(node, timing: .afterPostedTurn) }\n",
+      "replace": "          if stands(node) { continue }\n          if code == 1 && !beforeModal(node) { return true }\n          #if DEVELOPMENT\n            if host?.seeded(\"presents-dialog-twice\") == true { duplicateAfterPresentation = node }\n          #endif\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else {\n          removePendingShow(node)\n          if stands(node) {\n            #if DEVELOPMENT\n              if host?.seeded(\"ignores-dialog-close\") == true { continue }\n            #endif\n            close(node, timing: .afterPostedTurn)\n          }\n"
     },
     {
       "file": "Dialogs.swift",
@@ -2145,8 +2145,8 @@
         "measure-caltrain-home-hidden-bar"
       ],
       "infrastructure": false,
-      "find": "          let chrome =\n            cover || usesOwnerViewport(self)\n            ? 0 : nav.navigationBar.frame.maxY + bottom\n",
-      "replace": "          let chrome =\n            (cover || usesOwnerViewport(self)) && !seeded(\"measure-caltrain-home-hidden-bar\")\n            ? 0 : nav.navigationBar.frame.maxY + bottom\n"
+      "find": "          if cover || usesOwnerViewport(self) { chrome = 0 }\n",
+      "replace": "          if cover || usesOwnerViewport(self), !seeded(\"measure-caltrain-home-hidden-bar\") {\n            chrome = 0\n          }\n"
     },
     {
       "file": "Navigation.swift",
@@ -2175,8 +2175,8 @@
         "root-paint-lifts-scroll"
       ],
       "infrastructure": false,
-      "find": "            var ancestors = Set<UInt32>()\n            var at = Int64(destination?.view.tag ?? 0)\n            while at >= 0 {\n              let id = UInt32(at)\n              ancestors.insert(id)\n              at = navigationParent(snapshot, id)\n              guard at >= 0, backing == nil,\n                let view = views[UInt32(at)],\n                layers[UInt32(at)] != nil || view.layer.backgroundColor != nil,\n                !view.isDescendant(of: nav.view),\n                view.convert(view.bounds, to: target).contains(placed?.1 ?? bounds),\n                target.isDescendant(of: view) || view.isDescendant(of: target)\n              else { continue }\n              backing = view\n              if view.isDescendant(of: target) {\n                target = view\n              }\n",
-      "replace": "            var ancestors = Set<UInt32>()\n            for _ in 0..<(seeded(\"root-paint-excess-work\") ? 16 : 1) {\n              var at = Int64(destination?.view.tag ?? 0)\n              while at >= 0 {\n                let id = UInt32(at)\n                ancestors.insert(id)\n                at = navigationParent(snapshot, id)\n                guard at >= 0, backing == nil,\n                  !seeded(\"lifts-stack-outside-wrapper\"),\n                  let view = views[UInt32(at)],\n                  layers[UInt32(at)] != nil || view.layer.backgroundColor != nil,\n                  !view.isDescendant(of: nav.view),\n                  view.convert(view.bounds, to: target).contains(placed?.1 ?? bounds),\n                  target.isDescendant(of: view) || view.isDescendant(of: target)\n                else { continue }\n                backing = view\n                if !seeded(\"root-paint-in-front\")\n                  && (view.isDescendant(of: target) || seeded(\"root-paint-lifts-scroll\"))\n                {\n                  target = view\n                }\n              }\n"
+      "find": "            var ancestors = Set<UInt32>()\n            var at = Int64(destination?.view.tag ?? 0)\n            while at >= 0 {\n              let id = UInt32(at)\n              ancestors.insert(id)\n              #if DEVELOPMENT\n                let walks = argument(\"--navigation-walk\") != nil\n                if walks { operationWork[\"root-ancestors\", default: 0] += 1 }\n              #endif\n              at = snapshot.parent(id)\n              guard at >= 0, backing == nil,\n                let view = views[UInt32(at)],\n                layers[UInt32(at)] != nil || view.layer.backgroundColor != nil,\n                !view.isDescendant(of: nav.view),\n                view.convert(view.bounds, to: target).contains(placed?.1 ?? bounds),\n                target.isDescendant(of: view) || view.isDescendant(of: target)\n              else { continue }\n              backing = view\n              if view.isDescendant(of: target) {\n                target = view\n              }\n",
+      "replace": "            var ancestors = Set<UInt32>()\n            for _ in 0..<(seeded(\"root-paint-excess-work\") ? 16 : 1) {\n              var at = Int64(destination?.view.tag ?? 0)\n              while at >= 0 {\n                let id = UInt32(at)\n                ancestors.insert(id)\n                #if DEVELOPMENT\n                  let walks = argument(\"--navigation-walk\") != nil\n                  if walks { operationWork[\"root-ancestors\", default: 0] += 1 }\n                #endif\n                at = snapshot.parent(id)\n                guard at >= 0, backing == nil,\n                  !seeded(\"lifts-stack-outside-wrapper\"),\n                  let view = views[UInt32(at)],\n                  layers[UInt32(at)] != nil || view.layer.backgroundColor != nil,\n                  !view.isDescendant(of: nav.view),\n                  view.convert(view.bounds, to: target).contains(placed?.1 ?? bounds),\n                  target.isDescendant(of: view) || view.isDescendant(of: target)\n                else { continue }\n                backing = view\n                if !seeded(\"root-paint-in-front\")\n                  && (view.isDescendant(of: target) || seeded(\"root-paint-lifts-scroll\"))\n                {\n                  target = view\n                }\n              }\n"
     },
     {
       "file": "Navigation.swift",
@@ -2306,8 +2306,8 @@
         "css-snap"
       ],
       "infrastructure": false,
-      "find": "      guard !scroll.isPagingEnabled else { return }\n",
-      "replace": "      guard !scroll.isPagingEnabled || seeded(\"css-snap\") else { return }\n"
+      "find": "    guard !scroll.isPagingEnabled else { return }\n",
+      "replace": "    guard !scroll.isPagingEnabled || seeded(\"css-snap\") else { return }\n"
     },
     {
       "file": "Snap.swift",

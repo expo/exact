@@ -352,3 +352,82 @@ fn seeded_the_page_follows_the_caret_and_not_a_write_of_the_apps_own() -> Result
     let page = PAGE.replace("NOTE", &rows);
     packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), &page, check)
 }
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_a_closed_section_keeps_the_selection_and_undo_of_its_field() -> Result<()> {
+    const PAGE: &str = r#"component App:
+  state noted = false
+  state note = ""
+  state turns = 0
+  action changed(e: ToggleEvent):
+    noted = e.newState == "open"
+    turns = turns + 1
+  view:
+    column gap=8 align-items="start":
+      details open=noted toggle=changed:
+        summary "Add note"
+        textarea bind=note aria-label="Note" width=200 height=60
+      text `${turns} turns`
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open_dev(desktop, program)?;
+        let section: IUIAutomationExpandCollapsePattern =
+            window.pattern("Add note", UIA_ExpandCollapsePatternId);
+        let opened = |state| {
+            until("the section", || {
+                (section.CurrentExpandCollapseState().ok()? == state).then_some(())
+            })
+        };
+        opened(ExpandCollapseState_Collapsed);
+        assert!(window.find("Note").is_none());
+        section.Expand()?;
+        opened(ExpandCollapseState_Expanded);
+        let editor = focus(&window)?;
+        for letter in *b"oats" {
+            PostMessageW(Some(editor), WM_CHAR, WPARAM(letter.into()), LPARAM(1))?;
+        }
+        let holds = |text: &str| {
+            until("the text", || {
+                let note = window.find("Note")?;
+                let note: IUIAutomationValuePattern =
+                    note.GetCurrentPatternAs(UIA_ValuePatternId).ok()?;
+                (note.CurrentValue().ok()?.to_string() == text).then_some(())
+            })
+        };
+        holds("oats");
+        let text = |editor| {
+            let element = window.client.ElementFromHandle(editor)?;
+            element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+        };
+        let part = text(editor)?.DocumentRange()?;
+        part.FindText(&"at".into(), false, false)?.Select()?;
+
+        // The editor leaves with its section, and the window has the keyboard again.
+        section.Collapse()?;
+        opened(ExpandCollapseState_Collapsed);
+        until("the editor to close", || {
+            (!IsWindow(Some(editor)).as_bool()).then_some(())
+        });
+        until("the window to take the keys", || keyboard(&window));
+        window.shows("2 turns");
+
+        // The summary has the focus, so a held key opens the section, and does so once.
+        for held in [0, 1, 1, 1] {
+            let bits = LPARAM(1 | held << 30);
+            PostMessageW(Some(window.hwnd), WM_KEYDOWN, WPARAM(0x0d), bits)?;
+        }
+        opened(ExpandCollapseState_Expanded);
+        holds("oats");
+        assert!(FindWindowExW(Some(window.hwnd), None, None, None).is_err());
+
+        let editor = focus(&window)?;
+        let selected = text(editor)?.GetSelection()?.GetElement(0)?.GetText(-1)?;
+        assert_eq!(selected.to_string(), "at");
+        PostMessageW(Some(editor), WM_UNDO, WPARAM(0), LPARAM(0))?;
+        holds("");
+        window.shows("3 turns");
+        window.close()
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}

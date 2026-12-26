@@ -40,7 +40,7 @@ pub fn viewport_seeds(
             "sampleSheetPresenter(self)",
             "viewport sampled an inactive or unchanged sheet",
         ),
-        ("split_bar_origin", "frameY = y.frameY", "frameY = x.frameY", "moving below the bar lost the reader"),
+        ("split_bar_origin", "self = y\n", "self = y; frameY = x.frameY\n", "moving below the bar lost the reader"),
         ("wrong_bar_move", "abs(released - moved) < scroll.halfPixel", "true", "a partial bar move changed the reader"),
         ("lost_bar_offset", "shift.y = released", "shift.y = 0", "moving below the bar lost the reader"),
         ("stationary_list", "moved > 0, ", "", "a fractional inset moved a stationary list"),
@@ -82,8 +82,8 @@ pub fn viewport_seeds(
         ),
         (
             "window_edge",
-            "top = y.top",
-            "top = false",
+            "self = y\n",
+            "self = y; top = false\n",
             "window padding lost the first row",
         ),
         (

@@ -204,85 +204,6 @@ pub(crate) fn omit_native_hatch_props(plan: &mut exact_plan::Plan) {
     }
 }
 
-fn image_refusal(plan: &Plan, site: usize, decorative: Option<bool>) -> Option<Diagnostic> {
-    use crate::diagnostic::INPUT;
-    use crate::projection::props;
-    use exact_kernel_style::PropId::*;
-
-    if let Some(label) = props::binding(plan, site, AccessibilityLabel) {
-        let text = crate::plan::literal_string(plan, label.expr)?;
-        if !text.is_empty() {
-            return text.trim().is_empty().then(|| refusal(
-                INPUT,
-                "This image alternative contains only whitespace",
-                r#"Describe the image or remove the whitespace to write `alt=""` for decoration"#,
-            ));
-        }
-        let conflict = if props::has_prop(plan, site, TabIndex) {
-            "tabindex"
-        } else if props::direct(plan, site, AccessibilityRole) == Some("img") {
-            "role"
-        } else if props::hidden(plan, site) == Some(false) {
-            "aria-hidden"
-        } else {
-            return None;
-        };
-        return Some(refusal(
-            INPUT,
-            format!("An empty image alternative conflicts with `{conflict}`"),
-            format!(
-                "Remove `{conflict}` for decoration or describe the image with a nonempty `alt`"
-            ),
-        ));
-    }
-    let labelled = props::binding(plan, site, AccessibilityLabelledBy).is_some_and(|b| {
-        crate::plan::literal_string(plan, b.expr).is_none_or(|s| !s.trim().is_empty())
-    });
-    if labelled
-        || props::hidden(plan, site) == Some(true)
-        || props::artwork::decorative(plan, site, decorative)
-    {
-        return None;
-    }
-    Some(refusal(
-        INPUT,
-        "This image has no text alternative",
-        r#"Describe the image with `alt="…"` or mark it as decorative with `alt=""`"#,
-    ))
-}
-
-pub(crate) fn images(
-    plan: &Plan,
-    map: &contract::SourceMap,
-    app: &Path,
-    census: &mut crate::census::Census,
-) {
-    let mut images = std::collections::BTreeMap::new();
-    for &site in &census.image_sites {
-        let decorative = census.decorative_images.get(&site).copied();
-        let Some(issue) = image_refusal(plan, site, decorative) else {
-            continue;
-        };
-        let (_, finding) = images
-            .entry((map.node(site), issue.message.clone()))
-            .or_insert((site, issue));
-        for call in map.node_calls(plan, site) {
-            let Ok(range) = provenance::span(map, call, app) else {
-                continue;
-            };
-            if !finding.related.iter().any(|r| r.range == range) {
-                finding.related.push(exact_diag::Related {
-                    range,
-                    note: "This call includes the image".into(),
-                });
-            }
-        }
-    }
-    for (site, finding) in images.into_values() {
-        census.record_refusal(format!("node:{site}"), finding);
-    }
-}
-
 fn can_paint_progressive_blur(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     use exact_kernel_style::PropId;
     let Some(material) = crate::plan::first_prop(plan, node, PropId::BackgroundMaterial) else {
@@ -312,11 +233,7 @@ fn authored_nodes(
     use crate::plan::{first_prop, scalar_literal};
     use crate::projection::props;
     use exact_kernel_style::{NodeType, PropId};
-    let mut unnamed = std::collections::BTreeSet::new();
     for (site, node) in plan.view_nodes() {
-        if node.node_type == exact_kernel_style::NodeType::Image as u8 {
-            census.image_sites.push(site);
-        }
         if node.node_type == NodeType::TextInput as u8 {
             if let Err(why) = props::password_type(plan, site) {
                 let mut diagnostic = refusal(
@@ -352,21 +269,6 @@ fn authored_nodes(
             );
             diagnostic.range = provenance::range(map, site, app).ok();
             census.record_refusal(format!("node:{site}"), diagnostic);
-        }
-        if props::dialog(plan, &node)
-            && !props::dialog_named(plan, site)
-            && map
-                .node(site)
-                .is_none_or(|location| unnamed.insert(location))
-        {
-            census.record_refusal(
-                format!("node:{site}"),
-                refusal(
-                    crate::diagnostic::INPUT,
-                    "This dialog has no accessible name. A heading alone does not name the dialog.",
-                    r#"Give the heading id="dialog-title" and the dialog aria-labelledby="dialog-title", or set aria-label on the dialog"#,
-                ),
-            );
         }
         for index in node.bindings.iter() {
             let binding = plan.binding(index);

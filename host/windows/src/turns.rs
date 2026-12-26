@@ -290,6 +290,7 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
     #[cfg(not(feature = "shell"))]
     let still = true;
     loop {
+        host.leave_closed();
         #[cfg(feature = "forms")]
         if C::FORMS {
             if let Some(v) = view.as_deref_mut() {
