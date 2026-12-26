@@ -162,11 +162,12 @@ private class NearbySearch(
         val reachable = addresses.filter { it is Inet4Address || !it.isLinkLocalAddress }
         val host = reachable.minByOrNull { if (it is Inet4Address) 0 else 1 } ?: return
         val address = host.hostAddress ?: return
-        val txt = info.attributes.entries.sortedBy { it.key }.mapNotNull { (key, bytes) ->
+        // The entries of this map can be walked, but not copied to sort them.
+        val txt = info.attributes.mapNotNull { (key, bytes) ->
             // A value can be bytes that are no text.
             val value = runCatching { Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes ?: ByteArray(0))) }
             value.getOrNull()?.let { NearbyServiceText(key = key, value = it.toString()) }
-        }
+        }.sortedBy { it.key }
         unseen.remove(name)
         found[name] = NearbyService(
             name = name,

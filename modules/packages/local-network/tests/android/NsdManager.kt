@@ -8,6 +8,16 @@ class NsdServiceInfo(val serviceName: String) {
     var hostAddresses: List<InetAddress> = emptyList()
     var port = 0
     var attributes: Map<String, ByteArray?> = emptyMap()
+        set(values) { field = Walked(values) }
+}
+
+/** Like the system's `ArrayMap`, whose entries refuse to be copied. */
+private class Walked(private val values: Map<String, ByteArray?>) : Map<String, ByteArray?> by values {
+    override val entries = object : java.util.AbstractSet<Map.Entry<String, ByteArray?>>() {
+        override val size get() = values.size
+        override fun iterator() = values.entries.toMutableSet().iterator()
+        override fun toArray(): Array<Any?> = throw UnsupportedOperationException()
+    }
 }
 
 /** The test makes the system's calls itself. */
