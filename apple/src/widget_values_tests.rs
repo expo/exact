@@ -22,16 +22,16 @@ fn read(session: &mut Session, names: &str) -> Result<String, i32> {
 
 #[test]
 fn a_value_waits_for_its_resources_and_is_a_line_for_each_date() {
-    let empty = "{ date: 1, props: { title: \"\", at: none } }";
+    let empty = "Entry(date=1, props=Props(title=\"\", at=none))";
     let long = [empty; 101].join(", ");
     let source = r#"type Props = { title: string, at: number? }
 type Entry = { date: number, props: Props }
 component App:
   state title = "Tea \"1\"\nand 2"
   resource feed = exactFetch("https://example.com/entries.json") as shape Entry[]
-  derive next = [{ date: 2, props: { title: title, at: none } }, { date: 1, props: { title: "", at: some(3) } }]
+  derive next = [Entry(date=2, props=Props(title=title, at=none)), Entry(date=1, props=Props(title="", at=some(3)))]
   derive long = [LONG]
-  derive never = [{ date: 1 / feed.length, props: { title: "", at: none } }]
+  derive never = [Entry(date=1 / feed.length, props=Props(title="", at=none))]
   view:
     text "{feed.length} {next.length} {long.length} {never.length}"
 "#;

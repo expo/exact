@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn a_value_names_the_resources_that_it_reads_through_others() {
-        let source = "type Props = { title: string }\ncomponent App\n  resource zone = exactTime() as shape { now: number }\n  resource other = exactTime() as shape { now: number }\n  state title = \"Tea\"\n  derive hour = zone.now + 1\n  derive next = [{ date: hour, props: { title: title } }]\n  view\n    text \"{hour} {other.now}\"\ncomponent Card\n  props\n    title: string\n  view\n    text title\n";
+        let source = "type Props = { title: string }\ntype Entry = { date: number, props: Props }\ntype Time = { now: number }\ncomponent App\n  resource zone = exactTime() as shape Time\n  resource other = exactTime() as shape Time\n  state title = \"Tea\"\n  derive hour = zone.now + 1\n  derive next = [Entry(date=hour, props=Props(title=title))]\n  view\n    text \"{hour} {other.now}\"\ncomponent Card\n  props\n    title: string\n  view\n    text title\n";
         let manifest = serde_json::json!({
             "app": {"id": "example.card", "name": "Card"},
             "widgets": [{"kind": "card", "families": ["systemSmall"], "component": "Card",

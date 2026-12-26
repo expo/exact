@@ -243,7 +243,7 @@ fn a_widget_is_checked_for_the_iphone_and_other_hosts_name_the_build_that_has_it
     );
     let source = |next: &str, view: &str| {
         let text = format!(
-            "type NextProps = {{ set: string }}\ncomponent Gym\n  state set = \"Set 1\"\n  {next}\n  view\n    text set\ncomponent Next\n  props\n    set: string\n  view\n    {view}\n"
+            "type NextProps = {{ set: string }}\ntype Entry = {{ date: number, props: NextProps }}\ncomponent Gym\n  state set = \"Set 1\"\n  {next}\n  view\n    text set\ncomponent Next\n  props\n    set: string\n  view\n    {view}\n"
         );
         write("app.contract", &text);
     };
@@ -251,7 +251,7 @@ fn a_widget_is_checked_for_the_iphone_and_other_hosts_name_the_build_that_has_it
         let args: Vec<_> = cmd.split_whitespace().map(str::to_string).collect();
         crate::run(&args, app.path()).findings
     };
-    let next = "derive next = [{ date: 0, props: { set: set } }]";
+    let next = "derive next = [Entry(date=0, props=NextProps(set=set))]";
     source(next, "text set");
     let findings = run("check ios --strict");
     assert!(findings.is_empty(), "{findings:?}");
@@ -292,7 +292,7 @@ fn a_widget_is_checked_for_the_iphone_and_other_hosts_name_the_build_that_has_it
     let range = findings[0].range.as_ref().unwrap();
     assert_eq!(
         (range.file.as_str(), range.line),
-        ("app.contract", 12),
+        ("app.contract", 13),
         "{findings:?}"
     );
 }
