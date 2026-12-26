@@ -8,7 +8,7 @@
 //! can hold the rows.
 
 use crate::{fieldset, tags, LowerError};
-use contract_syntax::state::state_of;
+use contract_syntax::state::{child_of, state_of};
 use contract_syntax::{Attr, Expr, Node};
 use exact_kernel_style::NodeType;
 
@@ -22,8 +22,8 @@ const READS: [(&str, &[&str]); 3] = [
     ("active", &["press"]),
 ];
 
-/// The element around a node that has the `press`: its tag and line.
-type Pressed<'a> = Option<(&'a str, u32)>;
+/// The element around a node that has the `press`: its tag, line and component instance.
+type Pressed<'a> = Option<(&'a str, u32, u32)>;
 
 /// Whether the attribute `name` is written as the text `value`.
 fn says(attrs: &[Attr], name: &str, value: &str) -> bool {
@@ -33,27 +33,51 @@ fn says(attrs: &[Attr], name: &str, value: &str) -> bool {
 
 /// What the children of an element have around them. A native button's press restyles no child,
 /// and nothing inside a paragraph or an `svg` can be named.
-fn around<'a>(outer: Pressed<'a>, tag: &'a str, attrs: &[Attr], line: u32) -> Pressed<'a> {
+fn around<'a>(
+    outer: Pressed<'a>,
+    tag: &'a str,
+    attrs: &[Attr],
+    (line, instance): (u32, u32),
+) -> Pressed<'a> {
     let kind = tags::tag(tag).map(|t| t.node_type);
     if !matches!(kind, Some(NodeType::View | NodeType::Pressable)) {
         None
     } else if !attrs.iter().any(|a| a.name == "press") {
         outer
     } else {
-        (tag != "button" || says(attrs, "appearance", "none")).then_some((tag, line))
+        (tag != "button" || says(attrs, "appearance", "none")).then_some((tag, line, instance))
     }
 }
 
-/// Where the rows of a dead `:active` part show, if the press is on an element around the node.
-fn remedy(pressed: Pressed, tag: &str, attrs: &[Attr]) -> Option<String> {
-    let (owner, line) = pressed?;
+/// Whether `#id:` can be written in a state part.
+fn nameable(id: &str) -> bool {
+    id.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        && !contract_syntax::is_reserved(id)
+}
+
+/// Where the rows of a dead `:active` part show, if the press is on an element around the node
+/// that can name it: one written in the same component. A `#name:` block takes only literal
+/// rows, and no other name.
+fn remedy(pressed: Pressed, tag: &str, attrs: &[Attr], instance: u32) -> Option<String> {
+    let (owner, line, _) = pressed.filter(|(.., owner)| *owner == instance)?;
     let kind = tags::tag(tag)?.node_type;
-    if !matches!(kind, NodeType::View | NodeType::Text) {
+    let named = matches!(
+        kind,
+        NodeType::View | NodeType::Text | NodeType::Image | NodeType::Svg
+    );
+    let literal = |a: &Attr| matches!(a.value, Expr::Str(..) | Expr::Number(..) | Expr::Bool(..));
+    let mut rows = attrs
+        .iter()
+        .filter(|a| state_of(&a.name).is_some_and(|(state, _)| state == "active"));
+    if !named || !rows.all(|a| literal(a) && child_of(&a.name).is_none()) {
         return None;
     }
     let id = attrs.iter().find(|a| a.name == "id").map(|a| &a.value);
     let place = match id {
-        Some(Expr::Str(id, _)) => format!("put them under `#{id}:` in its `:active:` block"),
+        Some(Expr::Str(id, _)) if nameable(id) => format!("put them under `#{id}:` in its `:active:` block"),
         Some(_) => return None,
         None => format!("name this element, as `{tag}#name`, and put them under `#name:` in the other's `:active:` block"),
     };
@@ -73,6 +97,7 @@ pub(super) fn dead(checked: &contract_types::Checked<'_>, out: &mut Vec<LowerErr
                 attrs,
                 children,
                 span,
+                instance,
                 ..
             } => {
                 for (state, reads) in READS {
@@ -103,7 +128,7 @@ pub(super) fn dead(checked: &contract_types::Checked<'_>, out: &mut Vec<LowerErr
                         !link && !attrs.iter().any(|a| reads.contains(&a.name.as_str()))
                     }) {
                         let remedy = (state == "active")
-                            .then(|| remedy(pressed, tag, attrs))
+                            .then(|| remedy(pressed, tag, attrs, *instance))
                             .flatten();
                         out.push(LowerError {
                             id: "lower-state-dead",
@@ -117,7 +142,7 @@ pub(super) fn dead(checked: &contract_types::Checked<'_>, out: &mut Vec<LowerErr
                     }
                 }
                 let group = tag == "fieldset" && attrs.iter().any(|a| a.name == "disabled");
-                let pressed = around(pressed, tag, attrs, span.line);
+                let pressed = around(pressed, tag, attrs, (span.line, *instance));
                 stack.extend(
                     fieldset::grouped(children, group)
                         .map(|(n, inner)| (n, grouped || inner, pressed)),

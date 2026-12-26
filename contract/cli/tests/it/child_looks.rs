@@ -175,17 +175,61 @@ fn a_dead_press_says_where_its_rows_show() {
             format!("if on:\n  view:\n{}", nested(&nested(&held("text \"A\"")))),
             "name this element, as `text#name`, and put them under `#name:` in the other's `:active:` block",
         ),
+        (
+            held("image \"symbol:add\" alt=\"A\" id=\"dot\""),
+            "put them under `#dot:` in its `:active:` block",
+        ),
+        (
+            held("svg#dot viewBox=\"0 0 1 1\" aria-label=\"A\""),
+            "put them under `#dot:` in its `:active:` block",
+        ),
     ] {
         assert_eq!(said(&children), format!("{start}{pressed}{place}"));
     }
     // The compiler takes what the message says, and has nothing left to warn of.
-    let moved = row(":active:\n  #dot:\n    opacity=0.5\n", "view#dot\n");
-    assert_eq!(warned(&moved), None);
+    for child in [
+        "view#dot",
+        "image \"symbol:add\" alt=\"A\" id=\"dot\"",
+        "svg#dot viewBox=\"0 0 1 1\" aria-label=\"A\"",
+    ] {
+        let moved = row(
+            ":active:\n  #dot:\n    opacity=0.5\n",
+            &format!("{child}\n"),
+        );
+        assert_eq!(warned(&moved), None);
+    }
     // No block of the row can name these.
     let each = format!("for item in items key=item:\n{}", nested(&held("view")));
-    for children in [each, held("view id=(on ? \"a\" : \"b\")")] {
-        assert_eq!(said(&children), start);
+    let ids = ["(on ? \"a\" : \"b\")", "\"1\"", "\"a b\"", "\"if\"", "\"\""];
+    for children in ids
+        .map(|id| held(&format!("view id={id}")))
+        .into_iter()
+        .chain([each])
+    {
+        assert_eq!(said(&children), start, "{children}");
     }
+    // A `#name:` block takes literals only, and no other name.
+    for rows in [
+        "opacity=(on ? 0.5 : 1)\n",
+        "#icon:\n      opacity=0.5\n  view#icon\n",
+    ] {
+        let children = format!("view#dot:\n  :active:\n    {rows}");
+        assert_eq!(said(&children), start, "{children}");
+    }
+    // An element names no child that another component writes, used in it or put in its slot.
+    let dot = held("view#dot");
+    let used = format!(
+        "{}component Dot():\n  view:\n{}",
+        row("", "Dot()\n"),
+        nested(&nested(&dot))
+    );
+    assert_eq!(warned(&used).unwrap(), start);
+    let filled = row("", &dot).replace(
+        "column press=flip role=\"button\" aria-label=\"Row\"",
+        "Row(onPress=flip)",
+    );
+    let filled = format!("{filled}component Row(onPress: action):\n  slot\n  view:\n    column press=onPress role=\"button\" aria-label=\"Row\":\n      children\n");
+    assert_eq!(warned(&filled).unwrap(), start);
     // A native button's press restyles no child. One that the app draws does.
     for (look, native) in [("", true), (" appearance=\"none\"", false)] {
         let button = format!(
