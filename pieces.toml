@@ -1,6 +1,7 @@
 # The longest matching directory prefix owns each file.
 # Before setting or raising a ceiling, apply the [source growth rubric](llp/1177.010.000-reviewing-source-growth.principle.md).
-# A raise needs owner authorization and a Ceiling-Reason in the commit message.
+# The daily tier reports pieces over their ceilings. One change a day settles them,
+# with a Ceiling-Reason in its commit message. Other changes leave ceilings alone.
 # A covering row takes at least the combined limits of the rows it absorbs.
 # A new child takes its ceiling from the covering row unless the total is raised.
 # Source lines: tracked .rs, .swift, .c, .h, .js, .mjs and .ts files,
