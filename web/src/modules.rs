@@ -579,6 +579,7 @@ impl Modules {
             let package = plan.str(row.package);
             package.starts_with("local/")
                 || package == exact_module_schema::local::browser::PACKAGE_ID
+                || package == exact_module_schema::local::contacts::PACKAGE_ID
                 || package == exact_module_schema::local::location::PACKAGE_ID
                 || package == exact_module_schema::local::passkeys::PACKAGE_ID
                 || row.live && STREAMS.contains(&package)

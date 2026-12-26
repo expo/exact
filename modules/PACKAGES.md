@@ -395,7 +395,9 @@ them, so `555-0100` has no country code.
 | Android 10 to 16 | One contact, even with `multiple`: one number if you request `tel`, otherwise one address if you request `email` |
 | Web | One or several contacts, in [browsers with the API](https://developer.mozilla.org/en-US/docs/Web/API/Contact_Picker_API#browser_compatibility), such as Chrome on Android |
 
-In other browsers the call fails, and so does an empty `properties` list on
+If you request `email` or `tel`, iOS and Android 17 offer only contacts that
+have at least one of the requested kinds, also when you request `name`. In
+other browsers the call fails, and so does an empty `properties` list on
 every host. Offer a text field as well, as here:
 
 ```contract

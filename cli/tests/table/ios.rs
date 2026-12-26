@@ -850,11 +850,21 @@ fn contacts_answer_on_supported_hosts_without_a_permission() {
         let (out, _) = run(op, &files);
         assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
     }
-    for host in ["macos", "linux"] {
+    for host in ["macos", "linux", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), &files);
         let refusal = finding(&out, "[contract-module-target-unsupported]");
         assert!(refusal.is_some(), "{host}: {:?}", out.findings);
     }
+    // `exact check` does not take tvOS.
+    let app = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../modules/packages/contacts/tests/invite"
+    );
+    let errors = contract::preflight(std::path::Path::new(app), Some("tvos")).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.remedy.contains("selectContacts")),
+        "{errors:?}"
+    );
     let unknown = entry.replace(r#"["email"]"#, r#"["phone"]"#);
     let (out, _) = run(
         "exact check ios",
