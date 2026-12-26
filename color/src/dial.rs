@@ -33,8 +33,8 @@ pub enum Hue {
 }
 
 /// The custom property that holds a dial's value, before the dial's name. A
-/// dial's name is letters, digits, `_` and `-`, which CSS needs no escape for
-/// here.
+/// dial's name is a letter or `_`, then letters, digits, `_` and `-`, which
+/// CSS needs no escape for here.
 const PROPERTY: &str = "var(--exact-dial-";
 
 impl Formula {
@@ -79,14 +79,30 @@ impl Formula {
         out
     }
 
-    /// The formula and the dial's name in a text [`Formula::css`] wrote; no
-    /// other text is read.
+    /// The formula and the dial's name in a text [`Formula::css`] wrote of a
+    /// formula within its fields' bounds; no other text is read.
     pub fn parse(text: &str) -> Option<(Formula, &str)> {
         let mut rest = text;
         let (formula, dial) = oklch(&mut rest)?;
         // Whatever the reading above passed over makes the text another's.
-        (formula.css(dial) == text).then_some((formula, dial))
+        (formula.bounded() && is_name(dial) && formula.css(dial) == text).then_some((formula, dial))
     }
+
+    fn bounded(&self) -> bool {
+        let unit = 0.0..=1.0;
+        unit.contains(&self.l)
+            && unit.contains(&self.a)
+            && self.c0 >= 0.0
+            && self.c0 + self.c1 >= 0.0
+            && (1..=8).contains(&self.n)
+    }
+}
+
+fn is_name(dial: &str) -> bool {
+    dial.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && dial
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
 }
 
 fn eat(rest: &mut &str, token: &str) -> Option<()> {

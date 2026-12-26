@@ -90,6 +90,28 @@ fn no_other_text_is_read() {
         let text = lobe.replacen(from, to, 1);
         assert_eq!(Formula::parse(&text), None, "{text}");
     }
+    // Numbers and names that no design folds to.
+    let hue = "var(--exact-dial-hue)";
+    let lobe = |c0: &str, c1: &str| {
+        format!("oklch(0.5 calc({c0} + {c1} * max(0, cos(({hue} - 295) * 1deg))) {hue})")
+    };
+    assert!(Formula::parse(&lobe("0.2", "-0.2")).is_some());
+    for text in [
+        format!("oklch(1.5 0.1 {hue})"),
+        format!("oklch(-0.5 0.1 {hue})"),
+        format!("oklch(0.5 -0.1 {hue})"),
+        format!("oklch(0.5 0.1 {hue} / -0.5)"),
+        lobe("-0.1", "0.2"),
+        lobe("0.1", "-0.2"),
+        forms()[3].1.replace(", 3)", ", 0)"),
+        forms()[3].1.replace(", 3)", ", 9)"),
+        PLAIN.css(""),
+        PLAIN.css("2hue"),
+        PLAIN.css("hue tint"),
+        PLAIN.css("hue, 5"),
+    ] {
+        assert_eq!(Formula::parse(&text), None, "{text}");
+    }
     for text in ["", "oklch(0.5 0.1 240)", "#ffffff", "oklch(0.5 0.1 hue)"] {
         assert_eq!(Formula::parse(text), None, "{text}");
     }

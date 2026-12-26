@@ -72,6 +72,18 @@ fn a_formula_is_the_colour_written_with_the_number_at_every_step() {
         assert_eq!(differs(read, written), None, "{form}: {read:?}");
         assert_eq!(Formula::parse(&read.css("hue")), Some((read, "hue")));
     }
+    // CSS writes a zero without its sign, so a formula holds none either.
+    for (form, text) in [
+        ("oklch(0.5 calc(0.1 + -0 * max(0, cos((hue - 5) * 1deg))) hue)", "oklch(0.5 0.1 var(--exact-dial-hue))"),
+        ("oklch(-0 -0 calc(hue + -0) / -0)", "oklch(0 0 var(--exact-dial-hue) / 0)"),
+        ("oklch(0.5 calc(-0 + 0.1 * max(0, cos((hue - -0) * 1deg))) hue)", "oklch(0.5 calc(0 + 0.1 * max(0, cos((var(--exact-dial-hue) - 0) * 1deg))) var(--exact-dial-hue))"),
+    ] {
+        let read = formula(sides(&folded(&design(DIAL, &format!("  ui.fill = {form}\n"))))[0]);
+        let (back, _) = Formula::parse(text).unwrap();
+        assert_eq!(read.css("hue"), text);
+        // `Debug` tells -0 from 0, which `==` does not.
+        assert_eq!(format!("{read:?}"), format!("{back:?}"), "{form}");
+    }
     // What the comparison is there to refuse: the lobe without its power,
     // and with its peak on the other side.
     let read = formula(
@@ -222,6 +234,27 @@ fn only_a_colour_in_a_known_form_follows_the_dial() {
         // Below 0 at the lobe's foot, and at its peak.
         (lobe("0.11", "-0.01"), form),
         (lobe("+ 0.1", "+ -0.2"), form),
+        // Near misses of the lobe: a term that `*` does not bind to it, and
+        // a lobe taken away, divided, doubled or in another order.
+        (lobe("+ 0.1 *", "+ 0.1 - 0.05 *"), form),
+        (lobe("0.11 + 0.1 *", "0.21 - 0.05 *"), form),
+        (lobe("+ 0.1 *", "+ 0.1 /"), form),
+        (lobe("+ 0.1 *", "+"), form),
+        (lobe("0.11 + ", ""), form),
+        (lobe(", 3))", ", 3) * 2)"), form),
+        (lobe(", 3))", ", 3) - 0.01)"), form),
+        (lobe("(hue - 295)", "(hue - 295 - 5)"), form),
+        (lobe("(hue - 295)", "(295 - hue)"), form),
+        (lobe("* 1deg", "/ 1deg"), form),
+        (lobe("* 1deg", "* 1deg + 5deg"), form),
+        (lobe("max(0, ", "max(0, 0.5, "), form),
+        (lobe("max(", "min("), form),
+        (lobe("+ 0.1 *", "+ 0.1 * cos(hue * 1deg) *"), form),
+        ("oklch(pow(hue, 2) 0.1 hue)".into(), form),
+        ("oklch(0.5 0.1 hue / pow(hue, 2))".into(), form),
+        (lobe("cos(", "sin("), form),
+        ("oklch(0.5 0.1 calc(hue + 60 - 30))".into(), form),
+        ("oklch(0.5 0.1 calc(hue / 2))".into(), form),
         // Another function, and a colour computed from one that follows.
         ("oklch(from red l c hue)".into(), form),
         ("oklch(from ui.fill l c h)".into(), form),
@@ -376,6 +409,20 @@ fn the_words_survive_the_formatter_and_a_new_default() {
     let edited = set("120").unwrap().text;
     assert_eq!(edited, tidy.replace("295", "120"));
     assert!(set("120.5").is_err());
+    // A value edit changes no word of the line, on a dial with or without it.
+    for text in [tidy.to_owned(), tidy.replace("  runtime persist", "")] {
+        for value in ["200 runtime", "200 persist", "200 runtime persist"] {
+            let op = Op::SetDial {
+                name: "hue".into(),
+                value: value.into(),
+            };
+            let refused = exact_forma::apply(&text, &op, &vocab()).unwrap_err();
+            assert_eq!(
+                refused[0].message,
+                format!("`{value}`: a value alone, with no comment, metadata or range after it")
+            );
+        }
+    }
     // An export and every reader of a colour see the one at the default.
     let f = folded(&edited);
     let fixed = folded(&edited.replace("  runtime persist", ""));

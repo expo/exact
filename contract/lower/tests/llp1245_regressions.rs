@@ -254,6 +254,24 @@ params
 }
 
 #[test]
+fn a_run_time_dial_leaves_param_ranges_checked() {
+    let (params, identities) = radius_params();
+    let design = exact_forma::parse(
+        "forma t\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  ui.fill = oklch(0.5 0.1 hue)\n\nparams\n  App.radius = 99px\n",
+    )
+    .unwrap();
+    let errors = contract_lower::params::written_ranges(
+        &design,
+        &params,
+        &identities,
+        &contract_lower::forma_vocab(),
+        None,
+    );
+    let lines: Vec<_> = errors.iter().map(|(line, _, e)| (*line, e.id)).collect();
+    assert_eq!(lines, [(10, "forma-param-range")]);
+}
+
+#[test]
 fn virtualized_list_row_root_accepts_fixed_nonnegative_css_lengths_and_tokens() {
     const DESIGN: &str = "\
 forma t

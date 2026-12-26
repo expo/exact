@@ -38,8 +38,15 @@ impl Form<'_> {
         matches!(item, Item::Ident(word) if self.names.runtime(word).is_some_and(|d| d.index == self.dial.index))
     }
 
+    fn follows(&mut self, items: &[Item]) -> bool {
+        items.iter().any(|i| named(i, self.names).is_some())
+    }
+
     /// A sum of constants, as a number.
     fn constant(&mut self, items: &[Item]) -> Read<f64> {
+        if self.follows(items) {
+            return Ok(None);
+        }
         let Num::N(n) = sum(items, &NO_CHANNELS, self.names)? else {
             return Ok(None);
         };
@@ -47,16 +54,24 @@ impl Form<'_> {
         Ok(Some(n))
     }
 
+    /// The constant beside an operator that binds it to what follows the
+    /// dial. A further term would be of the whole sum, not of this constant.
+    fn term(&mut self, items: &[Item]) -> Read<f64> {
+        if items.iter().any(|i| matches!(i, Item::Op('+' | '-'))) {
+            return Ok(None);
+        }
+        self.constant(items)
+    }
+
     /// `hue + 60` or `hue - 60`: what is added to the dial.
     fn moved(&mut self, items: &[Item]) -> Read<f64> {
         let [dial, Item::Op(sign @ ('+' | '-')), by @ ..] = items else {
             return Ok(None);
         };
-        // A further term would be the dial's too, not this one's.
-        if !self.is_dial(dial) || by.iter().any(|i| matches!(i, Item::Op('+' | '-'))) {
+        if !self.is_dial(dial) {
             return Ok(None);
         }
-        let by = some!(self.constant(by)?);
+        let by = some!(self.term(by)?);
         Ok(Some(if *sign == '-' { 0.0 - by } else { by }))
     }
 
@@ -76,10 +91,7 @@ impl Form<'_> {
         let [by @ .., Item::Op('*'), lobe] = &calc[plus + 1..] else {
             return Ok(None);
         };
-        let (c0, c1) = (
-            some!(self.constant(&calc[..plus])?),
-            some!(self.constant(by)?),
-        );
+        let (c0, c1) = (some!(self.constant(&calc[..plus])?), some!(self.term(by)?));
         let (max, n) = match lobe {
             Item::Func(f, args, _) if f == "pow" => {
                 let [base, n] = args.as_slice() else {
@@ -119,6 +131,9 @@ impl Form<'_> {
             return Ok(None);
         };
         let (main, alpha) = channels(arg, text)?;
+        if self.follows(&main[..1]) || self.follows(alpha.map_or(&[], std::slice::from_ref)) {
+            return Ok(None);
+        }
         let l = component(&main[0], Slot::Channel(1.0), &NO_CHANNELS, self.names)?;
         let a = match alpha {
             Some(a) => component(a, Slot::Channel(1.0), &NO_CHANNELS, self.names)?,
@@ -148,14 +163,15 @@ fn one<'i>(item: &'i Item, f: &str) -> Option<&'i [Item]> {
 /// chroma would go below 0.
 fn formula(l: f64, a: f64, (c0, c1, peak, n): (f64, f64, f64, u8), k: f64) -> Option<Formula> {
     let (peak, n) = if c1 == 0.0 { (0.0, 1) } else { (peak, n) };
+    // CSS text has no -0, and adding 0 makes one 0.
     (c0 >= 0.0 && c0 + c1 >= 0.0).then(|| Formula {
-        l: l.clamp(0.0, 1.0),
-        a: a.clamp(0.0, 1.0),
-        c0,
-        c1,
-        peak,
+        l: l.clamp(0.0, 1.0) + 0.0,
+        a: a.clamp(0.0, 1.0) + 0.0,
+        c0: c0 + 0.0,
+        c1: c1 + 0.0,
+        peak: peak + 0.0,
         n,
-        hue: Hue::Own(k),
+        hue: Hue::Own(k + 0.0),
     })
 }
 
