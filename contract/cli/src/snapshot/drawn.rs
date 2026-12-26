@@ -199,7 +199,7 @@ mod tests {
                 "show the value as `text`",
             ),
             (
-                "column\n  image \"mark.png\" width=20 height=20",
+                "column\n  image \"symbol:sf/train\" width=20 height=20",
                 7,
                 "does not draw `image`",
             ),
