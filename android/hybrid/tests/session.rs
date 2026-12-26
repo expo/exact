@@ -1212,3 +1212,7 @@ mod scheme;
 #[cfg(exact_native)]
 #[path = "session/scroll_end.rs"]
 mod scroll_end;
+
+#[cfg(exact_native)]
+#[path = "session/scroll_drag.rs"]
+mod scroll_drag;

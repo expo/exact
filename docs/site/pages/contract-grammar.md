@@ -1619,8 +1619,8 @@ These events end a drag that resizes or moves an element:
 | --- | --- | --- | --- | --- |
 | `scroll` | `scroll`, `list` | `scrollLeft: number`, `scrollTop: number` | `ScrollEvent` | All five |
 | `scrollend` | `scroll`, `list` | | | All five |
-| `scrolldragstart` | `scroll`, `list` | | | iOS |
-| `scrolldragend` | `scroll`, `list` | | `ScrollDragEvent` | None yet |
+| `scrolldragstart` | `scroll`, `list` | | | Standalone iOS, Android |
+| `scrolldragend` | `scroll`, `list` | | `ScrollDragEvent` | Android. See [when it runs](interactions.md#hold-new-rows-while-a-finger-drags-a-list). |
 | `reachstart`, `reachend` | A virtualized `list` with one `for` | | | All five |
 | `refresh` | `scroll`, `list` | | | Web, iOS, macOS, Linux |
 | `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS, standalone iOS, Android. The web reports the border box and refuses the record. The other hosts report the content box, without padding and border. |
@@ -1853,7 +1853,7 @@ The fields of each record, in order, with each field's Contract type.
 | `AtomEvent` | `kind: string`, `source: string`, `href: string`, `start: number`, `end: number`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool` |
 | [`Picked`](#records-and-lists) | `path: string`, `name: string`, `type: string`, `size: number`, `width: number?`, `height: number?`, `duration: number?` |
 | `ScrollEvent` | `scrollLeft: number`, `scrollTop: number`, `scrollWidth: number`, `scrollHeight: number`, `clientWidth: number`, `clientHeight: number`, `firstVisibleKey: string?`, `firstVisibleOffset: number` |
-| `ScrollDragEvent` | `velocityX: number`, `velocityY: number`, `targetLeft: number?`, `targetTop: number?` |
+| `ScrollDragEvent` | `velocityX: number`, `velocityY: number`, `targetLeft: number?`, `targetTop: number?`, `settling: bool` |
 | `DOMRectReadOnly` | `x: number`, `y: number`, `width: number`, `height: number`, `top: number`, `right: number`, `bottom: number`, `left: number` |
 | `IntersectionObserverEntry` | `isIntersecting: bool`, `intersectionRatio: number` |
 | `KeyboardGeometryEvent` | `height: number` |

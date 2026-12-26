@@ -813,9 +813,13 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 .nodes
                 .iter()
                 .position(|n| n.handlers.iter().any(|id| id.0 == index as u32));
+            let instead = match handler.event {
+                EventKind::Scrolldragstart | EventKind::Scrolldragend => " Nothing on Windows reports a finger on a list. To load more rows, use `reachend` on a virtualized `list`.",
+                _ => "",
+            };
             report.refuse(
                 format!(
-                    "Windows does not deliver the event {:?} yet.",
+                    "Windows does not deliver the event {:?} yet.{instead}",
                     handler.event
                 ),
                 owner.map(|n| AdmissionSite::Node(NodesId(n as u32))),

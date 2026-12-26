@@ -75,6 +75,7 @@ fn main() {
     }
     println!("cargo:rustc-check-cfg=cfg(exact_dialogs)");
     println!("cargo:rustc-check-cfg=cfg(exact_canvas_pans)");
+    println!("cargo:rustc-check-cfg=cfg(exact_scroll_drags)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_image_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_dispatch_receipt)");
     let no_std = enabled("CORE_NO_STD");
@@ -124,6 +125,7 @@ fn main() {
         // The general native engine accepts every plan. Release archives select their handlers.
         if enabled("NATIVE") {
             println!("cargo:rustc-cfg=exact_selection_events");
+            println!("cargo:rustc-cfg=exact_scroll_drags");
         }
     }
     let dynamic_canvas = general && enabled("ANDROID_CANVAS");

@@ -197,6 +197,7 @@ fn main() {
                 "--has-disclosures" => exact_core_plan::disclosures(&plan),
                 "--has-invokers" => native_tables::uses_invokers(&plan),
                 "--has-keyboard-dismissal" => exact_core_plan::keyboard_dismissal(&plan),
+                "--has-scroll-drags" => exact_core_plan::scroll_drags(&plan),
                 "--has-dialogs" => {
                     exact_core_link::plan_uses_dialogs(&plan)
                         || exact_core_link::plan_uses_route_sheets(&plan)

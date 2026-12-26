@@ -236,6 +236,19 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
 }
 
 #[test]
+fn a_drag_of_a_list_is_refused_with_what_windows_has() {
+    for event in ["scrolldragstart", "scrolldragend"] {
+        let why = refused(&plan(&format!(
+            "component App:\n  state held = false\n  action drag:\n    held = true\n  view:\n    list height=80 {event}=drag:\n      text \"Hello\"\n"
+        )));
+        assert!(
+            why.contains("Scrolldrag") && why.contains("`reachend`"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
 fn seeded_an_iframe_shows_a_passive_document_of_the_app() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("terms.html"), "<p>Terms").unwrap();

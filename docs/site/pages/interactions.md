@@ -532,6 +532,50 @@ component Chapters:
 - On the web, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
 - There is no `scrollTo`.
 
+#### Hold new rows while a finger drags a list
+
+On Android, `scrolldragstart` runs when a finger begins to drag a `scroll` or `list`, and `scrolldragend` runs once when it lets go or the system takes the touch away. To keep a refresh from replacing the rows under the finger, publish it after the drag, or after the momentum that follows:
+
+```contract
+component Photos:
+  state photos = ["Harbor", "Forest"]
+  state moving = false
+  state waiting = false
+  action publish:
+    photos = ["Sunrise", "Harbor", "Forest"]
+    waiting = false
+  action refreshed:
+    if moving:
+      waiting = true
+    else:
+      publish()
+  action grabbed:
+    moving = true
+  action released(e: ScrollDragEvent):
+    moving = e.settling
+    if waiting && !e.settling:
+      publish()
+  action settled:
+    moving = false
+    if waiting:
+      publish()
+  view:
+    column:
+      button "Refresh" press=refreshed
+      list height=300 scrolldragstart=grabbed scrolldragend=released scrollend=settled:
+        for photo in photos key=photo:
+          text photo height=200
+```
+
+- `e.settling` is `true` when the list moves on, by momentum or to a snap position. A `scrollend` follows once it stops. Without `settling`, the list is already at rest.
+- `e.velocityX` and `e.velocityY` are in CSS pixels per millisecond, positive as the offsets grow. `e.targetLeft` and `e.targetTop` say where the list will stop.
+- A drag that the system cancels has no velocity, and `settling` is `false`.
+- A finger that rests on the list without moving it is not a drag. A finger that stops partway through a drag still holds the list.
+- A wheel, a keyboard and `scrollIntoView` send neither event, and neither does a change of the rows.
+- If the list leaves the page during the drag, no `scrolldragend` runs.
+
+A standalone iOS app sends `scrolldragstart` only. The web, macOS, Linux and Windows send neither, and `exact check` names the event it refuses.
+
 #### How a reveal ended
 
 Name an action with `then=` to learn how a `scrollIntoView` ended:

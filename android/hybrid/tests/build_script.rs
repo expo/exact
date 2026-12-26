@@ -968,6 +968,11 @@ echo "$f"
             "keyboard/KeyboardDismissal.kt",
         ),
         (
+            "ScrollDragsStub.kt",
+            "has_scroll_drags",
+            "scroll/ScrollDrags.kt",
+        ),
+        (
             "DisclosureStub.kt",
             "has_disclosures",
             "fields/Disclosure.kt",

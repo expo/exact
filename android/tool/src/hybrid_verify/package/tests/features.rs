@@ -32,6 +32,29 @@ fn only_translucent_glass_selects_the_backdrop_renderer() {
 }
 
 #[test]
+fn only_a_drag_listener_selects_the_drag_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (event, drags) in [
+        ("scrollend", false),
+        ("scrolldragstart", true),
+        ("scrolldragend", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component Hello:\n  state moves = 0\n  action moved:\n    moves = moves + 1\n  view:\n    scroll height=80 {event}=moved:\n      text \"Hello\"\n"
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("scroll/ScrollDrags.kt"), drags, "{event}");
+        assert_eq!(has("ScrollDragsStub.kt"), !drags, "{event}");
+        let flag = "--cfg=exact_scroll_drags";
+        assert_eq!(features.link_flags.contains(&flag), drags, "{event}");
+    }
+}
+
+#[test]
 fn only_a_text_with_faces_selects_the_pills() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
