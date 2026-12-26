@@ -1,4 +1,4 @@
-//! `@exact/shader` canvases (LLP 1181), mounted as a bundled game's are. The bundle is the
+//! Shader canvases (LLP 1181), mounted as a bundled game's are. The bundle is the
 //! same for every shader; what a canvas draws is in its options.
 use super::bundle::Delivery;
 use crate::diagnostic::{refusal, STATIC};
@@ -17,8 +17,14 @@ pub(super) const STYLE: &str =
     "position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;z-index:-1;";
 
 const RUNTIME: [(&str, &str); 7] = [
-    ("embed.mjs", include_str!("shader-canvas.mjs")),
-    ("timeline.mjs", include_str!("shader-timeline.mjs")),
+    (
+        "embed.mjs",
+        include_str!("../../modules/packages/shader/web/shader-canvas.mjs"),
+    ),
+    (
+        "timeline.mjs",
+        include_str!("../../modules/packages/shader/web/shader-timeline.mjs"),
+    ),
     ("ring.mjs", include_str!("../../gpu/ring/ring.mjs")),
     (
         "command-reader.mjs",

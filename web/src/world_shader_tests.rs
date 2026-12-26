@@ -1,4 +1,5 @@
 use crate::Build;
+use exact_module_schema::local::shader::PACKAGE_ID;
 use std::fs;
 
 const FOG: &str = "struct Uniforms { time: f32, level: f32, tint: vec3f }
@@ -14,12 +15,12 @@ fn finding(args: &str, wgsl: &str) -> Option<exact_diag::Diagnostic> {
     fs::write(app.join("assets/fog.wgsl"), wgsl).unwrap();
     fs::write(
         app.join("app.json"),
-        r#"{"name":"Fog","app":{"id":"dev.exact.fog","name":"Fog"},"packages":["@exact/shader"]}"#,
+        format!(r#"{{"name":"Fog","app":{{"id":"dev.exact.fog","name":"Fog"}},"packages":["{PACKAGE_ID}"]}}"#),
     )
     .unwrap();
     fs::write(
         app.join("app.contract"),
-        format!("use shader from \"@exact/shader\"\ncomponent App:\n  state level = 1\n  view:\n    column:\n      canvas surface=shader(src=\"assets/fog.wgsl\"{args}) height=80\n"),
+        format!("use shader from \"{PACKAGE_ID}\"\ncomponent App:\n  state level = 1\n  view:\n    column:\n      canvas surface=shader(src=\"assets/fog.wgsl\"{args}) height=80\n"),
     )
     .unwrap();
     let built = crate::build(&Build {

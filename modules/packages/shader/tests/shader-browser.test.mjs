@@ -2,8 +2,8 @@ import {afterAll, beforeAll, expect, test} from 'bun:test';
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {cdpBrowser} from '../../tools/browser/launch.mjs';
-import {fixtureReady, webPublisher} from './support/browser.mjs';
+import {cdpBrowser} from '../../../../tools/browser/launch.mjs';
+import {fixtureReady, webPublisher} from '../../../../web/tests/support/browser.mjs';
 
 const GRADIENT=`struct Uniforms { time: f32, resolution: vec2f, level: f32 }
 @group(0) @binding(0) var<uniform> u: Uniforms;

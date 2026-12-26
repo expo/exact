@@ -2,17 +2,17 @@
 
 **Type:** RFC
 **Status:** Draft, 2026-12-26
-**Systems:** `modules/packages/shader/` (the package), `contract/cli/` (its canvas), `gpu/bake/` (reading the WGSL), `gpu/ring/` (the web executor), `web/` (the canvas host)
-**Governs:** `modules/packages/shader/`, `contract/cli/src/shader.rs`, `gpu/bake/src/canvas.rs`, `web/src/world_shader.rs`, `web/src/shader-canvas.mjs`, `web/src/shader-timeline.mjs`
+**Systems:** `modules/packages/shader/` (the package and its web canvas), `contract/cli/` (its canvas), `gpu/bake/` (reading the WGSL), `gpu/ring/` (the web executor), `web/` (reading and mounting it)
+**Governs:** `modules/packages/shader/`, `contract/cli/src/shader.rs`, `gpu/bake/src/canvas.rs`, `web/src/world_shader.rs`
 **Related:** LLP 1185.004 (D2: one GPU runtime); LLP 1172.008.000 (the package's row); LLP 1009 (GPU canvases); LLP 1187 (the shader bake)
 
 ## Properties
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `1181/same-place-at-each-scale` | A shape keeps its place in the canvas at `renderScale` 1 and 0.5 (D3). | `bun test web/tests/shader-browser.test.mjs -t "a gradient keeps its place"` | holds |
-| `1181/rate-does-not-jump` | A changed `playbackRate` goes on from the `time` the shader has reached (D4). | `bun test web/tests/shader-browser.test.mjs -t "time goes on"` | holds |
-| `1181/still-shader-rests` | A shader without `time` draws one frame until something it reads changes (D5). | `bun test web/tests/shader-browser.test.mjs -t "a still shader draws once"` | holds |
+| `1181/same-place-at-each-scale` | A shape keeps its place in the canvas at `renderScale` 1 and 0.5 (D3). | `bun test modules/packages/shader/tests/shader-browser.test.mjs -t "a gradient keeps its place"` | holds |
+| `1181/rate-does-not-jump` | A changed `playbackRate` goes on from the `time` the shader has reached (D4). | `bun test modules/packages/shader/tests/shader-browser.test.mjs -t "time goes on"` | holds |
+| `1181/still-shader-rests` | A shader without `time` draws one frame until something it reads changes (D5). | `bun test modules/packages/shader/tests/shader-browser.test.mjs -t "a still shader draws once"` | holds |
 | `1181/uniforms-checked-at-build` | A build refuses a missing or unknown uniform and a second entry at the canvas's line (D2). | `cargo test -p exact-static-web --lib world::shader::tests::a_shaders_uniforms_are_held_to_the_canvas_arguments_at_its_line` | holds |
 | `1181/other-hosts-refuse` | A host that cannot draw a shader canvas refuses it by name when the app is checked (D7). | `cargo test -p contract --test it shader::a_shader_canvas_is_named_by_its_id_and_drawn_on_the_web_only` | holds |
 
