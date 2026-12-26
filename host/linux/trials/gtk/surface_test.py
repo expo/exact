@@ -3,7 +3,7 @@
     surface_test.py exact            the example, its wheel, keys and messages, and its rest
     surface_test.py --pace exact     the pictures a second of 200 by 60 changing cells
 
-`exact` is the CLI beside presenters that have the `surfaces` feature. The surfaces draw with the
+`exact` is the CLI beside presenters that have the `script-http` and `surfaces` features. The surfaces draw with the
 Vulkan device of the machine, and their builds need `spirv-val` of SPIRV-Tools 2025.1.
 """
 import json
@@ -24,6 +24,8 @@ component App:
   state said = "nothing"
   state failure = ""
   state step = 1
+  resource greeting = hello() as shape string else empty()
+  mutation reply as shape number
 
   action heard(text: string):
     said = text
@@ -35,15 +37,26 @@ component App:
     postMessage("fail", "probe")
   action grow:
     step = step + 1
+  action call:
+    send reply = status()
 
   view:
     main height="100%" padding=40 box-sizing="border-box" gap=8 display="flex" flex-direction="column":
       canvas surface=probe(step=step) message=heard error=failed width=WIDE height=HIGH aria-label="Cells"
+      text greeting
       text `Said ${said}`
       text `Failed ${failure}`
       button "Ask" press=ask
       button "Grow" press=grow
       button "End" press=end
+      button "Call" press=call
+"""
+SCRIPT = """import { fetch } from "exact:http"
+export const grants = "net.fetch https://example.invalid"
+export function hello(): string { return "Hello from app.ts" }
+export async function status(): Promise<number> {
+  return (await fetch("https://example.invalid/", { method: "POST" })).status
+}
 """
 MANIFEST = """[workspace]
 [package]
@@ -147,6 +160,7 @@ def probe(cli, folder, columns, rows, size, pace):
     (folder / "src").mkdir()
     (folder / "app.contract").write_text(
         CONTRACT.replace("WIDE", str(size[0])).replace("HIGH", str(size[1])))
+    (folder / "app.ts").write_text(SCRIPT)
     (folder / "app.json").write_text(json.dumps({
         "app": {"id": "org.exact3.probe", "name": "Probe"},
         "host": {"linux": {}}, "surfaces": {"probe": "probe_view::Probe"}}))
@@ -248,7 +262,14 @@ def meter(cli):
 def heard(cli):
     with tempfile.TemporaryDirectory() as folder:
         program = probe(cli, folder, 20, 4, (300, 120), False)
+        library = Path(program).with_name("surface.so")
+        whole = library.read_bytes()
+        library.write_bytes(whole + b"x")
+        refused = subprocess.run([program, "--verify"], text=True, stderr=subprocess.PIPE)
+        assert "of another build" in refused.stderr, refused
+        library.write_bytes(whole)
         with Shown(program, "Probe", (560, 420)) as shown:
+            shown.get("Hello from app.ts")
             shown.until("the canvas laid out",
                         lambda: tuple(shown.bounds("Cells"))[2:] == (300, 120))
             x, y, w, h = shown.bounds("Cells")

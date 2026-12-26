@@ -54,11 +54,37 @@ fn seeded_a_canvas_needs_a_row_of_its_name() {
     );
 }
 
+#[cfg(feature = "surfaces")]
+#[test]
+fn seeded_a_canvas_takes_the_scrolls_that_a_surface_can_leave() {
+    let root = tempfile::tempdir().unwrap();
+    let canvas = "canvas surface=meter width=100 height=40 touch-action=";
+    for action in ["auto", "none", "pan-x", "pan-y"] {
+        check(root.path(), METER, &format!("{canvas}{action:?}")).unwrap();
+    }
+    for action in [
+        r#""pinch-zoom""#,
+        r#""manipulation""#,
+        r#"(1 > 2 ? "pan-x" : "pan-y")"#,
+    ] {
+        let refused = check(root.path(), METER, &format!("{canvas}{action}")).unwrap_err();
+        assert!(refused.contains("touch-action"), "{refused}");
+    }
+}
+
 #[test]
 fn seeded_an_app_without_surfaces_keeps_its_bytes() {
     let root = tempfile::tempdir().unwrap();
     let app = check(root.path(), "", r#"text "Hello""#).unwrap();
     assert!(!serde_json::to_string(&app).unwrap().contains("surfaces"));
+}
+
+/// `app.json` serves every host, and the Linux entry can leave the canvas out.
+#[test]
+fn seeded_an_entry_without_a_canvas_has_no_surfaces() {
+    let root = tempfile::tempdir().unwrap();
+    let app = check(root.path(), METER, r#"text "Hello""#).unwrap();
+    assert!(app.surfaces.is_none());
 }
 
 #[test]

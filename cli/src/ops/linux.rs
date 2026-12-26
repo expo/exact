@@ -47,10 +47,10 @@ pub(super) fn probe(provider: api::Provider, needs: &[Part]) -> Result<PathBuf, 
 /// The end of a protocol that names an optional part, and how to get it.
 type Part = (&'static str, &'static str);
 
-fn parts(plan: &exact_plan::Plan) -> Vec<Part> {
+fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let tray = api::status_item(plan).then_some((api::TRAY, api::TRAY_REPAIR));
     let reader = api::iframe(plan).then_some((api::READER, api::READER_REPAIR));
-    let surface = !plan.surfaces.is_empty();
+    let surface = app.surfaces.is_some();
     let surface = surface.then_some((api::surfaces::PART, api::surfaces::REPAIR));
     tray.into_iter().chain(reader).chain(surface).collect()
 }
@@ -369,7 +369,7 @@ fn stamp(
         )?)
     } else {
         (!linked)
-            .then(|| probe(provider, &parts(plan)))
+            .then(|| probe(provider, &parts(app, plan)))
             .transpose()?
     };
     let worker = if drawing {

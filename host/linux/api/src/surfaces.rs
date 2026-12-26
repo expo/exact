@@ -30,10 +30,11 @@ fn digest(file: &Path) -> Result<String, String> {
 }
 
 impl Surfaces {
-    /// The names in `app.json`. The build reads what each names.
-    pub(super) fn declared(manifest: &serde_json::Value) -> Option<Self> {
+    /// The names in `app.json`, or none for an entry that leaves each canvas out. The build reads
+    /// what each names.
+    pub(super) fn declared(manifest: &serde_json::Value, plan: &Plan) -> Option<Self> {
         let rows = manifest.get("surfaces")?.as_object()?;
-        (!rows.is_empty()).then(|| Self {
+        (!rows.is_empty() && !plan.surfaces.is_empty()).then(|| Self {
             names: rows.keys().cloned().collect(),
             sha256: String::new(),
         })
@@ -94,14 +95,25 @@ pub(super) fn admit(app: &App, p: &Plan) -> Result<(), String> {
                 "surface {name:?} has no drawer. Name its Rust type under \"surfaces\" in app.json."
             ));
         }
+        let mut styles = node.bindings.iter().map(|id| p.binding(id));
+        let action = styles.find(touch_action);
+        let value = action.and_then(|b| exact_core_plan::literal_value(p, &b));
+        let value = value.as_ref().and_then(|value| value.as_str());
+        if action.is_some() && !matches!(value, Some("auto" | "none" | "pan-x" | "pan-y")) {
+            return Err(format!(
+                "surface {name:?} needs a literal touch-action: \"auto\", \"none\", \"pan-x\" or \"pan-y\"."
+            ));
+        }
     }
     Ok(())
 }
 
-/// Whether the binding is the `touch-action` of a canvas, which goes to the canvas itself and is
-/// no style of its box.
-pub(super) fn ignores(kind: NodeType, binding: &exact_plan::BindingsRow) -> bool {
-    kind == NodeType::Canvas
-        && binding.kind == exact_plan::BindingKind::Style
-        && binding.id == StyleId::TouchAction as u16
+fn touch_action(binding: &exact_plan::BindingsRow) -> bool {
+    binding.kind == exact_plan::BindingKind::Style && binding.id == StyleId::TouchAction as u16
+}
+
+/// Whether the binding is the `touch-action` of a surface's canvas, which [`admit`] has checked.
+/// It goes to the canvas itself and is no style of its box.
+pub(super) fn ignores(app: &App, kind: NodeType, binding: &exact_plan::BindingsRow) -> bool {
+    app.surfaces.is_some() && kind == NodeType::Canvas && touch_action(binding)
 }

@@ -303,7 +303,7 @@ fn describe_inner(
     }
     let mut app = App {
         world: world::binding(&json)?,
-        surfaces: surfaces::Surfaces::declared(&json),
+        surfaces: surfaces::Surfaces::declared(&json, plan),
         regions: regions::request(&json)?,
         images: Images::collect(root, plan)?,
         vectors,
@@ -871,7 +871,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 .then_some(id.0)
             }));
         }
-        let ignored = |id: &exact_plan::BindingsId| surfaces::ignores(kind, &p.binding(*id));
+        let ignored = |id: &exact_plan::BindingsId| surfaces::ignores(app, kind, &p.binding(*id));
         checked_bindings.extend(n.bindings.iter().filter(ignored).map(|id| id.0));
         if kind == NodeType::Control
             && !control
