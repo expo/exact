@@ -780,13 +780,21 @@ impl CapSecResolver {
                     if let Some(options) = args.get(1).copied().filter(|v| v.is_object()) {
                         let url = url.into_owned();
                         let files = carrier.transport.file_bodies();
-                        let (method, headers, body) = http_options(vm, options, files)?;
+                        let (method, headers, body, body_to) = http_options(vm, options, files)?;
                         let limit = http_headroom(vm);
                         let began = Instant::now();
-                        let answer = carrier.fetch(&pkg, &url, &method, headers, body, limit);
+                        let answer = carrier.fetch_to_file(
+                            &pkg,
+                            &url,
+                            &method,
+                            headers,
+                            body,
+                            limit,
+                            body_to.as_deref(),
+                        );
                         exclude_wait(vm, began);
                         return match answer {
-                            Ok(resp) => http_response_js(vm, resp),
+                            Ok(resp) => http_response_js(vm, resp, body_to.as_deref()),
                             Err(err) => Err(err.into_js_error(vm)),
                         };
                     }
@@ -968,7 +976,7 @@ pub(crate) fn js_str(vm: &Vm, val: JsValue) -> Option<Cow<'_, str>> {
     Some(borrow_vm_str(vm, ptr))
 }
 
-type HttpOptions = (String, Vec<(String, String)>, RequestBody);
+type HttpOptions = (String, Vec<(String, String)>, RequestBody, Option<String>);
 
 pub(crate) fn http_headroom(vm: &Vm) -> usize {
     vm.heap
@@ -1081,9 +1089,22 @@ pub(crate) fn http_options(
     let bytes = http_body(vm, body)?;
     let held = bytes.len();
     let body = file.map_or(RequestBody::Bytes(bytes), RequestBody::File);
+    let body_to = field(vm, "exactBodyTo")?;
+    let body_to = if body_to.is_undefined() {
+        None
+    } else {
+        let Some(path) = js_str(vm, body_to) else {
+            return Err(vm.make_type_error("exactBodyTo must be an app:/ path"));
+        };
+        let path = path.into_owned();
+        if let Some(why) = exact_grants::AppFilePart::whole(&path).refusal() {
+            return Err(vm.make_type_error(&why.replace("exactBodyFrom", "exactBodyTo")));
+        }
+        Some(path)
+    };
     let headers = field(vm, "headers")?;
     if headers.is_undefined() {
-        return Ok((method, Vec::new(), body));
+        return Ok((method, Vec::new(), body, body_to));
     }
     if !headers.is_object() {
         return Err(vm.make_type_error("fetch: headers must be an object"));
@@ -1110,7 +1131,7 @@ pub(crate) fn http_options(
         remaining = left;
         pairs.push((name.into_owned(), value.into_owned()));
     }
-    Ok((method, pairs, body))
+    Ok((method, pairs, body, body_to))
 }
 
 #[test]
@@ -1136,6 +1157,7 @@ fn an_oversized_body_is_refused_before_reading_headers() {
 pub(crate) fn http_response_js(
     vm: &mut Vm,
     resp: crate::capsec_carriers::HttpResponse,
+    body_to: Option<&str>,
 ) -> Result<JsValue, JsValue> {
     let mut joined = BTreeMap::<String, String>::new();
     for (name, value) in resp.headers {
@@ -1166,6 +1188,21 @@ pub(crate) fn http_response_js(
     let status = JsValue::from_f64(f64::from(resp.status));
     let headers = vm.root_at(r_headers);
     let body = JsValue::from_object(buffer);
+    if let Some(dest) = body_to {
+        let r_body = vm.push_root(body);
+        let dest = vm.alloc_str(dest).map_err(|_| oom(vm))?;
+        let headers = vm.root_at(r_headers);
+        let body = vm.root_at(r_body);
+        return wrap_frozen_binding(
+            vm,
+            &[
+                ("status", status),
+                ("headers", headers),
+                ("body", body),
+                ("exactBodyTo", JsValue::from_string(dest)),
+            ],
+        );
+    }
     wrap_frozen_binding(
         vm,
         &[("status", status), ("headers", headers), ("body", body)],

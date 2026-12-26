@@ -3598,6 +3598,7 @@ grow = [
   [20, "An app can send an app file, or a range of it, as a request body without holding it in memory."],
   [6, "Read private keyword names and for await headers as JavaScript does in admission. Admission splits JavaScript into tokens before it looks for forbidden calls."],
   [22, "Admission asks the parsed module whether a package reads a host global inside a function, because its token scan cannot tell the body of a method from a block."],
+  [3, "Collect fs.write grant lines and forward them to fetch builds that use exactBodyTo."],
 ]
 
 [[piece]]

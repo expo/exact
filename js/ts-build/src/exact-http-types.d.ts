@@ -10,6 +10,11 @@ declare module "exact:http" {
      * `fs.read` line that covers the path. A range past the end of the file sends nothing.
      */
     exactBodyFrom?: string | { path: string; start?: number; end?: number };
+    /**
+     * An `app:/` file path to stream the response body into instead of buffering it in `body`.
+     * `grants` needs an `fs.write` line that covers the path.
+     */
+    exactBodyTo?: string;
   }
   export interface Response {
     readonly status: number;
@@ -17,5 +22,7 @@ declare module "exact:http" {
     readonly headers: Readonly<Record<string, string | undefined>>;
     /** The whole body, held in the call's heap. */
     readonly body: ArrayBuffer;
+    /** The `app:/` path the response body was streamed into when `exactBodyTo` was set. */
+    readonly exactBodyTo?: string;
   }
 }

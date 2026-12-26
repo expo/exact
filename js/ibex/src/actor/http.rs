@@ -29,6 +29,7 @@ pub(super) struct Exchange {
     request: Option<SendRequest>,
     busy: bool,
     upload: Option<Arc<Progress>>,
+    body_to: Option<String>,
 }
 
 impl Exchange {
@@ -44,8 +45,9 @@ impl Exchange {
         let root = self.root.unwrap();
         self.busy = false;
         self.upload = None;
+        let body_to = self.body_to.take();
         let result = match reply {
-            Ok(response) => http_response_js(vm, response),
+            Ok(response) => http_response_js(vm, response, body_to.as_deref()),
             Err(error) => Err(error.into_js_error(vm)),
         };
         let (state, value) = match result {
@@ -102,7 +104,8 @@ impl CapabilityResolver for Resolver {
                         ));
                     };
                     // Getters may themselves call fetch. Read all fields before claiming the slot.
-                    let (method, headers, body) = http_options(vm, *options, Ok(upload::read))?;
+                    let (method, headers, body, body_to) =
+                        http_options(vm, *options, Ok(upload::read))?;
                     let mut slot = exchange.lock().unwrap();
                     let Some(root) = slot.root else {
                         return Err(vm.make_type_error("Call fetch inside the actor source"));
@@ -123,9 +126,18 @@ impl CapabilityResolver for Resolver {
                     let session = session.clone();
                     let package = package.clone();
                     slot.busy = true;
+                    slot.body_to = body_to.clone();
                     slot.request = Some(Box::new(move |transport| {
                         ExactHttpCarrier::new(session, transport)
-                            .fetch(&package, &url, &method, headers, body, limit)
+                            .fetch_to_file(
+                                &package,
+                                &url,
+                                &method,
+                                headers,
+                                body,
+                                limit,
+                                body_to.as_deref(),
+                            )
                     }));
                     Ok(promise)
                 }),

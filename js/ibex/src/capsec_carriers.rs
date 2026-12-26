@@ -128,6 +128,12 @@ pub trait HttpTransport: Send + Sync {
         Err(NO_APP_FILES.into())
     }
 
+    /// Create or truncate the regular file an `app:/` path names inside the app's own folders.
+    /// The carrier has checked the `fs.write` grant.
+    fn create_file(&self, _path: &str) -> Result<std::fs::File, String> {
+        Err("exactBodyTo is not supported by this host".into())
+    }
+
     /// Perform ONE non-redirecting HTTP hop (redirects MUST NOT be followed internally).
     /// Reserve the UTF-8 size of status and header fields before copying them.
     /// A second reservation only charges any increase in the reported total.
@@ -328,9 +334,35 @@ impl ExactHttpCarrier {
             headers,
             body.into(),
             vm_heap_headroom,
+            None,
         )
     }
 
+    /// Execute an HTTP request, optionally streaming the final non-redirect response body
+    /// directly into the `app:/` file named by `body_to`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fetch_to_file(
+        &self,
+        principal: &str,
+        url: &str,
+        method_str: &str,
+        headers: Vec<(String, String)>,
+        body: impl Into<RequestBody>,
+        vm_heap_headroom: usize,
+        body_to: Option<&str>,
+    ) -> Result<HttpResponse, CarrierError> {
+        self.send(
+            principal,
+            url,
+            method_str,
+            headers,
+            body.into(),
+            vm_heap_headroom,
+            body_to,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn send(
         &self,
         principal: &str,
@@ -339,6 +371,7 @@ impl ExactHttpCarrier {
         headers: Vec<(String, String)>,
         body: RequestBody,
         vm_heap_headroom: usize,
+        body_to: Option<&str>,
     ) -> Result<HttpResponse, CarrierError> {
         if self
             .armed
@@ -474,12 +507,42 @@ impl ExactHttpCarrier {
             let resp = resp?;
             // Enforce the minimum even for in-memory transports with no delegate.
             reserve(header_bytes(&resp.headers).saturating_add(3))?;
-            let body = read_response(
-                &self.session,
-                &lease,
-                resp.body,
-                vm_heap_headroom - reserved,
-            )?;
+            let will_redirect = is_redirect_status(resp.status)
+                && hop < MAX_REDIRECT_HOPS
+                && find_header(&resp.headers, "location").is_some();
+            let body = if !will_redirect {
+                if let Some(dest) = body_to {
+                    let write = Operation::FsWrite {
+                        path: dest.to_owned(),
+                    };
+                    self.session
+                        .authorize_at_epoch(
+                            principal,
+                            &write,
+                            BudgetDebit::one_call(),
+                            Some(epoch),
+                        )
+                        .map_err(CarrierError::Denied)?;
+                    let refused = |why| CarrierError::Transport(format!("exactBodyTo: {dest}: {why}"));
+                    let file = self.transport.create_file(dest).map_err(refused)?;
+                    write_response(&self.session, &lease, resp.body, file)?;
+                    Vec::new()
+                } else {
+                    read_response(
+                        &self.session,
+                        &lease,
+                        resp.body,
+                        vm_heap_headroom - reserved,
+                    )?
+                }
+            } else {
+                read_response(
+                    &self.session,
+                    &lease,
+                    resp.body,
+                    vm_heap_headroom - reserved,
+                )?
+            };
             let resp = HttpResponse {
                 status: resp.status,
                 headers: resp.headers,
@@ -781,6 +844,39 @@ fn read_response(
                     })?;
                 }
                 body.extend_from_slice(&chunk[..count]);
+            }
+            Err(error) => {
+                session
+                    .debit_response_bytes(lease, 0)
+                    .map_err(CarrierError::Denied)?;
+                if error.kind() != std::io::ErrorKind::Interrupted {
+                    return Err(CarrierError::Transport(error.to_string()));
+                }
+            }
+        }
+    }
+}
+
+/// Stream admitted response bytes directly into `file` without buffering them in the VM heap.
+fn write_response(
+    session: &CapSecSession,
+    lease: &BudgetLease,
+    mut reader: Box<dyn Read>,
+    mut file: std::fs::File,
+) -> Result<(), CarrierError> {
+    use std::io::Write;
+    let mut chunk = [0; 8192];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(count) => {
+                session
+                    .debit_response_bytes(lease, count as u64)
+                    .map_err(CarrierError::Denied)?;
+                if count == 0 {
+                    return Ok(());
+                }
+                file.write_all(&chunk[..count])
+                    .map_err(|e| CarrierError::Transport(e.to_string()))?;
             }
             Err(error) => {
                 session

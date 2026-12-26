@@ -471,6 +471,9 @@ fn build_staged(
                 if !fetch.is_empty() && built.bundle_mjs.contains("exactBodyFrom") {
                     fetch.extend(export.files);
                 }
+                if !fetch.is_empty() && built.bundle_mjs.contains("exactBodyTo") {
+                    fetch.extend(export.write_files);
+                }
             }
             built.secrets = built.secrets.map(|_| export.secrets);
         }

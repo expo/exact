@@ -655,3 +655,118 @@ export { session };"#;
     actor.complete_fetch(actor.take_fetch().unwrap().send(transport));
     assert_eq!(actor.take_replies(), [(fresh, ok)]);
 }
+
+#[test]
+fn exact_body_to_streams_response_to_file_and_requires_fs_write_grant() {
+    struct DownloadTransport {
+        dir: std::path::PathBuf,
+        created: Mutex<Vec<String>>,
+    }
+    impl Drop for DownloadTransport {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+    impl HttpTransport for DownloadTransport {
+        fn resolve_ips(&self, _: &str) -> Result<Vec<IpAddr>, String> {
+            Ok(vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))])
+        }
+        fn create_file(&self, path: &str) -> Result<std::fs::File, String> {
+            self.created.lock().unwrap().push(path.to_owned());
+            let rel = path.strip_prefix("app:/").ok_or("bad path")?;
+            let full = self.dir.join(rel);
+            if let Some(parent) = full.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            std::fs::File::create(full).map_err(|e| e.to_string())
+        }
+        fn send_hop(
+            &self,
+            _: &HttpRequest,
+            _: IpAddr,
+            _: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+        ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![("content-type".into(), "application/octet-stream".into())],
+                body: Box::new(std::io::Cursor::new(every_byte())),
+            })
+        }
+    }
+
+    let source = r#"import { fetch } from "exact:http";
+function download(dest) {
+    try {
+        const r = fetch("https://api.example.test/blob", { exactBodyTo: dest });
+        return r.status + "/" + r.body.byteLength + "/" + r.exactBodyTo + "/" + Object.isFrozen(r);
+    } catch (e) {
+        return "err:" + (e.reason || e.name + ":" + e.message);
+    }
+}
+export { download };"#;
+
+    let build = |grants: &[&str], dir_name: &str| {
+        let mut b = PlanBuilder::new(0, 0);
+        let text = b.primitive(TypeKind::String);
+        b.source("download", &[text], text);
+        let maybe = b.option(text);
+        let none = b.constant(&Value::Option(None));
+        let dest = b.str("app:/tmp/out.bin");
+        let slot = b.slot("downloaded", maybe, none);
+        let target = b.mutation("downloaded", slot, text);
+        let src = b.str("download");
+        let mut send = Asm::new();
+        send.op(exact_plan::Opcode::Str, &[exact_plan::asm::Arg::Str(dest)])
+            .send(target, src, 1);
+        let send = b.code(send);
+        b.action("download", &[], &[], send);
+        let plan = b.finish().unwrap();
+        let range = source.rfind("export {").unwrap()..source.len();
+        let bindings = [("download".to_owned(), "download".to_owned())];
+        let input = exact_js_ibex_compile::BundleInput::admit(source, range.clone(), &bindings)
+            .unwrap()
+            .with_http();
+        let module =
+            exact_js_ibex_compile::compile_bundle("app.bundle.mjs", &input, Some(range)).unwrap();
+        let lines: Vec<String> = grants.iter().map(|g| g.to_string()).collect();
+        let bytes = module.with_fetch_grants(&lines).bytes;
+        let dir = std::env::temp_dir().join(format!("exact-body-to-{}-{dir_name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let transport = Arc::new(DownloadTransport {
+            dir,
+            created: Default::default(),
+        });
+        let carrier = IbexAppCarrier::from_plan(plan, bytes, EngineConfig::default())
+            .unwrap()
+            .with_http_transport(transport.clone())
+            .unwrap();
+        (carrier, transport)
+    };
+
+    // With fs.write grant: streams bytes to file, returns empty body and exactBodyTo.
+    let (mut app, transport) = build(
+        &["net.fetch https://api.example.test", "fs.write app:/tmp"],
+        "ok",
+    );
+    let out = call(&mut app, "downloaded", "download", vec![Value::str("app:/tmp/out.bin")]);
+    assert_eq!(out, "200/0/app:/tmp/out.bin/true");
+    assert_eq!(*transport.created.lock().unwrap(), ["app:/tmp/out.bin"]);
+    assert_eq!(std::fs::read(transport.dir.join("tmp/out.bin")).unwrap(), every_byte());
+
+    // Invalid non-app:/ path is rejected with TypeError before hitting transport.
+    let bad = call(&mut app, "downloaded", "download", vec![Value::str("/etc/passwd")]);
+    assert!(bad.starts_with("err:TypeError:"), "unexpected: {bad}");
+    assert_eq!(transport.created.lock().unwrap().len(), 1);
+
+    // Without fs.write grant: denied before create_file is called.
+    let (mut app_denied, transport_denied) =
+        build(&["net.fetch https://api.example.test"], "denied");
+    let denied = call(
+        &mut app_denied,
+        "downloaded",
+        "download",
+        vec![Value::str("app:/tmp/out.bin")],
+    );
+    assert_eq!(denied, "err:outside_grant");
+    assert!(transport_denied.created.lock().unwrap().is_empty());
+}
