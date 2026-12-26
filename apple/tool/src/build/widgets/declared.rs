@@ -1,7 +1,8 @@
 //! The extension that draws the `widgets` and `live_activities` of app.json (LLP 1126.000).
 use super::*;
-use contract::snapshot::{compile_drawn, Declaration, Entry};
+use contract::snapshot::{compile_drawn, timelines, Declaration, Entry};
 use exact_apple_stamp::plist::{Entitlements, PlistOptions};
+use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 
 /// The first iOS whose widgets have a container background. An older iPhone runs the app alone.
@@ -101,6 +102,36 @@ fn plan(entry: &Entry) -> Vec<u8> {
     plan.snapshot_refresh = None;
     plan.activity_slots.clear();
     plan.encode()
+}
+
+/// The name of each widget and Live Activity in the list that an update is compared with (LLP 1126.000 D13). The digest
+/// covers what the binary alone holds: the entry of app.json, the drawing, and the names that the
+/// app saves the values by.
+pub(crate) fn digests(
+    app_dir: &Path,
+    manifest: &contract::Manifest,
+    app: &exact_plan::Plan,
+) -> Result<Vec<String>> {
+    use exact_delivery::{IOS_ACTIVITY, IOS_WIDGET};
+    let keys = [("widgets", IOS_WIDGET), ("live_activities", IOS_ACTIVITY)];
+    return_if!(keys.iter().all(|(key, _)| manifest.json[key].get(0).is_none()) => Ok(Vec::new()));
+    let entries = entries(app_dir, manifest)?;
+    let saved = timelines(&entries, app)
+        .map_err(|errors| Failure::check(contract::format_compile_errors(&errors)))?;
+    let declared = keys.iter().flat_map(|(key, name)| {
+        let rows = manifest.json[key].as_array().into_iter().flatten();
+        rows.map(move |widget| (name, widget))
+    });
+    let names = declared.filter_map(|(name, widget)| {
+        let kind = widget["kind"].as_str()?;
+        let saved = saved.iter().find(|row| row.kind == kind);
+        let saved = saved.map(|row| (&row.value, &row.resources));
+        let mut digest = Sha256::new_with_prefix(json!([widget, saved]).to_string());
+        digest.update(plan(entries.get(kind)?));
+        let digest = digest.finalize();
+        Some(format!("{name}{kind}#{digest:x}"))
+    });
+    Ok(names.collect())
 }
 
 /// Write the generated sources to `work`, and compile them with the extension's own.

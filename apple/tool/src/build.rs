@@ -2,7 +2,6 @@ use crate::selection;
 use crate::{artifact, ledger, root, run, run_swift, sdk_tool, strings, Failure, Result};
 use exact_op::Outcome;
 use exact_plan::EventKind;
-use exact_scene::{EXGL_SWIFT, MOTION_SWIFT, SHADOW_SWIFT};
 use prebuilt::ResidentKind;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -297,20 +296,12 @@ fn build_at(
         |probe| format!("{platform}-{app}{engine}-{flavor}-probe-{}", probe.name),
     );
     let matrix = compile_only.then(|| product_directory("compile-only"));
-    let out = resident
-        .map(|(_, out, _)| out.to_path_buf())
-        .or_else(|| matrix.as_ref().map(|root| root.join(&name)))
-        .or_else(|| match action {
-            BuildAction::LinkPath { out, .. } => out.map(Path::to_owned),
-            _ => None,
-        })
-        .unwrap_or_else(|| product_directory(&name));
-    #[cfg(test)]
-    let out = match &action {
-        BuildAction::OriginLinkSeed { out, .. } => out.to_path_buf(),
-        BuildAction::ListSwift(_, linked) => linked.out.path().to_path_buf(),
-        _ => out,
-    };
+    let out = products::output_directory(
+        &name,
+        resident.map(|(_, out, _)| out),
+        matrix.as_deref(),
+        &action,
+    );
     let simulator_dev = simulator && development && !compile_only && resident.is_none();
     // A resident already owns its directory. Keep the generated include,
     // archive and bundle together until the release record is published.
@@ -521,35 +512,19 @@ fn build_at(
         own.config.scroll_metrics = enabled(exact_core_plan::uses_scroll_metrics);
         own.config.text_language = enabled(exact_core_plan::text_language);
         hooks.canvas_keyboard = canvas_config.is_some_and(|config| config.canvas_keyboard);
-        own.config.field_length = (origin.is_none() || account) && enabled(selection::field_length);
-        hooks.field_length = hooks.field && own.config.field_length;
-        hooks.padded_fields = hooks.field && enabled(selection::field_insets);
-        hooks.spaced_fields = hooks.field && enabled(selection::spaced_field);
-        let textarea = hooks.field && enabled(selection::textarea);
-        hooks.field_decorations = own.config.uikit.field_decorations;
-        hooks.decoration_checks =
-            simulator && app == "field-decorations" && hooks.field_decorations;
-        if simulator {
-            let pads_runs = enabled(exact_core_plan::pads_runs);
-            hooks.select_text_checks(app, &own.config, pads_runs, &mut sources);
-        }
-        hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
-        sources.swift(
-            textarea && enabled(selection::textarea_dismissal),
-            "swift/TextAreaDismissal",
+        let textarea = hooks.select_fields(
+            &mut own.config,
+            swift_hooks::FieldScope {
+                plan: &plan,
+                app,
+                reloadable,
+                canvas,
+                origin: origin.is_some(),
+                account,
+                simulator,
+            },
+            &mut sources,
         );
-        hooks.field_selection = hooks.field && enabled(selection::field_selection);
-        own.config.selection_events = hooks.field_selection;
-        hooks.selection_actions = hooks.field && enabled(selection::selection_actions);
-        sources.swift(hooks.selection_actions, "scene/ActionButtons");
-        sources.swift(hooks.selection_actions, "selection/SelectionActions");
-        hooks.smart_typing = hooks.field && enabled(selection::smart_typing);
-        own.config.composition = hooks.field
-            && captured_inputs::add_composition_sources(&mut sources, &plan, reloadable);
-        let paste = reloadable && !canvas && origin.is_none();
-        hooks.textarea = textarea;
-        hooks.select_paste(&plan, paste, &mut sources);
-        (own.config.paste, own.config.paste_html) = (hooks.paste, hooks.paste_html);
         flags.field_policy = own.config.field_length || enabled(selection::field_policy);
         let shared_submit = reloadable && !canvas;
         let field_submit;
@@ -682,7 +657,7 @@ fn build_at(
         let mut delivery_header = String::new();
         delivery_json =
             delivery::prepare(app_dir, &mut delivery_header, &mut sources, &own.packages)?;
-        delivery_json = delivery::record_ios_needs(delivery_json, &plan)?;
+        delivery_json = delivery::record_ios_needs(delivery_json, &plan, app_dir, &manifest)?;
         own.config.uikit.delivery_check = delivery_json.is_some();
         if let Some((_, message)) =
             delivery::check_ios(&plan, || Ok(own.config.uikit.delivery_check))
@@ -1137,23 +1112,7 @@ fn build_at(
         hooks.accessibility_acceptance =
             hooks.accessibility && development && (accessibility_fixture || is_resident && !canvas);
         sources.swift(hooks.access_options, "accessibility/AccessOptions");
-        if hooks.accessibility {
-            let accessibility = swift(
-                images,
-                exact_scene_images::ACCESSIBILITY_SWIFT,
-                exact_scene::ACCESSIBILITY_SWIFT,
-            );
-            let file = out.join("SceneAccessibility.swift");
-            fs::write(&file, accessibility).map_err(|e| e.to_string())?;
-            sources.push(file);
-            sources.push(root().join("apple/accessibility/Accessibility.swift"));
-            let default_focus = enabled(exact_core_plan::default_focus);
-            sources.swift(default_focus, "accessibility/DefaultFocus");
-            sources.group("", &selection::element_access(&plan, reloadable));
-            if hooks.accessibility_acceptance {
-                sources.group("tool/tests/accessibility", &["Checks", "Reference", "Tree"]);
-            }
-        }
+        hooks.attach_accessibility(&out, &plan, (images, reloadable), &mut sources)?;
         sources.swift(
             hooks.image_accessibility_acceptance,
             "tool/tests/images/MixedChecks",
@@ -1298,18 +1257,8 @@ fn build_at(
         fs::write(out.join("Links.swift"), registry).map_err(|e| e.to_string())?;
         sources.push(out.join("Links.swift"));
         if development {
-            fs::write(
-                bundle.join("hello.sites"),
-                development_sites(&map, &bytes, origin.as_ref())?,
-            )
-            .map_err(|e| e.to_string())?;
-            if is_resident {
-                fs::write(
-                    bundle.join("hello.selections"),
-                    map.selection_table(&bytes, app_dir)?,
-                )
-                .map_err(|e| e.to_string())?;
-            }
+            let origin = origin.as_ref();
+            publication::stage_tables(&bundle, app_dir, &map, &bytes, origin, is_resident)?;
         }
         images::refresh_assets(
             &bundle,
@@ -1337,26 +1286,15 @@ fn build_at(
         if app == "notes" {
             fs::write(bundle.join("fixtures.json"), "[]").map_err(|e| e.to_string())?;
         }
-        let (scene_h, scene_swift) = own.scene_headers(
+        let headers = own.scene_headers(
             flags.scene_admission,
             vectors,
             native_hints,
             typography,
             images || companion,
         );
-        fs::write(out.join("Scene.h"), scene_h).map_err(|e| e.to_string())?;
-        for (selected, name, text) in [
-            (own.is_tier2(), "ExglWire.swift", EXGL_SWIFT),
-            (hooks.box_shadow, "ShadowWire.swift", SHADOW_SWIFT),
-            (hooks.motion, "MotionWire.swift", MOTION_SWIFT),
-            (true, "Scene.swift", scene_swift),
-        ] {
-            if selected {
-                let file = out.join(name);
-                fs::write(&file, text).map_err(|e| e.to_string())?;
-                sources.push(file);
-            }
-        }
+        let wires = (own.is_tier2(), hooks.box_shadow, hooks.motion);
+        scene_headers::write(&out, headers, wires, &mut sources)?;
         let appliers = ["Applier", "ApplierTake", "ApplierApply", "Snapshot"];
         sources.group("swift", &appliers);
         sources.push(root().join("apple/scene/SceneReads.swift"));
