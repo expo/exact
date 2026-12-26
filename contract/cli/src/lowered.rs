@@ -147,7 +147,9 @@ fn compile_path_lowered(
     }
     let mut own = Vec::new();
     let compiled = loaded.and_then(|mut file| {
-        if cx.authored_test && file.collections().is_empty() {
+        let hostless = cx.authored_test || capture == CaptureSites::Verification;
+        if hostless && file.collections().is_empty() {
+            // No package runs without a host, so its calls wait on the session's call carrier.
             // Unit commands need a private mutation to receive a test reply.
             for m in &mut file.modules {
                 if answers_in_tests(&m.package, &m.request)

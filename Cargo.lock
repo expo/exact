@@ -4011,6 +4011,7 @@ dependencies = [
  "contract-analyze",
  "contract-certify",
  "contract-certify-validator",
+ "contract-lower",
  "contract-syntax",
  "contract-validate",
  "exact-apple-inputs",
