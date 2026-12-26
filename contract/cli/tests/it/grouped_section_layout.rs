@@ -391,6 +391,22 @@ fn a_list_style_takes_the_words_that_fit_it() {
     }
 }
 
+#[test]
+fn a_class_choice_cannot_change_a_list_styles_words() {
+    let source = history("grouped", "text \"Today\"").replacen(
+        "listStyle=\"grouped\"",
+        "class=(on ? Close : Wide)",
+        1,
+    );
+    let styles =
+        "style Close:\n  listStyle=\"grouped compact\"\nstyle Wide:\n  listStyle=\"grouped\"\n";
+    let error = contract::compile(&format!("{styles}{source}")).unwrap_err();
+    assert!(
+        error.message.contains("`listStyle` is a literal"),
+        "{error}"
+    );
+}
+
 /// The hosts read the style by itself, so a word changes no host's own list code.
 #[test]
 fn a_plan_names_the_style_without_its_words() {
