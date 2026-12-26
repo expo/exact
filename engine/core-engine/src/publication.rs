@@ -98,8 +98,6 @@ pub(super) struct Sites<const SELECT: u32> {
     pub hover: bool,
     #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
     pub key_capture: bool,
-    #[cfg(all(exact_native, exact_host_appkit))]
-    paste: bool,
     #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
     pub bubbling_keys: alloc::collections::BTreeSet<exact_plan::ActionsId>,
     #[cfg(all(exact_native, exact_host_appkit))]
@@ -271,8 +269,6 @@ impl<const SELECT: u32> Sites<SELECT> {
             hover: false,
             #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
             key_capture: _uses.contains_key("handlers.event.keycapture"),
-            #[cfg(all(exact_native, exact_host_appkit))]
-            paste: has("handlers.event.paste"),
             #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
             bubbling_keys: exact_core_plan::bubbling_keys(plan),
             #[cfg(all(exact_native, exact_host_appkit))]
@@ -1212,7 +1208,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(all(exact_native, exact_host_appkit))]
         if self.pointer {
             let cursor = paint.as_ref().map(|p| p.cursor).unwrap_or_default();
-            crate::carried::pointer_target(&self.plan, site, node, cursor, sides);
+            let pressable = flags & exact_scene::flag::PRESSABLE != 0;
+            crate::carried::pointer_target(&self.plan, site, node, cursor, pressable, sides);
         }
         #[cfg(exact_inline_atoms)]
         let labelled = fields.label.is_some();
@@ -1228,15 +1225,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             insert(sides, exact_scene::AdvisoryTitle::new(node), hint);
         }
         #[cfg(all(exact_native, exact_host_appkit))]
-        if carried_ref.is_some() || self.paste {
-            let paste = self.paste
-                && site.node_type == NodeType::TextInput as u8
-                && exact_core_plan::handles(
-                    &self.plan,
-                    &self.plan.node(exact_plan::NodesId(site.declaration)),
-                    exact_plan::EventKind::Paste,
-                );
-            crate::carried::keyboard_hints(carried_ref, paste, node, sides).map_err(fault)?;
+        if let Some(carried) = carried_ref {
+            crate::carried::keyboard_hints(carried, node, sides).map_err(fault)?;
         }
         #[cfg(exact_native)]
         if let Some(carried) = carried_ref {
