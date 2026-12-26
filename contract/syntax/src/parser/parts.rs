@@ -57,17 +57,16 @@ impl Parser<'_> {
             });
         }
         let within = format!("{owner} {part}");
-        let mut declared = Vec::new();
-        self.block_or_brace(|p| {
+        let declared = self.block_or_brace(|p| {
             if literal {
-                declared.extend(p.literal_line(&within)?);
-            } else {
-                let mut positional = Vec::new();
-                p.attr_line(&mut positional, &mut declared, true, None)?;
-                p.item_end()?;
+                return p.literal_line(&within);
             }
-            Ok(())
+            let mut rows = Vec::new();
+            p.attr_line(&mut Vec::new(), &mut rows, true, None)?;
+            p.item_end()?;
+            Ok(rows)
         })?;
+        let declared = declared.concat();
         self.finish(pm, crate::cst::SyntaxKind::PartBlock);
         if declared.is_empty() {
             return Err(SyntaxError {

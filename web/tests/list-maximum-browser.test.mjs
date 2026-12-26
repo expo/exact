@@ -22,6 +22,7 @@ import { registerReveals } from './support/reveals.mjs';
 import { registerTileReorder } from './support/tile-reorder.mjs';
 import { appShortcuts, shortcutLabels, platformShortcuts, explicitLink, computedKeys, invalidCommandKey, embeddedKeys } from './support/app-shortcuts.mjs';
 import { registerPressRoles } from './support/press-roles.mjs';
+import { registerChildLooks } from './support/child-looks.mjs';
 
 test('explicit link shortcuts activate links', () => explicitLink(build, visit));
 test('computed shortcuts read the platform only for Mod', () => computedKeys(build, visit));
@@ -230,6 +231,7 @@ const read = (page, id) => page.getByTestId(id).textContent();
 
 registerPublications(build, visit, read, cli);
 registerPressRoles(publish, visit, build);
+registerChildLooks(publish, visit);
 routeSlides(build, visit, cli);
 registerSiblingPaths(build, visit, cli);
 unmatchedLinks(build, visit, read);

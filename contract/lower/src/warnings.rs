@@ -20,7 +20,7 @@ mod clock;
 mod container;
 mod contrast;
 mod counts;
-mod first_page;
+pub(crate) mod first_page;
 mod fixed_beside;
 mod geometry;
 mod header_bar;

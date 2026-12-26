@@ -238,6 +238,41 @@ fn column_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Co
     errors
 }
 
+/// What a press gives a named child. macOS shows the resting style, as it does for the press of an
+/// element itself.
+fn pressed_child_refusal(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+) -> Option<CompileError> {
+    let kept = |name: &str| {
+        target == "web"
+            || target == "macos" && matches!(name, "background-color" | "opacity" | "scale")
+    };
+    let mut looks = plan.looks.iter().filter(|look| look.held() == 3);
+    let refused = |id| {
+        let row = StyleId::from_bit(plan.binding(id).id.into());
+        row.is_some_and(|row| !kept(&row.name().replace('_', "-")))
+    };
+    if !looks.any(|look| look.bindings.iter().any(refused)) {
+        return None;
+    }
+    let message = if target == "macos" {
+        "`macos` accepts only `background-color`, `opacity` and `scale` for a child that `:active` names. Remove the other rows or target web.".to_owned()
+    } else {
+        format!("`{target}` does not yet restyle a child that `:active` names. The web does. Here, put the rows in the `:active` block of the element itself, or choose the child's style from state.")
+    };
+    let mut rows = map.iter().flat_map(|m| &m.sites.pressed_children);
+    let refusal = contract_lower::LowerError {
+        id: "lower-state-target",
+        span: rows
+            .find(|(_, name)| !kept(name))
+            .map_or(Span::default(), |(span, _)| *span),
+        message,
+    };
+    Some(refusal.into())
+}
+
 fn sets_style(plan: &Plan, rows: &[StyleId]) -> bool {
     use exact_core_plan::BindingKey as _;
     plan.bindings
@@ -316,6 +351,7 @@ pub(crate) fn check_saved_host_support(
     let mut errors = image_refusals(plan, target, None);
     errors.extend(writing_mode_refusals(plan, target, None));
     errors.extend(column_refusals(plan, target, None));
+    errors.extend(pressed_child_refusal(plan, target, None));
     errors.extend(middle_ellipsis_refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
     errors.extend(value_refusals(plan, target, None));
@@ -421,6 +457,7 @@ impl SourceMap {
         errors.extend(crate::module_targets::reminder_refusal(full, target));
         errors.extend(writing_mode_refusals(full, target, Some(map)));
         errors.extend(column_refusals(full, target, Some(map)));
+        errors.extend(pressed_child_refusal(full, target, Some(map)));
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         errors.extend(value_refusals(full, target, Some(map)));

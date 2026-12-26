@@ -76,6 +76,34 @@ pub(crate) enum StateTarget {
     ListRow,
 }
 
+/// Why the platform keeps `state` of such a node to itself; `None` where the state takes `row`.
+pub(crate) fn refused_target(target: StateTarget, state: &str, row: &str) -> Option<String> {
+    let taken = match target {
+        StateTarget::NativeFocusOutline => {
+            state == "focus-visible"
+                && matches!(
+                    row,
+                    "outline"
+                        | "outline-width"
+                        | "outline-style"
+                        | "outline-color"
+                        | "outline-offset"
+                )
+        }
+        StateTarget::NativeControl => false,
+        StateTarget::NativeButton | StateTarget::ListRow => state == "active",
+    };
+    let why = match target {
+        StateTarget::NativeFocusOutline => {
+            "a native control that accepts only a keyboard focus outline"
+        }
+        StateTarget::NativeControl => "a native control",
+        StateTarget::NativeButton => "a native button, whose non-press states are the platform's",
+        StateTarget::ListRow => "a list's row, whose non-press states are the cell's",
+    };
+    (!taken).then(|| format!("a state part on {why}: its states are the platform's; style it with `accent-color`, or a box of your own"))
+}
+
 /// The rows a written active part supplies, including before button admission.
 pub(crate) fn active_target(row: &str) -> Option<tags::AttrTarget> {
     let (_, rows) = ACTIVE_ROWS.iter().find(|(name, _)| *name == row)?;
@@ -179,11 +207,17 @@ pub(crate) fn refusal(state: &str, row: &Attr, values: bool) -> Option<LowerErro
             span: row.span,
         });
     }
+    literal_rows(state)
+        .then(|| look_refusal(state, row, values))
+        .flatten()
+}
+
+/// Why a host cannot apply `row` on its own.
+pub(crate) fn look_refusal(state: &str, row: &Attr, values: bool) -> Option<LowerError> {
     // A look's colour stands in for the node's own, which its subtree takes,
     // so `inherit` and `currentcolor` say nothing there; `:active` refuses
     // them too.
-    let look = literal_rows(state);
-    if look && row.name == "color" {
+    if row.name == "color" {
         if let Expr::Str(value, span) = &row.value {
             if ["inherit", "currentcolor"].contains(&value.trim().to_ascii_lowercase().as_str()) {
                 return Some(LowerError {
@@ -194,7 +228,7 @@ pub(crate) fn refusal(state: &str, row: &Attr, values: bool) -> Option<LowerErro
             }
         }
     }
-    if values && look && !matches!(row.value, Expr::Str(..) | Expr::Number(..) | Expr::Bool(..)) {
+    if values && !matches!(row.value, Expr::Str(..) | Expr::Number(..) | Expr::Bool(..)) {
         return Some(LowerError {
             id: "lower-state-literal",
             message: format!("`{}` in `:{state}` is computed: the host applies its state on its own, with no round trip to the runner, so its rows are literals (a token's name is one)", row.name),
@@ -218,7 +252,7 @@ pub(crate) fn checked_as(state: &str, row: &str) -> String {
 
 /// `row`'s value split into its longhands: a `border-color` its four
 /// sides' (a computed list refused, as on the node), anything else itself.
-fn longhands(row: &Attr) -> Result<Vec<(String, Expr)>, LowerError> {
+pub(crate) fn longhands(row: &Attr) -> Result<Vec<(String, Expr)>, LowerError> {
     if row.name == "outline" {
         return ["outline-width", "outline-style", "outline-color"]
             .iter()
@@ -530,36 +564,11 @@ impl Lowerer<'_> {
             return Ok(None);
         };
         if let Some(target) = target {
-            if let Some((_, row, _)) = parts.iter().find(|(state, row, _)| match target {
-                StateTarget::NativeFocusOutline => {
-                    *state != "focus-visible"
-                        || !matches!(
-                            row.name.as_str(),
-                            "outline"
-                                | "outline-width"
-                                | "outline-style"
-                                | "outline-color"
-                                | "outline-offset"
-                        )
-                }
-                StateTarget::NativeControl => true,
-                StateTarget::NativeButton | StateTarget::ListRow => *state != "active",
-            }) {
-                let why = match target {
-                    StateTarget::NativeFocusOutline => {
-                        "a native control that accepts only a keyboard focus outline"
-                    }
-                    StateTarget::NativeControl => "a native control",
-                    StateTarget::NativeButton => {
-                        "a native button, whose non-press states are the platform's"
-                    }
-                    StateTarget::ListRow => "a list's row, whose non-press states are the cell's",
-                };
-                return err(
-                    "lower-state-target",
-                    format!("a state part on {why}: its states are the platform's; style it with `accent-color`, or a box of your own"),
-                    row.span,
-                );
+            let refused = parts
+                .iter()
+                .find_map(|(state, row, _)| Some((refused_target(target, state, &row.name)?, row)));
+            if let Some((why, row)) = refused {
+                return err("lower-state-target", why, row.span);
             }
         }
         let base: Vec<Attr> = expanded

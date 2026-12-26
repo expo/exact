@@ -1029,6 +1029,7 @@ impl PlanBuilder {
     /// Node `id`'s host-known state looks (LLP 1121 D8): each `(state,
     /// bindings)`, its rows after every binding so far, in node order (the
     /// node is the last made) and state order, whatever order they came in.
+    /// [`LooksRow::held`] and [`LooksRow::up`] read the state.
     pub fn set_looks(&mut self, id: NodesId, looks: &[(u8, Vec<BindingsRow>)]) {
         let mut looks: Vec<_> = looks.iter().collect();
         looks.sort_by_key(|(state, _)| *state);

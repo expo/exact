@@ -34,6 +34,7 @@ mod labelled_by;
 pub use bundled::{image_svg_paths, SvgImages};
 mod buttons;
 mod cells;
+mod child_looks;
 mod chrome;
 mod class;
 mod collection;
@@ -399,6 +400,10 @@ pub(crate) struct Lowerer<'a> {
     nav_place: routes::NavPlace,
     /// Declarative `routes` metadata for implicit navigation IR synthesis (LLP 1212 D2/D3).
     declared_routes: Option<routes::DeclaredRoutesMeta>,
+    /// The elements around this one whose states restyle a named child.
+    naming: Vec<child_looks::Naming>,
+    /// The slot contents being lowered, each with the node and the arm that its component is in.
+    fills: Vec<(ArmsId, (Option<NodesId>, Option<ArmsId>))>,
     /// Active stack loop entry variable when lowering direct children of `for e in stack(nav)`.
     route_entry_var: Option<String>,
     /// Active route arm name when lowering `if e.name == "<route>"` inside a route stack loop.
@@ -559,6 +564,8 @@ fn lower_with_sites(
         menu_parent: None,
         nav_place: Default::default(),
         declared_routes: routes::DeclaredRoutesMeta::from_file(file),
+        naming: Vec::new(),
+        fills: Vec::new(),
         route_entry_var: None,
         route_arm_name: None,
         anchors: Default::default(),
@@ -1252,6 +1259,7 @@ impl<'a> Lowerer<'a> {
             );
         }
         self.swap_inside(&mut inside);
+        self.leave_children(step.id);
         Ok(())
     }
 
