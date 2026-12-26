@@ -42,6 +42,27 @@ final class Observe: XCTestCase {
     check(library: true, "the app shows it")
     XCTAssertTrue(app.staticTexts["Chosen 3"].exists, "the library lost its choice")
 
+    // The library's page hides its own column. The person's choice stays, and waits for the page.
+    func away(shown: Bool, _ what: String, line number: UInt = #line) {
+      let answer = app.staticTexts[shown ? "Library shown" : "Library hidden"]
+      XCTAssertTrue(answer.waitForExistence(timeout: 5), "\(what): wrong answer", line: number)
+      let covered = NSPredicate { _, _ in !(row.exists && row.isHittable) }
+      wait(for: [expectation(for: covered, evaluatedWith: nil)], timeout: 5)
+      XCTAssertTrue(answer.exists, "\(what): the answer changed", line: number)
+    }
+    app.buttons["Away"].tap()
+    away(shown: true, "the page hides its column")
+    app.buttons["Away"].tap()
+    check(library: true, "the page shows its column")
+    app.buttons["Away"].tap()
+    app.buttons["Hide"].tap()
+    away(shown: false, "the app hides it too")
+    app.buttons["Away"].tap()
+    check(library: false, "the page alone does not bring it back")
+    app.buttons["Show"].tap()
+    check(library: true, "the app shows it after both")
+    XCTAssertTrue(app.staticTexts["Chosen 3"].exists, "the library lost its choice")
+
     // UIKit starts a swipe with the library over the article. Once it ends, both are uncovered.
     for swipe in 1...2 {
       app.buttons["Hide"].tap()
