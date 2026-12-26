@@ -1,4 +1,6 @@
 mod approvals;
+mod assets;
+mod defaults;
 mod native;
 use super::resources::Resources;
 use crate::Result;
@@ -36,8 +38,9 @@ pub(super) struct Runtime {
     classes: BTreeMap<String, Vec<String>>,
     rules: Vec<Rules>,
     pub(super) services: super::Services,
+    /// The SHA-256 of each native library and asset that the package takes from an archive.
     #[serde(skip)]
-    natives: BTreeMap<String, String>,
+    files: BTreeMap<String, String>,
     #[serde(skip_serializing)]
     origins: BTreeMap<String, String>,
 }
@@ -87,7 +90,7 @@ impl Runtime {
             "ExactLibraries.json",
             serde_json::to_vec(self).map_err(|e| e.to_string())?,
         )?;
-        if self.rules.is_empty() {
+        if self.rules.is_empty() && self.files.is_empty() {
             return Ok(None);
         }
         // R8 resolves member, inheritance and conditional matches. A direct
@@ -176,7 +179,7 @@ impl Runtime {
         let digest = format!("{:x}", sha2::Sha256::digest(rules));
         let omitted = self.rules.iter().flat_map(|r| r.omitted.clone()).collect();
         let required = required.into_iter().map(String::from).collect();
-        let receipt = super::Receipt(digest, required, omitted, self.natives.clone());
+        let receipt = super::Receipt(digest, required, omitted, self.files.clone());
         let bytes = serde_json::to_vec(&receipt).map_err(|e| e.to_string())?;
         super::write(dir, "ExactKeep.json", &bytes)?;
         Ok(Some(bytes))
@@ -279,7 +282,10 @@ impl Runtime {
                     retain("component factory", value);
                 }
                 BundleContribution::AndroidComponent(c)
-                    if !matches!(c.element.as_str(), "activity-alias" | "permission") =>
+                    if !matches!(
+                        c.element.as_str(),
+                        "activity-alias" | "permission" | "uses-library"
+                    ) =>
                 {
                     // The class of a module's own service is compiled later, with the release class.
                     let own = approvals::module_service(c);
@@ -426,12 +432,14 @@ struct Contribution {
     pins: Vec<Pin>,
     notices: Vec<String>,
     natives: Vec<native::Native>,
+    assets: Vec<assets::Asset>,
 }
 
 #[derive(Default)]
 pub(super) struct Libraries {
     approvals: Approvals,
     natives: native::Natives,
+    assets: assets::Assets,
     pub(super) runtime: Runtime,
     pins: BTreeMap<String, Pin>,
     seen_notices: BTreeSet<String>,
@@ -537,6 +545,8 @@ impl Libraries {
             .validate(dir, &self.approvals.selected, &mut self.refusals);
         self.report()?;
         self.natives.publish(&mut self.runtime);
+        self.assets.publish(&mut self.runtime);
+        defaults::publish(&mut self.runtime);
         if !keep.is_empty() {
             super::write(dir, "activities.pro", &keep)?;
         }
@@ -601,6 +611,11 @@ impl Libraries {
                 .args(artifacts);
             let bytes = super::output(&mut stage, id)?;
             result = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            for asset in result.assets {
+                if let Err(e) = self.assets.add(id, asset, work, out) {
+                    self.refusals.push(e);
+                }
+            }
             for digest in result.notices {
                 let entry = work.join(&digest);
                 if self.seen_notices.insert(digest) {
@@ -869,6 +884,7 @@ refusals = []
 pins = []
 artifacts = []
 natives = []
+assets = []
 classes = {}
 kotlin, host = sys.argv[2:4]
 notices = []
@@ -1095,6 +1111,12 @@ def native(source, entry, data):
         target.parent.mkdir(exist_ok=True)
         target.write_bytes(data)
 
+def asset(source, entry, data):
+    digest = hashlib.sha256(data).hexdigest()
+    assets.append(dict(source=source + '!/' + entry, entry=entry, digest=digest))
+    if scratch:
+        (scratch / ('asset-' + digest)).write_bytes(data)
+
 def stage(source, data, jars, digest=None, product=False, member=None):
     if not member and Path(source).suffix not in ('.jar', '.aar'):
         return refuse(source, 'unsupported Android runtime artifact', 'Supply a JAR or AAR')
@@ -1147,6 +1169,11 @@ def extract(z, source, data, jars, digest, product, member):
         refuse(source, 'no native library for arm64-v8a, only ' + ', '.join(sorted(abis)), 'Use a library that supports 64-bit Arm')
     for entry in z.infolist():
         n = entry.filename
+        if n.startswith('assets/') and not entry.is_dir():
+            # Android's packager drops hidden files and folders.
+            if not re.search(r'/\.[^./]', n):
+                asset(source, n, z.read(entry))
+            continue
         if entry.is_dir() or n.startswith(('META-INF/', 'res/')) or not entry.file_size:
             continue
         # Prefab files are for the C++ builds of other libraries.
@@ -1171,10 +1198,7 @@ def extract(z, source, data, jars, digest, product, member):
         elif n.startswith('jni/'):
             native(source, n, z.read(entry))
         else:
-            kind = {
-                'assets': 'embedded assets',
-                'aidl': 'AIDL files that define an interface or fields'
-            }.get(n.split('/')[0], 'this entry')
+            kind = 'AIDL files that define an interface or fields' if n.startswith('aidl/') else 'this entry'
             refuse(member, 'unsupported Android library contribution', 'Use a library without ' + kind)
     compiled = {name for jar in jars.values() for name in classes[jar]}
     for member, names in declared.items():
@@ -1263,7 +1287,7 @@ for rule in rules:
     near = key and reach(key, uses) | reach(key, users)
     digests = {d for a in artifacts if not (near and a['module']) or a['module'] in near for d in a['jars'].values()}
     rule['scope'] = sorted(digests if near else digests | ({host} - {''}))
-print(json.dumps(dict(manifests=manifests, refusals=refusals, pins=pins, notices=notices, natives=natives,
+print(json.dumps(dict(manifests=manifests, refusals=refusals, pins=pins, notices=notices, natives=natives, assets=assets,
                       runtime=dict(artifacts=artifacts, classes=classes, rules=rules, services=services, origins=origins))))
 "#;
 
