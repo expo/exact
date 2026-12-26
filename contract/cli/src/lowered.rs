@@ -111,10 +111,11 @@ pub(crate) fn compile_path_warned_inline(
     .map(ordinary)
 }
 
-/// Whether an authored test can answer this operation of an Exact package.
-pub fn answers_in_tests(package: &str, request: &str) -> bool {
+/// Whether an authored test can answer this operation of an Exact package. Contract compiles
+/// `writeText` to a command, which a session runs itself.
+pub fn answers_in_tests(package: &str, operation: &str, request: &str) -> bool {
     package.starts_with("@exact/")
-        && package != "@exact/clipboard"
+        && (package, operation) != ("@exact/clipboard", "writeText")
         && request.starts_with("schema:")
 }
 
@@ -156,7 +157,7 @@ fn compile_path_lowered(
             // No package runs without a host, so its calls wait on the session's call carrier.
             // Unit commands need a private mutation to receive a test reply.
             for m in &mut file.modules {
-                if answers_in_tests(&m.package, &m.request)
+                if answers_in_tests(&m.package, &m.declared, &m.request)
                     && !matches!(m.kind, ModuleKind::Event | ModuleKind::Surface)
                 {
                     m.package.insert_str(0, "local/");

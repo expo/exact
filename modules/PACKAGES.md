@@ -136,6 +136,11 @@ dismiss reminders there too. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
 `requestPermission: true` needs a press. `tapUrl` is a Contract option.
 
+If a platform refuses one of a package's operations in `app.ts`, import the
+others by name. `exact check` refuses `const m = media` after
+`import * as media from "@exact/media"` for iOS, because `m` could start a
+recording.
+
 You can leave out an optional field. An absent field in a reply is
 `undefined`. When a package refuses a call, its promise rejects.
 
