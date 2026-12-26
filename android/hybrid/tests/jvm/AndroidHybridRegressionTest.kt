@@ -154,6 +154,7 @@ object AndroidHybridRegressionTest {
         testScrollReportAxis()
         testLeftwardScroll()
         testScrollSnap()
+        testSnapStays()
         testWheelScroll()
         testQuietScrollWakeSuppression()
         testBidiUtf16SelectionPreservation()
