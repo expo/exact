@@ -54,6 +54,35 @@ component App:
 }
 
 #[test]
+fn an_app_that_only_removes_reminders_asks_for_no_permission() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = &dir.path().join("app");
+    std::fs::create_dir(app).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.clear","name":"Clear"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"use cancelLocal from "@exact/notifications"
+component App:
+  action clear:
+    cancelLocal(id="old")
+  view:
+    button "Clear" press=clear
+"#,
+    )
+    .unwrap();
+    let out = dir.path().join("out");
+    stage_package(app, &out);
+    let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
+    assert!(!read("AndroidManifest.xml").contains("POST_NOTIFICATIONS"));
+    assert!(!read("calls.kt").contains("POST_NOTIFICATIONS"));
+    assert!(read("ReminderBindings.kt").contains("cancelLocal"));
+}
+
+#[test]
 fn a_meter_and_network_changes_share_one_module_runtime() {
     let dir = tempfile::tempdir().unwrap();
     let app = &dir.path().join("app");
