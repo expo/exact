@@ -43,6 +43,7 @@ impl swift_hooks::SwiftHooks {
         if self.popover_side {
             *bridge += "#define EXACT_POPOVER_SIDE 1\n";
             sources.swift(self.alerts, "swift/PopoverSide");
+            sources.swift(self.alerts && self.popover_anchor, "controls/PopoverAnchor");
         }
     }
 
@@ -387,6 +388,7 @@ pub(super) fn select_opt_in_hosts(
         video,
         playback: own.config.playback,
         popover_side: own.config.popover_side,
+        popover_anchor: own.config.popover_anchor,
         background_layers: own.config.background_layers,
         button,
         app_accent,
@@ -465,7 +467,7 @@ pub(super) fn select_opt_in_hosts(
     hooks.refresh =
         host(link::plan_uses_refresh(plan), "pull-to-refresh")? || (!canvas && dynamic_core);
     let tabs = link::plan_uses_native_tab_bar(plan);
-    hooks.native_tab_bar = host(tabs, "native UITabBarController")?;
+    hooks.native_tab_bar = host(tabs, "native UITabBarController")? || (!canvas && dynamic_core);
     hooks.app_fonts = exact_apple_stamp::plist::collect_bundled_fonts(app_dir, plan);
     // The system faces have no line gap, also in italics and in the generic families.
     hooks.font_lines =
