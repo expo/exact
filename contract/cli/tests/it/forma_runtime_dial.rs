@@ -104,7 +104,13 @@ fn the_plan_has_the_dial_and_the_formula_of_each_token_that_follows_it() {
         &DESIGN.replace("  runtime", ""),
         "component App:\n  view:\n    text \"a\" color=\"plain\"\n",
     );
-    let folded = folded.compile().unwrap();
+    let entry = folded.0.join("app.contract");
+    let input = folded.0.join("app.plan");
+    let (folded, map) = contract::compile_path_mapped(&entry).unwrap();
+    for &target in contract::MODULE_TARGETS {
+        contract::check_plan_target(&folded, target, Some(&map), &entry).unwrap();
+        contract::check_plan_target(&folded, target, None, &input).unwrap();
+    }
     assert!(folded.dials.is_empty() && folded.slots.is_empty() && folded.derives.is_empty());
     let row = folded
         .theme
@@ -112,6 +118,44 @@ fn the_plan_has_the_dial_and_the_formula_of_each_token_that_follows_it() {
         .find(|row| folded.str(row.name) == "plain");
     assert_eq!(value("plain"), folded.str(row.unwrap().value));
     assert!(!value("plain").contains("dial"), "{}", value("plain"));
+}
+
+#[test]
+fn a_saved_plan_needs_the_same_host_for_a_runtime_dial() {
+    let app = App::new("target", DESIGN, APP);
+    let entry = app.0.join("app.contract");
+    let input = app.0.join("app.plan");
+    let (plan, map) = contract::compile_path_mapped(&entry).unwrap();
+    let saved = Plan::decode(&plan.encode()).unwrap();
+    let preview = contract::CompileSession::new()
+        .check_target(&entry, None, &mut Default::default())
+        .err()
+        .expect("the preview cannot show a runtime dial");
+    assert_eq!(preview.len(), 1);
+    assert_eq!(preview[0].id, "forma-dial-target");
+    assert_eq!(preview[0].span.line, 4);
+
+    for &target in contract::MODULE_TARGETS {
+        let source = contract::check_plan_target(&plan, target, Some(&map), &entry);
+        let decoded = contract::check_plan_target(&saved, target, None, &input);
+        if target == "web" {
+            source.unwrap();
+            decoded.unwrap();
+            continue;
+        }
+        let [authored]: [_; 1] = source.unwrap_err().try_into().unwrap();
+        let [loaded]: [_; 1] = decoded.unwrap_err().try_into().unwrap();
+        assert_eq!(authored.id, "forma-dial-target", "{target}");
+        assert_eq!(
+            authored.file.as_deref(),
+            Some(app.0.join("app.forma").as_path())
+        );
+        assert_eq!(authored.span.line, 4);
+        assert_eq!(loaded.id, authored.id);
+        assert_eq!(loaded.message, authored.message);
+        assert_eq!(loaded.file.as_deref(), Some(input.as_path()));
+        assert_eq!(loaded.span.line, 0);
+    }
 }
 
 fn boot(plan: Plan) -> Runner<NoData> {
