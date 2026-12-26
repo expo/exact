@@ -34,7 +34,7 @@ pub use code::{
     resource_evaluation_order, text_export_required, wheel_consumption, ClipboardSite,
 };
 mod code;
-#[cfg(any(exact_host_appkit, exact_key_routes))]
+#[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
 pub use code::bubbling_keys;
 #[cfg(not(exact_core_no_std))]
 pub use code::declares_text_export;
@@ -133,6 +133,8 @@ pub use queries::{
     share_required, shares_stream, shares_streams, sounds_required, surface_resource_reads,
     uses_range_frame, FRAME_EVENTS,
 };
+mod button_subtitles;
+pub use button_subtitles::button_subtitles;
 mod mounts;
 mod regions;
 mod sites;
@@ -235,6 +237,8 @@ pub struct ListRows {
 }
 
 mod atoms;
+#[cfg(not(exact_core_product))]
+pub mod authored;
 mod columns;
 mod links;
 pub use atoms::{AtomLength, AtomLink, AtomPaint, AtomRoom};
