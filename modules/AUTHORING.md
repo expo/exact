@@ -3514,7 +3514,7 @@ a new instance without a call to `launch()`.
 Return quickly, because the app's first frame waits for `launch()`. Don't ask
 for a permission there: no window can show the prompt. A module that requires
 the grant and has no `launch()` does not compile. Adding the grant requires a
-new binary. `exact check` refuses it on other hosts.
+new binary. `exact check` refuses a module that requires it on other hosts.
 
 The prebuilt iOS hosts have no launch hook. From an Exact checkout, run
 `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`

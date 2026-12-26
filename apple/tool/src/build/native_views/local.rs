@@ -1074,6 +1074,24 @@ impl Packages {
         }
     }
 
+    /// Only the parts of the module host that a selected provider uses.
+    fn add_host_sources(&self, sdk: &str, sources: &mut Vec<PathBuf>) {
+        let host = root().join("apple/native-views");
+        sources.push(host.join("NativeProviders.swift"));
+        if self.calls {
+            sources.push(host.join("NativeCalls.swift"));
+        }
+        if !self.launch.is_empty() {
+            sources.push(host.join("ModuleLaunch.swift"));
+        }
+        if self.views {
+            sources.push(host.join("NativeMount.swift"));
+        }
+        if !self.legacy.is_empty() && sdk != "macosx" {
+            sources.push(host.join("ExactHatchProvider.swift"));
+        }
+    }
+
     /// Pass the active driver's help to select separate development targets.
     pub fn attach_swift(
         &self,
@@ -1173,20 +1191,7 @@ impl Packages {
                 args.push("-lExactModules".into());
             }
         }
-        let host = root().join("apple/native-views");
-        sources.push(host.join("NativeProviders.swift"));
-        if self.calls {
-            sources.push(host.join("NativeCalls.swift"));
-        }
-        if !self.launch.is_empty() {
-            sources.push(host.join("ModuleLaunch.swift"));
-        }
-        if self.views {
-            sources.push(host.join("NativeMount.swift"));
-        }
-        if !self.legacy.is_empty() && ctx.sdk_name != "macosx" {
-            sources.push(host.join("ExactHatchProvider.swift"));
-        }
+        self.add_host_sources(ctx.sdk_name, sources);
         sources.extend(self.legacy.iter().cloned());
         self.emit_registration(&mut registry, mode);
         if separate {
