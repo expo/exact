@@ -267,7 +267,7 @@ On the web, press Enter or Down on Sort to open the menu at the first available 
 
 For an iOS page menu, give the menu an ID that nothing else on the page has. The ID is constant or contains fixed text. Mount the menu once, wherever its openers are mounted: beside them, elsewhere on the page or around all pages. Set `popovertarget` on each button that opens it and omit `popovertargetaction` and event handlers. An opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Give each item a `press` action or a [dialog to open](#open-a-dialog-from-a-menu), and a text label. You can put one `symbol:` image before the label, as in `image "symbol:star"`, and a second `text` after it as a subtitle. iOS refuses a menu whose image has a size, a color or `alt`.
 
-Divide items with `hr` or [titled sections](#title-and-group-an-ios-menu). An iOS page menu cannot open a submenu, so list those choices in a section of their own.
+Divide items with `hr` or [titled sections](#title-and-group-an-ios-menu). For more choices, [open a submenu](#open-a-submenu).
 
 You can repeat the items with `for`. To show a checkmark beside the current choice, set `role="menuitemradio"` and bind `aria-checked` on each item. Choose Second, then reopen the menu to see the checkmark move.
 
@@ -337,6 +337,30 @@ component App:
 - A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS, Linux and Android draw it on elements, and iOS draws it on routed `link` elements. On macOS a Control-click opens it as a right click does. On Linux the Menu key and Shift+F10 open it for the element that has the keyboard focus or the closest one around it.
 - A button can act on a tap and open a menu on a hold. Keep its `press` action and name the menu in `contextPopover`, without `contextmenu`: `button "Back" press=previous contextPopover="history"`. On iOS this works in a routed `header` and in the page, and on Android wherever the button is. On the web, macOS and Linux a right click opens the menu.
 - Write `modal` on a route to open a [sheet](navigation.md#sheets) on the web, iOS, macOS and Android. `contract vocab modal` shows one.
+
+### Open a submenu
+
+To open a second menu from an item, name that menu in the item's `popovertarget` and leave out `press` and `popovertargetaction`. Put the second menu beside the first or inside it. Its items hide the first menu, which closes both.
+
+```contract
+component Card:
+  state deck = "none"
+  action move(name: string):
+    deck = name
+  view:
+    column gap=8:
+      button "Actions" popovertarget="card-menu"
+      column id="card-menu" popover="auto" role="menu":
+        button popovertarget="deck-menu":
+          image "symbol:bookmark"
+          text "Move to deck"
+      column id="deck-menu" popover="auto" role="menu":
+        button "Core" press=move("core") popovertarget="card-menu" popovertargetaction="hide"
+        button "Travel" press=move("travel") popovertarget="card-menu" popovertargetaction="hide"
+      text `Deck: ${deck}`
+```
+
+Submenus work on the web, iOS, macOS and Linux. On iOS the item takes one text label after an optional `symbol:` image and no subtitle, and a submenu cannot open another. In a menu that a button of the page opened, an open submenu shows changes to its items, and closes when the item that opened it is disabled.
 
 ### Open a dialog from a menu
 
