@@ -365,6 +365,10 @@ impl App {
                 eprintln!("{UNSAFE}");
                 return Err(UNSAFE);
             }
+            // GTK takes a session without a font resolution to have 96 dots per inch. WebKit
+            // would give its pages no width.
+            let settings = gtk4::Settings::default().filter(|s| s.gtk_xft_dpi() <= 0);
+            settings.inspect(|settings| settings.set_gtk_xft_dpi(96 * 1024));
             webkit.keep_context();
             Ok(Rc::new(webkit))
         };

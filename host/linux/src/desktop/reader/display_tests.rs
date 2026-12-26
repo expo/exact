@@ -237,11 +237,18 @@ impl Tab {
     }
 
     fn open(app: Rc<App>, address: &str, page: Page) -> Self {
+        let tab = Self::within(Window::new(), app, address, page);
+        tab.mount.root.set_size_request(400, 300);
+        tab.window.set_child(Some(&tab.mount.root));
+        tab.window.present();
+        tab
+    }
+
+    /// A page for a window that has more in it.
+    fn within(window: Window, app: Rc<App>, address: &str, page: Page) -> Self {
         let (tx, actions) = mpsc::channel();
         let mut mount = Mount::new(tx, app);
-        mount.root.set_size_request(400, 300);
-        let window = Window::builder().child(&mount.root).build();
-        window.present();
+        mount.root.set_size_request(400, 60);
         let target = exact_scene::Target::new(1, 1, 1);
         let grant = Grant {
             visit: 1,
@@ -498,6 +505,38 @@ fn seeded_a_document_hears_a_text_with_every_character() {
         heard.is_some()
     }));
     assert_eq!(heard.as_deref(), Some("heard a\0é"));
+    tab.window.destroy();
+}
+
+#[gtk4::test]
+#[ignore = "requires an isolated display with WebKitGTK 6"]
+fn seeded_a_document_is_as_wide_as_its_box_on_a_display_without_a_resolution() {
+    gtk4::Settings::default().unwrap().set_gtk_xft_dpi(0);
+    let page = Page::Document {
+        html: r#"<body style="margin:0"><div style="height:25vw">Wide</div>"#.into(),
+        scripts: false,
+    };
+    let fixed = gtk4::Fixed::new();
+    let window = Window::builder().child(&fixed).build();
+    let tab = Tab::within(window, Default::default(), "/wide.html", page);
+    fixed.put(&tab.mount.root, 0., 0.);
+    tab.window.present();
+    let mut height = None;
+    glib::MainContext::default().block_on(async {
+        until("a height", || {
+            for action in tab.actions.try_iter() {
+                match action {
+                    Action::Approve(_, answer) => drop(answer.send(true)),
+                    Action::Measured(measured) => height = measured.size,
+                    _ => {}
+                }
+            }
+            height.is_some()
+        })
+        .await;
+        assert_eq!(height, Some((400., 100.)));
+        assert_eq!(tab.run("innerWidth").await, Some(400.));
+    });
     tab.window.destroy();
 }
 
