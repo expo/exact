@@ -516,13 +516,15 @@ component App:
     let kept = format!("{first}{}", again.replace("Count 1", "Count 2"));
     fs::write(dir.join("app.test.contract"), kept).unwrap();
     assert!(findings(dir, &["test"]).is_empty());
-    let reasons = findings(dir, &["verify", "."]);
-    assert!(
-        reasons
-            .iter()
-            .any(|s| s.contains("dataActor") && s.contains("exact test")),
-        "{reasons:?}"
-    );
+    let verify = Command::new(exact_bin())
+        .args(["verify", ".", "--json"])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&verify.stdout);
+    let refusal =
+        "app.json/dataActor cannot run in `exact open` or `exact verify`. Run `exact test`";
+    assert!(said.contains(refusal), "{said}");
 }
 
 #[test]
