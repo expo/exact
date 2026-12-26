@@ -7,6 +7,8 @@ use crate::plan::Plan;
 use crate::resource::{comma, quote};
 use serde_json::{json, Value as Json};
 use std::borrow::Cow;
+use std::collections::HashSet;
+use std::hash::{BuildHasherDefault, DefaultHasher, Hash};
 
 /// One route: the row that the page keeps, and what the rows of other routes read of it.
 #[derive(Clone)]
@@ -191,24 +193,16 @@ impl CodecSpec {
         self.param_names_by(|name| name)
     }
 
-    pub(super) fn param_names_by<'a, K: Eq + std::hash::Hash>(
+    /// The names under a key of the caller's choice, so a test can count the comparisons. The
+    /// hasher is a fixed one, which makes that count the same in every run.
+    pub(super) fn param_names_by<'a, K: Eq + Hash>(
         &'a self,
         mut key: impl FnMut(&'a str) -> K,
     ) -> Vec<String> {
-        use std::collections::HashSet;
-        #[cfg(test)]
-        use std::hash::{BuildHasherDefault, DefaultHasher};
-
-        #[cfg(not(test))]
-        let mut seen = HashSet::new();
-        #[cfg(test)]
-        let mut seen = HashSet::<_, BuildHasherDefault<DefaultHasher>>::default();
-        self.routes
-            .iter()
-            .flat_map(RouteSpec::path_params)
-            .filter(|name| seen.insert(key(name)))
-            .map(str::to_owned)
-            .collect()
+        let mut seen = HashSet::<K, BuildHasherDefault<DefaultHasher>>::default();
+        let names = self.routes.iter().flat_map(RouteSpec::path_params);
+        let first = names.filter(|name| seen.insert(key(name)));
+        first.map(str::to_owned).collect()
     }
 
     fn all_query_names(&self) -> Vec<String> {
