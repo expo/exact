@@ -302,6 +302,29 @@ component App:
       for t in terms.rows key=t:
         text t
 ---
+== lower-byte-bound
+type Post = {
+  title: string, // 1 to 120 bytes.
+}
+type Posted = { ok: bool }
+source post(args: Post) -> Posted:
+  url "https://desk.example/post"
+  method "POST"
+  body json
+component App:
+  state title = ""
+  mutation posted as shape Posted
+  action write(v: string):
+    title = v
+  action publish:
+    send posted = post(Post(title=title))
+  view:
+    column:
+      input value=title input=write maxlength=120 aria-label="Title"
+      button "Post" press=publish
+      if failed(posted):
+        text "Not posted. Try again."
+---
 == lower-stale-answer
 source oneNote(id: string) -> string:
   url "https://notes.example/notes/{id}"

@@ -23,6 +23,7 @@ mod build_refusals;
 mod build_warnings;
 mod button_migration;
 mod button_role;
+mod byte_bound;
 mod calls;
 mod child_state_lifetime;
 mod class_choice;

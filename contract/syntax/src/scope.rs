@@ -690,6 +690,10 @@ impl<'a> Rewriter<'a> {
             self.scope.rename(Kind::Call, &mut owner, value.span)?;
             vn.field_defaults.insert((owner, field), value);
         }
+        for ((mut owner, field), most) in std::mem::take(&mut vn.byte_bounds) {
+            self.scope.rename(Kind::Call, &mut owner, Span::default())?;
+            vn.byte_bounds.insert((owner, field), most);
+        }
         for ((mut comp, fname), frag) in std::mem::take(&mut vn.fragments) {
             self.scope.rename(Kind::Component, &mut comp, frag.span)?;
             vn.fragments.insert((comp, fname), frag);

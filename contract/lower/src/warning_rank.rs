@@ -36,6 +36,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-transform-drag-ineligible"
         | "lower-row-delete-button"
         | "lower-delete-row"
+        | "lower-byte-bound"
         | "lower-sound-undeclared"
         | "lower-stale-answer"
         | "lower-symbol-tint"

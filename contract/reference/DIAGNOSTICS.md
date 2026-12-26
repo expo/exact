@@ -6218,6 +6218,36 @@ component App:
 4:39 [lower-button-style-attr] a native button draws its own glass: no `glassInteractive` on it (put a `glassGroup` on its parent); write a custom `button` (without `appearance="auto"`) there
 ```
 
+### `lower-byte-bound`
+
+```contract
+type Post = {
+  title: string, // 1 to 120 bytes.
+}
+type Posted = { ok: bool }
+source post(args: Post) -> Posted:
+  url "https://desk.example/post"
+  method "POST"
+  body json
+component App:
+  state title = ""
+  mutation posted as shape Posted
+  action write(v: string):
+    title = v
+  action publish:
+    send posted = post(Post(title=title))
+  view:
+    column:
+      input value=title input=write maxlength=120 aria-label="Title"
+      button "Post" press=publish
+      if failed(posted):
+        text "Not posted. Try again."
+```
+
+```text
+15:29 warning [lower-byte-bound] the server takes at most 120 bytes for `Post.title`, and nothing here counts the bytes of what a person types. `maxlength` counts letters, and one letter can take 3 bytes. The server refuses a longer text every time, and the app sees only `failed(posted)`, so trying again never helps. Set `maxlength=40`, which always fits, or refuse more than 120 bytes before the `send`: `fn byteLength(text: string) -> number = 2 * encodeURIComponent(text).replaceAll("%", "").length - encodeURIComponent(text).length`
+```
+
 ### `lower-change-task`
 
 ```text

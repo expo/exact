@@ -16,6 +16,7 @@ use contract_types::Checked;
 use exact_kernel_style::StyleId;
 use std::collections::BTreeSet;
 
+mod byte_bound;
 mod clock;
 mod container;
 mod contrast;
@@ -209,6 +210,7 @@ pub(crate) fn with_text_styles(
     stale_answer::check(checked, &mut out);
     first_page::check(checked, &mut out);
     unheard_failure::check(checked, &mut out);
+    byte_bound::check(checked, &mut out);
     let styles = width::StyleIndex::new(&checked.file.styles);
     width::width_padding(&root.view, &styles, &mut out);
     scroll_bound::scroll_grows(&root.view, &checked.file.styles, &mut out);
