@@ -51,9 +51,12 @@ pub fn delivers(p: &Plan) -> bool {
     !delivered_regions(p).is_empty()
 }
 
-/// The keyed regions whose rows a session keeps: the plan's one outer region, and each region
-/// inside it that is a node's only content and is inside no other such region. A window's rows
-/// hold no region. A region reached through a panel is none of these: it is made with the
+/// The keyed regions whose rows a session keeps: the plan's one outer region, and in each
+/// node inside it every region that can render as the first whose rows are the node's
+/// children, directly or in conditions, where every keyed region around that node is kept
+/// too. Two conditions count as independent of each other. In a plan with panels such a
+/// region must be its node's only content. A window's rows hold no region but the rows of a
+/// section. A region reached through a panel is none of these: it is made with the
 /// occurrence that holds the panel, or not at all while the panel waits.
 #[inline]
 fn kept(p: &Plan) -> Vec<u32> {
@@ -86,24 +89,66 @@ fn kept(p: &Plan) -> Vec<u32> {
     if p.regions.len() <= 1 {
         return vec![root];
     }
-    // 0 = no children, 1 = one region child, 2+ = node child or multiple regions.
-    let mut kids = vec![0u8; p.nodes.len()];
-    for parent in p.nodes.iter().filter_map(|n| n.parent) {
-        kids[parent.0 as usize] = 2;
+    let mut children = vec![0u32; p.nodes.len()];
+    let nodes = p.nodes.iter().map(|n| n.parent);
+    let others = (p.component_uses.iter().map(|u| u.parent))
+        .chain(p.component_slots.iter().map(|s| s.parent))
+        .chain(p.regions.iter().map(|r| r.parent));
+    for parent in nodes.chain(others).flatten() {
+        children[parent.0 as usize] += 1;
     }
-    for parent in p.regions.iter().filter_map(|r| r.parent) {
-        kids[parent.0 as usize] = kids[parent.0 as usize].saturating_add(1);
-    }
-    let sole = |r: u32| {
+    let choice = |&r: &u32| !keyed(r) && !skip[r as usize];
+    let window = |r: u32| {
         p.regions[r as usize]
             .parent
-            .is_some_and(|at| keyed(r) && kids[at.0 as usize] == 1)
+            .is_some_and(|at| crate::lists::enabled(p, at))
     };
+    let windowed = |r: u32| core::iter::successors(around(r), |&r| around(r)).any(window);
+    // The regions before this one, by the node or else the arm that holds each directly.
+    let mut in_node = vec![false; p.nodes.len()];
+    let mut in_arm = vec![false; p.arms.len()];
+    let mut kept = vec![false; p.regions.len()];
+    for r in (0..p.regions.len() as u32).filter(|&r| r != root && keyed(r) && !reached(r)) {
+        // From the region through the conditions around it to the node that holds its rows.
+        let mut at = Some(r);
+        let mut first = true;
+        let held = loop {
+            let Some(here) = at else { break false };
+            let row = &p.regions[here as usize];
+            if let Some(node) = row.parent {
+                first &= !in_node[node.0 as usize];
+                break true;
+            }
+            first &= row.arm.is_none_or(|arm| !in_arm[arm.0 as usize]);
+            at = around(here).filter(choice);
+        };
+        let row = &p.regions[r as usize];
+        let sole = row.parent.is_some_and(|at| children[at.0 as usize] == 1);
+        kept[r as usize] = held
+            && match windowed(r) {
+                true => sole && crate::lists::windows_section(p, r),
+                false if panels.is_empty() => first,
+                false => sole,
+            };
+        // A condition with such a region in each arm always renders one.
+        let mut at = row;
+        loop {
+            if let Some(node) = at.parent {
+                in_node[node.0 as usize] = true;
+                break;
+            }
+            let Some(arm) = at.arm else { break };
+            in_arm[arm.0 as usize] = true;
+            at = &p.regions[p.arm(arm).region.0 as usize];
+            if at.arms.len < 2 || at.arms.iter().any(|a| !in_arm[a.0 as usize]) {
+                break;
+            }
+        }
+    }
     let nested = |&r: &u32| {
-        r != root
-            && sole(r)
-            && !reached(r)
-            && core::iter::successors(around(r), |&r| around(r)).all(|r| r == root || sole(r))
+        kept[r as usize]
+            && core::iter::successors(around(r), |&r| around(r))
+                .all(|r| r == root || kept[r as usize] || choice(&r))
     };
     core::iter::once(root)
         .chain((0..p.regions.len() as u32).filter(nested))

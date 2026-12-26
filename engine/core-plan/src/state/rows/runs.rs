@@ -139,9 +139,10 @@ impl Rows {
                     let to = n + k;
                     edits.push(Placed::Move {
                         id,
-                        to: len as u32 - 1,
+                        to: self.before + len as u32 - 1,
                     });
-                    placed.push((to, Placed::Move { id, to: to as u32 }));
+                    let at = self.before + to as u32;
+                    placed.push((to, Placed::Move { id, to: at }));
                 }
             }
         }
@@ -201,9 +202,10 @@ impl Rows {
                     let id = self.kept[*j].slots[0];
                     edits.push(Placed::Move {
                         id,
-                        to: len as u32 - 1,
+                        to: self.before + len as u32 - 1,
                     });
-                    placed.push((i, Placed::Move { id, to: i as u32 }));
+                    let at = self.before + i as u32;
+                    placed.push((i, Placed::Move { id, to: at }));
                 }
             }
         }

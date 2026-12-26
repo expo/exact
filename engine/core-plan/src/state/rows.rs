@@ -23,8 +23,8 @@ use exact_core_regions::template::{
 /// A staged order shares the existing index until it changes a position.
 type PositionMap = exact_core::Ordered<Rc<str>, usize>;
 
-/// A keyed region kept inside an occurrence: the path of the node it fills, the frames
-/// that enclose it from the outermost, its rows and the node's slot once placed.
+/// A keyed region kept inside an occurrence: the path of the node its rows stand in, the
+/// frames that enclose it from the outermost, its rows and the node's slot once placed.
 pub(crate) struct Nested {
     node: String,
     frames: Vec<Enclosing>,
@@ -54,6 +54,9 @@ pub(crate) struct Rows {
     column: Option<Box<positions::Column>>,
     projection: Option<Box<leaves::Projection>>,
     region: u32,
+    /// The children of the same node that stand before the rows. Only a render of the
+    /// enclosing occurrence changes their number.
+    before: u32,
     depth: u16,
     /// The region's site, which prefixes its frame addresses, and its enclosing context.
     path: String,
@@ -158,10 +161,12 @@ pub(crate) trait Placement: Sole {
     fn released(&mut self, ids: &[SlotId]);
     /// Whether kept regions wait to be visited in document order.
     fn schedules(&self) -> bool;
+    /// Prepare the windows that come before `node`, or before its child at `child`.
     fn before_kept(
         &mut self,
         plan: &Plan,
         node: SlotId,
+        child: Option<u32>,
         scope: &mut dyn Scope,
         turn: &Turn<'_>,
     ) -> Result<(), Trap>;
@@ -237,7 +242,7 @@ fn rows_mut(kept: &mut dyn Any) -> &mut Rows {
 }
 pub(crate) const FNS: Fns = Fns {
     whole: |program, p, region, scope, previous, writes, live| {
-        let at = (region, "/0".into(), Context::default(), 0);
+        let at = (region, "/0".into(), Context::default(), 0, 0);
         let (nodes, rows) = program.whole(p, at, scope, previous, writes, live)?;
         Ok((nodes, Box::new(rows)))
     },
@@ -261,7 +266,7 @@ pub(crate) const FNS: Fns = Fns {
     describe: |kept, out| rows(kept).describe(out, 0),
 };
 
-/// Keeps each keyed region an occurrence's render meets as a node's only content.
+/// Keeps the keyed regions that an occurrence's render meets among its nodes' children.
 struct Nest<'a> {
     program: &'a Program<'a>,
     previous: &'a Instances<Value>,
@@ -271,6 +276,10 @@ struct Nest<'a> {
 impl Sole for Nest<'_> {
     fn keeps(&self, _: &Plan, region: u32, needs_parent: bool) -> bool {
         !needs_parent || self.keeps_window(region)
+    }
+
+    fn beside(&self, region: u32) -> bool {
+        !self.keeps_window(region)
     }
 
     fn keeps_window(&self, region: u32) -> bool {
@@ -325,7 +334,13 @@ impl Sole for Nest<'_> {
         }
         // The nested region's reads are its own, not its occurrence's.
         let earlier = scope.reads().map(core::mem::take);
-        let at = (site.region, site.path, site.context, site.depth);
+        let at = (
+            site.region,
+            site.path,
+            site.context,
+            site.depth,
+            site.charged,
+        );
         let enclosing = self.program.window_frames(&site.frames);
         let program = Program {
             enclosing: &enclosing,
@@ -335,7 +350,8 @@ impl Sole for Nest<'_> {
         if let (Some(now), Some(earlier)) = (scope.reads(), earlier) {
             *now = earlier;
         }
-        let (nodes, rows) = result?;
+        let (nodes, mut rows) = result?;
+        rows.before = site.before;
         let bytes = rows.bytes;
         self.found.push(Nested {
             node: site.node,
@@ -345,14 +361,6 @@ impl Sole for Nest<'_> {
         });
         Ok((nodes, bytes))
     }
-}
-
-fn charge(total: usize, bytes: usize) -> Result<usize, Trap> {
-    let total = total.saturating_add(bytes);
-    if total > exact_plan::strings::MAX_STRING {
-        return Err(Trap::ValueTooLarge { pc: 0 });
-    }
-    Ok(total)
 }
 
 /// Run `f` with the scope's reads recorded apart; returns what `f` read, which the scope
@@ -447,6 +455,7 @@ impl<'a> Program<'a> {
         live: &mut Instances<Value>,
         keyed: &Keyed,
         index: usize,
+        charged: usize,
     ) -> Result<(Rendered, Vec<Nested>), Trap> {
         let row = Occurrence {
             plan: p,
@@ -456,6 +465,7 @@ impl<'a> Program<'a> {
             writes,
             keyed,
             index,
+            charged,
         };
         let mut hook = Nest {
             program: self,
@@ -472,13 +482,13 @@ impl<'a> Program<'a> {
     fn whole(
         &self,
         p: &Plan,
-        at: (u32, String, Context<Value>, u16),
+        at: (u32, String, Context<Value>, u16, usize),
         scope: &mut dyn Scope,
         previous: &Instances<Value>,
         writes: &LocalWrites<Value>,
         live: &mut Instances<Value>,
     ) -> Result<(Vec<Node<Value>>, Rows), Trap> {
-        let (region, path, context, depth) = at;
+        let (region, path, context, depth, charged) = at;
         let (items, subject) = reading(scope, |scope| self.occurrences(p, region, scope, &Fresh))?;
         let mut rows = Rows {
             region,
@@ -498,10 +508,11 @@ impl<'a> Program<'a> {
         let mut inner = readers::Edits::default();
         let mut prev_reads = None;
         for (index, keyed) in items.keyed {
-            let (r, nested) =
-                self.render(p, &rows, scope, previous, writes, live, &keyed, index)?;
-            rows.bytes = charge(rows.bytes, r.bytes)
-                .map_err(|e| e.at(exact_core_eval::ReadSite::Region(rows.region)))?;
+            let before = charged + rows.bytes;
+            let (r, nested) = self.render(
+                p, &rows, scope, previous, writes, live, &keyed, index, before,
+            )?;
+            rows.bytes += r.bytes;
             let width = r.nodes.len();
             widths = Some(widths.map_or(Some(width), |w| w.filter(|&w| w == width)));
             nodes.extend(r.nodes);
@@ -621,7 +632,7 @@ impl Rows {
         let Some(c) = turn.collection(parent) else {
             return;
         };
-        let mut slots = c.iter();
+        let mut slots = c.iter().skip(self.before as usize);
         let width = self.width.unwrap_or(0);
         for kept in &mut self.kept {
             kept.slots.clear();
@@ -999,7 +1010,7 @@ impl Rows {
             }
             if let Some((hook, slot)) = program.hook.zip(old.and_then(|k| k.slots.first().copied()))
             {
-                hook.borrow().before_kept(p, slot, scope, turn)?;
+                hook.borrow().before_kept(p, slot, None, scope, turn)?;
             }
             let (r, nested) = program.render(
                 p,
@@ -1010,6 +1021,7 @@ impl Rows {
                 &mut patch.live,
                 &keyed,
                 index,
+                0,
             )?;
             #[cfg(test)]
             {
@@ -1097,7 +1109,7 @@ impl Rows {
                     }
                     for node in r.nodes {
                         edits.push(Placed::Insert {
-                            at: index as u32,
+                            at: self.before + index as u32,
                             node,
                         });
                     }
@@ -1174,8 +1186,8 @@ impl Rows {
         let pad = "  ".repeat(depth);
         let _ = writeln!(
             out,
-            "{pad}rows {} at {:?} bytes {} width {:?}",
-            self.region, self.path, self.bytes, self.width
+            "{pad}rows {} at {:?} after {} bytes {} width {:?}",
+            self.region, self.path, self.before, self.bytes, self.width
         );
         let _ = writeln!(out, "{pad}subject {:?}", self.subject);
         let _ = writeln!(out, "{pad}readers {:?}", ordered_readers(&self.readers));
