@@ -27,7 +27,7 @@ struct WindowBounds {
 
 // These names shadow the platform's, so the provider meets displays and settings of the test.
 @MainActor final class NSScreen {
-  static var screens: [NSScreen] = []
+  class var screens: [NSScreen] { NSWorkspace.shared.screens }
   let frame: CGRect
   let visibleFrame: CGRect
   init(_ frame: CGRect, menu: CGFloat, dock: CGFloat) {
@@ -38,6 +38,7 @@ struct WindowBounds {
 }
 @MainActor final class NSWorkspace {
   static let shared = NSWorkspace()
+  var screens: [NSScreen] = []
   var accessibilityDisplayShouldReduceMotion = false
 }
 
@@ -47,6 +48,7 @@ final class Window: NSWindow {
   var full = false
   var resizing = false
   var frames: [CGRect] = []
+  var hurried = false
 
   convenience init() {
     self.init(
@@ -65,6 +67,7 @@ final class Window: NSWindow {
   override func setFrame(_ frame: NSRect, display: Bool) {
     super.setFrame(frame, display: display)
     frames.append(frame)
+    hurried = hurried || Task.isCancelled
   }
   override func order(_ place: NSWindow.OrderingMode, relativeTo other: Int) {
     fatalError("ordered the window")
@@ -101,7 +104,7 @@ final class Window: NSWindow {
   @MainActor static func main() async throws {
     _ = NSApplication.shared
     // The second display is to the left of the primary one and 515 points higher at its top.
-    NSScreen.screens = [
+    NSWorkspace.shared.screens = [
       NSScreen(CGRect(x: 0, y: 0, width: 1440, height: 900), menu: 25, dock: 80),
       NSScreen(CGRect(x: -2560, y: 0, width: 2560, height: 1440), menu: 25, dock: 0),
     ]
@@ -156,6 +159,7 @@ final class Window: NSWindow {
     window.contentMinSize = .zero
     try await session.lands([1e300, 1e300, 20, 90], [1440 - 20, 820 - 40, 20, 90])
     try await session.lands([1e300, 1e300, 300, 90], [1440 - 40, 820 - 40, 300, 90])
+    try await session.lands([1e300, 1e300, 20, 20], [1440 - 20, 820 - 20, 20, 20])
   }
 
   @MainActor static func moves() async throws {
@@ -179,6 +183,8 @@ final class Window: NSWindow {
     precondition(result.0 && result.1 > 2 && widths == widths.sorted(), "\(widths)")
     let bounds = try await session.bounds()
     precondition(bounds.frame == [600, 100, 700, 402])
+    let stays = try await session.set(600, 100, 700, 402, animate: true)
+    precondition(stays && window.frame.width == 700)
     NSWorkspace.shared.accessibilityDisplayShouldReduceMotion = true
     result = try await steps(600)
     precondition(result == (true, 1), "\(result)")
@@ -213,13 +219,33 @@ final class Window: NSWindow {
       precondition(!arrived && window.frame == held, "\(index): \(window.frame)")
       (window.resizing, window.shown) = (false, true)
     }
-    // The page can go away. Its window does not stay halfway.
+    // While an edge is in the person's hand, no call changes the window.
     try await start()
+    window.resizing = true
+    for animate in [false, true] {
+      let taken = try await session.set(600, 100, 700, 402, animate: animate)
+      precondition(!taken)
+    }
+    let held = try await session.hold(2)
+    precondition(!held && window.frames.isEmpty && window.contentAspectRatio == .zero)
+    window.resizing = false
+
+    // The page cancels a call when it leaves. Its window does not stop halfway.
     let gone = Task { try await session.set(600, 100, 700, 402, animate: true) }
     gone.cancel()
     arrived = try await gone.value
     frame = try await session.bounds().frame
-    precondition(arrived && frame == [600, 100, 700, 402] && window.frames.count == 1)
+    precondition(arrived && frame == [600, 100, 700, 402] && window.frames.count > 2)
+    precondition(!window.hurried, "A cancelled task does not wait between its steps")
+    // It also cancels one when it sends the next. The window turns back from where it is.
+    try await start()
+    let first = Task { try await session.set(600, 100, 700, 402, animate: true) }
+    while window.frames.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+    first.cancel()
+    let next = try await session.set(100, 100, 480, 302, animate: true)
+    arrived = try await first.value
+    let widest = window.frames.map(\.width).max()!
+    precondition(next && !arrived && widest < 700, "\(next) \(arrived) \(widest)")
   }
 
   @MainActor static func shapes() async throws {
@@ -252,15 +278,18 @@ final class Window: NSWindow {
 
     // A move and a shape from one press: the move goes on if it leads to the shape.
     window.shown = true
-    for (height, arrives) in [(270 + title, true), (500, false)] {
+    for (width, height, arrives) in [
+      (480, 270 + title, true), (480.6, 270.3 + title, true), (480, 500, false),
+    ] {
       try await session.set(0, 25, 700, 500)
       window.frames = []
-      let move = Task { try await session.set(300, 100, 480, height, animate: true) }
+      let move = Task { try await session.set(300, 100, width, height, animate: true) }
       while window.frames.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
       let took = try await session.hold(16 / 9)
       let arrived = try await move.value
       let frame = try await session.bounds().frame
-      precondition(took && arrived == arrives && frame == [300, 100, 480, 270 + title], "\(frame)")
+      let near = zip(frame, [300, 100, width, 270 + title]).allSatisfy { abs($0 - $1) <= 1 }
+      precondition(took && arrived == arrives && near, "\(frame)")
       precondition(!arrives || window.frames.count > 2)
     }
   }
@@ -285,7 +314,7 @@ final class Window: NSWindow {
     session.window.full = false
     precondition(taken == [false, false] && session.window.frame == before)
     precondition(session.window.contentAspectRatio == .zero)
-    NSScreen.screens = []
+    NSWorkspace.shared.screens = []
     do {
       _ = try await session.bounds()
       fatalError("found a display")

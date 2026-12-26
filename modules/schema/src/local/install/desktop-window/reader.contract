@@ -10,7 +10,8 @@ component App:
   action place:
     match bounds:
       some(b):
-        small = some(b)
+        if small.isNone():
+          small = some(b)
         send moved = setBounds(x=b.availLeft, y=b.availTop, width=b.availWidth, height=b.availHeight, animate=true)
       none:
   action restore:

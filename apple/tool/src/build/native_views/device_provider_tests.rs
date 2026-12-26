@@ -461,6 +461,11 @@ fn seeded_faults_of_a_moved_window_are_noticed() {
         (moved, &raised),
         ("window.frame == last, ", ""),
         (
+            "await Task { await glide(move, window, to: frame) }.value",
+            "await glide(move, window, to: frame)",
+        ),
+        (" || window.inLiveResize", ""),
+        (
             "let frame = goal ?? window.frame",
             "let frame = window.frame",
         ),

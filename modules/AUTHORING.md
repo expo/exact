@@ -326,7 +326,8 @@ component App:
   action place:
     match bounds:
       some(b):
-        small = some(b)
+        if small.isNone():
+          small = some(b)
         send moved = setBounds(x=b.availLeft, y=b.availTop, width=b.availWidth, height=b.availHeight, animate=true)
       none:
   action restore:
@@ -355,12 +356,12 @@ component App:
   whole pixels. With `animate=true` the page lays out at each step. The move
   is immediate if the person has
   [Reduce Motion](https://support.apple.com/guide/mac-help/mchlc03f57a1/mac)
-  on. The answer is `false` in full screen, and if a newer call or the
-  person's hand ended the move early.
+  on. The answer is `false` in full screen, while the person drags an
+  edge, and if a newer call or the person's hand ended the move early.
 - `setAspectRatio(ratio=16 / 9)` resizes the page at once and keeps its
   width at 16 to 9 of its height while the person drags an edge. `ratio=0`
-  lets go. The answer is `false` in full screen, and if the display has no
-  room for the shape. A later `setBounds` can give the window another shape
+  lets go. The answer is `false` in full screen, while the person drags an
+  edge, and if the display has no room for the shape. A later `setBounds` can give the window another shape
   until the person drags again.
 
 The calls need no press, so an action that runs after a reply can use them.
@@ -369,7 +370,7 @@ reach it: if a frame would take its title bar off every display, it moves
 to the nearest place where the title bar shows. A window without a title
 bar keeps 40 pixels in reach.
 
-Exact opens the main window in the middle of the display at each launch, so
+By default, Exact opens the main window in the middle of the display, so
 keep the frame in the app if it should return, as this page does.
 
 On Linux `exact check linux` refuses the module, since Wayland does not let
