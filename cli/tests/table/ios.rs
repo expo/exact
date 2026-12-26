@@ -1212,6 +1212,75 @@ fn block_handles_need_a_host_that_offers_the_moves() {
 }
 
 #[test]
+fn a_pan_that_starts_at_one_side_needs_the_web() {
+    let check = |host: &str, start: &str| {
+        let source = format!(
+            r#"component App:
+  state open = false
+  state x = 0
+  action drag(dx: number, dy: number):
+    open = dx > 0
+    x = x + dx
+  view:
+    column pan=drag -exact-pan-start={start}:
+      text x.toString()
+"#
+        );
+        let manifest = br#"{"app":{"id":"dev.exact.drawer","name":"Drawer"}}"#;
+        let files = [
+            ("app.contract", source.as_bytes()),
+            ("app.json", &manifest[..]),
+        ];
+        run(&format!("exact check {host}"), &files).0.findings
+    };
+    let side = r#""inline-start 20px""#;
+    let choice = r#"(open ? "auto" : "right 20.5px")"#;
+    for start in [side, choice, r#""auto""#] {
+        let findings = check("web", start);
+        assert!(findings.is_empty(), "{start} {findings:?}");
+    }
+    for host in ["ios", "macos", "android"] {
+        for start in [r#""auto""#, r#"(open ? "auto" : "auto")"#] {
+            assert!(check(host, start).is_empty(), "{host} {start}");
+        }
+        for start in [side, choice] {
+            let findings = check(host, start);
+            assert_eq!(findings.len(), 1, "{host} {findings:?}");
+            let message = &findings[0].message;
+            assert!(
+                message.contains("Remove `-exact-pan-start` and put `pan` on a narrow box"),
+                "{host} {message}"
+            );
+        }
+    }
+    let named = |host: &str| {
+        let findings = check(host, side);
+        findings.iter().any(|f| {
+            f.message
+                .contains("Remove `-exact-pan-start`, or target web")
+        })
+    };
+    assert!(named("linux") && named("windows"));
+    for wrong in [
+        "20",
+        r#""20px""#,
+        r#""start 20px""#,
+        r#""left 0px""#,
+        r#""left 20px 4px""#,
+        r#""left -1px""#,
+        r#"(open ? "auto" : x.toString())"#,
+    ] {
+        let findings = check("web", wrong);
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.message.contains("Set `-exact-pan-start` to `auto`")),
+            "{wrong} {findings:?}"
+        );
+    }
+}
+
+#[test]
 fn markdown_format_keeps_other_linux_refusals() {
     let source = r#"component App:
   action apply:

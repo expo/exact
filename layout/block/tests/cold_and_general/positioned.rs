@@ -444,3 +444,67 @@ fn an_absolute_box_with_a_height_and_a_ratio_is_as_wide_as_its_content() {
         &[[0., 0., 320., 0.], [0., 0., 40., 20.]],
     );
 }
+
+/// At given sizes the limits of an image, percentages too, leave nothing to its natural size of
+/// 40 by 20. The fast path lays it out as an empty box of the style. The boxes are Chromium's.
+#[test]
+fn an_absolute_image_with_given_sizes_keeps_its_limits() {
+    let auto = LengthValue::Auto;
+    let part = LengthValue::Percent;
+    // The sizes, minimums, maximums and insets, then the box in one of 100 by 80. Every margin
+    // is automatic.
+    let shapes = [
+        (
+            [px(0.); 2],
+            [part(1.); 2],
+            [part(1.); 2],
+            [px(0.); 4],
+            [0., 0., 100., 80.],
+        ),
+        (
+            [px(60.), px(30.)],
+            [auto; 2],
+            [part(0.5), auto],
+            [px(0.); 4],
+            [25., 25., 50., 30.],
+        ),
+        (
+            [px(60.), px(30.)],
+            [auto; 2],
+            [auto, part(0.25)],
+            [auto, px(0.), px(0.), auto],
+            [40., 60., 60., 20.],
+        ),
+        (
+            [px(10.); 2],
+            [part(0.2), px(30.)],
+            [auto; 2],
+            [auto, auto, auto, px(5.)],
+            [5., 0., 20., 30.],
+        ),
+    ];
+    for (size, min_size, max_size, inset, expected) in shapes {
+        let s = BoxStyle {
+            position: Position::Absolute,
+            margin: [auto; 4],
+            size,
+            min_size,
+            max_size,
+            inset,
+            ..style(Display::Block)
+        };
+        let around = |child| {
+            let mut around = style(Display::Block);
+            around.position = Position::Relative;
+            around.size = [px(100.), px(80.)];
+            node(around, vec![child])
+        };
+        let [image, empty] = [super::unread_ratios::host_image(s.clone()), node(s, vec![])]
+            .map(|child| node(style(Display::Block), vec![around(child)]));
+        for layout in LAYOUTS {
+            assert_eq!(boxes(&layout(&image))[2], expected);
+        }
+        let charges = |root| solve_and_charge(root, u32::MAX).1;
+        assert_eq!(charges(&image), charges(&empty), "declined {expected:?}");
+    }
+}

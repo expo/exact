@@ -1028,7 +1028,7 @@ impl Emitter<'_> {
             {
                 format!("(.member {} {})", self.expr(&args[0])?, string(name))
             }
-            Expr::Call(name, args, _) => {
+            Expr::Call(name, args, span) => {
                 let mut parts = args
                     .iter()
                     .map(|a| self.expr(a))
@@ -1048,6 +1048,12 @@ impl Emitter<'_> {
                             }
                             exact_plan::StdlibDefault::Str(s) => format!("(.str {})", string(s)),
                         });
+                    }
+                    if f.paged() {
+                        return Err(refuse(
+                            "a read of the mounted tree is outside the model",
+                            *span,
+                        ));
                     }
                     if f.platform() {
                         parts.push(format!(

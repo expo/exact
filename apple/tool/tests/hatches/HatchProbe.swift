@@ -86,7 +86,7 @@ final class Snapshot {
   }
 
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
-  func name(_ id: UInt32) -> String? { names[id] }
+  func name(_ id: UInt32) -> String { names[id] ?? "" }
   func role(_ id: UInt32) -> SceneRole { .none }
   func inert(_ id: UInt32) -> Bool { inertNodes.contains(id) }
   func children(_ id: UInt32) -> [UInt32] { childMap[id] ?? [] }

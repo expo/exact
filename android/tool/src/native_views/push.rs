@@ -1,6 +1,6 @@
 //! Firebase Cloud Messaging for an app that calls `subscribePush` or `unsubscribePush`.
 
-use super::{libraries::Libraries, library, write, Result};
+use super::{libraries::Libraries, library, webkit, write, Result};
 use exact_module_schema::{local, Target};
 use exact_pkg_notifications as notifications;
 use sha2::{Digest, Sha256};
@@ -26,6 +26,7 @@ pub(crate) fn used(plan: &exact_plan::Plan) -> bool {
 pub(crate) fn recorded(plan: &exact_plan::Plan) -> BTreeSet<&str> {
     let mut ids = library::app_modules(plan);
     ids.extend(provider(plan).map(local::provider_interface));
+    ids.extend(webkit::used(plan).then_some(webkit::ID));
     ids
 }
 
@@ -50,6 +51,9 @@ pub(crate) fn record(app: &Path, plan: &exact_plan::Plan) -> Result<Option<Vec<u
         }
         let digest = format!("{:x}", hash.finalize());
         linked.push((schema, [(notifications::PACKAGE_ID.into(), digest)].into()));
+    }
+    if webkit::used(plan) {
+        linked.push(webkit::record());
     }
     let record = local::release_record(app, plan, Target::Android, linked)?;
     let bytes = record.map(|record| serde_json::to_vec_pretty(&record));
@@ -107,19 +111,12 @@ pub(super) fn sources(dir: &Path, channels: &str) -> Result<()> {
 
 /// Resolve Firebase from the package's locked project and link it.
 pub(super) fn link(libraries: &mut Libraries, dir: &Path, min_sdk: u32) -> Result<()> {
-    let project = tempfile::tempdir_in(dir).map_err(|e| e.to_string())?;
-    let sdk = project.path().join("SDK");
-    std::fs::create_dir_all(sdk.join("gradle")).map_err(|e| e.to_string())?;
-    let mut inputs = Vec::new();
-    for (name, text) in notifications::ANDROID_PUSH_PROJECT {
-        write(&sdk, name, text)?;
-        inputs.push(sdk.join(name));
-    }
     libraries
         .link_package(
             notifications::PACKAGE_ID,
-            project.path(),
-            &inputs,
+            &notifications::ANDROID_PUSH_PROJECT,
+            notifications::ANDROID_PUSH_MANIFEST,
+            Some(notifications::ANDROID_PUSH_NATIVE),
             dir,
             min_sdk,
         )

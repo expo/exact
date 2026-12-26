@@ -1082,14 +1082,14 @@ extension SessionView {
             },
             Mutation {
                 file: "LinkMenu.swift",
-                anchor: "if let lift = linkLiftParameters(scene, link.id, view)",
-                replacement: "if !$active, let lift = linkLiftParameters(scene, link.id, view)",
+                anchor: "linkLiftParameters(scene, link.id, view) ?? plain",
+                replacement: "$active ? plain : linkLiftParameters(scene, link.id, view) ?? plain",
                 failure: "the menu lost the row's drag appearance",
             },
             Mutation {
                 file: "LinkMenu.swift",
-                anchor: "let parameters: UIPreviewParameters",
-                replacement: "if $active { return UITargetedPreview(view: view) }\n    let parameters: UIPreviewParameters",
+                anchor: "let plain = UIPreviewParameters()",
+                replacement: "if $active { return UITargetedPreview(view: view) }\n    let plain = UIPreviewParameters()",
                 failure: "the menu lift was clipped to the scrolling row",
             },
             Mutation {

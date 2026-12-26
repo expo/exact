@@ -622,6 +622,7 @@ fn stdlib_calls(plan: &Plan) -> (bool, bool, bool) {
                         Stdlib::FormatDate
                         | Stdlib::FormatDateRange
                         | Stdlib::FormatDuration
+                        | Stdlib::RelativeTime
                         | Stdlib::FormatNumber
                         | Stdlib::ToFixed
                         | Stdlib::FormatDecimal
@@ -637,7 +638,8 @@ fn stdlib_calls(plan: &Plan) -> (bool, bool, bool) {
                         | Stdlib::ElementFromPoint
                         | Stdlib::ElementsFromPoint
                         | Stdlib::QuerySelectorAll
-                        | Stdlib::ScrollMetrics,
+                        | Stdlib::ScrollMetrics
+                        | Stdlib::LangOf,
                     ) => geometry = true,
                     Some(Stdlib::ToLowerCase | Stdlib::ToUpperCase) => lowercase = true,
                     _ => {}
@@ -763,6 +765,7 @@ pub fn uses_units(units: &(impl Units + ?Sized)) -> Uses {
                         Stdlib::FormatDate
                         | Stdlib::FormatDateRange
                         | Stdlib::FormatDuration
+                        | Stdlib::RelativeTime
                         | Stdlib::FormatNumber
                         | Stdlib::ToFixed
                         | Stdlib::FormatDecimal
@@ -776,7 +779,8 @@ pub fn uses_units(units: &(impl Units + ?Sized)) -> Uses {
                         | Stdlib::ElementFromPoint
                         | Stdlib::ElementsFromPoint
                         | Stdlib::QuerySelectorAll
-                        | Stdlib::ScrollMetrics,
+                        | Stdlib::ScrollMetrics
+                        | Stdlib::LangOf,
                     ) => Capability::Geometry,
                     Some(Stdlib::ToLowerCase | Stdlib::ToUpperCase) => Capability::TextTransform,
                     _ => continue,

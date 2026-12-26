@@ -15,6 +15,7 @@ pub mod hints;
 mod images;
 mod local;
 mod metadata;
+mod motion;
 #[cfg(feature = "bundled-page")]
 pub mod page;
 #[cfg(feature = "transfers")]
@@ -217,7 +218,7 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
                 .any(|b| b.kind == BindingKind::Prop && b.id == PropId::Markup as u16)
     });
     Interactions {
-        motion,
+        motion: motion || motion::used(plan),
         collection_commands,
         other_commands,
     }
@@ -346,9 +347,13 @@ pub fn symbol(source: &str) -> Option<&'static str> {
     })
 }
 
+use exact_core_plan::native_tables::NativeTables;
+const WINDOW: NativeTables = NativeTables::GTK.with_full_screen();
+
 pub fn desktop_links() -> exact_core_plan::Links {
     exact_core_plan::Links {
-        native: Some(&exact_core_plan::native_tables::NativeTables::GTK),
+        native: Some(&WINDOW),
+        styles: Some(&motion::STYLES),
         ..exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true)
     }
 }
@@ -363,8 +368,7 @@ pub fn window_links(plan: &Plan) -> exact_core_plan::Links {
     let links = desktop_links();
     #[cfg(feature = "tray")]
     if status_item(plan) {
-        use exact_core_plan::native_tables::NativeTables;
-        const KEPT: &NativeTables = &NativeTables::GTK.with_kept_window();
+        const KEPT: &NativeTables = &WINDOW.with_kept_window();
         return exact_core_plan::Links {
             columns: Some(exact_core_link::STATUS_COLUMNS),
             native: Some(KEPT),
@@ -540,7 +544,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         #[cfg(feature = "transfers")]
         {
             if !presenter.transfers() {
-                return Err("Linux transfers need a compatible window without gestures".into());
+                return Err("Linux transfers need a compatible window without gestures, transitions, animations or transforms".into());
             }
             transfers::validate(p)?;
         }
@@ -554,6 +558,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         collection_commands,
         other_commands,
     } = interactions(p, drawing);
+    let moves = motion::used(p);
+    if moves && MOTION && !matches!(presenter, Provider::Motion | Provider::MotionWindow(_)) {
+        return Err(motion::REFUSAL.into());
+    }
     if motion && (!MOTION || !matches!(presenter, Provider::Motion | Provider::MotionWindow(_))) {
         return Err("wrong Linux host or launch mode".into());
     }
@@ -650,9 +658,14 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if !p.tools.is_empty()
         || (app.world.is_none() && !drawing && !p.surfaces.is_empty())
         || !p.sounds.is_empty()
-        || !p.keyframes.is_empty()
     {
-        return Err("Linux alpha supports static controls without tools, embedded surfaces, sounds or animations".into());
+        return Err(
+            "Linux alpha supports static controls without tools, embedded surfaces or sounds"
+                .into(),
+        );
+    }
+    if MOTION {
+        motion::check(p)?;
     }
     #[cfg(feature = "wall-clock")]
     let timed = services::check(app, p)?;
@@ -660,6 +673,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let sheets = sheet_transitions(p)?;
     let mut grips = std::collections::BTreeSet::new();
     let mut photo_scales = std::collections::BTreeSet::new();
+    let mut gestured = std::collections::BTreeSet::new();
     let page = metadata::has_page(app.payload.as_ref());
     let hints = hints::named(p);
     // Linux shows the resting style, so it draws no row of a hover or focus look.
@@ -822,6 +836,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     let gesture = exact_core_link::literal_gesture(p, &prop)
                         .and_then(gesture_kind)
                         .ok_or("Linux needs a supported literal gesture on each target")?;
+                    gestured.extend(n.bindings.iter().map(|id| id.0));
                     if gesture == Gesture::Photo {
                         photo_scales.extend(n.bindings.iter().map(|id| id.0));
                     }
@@ -897,8 +912,6 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if roots != app.vectors.len() {
         return Err("unexpected Linux vector record".into());
     }
-    let gesture_translations =
-        MOTION && motion && !exact_core_link::plan_uses_standalone_translate(p);
     for (index, b) in p.bindings.iter().enumerate() {
         if checked_bindings.contains(&(index as u32)) {
             continue;
@@ -925,10 +938,17 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 if style == Scale && photo_scales.contains(&(index as u32)) {
                     continue;
                 }
-                if gesture_translations
-                    && matches!(style, Translate | TranslatePercent | TranslateZ)
+                let gesture = gestured.contains(&(index as u32));
+                if gesture && matches!(style, Translate | TranslatePercent | TranslateZ)
+                    || MOTION && !gesture && motion::moves(style)
                 {
                     continue;
+                }
+                if style == ExitAnimation {
+                    return Err(
+                        "Linux does not play -exact-exit-animation. Remove it from the Linux entry"
+                            .into(),
+                    );
                 }
                 if matches!(
                     style,

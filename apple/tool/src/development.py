@@ -19,6 +19,8 @@ HEALTH = "com.apple.developer.healthkit"
 SERVICES = "com.apple.developer.icloud-services"
 CONTAINERS = "com.apple.developer.icloud-container-identifiers"
 ENVIRONMENT = "com.apple.developer.icloud-container-environment"
+UBIQUITY = "com.apple.developer.ubiquity-container-identifiers"
+APP_GROUPS = "com.apple.security.application-groups"
 PREFIX = "$(AppIdentifierPrefix)"
 LIMIT = 2 * 1024 * 1024
 
@@ -130,12 +132,12 @@ def grants(profile, required, device, now):
                     "Enable Sign in with Apple for the App ID. Regenerate the development "
                     f'provisioning profile with {key} = ["Default"] and build again. '
                     "Use --unsigned if this build does not need to sign in.")
-        elif key in (SERVICES, CONTAINERS, ENVIRONMENT):
+        elif key in (SERVICES, CONTAINERS, ENVIRONMENT, UBIQUITY):
             require(strings(required.get(CONTAINERS)), "Entitlements." + CONTAINERS)
             require((value == "Development" if key == ENVIRONMENT else strings(value))
                     and allows(grant, value), field,
-                    "Turn on iCloud with CloudKit for the App ID, assign it the container "
-                    f"{required[CONTAINERS][0]} and regenerate the development profile. "
+                    "Turn on iCloud for the App ID, assign it the container "
+                    f"{' and '.join(required[CONTAINERS])} and regenerate the development profile. "
                     f"It must allow {key} = {json.dumps(value)}.")
         elif key in (HEALTH, "get-task-allow"):
             require(value is True, field)
@@ -150,6 +152,11 @@ def grants(profile, required, device, now):
                 require(grant == "*" or strings(grant) and all("*" in grant or v in grant for v in value),
                         field, "Enable Associated Domains for the App ID and regenerate the development "
                         "profile to cover every domain in host.ios.associatedDomains and passkeys.rpId.")
+        elif key == APP_GROUPS:
+            require(strings(value), field)
+            require(strings(grant) and all(v in grant for v in value), field,
+                    f"Enable App Groups for the App ID, assign it {', '.join(value)} "
+                    "and regenerate the development profile.")
         else:
             raise Refusal(field)
         result[key] = value

@@ -30,6 +30,7 @@ ts-imports = [
     "dep:oxc_ast",
     "dep:oxc_ast_visit",
     "dep:oxc_parser",
+    "dep:oxc_semantic",
     "dep:oxc_span",
 ]
 
@@ -76,6 +77,7 @@ oxc_allocator = { workspace = true, optional = true }
 oxc_ast = { workspace = true, optional = true }
 oxc_ast_visit = { workspace = true, optional = true }
 oxc_parser = { workspace = true, optional = true }
+oxc_semantic = { workspace = true, optional = true }
 oxc_span = { workspace = true, optional = true }
 sha2 = "0.10"
 

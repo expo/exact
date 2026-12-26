@@ -79,13 +79,13 @@ Set `buttonStyle` to `plain`, `gray`, `tinted`, `filled`, `borderless`, `bordere
 
 The web accepts `buttonStyle` and ignores it: every style is the browser's plain button. To draw a prominent button there, give the button its own `background-color` in place of `buttonStyle`.
 
-On macOS, `button "Review now" buttonStyle="bordered-prominent" press=review` uses the system accent color. `filled` uses the same color. Neither `accent-color` nor a Forma `AccentColor` override changes these button faces. AppKit keeps the button’s natural size and draws its pressed and disabled states. If you lower `opacity` on a disabled prominent button, that value controls the dimming. The style leaves the window’s default action and Return key behavior unchanged.
+On macOS, `button "Review now" buttonStyle="bordered-prominent" press=review` is filled with the nearest `accent-color`, or else with the `AccentColor` of the app's Forma design, or else with the system's accent. So are `filled`, `prominent-glass` and `prominent-clear-glass`. AppKit draws a dark label on a light accent and a white one on the others, and leaves the accent out in a window that is not the key window. A disabled `filled` or `bordered-prominent` button is the system's grey. AppKit keeps the button’s natural size and draws its pressed and disabled states. If you lower `opacity` on a disabled prominent button, that value controls the dimming. The style leaves the window’s default action and Return key behavior unchanged.
 
 On macOS, `plain` and `borderless` hide the bezel. AppKit also draws the four glass styles.
 
 On Android, `filled` and `bordered-prominent` use the accent with a contrasting label. `tinted` and `bordered-tinted` use a lighter wash of the accent, `gray` uses a secondary fill and `bordered` draws an outline. The glass styles use a translucent fill. The other styles show just the caption. To use a parent’s font on a native button, write `appearance="auto" font-family="inherit"` on the button.
 
-On the web and iOS, `flex-direction="column"` puts the second `text` of a native button under the first:
+On the web, iOS and macOS, `flex-direction="column"` puts the second `text` of a native button under the first:
 
 ```contract
 component App:
@@ -98,7 +98,7 @@ component App:
       text next
 ```
 
-iOS shows the second line as the button's [subtitle](https://developer.apple.com/documentation/uikit/uibutton/configuration-swift.struct/subtitle), in UIKit's font for it, and VoiceOver reads one button, "Good 10 minutes". A `font-size`, `font-weight` or `color` on that `text` wins. UIKit starts both lines at the leading edge, and `text-align="center"` on the button centres them as the web does. Without the column, iOS shows both texts as one title. The other hosts cannot stack them, and `exact check` refuses the column there (`lower-button-style-attr`): write one `text`, or a custom button.
+iOS shows the second line as the button's [subtitle](https://developer.apple.com/documentation/uikit/uibutton/configuration-swift.struct/subtitle), in UIKit's font for it, and VoiceOver reads one button, "Good 10 minutes". A `font-size`, `font-weight` or `color` on that `text` wins. UIKit starts both lines at the leading edge, and `text-align="center"` on the button centres them as the web does. macOS writes the second line in the size of AppKit's [footnote style](https://developer.apple.com/documentation/appkit/nsfont/textstyle-swift.struct/footnote) and centres both lines unless the button has a `text-align`. VoiceOver, and a style on that `text`, work as on iOS. Without the column, iOS and macOS show both texts as one title. The other hosts cannot stack them, and `exact check` refuses the column there (`lower-button-style-attr`): write one `text`, or a custom button.
 
 A button whose title changes can keep one width: see [Keep a button as wide as its longest title](styles.md#keep-a-button-as-wide-as-its-longest-title).
 
@@ -131,6 +131,69 @@ iOS and macOS can turn a typed straight quote into a curly one and two hyphens i
 ### Choose the keyboard type
 
 Set `inputmode` on an `input` to choose the on-screen keyboard: `"numeric"` for a number pad, `"decimal"` for a number pad with a decimal separator, `"tel"`, `"email"`, `"url"` or `"search"`. The value stays text, as typed. `type="email"`, `type="tel"` and `type="url"` choose their keyboard themselves. See the [number field recipe](../../@main/contract/reference/docs/recipes/number-field.md) for a number pad with a **Done** button.
+
+### Read an amount of money
+
+Keep the text as the person typed it, and the amount as a whole number of cents. `parseNumber` gives nothing for text that is not a number, so say that and do not take it as 0. Many number pads have a comma and no point, so read "12,50" as 12.50. Removing the comma would make it 1,250. "1,250" can mean two amounts, so refuse it. Show the amount that you read, so that the person can check it before saving.
+
+```contract
+fn cents(typed: string) -> number?:
+  let text = typed.trim().replaceAll(",", ".")
+  let point = text.indexOf(".")
+  let clear = (point < 0 || text.length - point <= 3) && !text.toLowerCase().includes("e")
+  let n = clear ? parseNumber(text) ?? 0 : 0
+  n > 0 ? some(round(n * 100)) : none
+
+fn money(cents: number) -> string = formatNumber(cents / 100, "currency", "USD")
+
+component App:
+  state typed = ""
+  state saved = 0
+  derive amount = cents(typed)
+  action type(v: string):
+    typed = v
+  action save:
+    match amount:
+      case some(n):
+        saved = n
+      case none:
+        focus("amount")
+  view:
+    column gap=8 padding=16:
+      input id="amount" value=typed input=type submit=save inputmode="decimal" placeholder="12.50" aria-label="Amount" aria-invalid=(typed != "" && amount == none) testId="amount"
+      if typed != "":
+        text (match amount { case some(n) => `Amount: ${money(n)}`, case none => "Write one amount, such as 12.50" }) role="status" testId="read"
+      button "Save" press=save disabled=(amount == none) testId="save"
+      text `Saved: ${money(saved)}` testId="saved"
+```
+
+This test types what a person might:
+
+```contract-test
+test "an amount is read as one sum or refused":
+  type "amount" "12,50"
+  expect text "read" == "Amount: $12.50"
+  tap "save"
+  expect text "saved" == "Saved: $12.50"
+  type "amount" " 1250 "
+  expect text "read" == "Amount: $1,250.00"
+  type "amount" ".5"
+  expect text "read" == "Amount: $0.50"
+  type "amount" "1,250"
+  expect text "read" == "Write one amount, such as 12.50"
+  type "amount" "1.234,56"
+  expect text "read" == "Write one amount, such as 12.50"
+  type "amount" "abc"
+  expect text "read" == "Write one amount, such as 12.50"
+  type "amount" "-5"
+  expect text "read" == "Write one amount, such as 12.50"
+  type "amount" "1e3"
+  expect text "read" == "Write one amount, such as 12.50"
+```
+
+- Send and store the cents. Sums of whole numbers stay exact, while `0.1 + 0.2` is not `0.3`.
+- Change the text only when the person leaves the field, if at all. A change while they type moves the caret.
+- For a budget that can be 0, write `n >= 0`. For a currency without cents, such as the yen, do not multiply by 100, and refuse a fraction.
 
 ## Edit a record field
 
@@ -355,7 +418,7 @@ component App:
       text `${speed}×`
 ```
 
-`appearance="-exact-stepper"` draws a range as the platform's stepper on iOS and macOS: two buttons that move the value by `step` and repeat while held. The bounds, the value and the events are the slider's. The stepper shows no number, so write it in the text beside. `contract vocab native-stepper` has an example. `contract vocab stepper` shows plus and minus buttons for every host.
+`appearance="-exact-stepper"` draws a range as the platform's stepper on iOS and macOS: two buttons that move the value by `step` and repeat while held. The bounds, the value and the events are the slider's: the action hears `input` for each step and `change` once, when the button is let go. The stepper shows no number, so write it in the text beside. `contract vocab native-stepper` has an example. `contract vocab stepper` shows plus and minus buttons for every host.
 
 On Android a slider is 48 px high in the nearest `accent-color`. A press on its track moves the thumb there. A drag along the slider moves the thumb, and a drag that starts across it scrolls the page. The action hears `input` for each new value and `change` when the finger lifts. If the system takes the touch back, the slider returns to the value it had, with one more `input` and no `change`.
 
@@ -382,7 +445,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux. A range
 3. For an `input`, `textarea` or `select`, the nonempty `text` title in a `label` that wraps the title and that one control.
 4. For a button, link, option or role named from its content, the text inside it or an image with nonempty `alt`.
 
-An `option` always needs text, because that is what the menu shows. Its `aria-label` replaces the text for a screen reader on the web and iOS and in the open menu on macOS, as in `option "Arc." value="deck-42" aria-label="Archived"`. The menus of Android, Linux and Windows read the text.
+An `option` always needs text, because that is what the menu shows. Its `aria-label` replaces the text for a screen reader on the web, iOS and macOS, as in `option "Arc." value="deck-42" aria-label="Archived"`. On iOS and macOS the closed control has it as its value too. The menus of Android, Linux and Windows read the text.
 
 On Android, a `label` can wrap a text field, a `textarea`, a checkbox, a switch or a slider. Put `aria-label` directly on any other control.
 
@@ -403,7 +466,7 @@ These roles pass on every host: `alert`, `group`, `heading`, `list`, `listitem`,
 
 ## Accent colour on controls
 
-An `accent-color` on a control or on an element around it, or an `AccentColor` token in the app's [Forma design](forma.md), sets a control's accent colour. Some hosts keep the platform's accent on some controls, such as macOS on a switch or a slider. `exact check` warns `forma-unreachable` for each, but only for the hosts that the app ships: the keys under `host` in `app.json`.
+An `accent-color` on a control or on an element around it, or an `AccentColor` token in the app's [Forma design](forma.md), sets a control's accent colour. Some hosts keep the platform's accent on some controls, such as macOS on a switch or a slider. `exact check` warns `forma-unreachable` for each, but only for the hosts that the app ships: the keys under `host` in `app.json`. `exact check web`, or another command that names a host, warns only about that host.
 
 ```contract
 component App:

@@ -75,8 +75,7 @@ extension SceneButton {
 // UIKit grows a pull-down out of a UIButton and the glass around it. A bare button is a plain
 // control, so a clear UIButton lies in it and takes its touches.
 final class ControlMenuButton: UIButton {
-  fileprivate static let token = NSObject()
-  fileprivate static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
+  fileprivate static let key = unsafeBitCast(ControlMenuButton.self, to: UnsafeRawPointer.self)
 
   static func of(_ view: UIView) -> ControlMenuButton? {
     objc_getAssociatedObject(view, key) as? ControlMenuButton
@@ -140,8 +139,7 @@ func menuHit(_ view: UIView, _ hit: UIView?) -> UIView? {
 /// The menu that UIKit asked for last, and the choices it got.
 @MainActor
 final class OpenMenu {
-  private static let token = NSObject()
-  private static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
+  private static let key = unsafeBitCast(OpenMenu.self, to: UnsafeRawPointer.self)
 
   static func of(_ host: SessionView) -> OpenMenu? {
     objc_getAssociatedObject(host, key) as? OpenMenu

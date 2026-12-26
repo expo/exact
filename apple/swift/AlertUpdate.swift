@@ -4,8 +4,9 @@ extension DialogHost {
   func alertActions(_ id: UInt32) -> [ExactSceneDialogPart] { parts(id).filter { $0.part == 4 } }
 
   /// The system's own word for Cancel, in the person's language.
-  var cancelWord: String {
-    Bundle(for: UIAlertController.self).localizedString(forKey: "Cancel", value: nil, table: nil)
+  var cancelWord: String { systemWord("Cancel") }
+  func systemWord(_ key: String) -> String {
+    Bundle(for: UIAlertController.self).localizedString(forKey: key, value: nil, table: nil)
   }
 
   /// In a sheet without a cancel, the plain action with the system's word is the cancel, as it is
@@ -148,9 +149,11 @@ extension DialogHost {
 
   /// UIKit reports a tap outside an action sheet only to its cancel action. Before iOS 26 an
   /// iPhone does not even close a sheet that has none.
+  /// An alert without an action of its own gets the system's OK.
   func addCancel(_ id: UInt32, to alert: UIAlertController) {
+    let word = alert.preferredStyle == .alert ? systemWord("OK") : cancelWord
     alert.addAction(
-      UIAlertAction(title: cancelWord, style: .cancel) { [weak self, weak alert] _ in
+      UIAlertAction(title: word, style: .cancel) { [weak self, weak alert] _ in
         guard let self, let alert, self.controllers[id] === alert else { return }
         // UIKit has closed the sheet, so a `cancel` handler cannot keep it open.
         if self.pending == nil, let shown = self.presented[id]?.shown {

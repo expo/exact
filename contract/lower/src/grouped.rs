@@ -1040,11 +1040,16 @@ pub(crate) fn summary(attrs: &mut Vec<Attr>, drawn: bool, host: Option<&str>, sp
                 n("gap", gap, span),
             ]);
         }
-        if host == Some("android") {
-            // Android's smallest touch target. Padding counts toward it.
+        // Android's smallest touch target, and WinUI's chevron button. Padding counts toward it.
+        let least = match host {
+            Some("android") => Some(48.0),
+            Some("windows") if drawn => Some(32.0),
+            _ => None,
+        };
+        if let Some(least) = least {
             sheet.extend([
                 s("box-sizing", "border-box", span),
-                n("min-height", 48.0, span),
+                n("min-height", least, span),
             ]);
         }
         attrs.splice(0..0, sheet);
