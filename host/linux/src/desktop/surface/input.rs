@@ -114,7 +114,7 @@ impl Live {
         };
         let flags = flags(event.modifier_state());
         let button = event.downcast_ref::<gdk::ButtonEvent>().map(|e| e.button());
-        self.held.borrow_mut().at = at;
+        let before = std::mem::replace(&mut self.held.borrow_mut().at, at);
         let held = self.held.borrow().button;
         match (kind, held) {
             (ButtonPress, None) => {
@@ -133,8 +133,11 @@ impl Live {
             }
             (MotionNotify, Some(button)) => self.point(MOVE, 0, number(button), flags, at),
             (MotionNotify, None) if view.is_under(at) => {
-                self.held.borrow_mut().hovers = true;
-                self.point(HOVER, 0, 0, flags, at);
+                let hovered = std::mem::replace(&mut self.held.borrow_mut().hovers, true);
+                // GTK repeats the last move after each new layout of the window.
+                if !hovered || at != before {
+                    self.point(HOVER, 0, 0, flags, at);
+                }
             }
             (MotionNotify, None) => self.leave(),
             (ButtonRelease, Some(down)) if button == Some(down) => {

@@ -29,6 +29,7 @@ component App:
     scroll width="100%" height="100%":
       column width=400 height=1300 padding={LEFT} padding-top=140:
         canvas surface=lines() message=heard opacity=(seen ? 1 : 0) width={WIDTH} height={HEIGHT}
+        text (seen ? "Seen" : "Not seen")
 """
 APP = {"app": {"id": "org.exact3.lines", "name": "Lines"}, "host": {"linux": {}},
        "surfaces": {"lines": "lines_view::Lines"}}
@@ -101,6 +102,7 @@ impl Surface for Lines {
             }
             Input::Key(key) if key.down && key.code == "KeyR" => self.runs = !self.runs,
             Input::Key(key) if key.down && key.code == "KeyO" => cx.send("other").unwrap(),
+            Input::Key(key) if !key.down => tell("released\\n".into()),
             _ => {}
         }
     }
@@ -302,8 +304,8 @@ def scales(shown):
     shell = shown.shell
     # This window starts at the left side of the monitor and has a whole number of pixels at each
     # scale. In another one, Wayland's points can be up to half a pixel away from the pixels.
-    shell.key(SUPER, UP)
-    until("maximised window", lambda: shown.lines((WIDTH, HEIGHT), "maximised")[0] == LEFT)
+    until("maximised window", lambda: shell.key(SUPER, UP) or (
+        shown.lines((WIDTH, HEIGHT), "maximised")[0] == LEFT))
     for scale in (1.0, 2.0, 1.5, 1.25):
         since = shown.now()
         shell.scale(scale)
@@ -331,20 +333,28 @@ def scales(shown):
         print(f"scale {scale}: {size[0]} by {size[1]} pixels", flush=True)
         # The next scale would move the page under the pointer, and the surface draws for each move.
         shell.move(0, 0)
-    return size
+    return size, (left + 41.5) / scale, (top + 25.5) / scale
 
 
-def rests(shown, size):
-    """No work when nothing changes and in a window that nobody sees."""
+def rests(shown, size, x, y):
+    """No work when nothing changes and in a window that nobody sees. The canvas has x and y in it."""
     shell = shown.shell
     shown.rests(10, "rest")
+    shown.point(x, y + HEIGHT)
     shell.key(KEY_O)
     until("canvas without opacity", lambda: shell.picture().lines(size) == "no red edge")
     shell.wheel(1)
     time.sleep(1)
     shown.rests(3, "a canvas without opacity")
+    shell.wheel(-1)
+    shown.point(x, y)
+    since = shown.now()
+    # The key also changes a text. GTK then repeats the last move of the pointer, which is no new one.
     shell.key(KEY_O)
     shown.lines(size, "after opacity 0")
+    shown.rests(3, "a new text")
+    drew = "\n".join(shown.told(since)).split("released")[-1].count("drew")
+    assert drew <= 1, f"{drew} draws after the key"
     since = shown.now()
     shell.key(KEY_R)
     until("pictures one after the other", lambda: len(shown.told(since, "drew")) > 20)
@@ -372,7 +382,7 @@ def inside(program, folder):
         with Shown(shell, program) as shown:
             # The shell starts in its overview, which Escape leaves.
             until("window", lambda: shell.key(ESCAPE) or shown.told(0, "drew"))
-            rests(shown, scales(shown))
+            rests(shown, *scales(shown))
     except BaseException:
         for file in folder.glob("*.txt"):
             print(file.name, file.read_text()[-3000:], sep="\n", file=sys.stderr)
