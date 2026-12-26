@@ -1098,6 +1098,8 @@ mod tools;
 
 #[path = "native_views/provider_tests.rs"]
 mod providers;
+#[path = "native_views/scanner_tests.rs"]
+mod scanner;
 
 #[test]
 fn location_asks_for_the_approximate_permission_it_explains() {
@@ -1188,6 +1190,16 @@ fn network_changes_through_generated_calls() {
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn location_through_generated_calls() {
     run_generated_calls("location", "nearby", "exact.android.LocationTestKt");
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn nearby_services_through_generated_calls() {
+    run_generated_calls(
+        "local-network",
+        "speakers",
+        "exact.android.LocalNetworkTestKt",
+    );
 }
 
 /// Writes the types that the host's calls take from the activity.
@@ -1305,6 +1317,12 @@ fn only_an_app_that_asks_links_the_permission_request() {
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn contacts_through_generated_calls() {
     run_generated_calls("contacts", "invite", "exact.android.ContactsTestKt");
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn clipboard_through_generated_calls() {
+    run_generated_calls("clipboard", "paste", "exact.android.ReadTextTestKt");
 }
 
 #[test]

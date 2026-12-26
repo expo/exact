@@ -153,14 +153,31 @@ pub fn fetch_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
     verified_module(bytes).map(|module| module.fetch)
 }
 
-/// Refuse a module that writes a reply to an app file, for a host whose transport cannot. The
-/// TypeScript build keeps an `fs.write` line only for a bundle that names `exactBodyTo`.
-pub fn refuse_reply_files(bytes: &[u8]) -> Result<(), String> {
-    let lines = fetch_grants(bytes).map_err(|e| e.to_string())?;
-    if lines.iter().any(|line| line.starts_with("fs.write ")) {
-        return Err("app.ts: `exactBodyTo` works on Linux and Windows. For this host, read the reply from `body`".into());
-    }
-    Ok(())
+/// Whether the grants of a module let it send plain HTTP, to this device or to one on the local
+/// network (LLP 1133.036 D5). An address there needs a grant of its own, so one that gives only
+/// names or a scheme reaches neither.
+pub fn grants_plain_http(bytes: &[u8]) -> Result<bool, RuntimeFault> {
+    use exact_grants::{is_local_network, FetchTarget, Grant, GrantSet, Origin};
+    let grants = GrantSet::parse(&fetch_grants(bytes)?.join("\n"))
+        .map_err(|detail| RuntimeFault::InvalidBytecode { detail })?;
+    let plain = |origin: &Origin| {
+        let address = origin
+            .host
+            .trim_matches(['[', ']'])
+            .parse::<std::net::IpAddr>();
+        origin.scheme == "http" && address.is_ok() && is_local_network(&origin.host, true)
+    };
+    let sends = grants.iter().any(|grant| match grant {
+        Grant::Fetch(origin) => plain(origin),
+        Grant::FetchLocalNetwork { .. } => true,
+        Grant::FetchMethods { target, .. } => match target {
+            FetchTarget::Origin(origin) => plain(origin),
+            FetchTarget::LocalNetwork { .. } => true,
+            _ => false,
+        },
+        _ => false,
+    });
+    Ok(sends)
 }
 
 /// What a call may do through its capabilities: the `(mutation, source)` calls allowed to

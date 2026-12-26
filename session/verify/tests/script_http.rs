@@ -43,7 +43,7 @@ fn requests_from(script: &str, views: &str) -> Value {
     );
     std::fs::write(dir.path().join("app.contract"), app).unwrap();
     std::fs::write(dir.path().join("app.ts"), script).unwrap();
-    let build = AppBuilder { typescript: compile, rust: |_, _| Ok(None) };
+    let build = AppBuilder { typescript: compile, rust: |_, _| Ok(None), web: |_| false };
     let options = Options { depth: 2, build: Some(build), ..Options::default() };
     let receipt = verify(dir.path(), &options, exact_session::built_carrier(), None)
         .map_err(|e| format!("{e:?}"))

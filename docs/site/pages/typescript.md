@@ -337,7 +337,7 @@ For a web-only cache, queue or image, enable `"modules": ["app-sources"]` in `ap
 
 ## Split code into files
 
-`app.ts` imports other files of the app by relative path, with named imports, such as `import { words } from "./text"`.
+`app.ts` imports other files of the app by relative path, with named imports, such as `import { words } from "./text"`. The path can also end in `.ts`, as in `"./text.ts"`, on every host.
 
 - To run on every host, import only `.ts` files inside the app folder with named imports.
 - The web refuses packages from `node_modules`, default exports, re-exports and `import()`. Native builds can bundle pure packages from `node_modules` and accept default exports and re-exports inside imported files.
@@ -345,7 +345,7 @@ For a web-only cache, queue or image, enable `"modules": ["app-sources"]` in `ap
 - Linux and Windows builds, and builds of an app with `dataActor`, never try the `browser` condition and refuse a package that writes a key it computes, as `table[key] = value` does in Zod 4. `exact test` builds an app with `dataActor` the same way. For other apps, such a package can run in `exact test` and still fail on Linux or Windows. To avoid the difference, copy the function you need into a file beside `app.ts`.
 - A file that `app.ts` imports only for its types, with `import type`, is checked but not published.
 - On the web, each file can be at most 256 KiB.
-- Native hosts refuse an export of `app.ts` that Contract does not call, other than `grants` (`contract-ts-exports`). Keep helpers in another file, as `words` is in `text.ts`.
+- Native hosts refuse an export of `app.ts` that Contract does not call, other than `grants` (`contract-ts-exports`). Keep helpers in another file, as `words` is in `text.ts`. An app that exports `pickFiles`, `saveFile` or `shareFiles` builds only for the web, so [run its tests in a browser](testing.md#run-a-file-in-a-browser).
 - `app.ts` can import operations and types from an app-owned `local/<slug>` module listed in `app.json` (on the web, iOS, macOS and Android).
 - `app.ts` can also import operations and types from a [standard package](../../@main/modules/PACKAGES.md#call-a-package-from-typescript) listed in `app.json`, such as `import { getCurrentPosition } from "@exact/location"`. Operations that need a press stay in Contract.
 
@@ -428,7 +428,7 @@ The app worker checks the original URL and every redirect before connecting. Gra
 
 A 301 or 302 redirect changes POST to GET. A 303 changes every method to GET, including HEAD. When the method changes to GET, the worker drops the body. A 307 or 308 keeps the method and body. The grant for the destination must allow the resulting method.
 
-Use HTTPS. The host accepts the certificates that the system trusts, and iOS and macOS also apply App Transport Security. Only a granted loopback address can use plain HTTP, and only when the platform allows it. An app built with `exact build android` cannot. For local HTTPS on macOS, grant and use a loopback IP with a matching certificate. The worker refuses `https://localhost` there because the system can bypass the selected address.
+Use HTTPS. The host accepts the certificates that the system trusts, and iOS and macOS also apply App Transport Security. Plain HTTP reaches only a granted loopback address or a [device on the local network](#talk-to-a-device-on-the-local-network). For local HTTPS on macOS, grant and use a loopback IP with a matching certificate. The worker refuses `https://localhost` there because the system can bypass the selected address.
 
 The request headers you supply and the body must fit together in the VM's remaining heap budget. The response has one limit for the status, headers and body together. The worker counts three bytes for the status code and the UTF-8 bytes of every header name and value in the response, including `Location`. Only the remaining bytes can go to the body. The worker cancels the transfer if it exceeds the available heap or the grant’s response limit. Replacing the mutation or closing the session cancels its pending request.
 
@@ -447,6 +447,34 @@ Android, Linux and Windows send HTTP/1.1. On iOS and macOS, with HTTP/2, the sys
 Exact does not guarantee exactly-once execution. After a lost reply, the app cannot know whether the server acted.
 
 Check what the server applied and reconcile your app’s state before retrying. For a two-step upload, make sure you can find or abandon a session the first request may have created, even if its reply never arrives.
+
+### Talk to a device on the local network
+
+Speakers, lamps and sensors at home often speak plain HTTP. Grant `net.fetch local-network` to reach them on iOS, macOS, Android, Linux and Windows. On iOS, macOS and Android, [`nearbyServices`](../../@main/modules/PACKAGES.md#exactlocal-network) finds the address and the port.
+
+```ts
+import { fetch } from "exact:http";
+
+export const grants = "net.fetch local-network";
+
+export function setVolume(host: string, port: number, volume: number): string {
+  const reply = fetch(`http://${host}:${port}/volume`, { method: "PUT", body: String(volume) });
+  if (reply.status !== 200) throw new Error(`The speaker answered ${reply.status}`);
+  return new TextDecoder().decode(new Uint8Array(reply.body));
+}
+```
+
+To allow a single device with a fixed address, grant its origin instead, such as `net.fetch http://[fd00::7]:1400`.
+
+- The URL needs a private or link-local address, or a name that ends in `.local`, and the name must lead to such an address. Anything else fails with `Use HTTPS for …`.
+- A redirect from the device to anything outside the local network fails, and so does one from outside to a device in plain HTTP.
+- The request carries the headers that you write and general ones such as `User-Agent`, but no cookies and no saved password. Anyone on the same network can read it, so do not send a password or a token of your service.
+- Exact adds no setting that opens plain HTTP to pictures, web views or modules.
+- iOS and macOS ask the person before the first connection. The request can fail while they ask, for example with `No route to host`. It fails the same way when they refuse. Send it again after a press.
+- The question shows the reason that you write for `@exact/local-network`. An iOS app without that package writes it in `host.ios.localNetworking`. That setting also opens plain HTTP to local hosts for the rest of the app, unless you set `host.ios.appTransportSecurity.allowsLocalNetworking` to `false`.
+- An Android update cannot add this grant to an app that was built without it. Build a new version of the app.
+
+On the web, a page from HTTPS cannot load plain HTTP, so it cannot talk to these devices.
 
 ### Send an app file
 
@@ -485,7 +513,7 @@ In an app with `dataActor`, the other functions keep running. While `await fetch
 
 ### Save a reply to an app file
 
-On Linux and Windows, `exactBodyTo` writes the body of a reply to an app file as it arrives. The body never enters the function's memory, so a download can be larger than its 64 MiB.
+On iOS, macOS, Android, Linux and Windows, `exactBodyTo` writes the body of a reply to an app file as it arrives. The body never enters the function's memory, so a download can be larger than its 64 MiB.
 
 ```ts
 import { fetch } from "exact:http";
@@ -503,11 +531,11 @@ export function save(url: string, path: string): number {
 - A path starts with `app:/data/`. `grants` needs an `fs.write` line that covers it, beside the `net.fetch` line for the URL. Exact makes the folders in the path.
 - A reply with a status from 200 to 299 replaces the file once its whole body has arrived. `reply.exactBodyTo` is then `{ path, bytes }`, and `reply.body` is empty.
 - Any other reply leaves the file as it was. `reply.exactBodyTo` is `undefined`, and `reply.body` holds the body.
-- If the connection is lost, the call throws and the file is as it was. Exact does not resume a download.
+- If the connection is lost, the call throws and the file is as it was. A download runs only while the app runs, and Exact does not resume one. If the app ends in the middle, the next download into the same folder removes the part that arrived. On Windows that part stays, as `.exact-….partial`.
 - An ungranted path, a path outside `app:/data/` or a `HEAD` request throws and sends nothing.
 - The time limits are those of [an upload](#send-an-app-file), and other functions in `app.ts` wait in the same way.
 
-`exact check` refuses `exactBodyTo` for iOS, macOS and Android. There, and in `exact open` and `exact test`, read `body`.
+`exact open` and `exact test` refuse `exactBodyTo`. There, and on the web, read `body`.
 
 The native build admits one use of a forbidden global: a single property read directly behind a `typeof` test that the same name exists, joined by `&&` or `?`. Examples are `typeof navigator !== "undefined" ? navigator.userAgent : ""` and `typeof window === "object" && window.name`. The read can itself be under `typeof`, as in `typeof navigator !== "undefined" && typeof navigator.userAgent === "string"`. ibex defines none of these globals, so the read never runs and the expression gives its other value. Every other use is checked as before, including a call, a longer chain such as `navigator.userAgent.length`, a write, the reversed test `typeof navigator === "undefined" ? "" : navigator.userAgent`, and a read inside an `if` block. So is `typeof navigator.userAgent` with no test before it: unlike `typeof navigator`, it reads `navigator`, and the native build refuses it in app code.
 
@@ -521,6 +549,15 @@ Builds for iOS, macOS and Android, `exact open`, `exact test` and `exact verify`
 export const grants = `clock
 crypto.random`;
 ```
+
+A build reads this value without running the file. It can come from strings, templates, `+`, a list joined in place such as `["clock", "crypto.random"].join("\n")`, and top-level `const` strings declared above it in `app.ts`. The build refuses a value that calls a function or comes from another file, and names the line.
+
+A `secret.keep` name needs a simpler value in two places:
+
+- A source in an iOS app with `auth` in `app.json` [uses the secret in a header](sign-in.md#use-another-secret-in-a-header).
+- A hostless test names the secret in `stored secret`, `expect stored secret` or `fail secret`.
+
+There, write all the grants in one plain string literal, such as `export const grants = "secret.keep device.key"`, or in one template without `${…}`. If you use `+`, `join` or a constant, or include a `clock` or `crypto.random` line, the compiler reports `app-auth-source-secret` for the header, and `exact test` refuses the test steps.
 
 Named sources receive no `Storage` object. Native builds and the hostless runner refuse `sqlite.open` in `grants`. For [data kept on the device](data.md), check which hosts support `persist` and `collection`. If your iOS app needs SQLite, [keep the connection on a Swift module](#keep-a-client-for-one-ios-session) and expose each transaction as one async operation.
 

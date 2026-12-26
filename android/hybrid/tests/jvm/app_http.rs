@@ -68,6 +68,18 @@ fn app_http_sends_a_body_once_and_refuses_each_seed() {
             "else \"the connection was lost\"",
         ),
         (
+            "nameless",
+            "a device sees its own name and nothing that the app did not write",
+            "if (plain) connection.setRequestProperty",
+            "if (false) connection.setRequestProperty",
+        ),
+        (
+            "remembering",
+            "a device sees its own name and nothing that the app did not write",
+            "${UUID.randomUUID()}.$PLAIN_HTTP",
+            "$PLAIN_HTTP",
+        ),
+        (
             "stuck",
             "closing a request ends its blocked body",
             "        sockets.forEach { runCatching(it::close) }\n",
@@ -95,6 +107,7 @@ fn app_http_sends_a_body_once_and_refuses_each_seed() {
             .arg(host.join("HttpTransport.kt"))
             .arg(host.join("PlatformHttpEngineBackend.kt"))
             .arg(host.join("ibex/AppUploadStub.kt"))
+            .arg(host.join("ibex/AppDownloadStub.kt"))
             .arg(root.join("tests/jvm/AppHttpTest.kt"))
             .arg("-d")
             .arg(&jar),
@@ -102,6 +115,7 @@ fn app_http_sends_a_body_once_and_refuses_each_seed() {
     );
     let stdout = run_checked(
         jdk.command("java")
+            .arg(SEND_HOST)
             .arg("-cp")
             .arg(std::env::join_paths([&jar, &stdlib, &android_jar]).unwrap())
             .arg("exact.android.AppHttpTest")

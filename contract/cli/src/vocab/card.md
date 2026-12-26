@@ -30,12 +30,12 @@ formatShortcut: formatShortcut(chord) -> string
 formatDate: formatDate(msOrDay, offset|zone, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short"|"full") -> string
 formatDateRange: formatDateRange(from, to, "medium"|"month-year"|"month-day") -> string
 formatDay: formatDay(then, now, offset|zone, "day"|"day-time"|"list"|"section") -> string
-formatDuration: formatDuration(ms, "short"|"long", units) -> string
-formatDecimal: (cents to "12.34"; literal digits)
+formatDecimal: (cents to "12.34")
 formatDuration: formatDuration(ms, "short"|"long", units?) -> string
 formatNumber: formatNumber(n, "compact"|"file"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
-formatTime: formatTime(ms, offset|zone, "short"|"2-digit") -> string  ("2:13 PM"; min east | IANA name)
+formatTime: formatTime(ms, offset|zone, "short"|"2-digit") -> string  (min east | IANA)
 frame: (action)
+graphemes: graphemes(text) -> {segment, index}[]
 includes: s.includes(x) -> bool  (text|list)
 indexOf: s.indexOf(x) -> number
 isEmpty: s.isEmpty() -> bool
@@ -43,9 +43,10 @@ join: xs.join(sep) -> string
 length: s.length -> number  (text|list)
 map: xs.map(x => U) -> U[]
 measure: (action)
+normalize: text.normalize("NFKC"?) -> string
 params: params(router, name) -> string[]
 parseNumber: parseNumber(text) -> number?  ("12px": none)
-performanceNow: (ms since launch)
+performanceNow: (since launch)
 rangeFrame: (action)
 relativeTime: relativeTime(ms, unit?) -> string
 reset: reset(r, url) -> Router
@@ -53,11 +54,10 @@ round: (half up)
 scrollMetrics: scrollMetrics(id) -> ScrollMetrics?
 slice: s.slice(start, end?) -> text|list
 select: select(router, tab) -> Router
-sortBy: sortBy(xs, x => key, "desc"?) -> T[]  (stable)
+sortBy: sortBy(xs, x => key, "desc"?) -> T[]
 split: text.split(sep) -> string[]
 t: t("key", name=value) -> string
 timestampAt: timestampAt(day, "05:00", timeZone) -> number?
-toFixed: (literal digits)
 toString: x.toString() -> string
 utcOffsetAt: utcOffsetAt(ms, timeZone) -> number?
 
@@ -69,7 +69,7 @@ button | disabled buttonStyle destructive | press
 link | href | press
 input | value type inputmode min max step maxlength placeholder enterkeyhint autocomplete autocapitalize autofocus disabled readonly checked name accept multiple | input change submit select selectionchange beforeinput
 textarea | value placeholder maxlength enterkeyhint | input change select selectionchange beforeinput
-select | value disabled | change
+select | value disabled multiple | change
 option | value
 time | datetime format
 progress | value max start end
@@ -78,8 +78,8 @@ scroll | scrollTop navigationScroll keyboardDismissMode | scroll scrollend
 dialog | closedby | cancel close
 
 ## rules
-- Payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.
-- Text `input`/`change` can add an `InputEvent`.
+- Payload comes last: text (field/select/date), string[] (multiple; option selected), bool (checkbox), number (range), none (press/submit). `change=set(id)` calls `set(id, payload)`.
+- Text `input`/`change` may add `InputEvent`.
 
 ```contract
 component App:
@@ -94,9 +94,9 @@ component App:
       input(value=low, input=edit, inputmode="decimal", min=-40, aria-label="Low")
       input(type="checkbox", switch, checked=on, change=setOn, aria-label="On")
 ```
-- `select(value=v, change=set)` holds `option("Label", value="x")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav:`, `tab`, `select(nav, name)`.
+- `select(value=v, change=set)` holds `option("A", value="a")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav:`, `tab`, `select(nav, name)`.
 - A negative `min` adds ± to `inputmode="decimal"`.
-- `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
+- `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
 - `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
 - Not in Contract: abs sort reduce contains padStart parseInt.
 
@@ -130,7 +130,7 @@ main(navigationKey=`${top(nav).id}`, navigationBack="back"):
             image("symbol:checkmark")
 ```
 ### a confirmation
-Or open with `showModal(id)`. Cancel needs no `press`.
+Or `showModal(id)`.
 ```contract
 state n = 1
 action remove:
@@ -186,7 +186,7 @@ column:
     text("Failed")
 ```
 ### a dated record
-Log an `"iso"` day key. `formatDay` says Today. `time.utcOffset` is now's: stored times take `time.timeZone`. Tests pin `epoch`, `time-zone`.
+`formatDay` says Today. `time.utcOffset` is now's: stored times take `time.timeZone`. Tests pin `epoch`, `time-zone`.
 ```contract
 state days = []
 resource time = exactTime()

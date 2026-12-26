@@ -1,6 +1,8 @@
 //! A linked presenter accepts only its own app and provider inputs (LLP 1231.000 D29).
 use super::*;
-use exact_module_schema::local::{provider_interface, NOTIFICATIONS};
+use exact_module_schema::local::{
+    clipboard, links_call, provider_interface, request_slice, NOTIFICATIONS,
+};
 
 pub fn reminders(plan: &Plan) -> bool {
     plan.modules
@@ -81,6 +83,10 @@ impl ReminderLinks {
     }
 
     pub fn check(&self, plan: &Plan, remote_images: bool) -> Result<(), String> {
+        let uses = |other: &dyn Fn(&str) -> bool| {
+            let mut modules = plan.modules.iter();
+            modules.any(|m| other(provider_interface(plan.str(m.package))))
+        };
         let omit = if exact_core_plan::clipboard_writer_required(plan) {
             "copyText and clipboard writes"
         } else if reads_page(plan) {
@@ -92,12 +98,11 @@ impl ReminderLinks {
         {
             "commands such as openWindow, checkbox, select, title and aria-keyshortcuts"
         } else if !plan.views.is_empty()
-            || plan
-                .modules
-                .iter()
-                .any(|m| provider_interface(plan.str(m.package)) != NOTIFICATIONS)
+            || uses(&|package| !matches!(package, NOTIFICATIONS | clipboard::PACKAGE_ID))
         {
             "other native modules and views"
+        } else if self.features.len() > 1 && uses(&|package| package == clipboard::PACKAGE_ID) {
+            "any clipboard call but writeText from an app with collections or app.ts"
         } else {
             return Ok(());
         };
@@ -130,6 +135,12 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
                         "cancelLocal" => !plan.str(m.request).starts_with("schema:dismiss:"),
                         _ => true,
                     };
+            }
+            let declared = plan.str(m.declared);
+            if plan.str(m.package) == format!("local/{}", clipboard::PACKAGE_ID) {
+                let slice = request_slice(plan.str(m.request)).unwrap_or_default();
+                return m.live != (declared == clipboard::CHANGES)
+                    || !links_call(clipboard::PACKAGE_ID, slice, declared, "linux");
             }
             m.live
                 || !(plan.str(m.package).starts_with("local/")

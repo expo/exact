@@ -359,6 +359,7 @@ def stage_module_guide(core, tracked):
         "modules/schema/src/local/install/audio/practice.contract",
         "modules/schema/src/local/install/maps/metro.contract",
         "modules/schema/src/local/install/midi/play-along.contract",
+        "modules/schema/src/local/install/reading-text/sentence.contract",
         "toolchain/README.md", "toolchain/guides/store.md",
         "android/hybrid/tests/assistive/README.md", "android/hybrid/tests/apps.rs",
         "android/hybrid/tests/jvm/SupabaseTest.kt",
@@ -371,6 +372,7 @@ def stage_module_guide(core, tracked):
         "android/hybrid/tests/fixtures/native-calls-demo/",
         "android/hybrid/tests/fixtures/supabase/",
         "apple/tool/tests/fixtures/track-probe/",
+        "apple/tool/tests/fixtures/sleep-probe/",
     )
     for name in sorted(tracked):
         if name in guides or name.startswith(examples):
@@ -397,6 +399,7 @@ def stage_mac_sources(core):
         "modules/packages/dictionary/swift/*.swift",
         "modules/packages/in-app-browser/swift/Browser.swift",
         "modules/packages/local-auth/swift/*.swift",
+        "modules/packages/local-network/swift/LocalNetwork.swift",
         "modules/packages/location/swift/Location.swift",
         "modules/packages/media/swift/ExactMedia.swift",
         "modules/packages/media/swift/RecordingProvider.swift",

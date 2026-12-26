@@ -51,7 +51,6 @@ pub const DYNAMIC: Links = Links {
         | exact_core_plan::VIEWPORT_MINIMA
         | HIDDEN_TEXT
         | exact_core_plan::TIMERS
-        | exact_core_plan::CENTERED_CAPTION
         | exact_core_plan::IMAGES
         | exact_core_plan::DECODE_COMPONENTS
         | exact_core_plan::PAGINATED
@@ -92,11 +91,11 @@ pub const DYNAMIC: Links = Links {
         colour: style::theme_colour_value,
         ..THEME
     })),
-    #[cfg(not(all(exact_core_dynamic, exact_inline_atoms)))]
-    columns: Some(&exact_core_plan::TAB_COLUMNS),
-    #[cfg(all(exact_core_dynamic, exact_inline_atoms))]
     columns: Some(&exact_core_plan::ColumnLink {
+        #[cfg(all(exact_core_dynamic, exact_inline_atoms))]
         atoms: crate::atoms::OPENED,
+        #[cfg(all(not(exact_core_product), exact_field_decorations))]
+        decoration: crate::decorations::opened,
         ..exact_core_plan::TAB_COLUMNS
     }),
     native: Some(&NativeTables::DYNAMIC),

@@ -3,6 +3,7 @@ use contract_syntax::{
     CallFailure as CallFault, CallFailureKind as CallWord, FetchAssertion, FetchCheck,
     FetchFailure as FetchWord, Span, Step,
 };
+use exact_core_plan::clipboard_identity;
 use exact_engine_api::{
     CallFailure, CallFailureKind, CapabilityInfo, FailureKind, Reply, Ticket, Work,
 };
@@ -151,11 +152,25 @@ impl Prefixes {
         self.filters(prefix).entry(method.clone()).or_default()
     }
 
-    /// Every matching filter counts the release. Only the most specific live rule replies.
+    /// Every matching filter counts the release.
     fn release(&mut self, work: &Work<CapabilityInfo>) -> Option<&mut Armed> {
+        let header_names = || work.headers.iter().map(|(name, _)| name);
+        self.matching(work, |filter| {
+            filter.releases += 1;
+            for (name, present) in &mut filter.headers {
+                *present = header_names().any(|key| key.eq_ignore_ascii_case(name));
+            }
+        })
+    }
+
+    /// Visit every matching filter. Only the most specific live rule replies.
+    fn matching(
+        &mut self,
+        work: &Work<CapabilityInfo>,
+        mut visit: impl FnMut(&mut Filter),
+    ) -> Option<&mut Armed> {
         let mut node = 0;
         let mut best = None;
-        let header_names = || work.headers.iter().map(|(name, _)| name);
         for byte in work.url.bytes() {
             let Some(&next) = self.edges.get(&(node, byte)) else {
                 break;
@@ -166,10 +181,7 @@ impl Prefixes {
                 if key.as_ref().is_some_and(|m| m != &work.method) {
                     continue;
                 }
-                filter.releases += 1;
-                for (name, present) in &mut filter.headers {
-                    *present = header_names().any(|key| key.eq_ignore_ascii_case(name));
-                }
+                visit(filter);
                 if filter.rule.as_ref().is_some_and(Armed::live) {
                     best = Some((node, index));
                 }
@@ -204,6 +216,25 @@ fn account_sources(
         let name = plan.str(row.name);
         Some((name, row, signed_out(name)?))
     })
+}
+
+fn clipboard_reads(plan: &exact_plan::Plan) -> Result<HashMap<String, Shape>, String> {
+    plan.modules
+        .iter()
+        .filter(|m| {
+            local(plan, m)
+                && plan.str(m.package).strip_prefix("local/")
+                    == Some(clipboard_identity::PACKAGE_ID)
+                && plan.str(m.declared) == clipboard_identity::READ_TEXT
+        })
+        .map(|m| {
+            let row = plan.source(m.source);
+            Ok((
+                plan.str(row.name).to_owned(),
+                Shape::from_plan(plan, row.ty)?,
+            ))
+        })
+        .collect()
 }
 
 /// Sign-in cannot leave the test process. An authored answer overrides the offline result.
@@ -269,6 +300,42 @@ fn calls<'a>(
     modules
         .map(|m| plan.str(plan.source(m.source).name).to_owned())
         .chain(account_sources(plan).map(|(name, ..)| name.to_owned()))
+        .chain((plan.sources.iter()).filter_map(|s| {
+            (plan.str(s.name) == exact_plan::SHARE_SEND).then(|| exact_plan::SHARE_SEND.into())
+        }))
+}
+
+/// The plan's name of each module operation that the compiler had to rename, by the exported name
+/// that a test uses. An exported name that another source has, or that two renamed operations
+/// share, names neither. The built-in `share` that a mutation sends has another name there too.
+pub(crate) fn renamed(plan: &exact_plan::Plan) -> HashMap<&str, &str> {
+    let sources: BTreeSet<&str> = plan.sources.iter().map(|s| plan.str(s.name)).collect();
+    let mut names: HashMap<&str, Option<&str>> = HashMap::new();
+    for module in &plan.modules {
+        let name = plan.str(plan.source(module.source).name);
+        let exported = plan.str(module.declared);
+        if !sources.contains(exported) {
+            names
+                .entry(exported)
+                .and_modify(|known| *known = known.filter(|known| *known == name))
+                .or_insert(Some(name));
+        }
+    }
+    if sources.contains(exact_plan::SHARE_SEND) && !sources.contains("share") {
+        names.insert("share", Some(exact_plan::SHARE_SEND));
+    }
+    (names.into_iter())
+        .filter_map(|(exported, name)| Some((exported, name?)))
+        .collect()
+}
+
+/// The plan's name of the source that a test names.
+pub(crate) fn source_named<'a>(plan: &'a exact_plan::Plan, name: &'a str) -> &'a str {
+    renamed(plan).get(name).copied().unwrap_or(name)
+}
+
+fn plan_name(renamed: &HashMap<String, String>, call: &str) -> String {
+    renamed.get(call).map_or(call, String::as_str).into()
 }
 
 #[derive(Clone, Default)]
@@ -517,6 +584,11 @@ pub(crate) struct Table {
     /// failed. Another call can have made that request.
     pub settled: BTreeMap<Ticket, bool>,
     modules: Vec<String>,
+    /// See [`renamed`].
+    renamed: HashMap<String, String>,
+    /// The sources that read the clipboard, which in a test holds only what the app copied.
+    clipboard_reads: HashMap<String, Shape>,
+    pub copied: Option<String>,
     calls: HashMap<String, Armed>,
     /// The target and error of the last failed app call, until that target succeeds.
     pub failed_call: Option<(String, String)>,
@@ -568,7 +640,9 @@ impl Table {
     }
 
     fn missing_module(&mut self, source: &str) -> CallFailure {
-        let why = format!("No double for {source:?}. Add an answer call or fail call step.");
+        let named = (self.renamed.iter()).find(|(_, planned)| *planned == source);
+        let named = named.map_or(source, |(named, _)| named);
+        let why = format!("No double for {named:?}. Add an answer call or fail call step.");
         self.error(why.clone());
         CallFailure::new(CallFailureKind::Unavailable, why)
     }
@@ -589,9 +663,24 @@ impl Table {
     /// none always fails the test.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn send(&mut self, work: &Work<CapabilityInfo>) -> Result<Reply, String> {
-        let Some((armed, name)) = self.lookup(Release::Fetch(work)) else {
+        let Some(reply) = self.scripted(work) else {
             return Err(self.missing_reply(work));
         };
+        self.hits.push(Hit {
+            work: work.clone(),
+            reply: reply.clone(),
+        });
+        Ok(reply)
+    }
+
+    /// Whether a step replies to this request, which no filter counts yet.
+    pub fn replies_to(&mut self, work: &Work<CapabilityInfo>) -> bool {
+        self.fetch.matching(work, |_| ()).is_some()
+    }
+
+    /// The reply that a step has for a request from `app.ts`.
+    pub fn scripted(&mut self, work: &Work<CapabilityInfo>) -> Option<Reply> {
+        let (armed, name) = self.lookup(Release::Fetch(work))?;
         let reply = armed.take(name);
         if let Reply::Failed {
             kind: kind @ (FailureKind::Status | FailureKind::Decode),
@@ -604,14 +693,10 @@ impl Table {
                 work.method, work.url
             ));
         }
-        self.hits.push(Hit {
-            work: work.clone(),
-            reply: reply.clone(),
-        });
-        Ok(reply)
+        Some(reply)
     }
 
-    fn missing_reply(&mut self, work: &Work<CapabilityInfo>) -> String {
+    pub fn missing_reply(&mut self, work: &Work<CapabilityInfo>) -> String {
         let (method, url) = (&work.method, &work.url);
         let why = format!("No reply for {method} {url}. Add `answer fetch` or `fail fetch`.");
         self.error(why.clone());
@@ -663,6 +748,7 @@ impl Table {
     pub fn prepare_browser(&mut self, plan: &exact_plan::Plan) -> Result<(), String> {
         self.prepare_calls(plan)?;
         self.modules.clear();
+        self.clipboard_reads.clear();
         Ok(())
     }
 
@@ -682,6 +768,11 @@ impl Table {
             });
         self.permission = contract::test_permission::permission(plan);
         self.modules = module_calls(plan).collect();
+        let renamed = renamed(plan);
+        self.renamed = (renamed.iter())
+            .map(|(exported, name)| (exported.to_string(), name.to_string()))
+            .collect();
+        self.clipboard_reads = clipboard_reads(plan)?;
         self.accounts = offline_account(plan)?;
         self.secret_headers.clear();
         self.unsigned.clear();
@@ -695,17 +786,26 @@ impl Table {
             }
         }
         for (name, shape) in &mut self.call_shapes {
+            let source = renamed.get(name.as_str()).copied().unwrap_or(name);
             let row = plan
                 .sources
                 .iter()
-                .find(|s| plan.str(s.name) == name)
+                .find(|s| plan.str(s.name) == source)
                 .ok_or_else(|| format!("No source declared for {name}"))?;
             *shape = Some(Shape::from_plan(plan, row.ty)?);
         }
         Ok(())
     }
 
+    /// The plan's name of the call that a test names.
+    pub fn plan_name(&self, call: &str) -> String {
+        plan_name(&self.renamed, call)
+    }
+
     pub fn arm(&mut self, step: &Step) -> bool {
+        if crate::test_driver::activities_answer(step).is_some() {
+            return false;
+        }
         if let Step::Prefer { name, value, span } = step {
             if self.permission.as_ref().is_some_and(|p| p.name == name) {
                 self.granted = match value.as_str() {
@@ -754,7 +854,7 @@ impl Table {
                     }
                 };
                 let rule = armed(word, Ok(reply), None);
-                self.calls.insert(source.clone(), rule)
+                self.calls.insert(plan_name(&self.renamed, source), rule)
             }
             Step::AnswerFetch {
                 prefix,
@@ -809,7 +909,7 @@ impl Table {
                     }
                 };
                 let rule = armed(failure(), reply, Some(*times));
-                self.calls.insert(source.clone(), rule)
+                self.calls.insert(plan_name(&self.renamed, source), rule)
             }
             Step::FailSecret { name, span } => {
                 if let Some(prior) = self.secret_faults.insert(name.clone(), *span) {
@@ -851,13 +951,12 @@ impl Table {
     }
 
     fn default_call(&mut self, source: &str) -> Result<Option<Reply>, String> {
-        if let Some((permission, granted)) = self
-            .permission
-            .as_ref()
-            .zip(self.granted)
-            .filter(|(p, _)| p.source == source)
-        {
-            let answer = if granted {
+        let permission = self.permission.as_ref().zip(self.granted);
+        if let Some((permission, granted, fails)) = permission.and_then(|(p, granted)| {
+            let (_, fails) = p.calls.iter().find(|(name, _)| name == source)?;
+            Some((p, granted, *fails))
+        }) {
+            let answer = if granted || !fails {
                 Ok(exact_plan::Value::Unit.to_bytes())
             } else {
                 Err(CallFailure::new(
@@ -866,6 +965,11 @@ impl Table {
                 ))
             };
             return Ok(Some(Reply::Called(answer)));
+        }
+        if let Some(shape) = self.clipboard_reads.get(source) {
+            let text = self.copied.as_deref().filter(|text| !text.is_empty());
+            let json = serde_json::json!({ "text": text }).to_string();
+            return call_reply(shape, &json).map(Some);
         }
         let Some(reply) = self.accounts.get(source) else {
             return Ok(None);

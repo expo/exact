@@ -341,6 +341,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_slider_neutral",
         "exact_arrangement",
         "exact_date_input",
+        "exact_color_input",
         "exact_wall_clock",
         "exact_page",
         "exact_live_options",
@@ -1025,6 +1026,45 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
 }
 
 #[test]
+fn a_color_well_links_only_with_a_color_input() {
+    let dir = tempfile::tempdir().unwrap();
+    for (kind, reloadable, expected) in [
+        ("color", false, true),
+        ("email", false, false),
+        ("email", true, true),
+    ] {
+        let source =
+            format!("component App:\n  view:\n    input type=\"{kind}\" aria-label=\"Tint\"\n");
+        let app = contract::compile(&source).unwrap();
+        let mut sources = Vec::new();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        let hosts = swift_link::select_opt_in_hosts(
+            &app,
+            dir.path(),
+            false,
+            reloadable,
+            false,
+            &mut sources,
+            &own,
+        )
+        .unwrap();
+        for file in ["ColorWell.swift", "ColorChoice.swift", "PickerButton.swift"] {
+            let linked = sources.iter().any(|p| p.ends_with(file));
+            assert_eq!(linked, expected, "{kind} {file}");
+        }
+        assert_eq!(crate::selection::native(&app, "Field"), kind == "email");
+        own.config.color_well = hosts.color_well;
+        let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.join(" ").contains("exact_color_input"),
+            expected,
+            "{kind}"
+        );
+    }
+}
+
+#[test]
 fn standalone_wall_clock_selects_preferences_only_with_catalogs() {
     let hello = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
     let viewport = contract::compile(
@@ -1175,6 +1215,34 @@ fn standalone_uikit_links_root_settings_only_for_kept_values() {
 }
 
 #[test]
+fn uikit_shares_saves_only_between_scenes_that_keep_values() {
+    for (marker, step, expected) in [
+        (" persist", "openWindow(\"/editor\")", true),
+        (" persist", "nav = go(nav, \"/editor\")", false),
+        ("", "openWindow(\"/editor\")", false),
+    ] {
+        let plan = contract::compile(&format!(
+            "routes nav:\n  home \"/\":\n    editor \"/editor\"\ncomponent App:\n  state draft = \"\"{marker}\n  action edit:\n    {step}\n  view:\n    main navigationKey=`${{top(nav).id}}`:\n      text draft\n      button \"Edit\" press=edit\n"
+        ))
+        .unwrap();
+        let args = native_archive_args(&plan, false);
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_shared_settings")),
+            expected,
+            "{marker:?} {step}"
+        );
+    }
+    // The development host opens any plan.
+    let dev = ios_dynamic_recipe(
+        "out",
+        "aarch64-apple-ios",
+        ("rust-native", "inputs"),
+        &Selected::of(&BuildAction::LinkOwn(Own::DynamicCore)),
+    );
+    assert!(dev.iter().any(|a| a.contains("exact_shared_settings")));
+}
+
+#[test]
 fn text_controls_select_only_the_presenter_that_draws_the_words() {
     let button = r#"text "go" press=go role="button""#;
     let link = r#"text "go" href="https://example.com/""#;
@@ -1198,9 +1266,11 @@ fn text_controls_select_only_the_presenter_that_draws_the_words() {
             "component App:\n  state count = 0\n  action go:\n    count = count + 1\n  view:\n    {body}\n"
         ))
         .unwrap();
+        let hooks = swift_hooks::SwiftHooks::default();
         for reloadable in [false, true] {
+            let reload = reloadable.then_some(&hooks);
             let mut sources = Vec::new();
-            swift_link::text_sources(&mut sources, true, true, &plan, reloadable);
+            swift_link::text_sources(&mut sources, true, true, &plan, reload);
             let pills = body == paragraph(filled);
             for (name, expected) in [
                 ("InlineControls.swift", inline),

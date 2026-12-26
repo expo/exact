@@ -157,6 +157,17 @@ pub fn has_scroll_from_end(p: &Plan) -> bool {
     })
 }
 
+/// Whether the content of a horizontal scroll can continue to the left of its start: a table or a
+/// style sets the direction, or a column wraps back.
+pub fn scrolls_left(p: &Plan) -> bool {
+    use exact_schema::StyleId::{Direction, FlexWrap};
+    let turns = |b: BindingsRow| {
+        (b.is_style(Direction) && !every_value(p, &b, |v| v.as_str() == Some("ltr")))
+            || (b.is_style(FlexWrap) && !every_value(p, &b, |v| v.as_str() != Some("wrap-reverse")))
+    };
+    p.locales.iter().any(|table| table.rtl) || p.bindings.iter().any(turns)
+}
+
 /// Whether an ordinary horizontal scroll opens at its trailing edge.
 pub fn scroll_opens_at_end(props: &exact_core::scene_delta::Properties) -> bool {
     use exact_core::scene_delta::columns::Value;
@@ -190,6 +201,36 @@ pub fn selects_one(p: &Plan, selection: exact_plan::ActionsId) -> bool {
     ty.filter(|ty| ty.kind == Option)
         .and_then(|ty| ty.elem)
         .is_some_and(|elem| p.type_(elem).kind != List)
+}
+
+/// Whether a grip of a selected row takes the other selected rows along: the list can select
+/// several, and its `reorderdrop` takes a list of keys.
+pub fn lifts_selection(p: &Plan, node: &exact_plan::NodesRow) -> bool {
+    drops_several(p, node) && selection(p, node).is_some_and(|bind| !selects_one(p, bind))
+}
+
+pub fn lifts_selections(p: &Plan) -> bool {
+    p.nodes.iter().any(|node| lifts_selection(p, &node))
+}
+
+/// Whether the action of this list's `reorderdrop` takes `string[]`, and not the key of one row.
+/// The place and perhaps a `ReorderEvent` follow the keys.
+pub fn drops_several(p: &Plan, node: &exact_plan::NodesRow) -> bool {
+    use exact_plan::TypeKind::{List, Record};
+    let kinds = |action| {
+        let params = p.action(action).params;
+        let kind = move |id| p.type_(p.param(id).ty).kind;
+        (params.len as usize, move |i| params.iter().nth(i).map(kind))
+    };
+    let keys = |action| {
+        let (len, kind) = kinds(action);
+        let last = len.checked_sub(1).and_then(&kind);
+        let after = 2 + usize::from(last == Some(Record));
+        len.checked_sub(after).and_then(kind) == Some(List)
+    };
+    let mut drops = (node.handlers.iter().map(|id| p.handler(id)))
+        .filter(|h| h.event == EventKind::Reorderdrop);
+    drops.any(|h| p.takes_record(core::iter::once(h), 0, keys))
 }
 
 /// Whether the row element of this loop can be disabled.

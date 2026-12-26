@@ -515,11 +515,11 @@
   },
   {
    "property": "decorations",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "custom highlights paint the ranges of a field's text"
   },
   {
    "property": "decorationStyles",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "custom highlights paint the ranges of a field's text"
   },
   {
    "property": "alertPart",
@@ -667,6 +667,10 @@
   },
   {
    "property": "messageOrigins",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "severity",
    "reason": "this property needs host behaviour beyond an HTML attribute"
   }
  ],
@@ -3146,6 +3150,30 @@
   "generated": "<div id=\"target\"><input writingsuggestions=\"a &amp; &lt; b\"></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{writingsuggestions:\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><input writingsuggestions=\"a &amp; &lt; b\"></div>",
+  "same": true
+ },
+ "accessibilitySpeakAs=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-speak-as=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-speak-as':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-speak-as=\"sample\"></div></div>",
+  "same": true
+ },
+ "accessibilitySpeakAs=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-speak-as=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-speak-as':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-speak-as=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "accessibilityDetails=\"target\"": {
+  "generated": "<div id=\"target\"><div aria-details=\"target\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-details':\"target\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-details=\"target\"></div></div>",
+  "same": true
+ },
+ "accessibilityDetails=\"\"": {
+  "generated": "<div id=\"target\"><div aria-details=\"\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-details':\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-details=\"\"></div></div>",
   "same": true
  }
 }

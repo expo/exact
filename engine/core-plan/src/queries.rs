@@ -11,9 +11,15 @@ pub fn any_command(plan: &Plan, mut pred: impl FnMut(&str, u64) -> bool) -> bool
     })
 }
 
+/// Whether an action moves a video or an audio with `fastSeek`.
+pub fn uses_media_seek(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name == "fastSeek")
+}
+
 /// Whether an Android host links the key route and the elements that take keys.
 pub fn routes_keys(p: &Plan) -> bool {
-    crate::key_surfaces(p).next().is_some() || any_command(p, |name, _| name == "stopPropagation")
+    crate::key_surfaces(p, &[EventKind::Key]).next().is_some()
+        || any_command(p, |name, _| name == "stopPropagation")
 }
 
 /// What an Android `iframe` reports. The page host has bit `n + 1` of its flags for row `n`.
@@ -47,8 +53,16 @@ pub fn document_commands_required(plan: &Plan) -> bool {
 }
 
 pub fn uses_range_frame(plan: &Plan) -> bool {
+    calls(plan, Stdlib::RangeFrame)
+}
+
+pub fn uses_scroll_metrics(plan: &Plan) -> bool {
+    calls(plan, Stdlib::ScrollMetrics)
+}
+
+fn calls(plan: &Plan, function: Stdlib) -> bool {
     any_instruction(plan, |ins| {
-        ins.op == Opcode::Call && ins.args[0] == Stdlib::RangeFrame as u64
+        ins.op == Opcode::Call && ins.args[0] == function as u64
     })
 }
 

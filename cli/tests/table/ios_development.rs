@@ -57,7 +57,11 @@ fn ios_warns_about_the_styles_its_development_app_refuses() {
         .iter()
         .filter(|f| f.message.contains("The iOS development app cannot present"))
         .map(|f| {
-            assert!(f.message.contains("build simulator --app"), "{}", f.message);
+            assert!(
+                f.message.contains("On a Mac with an Exact checkout"),
+                "{}",
+                f.message
+            );
             let range = f.range.as_ref().unwrap();
             (f.id.as_str(), range.line, &app[range.start..range.end])
         })
@@ -111,19 +115,14 @@ export function pick(_: number) {
             error.message.contains("contract-ts-admission") && error.message.contains("app.ts:2:"),
             "{cmd}: {error:?}"
         );
-        let refused = check(cmd, saves);
-        assert_eq!(refused.exit_code, 1, "{cmd}: {:?}", refused.findings);
-        let message = &refused.findings[0].message;
-        assert!(
-            message.contains("`exactBodyTo` works on Linux and Windows"),
-            "{cmd}: {message}"
-        );
-        let admitted = check(cmd, good);
-        assert_eq!(admitted.exit_code, 0, "{cmd}: {:?}", admitted.findings);
-        assert!(
-            admitted.findings.is_empty(),
-            "{cmd}: {:?}",
-            admitted.findings
-        );
+        for source in [&good[..], &saves[..]] {
+            let admitted = check(cmd, source);
+            assert_eq!(admitted.exit_code, 0, "{cmd}: {:?}", admitted.findings);
+            assert!(
+                admitted.findings.is_empty(),
+                "{cmd}: {:?}",
+                admitted.findings
+            );
+        }
     }
 }

@@ -172,6 +172,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     }
     let press = #selector(handleItem(_:))
     let menuButton = spec.hasMenu ? toolbarMenuButton(spec.title, self, press) : nil
+    let busy = isMacToolbarSpinner(spec.symbolName)
     if let icon, spec.flags == 0, !MacShare.anchorsItems, menuButton == nil {
       item.image = icon
     } else {
@@ -193,6 +194,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
         btn.state = spec.searchFlags & 512 != 0 ? .on : .off
         btn.setAccessibilityLabel(spec.title)
       }
+      if busy { showMacToolbarSpinner(spec.symbolName, in: btn) }
       btn.tag = Int(spec.nodeId)
       btn.isEnabled = spec.enabled
       btn.toolTip = item.toolTip
@@ -288,6 +290,9 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     return nil
   }
 
+  /// The windows went back to `/`, so none shows what it was opened for.
+  func forgetRequests() { requests = [:] }
+
   @MainActor func protocolCandidates(epoch: UInt64) -> [SessionView] {
     // AppKit leaves hidden windows out of its ordering. Keep those sessions
     // eligible after visible matches, in their creation order.
@@ -329,6 +334,22 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
       let target = requests[host.sessionId]?.target
     else { return }
     window.saveFrame(target)
+  }
+
+  /// Opens or shows the window that the page of `host` asked for, at the size of that page.
+  @MainActor func openWindow(
+    askedBy host: SessionView, planData: Data = Data(), url: String, target: String, reuse: Bool,
+    epoch: UInt64
+  ) {
+    _ = openAuxiliaryWindow(
+      planData: planData, url: url, title: host.window?.title ?? "Exact",
+      size: host.frame.width > 100
+        // A sidebar takes its width from the page, not from the window.
+        ? NSSize(
+          width: host.window?.contentLayoutRect.width ?? host.frame.width, height: host.frame.height
+        )
+        : NSSize(width: 680, height: 500),
+      targetId: target.isEmpty ? nil : target, reuse: reuse, epoch: epoch)
   }
 
   @MainActor func openAuxiliaryWindow(

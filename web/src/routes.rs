@@ -31,7 +31,7 @@ mod fragments;
 mod moves;
 use crate::sanitize::wrap_fragment_href as fragment_href;
 pub(crate) use fragments::{fragment_link, unmatched_link};
-pub(crate) use moves::{back_or_select, moves_router, operations, Operations};
+pub(crate) use moves::{back_or_select, declared, moves_router, operations, Operations};
 #[path = "route_requests.rs"]
 pub(crate) mod requests;
 #[path = "route_slide.rs"]
@@ -354,7 +354,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
             || (split::selected(plan) || crate::route_window::enabled(plan))
                 && !plan.handlers.is_empty()
             || crate::admission::live(plan)
-            || crate::window_mode::enabled(plan)
+            || crate::window_mode::repaints(plan)
             || has_pattern_shell(plan)
             || !plan.query_params.is_empty()
             || !plan.route_guards.is_empty()
@@ -629,7 +629,7 @@ pub(crate) fn session_state(plan: &Plan) -> bool {
         || crate::admission::live(plan)
         || joined(plan)
         || crate::drawing::Drawings::any_surface(plan)
-        || crate::window_mode::enabled(plan)
+        || crate::window_mode::repaints(plan)
         || crate::app_data::esm::enabled(plan)
         || plan.router.is_some() && moving_stack(plan)
         || enabled(plan) && reached(plan).stack && reached(plan).depth
@@ -1174,12 +1174,14 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     // A guard drops the refused visit before it opens the page that it names.
     let back = ops.back || split::has_route_modal(plan) || guarded;
     let source = select_template(&source, "back", back);
-    let source = select_template(&source, "guards", guarded);
     let source = select_template(&source, "asks", !sources::guard_sources(plan).is_empty());
-    let source = select_template(&source, "local-fence", guarded && ops.reset);
     let asked = options.data_module && plan.facts.route_options.client_shell;
     let source = select_template(&source, "asked", asked);
-    let source = select_template(&source, "auth-fence", guarded);
+    let fresh = plan.facts.route_options.fresh.is_some();
+    let source = select_template(&source, "fresh", fresh);
+    let source = select_template(&source, "guards", guarded);
+    let source = select_template(&source, "local-fence", (guarded || fresh) && ops.reset);
+    let source = select_template(&source, "auth-fence", guarded || fresh);
     let source = select_template(&source, "modal", split::has_presentation(plan));
     let source = select_template(&source, "sheets", split::declared_sheets(plan));
     let source = select_template(&source, "tab-contexts", tab_contexts(plan));

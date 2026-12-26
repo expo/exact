@@ -20,6 +20,8 @@ pub struct WorldSpec {
     pub package: String,
     /// Canonical Android world stem and shader asset stem (e.g. `"plant-life"`).
     pub stem: String,
+    /// Whether `app.json` names the surface in `multiTouchWorlds`.
+    pub multi_touch: bool,
 }
 
 /// Generated per-app Android world-table crate location and resolved world spec.
@@ -126,9 +128,13 @@ pub fn parse_worlds_value(value: &serde_json::Value) -> Result<Option<WorldSpec>
         return Err("app.json `worlds.world` must not be empty".into());
     }
     let stem = world_stem(trimmed)?;
+    let multi_touch = value["multiTouchWorlds"]
+        .as_array()
+        .is_some_and(|names| names.iter().any(|name| name == "world"));
     Ok(Some(WorldSpec {
         package: trimmed.to_string(),
         stem,
+        multi_touch,
     }))
 }
 

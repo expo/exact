@@ -810,6 +810,10 @@ pub unsafe extern "C" fn exact_session_orientationlock(
     true
 }
 
+#[cfg(any(exact_event_streams, test))]
+mod streams;
+#[cfg(any(exact_event_streams, test))]
+pub use streams::{exact_session_stream_input, exact_session_take_streams, StreamEmit};
 #[cfg(any(exact_sounds, not(exact_core_product)))]
 #[path = "sounds.rs"]
 pub mod sounds;
@@ -1014,11 +1018,16 @@ pub mod inset_readers;
 mod mac_markdown;
 #[cfg(exact_native)]
 mod native;
+#[cfg(any(exact_range_frames, not(exact_core_product)))]
+mod ranges;
 mod viewport;
 pub use exact_engine_api::{
     ContentOwnerId, ControllerMargins, LayoutRegions, NavigationClearance, OwnerSample,
     ScrollClearance, ScrollMeasurement, ScrollTerms, ViewportSample,
 };
+#[cfg(any(exact_range_frames, not(exact_core_product)))]
+#[doc(hidden)]
+pub use ranges::*;
 pub use viewport::*;
 
 #[cfg(exact_button_metrics)]
@@ -1070,6 +1079,8 @@ pub fn bundled_plan(bytes: &[u8]) -> Option<&'static [u8]> {
 #[doc(hidden)]
 pub type CoreEngine = core_product::Interim;
 pub const ROUTES_LINKED: bool = cfg!(exact_apple_canvas) || core_product::ROUTES_LINKED;
+#[cfg(any(exact_activities, all(test, not(exact_core_product))))]
+mod activities;
 #[cfg(any(exact_page, all(test, not(exact_core_product))))]
 mod page;
 #[cfg(exact_host_appkit)]

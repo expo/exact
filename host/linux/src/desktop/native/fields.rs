@@ -185,7 +185,7 @@ impl FieldEdit {
 // editor. Only changes to the window's logical focus end an edit.
 #[derive(Default)]
 pub(in crate::desktop) struct Editors {
-    pub(super) fields: RefCell<HashMap<Widget, std::rc::Weak<FieldEdit>>>,
+    fields: RefCell<HashMap<Widget, std::rc::Weak<FieldEdit>>>,
     active: Cell<Option<(Target, u64)>>,
     serial: Cell<u64>,
 }
@@ -196,6 +196,10 @@ impl Editors {
             history::watch(native, edit);
         }
         self.keep(native);
+    }
+
+    pub fn forget(&self, gone: &Widget) {
+        self.fields.borrow_mut().remove(gone);
     }
 
     /// Follow the focus of a field again after it left the window.

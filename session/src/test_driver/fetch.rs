@@ -51,12 +51,13 @@ pub fn checks_requests(steps: &[Step]) -> bool {
 }
 
 /// The replies that a `defer` or `release` names, and how many of them a release delivers.
-pub(crate) fn selector(step: &Step) -> (ReplySelector, Option<Option<u32>>) {
+pub(crate) fn selector(step: &Step, faults: &Faults) -> (ReplySelector, Option<Option<u32>>) {
+    let call = |source: &str| ReplySelector::Call(faults.lock().plan_name(source));
     match step {
         Step::DeferFetch { prefix, method, .. } => {
             (ReplySelector::Fetch(prefix.clone(), method.clone()), None)
         }
-        Step::DeferCall { source, .. } => (ReplySelector::Call(source.clone()), None),
+        Step::DeferCall { source, .. } => (call(source), None),
         Step::ReleaseFetch {
             prefix,
             method,
@@ -66,15 +67,13 @@ pub(crate) fn selector(step: &Step) -> (ReplySelector, Option<Option<u32>>) {
             ReplySelector::Fetch(prefix.clone(), method.clone()),
             Some(*times),
         ),
-        Step::ReleaseCall { source, times, .. } => {
-            (ReplySelector::Call(source.clone()), Some(*times))
-        }
+        Step::ReleaseCall { source, times, .. } => (call(source), Some(*times)),
         _ => unreachable!("only a `defer` or `release` of `fetch` or `call` reaches this"),
     }
 }
 
 pub(super) fn defer(client: &Client, step: &Step, faults: &Faults) -> Result<(), String> {
-    let (selector, times) = selector(step);
+    let (selector, times) = selector(step, faults);
     if let Some(times) = times {
         call(client, Op::TestRelease { selector, times })?;
         return settle(client);

@@ -73,6 +73,51 @@ component App:
 }
 
 #[test]
+fn only_the_web_and_apple_targets_read_an_event_stream() {
+    let app = App::new("event-stream-target");
+    let source = r#"source updates() -> string:
+  url "https://example.test/updates"
+component App:
+  resource value = updates() as shape string else empty()
+  state count = 0
+  action record:
+    count = count + 1
+  view:
+    text `${count} ${value}`
+"#;
+    app.write("app.contract", source);
+    let manifest = r#"{"app":{"id":"dev.exact.test","name":"Test"},
+      "event_streams":{"value":{"on_event":"record"}}}"#;
+    app.write("app.json", manifest);
+    for (target, read) in [
+        ("ios", true),
+        ("macos", true),
+        ("android", false),
+        ("linux", false),
+        ("windows", false),
+    ] {
+        let mut args = PLAIN.to_vec();
+        args.extend(["--target", target]);
+        let run = app.run(&args);
+        if read {
+            assert!(run.status.success(), "{target}: {run:?}");
+            continue;
+        }
+        let errors = diagnostics(&run, 1);
+        assert_eq!(errors[0]["id"], "event-stream-target", "{target}");
+        let message = errors[0]["message"].as_str().unwrap();
+        assert!(message.contains("Android") && message.contains("answers once"));
+    }
+    // A name outside the root component is an error on a native target too.
+    app.write("app.json", &manifest.replace("\"value\"", "\"other\""));
+    let mut args = PLAIN.to_vec();
+    args.extend(["--target", "ios"]);
+    let errors = diagnostics(&app.run(&args), 1);
+    let message = errors[0]["message"].as_str().unwrap();
+    assert!(message.contains("must select one declared root resource"));
+}
+
+#[test]
 fn typescript_requires_tools_and_names_the_entry_that_refuses_the_module() {
     let app = App::new("typescript-unsupported");
     app.write(
@@ -934,8 +979,14 @@ component App:
     };
     let package = r#","packages":["@exact/barcode-scanner"]"#;
     let grant = r#","grants":["media.camera"]"#;
-    manifest(&format!("{package}{grant}"));
     app.write("app.contract", source);
+    manifest(&format!("{package}{grant}"));
+    let errors = contract::preflight(&app.0, Some("android")).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code, "manifest-android-permission-missing");
+    let purpose = r#","permissions":{"android.permission.CAMERA":"Scan a ticket."}"#;
+    manifest(&format!("{package}{grant}{purpose}"));
+    contract::preflight(&app.0, Some("android")).unwrap();
     diagnostics(&build(), 0);
     let file = app.0.join("out.plan");
     let mut plan = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
@@ -943,11 +994,11 @@ component App:
         contract::reached_module_slices(&plan),
         [("@exact/barcode-scanner".into(), "core".into())]
     );
-    for target in ["ios", "web"] {
+    for target in ["ios", "android", "web"] {
         contract::check_plan_target(&plan, target, None, &file).unwrap();
         contract::preflight(&app.0, Some(target)).unwrap();
     }
-    for target in ["android", "macos", "linux", "windows", "tvos"] {
+    for target in ["macos", "linux", "windows", "tvos"] {
         let errors = contract::preflight(&app.0, Some(target)).unwrap_err();
         assert_eq!(errors.len(), 1, "{target}: {errors:?}");
         assert_eq!(errors[0].code, "contract-module-target-unsupported");
@@ -980,7 +1031,7 @@ component App:
         "{refused:?}"
     );
     app.write("app.contract", source);
-    manifest(package);
+    manifest(&format!("{package}{purpose}"));
     let errors = contract::preflight(&app.0, Some("ios")).unwrap_err();
     assert!(
         errors.iter().any(|e| e.remedy.contains("media.camera")),
@@ -1002,11 +1053,11 @@ component App:
         contract::reached_module_slices(&plan),
         [("@exact/barcode-scanner".into(), "formats".into())]
     );
-    for target in ["ios", "web"] {
+    for target in ["ios", "android", "web"] {
         contract::preflight(&app.0, Some(target)).unwrap();
     }
     assert_eq!(
-        contract::preflight(&app.0, Some("android")).unwrap_err()[0].code,
+        contract::preflight(&app.0, Some("macos")).unwrap_err()[0].code,
         "contract-module-target-unsupported"
     );
 

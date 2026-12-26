@@ -17,6 +17,8 @@ internal class CanvasHitResult(
     var pressableTouchY = 0f
     var pressableW = 0f
     var pressableH = 0f
+    /** The boxes around the pressable that cut their content. */
+    val pressableClips = ArrayList<PressClip>(2)
     var scrollId = 0
     val scrollables = ArrayList<Int>(4)
     val gestures = ArrayList<Int>(4)
@@ -130,6 +132,9 @@ internal class CanvasHitResult(
         if (scrollables.isEmpty()) SceneNode.EMPTY_INTS else IntArray(scrollables.size) { scrollables[it] }
 }
 
+/** A box that cuts its content, at ([x], [y]) on the canvas. */
+internal class PressClip(val id: Int, val x: Float, val y: Float, val height: Float)
+
 internal fun hitTestScene(
     scene: SceneState,
     renderRootOverride: Int,
@@ -227,14 +232,14 @@ private fun hitTestNode(
     hiddenReorderRowId: Int = 0,
     fieldPath: Set<Int>? = null,
 ): Boolean {
-    if ((NATIVE_CONTROLS && node.nativeControl) || node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.opacity <= 0f ||
+    if ((NATIVE_CONTROLS && node.nativeControl) || node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.unseen ||
         (EXACT_NATIVE_VIEWS_ENABLED && hiddenReorderRowId != 0 && node.id == hiddenReorderRowId)
     ) {
         return false
     }
     if (node.inert && !hasActiveModal) return false
     val gt = transformFor(node.id)
-    if (EXACT_NATIVE_VIEWS_ENABLED && gt != null && gt.opacity <= 0f) return false
+    if ((EXACT_NATIVE_VIEWS_ENABLED || node.hasKeyframes) && node.foundOpacity(gt) <= 0f) return false
     val effH = gt.heightOr(node.shownHeight)
     val column = scene.columnOf(node.id)
     val colX = column?.colX ?: 0f
@@ -301,6 +306,9 @@ private fun hitTestNode(
         ) {
             if (!node.inert) {
                 out.include(node)
+                if (out.pressableId != 0 && (node.isScrollable || node.clipEnabled)) {
+                    out.pressableClips.add(PressClip(node.id, sx, sy, effH))
+                }
                 if (inside && out.fieldId == 0 && out.pressableId == 0 &&
                     node.isPressable && !node.isDisabled && !node.isPointerNone
                 ) {

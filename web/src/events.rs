@@ -13,6 +13,8 @@ pub(crate) enum Carried {
     Selection,
     Checked,
     Files,
+    /// The values of a `select multiple`, read before the state sets the selection again.
+    Choices,
     Number,
     Key,
     Scroll,
@@ -208,8 +210,8 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Swipeleft => Disposition::Lowered(Lowered { dom: "swipeleft", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
         E::Compositionstart => Disposition::Lowered(Lowered { dom: "compositionstart", inline: false, carried: Carried::Composition, attachment: Attachment::Listener }),
         E::Compositionend => Disposition::Lowered(Lowered { dom: "compositionend", inline: false, carried: Carried::Composition, attachment: Attachment::Listener }),
-        E::Scrolldragstart => Disposition::Refused("scrolldragstart needs its own web delivery mechanism"),
-        E::Scrolldragend => Disposition::Refused("scrolldragend needs its own web delivery mechanism"),
+        E::Scrolldragstart => Disposition::Refused("The web does not send `scrolldragstart`. Use `scroll` and `scrollend` here: they run while the content moves and once it has come to rest. Only Android and a standalone iOS app report the start of a drag."),
+        E::Scrolldragend => Disposition::Refused("The web does not send `scrolldragend`. Use `scrollend` here: it runs once the content has come to rest, momentum included. Only Android reports that a finger let go or lost the touch."),
         E::Detentrelease => Disposition::Lowered(Lowered { dom: "detentrelease", inline: false, carried: Carried::Fixed(&["e.target", "e.velocity"]), attachment: Attachment::Gesture }),
         E::Longpress => Disposition::Lowered(Lowered { dom: "longpress", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
     }
@@ -231,6 +233,7 @@ pub(crate) fn on_control(mut row: Lowered, kind: &str) -> Lowered {
         row.carried = match kind {
             "checkbox" => Carried::Checked,
             "file" => Carried::Files,
+            "select multiple" => Carried::Choices,
             "range" => Carried::Number,
             _ => Carried::Text,
         };
@@ -468,6 +471,7 @@ pub(crate) fn arguments(
         Carried::Location => &["e.location"],
         Carried::Text => &[crate::control_emission::PAYLOAD, INPUT_DETAIL],
         Carried::Files => &[picked!()],
+        Carried::Choices => &["e.values", INPUT_DETAIL],
         Carried::Checked => &[crate::control_emission::CHECKED, INPUT_DETAIL],
         Carried::Number => &[crate::control_emission::NUMBER, INPUT_DETAIL],
         Carried::Control => &[crate::control_emission::CONTROL, INPUT_DETAIL],
@@ -520,6 +524,12 @@ pub(crate) mod drops;
 #[path = "reach.rs"]
 pub(crate) mod reach;
 use drops::DropTokens;
+/// Keeps an event from the elements around its handler. They hear a press and its lift too, unless
+/// the action calls `stopPropagation()`.
+pub(crate) fn stop(kind: EventKind) -> &'static str {
+    let passes = matches!(kind, EventKind::Pointerdown | EventKind::Pointerup);
+    pick(!passes, "e.stopPropagation();")
+}
 pub(crate) fn handles(plan: &Plan, node: &NodesRow, kind: EventKind) -> bool {
     node.handlers
         .iter()
@@ -598,6 +608,22 @@ pub(crate) fn selects_source(plan: &Plan) -> bool {
         .iter()
         .any(|h| h.event == EventKind::Selectionchange)
         && plan.nodes.iter().any(|node| source_selection(plan, &node))
+}
+
+/// Whether the plan has a `select multiple`. One on another route counts: a page can open that
+/// route in place, with the event runtime it has.
+pub(crate) fn chooses_several(plan: &Plan) -> bool {
+    use exact_kernel_style::PropId;
+    let holds = |node: &NodesRow, id: PropId, word: Option<&str>| {
+        node.bindings.iter().map(|b| plan.binding(b)).any(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == id as u16
+                && word.is_none_or(|word| mentions(plan, &b, word))
+        })
+    };
+    plan.nodes.iter().any(|node| {
+        holds(&node, PropId::Multiple, None) && holds(&node, PropId::Type, Some("select"))
+    })
 }
 
 pub(crate) fn dataset(binding: &BindingsRow) -> bool {
@@ -742,6 +768,7 @@ pub(crate) fn runtime_for_plan(
             pan_start: pan_start(plan),
             fieldset,
             source_selection: selects_source(plan),
+            choices: chooses_several(plan),
             field_press: presses_field(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             character: plan.names_character(),
@@ -798,13 +825,15 @@ fn runtime_for(
         removal.push_str(&compact_script(include_str!("intersect.js")));
     }
     if pointers || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu)) {
-        let owner = pick(pointers, "e.currentTarget===window?activePointer.node:");
+        let owner = pick(pointers, "pointerOwner??");
         let payload = include_str!("pointer-payload.js").replace("/*pointer.owner*/", owner);
         let payload = select_template(&payload, "character", hooks.character);
         removal.push_str(&select_template(&payload, "primary", hooks.primary));
         removal.push_if(hooks.character, include_str!("character-range.js"));
     }
-    removal.push_if(pointers, include_str!("pointer.js"));
+    if pointers {
+        removal.push_str(&compact_script(include_str!("pointer.js")));
+    }
     let ownership = retire && (routed || owned);
     if ownership {
         removal.push_str(if routed {
@@ -1072,6 +1101,12 @@ fn runtime_for(
         out.push_str(&crate::control_emission::owned(&compact_script(
             include_str!("composition-start.js"),
         )));
+    }
+    if hooks.choices {
+        removal.push_str(&compact_script(include_str!("choices.js")));
+        out.push_str(
+            "if(row.event[0]==='change'&&n.type==='select-multiple'){attachChoices(n,run);return;}",
+        );
     }
     let selects = kinds.contains(&EventKind::Selectionchange) || kinds.contains(&EventKind::Select);
     if selects {

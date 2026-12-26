@@ -118,18 +118,21 @@ component App:
 }
 
 #[test]
-fn arrangement_availability_is_false_in_browser_documents() {
-    let source = r#"type Window = { arrangementAvailable: bool }
+fn facts_that_no_browser_reports_are_false_in_documents() {
+    let fields = exact_plan_analysis::viewport::NOT_IN_A_BROWSER;
+    for (field, development) in fields.map(|f| [(f, false), (f, true)]).concat() {
+        let source = &format!(
+            r#"type Window = {{ {field}: bool }}
 component App:
   resource viewport = exactViewport() as shape Window
   view:
-    text (viewport.arrangementAvailable ? "Native panes" : "Authored panes")
-"#;
-    for development in [false, true] {
+    text (viewport.{field} ? "Native" : "Authored")
+"#
+        );
         let (temp, result) = publish("panes", source, false, development);
-        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        assert_eq!(result.exit_code, 0, "{field}: {:?}", result.findings);
         let html = std::fs::read_to_string(temp.path().join("panes/index.html")).unwrap();
-        assert!(html.contains(">Authored panes<"));
+        assert!(html.contains(">Authored<"), "{field}");
         let wrong = source.replace(": bool", ": number");
         let (_, refusal) = publish("invalid", &wrong, false, development);
         assert_ne!(refusal.exit_code, 0);
@@ -151,6 +154,8 @@ fn viewport_unprovided_fields_and_embedded_mounts_are_refused() {
             "visualViewport",
             "accessibilityTextSize",
             "arrangementAvailable",
+            "differentiateWithoutColor",
+            "showBorders",
             "screenReader",
             "prefersColorScheme",
             "prefersContrast",

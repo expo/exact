@@ -2,6 +2,8 @@
 //! @ref LLP 1017.000 P8; LLP 1035.005 D2/D3; LLP 1091 (module scope).
 
 mod data;
+#[cfg(feature = "ts-imports")]
+pub(crate) use data::line_span;
 mod entry_file;
 mod helpers;
 mod home;
@@ -374,7 +376,7 @@ impl Loader<'_, '_> {
         }
         self.vars = Some(vars);
         let library = library::read(&self.sources, self.app_root);
-        match self.scope() {
+        match self.scope(crate::dials::runtime(design.as_ref().map(|d| &*d.text))) {
             Ok((mut file, mut scopes)) => {
                 if let Some(tokens) = &self.vars {
                     let inputs = contract_lower::var_tokens::rewrite_inputs(&mut file, tokens);
@@ -402,6 +404,8 @@ impl Loader<'_, '_> {
                             &exact_plan::page::PLATFORMS,
                         )
                     });
+                let dial_words = crate::dials::named(&self.sources.texts);
+                let manifest = self.sources.manifest.as_ref().map(|m| &m.json);
                 let finish =
                     |file: &mut File, normalized: Result<(), contract_syntax::SyntaxError>| {
                         normalized.map_err(|e| vec![e.into()])?;
@@ -409,7 +413,10 @@ impl Loader<'_, '_> {
                         if !escaped.is_empty() {
                             return Err(escaped.into_iter().map(CompileError::from).collect());
                         }
-                        crate::modules::desugar(file, &scopes)
+                        crate::dials::expand(file, &scopes, dial_words)?;
+                        crate::share::name_sends(file, |span| self.shown(span.source_id as usize))?;
+                        crate::modules::desugar(file, &scopes)?;
+                        crate::modules::service_types(file, manifest)
                     };
                 let normalized = contract_syntax::normalize_merged(&mut file);
                 finish(&mut file, normalized).map_err(|all| resolve(&self.sources, all))?;
@@ -634,7 +641,8 @@ pub(crate) fn graph_base_in(
     let errors = match loaded {
         Err(all) => all,
         Ok(()) if loader.refused.errors.is_empty() => loader
-            .scope()
+            // Without the design, a run-time dial can be what `dial` reads.
+            .scope(true)
             .map(|(file, _)| {
                 images = contract_lower::SvgImages::collect(&file);
             })
@@ -1023,7 +1031,8 @@ impl Loader<'_, '_> {
     /// Give every declaration its program-unique name (D4), rewrite each
     /// file through its own scope (D1, D5), and merge the files into the one
     /// `File` every later pass reads. Keep the scopes for module event attributes.
-    fn scope(&mut self) -> Result<(File, Vec<Scope>), Vec<CompileError>> {
+    /// `dial` says that `dial(…)` in a file that declares none reads the design.
+    fn scope(&mut self, dial: bool) -> Result<(File, Vec<Scope>), Vec<CompileError>> {
         if self.imports.is_none() {
             self.prepare_members()?;
         }
@@ -1175,7 +1184,8 @@ impl Loader<'_, '_> {
             rescope(&mut unit.file, scope).map_err(|e| vec![e.into()])?;
             // Refusals that are no `use` line's to fix, reported with the rest.
             refused.extend(scope.refused.take().into_iter().map(CompileError::from));
-            let misses = scope.missing.take();
+            let mut misses = scope.missing.take();
+            misses.retain(|m| !(dial && m.kind == Kind::Call && m.name == "dial"));
             if !misses.is_empty() {
                 let found: Vec<_> = misses
                     .into_iter()

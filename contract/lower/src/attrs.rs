@@ -233,7 +233,7 @@ impl Lowerer<'_> {
         font: &[FontUse],
     ) -> Result<(), LowerError> {
         match a.name.as_str() {
-            "decorations" => return self.bind_decorations(tag, a, scope, locals, bindings),
+            "decorations" => return self.bind_decorations(a, scope, locals, bindings),
             "markup"
                 if tag == "textarea"
                     && siblings.iter().any(|a| a.name == "atoms")
@@ -334,7 +334,16 @@ impl Lowerer<'_> {
             }
             _ => {}
         }
-        let Some(mut target) = tags::attr_valued(&a.name, &a.value) else {
+        // HTML's names: an `optgroup`'s heading, and an `option`'s state that CSS calls `:checked`.
+        let own = match (tag, a.name.as_str()) {
+            ("optgroup", "label") => Some(exact_kernel_style::PropId::AccessibilityLabel),
+            ("option", "selected") => Some(exact_kernel_style::PropId::Checked),
+            _ => None,
+        };
+        let known = own
+            .map(tags::AttrTarget::Prop)
+            .or_else(|| tags::attr_valued(&a.name, &a.value));
+        let Some(mut target) = known else {
             return Err(lint::unknown_attr(tag, a));
         };
         // A reset that writes no row (`tags::attr_valued`).
@@ -364,7 +373,7 @@ impl Lowerer<'_> {
             && !(tag == "canvas" && a.name == "message")
             && !(tag == "image" && a.name == "load")
             && !module)
-            || (!matches!(tag, "iframe" | "video" | "audio") && a.name == "src")
+            || (!matches!(tag, "iframe" | "video" | "audio" | "source") && a.name == "src")
         {
             // HTML's `img src`: an `image`'s source is its argument.
             if tag == "image" && a.name == "src" {
@@ -692,6 +701,25 @@ impl Lowerer<'_> {
                         sites.default_focus.get_or_insert(a.span);
                     }
                 }
+                if prop == PropId::AccessibilitySpeakAs {
+                    let text = tags::tag(tag)
+                        .is_some_and(|t| t.node_type == exact_kernel_style::NodeType::Text);
+                    if !text {
+                        return err(
+                            "lower-attr-tag",
+                            format!("`speak-as` says how the words of a `text` are read. Write it on the `text`, not on `{tag}`."),
+                            a.span,
+                        );
+                    }
+                    if let Some(sites) = &mut self.sites {
+                        sites.speak_as.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::Lang {
+                    if let Some(sites) = &mut self.sites {
+                        sites.text_language.get_or_insert(a.span);
+                    }
+                }
                 if prop == PropId::NeutralValue {
                     if let Some(sites) = &mut self.sites {
                         sites.neutral_value.get_or_insert(a.span);
@@ -740,6 +768,10 @@ impl Lowerer<'_> {
                     );
                 }
                 let command_key = contract_analyze::shortcut_modifier(self.cx.shortcut_platform);
+                let shortcut_host = match self.profile {
+                    crate::Profile::Terminal => Some("terminal"),
+                    _ => self.cx.shortcut_platform,
+                };
                 let mut computed_keys = None;
                 let rewritten = match values::prop_syntax(&a.name, prop) {
                     _ if prop == PropId::AccessibilityKeyShortcuts => {
@@ -748,7 +780,7 @@ impl Lowerer<'_> {
                             if !matches!(v, Expr::Str(..) | Expr::None(_)) {
                                 computed_keys = command_key;
                             }
-                            crate::menus::shortcut(v, command_key)
+                            crate::menus::shortcut(v, command_key, shortcut_host)
                         })?;
                         Some(value)
                     }
@@ -833,6 +865,10 @@ impl Lowerer<'_> {
             tags::AttrTarget::DataTransfer => self.bind_transfer(a, scope, locals, bindings)?,
             // `check_required_row` has read it, before the row's other attributes.
             tags::AttrTarget::RequiredLayout => {}
+            // `bar_words` has taken it from a header button.
+            tags::AttrTarget::FallbackTitle => {
+                return err("lower-attr-tag", crate::bar_words::NEEDS_ROLE, a.span)
+            }
             tags::AttrTarget::MediaMetadata => self.media_metadata(a, scope, locals, bindings)?,
         }
         Ok(())

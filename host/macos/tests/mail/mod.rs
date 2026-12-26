@@ -7,6 +7,7 @@ mod disclosure;
 mod double_click;
 mod file_drop;
 mod interrupted;
+mod kept;
 mod leaves;
 mod live;
 mod load;
@@ -383,6 +384,19 @@ fn list_windows_on_main() {
 }
 
 #[test]
+#[ignore = "closes windows from a row, a dialog, an alert and a modal page, with direct and worker sessions"]
+fn an_action_closes_its_window() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Closing",
+            include_str!("closing.contract"),
+            include_str!("ClosingWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "builds a window that stands in for AppKit's full screen, with direct and worker sessions"]
 fn seeded_the_window_enters_and_leaves_full_screen() {
     for worker in [false, true] {
@@ -533,6 +547,17 @@ fn nested_sheet_chain() {
             include_str!("SheetChain.swift"),
         );
     }
+}
+
+#[test]
+#[ignore = "moves a mounted page between the window and a sheet as it asks"]
+fn a_mounted_page_changes_its_presentation() {
+    exercise_list_fixture(
+        false,
+        "SheetRequest",
+        include_str!("../../../../apple/tool/tests/sheet_request/app.contract"),
+        include_str!("SheetRequest.swift"),
+    );
 }
 
 #[test]
@@ -1024,7 +1049,7 @@ pub(super) fn exercise_list_fixture(
         // A background window draws its dialogs inside itself.
         matches!(
             case,
-            "Protocol" | "VideoPicture" | "DoubleClick" | "TitleSegments"
+            "Protocol" | "VideoPicture" | "DoubleClick" | "TitleSegments" | "Closing"
         ),
     )
 }

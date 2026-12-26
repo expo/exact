@@ -191,3 +191,129 @@ component App:
         contract_lower::lower(&checked, &analysis, None).unwrap();
     }
 }
+
+#[test]
+fn an_option_group_stands_in_a_select_with_a_label_and_options() {
+    let app = |view: &str| format!("component App:\n  view:\n    {view}\n");
+    let select = |body: &str| app(&format!("select aria-label=\"Type\":\n      {body}"));
+    let option = "option \"Basic\" value=\"basic\"";
+    for (source, id, text) in [
+        (
+            select(&format!("optgroup label=\"A\":\n        optgroup label=\"B\":\n          {option}")),
+            "lower-option-parent",
+            "holds no other `optgroup`",
+        ),
+        (
+            select(&format!("optgroup label=\"A\":\n        if true:\n          optgroup label=\"B\":\n            {option}")),
+            "lower-option-parent",
+            "holds no other `optgroup`",
+        ),
+        (
+            app(&format!("column:\n      optgroup label=\"A\":\n        {option}")),
+            "lower-option-parent",
+            "`optgroup` belongs in a `select`",
+        ),
+        (
+            select("optgroup label=\"A\":\n        text \"Basic\""),
+            "lower-option-parent",
+            "holds `option`s, not `text`",
+        ),
+        (
+            select(&format!("optgroup:\n        {option}")),
+            "lower-attr-value",
+            "needs a `label`",
+        ),
+        (
+            select(&format!("optgroup \"A\":\n        {option}")),
+            "lower-attr-value",
+            "needs a `label`",
+        ),
+        (
+            select(&format!("optgroup label=\"A\" color=\"red\":\n        {option}")),
+            "lower-attr-tag",
+            "takes no `color`",
+        ),
+        (
+            format!("style Red:\n  color=\"red\"\n\n{}", select(&format!("optgroup label=\"A\" class=Red:\n        {option}"))),
+            "lower-attr-tag",
+            "takes no `class`",
+        ),
+        (
+            app("button \"Go\" label=\"A\""),
+            "lower-unknown-attr",
+            "`aria-label`",
+        ),
+    ] {
+        let (found, message) = compile_err(&source);
+        assert_eq!(found, id, "{source}{message}");
+        assert!(message.contains(text), "{source}{message}");
+    }
+}
+
+#[test]
+fn a_source_names_a_file_directly_in_a_player_without_a_src() {
+    let app = |view: &str| format!("component App:\n  state on = true\n  view:\n    {view}\n");
+    let file = "source \"assets/a.webm\" type=\"video/webm; codecs=vp9\"";
+    for player in ["video", "audio"] {
+        let source = app(&format!("{player} muted=true:\n      {file}\n      {file}"));
+        let file = contract_syntax::parse(&source).unwrap();
+        let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
+        let analysis = contract_analyze::check(&checked).unwrap();
+        contract_lower::lower(&checked, &analysis, None).unwrap();
+    }
+    for (view, text) in [
+        (file.to_owned(), "directly in the `video` or `audio`"),
+        (
+            format!("video:\n      column:\n        {file}"),
+            "directly in the `video`",
+        ),
+        (
+            format!("video:\n      if on:\n        {file}"),
+            "directly in the `video`",
+        ),
+        (
+            format!("video \"assets/a.mp4\":\n      {file}"),
+            "with a `src`",
+        ),
+        (
+            format!("audio src=\"assets/a.mp3\":\n      {file}"),
+            "with a `src`",
+        ),
+        (
+            "video:\n      source type=\"video/webm\"".into(),
+            "needs its file",
+        ),
+        (format!("video:\n      {file} width=10"), "takes no `width`"),
+        (
+            "video:\n      source \"assets/a.webm\" type=\"vp9\"".into(),
+            "no MIME type",
+        ),
+        (
+            "video:\n      source \"assets/a.webm\" type=(on ? \"video/webm\" : \"video/mp4\")"
+                .into(),
+            "`type` of a `source` as text",
+        ),
+        (
+            "video:\n      source \"assets/a.webm\":\n        text \"Clip\"".into(),
+            "holds nothing",
+        ),
+    ] {
+        let (found, message) = compile_err(&app(&view));
+        assert_eq!(found, "lower-media-source", "{view}: {message}");
+        assert!(message.contains(text), "{view}: {message}");
+    }
+}
+
+#[test]
+fn the_lint_beside_another_error_knows_the_label_of_a_group() {
+    let lint = |view: &str| -> Vec<_> {
+        let source = format!("component App:\n  view:\n    {view}\n");
+        contract_lower::lint(&contract_syntax::parse(&source).unwrap())
+            .into_iter()
+            .map(|e| e.id)
+            .collect()
+    };
+    let group = "select aria-label=\"Type\":\n      optgroup label=\"A\":\n        option \"Basic\" value=\"basic\"";
+    assert!(lint(group).is_empty(), "{:?}", lint(group));
+    assert_eq!(lint("button \"Go\" label=\"A\""), ["lower-unknown-attr"]);
+}

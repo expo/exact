@@ -683,13 +683,30 @@ fn the_slot_parent_decides_whether_a_link_needs_inline_controls() {
     let titles = button_metrics::content(&plan).titles;
     assert_eq!(titles, [((1, 2), ["Save".to_owned()].into())].into());
     let inline = |plan: &exact_plan::Plan| {
-        swift_link::text_sources(&mut Vec::new(), false, false, plan, false).0
+        swift_link::text_sources(&mut Vec::new(), false, false, plan, None).0
     };
     assert!(!inline(&plan));
     // Contract only permits explicit runs in a paragraph. A decoded plan can use a slot.
     let parent = plan.component_slots[0].parent.unwrap();
     plan.nodes.to_mut()[parent.0 as usize].node_type = exact_schema::NodeType::Text as u8;
     assert!(inline(&exact_plan::Plan::decode(&plan.encode()).unwrap()));
+}
+
+#[test]
+fn a_reloadable_host_links_symbols_and_hover_in_text_only_with_their_views() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Hi\"\n").unwrap();
+    for linked in [false, true] {
+        let hooks = swift_hooks::SwiftHooks {
+            images: linked,
+            hover: linked,
+            ..Default::default()
+        };
+        let mut sources = Vec::new();
+        swift_link::text_sources(&mut sources, true, true, &plan, Some(&hooks));
+        for file in ["fonts/RunSymbol.swift", "hover/InlineHover.swift"] {
+            assert_eq!(sources.iter().any(|s| s.ends_with(file)), linked, "{file}");
+        }
+    }
 }
 
 #[test]
@@ -799,6 +816,7 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
         host.config.uikit.sheet_return = host.module_host;
         host.config.app_http = host.module_host;
         host.config.app_upload = host.module_host;
+        host.config.app_download = host.module_host;
         for piece in ["session", "inputs"] {
             let args = ios_dynamic_recipe(
                 "out",
@@ -819,6 +837,11 @@ fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
             assert_eq!(
                 args.iter().any(|arg| arg.contains("exact_app_upload")),
                 host.config.app_upload,
+                "{piece}"
+            );
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_app_download")),
+                host.config.app_download,
                 "{piece}"
             );
             let features: Vec<_> = args
@@ -989,6 +1012,31 @@ fn only_a_page_that_builds_all_its_rows_gets_the_far_ones_later() {
         !exact_core_plan::lists::opens_long_pages(&plan),
         "an app without pages"
     );
+}
+
+#[test]
+fn only_an_app_that_can_scroll_to_the_left_links_that_start() {
+    use exact_core_plan::lists::scrolls_left;
+    for (attrs, links) in [
+        ("", false),
+        (" direction=\"ltr\"", false),
+        (" direction=\"rtl\"", true),
+        (" direction=(turned ? \"rtl\" : \"ltr\")", true),
+        (
+            " display=\"flex\" flex-direction=\"column\" flex-wrap=\"wrap\"",
+            false,
+        ),
+        (
+            " display=\"flex\" flex-direction=\"column\" flex-wrap=\"wrap-reverse\"",
+            true,
+        ),
+    ] {
+        let source = format!(
+            "component App:\n  state turned = false\n  view:\n    scroll height=40 overflow-x=\"auto\"{attrs}:\n      text \"One\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(scrolls_left(&plan), links, "{attrs}");
+    }
 }
 
 #[test]

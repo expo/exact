@@ -194,12 +194,6 @@ const FAMILIES: &[Family] = &[
         bound: None,
     },
     Family {
-        path: &["exact_core_plan", "computed", "control_ancestors"],
-        named: &[],
-        users: &["colour", "panel"],
-        bound: None,
-    },
-    Family {
         path: &["exact_core_plan", "baked", "mount_operands"],
         named: &[],
         users: &["style", "colour", "unread", "panel"],
@@ -343,6 +337,20 @@ const FAMILIES: &[Family] = &[
     },
     Family {
         path: &["exact_text_tables"],
+        named: &[],
+        users: &[],
+        bound: None,
+    },
+    // `normalize`, `foldAccents` and `isIdeographic` read their data by the call, and no
+    // product here makes one.
+    Family {
+        path: &["icu_normalizer"],
+        named: &[],
+        users: &[],
+        bound: None,
+    },
+    Family {
+        path: &["icu_properties"],
         named: &[],
         users: &[],
         bound: None,

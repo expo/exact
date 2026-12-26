@@ -328,7 +328,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         };
         let mut c = CheckedBinding {
             rule_idx,
-            written: b.written,
             #[cfg(not(exact_core_no_std))]
             refused_transition,
             #[cfg(not(exact_core_no_std))]
@@ -347,7 +346,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 refused_layout += 1;
                 c.refused_layout = true;
             }
-        } else if words && host != UIKit && key == "style.press_haptic" {
+        } else if words && !apple && key == "style.press_haptic" {
             c.check_press_target = code::selected_press_cue::<SELECT>(p, &b, links.property_mask);
         } else if let Some(rule) = rule {
             match scan.literal(&code_at(b.expr)) {
@@ -553,9 +552,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         let gap = (native_required & !native_tables).count_ones() as usize;
         a.count_str("prop.native-tables-unlinked", gap, true);
     }
-    use exact_core::layout_seam::eligibility::{
-        caption_gaps, tree_gaps, BindingUse, BoxKind, BoxStyle,
-    };
+    use exact_core::layout_seam::eligibility::{tree_gaps, BindingUse, BoxKind, BoxStyle};
     use exact_core::layout_seam::LayoutRefusalKey::*;
     if links.layout.is_none() && needs_layout(p) {
         a.count_str("layout.container-unlinked", 1, true);
@@ -582,13 +579,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         || has_prop(PropId::ReachMargin);
     let fixed_children = |i: usize, count| children[i] == count;
     let is_leaf = |i| fixed_children(i, 0);
-    // Android draws a native button's caption by the button's own alignment and direction.
-    let directed_buttons = host == AndroidCanvas;
-    let control_ancestors = (SELECT & BOUND_STYLE != 0
-        && has_computed
-        && (has_style(StyleId::Direction) || has_style(StyleId::Appearance)))
-    .then(|| computed::control_ancestors(p, directed_buttons))
-    .unwrap_or_default();
+    let computed_appearance =
+        SELECT & BOUND_STYLE != 0 && has_computed && has_style(StyleId::Appearance);
     let mut region_span = None;
     let mut in_region = |n| {
         let span = region_span.get_or_insert_with(|| links.regions.and_then(|r| (r.interval)(p)));
@@ -613,7 +605,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let has_refreshing = has_prop(PropId::Refreshing);
     let has_submit = lookup("handlers.event.submit").is_some();
     let has_error = lookup("handlers.event.error").is_some();
-    let surfaces = cfg!(any(not(exact_core_product), exact_apple_world)) && apple;
+    let surfaces = cfg!(any(not(exact_core_product), exact_apple_world))
+        && (apple || host == AdmissionHost::Gtk);
     let reports = AUDIO_REPORTS && (apple || host == AndroidCanvas);
     let no_images = reports && !apple && !IMAGE_NODES && SELECT & links.property_mask & IMAGES == 0;
     #[cfg(feature = "desktop-audio")]
@@ -621,6 +614,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         .native
         .filter(|t| host == AdmissionHost::Portable && t.desktop_audio);
     let has_drag_start = lookup("handlers.event.scrolldragstart").is_some();
+    let has_drag_end = lookup("handlers.event.scrolldragend").is_some();
     let has_refresh = lookup("handlers.event.refresh").is_some();
     #[cfg(not(exact_core_no_std))]
     let android_motion = styled
@@ -650,20 +644,18 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             lists::inspect::<SELECT>(p, node_id, links, target, &fixed_children, &mut record);
         }
         let opt_out = opt_outs.for_node(n);
-        if SELECT & BOUND_STYLE != 0 && control_ancestors.get(i) == Some(&true) {
-            let inherited = n.bindings.iter().find(|&id| {
+        if computed_appearance
+            && matches!(
+                NodeType::from_wire(n.node_type),
+                Some(NodeType::Control | NodeType::Pressable | NodeType::TextInput)
+            )
+        {
+            let appearance = n.bindings.iter().find(|&id| {
                 let b = binding(id);
                 b.computed
-                    && match rules.by_index(b.rule_idx).1.and_then(Lower::style) {
-                        Some(P::DIRECTION) => !(directed_buttons && sites::button(p, &n)),
-                        Some(P::APPEARANCE) => matches!(
-                            NodeType::from_wire(n.node_type),
-                            Some(NodeType::Control | NodeType::Pressable | NodeType::TextInput)
-                        ),
-                        _ => false,
-                    }
+                    && rules.by_index(b.rule_idx).1.and_then(Lower::style) == Some(P::APPEARANCE)
             });
-            if let Some(id) = inherited {
+            if let Some(id) = appearance {
                 let key = "style-binding.control-inheritance";
                 site(AdmissionSite::NodeBinding(node_id, id), key);
                 a.count_str(key, 1, true);
@@ -744,7 +736,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         if words && name == Some("TextInput") {
             let bad = n.bindings.iter().filter(|&id| {
                 binding(id).literal.is_some()
-                    && native_tables::unsupported_field_type(p, &p.binding(id)).is_some()
+                    && native_tables::unsupported_field_type(p, &p.binding(id))
+                        .is_some_and(|word| !(crate::COLOR_WELLS && word == "color"))
             });
             a.count_str("value.prop.type", bad.count(), true);
         }
@@ -844,13 +837,16 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     *a.missing.entry("handlers.event.error".into()).or_default() += 1;
                     None
                 }
-                // An app's surface can fail. The Apple tool refuses the handler of other canvases.
+                // An app's surface can fail. A build refuses the handler of other canvases.
                 E::Error if surfaces && n.surface.is_some() => None,
                 E::Error if has_error && name != Some("Image") && !listening && !player => {
                     Some("handlers.error-target")
                 }
                 E::Scrolldragstart if has_drag_start && !is_refresh_owner(n.node_type) => {
                     Some("handlers.scrolldragstart-target")
+                }
+                E::Scrolldragend if has_drag_end && !is_refresh_owner(n.node_type) => {
+                    Some("handlers.scrolldragend-target")
                 }
                 E::Refresh if has_refresh && !is_refresh_owner(n.node_type) => {
                     Some("handlers.refresh-target")
@@ -869,13 +865,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         let kind = BoxKind {
             text,
             button,
-            button_box,
             control: name == Some("Control"),
             field: name == Some("TextInput"),
             image: name == Some("Image"),
             metadata: name == Some("Head"),
         };
-        if kind.button_box && links.product.is_some_and(|g| !g.buttons) {
+        if button_box && links.product.is_some_and(|g| !g.buttons) {
             a.count_str("layout.button-frame-unlinked", 1, true);
         }
         let layout_parent = parent(&n);
@@ -973,7 +968,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                             }),
                         style: rule.and_then(Lower::style).map(|p| (p, value)),
                         text: matches!(rule, Some(Lower::Property(support::Field::Text))),
-                        written: checked.written,
                     }
                 });
                 BoxStyle::inspect(kind, direct_child, declarations, on_gap)
@@ -1022,6 +1016,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             let refused = match b.style_id() {
                 Some(StyleId::FieldSizing | StyleId::Resize) => !sites::editor_sizing(p, &n, &b),
+                #[cfg(exact_text_fit)]
+                Some(StyleId::Fit) if apple => {
+                    let runs = |id| leaf(id) || runs::sized_runs(&opt_outs.mounts, id);
+                    !sites::shrinks_lines(p, node_id, &b, runs)
+                }
                 #[cfg(exact_text_fit)]
                 Some(StyleId::Fit) => !sites::shrinks_one_line(p, node_id, &b, leaf),
                 _ => false,
@@ -1256,15 +1255,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     if missing_stacking {
         a.count_str(style_selection::paint_order_key::<SELECT>(links), 1, true);
     }
-    // Keep the ordinary refusal separate so products without the caption check
-    // share the existing row lookup and link none of the alignment proof.
-    if SELECT & CENTERED_CAPTION == 0 {
-        caption_gaps(&boxes, layout_parent, |button, _| {
-            if !(directed_buttons && boxes[button].button()) {
-                a.count_str("layout.button-text-direction", 1, true);
-            }
-        });
-    }
     style_selection::solver_gaps(
         |i| choices.get(i).copied().flatten().map(|c| c.mask),
         p,
@@ -1312,21 +1302,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     }
     // Only unproved children count as missing. The generator also needs the proved uses.
     a.count_str(POSITIONED_VIEWPORT_GEOMETRY, zero_minima, true);
-    if SELECT & CENTERED_CAPTION != 0 {
-        caption_gaps(&boxes, layout_parent, |button, text| {
-            if directed_buttons && boxes[button].button() {
-                return;
-            }
-            let centered = links.property_mask & CENTERED_CAPTION != 0
-                && boxes[button].button()
-                && fixed_children(button, 1)
-                && is_leaf(text)
-                && style_selection::centered_caption(p, button, text, |id| {
-                    binding(id).literal.as_ref()
-                });
-            a.count_str("layout.button-text-direction", 1, centered);
-        });
-    }
     if let Some((proof, _, bases)) = offsets {
         (proof.record)(bases, &mut a);
     }

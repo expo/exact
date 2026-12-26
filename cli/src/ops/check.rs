@@ -36,7 +36,7 @@ fn check_standalone(
     map: &contract::SourceMap,
 ) -> Result<Option<Diagnostic>, String> {
     let arg = |name| request.args.get(name).and_then(|_| request.string(name));
-    // A check that names no host pack also serves the store build of a sign-in app.
+    // A check that names no host pack also serves the store build of such an app.
     let linked = request.verb == "build" || arg("host-pack").is_some();
     let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
         m.json.get("controls").is_some()
@@ -45,7 +45,10 @@ fn check_standalone(
             || m.json.get("share_target").is_some()
             || (host == "ios"
                 && (m.json.get("watch").is_some()
-                    || (linked && (m.json.get("auth").is_some() || m.runs_at_launch()))))
+                    || (linked
+                        && (m.json.get("auth").is_some()
+                            || m.json.get("event_streams").is_some()
+                            || m.runs_at_launch()))))
     }) else {
         return Ok(None);
     };
@@ -68,6 +71,10 @@ fn check_standalone(
         // The prebuilt hosts link none of these features.
         let mut features = [
             ("auth", manifest.json.get("auth").is_some()),
+            (
+                "event_streams",
+                manifest.json.get("event_streams").is_some(),
+            ),
             ("share_target", manifest.json.get("share_target").is_some()),
             (LAUNCH, manifest.runs_at_launch()),
         ]
@@ -713,6 +720,18 @@ fn check_report(
                 findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual(key));
             }
         }
+        let instead = match host {
+            "web" | "android" => None,
+            "ios" => Some("A world on iOS receives two fingers: name it in `apple.twoFingerWorlds` instead."),
+            _ => Some("A world there receives one pointer, which its game reads with `pointers()`: remove this key."),
+        };
+        if let Some(instead) =
+            instead.filter(|_| settings.is_some_and(|m| m["multiTouchWorlds"].get(0).is_some()))
+        {
+            let message =
+                format!("`multiTouchWorlds` in app.json is not supported on {host}. {instead}");
+            findings.push(Diagnostic::new(ids::CHECK_FINDING, message).actual("multiTouchWorlds"));
+        }
         let watch = map
             .admitted_manifest()
             .filter(|_| host == "ios" && request.flags.get("release") != Some(&true))
@@ -849,6 +868,8 @@ fn check_report(
                             .map(|_| exact_core_link::ANDROID_FILTER_REPAIR.into())
                     }
                     (_, "android", "prop.navigationDetent") => Some(ANDROID_DETENT.into()),
+                    // The repair for every other host follows.
+                    (_, "android", "value.style.fit") => None,
                     _ => exact_macos::format_refusal_guidance(k).1,
                 },
                 &mut findings,
@@ -1059,6 +1080,13 @@ fn check_report(
             if host == "ios" && !is_origin {
                 warned.extend(ios::development_styles(&plan, false));
                 sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
+            }
+            let account = (host == "ios" && is_origin)
+                .then(|| exact_apple_tool::build::one_account_window(&plan));
+            if let Some(message) = account.flatten() {
+                let mut warning = Diagnostic::new(ids::CHECK_WARNING, message);
+                warning.range = exact_apple_tool::build::collection_declaration_range(map);
+                findings.push(warning);
             }
             let warned = contract::by_message(warned).into_iter();
             for (sites, message) in warned.chain(sources.map(|why| ([].into(), why))) {

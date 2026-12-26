@@ -28,7 +28,7 @@ sudo xcode-select -s /Applications/Xcode.app
 exact dev macos
 ```
 
-The first run can take a few minutes to compile a development host. Exact reuses a compatible host across apps. An app that needs more than that host has, such as `app.ts`, its own Swift or `wakelock`, takes a few minutes once to compile a host of its own. After that, edits to Contract or `app.ts` take seconds. Run `exact why macos/publication` in the app directory to see what the last build reused.
+The first run can take a few minutes to compile a development host. Exact reuses a compatible host across apps, and a first `app.ts`, `copyText` or sound compiles nothing. An app that needs more than that host has, such as its own Swift, `store.rs`, `wakelock` or `overflow-wrap="anywhere"`, takes a few minutes once to compile another host, and the command names what the shared one lacks. After that, edits to Contract or `app.ts` take seconds. Run `exact why macos/publication` in the app directory to see what the last build reused.
 
 The app opens in its own window and relaunches after each saved change. The keys from [Run the app](../start.md#run-the-app) work here too. Press `w` to serve the web build or `i` to add the iOS Simulator.
 
@@ -170,7 +170,7 @@ Write each `testId` as a literal, and use it once. `exact check macos` names a `
 exact build macos
 ```
 
-The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it. Pass `--out <dir>` to write it elsewhere. The compiled host is kept in `work` inside that directory, so keep the directory between builds. If you remove it, the next build takes minutes again. The app's icon is the largest PNG in `icons` of `app.json`, taking one with the `any` purpose first. macOS 26 and later round the corners of a full square. Earlier versions show the picture as drawn.
+The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it. It also carries features that the app does not use, so that a later edit compiles nothing. Measure the size of a `--release` build, and give others only that one. Pass `--out <dir>` to write it elsewhere. The compiled host is kept in `work` inside that directory, so keep the directory between builds. If you remove it, the next build takes minutes again. The app's icon is the largest PNG in `icons` of `app.json`, taking one with the `any` purpose first. macOS 26 and later round the corners of a full square. Earlier versions show the picture as drawn.
 
 To share the app, build a release signed with a Developer ID and notarize it:
 
@@ -321,7 +321,7 @@ A trace writes two files. `frames.gray` holds one picture after another, one byt
 
 Open the database once per login. Let the application delegate retain it, and give each window’s [Swift module](../../../@main/modules/AUTHORING.md#choose-the-public-interface) its own observation. Closing a window ends just that observation. Signing out ends all observations before releasing the database.
 
-This example simulates a login in an ordinary Mac app. Exact’s [built-in account collection](../sign-in.md#try-sign-in-on-macos) supports one window. No `app.ts` is needed.
+This example simulates a login in an ordinary Mac app. For records that Exact keeps itself, [share an account between windows](../windows.md#share-an-account-between-mac-windows) instead. No `app.ts` is needed.
 
 ### Open one database
 
@@ -942,6 +942,20 @@ An `iframe` with a local HTML file or a `data:text/html` URL runs the scripts of
 
 `reload("board")` starts the document in the `iframe` with the `id` `board` again. Its `load` action runs again, and a `postMessage` after it in the same action goes to the new start.
 
+## Keep a folder for each kind of file
+
+Give an `input type="file"` an `id`. macOS then opens its panel in the folder and the view (icons, list or columns) that the person last used under this `id`, also after the app was quit.
+
+```contract
+component App:
+  view:
+    column gap=8:
+      input type="file" id="artwork" accept="image/png" aria-label="Choose artwork"
+      input type="file" id="vocabulary" accept=".txt" aria-label="Import vocabulary"
+```
+
+Inputs with the same `id` share a folder, also in different routes and windows. An input without an `id` opens in the folder that the app used last. `saveFile` keeps a folder in the same way under the `id` that is its first argument.
+
 ## Export a text file
 
 In a standalone Mac app, add `"fs.write doc:/"` to the `grants` array in `app.json`. Call `saveFile` with `text` in a button's press action.
@@ -1115,5 +1129,5 @@ An app declares one document type. **File** offers Save and Save As. Opening a p
 
 - Only Macs with Apple silicon. There is no Intel build.
 - Keyframe animations support `opacity`, `translate`, `scale` and rotation about the z axis (`rotate`) with fixed timing choices. `exact check macos` refuses other tracks, such as `background-color`.
-- `:hover` and `:focus-visible` looks and press feedback (`-exact-press-opacity`, or `:active` with a scale, opacity or background) pass `exact check macos`, but the Mac shows the resting style. [Styles](../styles.md#states) shows how to draw a hover look.
+- `:hover` and `:focus-visible` looks pass `exact check macos`, but the Mac shows the resting style. [Styles](../styles.md#states) shows how to draw a hover look.
 - Unsupported `input` types, AppKit roles outside the presented set and non-planar (x/y) rotations are also refused by `exact check macos`.

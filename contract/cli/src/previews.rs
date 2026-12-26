@@ -459,13 +459,26 @@ fn build_preview_file(
         &mut Vec::new(),
     );
 
+    let mut states = Vec::new();
+    let mut derives = Vec::new();
+    let authored = p.provides.len()..provides.len();
+    if let Some(root) = base_file.components.first() {
+        crate::dials::preview(
+            root,
+            &mut states,
+            &mut derives,
+            &mut stub_actions,
+            &mut provides,
+        );
+    }
+
     let vn = synth.names.vnext_mut();
     vn.asserts.clear();
     vn.assert_scenarios.clear();
     vn.previews.clear();
     vn.app = None;
     vn.chrome.clear();
-    vn.preview_fallbacks = p.provides.len()..provides.len();
+    vn.preview_fallbacks = authored;
 
     // Keep only components transitively referenced by `p.body` so the app's original
     // root (which may own `resource`s, `mutation`s, `task`s, and `routes`) does not fail
@@ -511,9 +524,9 @@ fn build_preview_file(
         exposes: Vec::new(),
         slot: false,
         unnamed_slot: false,
-        states: Vec::new(),
+        states,
         persist: Vec::new(),
-        derives: Vec::new(),
+        derives,
         resources: root_resources,
         mutations: Vec::new(),
         actions: stub_actions,
@@ -532,8 +545,10 @@ fn build_preview_file(
     // Keep the previewed screen's router binding and split rules. The app's
     // shell, guards and other screens are outside this preview.
     if let Some(mut routes) = routes.filter(|_| {
-        !synth.fns.iter().any(|f| f.name == "splitCollapsed")
-            && contract_syntax::scope::calls(&mut synth).contains("splitCollapsed")
+        let calls = contract_syntax::scope::calls(&mut synth);
+        ["splitCollapsed", "paneHidden", "showPane", "hidePane"]
+            .iter()
+            .any(|name| calls.contains(*name) && !synth.fns.iter().any(|f| f.name == *name))
     }) {
         routes.fields.clear();
         for row in &mut routes.rows {

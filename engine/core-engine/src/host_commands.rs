@@ -72,6 +72,7 @@ pub enum HostCommand<Id = u32, Target = u32> {
     BlurField(Id),
     FocusWindow,
     HideWindow,
+    CloseWindow,
     SetWindowOpacity(u32),
     SetPageZoom(u64),
     /// The window enters or leaves full screen.
@@ -86,13 +87,15 @@ pub enum HostCommand<Id = u32, Target = u32> {
     /// Named scroll view and signed x/y distances as finite float bits.
     ScrollBy(Id, [u32; 2]),
     /// The `id` of an audio or a video and the bits of a finite second.
-    #[cfg(any(not(exact_core_product), exact_audio_reports))]
+    #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
     SeekMedia(Id, u64),
     /// The `id` of a video to float above other apps, or none to close the floating window.
     #[cfg(any(not(exact_core_product), exact_video_picture))]
     FloatVideo(Option<Id>),
     /// The authored URL. The host checks it, since only the host knows its schemes.
     OpenUrl(String),
+    /// The focus interval of the press, then the file's name, a NUL and the command's `id`, and
+    /// the text.
     #[cfg(exact_mac_text_export)]
     TextExport(u32, Box<(String, String)>),
 }
@@ -105,6 +108,29 @@ pub struct TextRange {
     pub mode: RangeMode,
     pub generation: u32,
     pub revision: u64,
+    #[cfg(any(not(exact_core_product), exact_reveal_results))]
+    pub ticket: u32,
+}
+
+impl TextRange {
+    fn new(offsets: [u32; 2], mode: RangeMode) -> Self {
+        Self {
+            offsets,
+            mode,
+            generation: 0,
+            revision: 0,
+            #[cfg(any(not(exact_core_product), exact_reveal_results))]
+            ticket: 0,
+        }
+    }
+
+    /// The host answers this ticket with what the field has selected. Zero asks for no answer.
+    pub fn ticket(&self) -> u32 {
+        #[cfg(any(not(exact_core_product), exact_reveal_results))]
+        return self.ticket;
+        #[cfg(not(any(not(exact_core_product), exact_reveal_results)))]
+        0
+    }
 }
 
 /// What the host is told about a reveal's target before it starts.
@@ -200,12 +226,10 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         {
             Some(TextRange(
                 id,
-                Box::new(crate::TextRange {
-                    offsets: [*a, *b].map(selection_offset),
-                    mode: range_mode(tail)?,
-                    generation: 0,
-                    revision: 0,
-                }),
+                Box::new(crate::TextRange::new(
+                    [*a, *b].map(selection_offset),
+                    range_mode(tail)?,
+                )),
             ))
         }
         ("setRangeText", args) => Some(ReplaceText(id, replacement(args)?)),
@@ -213,7 +237,7 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
             let words = [command.as_str()?, optional_word(argument, "")?];
             Some(Format(id, Box::new(words.map(str::to_owned))))
         }
-        #[cfg(any(not(exact_core_product), exact_audio_reports))]
+        #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
         ("fastSeek", [Value::Number(second)]) if second.is_finite() => {
             Some(SeekMedia(id, second.to_bits()))
         }
@@ -297,8 +321,7 @@ fn text_export(args: &[Value]) -> Option<Box<(String, String)>> {
     let [id, Value::Option(None), name, text] = args else {
         return None;
     };
-    id.as_str()?;
-    let (name, text) = (name.as_str()?, text.as_str()?);
+    let (id, name, text) = (id.as_str()?, name.as_str()?, text.as_str()?);
     let (stem, ext) = name.rsplit_once('.')?;
     if name.len() > 255
         || stem.trim().is_empty()
@@ -314,7 +337,7 @@ fn text_export(args: &[Value]) -> Option<Box<(String, String)>> {
     {
         return None;
     }
-    Some(Box::new((name.to_owned(), text.to_owned())))
+    Some(Box::new(([name, id].join("\0"), text.to_owned())))
 }
 
 fn share(args: &[Value], origin: Option<u32>) -> Option<Box<ShareRequest<String>>> {
@@ -416,13 +439,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 {
     /// Deliver reveals, focus and frame commands in action order. URLs still
     /// wait for acknowledgement and the account check.
-    #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
+    #[cfg(any(
+        exact_list_reveals,
+        exact_field_commands,
+        exact_android_frames,
+        exact_media_seek
+    ))]
     pub fn take_scene_commands(&mut self, shown: Acknowledgement, out: &mut Vec<HostCommand>) {
         if let Some((ack, commands)) = &mut self.window.in_flight_host_commands {
             if *ack == shown {
                 out.extend(commands.extract_if(.., |c| match c {
                     #[cfg(all(exact_native, exact_android_frames))]
                     Frame(..) => true,
+                    #[cfg(exact_media_seek)]
+                    SeekMedia(..) => true,
                     Reveal(..) | RevealInsets(..) => cfg!(exact_list_reveals),
                     #[cfg(any(not(exact_core_product), exact_reveal_results))]
                     RevealTicket(..) => cfg!(exact_list_reveals),
@@ -472,8 +502,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "selectText" | "setRangeText" | "format" => apple && !authored,
             "setSelectionRange" => !authored && (appkit || (apple && n == 3)),
             "scrollBy" => apple && Self::HOST_REVEALS && n == 3,
-            #[cfg(any(not(exact_core_product), exact_audio_reports))]
-            "fastSeek" => apple && !authored && n == 2,
+            #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
+            "fastSeek" => (apple || cfg!(exact_media_seek)) && !authored && n == 2,
             #[cfg(any(not(exact_core_product), exact_video_picture))]
             "requestPictureInPicture" | "exitPictureInPicture" => {
                 apple && !authored && n == usize::from(name.starts_with('r'))
@@ -481,11 +511,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "scrollIntoView" => reveal_targets && !(hostless_lists && n == 7),
             #[cfg(any(not(exact_core_product), exact_reveal_results))]
             name if name.starts_with(exact_plan::REVEAL_THEN) => reveal_targets,
+            #[cfg(any(not(exact_core_product), exact_reveal_results))]
+            name if name.starts_with(exact_plan::SELECTION_THEN) => apple && !authored,
             "openURL" => {
                 n == 1
                     && (apple || exact_core_plan::ANDROID_URL_BRIDGE || cfg!(feature = "web-links"))
             }
             "removeAllRanges" => appkit,
+            "close" => n == 0 && appkit,
             // Keep its place among the commands that show the window.
             "hideWindow" if cfg!(feature = "kept-window") => true,
             "requestFullscreen" => n == 0 && (appkit || cfg!(feature = "full-screen")),
@@ -496,10 +529,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // Whether the command before this one is a reveal that the host will carry out.
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
         let mut reveals = false;
+        // Whether it is a selection.
+        #[cfg(any(not(exact_core_product), exact_reveal_results))]
+        let mut selects = false;
         for (name, args) in drained {
             #[cfg(any(not(exact_core_product), exact_reveal_results))]
             {
                 let revealed = core::mem::take(&mut reveals);
+                let selected = core::mem::take(&mut selects);
                 if let Some(ticket) = reveal_results::ticket(&name, &args) {
                     // The host learns the ticket before the scroll begins.
                     let pending = &mut self.window.pending_host_commands;
@@ -513,6 +550,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         TicketTarget::Missing
                     };
                     pending.insert(at, RevealTicket(ticket, target));
+                    continue;
+                }
+                if let Some(ticket) = reveal_results::selection_ticket(&name, &args) {
+                    let pending = &mut self.window.pending_host_commands;
+                    // The arguments named no range. The host answers for a field that is not there.
+                    if !selected {
+                        let none = crate::TextRange::new([0; 2], RangeMode::None);
+                        pending.push(TextRange(String::new(), Box::new(none)));
+                    }
+                    if let Some(TextRange(_, range)) = pending.last_mut() {
+                        range.ticket = ticket;
+                    }
                     continue;
                 }
             }
@@ -570,6 +619,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 ("blur", args) if args.is_empty() || !cfg!(exact_field_commands) => Blur,
                 ("hideWindow", []) => HideWindow,
+                ("close", []) => CloseWindow,
                 ("requestFullscreen", []) => Fullscreen(true),
                 ("exitFullscreen", []) => Fullscreen(false),
                 (exact_core_plan::PAGE_ZOOM_COMMAND, [Value::Number(value)]) => {
@@ -599,6 +649,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(any(not(exact_core_product), exact_reveal_results))]
             {
                 reveals = matches!(command, Reveal(..));
+                selects = matches!(command, TextRange(..));
             }
             self.window.pending_host_commands.push(command);
         }
@@ -685,9 +736,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     // Read only the target and its scroll ancestors, from the same scene as the command.
-    fn reveal_insets(&mut self, target: exact_core::SlotId) {
+    /// Whether the inline axis of the nearest scroll container starts at the right.
+    fn reveal_insets(&mut self, target: exact_core::SlotId) -> bool {
+        let mut rtl = None;
         let Some(session) = self.session.as_ref() else {
-            return;
+            return false;
         };
         let core = session.core();
         let reader = session.reader();
@@ -701,6 +754,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if !margin && !matches!(self.view.sites.site(core, slot), Some((Kind::Scroll, _))) {
                 continue;
             }
+            if !margin && rtl.is_none() {
+                rtl = Some(layout.direction == exact_core_plan::Direction::Rtl);
+            }
             let edges = exact_core_plan::native_tables::scroll_edges(core, slot, margin);
             if edges != [0; 4] {
                 if let Some(node) = self.view.numbers.held(slot).or_else(|| reader.number(slot)) {
@@ -710,6 +766,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             }
         }
+        rtl == Some(true)
     }
 
     // Keep the first mounted match that nothing covers: a screen or tab under the open one
@@ -738,6 +795,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .or_insert(target);
         }
         targets
+    }
+
+    /// Gives every mounted element with this id, in the order of the page.
+    #[cfg(any(not(exact_core_product), exact_audio_level))]
+    pub fn named_elements(&self, id: &str, mut each: impl FnMut(u32)) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        let reader = session.reader();
+        for slot in self.mounted_slots(&reader) {
+            let own = reader
+                .get(slot)
+                .and_then(|row| row.properties.string(StringProperty::Id));
+            if own.is_some_and(|own| own == id) {
+                let node = self.view.numbers.held(slot);
+                node.or_else(|| reader.number(slot)).map(&mut each);
+            }
+        }
     }
 
     /// The one element in the open with this id, as the origin of a call that presents beside it.
@@ -787,18 +862,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 BlurField(id) => node(&id).map(BlurField),
                 SelectText(id) => node(&id).map(SelectText),
                 RemoveAllRanges => Some(RemoveAllRanges),
-                TextRange(id, mut range) => node(&id).and_then(|n| {
+                TextRange(id, mut range) => {
                     let scene = self.view.scene.snapshot();
-                    range.generation = scene.item(n)?.node.generation;
-                    range.revision = scene.header.revision;
-                    Some(TextRange(n, range))
-                }),
+                    let found = node(&id).and_then(|n| Some((n, scene.item(n)?.node.generation)));
+                    // No node has the number 0, so the host finds no field and says so.
+                    let found = found.or((range.ticket() != 0).then_some((0, 0)));
+                    found.map(|(n, generation)| {
+                        range.generation = generation;
+                        range.revision = scene.header.revision;
+                        TextRange(n, range)
+                    })
+                }
                 #[cfg(any(not(exact_core_product), exact_text_ranges))]
                 CommitRange(commit) => Some(CommitRange(commit)),
                 ReplaceText(id, edit) => node(&id).map(|n| ReplaceText(n, edit)),
                 Format(id, words) => node(&id).map(|n| Format(n, words)),
                 ScrollBy(id, delta) => node(&id).map(|n| ScrollBy(n, delta)),
-                #[cfg(any(not(exact_core_product), exact_audio_reports))]
+                #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
                 SeekMedia(id, second) => node(&id).map(|n| SeekMedia(n, second)),
                 #[cfg(any(not(exact_core_product), exact_video_picture))]
                 FloatVideo(None) => Some(FloatVideo(None)),
@@ -848,8 +928,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         commands.push(RevealTicket(ticket, found));
                     }
                     let Some((node, slot)) = node else { continue };
-                    if matches!(position, RevealPosition::Align { .. }) {
-                        self.reveal_insets(slot);
+                    let mut position = position;
+                    if let RevealPosition::Align { inline, .. } = &mut position {
+                        // Hosts align the left edge at the start.
+                        if self.reveal_insets(slot) && *inline != 3 {
+                            *inline = 2 - *inline;
+                        }
                     }
                     Some(Reveal(node, position))
                 }
@@ -878,6 +962,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 BlurBeforeModal(id) => Some(node(&id).map_or(Blur, BlurBeforeModal)),
                 FocusWindow => Some(FocusWindow),
                 HideWindow => Some(HideWindow),
+                CloseWindow => Some(CloseWindow),
                 SetPageZoom(bits) => Some(SetPageZoom(bits)),
                 SetWindowOpacity(bits) => Some(SetWindowOpacity(bits)),
                 Fullscreen(on) => Some(Fullscreen(on)),

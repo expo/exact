@@ -3,7 +3,10 @@ use super::*;
 use crate::local::{linux_access, LinuxAccess};
 use crate::{ViewDecl, ViewReplayPolicy};
 
-const HOST: &str = "Linux";
+pub(super) const HOST: service::Host = service::Host {
+    name: "Linux",
+    bytes: false,
+};
 
 #[derive(Default)]
 struct Commands {

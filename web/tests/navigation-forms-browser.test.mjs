@@ -540,6 +540,44 @@ for (const profile of profiles) describe(profile, () => {
     assert.deepEqual(await page.evaluate(`[${input}.checked, ${select}.value]`), [true, 'weekly']);
   }), 20000);
 
+  test('a description pair keeps its elements and its link opens the editor', () => run(async page => {
+    await page.open('/settings', 'meaning');
+    await page.settled();
+    await page.ax('meaning', 'link', 'Meaning Not set');
+    // A browser indents a `dd` and gives a `dl` margins. The row has neither.
+    const row = id => page.evaluate(`(() => {
+      const row = ${page.node(id)};
+      const list = row.matches('dl') ? row : row.querySelector('dl');
+      const box = n => n.getBoundingClientRect();
+      const value = ${page.node(`${id}-value`)};
+      return {
+        tags: [...list.querySelectorAll('dl, dt, dd')].map(n => n.localName),
+        margins: [list, value.closest('dd')].map(n => getComputedStyle(n).margin),
+        beside: box(value).top === box(${page.node(`${id}-title`)}).top,
+        edge: Math.round(box(row).right - box(value).right),
+      };
+    })()`);
+    const plain = { tags: ['dt', 'dd'], margins: ['0px', '0px'], beside: true };
+    assert.deepEqual(await row('summary'), { ...plain, edge: 16 });
+    const { edge, ...linked } = await row('meaning');
+    assert.deepEqual(linked, plain);
+    assert.ok(edge > 16, 'the chevron follows the value');
+    assert.equal(await page.evaluate(`${page.node('meaning')}.querySelectorAll('svg,img').length`), 1);
+    const gap = `(() => {
+      const r = ${page.node('meaning-title')}.getBoundingClientRect();
+      const v = ${page.node('meaning-value')}.getBoundingClientRect();
+      return { x: (r.left + 80 + v.left) / 2, y: r.top + r.height / 2 };
+    })()`;
+    await page.click('meaning', gap);
+    await page.address('/meaning');
+    await page.settled();
+    await page.type('meaning-field', 'A small animal');
+    await page.click('save-meaning');
+    await page.address('/settings');
+    await page.settled();
+    await page.ax('meaning', 'link', 'Meaning A small animal');
+  }), 20000);
+
   test('tab switches retain the editor stack, draft, and pressed preference', () => run(async page => {
     await editor(page);
     await page.type('title', 'Not saved');
@@ -741,6 +779,7 @@ for (const profile of profiles) describe(profile, () => {
 
   test('panel tabs share one Tab stop and arrows leave selection alone', () => run(async page => {
     await page.open('/settings', 'preference');
+    await page.settled();
     // The tab row follows the panels, so Tab enters it from the page's last control.
     await page.evaluate(`${page.node('details')}.focus()`);
     await page.key('Tab', 'Tab', 9);

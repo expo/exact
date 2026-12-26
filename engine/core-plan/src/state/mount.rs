@@ -101,6 +101,13 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
             enable(core, insets);
         }
     }
+    #[cfg(exact_theme_modes)]
+    {
+        let parse = links.styles.map(|unit| unit.parse);
+        core.link_modes(crate::theme::in_batch(&links, p, || {
+            crate::modes::open(p, parse, 0)
+        }));
+    }
     if let Some(resolve) = links.styles.and_then(|s| s.font_math) {
         core.link_font_calculations(resolve, viewport_sample.points);
     }
@@ -265,6 +272,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     let mut state = State {
         #[cfg(not(exact_core_no_std))]
         settings: admitted.settings.clone(),
+        #[cfg(not(exact_core_no_std))]
+        layout_reads: LayoutReads::of(used),
         #[cfg(not(exact_core_product))]
         sent: admitted
             .development
@@ -596,9 +605,12 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         }
         // Phase 2: enforce route guards (Allow / Hold / Redirect) before router-dependent work.
         let (_, link) = state.routing().ok_or("link the guarded router")?;
-        let writes =
-            (link.operations.guards)(p, &state, &changes, &state.settled_guard_resources, true)
-                .ok_or("route guard redirect refused at boot")?;
+        // A server renders no tab beside the page that a guard refuses, but answers with the redirect.
+        state.settled.clean = (!links.mounts_scene()).then(BTreeSet::new);
+        let mut settled = state.settled.clone();
+        let writes = (link.operations.guards)(p, &state, &changes, &mut settled, true)
+            .ok_or("route guard redirect refused at boot")?;
+        state.settled = settled;
         for (index, value) in writes.slots.into_iter().flatten() {
             state
                 .graph
@@ -976,7 +988,12 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         if let Some(columns) = links.selected_columns::<SELECT>() {
             (columns.store.lines)(turn, &mut journal);
         }
-        if p.router.is_some() && used.contains_key("prop.navigationPresentation") {
+        if p.router.is_some()
+            && (used.contains_key("prop.navigationPresentation")
+                || !p.route_splits.is_empty()
+                    && used.contains_key("prop.navigationSplit")
+                    && splits::asks_width(p))
+        {
             state.split_saved_styles.requests = Some(Default::default());
         }
         if let Some(slot) = p.router {

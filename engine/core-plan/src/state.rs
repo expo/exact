@@ -34,7 +34,7 @@ mod mount;
 #[cfg(any(not(exact_core_product), exact_reveal_results))]
 mod reveals;
 #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
-pub use held::HeldCall;
+pub use held::OpenSwipe;
 mod root_font;
 mod selection;
 pub use selection::{direct, needs_session, plain_text_root};
@@ -141,11 +141,13 @@ struct State {
     #[cfg(exact_shared_derives)]
     shareable: exact_core_eval::Shareable,
     route_guards: Vec<guards::RouteGuardSpec>,
-    settled_guard_resources: BTreeSet<usize>,
+    settled: guards::Settled,
     open_modals: Vec<String>,
     commands: Vec<(String, Vec<Value>)>,
     #[cfg(any(not(exact_core_product), exact_reveal_results))]
     reveals: reveals::Waiting,
+    #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+    open_swipes: Vec<OpenSwipe>,
     dialog_host: Option<crate::AdmissionHost>,
     /// Whether an id can name a search field, which `close` ends like a dialog.
     names_search: Option<fn(&Plan, &str) -> bool>,
@@ -164,6 +166,8 @@ struct State {
     /// (e.g. `when account.state == "signed-in"`) hydrate immediately when their gate first opens
     /// (`LLP 1172.009` step 3). `None` when no kept image was supplied at boot (`P9`).
     kept_seed: Option<Box<exact_core_data::kept::KeptImage>>,
+    /// The first ticket whose answer may be kept. Earlier requests were sent before a `reset`.
+    kept_from: u64,
     #[cfg(not(exact_core_no_std))]
     action_hook: Option<alloc::rc::Rc<core::cell::RefCell<dyn hooks::ActionHook>>>,
     #[cfg(not(exact_core_no_std))]
@@ -171,7 +175,16 @@ struct State {
     #[cfg(not(exact_core_no_std))]
     pending_direct_slots: Vec<(SlotsId, Value)>,
     #[cfg(not(exact_core_no_std))]
-    geometry_frames: hooks::Geometry,
+    /// Held only once an action can measure: a page that measures nothing keeps a word.
+    action_geometry: Option<Box<hooks::Geometry>>,
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(exact_selection_events, not(exact_core_product))
+    ))]
+    selection_revision: u64,
+    /// What the plan's actions read from the last layout.
+    #[cfg(not(exact_core_no_std))]
+    layout_reads: LayoutReads,
     #[cfg(not(exact_core_no_std))]
     running_action: core::cell::Cell<Option<u32>>,
     #[cfg(not(exact_core_no_std))]
@@ -181,6 +194,11 @@ struct State {
 type MountedRoutes = Box<dyn core::borrow::BorrowMut<exact_core_eval::routes::Routes>>;
 
 impl State {
+    /// After a `reset` no screen starts with a kept answer, and none that is on its way is kept.
+    fn end_kept(&mut self) {
+        self.kept_seed = None;
+        self.kept_from = self.data.as_ref().map_or(0, |data| data.next_ticket());
+    }
     fn routes_mut(&mut self) -> Option<&mut exact_core_eval::routes::Routes> {
         Some(self.routes.as_mut()?.0.as_mut().borrow_mut())
     }
@@ -262,7 +280,10 @@ pub(crate) mod rows;
 pub(crate) mod scheduled;
 mod settlement;
 mod splits;
-#[cfg(all(feature = "app-modules", not(exact_core_product)))]
+#[cfg(all(
+    feature = "app-modules",
+    any(not(exact_core_product), exact_event_streams)
+))]
 mod streams;
 pub use geometry::{
     geometry_auxiliary, geometry_bar, geometry_chrome, geometry_hierarchy, geometry_insets,
@@ -508,6 +529,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// sampled when the turn began.
     pub fn set_route(&mut self, value: Value, now: Option<f64>) -> Result<(), ActionError> {
         let slot = self.plan.router.ok_or(ActionError::MissingRouter)?;
+        self.write_slot(slot, value, now)
+    }
+
+    /// One turn that writes a slot for the host.
+    fn write_slot(
+        &mut self,
+        slot: SlotsId,
+        value: Value,
+        now: Option<f64>,
+    ) -> Result<(), ActionError> {
         self.sampled(now, ActionError::MissingRouter, |s| {
             s.settle(
                 &Context::default(),
@@ -702,7 +733,7 @@ impl MountedRegion {
 
 struct PreparedEffects {
     commands: Vec<(String, Vec<Value>)>,
-    /// For each reveal among the commands that names an action.
+    /// For each command that names an action for its result.
     #[cfg(any(not(exact_core_product), exact_reveal_results))]
     around: Vec<reveals::Around>,
     timer_updates: Vec<timers::TimerUpdate>,
@@ -741,6 +772,9 @@ struct ActionIntents {
     #[cfg(exact_send_keys)]
     send_key: Option<Value>,
     commands: Vec<(String, Vec<Value>)>,
+    /// How many of `sends` a clipboard text already carries.
+    #[cfg(feature = "clipboard-order")]
+    carried: usize,
     #[cfg(any(not(exact_core_product), exact_reveal_results))]
     around: Vec<reveals::Around>,
     head: Option<usize>,
@@ -784,7 +818,7 @@ fn install<const DATA: bool, const SELECT: u32>(
     let mut around = around.into_iter();
     for (name, args) in commands {
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
-        if name.starts_with(exact_plan::REVEAL_THEN) {
+        if exact_plan::command_result(&name).is_some() {
             let around = around.next().unwrap_or_default();
             let ticket = state.reveals.wait(&name, args, around);
             state
@@ -930,7 +964,10 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         if let Some(parts) = &mut self.siblings {
             parts.invalidate();
         }
-        self.state.geometry_frames.read(op, args, pc)
+        match &self.state.action_geometry {
+            Some(geometry) => geometry.read(op, args, pc),
+            None => hooks::Geometry::default().read(op, args, pc),
+        }
     }
     fn reads(&mut self) -> Option<&mut BTreeSet<usize>> {
         Some(&mut self.reads)
@@ -1038,7 +1075,12 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         self.turn = callee.turn;
         Ok(())
     }
-    fn command(&mut self, name: StrId, args: Vec<Value>, pc: usize) -> Result<(), Trap> {
+    fn command(
+        &mut self,
+        name: StrId,
+        #[cfg_attr(not(feature = "clipboard-order"), expect(unused_mut))] mut args: Vec<Value>,
+        pc: usize,
+    ) -> Result<(), Trap> {
         let Some((plan, _)) = self.allowed else {
             return Err(Trap::Malformed { pc });
         };
@@ -1050,8 +1092,20 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
             return Ok(());
         }
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
-        if plan.str(name).starts_with(exact_plan::REVEAL_THEN) {
+        if exact_plan::command_result(plan.str(name)).is_some() {
             self.turn.around.push(self.context.addresses().collect());
+        }
+        #[cfg(feature = "clipboard-order")]
+        if crate::clipboard_command(plan, plan.str(name)) {
+            let sends = self.turn.sends.iter().skip(self.turn.carried);
+            let calls = sends.map(|s| {
+                Value::record(vec![
+                    Value::str(plan.str(s.source)),
+                    Value::list(s.args.clone()),
+                ])
+            });
+            args.push(Value::list(calls.collect()));
+            self.turn.carried = self.turn.sends.len();
         }
         self.turn.commands.push((plan.str(name).to_owned(), args));
         Ok(())

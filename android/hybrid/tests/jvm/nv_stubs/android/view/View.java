@@ -91,9 +91,13 @@ public class View {
     public WindowInsetsController getWindowInsetsController() { return insetsControllerForTest; }
     public WindowInsets getRootWindowInsets() { return rootInsetsForTest; }
     public View getRootView() { return this; }
+    private int systemUiVisibility;
+    public int getSystemUiVisibility() { return systemUiVisibility; }
+    public void setSystemUiVisibility(int flags) { systemUiVisibility = flags; }
     public android.os.IBinder getWindowToken() { return null; }
     public void getLocationInWindow(int[] out) { getLocationOnScreen(out); }
     public android.graphics.drawable.Drawable getBackground() { return null; }
+    public void setBackgroundColor(int color) {}
     void setParentInternal(ViewParent p) { this.parent = p; }
     public ViewGroup.LayoutParams getLayoutParams() { return layoutParams; }
     public void setLayoutParams(ViewGroup.LayoutParams lp) {
@@ -270,8 +274,16 @@ public class View {
     public void setAttachedToWindowForTest(boolean a) { attachedToWindow = a; }
     public boolean isShown() { return visibility == VISIBLE; }
     public int getWindowVisibility() { return windowVisibility; }
+    protected void onWindowVisibilityChanged(int visibility) {}
+    public void setWindowVisibilityForTest(int visibility) {
+        windowVisibility = visibility;
+        onWindowVisibilityChanged(visibility);
+    }
     public void sendAccessibilityEvent(int eventType) {}
-    public void sendAccessibilityEventUnchecked(AccessibilityEvent event) {}
+    public int contentChangesForTest = 0;
+    public void sendAccessibilityEventUnchecked(AccessibilityEvent event) {
+        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) contentChangesForTest++;
+    }
     public void announceForAccessibility(CharSequence text) {}
     public void draw(Canvas canvas) { onDraw(canvas); }
     protected void onDraw(Canvas canvas) {}

@@ -401,7 +401,7 @@ final class SessionView: UIView {
   func updateDocumentTitle(contextChanged: Bool, revision: SceneRevision) {}
   func mountOrder(_ ids: [UInt32]) -> [UInt32] { ids }
   func syncReorderScene() {}
-  func canvasViewType() -> UIView.Type? { nil }
+  func canvasViewType(_ id: UInt32) -> UIView.Type? { nil }
   func tier2TextViewType(_ id: UInt32) -> UIView.Type? { nil }
   func updateHover(_ view: UIView, _ node: ExactSceneNode) {}
   func style(_ id: UInt32) {}
@@ -425,10 +425,10 @@ final class SessionView: UIView {
     return nil
   }
   func styledButtonSymbolParts(_ source: String, _ style: ExactSceneImageStyle?) -> (
-    UIImage, UIColor?
+    UIImage, UIColor?, Bool
   )? {
     symbolResolves += 1
-    return UIImage(systemName: source).map { ($0, nil) }
+    return UIImage(systemName: source).map { ($0, nil, false) }
   }
   func platformFont(_ id: UInt32) -> UIFont {
     if id == 101 { return .systemFont(ofSize: 18) }

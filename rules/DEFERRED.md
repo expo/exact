@@ -157,13 +157,15 @@ than the beta still needs that reason answered.
 
 ## Recorded beta waivers (2026-12-04, amended 2026-12-23)
 
-- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS and the web, with Android and macOS to follow. Decoding a still image, and the text and face detectors of `@exact/vision`, stay out.
+- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS, Android and the web, with macOS to follow. Decoding a still image, and the text and face detectors of `@exact/vision`, stay out.
 
 - **`@exact/shader`** (LLP 1181, owner waiver of 2026-12-23 for requested improvements). An app can draw one WGSL fragment shader in a canvas on the web, with iOS, macOS, Android and the desktops to follow. Textures as inputs, several passes and compute stay out.
 
 - **`@exact/translation`** (LLP 1172.008.000 §3.7, owner waiver 2026-12-23). Sentence cards can read language availability, request a download on a press and translate with installed languages on iOS and macOS 26 or later.
 
 - **`@exact/passkeys`** (LLP 1133.011, requested 2026-12-25). An app can register a passkey, sign in with it and derive a secret on iOS, macOS, Android 14 and the web. Conditional sign-in, security keys on Apple's systems, `largeBlob` and earlier Android stay out.
+
+- **`@exact/local-network`** (LLP 1133.036, the owner's standing waiver of 2026-12-23 for requested features). A companion app can find its device by the service that it announces on iOS, macOS and Android, and talk to it in plain HTTP from `app.ts`. Announcing a service, Linux and Windows stay out.
 
 - **`@exact/dictionary`** (LLP 1172.008.000 §3.7, the owner's standing waiver of 2026-12-23 for requested features). Study cards can check for a definition and show it in the system dictionary on iOS and macOS. Android, the web, Linux and Windows stay out, because they have no system dictionary to open.
 
@@ -205,12 +207,13 @@ than the beta still needs that reason answered.
 
 - **Settings row reordering** (LLP 1215.004 D3). The owner waiver of
   2026-12-23 covers moving a string-keyed row within one grouped section
-  on iOS and the web. Other sections stay fixed.
+  on iOS and the web. Other sections stay fixed. It also covers moving the
+  selected rows of a virtualized list together on iOS and macOS (D5).
 
 - **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).
   The owner waiver of 2026-12-23 covers text, headers, binary bodies and
-  bodies read from an app file (LLP 1185.002 D4) on iOS, macOS, Android,
-  Linux and Windows, and replies written to an app file on Linux and Windows.
+  bodies read from an app file, and replies written to one (LLP 1185.002 D4),
+  on iOS, macOS, Android, Linux and Windows.
   A Contract action may `send` a
   non-durable mutation whose TypeScript source uses `exact:http` only
   for origins in the app's `net.fetch` grants. The engine never retries
@@ -420,10 +423,16 @@ than the beta still needs that reason answered.
   the scene loses focus. Games select this per world. The default is one primary
   pointer. UIKit object identities stay on the device.
 
+- **Multi-touch for games on Android and the web** (owner waiver of 2026-12-23 for
+  requested improvements, LLP 1225.004 D2). A world or page opts in and receives up
+  to sixteen contacts, each in its own slot. The default stays one pointer. Other
+  hosts refuse the opt-in.
+
 - **Declared web SSE and selected Markdown replies** (2026-12-13, LLP 1016.000 and
   LLP 1264.002 D4). The project owner pulled declared streaming HTTP into beta.
   The owner waiver of 2026-12-23 also covers declared web WebSocket streams, and
-  arguments, `with` values, `pointer` and `reconnect` on both kinds.
+  arguments, `with` values, `pointer` and `reconnect` on both kinds. It covers
+  declared SSE on iOS and macOS too. Android and Linux still refuse the key.
   Keep ordinary app output unchanged. General actor streaming, CRDTs and
   rich-text editing keep their prior milestones.
 
@@ -536,9 +545,9 @@ than the beta still needs that reason answered.
   preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`). Standalone iOS
   `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
   `currentTime` and `fastSeek`. A `video` in a standalone iOS or Mac app reports the same events, and
-  so do both elements in an Android app. `fastSeek` also moves a Web `video` or `audio` and a video of a
-  standalone iOS or Mac app, and such a video can float above other apps (picture in picture)
-  (owner waiver 2026-12-23).
+  so do both elements in an Android app. `fastSeek` also moves a `video` or `audio` on the Web and on
+  Android and a video of a standalone iOS or Mac app, which can float above other apps (picture in
+  picture) (owner waiver 2026-12-23).
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)

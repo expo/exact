@@ -314,8 +314,16 @@ pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
         || group == "streams"
             && matches!(
                 (package, name),
-                (local::device::PACKAGE_ID, local::device::CHANGES)
-                    | (local::media::PACKAGE_ID, local::media::LEVEL)
+                (local::clipboard::PACKAGE_ID, local::clipboard::CHANGES)
+                    | (local::device::PACKAGE_ID, local::device::CHANGES)
+                    | (
+                        local::local_network::PACKAGE_ID,
+                        local::local_network::NEARBY
+                    )
+                    | (
+                        local::media::PACKAGE_ID,
+                        local::media::LEVEL | local::media::PLAYBACK_LEVEL
+                    )
                     | (local::NOTIFICATIONS, local::PUSH_EVENTS)
             )
 }
@@ -538,7 +546,7 @@ pub(crate) fn check_packages<'a>(
             {
                 let refused_everywhere = match metadata {
                     PackageRequirements::Module(module) => {
-                        module.operation_refused_on_all(&op.name, &targets)
+                        module.operation_refused_on_all(name, &op.name, &targets)
                     }
                     PackageRequirements::Interface(_) => false,
                 };
@@ -688,7 +696,7 @@ impl ModuleRequirements {
         )
     }
 
-    fn operation_refused_on_all(&self, op_name: &str, targets: &[&str]) -> bool {
+    fn operation_refused_on_all(&self, package: &str, op_name: &str, targets: &[&str]) -> bool {
         if targets.is_empty() {
             return false;
         }
@@ -701,6 +709,7 @@ impl ModuleRequirements {
         targets.iter().all(|target| {
             self.target_refusals.contains_key(*target)
                 || slice.target_refusals.contains_key(*target)
+                || crate::module_targets::clipboard_refusal(package, op_name, target).is_some()
         })
     }
 
@@ -757,6 +766,20 @@ impl ModuleRequirements {
                 };
                 issues.named("contract-module-target-unsupported", pointer, name, remedy);
             }
+            for (operation, call) in &package.operations {
+                let refusal = crate::module_targets::clipboard_refusal(name, operation, target);
+                let Some(remedy) = refusal else {
+                    continue;
+                };
+                issues.diagnostics.push(PreflightDiagnostic {
+                    code: "contract-module-target-unsupported".into(),
+                    file: issues.path.into(),
+                    pointer: pointer.into(),
+                    remedy,
+                    name: Some(name.into()),
+                    call: call.map(|(file, span)| Box::new((file.into(), span))),
+                });
+            }
         }
         let mut reached = BTreeSet::new();
         let mut refused_slices = BTreeSet::new();
@@ -772,6 +795,11 @@ impl ModuleRequirements {
                     for target in targets {
                         if let Some(reason) = slice.target_refusals.get(*target) {
                             refused_targets += 1;
+                            let op = &operation.operation.name;
+                            if crate::module_targets::clipboard_refusal(name, op, target).is_some()
+                            {
+                                continue;
+                            }
                             issues.diagnostics.push(PreflightDiagnostic {
                                 code: "contract-module-target-unsupported".into(),
                                 file: issues.path.into(),
@@ -974,7 +1002,8 @@ fn check_grant(
 ) {
     match grant {
         GrantSpec::Capability { name } => {
-            if !exact_module_schema::local::approves(manifest, name) {
+            // `modules::service_types` names the type that each search needs.
+            if name != local::local_network::GRANT && !local::approves(manifest, name) {
                 issues.named(
                     "manifest-grant-missing",
                     "/grants/-",

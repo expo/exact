@@ -24,7 +24,6 @@ mod mounts;
 mod named;
 mod offline_images;
 mod streams;
-pub use streams::TestStream;
 mod unlaid;
 mod viewport;
 mod views;
@@ -512,6 +511,7 @@ impl CoreEngine {
                 page.has_focus = !hidden;
                 return self.update_host_facts(|facts| facts.window_page = Some(page));
             }
+            ("exactActivities", json) => return self.set_activities(false, Some(json)),
             _ => return Verdict::AppRefused,
         }
         // The sample also carries pane flags outside the media bit field.
@@ -609,6 +609,9 @@ impl CoreEngine {
                     });
                     app.refusal([("web", on_web, web), ("ios", on_ios, ios)])
                 })?
+            }
+            Err(why) if matches!(mode, Mode::Preview) => {
+                return Err(app.session_refusal(links(StyleColumn::Web, tables), why))
             }
             result => result?,
         };

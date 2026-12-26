@@ -337,7 +337,8 @@ fn development_routes_share_the_codec_scope_and_selection_table() {
         }
         let work = &census.publication_work;
         assert_eq!(work.selection_tables.get(), 1);
-        assert_eq!(work.route_hash_rows.get(), count);
+        // The app has an id, so no page needs a name made from the routes.
+        assert_eq!(work.route_hash_rows.get(), 0);
         assert_eq!(
             (work.codec_builds.get(), work.scope_key_builds.get()),
             (1, 1)

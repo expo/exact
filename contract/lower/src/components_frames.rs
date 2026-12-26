@@ -33,6 +33,7 @@ pub(crate) const SVG_INNER_TAGS: &[&str] =
 /// Attributes whose lowering depends on enclosing placement or document-root rules.
 const FRAMED_PLACED_ATTRS: &[&str] = &[
     "aria-actions",
+    "aria-details",
     "-exact-menu-keys",
     "-exact-menu-remove",
     "contextTarget",
@@ -417,7 +418,9 @@ fn framed_statements(stmts: &[Stmt], action_props: &BTreeMap<&str, usize>) -> bo
         Stmt::Command { name, args, .. } => match name.as_str() {
             // Bare focus() brings a window forward and blur() acts on the active field.
             "blur" | "focus" | "selectText" => args.len() == 1,
-            "setSelectionRange" => matches!(args.len(), 3 | 4),
+            "setSelectionRange" => {
+                matches!(args.len(), 3 | 4) && crate::expr::command_then(args).is_none()
+            }
             name => {
                 !contract_syntax::HOST_COMMANDS.contains(&name)
                     && action_props.get(name) == Some(&args.len())

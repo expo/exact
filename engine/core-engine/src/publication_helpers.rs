@@ -616,7 +616,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let (kind, _) = self.site(core, at)?;
                 if kind.flags() & exact_scene::flag::SCROLLS != 0 {
                     let bits = reader.extended(at).map_or(0, |e| e.snap);
-                    return Some((reader.number(at)?, bits & 0x0f, [x, y]));
+                    let rtl = reader.get(at)?.layout?.direction == exact_core_plan::Direction::Rtl;
+                    return Some((reader.number(at)?, bits & 0x0f, rtl, [x, y]));
                 }
                 let parent = reader.get(at)?;
                 let [dx, dy, ..] = core.host_frame(&parent);

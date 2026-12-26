@@ -1290,8 +1290,11 @@ impl Emitter<'_> {
             Stmt::Assign { target, expr, .. } => {
                 format!("(.assign {} {})", string(target), self.expr(expr)?)
             }
-            Stmt::Command { args, .. } if contract_lower::expr::reveal_then(args).is_some() => {
-                return Err(refuse("the end of a scroll is outside the model", s.span()))
+            Stmt::Command { args, .. } if contract_lower::expr::command_then(args).is_some() => {
+                return Err(refuse(
+                    "the result of a command is outside the model",
+                    s.span(),
+                ))
             }
             Stmt::Command { name, args, .. } => {
                 // The arguments in the order the runner receives them, `none`
@@ -1308,6 +1311,9 @@ impl Emitter<'_> {
             }
             Stmt::Send { key: Some(key), .. } => {
                 return Err(refuse("keyed sends are outside the model", key.span()))
+            }
+            Stmt::Send { source, span, .. } if source == exact_plan::SHARE_SEND => {
+                return Err(refuse("the outcome of a share is outside the model", *span))
             }
             Stmt::Send {
                 target,

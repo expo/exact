@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "length.rs"]
 mod length;
+#[path = "sideways.rs"]
+mod sideways;
 
 fn note() -> Host<(), impl Http> {
     let plan = contract::compile(
@@ -457,6 +459,7 @@ fn seeded_sticky_caret_reveals_the_active_line_on_input_only() {
         scroll.apply(&Port {
             extent: (320, 600),
             hide_bars: true,
+            leftward: false,
             joins_press: true,
             quiet: None,
             program: None,
@@ -560,6 +563,7 @@ fn seeded_windowed_caret_tracks_the_displayed_rows_and_ignores_app_writes() {
     let port = |rows| Port {
         extent: (960, 1200),
         hide_bars: true,
+        leftward: false,
         joins_press: true,
         quiet: None,
         program: None,
@@ -709,6 +713,7 @@ fn seeded_candidate_location_follows_composing_fields_through_scroll() {
         scroll.apply(&Port {
             extent: (640, 720),
             hide_bars: true,
+            leftward: false,
             joins_press: true,
             quiet: None,
             program: None,
@@ -1239,6 +1244,7 @@ fn seeded_held_row_keeps_wheel_travel_when_focus_leaves() {
     list.apply(&Port {
         extent: (320, 1600),
         hide_bars: true,
+        leftward: false,
         joins_press: true,
         quiet: None,
         program: None,

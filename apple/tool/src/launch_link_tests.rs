@@ -588,7 +588,7 @@ fn simulator_extensions_link_the_declared_keychain_groups() {
         probe: None,
         selected_inputs: None,
         app_worlds: &BTreeMap::new(),
-        surface_calls: &BTreeMap::new(),
+        given: &Default::default(),
         two_contacts: false,
         delivery_json: None,
         auth: None,
@@ -682,7 +682,15 @@ component App:
         );
 
         write("app.contract", plain);
-        let refusal = Resident::preflight_interactive("dev", app.path()).unwrap_err();
+        let preview = Resident::preflight_interactive("dev", app.path());
+        if cfg!(target_os = "macos") {
+            assert!(matches!(
+                preview.unwrap().host,
+                InteractiveHost::Standalone(_)
+            ));
+            continue;
+        }
+        let refusal = preview.unwrap_err();
         let refusal = refusal.to_string();
         assert!(
             refusal.contains(&format!("host.ios.{field}"))
@@ -778,18 +786,20 @@ fn worlds_manifest_plist_and_swift_hooks_add_zero_cost_to_hello() {
         out
     };
     let hello_hooks = emit(swift_hooks::SwiftHooks::default());
-    assert!(hello_hooks.contains("func canvasViewType() -> UIView.Type? { nil }"));
+    assert!(hello_hooks.contains("func canvasViewType(_ id: UInt32) -> UIView.Type? { nil }"));
     let canvas_hooks = emit(swift_hooks::SwiftHooks {
         canvas: true,
         ..swift_hooks::SwiftHooks::default()
     });
-    assert!(canvas_hooks.contains("func canvasViewType() -> UIView.Type? { SceneCanvas.self }"));
+    assert!(canvas_hooks
+        .contains("func canvasViewType(_ id: UInt32) -> UIView.Type? { SceneCanvas.self }"));
     let world_hooks = emit(swift_hooks::SwiftHooks {
         canvas: true,
         worlds: true,
         ..swift_hooks::SwiftHooks::default()
     });
-    assert!(world_hooks.contains("func canvasViewType() -> UIView.Type? { WorldView.self }"));
+    assert!(world_hooks
+        .contains("func canvasViewType(_ id: UInt32) -> UIView.Type? { WorldView.self }"));
 
     // LLP 1212.003 D2 / P9: UIApplicationSupportsMultipleScenes flips true ONLY on multi-window plans.
     assert!(hello_plist.contains("<key>UIApplicationSupportsMultipleScenes</key><false/>"));
@@ -802,7 +812,8 @@ fn worlds_manifest_plist_and_swift_hooks_add_zero_cost_to_hello() {
         "routes nav\n  home \"/\" Home\n    note \"/notes/:id: uint\" Note window=reuse\n  notfound NotFound\ncomponent App\n  view\n    main\n      outlet\ncomponent Home\n  view\n    text \"Home\"\ncomponent Note\n  props\n    id: number\n  view\n    text `${id}`\ncomponent NotFound\n  props\n    url: string\n  view\n    text url\n",
     )
     .unwrap();
-    assert!(publication::supports_multiple_scenes(&multi_plan));
+    assert!(publication::declares_multiple_scenes(&multi_plan, false));
+    assert!(!publication::declares_multiple_scenes(&multi_plan, true));
     let mut split_hooks = swift_hooks::SwiftHooks::default();
     split_hooks.configure_window_hosts(&multi_plan, true, true, false, false, false);
     let emitted = emit(split_hooks);

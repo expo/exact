@@ -3,9 +3,11 @@
 //! `select` and `option`, and the bare words and derived rows a control
 //! carries.
 
+pub(crate) mod multiple;
 mod native_rows;
-use native_rows::{always_empty, button_line_clamp_ok, may_be_empty, native_motion, NATIVE_ROWS};
-pub(crate) use native_rows::{literals, native_row};
+use multiple::{check_multiple, MULTIPLE_OWNER};
+pub(crate) use native_rows::{always_empty, literals, native_row};
+use native_rows::{button_line_clamp_ok, may_be_empty, native_motion, NATIVE_ROWS};
 
 use crate::tags::Tag;
 use crate::{err, LowerError, Lowerer};
@@ -376,6 +378,9 @@ pub(crate) fn control(
                 a.span,
             );
         }
+        if contract_syntax::select_multiple(tag, attrs) {
+            check_multiple(attrs)?;
+        }
         return Ok(Some("select"));
     }
     if tag != "input" {
@@ -456,9 +461,6 @@ pub(crate) fn control(
     }
     Ok(control)
 }
-
-const MULTIPLE_OWNER: &str =
-    "`multiple` belongs to `input type=\"file\"` or `input type=\"email\"`";
 
 fn email_input(attrs: &[contract_syntax::Attr]) -> bool {
     attrs.iter().any(|a| {
@@ -591,6 +593,14 @@ pub(crate) const CONTAINED: &[(StyleId, &str)] = &[(StyleId::MaxWidth, "100%")];
 pub(crate) fn tag(kind: &str, t: Tag) -> Tag {
     match kind {
         "button" => native_tag(),
+        // ARIA's role for a select of several values.
+        "select multiple" => Tag {
+            fixed_props: &[
+                (PropId::Type, "select"),
+                (PropId::AccessibilityRole, "listbox"),
+            ],
+            ..t
+        },
         // A file input (LLP 1069.002 D1): the kernel's `Control`, a measured
         // leaf the host presents as its own control (the browser's "Choose
         // File"). No control has a margin of its own (below).
@@ -700,21 +710,49 @@ pub(crate) fn range_attrs(
     )
 }
 
-/// `option` belongs in a `select`, and a `select` holds only `option`s
-/// (directly, or through `for`, `if` and `match`, which are not
-/// elements): HTML's content model, which every host's menu reads.
+/// HTML's content model for a menu, which every host reads: a `select` holds `option`s and
+/// `optgroup`s, and an `optgroup` holds `option`s. Each holds them directly, or through `for`,
+/// `if` and `match`, which are not elements.
 pub(crate) fn check_nesting(tag: &str, parent: Option<&str>, span: Span) -> Result<(), LowerError> {
-    if tag == "option" && parent != Some("select") {
+    let message = match (tag, parent) {
+        ("option", Some("select" | "optgroup")) | ("optgroup", Some("select")) => return Ok(()),
+        ("optgroup", Some("optgroup")) => {
+            "an `optgroup` holds no other `optgroup`: put both directly in the `select`".into()
+        }
+        ("option" | "optgroup", _) => format!("`{tag}` belongs in a `select`"),
+        (_, Some("select")) => format!("a `select` holds `option`s and `optgroup`s, not `{tag}`"),
+        (_, Some("optgroup")) => format!("an `optgroup` holds `option`s, not `{tag}`"),
+        _ => return Ok(()),
+    };
+    err("lower-option-parent", message, span)
+}
+
+/// An `optgroup` has a `label` and no look of its own: the platform draws the heading.
+pub(crate) fn check_optgroup(
+    tag: &str,
+    attrs: &[contract_syntax::Attr],
+    span: Span,
+) -> Result<(), LowerError> {
+    if tag != "optgroup" {
+        return Ok(());
+    }
+    if let Some(a) = attrs.iter().find(|a| {
+        !matches!(a.name.as_str(), "label" | "disabled" | "id" | "testId")
+            && !a.name.starts_with("data-")
+    }) {
         return err(
-            "lower-option-parent",
-            "`option` belongs in a `select`",
-            span,
+            "lower-attr-tag",
+            format!(
+                "`optgroup` takes no `{}`: the platform draws its heading. It takes `label`, `disabled`, `id`, `testId` and `data-*`",
+                a.name
+            ),
+            a.span,
         );
     }
-    if parent == Some("select") && tag != "option" {
+    if !attrs.iter().any(|a| a.name == "label") {
         return err(
-            "lower-option-parent",
-            format!("a `select` holds `option`s, not `{tag}`"),
+            "lower-attr-value",
+            "`optgroup` needs a `label`, the heading over its options: `optgroup label=\"Installed\":`",
             span,
         );
     }

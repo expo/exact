@@ -1,6 +1,5 @@
 //! The cold flex path's entry: which questions it takes, and the container's own sizes.
 use super::*;
-use alloc::collections::BTreeMap;
 use core::cell::OnceCell;
 
 #[inline(never)]
@@ -24,7 +23,7 @@ pub(crate) fn try_answer_simple_flex(
         return crate::intrinsic::try_answer_simple_intrinsic(ctx.node, input, ctx, cold, budget)
             .map(|sizes| Ok(FrameAnswer::Intrinsic(sizes)));
     }
-    if cold.is_declined(ctx.node) {
+    if cold.is_declined(ctx.node, || gives_height(kind)) {
         return None;
     }
     let (QuestionKind::Layout(space) | QuestionKind::Measure(space)) = kind else {
@@ -272,14 +271,14 @@ pub(super) fn solve_simple_flex(
 /// absolute boxes after them in document order. `None` if no item has an `order`.
 #[cold]
 fn children_in_order(tree: &dyn LayoutTree, kids: &[NodeKey]) -> Option<Vec<NodeKey>> {
-    let order = |&ch: &NodeKey| Some(tree.style(ch)).filter(|s| in_flow(s)).map(|s| s.order);
-    kids.iter().filter_map(order).find(|&order| order != 0)?;
-    let mut places = BTreeMap::new();
-    for (i, ch) in kids.iter().enumerate() {
-        let place = order(ch).map_or((i32::MAX, kids.len() + i), |order| (order, i));
-        places.insert(place, *ch);
-    }
-    Some(places.into_values().collect())
+    let place = |&ch: &NodeKey| {
+        let s = tree.style(ch);
+        (!in_flow(s), if in_flow(s) { s.order } else { 0 })
+    };
+    kids.iter().find(|ch| place(ch).1 != 0)?;
+    let mut kids = kids.to_vec();
+    kids.sort_by_key(place);
+    Some(kids)
 }
 
 /// Solves a container with the buffers for its items in a frame of their own.

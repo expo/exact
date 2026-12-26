@@ -64,20 +64,42 @@ pub(super) struct Pictures<'a> {
     pub images: &'a [exact_core_engine::ImageNodeRow],
 }
 
+/// Whether a canvas has a widget of its own.
+const CANVASES: bool = cfg!(any(feature = "canvas-trial", feature = "surfaces"));
+
 pub(super) fn reserve_list(controls: &mut Vec<Control>, mounted: usize) {
     let slots = (1 + 2 * mounted.min(63)).next_power_of_two();
     controls.reserve(slots.saturating_sub(controls.len()));
 }
 
-/// A box cuts off what moves inside it only where the app asks for that.
-fn spill(controls: &mut [Control], scene: &exact_scene::Snapshot) {
-    let at: HashMap<_, _> = controls.iter().map(|c| c.target).zip(0..).collect();
-    for i in 0..controls.len() {
-        let mut parent = controls[i].parent.filter(|_| controls[i].motion.is_some());
-        while let Some(&owner) = parent.and_then(|target| at.get(&target)) {
-            let c: &mut Control = &mut controls[owner];
-            c.spills = scene.row::<exact_scene::ClipRect>(c.target.node).is_none();
-            parent = c.parent.filter(|_| c.spills);
+/// An element that the author did not number takes the number that the engine gave the row
+/// of the virtualized list around it.
+fn number_from_row(
+    host: &Surface<'_>,
+    scene: &exact_scene::Snapshot,
+    node: u32,
+    role: Role,
+    facts: &mut Option<Box<exact_core_engine::WidgetFacts>>,
+) {
+    let written = facts.as_ref().map_or(0, |f| f.position.max(f.row));
+    let mut above = scene.parent(node).filter(|_| written == 0);
+    while let Some(id) = above {
+        match scene.role(id) {
+            Some(Role::Listitem) => {
+                let Some(row) = host.engine.widget_facts(id) else {
+                    return;
+                };
+                let facts = facts.get_or_insert_default();
+                if role == Role::Row {
+                    facts.row = row.position;
+                } else {
+                    facts.position = row.position;
+                    facts.size = facts.size.or(row.size);
+                }
+                return;
+            }
+            Some(Role::Listbox | Role::Tree | Role::Grid | Role::Treegrid | Role::Table) => return,
+            _ => above = scene.parent(id),
         }
     }
 }
@@ -194,6 +216,9 @@ pub(super) fn project<const MOTION: bool>(
         } else {
             scene.role(node).unwrap_or(Role::None)
         };
+        if let Role::Option | Role::Treeitem | Role::Row = role {
+            number_from_row(host, scene, node, role, &mut meta.widget);
+        }
         let authored = scene
             .row::<Authored>(node)
             .map(|(r, _)| *r)
@@ -275,7 +300,7 @@ pub(super) fn project<const MOTION: bool>(
             if let Some(a) = scene.item(id) {
                 let parent_kind = Kind::of(a.node.kind);
                 moving |= parent_kind == Some(Kind::Pressable)
-                    || (cfg!(feature = "canvas-trial") && parent_kind == Some(Kind::Canvas));
+                    || (CANVASES && parent_kind == Some(Kind::Canvas));
                 top += a.node.y;
             }
             ancestor = scene.parent(id);
@@ -295,7 +320,7 @@ pub(super) fn project<const MOTION: bool>(
         let background = palette.box_paint(scene, node).filter(|p| {
             whole
                 || in_port
-                || (cfg!(feature = "canvas-trial") && kind == Kind::Canvas)
+                || (CANVASES && kind == Kind::Canvas)
                 || material(palette, &meta).is_some()
                 || moving
                 || (over_world
@@ -329,6 +354,14 @@ pub(super) fn project<const MOTION: bool>(
                 .test_id
                 .as_ref()
                 .is_some_and(|name| panes.contains(name));
+        // The scene gives a language to texts alone. A control draws its caption's.
+        let spoken = match kind {
+            Kind::Button | Kind::Pressable => {
+                let mut children = item.children.iter().copied();
+                children.find(|&id| scene.row::<Text>(id).is_some())
+            }
+            _ => Some(node),
+        };
         let mut runs = Vec::new();
         let mut caption = || {
             let mut shown = item.children.iter().filter(|&&id| !scene.display_none(id));
@@ -343,6 +376,8 @@ pub(super) fn project<const MOTION: bool>(
         };
         #[cfg(feature = "commands")]
         let mut picker = None;
+        #[cfg(feature = "surfaces")]
+        let mut drawn = None;
         let title = match kind {
             #[cfg(feature="commands")]
             Kind::Date | Kind::Time | Kind::File => {
@@ -419,6 +454,16 @@ pub(super) fn project<const MOTION: bool>(
                     return false;
                 }
             }
+            #[cfg(feature = "surfaces")]
+            Kind::Canvas if photo.is_none() => {
+                drawn = surface::Packet::read(host.engine, item.node, !item.children.is_empty());
+                if drawn.is_none() {
+                    unsupported = Some(kind);
+                    return false;
+                }
+                group = true;
+                String::new()
+            }
             #[cfg(feature = "canvas-trial")]
             Kind::Canvas if photo.is_some() => {
                 group = true;
@@ -440,6 +485,7 @@ pub(super) fn project<const MOTION: bool>(
                 port = Some(Port {
                     extent,
                     hide_bars: flags & flag::SCROLLBARHIDDEN != 0,
+                    leftward: flags & flag::LAYOUTRTL != 0,
                     quiet: host.engine.scroll_quiet_interval(node),
                     joins_press: host.joins_press,
                     program,
@@ -486,7 +532,9 @@ pub(super) fn project<const MOTION: bool>(
                 return false;
             }
         };
-        if rect.is_empty() {
+        let spills = MOTION && scene.row::<exact_scene::ClipRect>(node).is_none();
+        // A box that has lost its last child still holds that child's exit.
+        if rect.is_empty() && !(spills && group && kind == Kind::Box) {
             return true;
         }
         let mut ancestor = scene.parent(node).filter(|_| !root);
@@ -605,6 +653,8 @@ pub(super) fn project<const MOTION: bool>(
             document: documents
                 .filter(|_| kind == Kind::WebView)
                 .and_then(|d| d.packet(host, active, node, rect.w)),
+            #[cfg(feature = "surfaces")]
+            drawn,
             #[cfg(feature = "showcase")]
             region,
             port,
@@ -641,6 +691,7 @@ pub(super) fn project<const MOTION: bool>(
             modal: in_dialog,
             font,
             ink,
+            language: spoken.map_or_else(Default::default, |id| text::language(scene, id)),
             style,
             meta,
             motion: match motion.map(|m| motion::Motion::read(*m, host.engine.plan())) {
@@ -651,7 +702,8 @@ pub(super) fn project<const MOTION: bool>(
                 }
                 None => None,
             },
-            spills: false,
+            // What moves in a box, or leaves it, is cut off only where the app asks for that.
+            spills,
         });
         true
     };
@@ -688,9 +740,6 @@ pub(super) fn project<const MOTION: bool>(
     }
     if let Some(why) = unread {
         return Err(why);
-    }
-    if !movers.is_empty() {
-        spill(&mut controls, scene);
     }
     if let Some(kind) = unsupported {
         return Err(format!("Linux cannot present {kind:?}"));

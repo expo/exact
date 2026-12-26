@@ -191,47 +191,84 @@ pub fn check_plan_target(
             return Err(vec![error]);
         }
     }
+    if map.is_none() && exact_core_plan::text_language(plan) {
+        if let Some(error) = text_language_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
-/// What only the UIKit and AppKit hosts draw.
+/// What the UIKit and AppKit hosts do, some of it also in a browser.
 pub(crate) struct AppleOnly {
+    web: bool,
     used: fn(&Plan) -> bool,
     pub(crate) site: fn(&contract_lower::Sites) -> Option<Span>,
     /// What another target does, and the remedy.
     message: &'static str,
 }
 
-pub(crate) const APPLE_ONLY: [AppleOnly; 4] = [
+pub(crate) const APPLE_ONLY: [AppleOnly; 8] = [
     AppleOnly {
+        web: false,
         used: exact_core_plan::button_role,
         site: |sites| sites.button_role,
-        message: "has no system toolbar buttons. Remove `-exact-button-role` and give the button a title",
+        message: "has no system toolbar buttons. Name the words to show there, such as `-exact-fallback-title=\"Done\"`",
     },
     AppleOnly {
+        web: false,
+        used: exact_core_plan::button_spinner,
+        site: |sites| sites.button_spinner,
+        message: "cannot show a `progress` in a native button. Put it beside the button",
+    },
+    AppleOnly {
+        web: false,
         used: exact_core_plan::default_focus,
         site: |sites| sites.default_focus,
         message: "cannot suggest where a screen reader starts. Remove `-exact-accessibility-default-focus`",
     },
     AppleOnly {
+        web: false,
         used: exact_core_plan::slider_neutral,
         site: |sites| sites.neutral_value,
         message: "fills a slider from `min`. Remove `-exact-neutral-value`",
     },
     AppleOnly {
+        web: false,
         used: exact_core_plan::needs_stepper,
         site: |sites| sites.stepper,
         message: "has no native stepper. Remove `appearance=\"-exact-stepper\"` to show a slider",
+    },
+    AppleOnly {
+        web: false,
+        used: exact_core_plan::critical_alert,
+        site: |sites| sites.severity,
+        message: "has no caution symbol for an alert. Remove `-exact-severity`",
+    },
+    AppleOnly {
+        web: true,
+        used: exact_core_plan::speak_as,
+        site: |sites| sites.speak_as,
+        message: "cannot say how a screen reader reads a text. Remove `speak-as`",
+    },
+    AppleOnly {
+        web: true,
+        used: exact_core_plan::access_details,
+        site: |sites| sites.access_details,
+        message: "cannot offer a list as the details of an element. Remove `aria-details`, and keep the list where a screen reader reaches it",
     },
 ];
 
 impl AppleOnly {
     pub(crate) fn refusal(&self, target: &str, span: Span) -> Option<CompileError> {
-        (!matches!(target, "ios" | "macos")).then(|| {
-            let message = format!(
-                "`{target}` {}, or use it in an iOS or macOS entry.",
-                self.message
-            );
+        let supported = matches!(target, "ios" | "macos") || self.web && target == "web";
+        (!supported).then(|| {
+            let entries = if self.web {
+                "an iOS, macOS or web"
+            } else {
+                "an iOS or macOS"
+            };
+            let message = format!("`{target}` {}, or use it in {entries} entry.", self.message);
             contract_lower::LowerError {
                 id: "lower-attr-tag",
                 span,
@@ -250,16 +287,61 @@ pub(crate) fn access_actions_refusal(target: &str, span: Span) -> Option<Compile
     }.into())
 }
 
+pub(crate) fn text_language_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "web" | "linux" | "android")).then(|| contract_lower::LowerError {
+        id: "lower-attr-tag",
+        span,
+        message: format!("`{target}` cannot choose glyphs and line breaks by `lang`. Remove `lang` to use the system's language. The web, Linux and Android typeset a text in the language of the nearest `lang`."),
+    }.into())
+}
+
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
-    (!matches!(target, "android" | "linux") && local::routed_reminders(plan)).then(|| {
-        name_error(
-            "contract-module-target-unsupported",
-            format!(
-                "Remove tapUrl from scheduleLocal on {target}. Only Android and Linux open reminder paths."
-            ),
-            Span::default(),
-        )
-    })
+    let message = if !matches!(target, "android" | "linux") && local::routed_reminders(plan) {
+        format!("Remove tapUrl from scheduleLocal on {target}. Only Android and Linux open reminder paths.")
+    } else {
+        // Another target has no `scheduleLocal`, which its own refusal names.
+        let shows_at_once = matches!(target, "android" | "linux" | "web");
+        let mut times = local::REMINDER_TIMES.iter();
+        let time = times.find(|option| shows_at_once && local::reminds_with(plan, option))?;
+        format!("Remove `{time}` from scheduleLocal on {target}, or make the call in a component file for iOS or macOS chosen with `by platform`. On {target} a reminder shows when the call runs.")
+    };
+    Some(name_error(
+        "contract-module-target-unsupported",
+        message,
+        Span::default(),
+    ))
+}
+
+/// The remedy for a clipboard call on a host that does not answer it yet.
+pub(crate) fn clipboard_refusal(package: &str, operation: &str, target: &str) -> Option<String> {
+    use local::clipboard::{CHANGES, READ_TEXT, WRITE_HTML, WRITE_URL};
+    if package != CLIPBOARD {
+        return None;
+    }
+    let paste = match target {
+        "ios" | "macos" => "handle `paste` on a text `input` or `textarea`, whose event has the text that a person pastes",
+        "windows" => "let a person paste into a text field",
+        "android" | "web" => "always show the button that pastes, and call `readText` from it",
+        _ => return None,
+    };
+    let copy = match target {
+        "windows" => "copy the text with `copyText`",
+        _ => "copy the text with `writeText`",
+    };
+    let (hosts, instead) = match (operation, target) {
+        (READ_TEXT | WRITE_HTML | WRITE_URL, "web") | (READ_TEXT, "android") => return None,
+        (READ_TEXT, _) => ("Android, Linux and the web", paste),
+        (WRITE_HTML | WRITE_URL, _) => ("Linux and the web", copy),
+        (CHANGES, _) => ("Linux", paste),
+        _ => return None,
+    };
+    let yet = match target {
+        "web" => ", because a page can learn what the clipboard holds only by asking to read it",
+        _ => " yet",
+    };
+    Some(format!(
+        "`{operation}` from `@exact/clipboard` is not available on `{target}`{yet}. It works on {hosts}. On `{target}`, {instead}."
+    ))
 }
 
 pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {
@@ -287,6 +369,20 @@ pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
         message: format!("List `bind` is unavailable on `{target}`. Remove `bind`, keep selected IDs in app state and use a button to toggle each row."),
         span,
     }.into()
+}
+
+/// Only the Apple hosts hide a split's pane and hear the system hide it.
+pub(crate) fn pane_choice_refusal(target: &str, name: &str, span: Span) -> Option<CompileError> {
+    let read = if can_read_split(target) {
+        " `splitCollapsed` tells whether the split shows one column."
+    } else {
+        ""
+    };
+    (!matches!(target, "ios" | "macos")).then(|| {
+        let message =
+            format!("`{target}` cannot hide a split's pane. Keep {name} for iOS and macOS.{read}");
+        name_error("route-split-target", message, span)
+    })
 }
 
 /// Whether the plan holds a dialog bound to an item.
@@ -383,6 +479,12 @@ fn check_target_with(
     if !can_select_rows(target) && exact_core_plan::lists::uses_selection(plan) {
         return Err(vec![list_selection_refusal(target, Span::default())]);
     }
+    if plan.pane_slots().next().is_some() {
+        let names = "`showPane`, `hidePane` and `paneHidden`";
+        if let Some(error) = pane_choice_refusal(target, names, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
     if target == "web" && picks_map_type(plan) {
         let message = "`mapType` picks a MapKit look and needs iOS or macOS. On the web, the style file of `styleUrl` sets the look.";
         return Err(vec![name_error(
@@ -401,6 +503,16 @@ fn check_target_with(
         errors.extend(list_action_refusal(target, Span::default()));
     }
     let saved = std::cell::LazyCell::new(|| encoded_use(plan, input).unwrap_or_default());
+    let at_use = |name: &str, id, message| {
+        let location = match sources {
+            Some(sources) => module_use(sources, name),
+            None => saved.get(name).cloned(),
+        };
+        let (file, [line, col, end]) = location.unwrap_or_else(|| (input.into(), [0; 3]));
+        let mut error = name_error(id, message, Span::at(line, col, end, 0));
+        error.file = Some(file.into());
+        error
+    };
     // Each reached slice is checked: a package can be admitted on a target while one of
     // its slices is refused there. A package-wide finding is reported once.
     for (pkg, name, slice, digest) in
@@ -415,6 +527,10 @@ fn check_target_with(
                 let Some(why) = package_reason.or(slice_reason) else {
                     continue;
                 };
+                // The loop below names each of its calls.
+                if pkg == CLIPBOARD && package_reason.is_none() {
+                    continue;
+                }
                 if package_reason.is_some() && !reported.insert((pkg, digest)) {
                     continue;
                 }
@@ -434,14 +550,15 @@ fn check_target_with(
             None if !reported.insert((pkg, digest)) => continue,
             None => ("contract-use-standard-unavailable", format!("cannot verify `{pkg}`'s compiled declaration; restore it or rebuild from source")),
         };
-        let location = match sources {
-            Some(sources) => module_use(sources, name),
-            None => saved.get(name).cloned(),
-        };
-        let (file, [line, col, end]) = location.unwrap_or_else(|| (input.into(), [0; 3]));
-        let mut error = name_error(id, message, Span::at(line, col, end, 0));
-        error.file = Some(file.into());
-        errors.push(error);
+        errors.push(at_use(name, id, message));
+    }
+    // Some of these share a slice with `writeText`, which these targets have.
+    for row in &plan.modules {
+        let package = local::provider_interface(plan.str(row.package));
+        if let Some(message) = clipboard_refusal(package, plan.str(row.declared), target) {
+            let name = plan.str(plan.source(row.source).name);
+            errors.push(at_use(name, "contract-module-target-unsupported", message));
+        }
     }
     errors.is_empty().then_some(()).ok_or(errors)
 }

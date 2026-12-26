@@ -313,9 +313,13 @@ fn eval_ast_stmts(
                     None => EffectObs::Command(name.clone(), vs),
                 };
                 eff.push((pc, effect));
-                if let Some((action, held, _)) = contract_lower::expr::reveal_then(args) {
+                if let Some((action, held, _)) = contract_lower::expr::command_then(args) {
                     let held = eval_ast_list(arena, ctx, held)?;
-                    let then = format!("{}{action}", exact_plan::REVEAL_THEN);
+                    let prefix = match name.as_str() {
+                        "setSelectionRange" => exact_plan::SELECTION_THEN,
+                        _ => exact_plan::REVEAL_THEN,
+                    };
+                    let then = format!("{prefix}{action}");
                     eff.push((pc, EffectObs::Command(then, held)));
                 }
             }
@@ -331,6 +335,9 @@ fn eval_ast_stmts(
                     "startActivity" | "updateActivity" | "endActivity"
                 ) {
                     return Err("activity send descriptor outside Stage 2".into());
+                }
+                if source == exact_plan::SHARE_SEND {
+                    return Err("share send outside Stage 2".into());
                 }
                 let &mid = ctx
                     .px

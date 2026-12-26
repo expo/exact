@@ -17,7 +17,7 @@ pub(super) fn selection_actions(
     host: Option<&str>,
 ) -> Result<(), contract_lower::LowerError> {
     use contract_syntax::{Expr, Node};
-    let edits_plain_text = |tag: &str, attrs: &[contract_syntax::Attr]| {
+    let edits_plain_text = |tag: &str, words: &[Expr], attrs: &[contract_syntax::Attr]| {
         let kind = attrs.iter().rev().find(|a| a.name == "type");
         contract_syntax::edits_text(contract_syntax::payload_control(tag, attrs))
             && kind.is_none_or(|a| {
@@ -26,20 +26,28 @@ pub(super) fn selection_actions(
             })
             && (attrs.iter().rev().find(|a| a.name == "multiple"))
                 .is_none_or(|a| matches!(a.value, Expr::Bool(false, _)))
+            && !(words.iter()).any(|word| contract_syntax::is_input_multiple(tag, word))
     };
     for component in &file.components {
         let root = component.view.as_slice();
         for siblings in std::iter::once(root).chain(Node::walk(root).flat_map(Node::child_lists)) {
             let mut editor = None;
             for node in siblings {
-                let Node::Element { tag, attrs, .. } = node else {
+                let Node::Element {
+                    tag,
+                    positional,
+                    attrs,
+                    ..
+                } = node
+                else {
                     editor = None;
                     continue;
                 };
-                if tag != "button" || word(attrs, "-exact-menu") != Some("selection") {
-                    editor = word(attrs, "id").filter(|_| edits_plain_text(tag, attrs));
+                let menu = word(attrs, "-exact-menu").filter(|_| tag == "button");
+                let Some(menu) = menu.filter(|menu| contract_syntax::selection_menu(menu)) else {
+                    editor = word(attrs, "id").filter(|_| edits_plain_text(tag, positional, attrs));
                     continue;
-                }
+                };
                 let fix = if !matches!(host, None | Some("ios" | "macos")) {
                     "requires iOS or macOS. Omit it and keep the button beside the field."
                 } else if editor.is_none() || word(attrs, "aria-controls") != editor {
@@ -49,7 +57,7 @@ pub(super) fn selection_actions(
                 };
                 return Err(contract_lower::LowerError {
                     id: "lower-menu-placement",
-                    message: format!(r#"`-exact-menu="selection"` {fix}"#),
+                    message: format!(r#"`-exact-menu="{menu}"` {fix}"#),
                     span: attrs
                         .iter()
                         .rev()
@@ -121,4 +129,29 @@ pub(super) fn sidebar_tabs(
         });
     }
     Ok(())
+}
+
+/// Only the web has a control for a `select` of several values.
+pub(super) fn multiple_selects(
+    file: &File,
+    host: Option<&str>,
+) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::Node;
+    if matches!(host, None | Some("web")) {
+        return Ok(());
+    }
+    let mut nodes = (file.components.iter()).flat_map(|c| Node::walk(&c.view));
+    let word = nodes.find_map(|node| match node {
+        Node::Element { tag, attrs, .. } if tag == "select" => {
+            attrs.iter().find(|a| a.name == "multiple")
+        }
+        _ => None,
+    });
+    word.map_or(Ok(()), |a| {
+        Err(contract_lower::LowerError {
+            id: "lower-attr-tag",
+            message: "`select multiple` works only on the web. On this host, write an `input type=\"checkbox\" switch` for each choice, with `checked=` and `change=`, or a `select` of one value".into(),
+            span: a.span,
+        })
+    })
 }

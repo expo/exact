@@ -171,7 +171,7 @@ fn binding(p: &Plan, kind: Option<NodeType>, b: &Binding) -> bool {
                 | ListItemKey
                 | ReachMargin
                 | ScrollDocument => true,
-                _ => false,
+                other => other.widget_aria().is_some(),
             }
         }),
         BindingKind::Style => StyleId::from_bit(b.id.into()).is_some_and(|id| {
@@ -183,7 +183,8 @@ fn binding(p: &Plan, kind: Option<NodeType>, b: &Binding) -> bool {
                     .any(|v| literal(p, b, v)),
                 GlassTint | PositionArea | ScrollSnapType | ScrollSnapAlign | Transition
                 | TouchAction | Scale | Translate | TranslatePercent | TranslateZ | Rotate
-                | RotateAxis | Animation | Hyphens | Direction | CornerShape | CaretColor => false,
+                | RotateAxis | Animation | ExitAnimation | Hyphens | Direction | CornerShape
+                | CaretColor => false,
                 // The package check admits nothing else this cannot draw.
                 _ => true,
             }
