@@ -86,6 +86,7 @@ struct ExactSceneTextStyle {
   var alignment: UInt32 = 0; var line_height_set: UInt32 = 0; var line_height: Float = 0
   var whitespace: UInt32 = 0; var clamp: UInt32 = 0; var overflow: UInt32 = 0
   var spacing: Float = 0; var direction: UInt32 = 0; var decoration: UInt32 = 0
+  var trim: UInt32 = 0
 }
 
 @main

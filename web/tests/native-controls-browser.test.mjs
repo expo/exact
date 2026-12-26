@@ -396,6 +396,11 @@ for (const engine of ['chromium', 'webkit', 'firefox']) {
       expect(height).toBe(ordinary);
       expect(plain[1][0]).toBeLessThan(plain[0][0]);
       expect([plain[0], plain[3]]).toEqual([reveal, zeichen]);
+      // A symbol beside the titles and its gap count once.
+      const marked = (await visit('sizing-titles-symbol')).places;
+      const unnamed = (await visit('no-sizing-titles-symbol')).places;
+      expect(marked).toEqual([unnamed[0], unnamed[0], unnamed[3], unnamed[3]]);
+      expect(unnamed[0][0]).toBeGreaterThan(reveal[0] + 20);
       // The first paint has the final width before any script runs.
       const painted = await (await open('sizing-titles-hidden', { javaScriptEnabled: false })).read();
       expect([painted.title, Math.round(painted.width)]).toEqual(['Hide', reveal[0]]);

@@ -179,6 +179,11 @@ pub(crate) fn failed(source: &str, why: &str) -> Reply {
     Reply::Called(Err(CallFailure::new(kind, message)))
 }
 
+/// The answer to a call of a session actor that a reset has ended.
+pub(crate) fn retired(source: &str) -> Reply {
+    failed(source, "[js:retired]")
+}
+
 impl<C> Carried<C> {
     pub fn new(starts: Result<Starts, String>, starts_seen: CarrierStarts) -> Self {
         #[cfg(not(debug_assertions))]
@@ -656,7 +661,10 @@ fn compile_module(
         return Ok(Module::Process);
     }
     let settings = map.app_settings()?;
-    let reason = if settings.is_empty() {
+    let actor = actor(map);
+    let reason = if !actor.is_empty() {
+        "with dataActor".into()
+    } else if settings.is_empty() {
         let source =
             std::fs::read_to_string(app.join("app.ts")).map_err(|e| format!("read app.ts: {e}"))?;
         match compile_app_entry(&source).map_err(|e| format!("compile app.ts: {e}"))? {
@@ -689,9 +697,16 @@ fn compile_module(
         settings,
         api_bases: map.api_bases(),
         secrets,
+        actor: &actor,
     })
     .map_err(|e| format!("compile app.ts {reason}: {e}"))?;
     Ok(Module::TypeScript(bytes))
+}
+
+/// The sources that `dataActor` names.
+fn actor(map: &contract::SourceMap) -> Vec<String> {
+    map.admitted_manifest()
+        .map_or_else(Vec::new, |(manifest, _)| manifest.data_actor())
 }
 
 /// Every name a `{secret:name}` header of the plan's requests uses.
@@ -755,7 +770,8 @@ impl crate::startup::SuiteBuild {
         if matches!(mode, CompileMode::Authored | CompileMode::Development) {
             if let Module::TypeScript(bytes) = module {
                 let script = script(plan, bytes, faults)?;
-                let run = |hear| Running::Script(crate::scripts::Scripts::new(script, hear));
+                let actor = actor(map);
+                let run = |hear| Running::Script(crate::scripts::Scripts::new(script, actor, hear));
                 return Ok(Some(inline_carrier(run, tell)));
             }
         }
@@ -901,6 +917,10 @@ pub(crate) fn ask<E: crate::Carries + crate::Resolved + crate::Provenance>(
                     let why = "no app carrier is configured; start the session with the app's data carrier";
                     return vec![(capability, failed(&asked.source, why))];
                 };
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                if (carrier.scripts()).is_some_and(|scripts| scripts.shares(&asked.source)) {
+                    state.ask_actor(asked.ticket, &asked.source);
+                }
                 *key += 1;
                 let ready = carrier.ask(*key, capability, asked.issued, asked.source, asked.args);
                 if let Some((_, ticket)) = carrier.withheld.take() {

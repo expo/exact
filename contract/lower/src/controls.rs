@@ -1072,13 +1072,12 @@ impl Lowerer<'_> {
             );
         }
         if let Some(a) = attrs.iter().find(|a| a.name == "-exact-sizing-titles") {
-            let mut children = children.iter();
-            if faces.iter().any(|face| *face != (1, 0))
-                || !children.all(crate::buttons::plain_caption)
+            let mut captions = children.iter().filter(|child| !fixed_symbol(child));
+            if faces.iter().any(|face| face.0 != 1) || !captions.all(crate::buttons::plain_caption)
             {
                 return err(
                     "lower-button-style-attr",
-                    "`-exact-sizing-titles` names the other titles of a button that shows one `text`, itself or in an `if`, and no `image`",
+                    "`-exact-sizing-titles` names the other titles of a button that shows one `text`, itself or in an `if`, and at most one symbol that stays the same: an `image` outside every `if`, with one literal source",
                     a.span,
                 );
             }
@@ -1194,6 +1193,12 @@ fn badges(nodes: &[contract_syntax::Node]) -> usize {
             node => usize::from(is_badge(node)),
         })
         .sum()
+}
+
+/// Whether a child of a button is a symbol that stands beside every title.
+pub(crate) fn fixed_symbol(node: &contract_syntax::Node) -> bool {
+    matches!(node, contract_syntax::Node::Element { tag, positional, .. }
+        if tag == "image" && matches!(positional[..], [Expr::Str(..)]))
 }
 
 /// Every face a native button's children can show, as (texts, images),

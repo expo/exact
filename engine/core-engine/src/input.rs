@@ -1137,7 +1137,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Verdict::Dropped;
                 };
                 let entered = kind == NativeEvent::HoverEnter;
-                self.deliver_action(id, event_kind, Some(Value::Bool(entered)), writes)
+                match gesture_commit::hover_args(entered, value) {
+                    Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
+                    None => Verdict::AppRefused,
+                }
             }
             NativeEvent::ReorderDrop => self.dispatch_native_reorder_drop(target, value, writes),
             // Only the gesture parser admits the remaining native records.

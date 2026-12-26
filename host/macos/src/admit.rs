@@ -7,7 +7,7 @@ use crate::{build::select_for_plan, MacosAppConfig};
 pub use exact_apple_tool::admit::format_refusal_guidance;
 use exact_apple_tool::build::{account_origin, clipboard::clipboard_writer, native_views::local};
 use exact_apple_tool::{reject_if, selection};
-use exact_core_plan::AdmissionSite;
+use exact_core_plan::{hosts_spinbutton, AdmissionSite};
 use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -113,6 +113,7 @@ pub(super) fn plan_refusals(
 ) -> (Vec<MacosAdmissionRefusal>, bool) {
     use exact_apple_tool::admit::{
         date_time_picker_supported, inactive_site, last_prop, unkept_step, DATE_TIME_REPAIR,
+        SPINBUTTON_REPAIR,
     };
     use exact_core_plan::native_tables::{literal_string, unsupported_field_type};
     use exact_scene::{Host, Role};
@@ -218,8 +219,15 @@ pub(super) fn plan_refusals(
             continue;
         };
         let repair = "Choose a role presented by AppKit in scene/tables/scene.json.";
-        let role = native.map(exact_scene::Kind::role);
+        let role = native
+            .map(exact_scene::Kind::role)
+            .or_else(|| hosts_spinbutton(plan, &node).then_some(Role::Spinbutton));
         let check = |word: &str| match Role::authored(word) {
+            Ok(Some(Role::Spinbutton)) if role != Some(Role::Spinbutton) => refuse(
+                "host.macos.unpresented-role.spinbutton".into(),
+                "AppKit cannot adjust this `role=\"spinbutton\"`.".into(),
+                SPINBUTTON_REPAIR,
+            ),
             Ok(Some(r)) if !r.presented(Host::Appkit) && role != Some(r) => refuse(
                 format!("host.macos.unpresented-role.{}", r.name()),
                 format!("AppKit cannot present role={:?}", r.name()),

@@ -528,7 +528,7 @@ impl Deref for ConstantDerives {
 }
 
 impl Facts {
-    pub(crate) fn worker(&self) -> impl Fn() -> Self + Copy + Send + '_ {
+    pub(crate) fn worker(&self) -> impl Fn() -> Self + Send + Sync + use<> {
         crate::route_documents::worker_inputs!(
             self,
             replies,

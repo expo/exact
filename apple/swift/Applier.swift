@@ -889,28 +889,7 @@ final class SessionView: UIView {
     finishHatchDispose(self) { $0.disposeTail() }
   }
   private func disposeTail() {
-    closeDeliveryHost(self)
-    closeRowRasterHost(self)
-    closeWorkerHost(self)
-    closeHapticCommands(self)
-    closeContextClick(self)
-    closeClipboardWriter(self)
-    closeSounds(self)
-    closeScreenRequests(self)
-    closeFoldHost(self)
-    disposeVideoViews(self)
-    disposeNativeViews(self)
-    closeMaterialHost(self)
-    closeBoxShadowHost(self)
-    closeTransformHost(self)
-    closeScrollEdgeHost(self)
-    closeRefreshHost(self)
-    closeMotionHost(self)
-    closeArrangements(self)
-    closeTabBarHost(self)
-    closeCustomFontsHook(self)
-    closeIbexCarrierHost(self)
-    closeImageLoadHost(self)
+    closeLinkedHosts(self)
     #if FIELD
       for case (let id, let input as TextInputView) in views {
         input.textInputRetireDelegate()
@@ -1198,34 +1177,27 @@ private func prepareDeliveryHost(_: some UIView) {}
 
 private func loadDeliveryPlan(_: some UIView) -> Data? { nil }
 
-private func closeDeliveryHost(_: some UIView) {}
+/// `Moments.swift` has the functions of this kind for what an app links.
+private func closeLinkedHosts(_: some UIView) {}
 
 private func closeAuthHost(_: some UIView) {}
 
 private func closeIntersections(_: some UIView) {}
-private func closeRowRasterHost(_: some UIView) {}
 private func buttonOpening(_: some UIView, _ open: Bool) -> Bool { open }
 private func prepareButtonMetrics(_: some UIView, _: UnsafeMutableRawPointer, _: Bool) throws {}
 private func refreshButtonMetrics(_: some UIView) {}
 private func refreshRowRasterTraits(_: some UIView) {}
 private func attachWorkerHost(_: some UIView, _: UnsafeMutableRawPointer) {}
-private func closeWorkerHost(_: some UIView) {}
-private func closeHapticCommands(_: some UIView) {}
-private func closeSounds(_: some UIView) {}
-private func closeContextClick(_: some UIView) {}
 private func updateHapticWindow(_: some UIView) {}
-private func closeFoldHost(_: some UIView) {}
 private func hasMeasuredDialog(_: some UIView) -> Bool { false }
 typealias SceneAckHandler = (CFRunLoopObserver?, CFRunLoopActivity) -> Void
 func setViewportAck(_: some UIView, _: SceneAckHandler?) {}
 private func disposeAccess(_: some UIView) {}
-private func disposeVideoViews(_: some UIView) {}
 private func beginHatchDispose(_: some UIView) -> Bool { true }
 private func releaseHatchSession(_: some UIView, _ raw: UnsafeMutableRawPointer) {
   exact_session_free(raw)
 }
 private func finishHatchDispose<T: UIView>(_ v: T, _ tail: (T) -> Void) { tail(v) }
-private func disposeNativeViews(_: some UIView) {}
 private func hatchFace(_: some UIView, _: UInt32, replacing _: UIView? = nil) {}
 private func scheduleHatchAppearanceRefresh(_: some UIView) {}
 private func flushHatchAppearanceRefresh(_: some UIView) {}
@@ -1264,32 +1236,19 @@ private func flushHatchAppearanceRefresh(_: some UIView) {}
     host.updateHover(field, node)
   }
 #endif
-private func closeMaterialHost(_: some UIView) {}
-private func closeBoxShadowHost(_: some UIView) {}
 @inline(__always) func syncBoxShadowTransformHook<T: UIView>(
   _: T, _: UInt32, _: CATransform3D
 ) {}
-private func closeTransformHost(_: some UIView) {}
 private func inspectorAutomation(
   _: some UIView, _ content: [Any], container _: @MainActor (NSObject) -> UIView?
 ) -> [Any] { content }
-private func closeScrollEdgeHost(_: some UIView) {}
 private func enableListPlacement<T>(_: T) {}
-private func closeRefreshHost(_: some UIView) {}
-private func closeMotionHost(_: some UIView) {}
-private func closeArrangements(_: some UIView) {}
 @inline(__always) func settleBarSelection<T: UIView>(_: T, _: Bool) {}
-private func closeTabBarHost(_: some UIView) {}
 private func attachTabBarControllerHook(_: some UIView, _: UIViewController) {}
 private func prepareCustomFontsHook(_: some UIView) {}
-private func closeCustomFontsHook(_: some UIView) {}
 private func pumpIbexCarrier(_: some UIView) -> Bool { false }
-private func closeIbexCarrierHost(_: some UIView) {}
 private func usesOwnerViewport(_: some UIView) -> Bool { false }
-private func closeImageLoadHost(_: some UIView) {}
 
-private func closeClipboardWriter(_: some UIView) {}
-@MainActor private func closeScreenRequests(_: some UIView) {}
 @MainActor private func updateScreenWindow(_: some UIView) {}
 private func refreshMountedOwners(_: some UIView) {}
 @MainActor private func isFixedCoverViewport(_: some UIView) -> Bool { false }

@@ -138,7 +138,7 @@ extension SessionView {
     if resting, appDefersRestingPointer(hit) { return }
     if let motion { pointerInput.moved(self, motion, hit) }
     interest.update(self, hit, keyboard: false)
-    updateHover(hit)
+    updateHover(hit, windowPoint)
     let handle = blockHover.move(hit, windowPoint)
     if let cursor = handle ?? pointerInput.cursor(hit) ?? macRouteDividerCursor(hit) {
       currentCursor = cursor
@@ -185,7 +185,7 @@ extension SessionView {
       activePointerRoot(in: sender) != nil, tracksPointer(event)
     {
       clearAppPointedPopover(self)
-      updateHover(contentHit(at: event.locationInWindow))
+      updateHover(contentHit(at: event.locationInWindow), event.locationInWindow)
     }
     return handled
   }
@@ -259,14 +259,18 @@ extension SessionView {
     super.keyUp(with: event)
   }
 
+  func keyListener(_ id: UInt32, in snapshot: Snapshot, modalOpen: Bool) -> ExactSceneNode? {
+    guard let node = snapshot.node(id),
+      node.flags & (SceneFlag.fieldKey | SceneFlag.disabled) == SceneFlag.fieldKey,
+      !snapshot.inert(id), !modalOpen || isInsideOpenAppDialog(self, id, snapshot)
+    else { return nil }
+    return node
+  }
+
   private func keyListener(in snapshot: Snapshot, modalOpen: Bool) -> ExactSceneNode? {
     guard !keyListeners.order.isEmpty else { return nil }
     func eligible(_ id: UInt32) -> ExactSceneNode? {
-      guard let node = snapshot.node(id),
-        node.flags & (SceneFlag.fieldKey | SceneFlag.disabled) == SceneFlag.fieldKey,
-        !snapshot.inert(id), !modalOpen || isInsideOpenAppDialog(self, id, snapshot)
-      else { return nil }
-      return node
+      keyListener(id, in: snapshot, modalOpen: modalOpen)
     }
     // Native superviews skip unpainted groups. Resolve focus once, then follow the scene.
     var current = activeFocusedMacNodeId()

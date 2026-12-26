@@ -275,7 +275,7 @@ impl Host {
             material => "apple/glass/GlassHost.swift",
             box_shadow => "apple/shadow/BoxShadowHost.swift",
             transform => "apple/transform/TransformHost.swift",
-            hover => "apple/swift/Hover.swift with HOVER",
+            hover => "apple/hover/Hover.swift with HOVER",
             visual_effects => "apple/swift/NativeAppearance.swift with VISUAL_STYLE",
             test_identifiers => "apple/accessibility/TestIdentifiers.swift with TEST_IDENTIFIERS",
             scene_content => "the SceneContent view of apple/swift/App.swift",
@@ -372,9 +372,13 @@ impl Host {
 
         let submit = selection::field_submit(plan);
         let separator = selection::separator_keys(plan);
-        files.swift(separator, "swift/Separator");
-        files.swift(selection::key_box(plan), "keyboard/KeySurface");
-        files.focus(selection::key_box(plan));
+        files.swift(separator, "accessibility/Separator");
+        let key_surface = selection::key_box(plan);
+        files.swift(key_surface, "keyboard/KeySurface");
+        files.focus(key_surface);
+        if separator {
+            *swift += selection::separator_base(key_surface);
+        }
         let disclosures = selection::disclosures(plan);
         files.swift(disclosures, "swift/Disclosure");
         files.swift(disclosures && hooks.field, "swift/HiddenEditor");

@@ -177,3 +177,45 @@ fn a_host_measures_the_room_in_front_of_the_text() {
     platform.unwrapped("", font, i32::MAX).unwrap();
     assert_eq!(*seen.borrow(), ["a ", "\u{FDD0}2.5 4\u{FDD0}b", ""]);
 }
+
+#[test]
+fn an_image_in_a_paragraph_has_its_width_in_front_of_a_word_joiner() {
+    let (mut s, root, _) = paragraph(&[]);
+    let empty = StyleSite::new(StyleIr::compile(&[]).unwrap());
+    let image = s
+        .turn(|t| {
+            let space = Constraints::default();
+            let image = t.layout_node("", Some(root), LayoutKind::Image, space, empty)?;
+            for (side, points) in [(P::WIDTH, 12), (P::HEIGHT, 10)] {
+                let length = StyleOperand::Value(V::Length(points * 64));
+                t.set_style_value(image, side, Some(length))?;
+            }
+            Ok(image)
+        })
+        .unwrap();
+    let runs = |s: &CoreSession| {
+        let mut runs = Runs::default();
+        s.layout
+            .collect_descendant_runs(root, 0, &mut runs)
+            .unwrap();
+        runs.list
+            .into_iter()
+            .map(|r| (r.text, r.room))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(runs(&s).last().unwrap(), &("\u{2060}".into(), [12., 0.]));
+    let row = s.layout.row(image).unwrap();
+    let padding = row
+        .extended(None, Default::default())
+        .unwrap()
+        .bounds
+        .padding;
+    assert_eq!(padding, [10 * 64, 0, 12 * 64, 12 * 64]);
+    // The paragraph measures again when the image changes.
+    let wide = Some(StyleOperand::Value(V::Length(20 * 64)));
+    s.turn(|t| t.set_style_value(image, P::WIDTH, wide))
+        .unwrap();
+    assert_eq!(runs(&s).last().unwrap().1, [20., 0.]);
+    s.turn(|t| t.remove(image)).unwrap();
+    assert_eq!(runs(&s).last().unwrap().0, "e");
+}
