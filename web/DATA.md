@@ -301,7 +301,7 @@ for entry in reply.entries key=entry.id:
       text entry.text
 ```
 
-Use a stable row field as the key. The reader formats only the selected text, so a user message like `**hello**` stays literal. Moving a reply preserves its formatting without parsing it again.
+Use a stable row field as the key. The reader formats only the selected text, so a user message like `**hello**` stays literal. Moving a reply preserves its formatting without parsing it again. Headings, lists and quotations are the same elements as in [fixed Markdown](ELEMENTS-AND-STYLES.md), so list items hang and nest while a reply arrives.
 
 A row can use a `column` or `row` with numeric `gap` and `padding`. Keep a single Markdown binding across all branches. Beside it or in either arm of a row condition, you can show plain text from a literal or row field, offer a button or list files. For example, a change card can use these children in the `else` arm when the app tracks a selected ID and each entry carries a list of files.
 
@@ -422,6 +422,15 @@ Each shortcut or menu action swaps the block containing the caret or selection w
 On iOS and macOS every `format` command edits the native text area, and VoiceOver hears which block a move passed or why nothing moved. On iOS a result longer than `maxlength` leaves the field unchanged. With `-exact-block-handles=true`, VoiceOver offers both moves as actions, and the menu of the text has a Move Block submenu. macOS also shows the handle at the left of the text, with the same menu and drag as on the web. It keeps 28 points free for it. If the field has `field-sizing="content"`, set that padding yourself. iOS shows no handle.
 
 Set `"web_styled_markdown": true` to hide Markdown syntax in fields mounted on the client. Each field uses the reader's styles, keeps Markdown in its value and reports source offsets. Undo and redo stay with that field and reset when a new value replaces the draft. Server-rendered fields and browsers without plaintext editing support retain a native textarea.
+
+List items hang and nest in this field. It dims each paragraph of a quotation beside a bar for each level, strikes through a done task, shades fenced code and draws a divider as a line. Each paragraph is an element with these attributes, which a style sheet on the page can select:
+
+- `data-exact-line` names the kind: `body`, `h1` to `h6`, `bullet`, `ordered`, `task`, `done`, `rule`, `fence`, `code`, `footnote`, `table`, `embed`, `image` or `video`. A blank line has none.
+- `data-exact-level` is the level of a list item, from 1.
+- `data-exact-quote` is the number of quotations around the paragraph.
+- `data-exact-marker` is on the bullet, box or number inside a list item.
+
+The default rules are in a cascade layer, so any rule outside a layer overrides them. For example, `[data-exact-line=code]{background:none}` removes the shading.
 
 A styled field with `maxlength` refuses an edit, `format` or `setRangeText` command that leaves the source above the limit, counted in UTF-16 code units, unless the result is shorter. A draft saved above the limit therefore accepts only edits or commands that shorten it, while undo and redo can still restore a saved state above the limit. In a native Markdown textarea, a `format` or `setRangeText` command whose result exceeds `maxlength` leaves the field unchanged, even when the result is shorter than the current draft. A refused `format` or `setRangeText` command does not move focus in either field.
 

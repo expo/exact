@@ -132,6 +132,8 @@ pub(crate) fn live_node_markup(
     census: &mut crate::census::Census,
 ) -> Result<Option<crate::markup::Content>, String> {
     if plan.facts.replies.sites.contains(&id) {
+        // The reader in the browser can draw any marker.
+        census.layout_defaults.markdown.inside = true;
         return Ok(None);
     }
     match crate::markup::content(plan, id) {

@@ -447,7 +447,7 @@ async function textPage(source,run,{app={},dev=false,head='',path='',touch=false
 
 // Labels in text that is known at build time and in text that changes in the page. A page with an
 // editor uses another reader module.
-const said='Ask [Ann](ref:1) about\\n\\n- [the plan](page:2)\\n- **[Bo](ref:3)** @cy now';
+const said='Ask [Ann](ref:1) about\\n\\n- [the plan](page:2)\\n- **[Bo](ref:3)** @cy now\\n\\n> by [Di](ref:4)';
 const faces=[look('[Ann](ref:1)',{label:'Ann Lee',title:'Colleague',color:'rgb(1, 2, 3)',backgroundColor:'rgb(4, 5, 6)'}),
   look('[Bo](ref:3)',{ariaLabel:'Bo Berg',color:'light-dark(currentColor, red)',backgroundColor:'inherit'}),
   look('@cy',{label:'Cy',color:'ocean',backgroundColor:'light-dark(rgb(7, 8, 9), black)'})].join(', ');
@@ -469,7 +469,7 @@ ${editor?'      textarea aria-label="Draft" markup="markdown" value="x"':''}
 `,async(page,opened)=>{
   // Only an editor and a preview column read where a piece of the text comes from.
   const served=await page.request.get(page.url());
-  expect((await served.text()).includes('readerRanges')).toBe(editor);
+  expect((await served.text()).includes('function leaves(')).toBe(editor);
   if(live)await page.getByText('Load').click();
   const text=page.getByTestId('said'),ann=text.getByRole('button',{name:'Ann Lee',exact:true});
   await ann.waitFor();
@@ -477,7 +477,7 @@ ${editor?'      textarea aria-label="Draft" markup="markdown" value="x"':''}
     globalThis.rows=[];
     for(const type of ['click','keydown'])n.addEventListener(type,e=>rows.push(e.key??type));
   });
-  expect(await text.locator('[data-exact-atom]').allTextContents()).toEqual(['Ann Lee','the plan','Bo','Cy']);
+  expect(await text.locator('[data-exact-atom]').allTextContents()).toEqual(['Ann Lee','the plan','Bo','Cy','Di']);
   expect(await ann.evaluate(n=>[n.title,getComputedStyle(n).color,getComputedStyle(n).backgroundColor]))
     .toEqual(['Colleague','rgb(1, 2, 3)','rgb(4, 5, 6)']);
   expect(await text.getByRole('button',{name:'Bo Berg'}).evaluate(n=>getComputedStyle(n).fontWeight)).toBe('700');
@@ -485,7 +485,11 @@ ${editor?'      textarea aria-label="Draft" markup="markdown" value="x"':''}
   expect(await text.getByText('Cy',{exact:true}).evaluate(n=>[getComputedStyle(n).color,getComputedStyle(n).backgroundColor]))
     .toEqual(['rgb(18, 52, 86)','rgb(7, 8, 9)']);
   expect(await text.getByRole('button',{name:'Bo Berg'}).evaluate(n=>[n.style.color,n.style.backgroundColor])).toEqual(['','']);
-  if(!live)expect(await text.getByRole('listitem').count()).toBe(2);
+  expect(await text.getByRole('listitem').count()).toBe(2);
+  // The words of a quotation are dimmed. A label in it is not, as a link is not.
+  const quotation=text.locator('blockquote');
+  expect(await Promise.all([quotation.getByText('by'),quotation.getByRole('button',{name:'Di'})]
+    .map(part=>part.evaluate(n=>getComputedStyle(n).opacity)))).toEqual(['0.62','1']);
 
   await ann.click({modifiers:['Shift']});
   await opened('person|[Ann](ref:1)|ref:1|4|16|true');

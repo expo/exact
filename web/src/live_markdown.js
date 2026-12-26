@@ -48,7 +48,7 @@ function patchMarkdown(node,{text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*at
     node.title=caption;node.textContent=caption;
     return;
   }/*}else{*//*}editor*//*ranges{*/
-  /*mapped{*/if(mapped)/*}else{*//*}mapped*/node._ranges=children&&readerRanges(children,[]);/*}else{*//*}ranges*/
+  /*mapped{*/if(mapped)/*}else{*//*}mapped*/node._ranges=children&&leaves(children).map(({text,range})=>[text.length,...range]);/*}else{*//*}ranges*/
   if(children){
     if(!node.firstElementChild)node.textContent='';
     patch(node,children);/*preview{*/
@@ -70,21 +70,16 @@ function patchMarkdown(node,{text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*at
     return row.text??readerCaption(row.children);
   }).join('');
 }/*}else{*//*}editor*//*ranges{*/
-function readerRanges(rows,ranges){
-  for(const row of rows){
-    if(row.children)readerRanges(row.children,ranges);
-    else ranges.push([row.text.length,...row.range]);
-  }
-  return ranges;
-}/*}else{*//*}ranges*//*editor{*/
+function leaves(rows){return rows.flatMap(row=>row.children?leaves(row.children):[row])}/*}else{*//*}ranges*//*editor{*/
 function tablePieces(text,key,links,parts/*atoms{*/,atoms/*}else{*//*}atoms*/){
   let pos=0,count=0;
   const next=()=>{const n=parts.getUint32(pos,true);pos+=4;return n};
   function piece(){
     const a=next(),b=next(),source=text.slice(a,b),id='p'+pos+'-'+key;
     const runs=liveMarkdown(source,id,links/*atoms{*/,false,atoms,a/*}else{*//*}atoms*/)??[{tag:'span',key:id,attrs:{},text:source,range:[0,b-a]}];
-    count+=Math.max(1,runs.length);
-    for(const run of runs)run.range=run.range.map(n=>n+a);
+    const texts=leaves(runs);
+    count+=Math.max(1,texts.length);
+    for(const run of texts)run.range=run.range.map(n=>n+a);
     return runs;
   }
   const box=(tag,children,attrs={})=>({tag,children,attrs,key:tag+pos+'-'+key});
@@ -154,21 +149,36 @@ function atomTables(text,kinds,faces,press){
     const start=reader.parse(/*mapped{*/mapped/*}else{*//*editor{*/links/*}else{*//*atoms{*/0/*}else{*//*}atoms*//*}editor*//*}mapped*//*atoms{*/,split,keys,atoms?.[2]?base:-1/*}else{*//*}atoms*/);
     if(start){
       const view=new DataView(reader.memory.buffer,start,reader.size());
-      const decode=new TextDecoder(),children=[];
+      const decode=new TextDecoder(),open=[];
+      let children=[],parent=key;
       for(let pos=0;pos<view.byteLength;){
-        const flags=view.getUint8(pos),weight=view.getUint16(pos+1,true);
+        const flags=view.getUint8(pos);
+        if(flags===129){
+          [children,parent]=open.pop();pos++;
+          continue;
+        }
+        if(flags===128){
+          const size=view.getUint32(pos+1,true);
+          const [tag,attrs]=JSON.parse(decode.decode(new Uint8Array(view.buffer,start+pos+5,size)));
+          // A patch keeps an attribute that a row no longer has. Only a number and a style can go.
+          const row={tag,attrs:{style:'',...attrs},children:[],key:'m'+tag+(attrs.value?'v':'')+children.length+'-'+parent};
+          children.push(row);open.push([children,parent]);
+          ({children,key:parent}=row);pos+=5+size;
+          continue;
+        }
+        const weight=view.getUint16(pos+1,true);
         const scale=view.getFloat32(pos+3,true),len=view.getUint32(pos+7,true);
         pos+=11;
         /*ranges{*//*mapped{*/let range;if(mapped){/*}else{*//*}mapped*/const a=view.getInt32(pos,true),b=view.getInt32(pos+4,true);
         pos+=8;/*mapped{*/range=a<0?[]:[a,b];}/*}else{*//*}mapped*//*}else{*//*}ranges*//*editor{*/
         let link;
-        if(links===2){
+        if(links>1){
           const size=view.getUint32(pos,true);pos+=4;
           if(size)link=markdownLink(decode.decode(new Uint8Array(view.buffer,start+pos,size)));
           pos+=size;
         }/*}else{*//*}editor*//*atoms{*/
         let atom;
-        if(flags&8){
+        if(flags&16){
           const size=view.getUint32(pos,true);pos+=4;
           atom=JSON.parse(decode.decode(new Uint8Array(view.buffer,start+pos,size)));
           pos+=size;
@@ -179,12 +189,13 @@ function atomTables(text,kinds,faces,press){
         if(flags&1)style+='font-style:italic;';
         if(flags&2)style+='font-family:monospace;';
         if(flags&4)style+='text-decoration:line-through;';
+        if(flags&8)style+='opacity:.62;';
         /*atoms{*/// A patch sets attributes and removes none, so a label with others is another element.
         let shape='';
         if(atom){
           atom.style=style+atom.style;
           shape='p'+['role','aria-label','title','dir'].map(name=>+(name in atom)).join('');
-        }/*}else{*//*}atoms*/children.push({tag:/*editor{*/link?'a':/*}else{*//*}editor*/'span',key:'m'+/*editor{*/(link?'a':'')+/*}else{*//*}editor*//*atoms{*/shape+/*}else{*//*}atoms*/children.length+'-'+key,attrs:{style/*editor{*/,...link/*}else{*//*}editor*//*atoms{*/,...atom/*}else{*//*}atoms*/},
+        }/*}else{*//*}atoms*/children.push({tag:/*editor{*/link?'a':/*}else{*//*}editor*/'span',key:'m'+/*editor{*/(link?'a':'')+/*}else{*//*}editor*//*atoms{*/shape+/*}else{*//*}atoms*/children.length+'-'+parent,attrs:{style/*editor{*/,...link/*}else{*//*}editor*//*atoms{*/,...atom/*}else{*//*}atoms*/},
           /*editor{*/range:a<0?[]:[a,b],/*}else{*//*}editor*//*mapped{*/range,/*}else{*//*}mapped*/text:decode.decode(new Uint8Array(view.buffer,start+pos,len))});
         pos+=len;
       }
