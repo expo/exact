@@ -649,7 +649,8 @@ export { session };"#;
     assert_eq!(actor.take_replies(), [(fresh, ok)]);
 }
 
-/// Answers with the last part of the path, or with as many bytes as it says.
+/// Answers with the last part of the path, or with as many bytes as it says. Below `/cookies/`
+/// it adds 200 cookies.
 struct Echo;
 
 impl HttpTransport for Echo {
@@ -667,9 +668,15 @@ impl HttpTransport for Echo {
             Some(length) => vec![b'x'; length.parse().unwrap()],
             None => name.into(),
         };
+        let cookie = ("set-cookie".to_owned(), "c".repeat(200));
+        let cookies = if req.url.contains("/cookies/") {
+            200
+        } else {
+            0
+        };
         Ok(HttpResponse {
             status: 200,
-            headers: vec![],
+            headers: vec![cookie; cookies],
             body: Box::new(std::io::Cursor::new(body)),
         })
     }
@@ -790,12 +797,12 @@ fn an_actor_reply_that_does_not_fit_beside_another_fails_alone() {
     };
     let answers = |all: [&str; 3]| all.map(|s| Reply::Called(Ok(Value::str(s).to_bytes())));
     let kept = run(["bytes-2500000", "bytes-2400000", "small"]);
-    let expected = answers([
+    let one_refused = answers([
         "bytes-2500000:2500000x",
         "RangeError: response exceeds VM heap headroom",
         "small:5s",
     ]);
-    assert_eq!(kept.collect::<Vec<_>>(), expected);
+    assert_eq!(kept.collect::<Vec<_>>(), one_refused);
     // The module drops these bodies, so the second has room once the first is reclaimed.
     let dropped = run(["a/bytes-2500000", "b/bytes-2400000", "small"]);
     let expected = answers([
@@ -804,4 +811,25 @@ fn an_actor_reply_that_does_not_fit_beside_another_fails_alone() {
         "small:5s",
     ]);
     assert_eq!(dropped.collect::<Vec<_>>(), expected);
+    // Near the limit there can be room for the body but not for the objects around it.
+    let [_, too_large, _] = one_refused;
+    for path in ["bytes", "cookies/bytes"] {
+        let beside = |size: usize| -> Vec<_> {
+            run(["bytes-2500000", &format!("{path}-{size}"), "small"]).collect()
+        };
+        let (mut fits, mut refused) = (1_000_000, 2_000_000);
+        while refused - fits > 1 {
+            let size = (fits + refused) / 2;
+            if beside(size)[1] == too_large {
+                refused = size;
+            } else {
+                fits = size;
+            }
+        }
+        for size in (fits - 4096..=fits).step_by(32) {
+            let answers = beside(size);
+            let alive = |reply: &Reply| matches!(reply, Reply::Called(Ok(_)));
+            assert!(answers.iter().all(alive), "{size} of {fits}: {answers:?}");
+        }
+    }
 }

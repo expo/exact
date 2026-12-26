@@ -3,7 +3,7 @@ use super::script_http_tests::{reported_of, reported_with, HTTP};
 use super::{request, Dir};
 
 const MANIFEST: &str = r#"{"app":{"id":"dev.exact.notes","name":"Notes"},
-  "dataActor":{"scope":"session-reset","sources":["addNote","notes","session","both","many"]}}"#;
+  "dataActor":{"scope":"session-reset","sources":["addNote","notes","session","both","half","joined","many"]}}"#;
 
 const APP: &str = r#"routes nav:
   home "/" Home
@@ -30,6 +30,10 @@ component App:
     send other = session("follow")
   action pair:
     send token = both("one", "two")
+  action second:
+    send other = half()
+  action shared:
+    send other = joined()
   action nine:
     send token = many()
   action leave:
@@ -50,6 +54,8 @@ component App:
       button("Crash", press=crash, testId="crash")
       button("Follow", press=follow, testId="follow")
       button("Pair", press=pair, testId="pair")
+      button("Second", press=second, testId="second")
+      button("Shared", press=shared, testId="shared")
       button("Nine", press=nine, testId="nine")
       button("Load", press=load, testId="load")
       button("Leave", press=leave, testId="leave")
@@ -91,10 +97,17 @@ async function session(who) {
   return who + token;
 }
 const status = async (path) => (await fetch(url + path, {})).status;
-async function both(a, b) {
-  const all = await Promise.all([status("/" + a), status("/" + b)]);
+let pair, last;
+async function pairs(a, b) {
+  const all = await Promise.all([status("/" + a), (last = status("/" + b))]);
   if (all.includes(500)) throw new Error("not both");
   return all.join("/");
+}
+function both(a, b) { return (pair = pairs(a, b)); }
+function joined() { return pair; }
+async function half() {
+  await last;
+  throw new Error("a fault of the app");
 }
 async function many() {
   const all = [];
@@ -104,7 +117,7 @@ async function many() {
 async function plainly() {
   return (await fetch(url + "/plain", {})).status + "/" + store.length;
 }
-export { addNote, notes, session, both, many, plainly };
+export { addNote, notes, session, both, half, joined, many, plainly };
 "#;
 
 fn run(tests: &str) -> Vec<(String, usize, Vec<String>)> {
@@ -491,6 +504,16 @@ test "one of two refused":
   tap "pair"
   expect tree has "failed"
   expect no failures
+test "one of two refused, for two callers":
+  answer fetch "https://api.example.test/one" with 500 "no"
+  answer fetch "https://api.example.test/two" with 200 "ok"
+  defer fetch "https://api.example.test/two"
+  tap "pair"
+  tap "shared"
+  release fetch "https://api.example.test/two"
+  expect tree has "failed"
+  expect tree has "notJoined"
+  expect no failures
 test "a ninth request":
   answer fetch "https://api.example.test/many" with 200 "ok"
   tap "nine"
@@ -511,6 +534,25 @@ test "a reset with two out":
   tap "login"
   expect state token == "a200/1"
 "#,
-        4,
+        5,
     );
+}
+
+#[test]
+fn a_refused_request_excuses_no_call_that_waited_for_another() {
+    let rows = run(r#"test "a fault after the second reply":
+  answer fetch "https://api.example.test/one" with 500 "no"
+  answer fetch "https://api.example.test/two" with 200 "ok"
+  defer fetch "https://api.example.test/two"
+  tap "pair"
+  tap "second"
+  release fetch "https://api.example.test/two"
+  expect tree has "failed"
+  expect tree has "notJoined"
+  expect no failures
+"#);
+    let [failure] = rows[0].2.as_slice() else {
+        panic!("{rows:?}");
+    };
+    assert!(failure.contains("a fault of the app"), "{failure}");
 }

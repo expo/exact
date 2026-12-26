@@ -15,6 +15,9 @@ use std::sync::{Arc, Mutex};
 /// The requests that one actor can have out.
 const LIMIT: usize = 8;
 
+/// The heap that the objects around a body need, and a little for the code that reads it.
+const AROUND_A_BODY: usize = 16 * 1024;
+
 type ResultBytes = Result<HttpResponse, CarrierError>;
 type SendRequest = Box<dyn FnOnce(Arc<dyn HttpTransport>) -> ResultBytes + Send>;
 
@@ -69,8 +72,10 @@ impl Exchanges {
 /// Several replies can each fit the memory that was free when their requests left, but not all
 /// of them. Refuse one that no longer fits, because running out of memory ends the actor.
 fn fitting(vm: &mut Vm, response: HttpResponse) -> ResultBytes {
-    let headers = response.headers.iter();
-    let size = response.body.len() + headers.map(|(k, v)| k.len() + v.len()).sum::<usize>();
+    // A character can take two bytes, and a cookie is kept twice.
+    let header = |(name, value): &(String, String)| 64 + name.len() + 4 * value.len();
+    let headers: usize = response.headers.iter().map(header).sum();
+    let size = AROUND_A_BODY + headers + response.body.len();
     if size > http_headroom(vm) {
         let _ = vm.collect_major();
     }

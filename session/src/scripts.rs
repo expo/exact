@@ -302,6 +302,14 @@ struct Cause {
     any_refused: Arc<AtomicBool>,
 }
 
+/// The error that a call of the actor threw, without the name of its source.
+fn thrown(reply: &Reply) -> Option<&str> {
+    let Reply::Called(Err(failure)) = reply else {
+        return None;
+    };
+    failure.message.split_once(": ").map(|(_, error)| error)
+}
+
 /// The session actor as the engine's thread sees it.
 #[derive(Default)]
 struct Session {
@@ -435,12 +443,21 @@ impl Scripts {
         faults: Option<&Faults>,
     ) {
         let reset = matches!(input, Input::Reset);
-        let refused = cause.as_ref().is_some_and(|cause| {
-            (cause.any_refused).fetch_or(cause.refused, Relaxed) || cause.refused
-        });
         let turn = self.script.turn(input);
+        // The call that sent these requests can throw for an earlier one of them, and so can the
+        // calls that share its promise.
+        let excused = cause.as_ref().and_then(|cause| {
+            let any = cause.any_refused.fetch_or(cause.refused, Relaxed);
+            let (_, reply) = turn
+                .replies
+                .iter()
+                .find(|(key, _)| *key == cause.call.key)?;
+            thrown(reply).filter(|_| any).map(str::to_owned)
+        });
+        let refused = cause.as_ref().is_some_and(|cause| cause.refused);
         for (key, reply) in turn.replies {
             if let (Some(call), Some(faults)) = (self.actor.calls.get(&key), faults) {
+                let refused = refused || excused.is_some() && thrown(&reply) == excused.as_deref();
                 faults.lock().settled.insert(call.ticket(), refused);
             }
             self.settle(key, reply, faults);
