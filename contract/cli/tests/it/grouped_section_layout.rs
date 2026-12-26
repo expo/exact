@@ -223,7 +223,10 @@ fn a_row_can_require_the_title_and_value_layout() {
             "",
             &format!("list listStyle=\"inset-grouped\"\n  section\n    {row}"),
         )
-        .replace("  view\n", "  action gone\n    on = false\n  view\n");
+        .replace(
+            "  view\n",
+            "  state mode = \"grid\"\n  action gone\n    on = false\n    mode = \"flex\"\n  view\n",
+        );
         (contract::compile(&src), src)
     };
     let pair = "text \"Meaning\"\n      text \"Cat\"";
@@ -284,6 +287,11 @@ fn a_row_can_require_the_title_and_value_layout() {
         ),
         (
             "row requires=\"value-row\" display=(on ? \"grid\" : \"flex\")\n      text \"A\"\n      text \"B\"",
+            "display",
+            "a `display` of its own",
+        ),
+        (
+            "row requires=\"value-row\" display=mode\n      text \"A\"\n      text \"B\"",
             "display",
             "a `display` of its own",
         ),
