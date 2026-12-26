@@ -29,7 +29,7 @@ const contract = (broken, start) => `component App:
       text heard testId="heard"
 `;
 
-let root, server;
+let root, server, failing;
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), 'exact-video-sources-'));
   for (const [name, broken, start] of [['plays', false, 'paused=false'], ['fails', true, 'autoplay=true']]) {
@@ -44,13 +44,12 @@ beforeAll(() => {
     const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', join(app, 'site')]);
     expect(build.exitCode, build.stdout.toString()).toBe(0);
   }
-  server = Bun.serve({
+  [server, failing] = ['plays', 'fails'].map(name => Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     async fetch(request) {
-      const {hostname, pathname} = new URL(request.url);
-      const site = join(root, hostname === 'localhost' ? 'fails' : 'plays', 'site');
-      const file = Bun.file(join(site, pathname === '/' ? 'index.html' : pathname));
+      const {pathname} = new URL(request.url);
+      const file = Bun.file(join(root, name, 'site', pathname === '/' ? 'index.html' : pathname));
       if (!await file.exists()) return new Response('', {status: 404});
       // WebKit plays no film from a server without ranges.
       const range = request.headers.get('range')?.match(/bytes=(\d+)-(\d*)/);
@@ -61,10 +60,11 @@ beforeAll(() => {
         headers: {'content-type': file.type, 'content-range': `bytes ${first}-${last}/${file.size}`},
       });
     },
-  });
-});
+  }));
+}, 60000);
 afterAll(() => {
   server?.stop(true);
+  failing?.stop(true);
   rmSync(root, {recursive: true, force: true});
 });
 
@@ -122,7 +122,7 @@ for (const engine of ['chromium', ...(process.platform === 'darwin' ? ['webkit',
 
   test(`${engine}: a player tells that no source plays, also when the browser knows it before the script runs`, async () => {
     const page = await (await suiteBrowser(engine)).newPage();
-    await page.goto(`http://localhost:${server.port}/`);
+    await page.goto(`http://127.0.0.1:${failing.port}/`);
     await until(async () => await page.getByTestId('heard').textContent() === 'src-not-supported;', 'error');
     await page.close();
   }, 60000);

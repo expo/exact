@@ -197,6 +197,70 @@ fn alert_checkbox_has_a_targeted_plain_dialog_remedy() {
 }
 
 #[test]
+fn only_macos_opens_find_in_a_document() {
+    let source = r#"component App:
+  action search():
+    openFind("chapter")
+  view:
+    column:
+      button "Find" press=search
+      iframe "data:text/html,Hello" id="chapter" sandbox="" height=300
+"#;
+    let files: Files = &[
+        ("app.contract", source.as_bytes()),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#,
+        ),
+    ];
+    let (out, _) = run("exact check macos --strict", files);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    // The web takes no `data:` address.
+    let page = source.replace("data:text/html,Hello", "https://example.org/chapter");
+    let files: Files = &[("app.contract", page.as_bytes()), files[1]];
+    for host in ["web", "ios", "android", "linux", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(out.exit_code, 1, "{host}");
+        let named = out.findings.iter().any(|f| f.message.contains("openFind"));
+        assert!(named, "{host}: {:?}", out.findings);
+    }
+}
+
+#[test]
+fn only_macos_opens_a_document_at_a_place_and_reports_the_next() {
+    let source = r#"component App:
+  state place = 0
+  action moved(left: number, top: number):
+    place = top
+  view:
+    column:
+      text `${place}`
+      iframe "data:text/html,Hello" sandbox="" PLACE height=300
+"#;
+    let manifest = br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#;
+    for (place, word) in [("scrollTop=place", "scrolltop"), ("scroll=moved", "scroll")] {
+        let app = source.replace("PLACE", place);
+        let page = app.replace("data:text/html,Hello", "https://example.org/chapter");
+        let (out, _) = run(
+            "exact check macos --strict",
+            &[("app.contract", app.as_bytes()), ("app.json", manifest)],
+        );
+        assert_eq!(out.exit_code, 0, "{place}: {:?}", out.findings);
+        for host in ["web", "ios", "android", "linux", "windows"] {
+            let (out, _) = run(
+                &format!("exact check {host}"),
+                &[("app.contract", page.as_bytes()), ("app.json", manifest)],
+            );
+            assert_eq!(out.exit_code, 1, "{host}: {place}");
+            // No `iframe` works on iOS yet.
+            let word = if host == "ios" { "iframe" } else { word };
+            let named = |f: &exact_diag::Diagnostic| f.message.to_lowercase().contains(word);
+            assert!(out.findings.iter().any(named), "{host}: {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
 fn frame_sizing_names_the_targets_that_take_it() {
     let source = r#"component App:
   state count = 0

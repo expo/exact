@@ -912,6 +912,7 @@ object PlainStubParityTest {
         "exact/android/MotionPreferenceStubKt.class",
         "exact/android/WindowSchemeStubKt.class",
         "exact/android/GrowingFieldStubKt.class",
+        "exact/android/VerticalInputStubKt.class",
     ] {
         let path = stub_classes.join(facade);
         if path.exists() {
@@ -1192,10 +1193,11 @@ object PlainStubParityTest {
     if stub_video_facade.exists() {
         fs::remove_file(&stub_video_facade).unwrap();
     }
-    let stub_video_growing_facade =
-        stub_video_classes.join("exact/android/GrowingFieldStubKt.class");
-    if stub_video_growing_facade.exists() {
-        fs::remove_file(&stub_video_growing_facade).unwrap();
+    for facade in ["GrowingFieldStubKt", "VerticalInputStubKt"] {
+        let path = stub_video_classes.join(format!("exact/android/{facade}.class"));
+        if path.exists() {
+            fs::remove_file(&path).unwrap();
+        }
     }
     let playback_cp =
         std::env::join_paths([&gesture_classes, &stub_video_classes, &android_jar, &stdlib])

@@ -49,8 +49,11 @@ fn a_run_time_dial_is_refused_by_name_where_no_host_shows_it() {
         ("build linux", "Linux"),
         ("build windows", "Windows"),
     ] {
-        if command.starts_with("build macos") && !cfg!(target_os = "macos") {
-            continue; // It asks for a Mac before it reads the app.
+        // These two ask for their own system before they read the app.
+        if command.starts_with("build macos") && !cfg!(target_os = "macos")
+            || command == "build linux" && !cfg!(target_os = "linux")
+        {
+            continue;
         }
         let (out, _scratch) = run(&format!("exact {command}"), files);
         let errors: Vec<_> = (out.findings.iter())

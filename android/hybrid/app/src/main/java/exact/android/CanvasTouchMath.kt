@@ -619,7 +619,7 @@ internal fun OverScroller.releaseScroll(
     if (maximum <= minimum || (!coast && !SCROLL_SNAP)) return false
     val x = (node.scrollX * density).roundToInt()
     val y = (node.scrollY * density).roundToInt()
-    node.glideX = 0f
+    if (!SCROLL_SNAP) node.glideX = 0f
     var moves = false
     if (coast) {
         val limit = (maximum * density).roundToInt()
@@ -639,7 +639,8 @@ internal fun OverScroller.releaseScroll(
         across -> finalX / density
         else -> finalY / density
     }
-    val target = scene.keyboardMotion.settled { scene.snapTarget(node, across, projected) }
+    val target = scene.keyboardMotion.settled { scene.snapTarget(node, across, projected, velocity / density) }
+    node.glideX = 0f
     if (target == projected) return moves
     val delta = (target * density).roundToInt() - (if (across) x else y)
     if (delta == 0) {

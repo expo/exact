@@ -41,6 +41,10 @@ fn run(contract: &str, script: &str) {
     let source = [
         part("import AppKit", "@MainActor func applyMacFieldBox"),
         part(
+            "private let macAreaInset",
+            "/// The height that the system's own field asks for",
+        ),
+        part(
             "private let macBareLight",
             "@MainActor final class MacFieldViews",
         ),

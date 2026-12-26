@@ -524,6 +524,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "dblclick" => Handler("dblclick"),
         "pointerdown" => Handler("pointerdown"), // LLP 1005 §Events, DOM's own
         "pointerup" => Handler("pointerup"),
+        "pointercancel" => Handler("pointercancel"),
         "pointermove" => Handler("pointermove"), // LLP 1056 §3 stage 3
         "beforeunload" => Handler("beforeunload"),
         // @ref LLP 1125 D8 — Each mounted listener receives messages from its listed inputs.
@@ -720,6 +721,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "spellcheck" => Prop(Spellcheck),
         "writingsuggestions" => Prop(WritingSuggestions),
         "-exact-smart-quotes" => Prop(SmartQuotes),
+        "-exact-text-axis" => Prop(TextAxis),
         "-exact-smart-dashes" => Prop(SmartDashes),
         "-exact-text-replacement" => Prop(TextReplacement),
         // The viewport meta's `viewport-fit=cover`, read from the first root

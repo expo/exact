@@ -362,4 +362,18 @@ fn a_smooth_reveal_can_be_followed_to_a_row_that_its_estimates_misplace() {
         gesture(&mut s, 2, 200., true);
         assert!(!mounted_rows(&s, id).contains(&60));
     }
+    // So does the row when the reveal stops on its way, as for a `scrollBy` or behind a dialog.
+    let (mut s, id) = boot(0.);
+    let max = s.window_position(id).unwrap().1;
+    let mut report = |s: &mut Session, at, live| {
+        s.report_list(id, at, max, live, crate::PLACEMENT_PIXEL);
+        settle(s, id, at);
+    };
+    smooth(&mut s, 60, "start");
+    for at in [30., 90.] {
+        report(&mut s, at, true);
+        assert!(mounted_rows(&s, id).contains(&60));
+    }
+    report(&mut s, 100., false);
+    assert!(!mounted_rows(&s, id).contains(&60));
 }

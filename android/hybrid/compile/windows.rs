@@ -18,6 +18,8 @@ pub(crate) struct Features {
     field_length: bool,
     field_decorations: bool,
     field_scheme: bool,
+    field_sizing: bool,
+    vertical_input: bool,
     caret: bool,
     disclosures: bool,
     keyboard: bool,
@@ -138,6 +140,10 @@ impl Features {
         flags.extend(tile_reorder.then_some("--cfg=exact_tile_reorder"));
         let key_routes = exact_core_plan::routes_keys(plan);
         flags.extend(key_routes.then_some("--cfg=exact_key_routes"));
+        let field_sizing = link::plan_uses_growing_textarea(plan);
+        flags.extend(field_sizing.then_some("--cfg=exact_field_sizing"));
+        let vertical_input = link::plan_uses_vertical_input(plan);
+        flags.extend(vertical_input.then_some("--cfg=exact_vertical_input"));
         Self {
             localized,
             stub_inputs: !crate::uses_single_line_inputs(plan),
@@ -150,6 +156,8 @@ impl Features {
             key_routes,
             key_shortcuts: exact_core_plan::key_shortcuts(plan),
             field_scheme: scheme && keyboard,
+            field_sizing,
+            vertical_input,
             caret,
             disclosures: exact_core_plan::disclosures(plan),
             tap_positions: plan.uses_tap_positions() || plan.reads_mouse_record() || context,
@@ -306,6 +314,8 @@ impl Features {
             (self.field_length, "fields", "FieldLength"),
             (self.field_decorations, "fields", "FieldDecorations"),
             (self.field_scheme, "fields", "FieldScheme"),
+            (self.field_sizing, "fields", "GrowingField"),
+            (self.vertical_input, "fields", "VerticalInput"),
             (self.caret, "fields", "Caret"),
             (self.disclosures, "fields", "Disclosure"),
         ] {
