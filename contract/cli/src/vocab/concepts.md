@@ -734,8 +734,8 @@ More: docs/recipes/list-rows.md (search, filter, the long-press menu)
 names: every, after, timer, interval, setInterval, setTimeout, debounce
 
 `every(ms, action)` repeats, `after(ms, action)` fires once and `every(frame, action)`
-ticks each frame. The action takes no parameters. Use literal milliseconds except
-for a gated or keyed `after`. `mount` starts at launch, `when cond` runs while
+ticks each frame. The action takes no parameters. A computed `ms` is read when the
+task arms or its `key=` changes. `mount` starts at launch, `when cond` runs while
 `cond` holds and `key=x` restarts the task when `x` changes.
 
 ```contract
@@ -761,10 +761,11 @@ More: docs/recipes/timers.md, docs/recipes/timer-in-a-component.md
 ## mutation: send a write and observe its reply
 names: send, mutate, post, put, patch, request
 
-A reply calls the action in `then`. A failed request calls `on failed(e):` instead. Both
-rerun the reads in `refreshes`. `added` keeps its last reply (`none` at first) until the
-next one, so test `pending(added)` before you read it. A new send replaces the pending
-request. Use `queue` for one at a time or `parallel` for replies in arrival order (`then act` takes each: `act(reply)`).
+`then` calls an action, which can take the reply (`r: Reply`). A failed request calls
+`on failed(e):` instead. Both rerun the reads in `refreshes`. `added` keeps its last
+reply (`none` at first) until the next one, so test `pending(added)` before you read it.
+A new send replaces the pending request. `queue` sends one at a time. `parallel` gives
+each reply to `then`, in arrival order.
 
 ```contract
 type Reply = {

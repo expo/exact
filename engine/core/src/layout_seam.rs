@@ -448,6 +448,8 @@ pub struct LayoutSeam {
     insets: Option<Box<insets::Insets>>,
     needs_flush: bool,
     has_mount_memo: bool,
+    /// `CoreSession::set_native_button_sizing`, for a layout driver that is installed later.
+    native_button_sizing: bool,
     /// The pool every row's style is an entry of, the styles of the boxes most recently
     /// styled, and the place of the oldest of them. A turn's replacements are journaled:
     /// a refused turn leaves the committed list. The place of the style last found is where
