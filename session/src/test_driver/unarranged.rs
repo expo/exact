@@ -3,7 +3,7 @@ use super::call;
 use crate::api::{Answer, Commit, Op, Range, TestFailure};
 use crate::client::Client;
 use crate::test_faults::{import_fetch, Faults, Hit};
-use exact_engine_api::Reply;
+use exact_engine_api::{Reply, Ticket};
 
 #[derive(Debug, Default)]
 pub(crate) struct Unarranged {
@@ -53,7 +53,9 @@ impl Unarranged {
             // The case arranged this refusal: its store holds no secret to sign with.
             let table = faults.lock();
             let unsigned = table.unsigned.contains(&failure.ticket);
-            if !unsigned && !arranged(&table.hits[self.first_hit..], &failure) {
+            let from = table.joined.get(&failure.ticket);
+            let from = *from.unwrap_or(&failure.ticket);
+            if !unsigned && !arranged(&table.hits[self.first_hit..], &failure, from) {
                 let kind = if failure.send { "send" } else { "resource" };
                 let (target, message) = (&failure.target, &failure.message);
                 let remedy = import_fetch(message);
@@ -90,11 +92,12 @@ impl Unarranged {
 
 /// A successful response that the app could not decode still counts as an app failure.
 /// A TypeScript call can make several requests under its one ticket. Its last reply explains
-/// the failure, or an earlier one whose error the function threw again.
-fn arranged(hits: &[Hit], failure: &TestFailure) -> bool {
+/// the failure, or an earlier one whose error the function threw again. `from` is the ticket
+/// those requests have.
+fn arranged(hits: &[Hit], failure: &TestFailure, from: Ticket) -> bool {
     let mut replies = hits
         .iter()
-        .filter(|hit| hit.work.capability.ticket == failure.ticket)
+        .filter(|hit| hit.work.capability.ticket == from)
         .map(|hit| &hit.reply);
     let last = replies
         .clone()

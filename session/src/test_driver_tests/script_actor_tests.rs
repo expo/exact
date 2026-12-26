@@ -58,6 +58,7 @@ function addNote(text) { return store.push(text); }
 function notes() { return store.join(", "); }
 async function rotate() {
   const reply = await fetch(url + "/session", { method: "POST" });
+  if (reply.status === 401) throw new Error("signed out");
   return reply.status + "/" + ++count;
 }
 async function session(who) {
@@ -131,13 +132,22 @@ test "a cancelled caller":
   expect state token == "a200/1"
   expect state other == "b200/1"
   expect fetch "https://api.example.test/session" times == 1
+test "a refused refresh":
+  answer fetch "https://api.example.test/session" with 401 "no"
+  defer fetch "https://api.example.test/session"
+  tap "login"
+  tap "join"
+  release fetch "https://api.example.test/session"
+  expect tree has "failed"
+  expect tree has "notJoined"
+  expect no failures
 test "a lost connection":
   fail fetch "https://api.example.test/session" times 1
   tap "login"
   expect tree has "failed"
   expect fetch "https://api.example.test/session" times == 1
 "#,
-        3,
+        4,
     );
 }
 

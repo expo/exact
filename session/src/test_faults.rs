@@ -507,6 +507,8 @@ pub(crate) struct Table {
     pub secret_headers: BTreeMap<Ticket, String>,
     /// Requests this launch refused because the case's store lacks their secret.
     pub unsigned: BTreeSet<Ticket>,
+    /// Calls that waited for a request of the session actor, each with the call that made it.
+    pub joined: BTreeMap<Ticket, Ticket>,
     modules: Vec<String>,
     calls: HashMap<String, Armed>,
     /// The target and error of the last failed app call, until that target succeeds.
@@ -676,6 +678,7 @@ impl Table {
         self.accounts = offline_account(plan)?;
         self.secret_headers.clear();
         self.unsigned.clear();
+        self.joined.clear();
         let mut sources = plan.sources.iter();
         if let Some(row) = sources.find(|row| plan.str(row.name) == "exactAccount") {
             if self.secrets.signed_in()? {

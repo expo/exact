@@ -430,8 +430,15 @@ impl Scripts {
         door: &mut dyn Door,
         faults: Option<&Faults>,
     ) {
+        let fetched = matches!(input, Input::Fetched(_));
+        let from = caller.as_ref().filter(|_| fetched).map(Call::ticket);
         let turn = self.script.turn(input);
         for (key, reply) in turn.replies {
+            if let (Some(from), Some(call), Some(faults)) =
+                (from, self.actor.calls.get(&key), faults)
+            {
+                faults.lock().joined.insert(call.ticket(), from);
+            }
             self.settle(key, reply, faults);
         }
         if let Some(faults) = faults {
