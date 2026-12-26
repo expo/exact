@@ -269,6 +269,8 @@ class ExactCanvasView(
         activeScrollAxis = SCROLL_AXIS_NONE
         downHit = null
         edges.release()
+        // The rest of the drag never reaches the canvas.
+        reports.end()
     }
 
     internal fun currentPredictiveBackFrame(): ExactPredictiveBack.StackFrame? {
@@ -286,20 +288,21 @@ class ExactCanvasView(
 
     private fun stopForGesture() {
         if (SCROLL_SNAP && (!flinging || LIST_REVEALS && downHit?.landing != null)) scene.cancelSnapSettle()
-        if (flinging) stopFling(held = true) else stopScroll()
+        stopScroll(held = true)
     }
 
-    internal fun stopScroll(report: Boolean = true) {
-        if (flinging) return stopFling(report)
+    /** A finger, a wheel or a written offset that stops the scroll holds its `scrollend` until that ends. */
+    internal fun stopScroll(report: Boolean = true, held: Boolean = false) {
+        if (flinging) return stopFling(report, held)
         if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
         if (wheeling) {
             removeCallbacks(wheelEnd)
             wheelEnd = null
             if (report) reports.finishWheel(renderRootOverride)
+            if (!held) reports.end()
         }
     }
 
-    /** A finger or a wheel that stops the fling holds its `scrollend` until it lets go. */
     private fun stopFling(report: Boolean = true, held: Boolean = false) {
         if (!flinging) return
         flinging = false
@@ -324,9 +327,10 @@ class ExactCanvasView(
         reports.discardAuthored(renderRootOverride, capturedScroll)
         reports.resetAuthored()
         if (flinging || wheeling) scene.interruptScroll(
-            activeScrollId, activeScrollAxis == SCROLL_AXIS_X, LIST_REVEALS && downHit?.landing != null, ::stopScroll,
-        )
+            activeScrollId, activeScrollAxis == SCROLL_AXIS_X, LIST_REVEALS && downHit?.landing != null,
+        ) { stopScroll(it, held = true) }
         reports.queueWrites(renderRootOverride)
+        if (reports.owesEnd) post { if (!isScrolling) reports.end() }
     }
 
     internal fun revealRows(buf: java.nio.ByteBuffer, finalBatch: Boolean) {

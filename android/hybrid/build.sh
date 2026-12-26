@@ -514,6 +514,7 @@ for option in \
     "$has_share:android_share" \
     "$has_sounds:sounds" \
     "$has_root_settings:root_settings" \
+    "$has_swipe_toggles:swipe_toggles" \
     "$has_wakelock:wakelock"
 do
     if [ "${option%%:*}" = 1 ]; then

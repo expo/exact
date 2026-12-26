@@ -110,7 +110,9 @@ Put a `header` first in the route's component, after an optional `head`. Give it
 | The first `input type="search"` | The search field |
 | The first `role="tablist"` | A segmented control in place of the title |
 
-The web keeps the header at the top of the page, and Android and Linux draw it as you wrote it. None of them adds a Back button, so write one in each pushed screen, as `Message` does above. Without it, a person on Android has only the system gesture. Beside the inbox in a wide window, the same control closes the message.
+The web, Android and Linux draw the header in the page as you wrote it. Before a [`scroll document`](#going-back), the web also keeps it at the top of the window. None of them adds a Back button, so write one in each pushed screen, as `Message` does above. Without it, a person on Android has only the system gesture. Beside the inbox in a wide window, the same control closes the message.
+
+On these hosts the `header` is an ordinary box, so its title and buttons stand under each other until you lay them out. Write `display="flex" align-items="center"` on the `header` and `flex=1` on the title to put them in one row, as this app does. To keep a subtitle under the title, put both in a `column` with `flex=1`. With `viewport-fit="cover"` on the root, give the `header` `padding-top="var(--exact-safe-area-inset-top)"` to keep it clear of the status bar. On a screen that does not scroll, put this padding [on the route](pitfalls.md#a-safe-area-inset-is-zero-inside-a-route) instead, so that the content also starts below the bar on iOS.
 
 - `exact check` warns [`lower-header-unplaced`](#warnings-and-refusals) for anything else in the header, such as a second search field. iOS leaves it out.
 - To let a large title shrink as the list scrolls, set `navigationScroll` on the route's outer element to the `id` of the `scroll` or `list`.

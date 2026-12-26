@@ -93,6 +93,8 @@ impl Features {
             plan.reads_mouse_record()
                 .then_some("--cfg=exact_press_detail"),
         );
+        let swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
+        flags.extend(swipe_toggles.then_some("--cfg=exact_swipe_toggles"));
         let localized = plan.locale.is_some();
         if localized {
             flags.extend(["--cfg=exact_localized", "--cfg=exact_wall_clock"]);

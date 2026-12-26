@@ -75,6 +75,7 @@ plan_answers \
     --has-slider \
     "--has-sounds=$app_dir/app.json" \
     --has-status-bar-style \
+    --has-swipe-toggles \
     --has-text-box \
     --has-text-decoration \
     --has-text-selection \
@@ -163,6 +164,7 @@ read -r \
     has_slider \
     sound_session \
     has_status_bar \
+    has_swipe_toggles \
     has_text_box \
     has_text_decoration \
     has_text_selection \

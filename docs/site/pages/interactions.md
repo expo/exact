@@ -824,6 +824,33 @@ component Queue:
 - `disabled=true` beside `delete` turns only Delete off.
 - The swipe clips the card. Its own `box-shadow` still shows, but the outer shadow of a state such as `:hover` does not.
 
+### Know when a row shows Delete
+
+On Android, `toggle` on a row or card with `delete` runs an action when Delete opens and again when it has closed. `newState` says which:
+
+```contract
+component App:
+  state items = ["Milk", "Eggs"]
+  state open = ""
+  action remove(item: string):
+    items = items.filter(i => i != item)
+  action swiped(item: string, event: ToggleEvent):
+    open = event.newState == "open" ? item : open == item ? "" : open
+  view:
+    list listStyle="inset-grouped" flex=1:
+      section:
+        for item in items key=item:
+          row delete=remove(item) toggle=swiped(item):
+            text item
+            if open != item:
+              image "symbol:mail" alt="Unread" width=18 height=18
+```
+
+- The action runs once the row rests, not while the finger moves it. A drag that opens nothing runs nothing.
+- A row that leaves while it is open says that it closed, so `open` does not keep the name of a row that is gone.
+- On Android a row stays open until the person drags it back, the app closes it or it leaves, so two rows can be open at once.
+- The other platforms refuse `toggle` on such a row in `exact check`.
+
 ### Lay out a row's title and value
 
 A row with a title and a value, each a direct `text` child, gets the platform's layout. The value stands at the far edge. When the two do not fit on one line, it moves below the title. On iOS it is always there at the accessibility text sizes. macOS keeps the two side by side.

@@ -806,6 +806,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 E::Selectionchange if uikit && !native_tables::editor(p, &n, Site::SELECTION) => {
                     Some("handlers.selectionchange-target")
                 }
+                #[cfg(not(exact_core_no_std))]
+                E::Toggle if matches!(host, UIKit | AppKit) && presentation::has_swipe(p, &n) => {
+                    Some("handlers.swipe-toggle")
+                }
+                #[cfg(not(exact_core_no_std))]
+                E::Toggle if host == AndroidCanvas && !presentation::has_swipe(p, &n) => {
+                    Some("handlers.toggle-target")
+                }
                 // UIKit reports the search of a header, and no popover.
                 E::Toggle if uikit && name != Some("TextInput") => Some("handlers.toggle-target"),
                 E::Submit

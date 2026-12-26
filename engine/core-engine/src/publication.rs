@@ -684,6 +684,12 @@ impl<const SELECT: u32> Sites<SELECT> {
                     exact_plan::EventKind::Scrollend => {
                         listeners |= exact_scene::flag::SCROLLCOMPLETION
                     }
+                    #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+                    exact_plan::EventKind::Toggle
+                        if exact_core_plan::presentation::has_swipe(&self.plan, &declaration) =>
+                    {
+                        listeners |= exact_scene::flag::SCROLLCOMPLETION
+                    }
                     _ => {}
                 }
             }

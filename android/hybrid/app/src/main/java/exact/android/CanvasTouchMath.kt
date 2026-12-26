@@ -654,6 +654,7 @@ internal class CanvasScrollReports(
     private val onScrollReport: (Int, Float) -> Unit,
 ) {
     private val moved = ArrayList<ScrollOwner>(1)
+    val owesEnd get() = moved.isNotEmpty()
     private var deferred: ScrollOwner? = null
     private var pendingScrolls = if (LIST_REVEALS) LinkedHashMap<Int, ScrollOwner>() else null
     private var lastReported: ScrollOwner? = null
@@ -695,7 +696,7 @@ internal class CanvasScrollReports(
     }
 
     fun queueWrites(root: Int) {
-        pendingScrolls = scene.queueScrollWrites(pendingScrolls, root)
+        pendingScrolls = scene.queueScrollWrites(pendingScrolls, root) { moved(it) }
         deferred = deferred?.takeUnless { pendingScrolls?.containsKey(it.id) == true }
         writesQueuedAt = scene.applyStamp
     }
