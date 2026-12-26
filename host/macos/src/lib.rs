@@ -13,6 +13,7 @@ mod document;
 mod launch;
 pub mod links;
 mod links_desktop;
+mod links_menus;
 mod links_optional;
 mod links_router;
 mod links_window;

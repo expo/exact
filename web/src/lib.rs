@@ -1139,6 +1139,7 @@ fn prepare_inner(
     if census.refusals.is_empty() {
         warnings.extend(motion_warning);
         warnings.extend(routes::split::sheet_notes(&plan, map, app));
+        warnings.extend(drawing::keyboard_notes(&plan, map, app));
     }
     if census.emitted_live && (options.development || routes::enabled(&plan)) {
         warnings.extend(routes::kept_values_note(&plan, map, app));

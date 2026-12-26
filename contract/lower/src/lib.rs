@@ -374,6 +374,8 @@ pub(crate) struct Lowerer<'a> {
     /// are: 1 says it is one (LLP 1121 D8, `ElementStep::rows`).
     pub(crate) row_depth: u8,
     list_actions: list_actions::ListActions,
+    /// The state that each bound list selects into, and the slot of its range anchor.
+    list_anchors: Vec<(usize, exact_plan::SlotsId)>,
     /// Whether the enclosing element contains its exclusions (LLP 1043.000).
     parent_positioned: bool,
     /// The element whose children are being lowered, through any region arms between (an arm's root has no plan
@@ -542,6 +544,7 @@ fn lower_with_sites(
         element_children: false,
         row_depth: 0,
         list_actions: Default::default(),
+        list_anchors: Vec::new(),
         parent_positioned: true,
         site_parent: None,
         site_slot_hosts: Vec::new(),
@@ -1022,6 +1025,9 @@ fn lower_body<'a>(
                 l.sharing.arm = None;
                 l.b.set_slot_init(l.slots[i], init);
                 l.b.set_slot_owner(l.slots[i], id);
+                for &(_, anchor) in l.list_anchors.iter().filter(|(state, _)| *state == i) {
+                    l.b.set_slot_owner(anchor, id);
+                }
             }
         }
     }
