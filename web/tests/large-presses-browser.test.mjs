@@ -150,9 +150,9 @@ const choices = `component App:
   view:
     column:
       select value=kind change=pick aria-label="Kind" testId="kind":
-        option "A" value="a"
-        option "B" value="b"
-        option "C" value="c"
+        option "Option A" value="a"
+        option "Option B" value="b"
+        option "Option C" value="c"
       input type="checkbox" checked=ready change=tick aria-label="Ready" testId="ready"
       input type="range" value=size min=0 max=9 step=1 change=grow aria-label="Size" testId="size"
       input type="date" value=day change=plan aria-label="Day" testId="day"
@@ -160,8 +160,8 @@ const choices = `component App:
       input type="checkbox" checked=locked change=lock aria-label="Lock" testId="lock"
       column inert=locked:
         select value=under change=hide aria-label="Under" testId="under":
-          option "A" value="a"
-          option "B" value="b"
+          option "Option A" value="a"
+          option "Option B" value="b"
       button "Apply" press=apply testId="apply"
       button "Add" press=add testId="more"
       text \`\${seen} \${n}\` testId="state"
@@ -184,15 +184,15 @@ component App:
     column:
       if other:
         select value=one change=first aria-label="New" testId="new":
-          option "A" value="a"
-          option "B" value="b"
+          option "Option A" value="a"
+          option "Option B" value="b"
       select value=two change=second aria-label="Two" testId="two":
-        option "A" value="a"
-        option "B" value="b"
+        option "Option A" value="a"
+        option "Option B" value="b"
       if !other:
         select value=one change=first aria-label="Last" testId="last":
-          option "A" value="a"
-          option "B" value="b"
+          option "Option A" value="a"
+          option "Option B" value="b"
       text \`\${one} \${two}\` testId="log"
 `;
 // Text that compression cannot shorten to less than half.
@@ -424,7 +424,8 @@ for (const engine of engines) {
 
 // What a person does with the keyboard, and what the page shows of it.
 const keys = (on, ...keys) => ({on, keys});
-const down = on => keys(on, 'ArrowDown'), space = on => keys(on, 'Space');
+// The options share their first letter, which moves to the next one. On a Mac an arrow opens the menu.
+const down = on => keys(on, 'o'), space = on => keys(on, 'Space');
 const right = on => keys(on, 'ArrowRight');
 const left = () => document.readyState === 'complete' && [
   document.querySelector('[data-testid=log]').textContent,
@@ -449,8 +450,9 @@ for (const engine of engines) test(`${engine}: a stalled page delivers each earl
     for (const [seed, change] of Object.entries(choiceSeeds)) {
       expect((await visit(engine, change(html), early, [], left))[0], `${name}, ${seed}`).not.toEqual(kept);
     }
-    // The browser reports no change for a date until its new value is whole.
-    const [day] = await visit(engine, html, [keys('day', 'ArrowUp')], [], left);
+    // The browser reports no change for a date until its new value is whole, and WebKit not before
+    // the field loses the focus.
+    const [day] = await visit(engine, html, [keys('day', 'ArrowUp'), keys('draft')], [], left);
     expect(day[0]).toBe(`day ${day[5]},`);
     expect(day[5]).not.toBe('2026-01-02');
     // An edit ends the queue of presses.
