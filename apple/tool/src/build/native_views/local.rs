@@ -294,6 +294,7 @@ fn resolve_packages(
             exact_pkg_media::schema,
             exact_pkg_notifications::schema,
             exact_pkg_in_app_browser::schema,
+            exact_pkg_contacts::schema,
             exact_pkg_device::schema,
             exact_pkg_local_auth::schema,
             exact_pkg_location::schema,

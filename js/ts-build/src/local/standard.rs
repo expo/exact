@@ -19,6 +19,7 @@ pub(super) const DECLARATIONS: &[(&str, &str)] = declarations![
     "auth-session",
     "background",
     "clipboard",
+    "contacts",
     "device",
     "dictionary",
     "in-app-browser",
@@ -137,5 +138,6 @@ mod tests {
         );
         assert_eq!(names("@exact/dictionary"), ["hasDefinition"]);
         assert!(names("@exact/in-app-browser").is_empty());
+        assert!(names("@exact/contacts").is_empty());
     }
 }

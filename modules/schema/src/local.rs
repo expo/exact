@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "../../packages/in-app-browser/src/identity.rs"]
 pub mod browser;
+#[path = "../../packages/contacts/src/identity.rs"]
+pub mod contacts;
 #[path = "../../packages/device/src/identity.rs"]
 pub mod device;
 #[path = "../../packages/local-auth/src/identity.rs"]
@@ -903,6 +905,7 @@ pub fn provider_interface(id: &str) -> &str {
             | MAPS
             | webview::PACKAGE_ID
             | browser::PACKAGE_ID
+            | contacts::PACKAGE_ID
             | device::PACKAGE_ID
             | local_auth::PACKAGE_ID
             | location::PACKAGE_ID
@@ -927,6 +930,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
         let name = plan.str(m.declared);
         match provider_interface(id) {
             browser::PACKAGE_ID
+            | contacts::PACKAGE_ID
             | device::PACKAGE_ID
             | local_auth::PACKAGE_ID
             | location::PACKAGE_ID
@@ -973,7 +977,8 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             | (passkeys::PACKAGE_ID, _, _) => {
                 matches!(target, "ios" | "macos" | "android")
             }
-            (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
+            (contacts::PACKAGE_ID, contacts::CORE, contacts::SELECT)
+            | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
                 matches!(target, "ios" | "android")
             }
             (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
@@ -1027,6 +1032,20 @@ pub fn browser_provider(
         schema,
         &[(browser::CORE, &[browser::OPEN])],
         include_bytes!("../../registry/declarations/in-app-browser.json"),
+    )
+}
+
+pub fn contacts_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(contacts::CORE, &[contacts::SELECT])],
+        include_bytes!("../../registry/declarations/contacts.json"),
     )
 }
 
