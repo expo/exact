@@ -3868,6 +3868,7 @@ grow = [
     [5, "Keep the readback staging preference across Vulkan recovery (LLP 1187 D2)."],
     [202, "Reuse bounded CPU stroke coverage and test invalidation and eviction (LLP 1187 D5)."],
     [31, "Retain a single overlay replay through completion (LLP 1231.000 D11)."],
+  [167, "An app draws a WGSL fragment shader in a canvas on the web, with its uniforms checked when the app is built."],
 ]
 
 [[piece]]
@@ -4786,6 +4787,7 @@ grow = [
   [218, "The installable desktop-window module adds its Swift provider, its declaration and the accessor that gives a provider the window of the calling page."],
   [268, "An app can let a person choose contacts in the system's picker on iOS, Android and the web, and receives only the names, numbers and addresses that the person chose."],
   [316, "The installable desktop-window module adds its Windows provider, which places the window on displays of any scale."],
+  [278, "An app draws a WGSL fragment shader in a canvas on the web, with its uniforms checked when the app is built."],
 ]
 
 [[piece]]
