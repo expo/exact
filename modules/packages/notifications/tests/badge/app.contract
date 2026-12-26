@@ -1,0 +1,29 @@
+use setAppBadge, clearAppBadge, scheduleLocal from "@exact/notifications"
+
+type Badge = {
+  shown: number,
+}
+
+component App:
+  mutation badge as shape Badge
+  derive answer = match failure(badge) { case some(e) => `${e.code} ${e.message}`, case none => match badge { case some(b) => `Shown ${b.shown}`, case none => "Ready" } }
+  action three:
+    setAppBadge(count=3)
+  action clear:
+    clearAppBadge()
+  action both:
+    setAppBadge(count=8)
+    setAppBadge(count=5)
+  action twelve:
+    send badge = show(12)
+  action remind:
+    scheduleLocal(id="read", title="Read", requestPermission=true)
+  view:
+    main padding=24:
+      column gap=12:
+        button "Three" press=three height=44
+        button "Clear" press=clear height=44
+        button "Both" press=both height=44
+        button "Twelve" press=twelve height=44
+        button "Remind" press=remind height=44
+        text answer

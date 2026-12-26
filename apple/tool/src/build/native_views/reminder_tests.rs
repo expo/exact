@@ -1,25 +1,32 @@
-//! Local reminders and push registration, together and apart.
+//! Local reminders, the number on the icon and push registration, together and apart.
 use super::*;
 
 #[test]
-fn standalone_reminders_link_only_the_local_notification_slice() {
-    check_reminder_providers(|_, _| {});
+fn standalone_reminders_and_badges_link_without_push() {
+    for names in CALLS {
+        check_reminder_providers(names, |_, _| {});
+    }
 }
 
-fn check_reminder_providers(check: impl Fn(&str, &Packages)) {
+const CALLS: [&[&str]; 3] = [
+    &["scheduleLocal"],
+    &["clearAppBadge", "setAppBadge"],
+    &["clearAppBadge", "scheduleLocal", "setAppBadge"],
+];
+
+fn check_reminder_providers(names: &[&str], check: impl Fn(&str, &Packages)) {
     use exact_pkg_notifications::PACKAGE_ID;
     let app = tempfile::tempdir().unwrap();
     let entry = app.path().join("app.contract");
     fs::write(
         &entry,
         format!(
-            r#"use scheduleLocal from "{PACKAGE_ID}"
-component App:
-  action remind:
-    scheduleLocal(id="review", title="Read", body="Chapter 3", requestPermission=true)
-  view:
-    button "Notify" press=remind
-"#
+            "use {} from \"{PACKAGE_ID}\"\ncomponent App:\n  action notify:\n{}  view:\n    button \"Notify\" press=notify\n",
+            names.join(", "),
+            names
+                .iter()
+                .map(|name| format!("    {}\n", call(name)))
+                .collect::<String>(),
         ),
     )
     .unwrap();
@@ -46,8 +53,9 @@ component App:
         };
         let pkg = load().unwrap();
         assert!(pkg.calls && !pkg.temporary_files);
-        assert_eq!(pkg.operations.len(), 1);
-        assert_eq!(pkg.operations[0].name, "scheduleLocal");
+        let mut linked: Vec<_> = pkg.operations.iter().map(|o| o.name.as_str()).collect();
+        linked.sort_unstable();
+        assert_eq!(linked, names);
         assert!(!pkg.push_notifications());
         check(host, &pkg);
         fs::write(&manifest, granted.replace("\"notifications.deliver\"", "")).unwrap();
@@ -58,8 +66,8 @@ component App:
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "hourly: compiles both Swift providers with Xcode"]
-fn standalone_reminders_compile_for_both_apple_hosts() {
-    check_reminder_providers(|host, pkg| {
+fn standalone_reminders_and_badges_compile_for_both_apple_hosts() {
+    let check = |host: &str, pkg: &Packages| {
         let (sdk_name, triple) = if host == "ios" {
             ("iphonesimulator", "arm64-apple-ios17.0-simulator")
         } else {
@@ -81,7 +89,20 @@ fn standalone_reminders_compile_for_both_apple_hosts() {
             has_exact_modules: false,
         };
         pkg.attach(&ctx, &mut Vec::new()).unwrap();
-    });
+    };
+    for names in CALLS {
+        check_reminder_providers(names, check);
+    }
+}
+
+fn call(name: &str) -> &str {
+    match name {
+        "scheduleLocal" => {
+            r#"scheduleLocal(id="review", title="Read", body="Chapter 3", requestPermission=true)"#
+        }
+        "setAppBadge" => "setAppBadge(count=3)",
+        _ => "clearAppBadge()",
+    }
 }
 
 #[test]

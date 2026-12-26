@@ -904,6 +904,7 @@ pub const SCHEDULE: &str = "scheduleLocal";
 const CANCEL: &str = "cancelLocal";
 pub const SUBSCRIBE: &str = "subscribePush";
 const UNSUBSCRIBE: &str = "unsubscribePush";
+const BADGE: (&str, &[&str]) = ("badge", &["setAppBadge", "clearAppBadge"]);
 
 /// A scoped name after `local/` is reserved for a linked provider.
 /// It cannot collide with an app-owned slug. Keep the declaration identity
@@ -1003,6 +1004,9 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             }
             (NOTIFICATIONS, "dismiss", CANCEL) => matches!(target, "android" | "linux"),
             (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
+            (NOTIFICATIONS, slice, name) if slice == BADGE.0 && BADGE.1.contains(&name) => {
+                matches!(target, "ios" | "macos")
+            }
             _ => false,
         };
         if linked {
