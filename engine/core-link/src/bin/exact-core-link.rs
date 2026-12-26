@@ -60,6 +60,7 @@ const QUERIES: &[&str] = &[
     "--has-media-artwork",
     "--has-media-seek",
     "--has-motion-transaction",
+    "--has-orientationlock",
     "--has-own-spinbutton",
     "--has-page",
     "--has-pan",
@@ -134,6 +135,7 @@ fn main() {
                 "--has-set-scheme" => exact_core_link::plan_uses_set_scheme(&plan),
                 "--has-haptic-commands" => exact_core_plan::haptic_commands_required(&plan),
                 "--has-share" => exact_core_plan::share_required(&plan),
+                "--has-orientationlock" => exact_core_plan::orientationlock_required(&plan),
                 "--has-wakelock" => exact_core_plan::wakelock_required(&plan),
                 "--has-root-settings" => plan.root_settings_required(),
                 "--has-shared-settings" => {

@@ -1,4 +1,3 @@
-import ExactAppModules
 import ExactModules
 import Foundation
 import os
@@ -10,8 +9,7 @@ import os
   import UniformTypeIdentifiers
 #endif
 
-/// Answers `readText`. The host writes through `ExactClipboard.swift`.
-final class ExactClipboardModule: ExactModule {
+extension ExactClipboardModule {
   func readText(
     context call: CallContext, args _: ExactClipboard_ReadTextArgs
   ) async throws -> ClipboardText {
