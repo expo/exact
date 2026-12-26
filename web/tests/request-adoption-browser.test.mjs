@@ -47,10 +47,10 @@ async function visit(check, {session = 'component', page: document = 'answered',
   try {
     const page = await context.newPage(), errors = [];
     page.on('pageerror', error => errors.push(String(error)));
-    // The parser has made the heading, and no script of the page has run.
+    // The parser has closed the heading, and no script of the page has run.
     await page.addInitScript(() => new MutationObserver((_, observer) => {
       const heading = document.querySelector('h1');
-      if (heading) { observer.disconnect(); window.first = {heading, text: heading.textContent}; }
+      if (heading?.nextSibling) { observer.disconnect(); window.first = {heading, text: heading.textContent}; }
     }).observe(document, {childList: true, subtree: true}));
     const reads = (id, text) => page.waitForFunction(([id, text]) =>
       document.querySelector(`[data-testid="${id}"]`)?.textContent === text, [id, text], {timeout: 5000});
