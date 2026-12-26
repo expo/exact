@@ -459,10 +459,6 @@ impl Scripts {
             self.queue.push_back(Job::Actor(Some(cause.clone()), input));
         }
         if let Some(fetch) = turn.fetch {
-            let cause = Cause {
-                refused: false,
-                ..cause
-            };
             match Exchange::start(fetch) {
                 Ok(exchange) => self.exchange(cause, exchange, door, faults),
                 Err(_) => self.reset_actor(faults),
