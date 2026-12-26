@@ -147,6 +147,21 @@ fn any_expression(output: &Path) {
     let text = "component App:\n  state count = 1\n  view:\n    text (count > 0 && count < 3 ? \"Today\" : \"Away\")\n";
     let text = contract::compile(text).unwrap();
     fs::write(output.join("any-text.plan"), text.encode()).unwrap();
+    // Updates with kinds that the app lacks, beside one that brings none.
+    let views = [
+        ("none", "text \"New\" testId=\"new\""),
+        ("field", "input aria-label=\"Name\""),
+        ("date", "input type=\"date\" aria-label=\"Day\""),
+        (
+            "switch",
+            "input type=\"checkbox\" role=\"switch\" aria-label=\"On\"",
+        ),
+        ("run", "text:\n        text \"a\"\n        text \"b\""),
+        (
+            "padding",
+            "text:\n        text \"a\"\n        text \"b\" padding-left=4",
+        ),
+    ];
     let lone = "component App:\n  view:\n    text \"Hello\"\n";
     let app = r#"component App:
   state count = 1
@@ -157,7 +172,22 @@ fn any_expression(output: &Path) {
       button "More" aria-label="More" press=more
       text (count == 1 ? "Today" : "Away")
 "#;
-    for (kind, source) in [("expression", app), ("text", lone)] {
+    let every: String = views.map(|(_, view)| format!("      {view}\n")).concat();
+    for (name, view) in views {
+        let update = contract::compile(&format!("{app}      {view}\n")).unwrap();
+        fs::write(
+            output.join(format!("any-{name}.kind.plan")),
+            update.encode(),
+        )
+        .unwrap();
+    }
+    let every = format!("{app}{every}");
+    fs::write(
+        output.join("any-every.kind.plan"),
+        contract::compile(&every).unwrap().encode(),
+    )
+    .unwrap();
+    for (kind, source) in [("expression", app), ("text", lone), ("every", &every)] {
         let app = contract::compile(source).unwrap();
         for (name, reach) in [("own", Reach::Plan), ("any", Reach::Expressions)] {
             let mut gaps = Default::default();
