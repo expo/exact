@@ -417,17 +417,23 @@ fn insert<'a>(
 
 #[derive(Debug, Default)]
 struct PatternNode<'a> {
-    children: BTreeMap<&'a str, usize>,
+    capture: Option<usize>,
+    /// Edges by decoded literal, as the segments of an address are decoded before lookup.
+    literals: BTreeMap<Cow<'a, str>, usize>,
     rows: Vec<usize>,
 }
 
 impl<'a> RouteIndex<'a> {
-    fn insert(&mut self, parts: &[&'a str], row: usize) {
+    fn insert(&mut self, pattern: &'a str, row: usize) {
         let mut node = 0;
-        for part in parts {
+        for part in parts(pattern) {
             let next = self.patterns.len();
-            let key = if part.starts_with(':') { ":" } else { part };
-            node = *self.patterns[node].children.entry(key).or_insert(next);
+            let from = &mut self.patterns[node];
+            node = if part.starts_with(':') {
+                *from.capture.get_or_insert(next)
+            } else {
+                *from.literals.entry(literal(part)).or_insert(next)
+            };
             if node == next {
                 self.patterns.push(PatternNode::default());
             }
@@ -476,13 +482,11 @@ impl<'a> RouteIndex<'a> {
                 continue;
             };
             if !part.is_empty() {
-                if let Some(&child) = node.children.get(":") {
+                if let Some(child) = node.capture {
                     pending.push((child, depth + 1));
                 }
-                if part != ":" {
-                    if let Some(&child) = node.children.get(part) {
-                        pending.push((child, depth + 1));
-                    }
+                if let Some(&child) = node.literals.get(part) {
+                    pending.push((child, depth + 1));
                 }
             }
         }
@@ -551,6 +555,16 @@ pub fn check_path_patterns(rows: &[PathPattern<'_>]) -> Result<(), Refusal> {
     check_patterns(rows, false)
 }
 
+/// The decoded text of a pattern's literal. Test for a capture first: an escaped colon
+/// is part of a literal.
+pub(crate) fn literal(part: &str) -> Cow<'_, str> {
+    if part.contains('%') {
+        Cow::Owned(crate::url::decode_url(part, false))
+    } else {
+        Cow::Borrowed(part)
+    }
+}
+
 /// A plain literal needs no escaping in a route pattern (RFC 3986 §2.3).
 pub fn plain_literal(part: &str) -> bool {
     !matches!(part, "" | "." | "..")
@@ -579,13 +593,11 @@ pub fn check_reserved_path_patterns(rows: &[PathPattern<'_>]) -> Result<(), Refu
 
 fn check_patterns(rows: &[PathPattern<'_>], reserved: bool) -> Result<(), Refusal> {
     if !rows.iter().any(|r| r.pattern.contains('%')) {
-        return index_patterns(rows, reserved, |row| *row, |_| true, |_, _, _| {});
+        return index_patterns(rows, reserved, |row| *row, |_| true, |_, _| {});
     }
     let mut keys = Vec::with_capacity(rows.len());
     for &row in rows {
-        let key =
-            crate::url::web_path_key(row.pattern, true).ok_or_else(|| invalid_table(row.name))?;
-        keys.push((row, key));
+        keys.push((row, pattern_key(row.pattern, row.name)?));
     }
     index_patterns(
         &keys,
@@ -595,7 +607,7 @@ fn check_patterns(rows: &[PathPattern<'_>], reserved: bool) -> Result<(), Refusa
             ..*row
         },
         |_| true,
-        |_, _, _| {},
+        |_, _| {},
     )
 }
 
@@ -606,12 +618,12 @@ fn segment_overlaps(a: PathPattern<'_>, sx: &str, b: PathPattern<'_>, sy: &str) 
             .params
             .iter()
             .find(|p| p.name == name)
-            .is_none_or(|p| literal_matches_kind(sy, p.kind)),
+            .is_none_or(|p| literal_matches_kind(&literal(sy), p.kind)),
         (None, Some(name)) => b
             .params
             .iter()
             .find(|p| p.name == name)
-            .is_none_or(|p| literal_matches_kind(sx, p.kind)),
+            .is_none_or(|p| literal_matches_kind(&literal(sx), p.kind)),
         (Some(na), Some(nb)) => match (
             a.params.iter().find(|p| p.name == na).map(|p| p.kind),
             b.params.iter().find(|p| p.name == nb).map(|p| p.kind),
@@ -630,6 +642,17 @@ fn invalid_table(name: &str) -> Refusal {
     )
 }
 
+/// A pattern under the comparison key of the web publisher.
+pub(crate) fn pattern_key<'a>(pattern: &'a str, name: &str) -> Result<Cow<'a, str>, Refusal> {
+    crate::url::web_path_key(pattern, true).ok_or_else(|| {
+        refuse(
+            Reason::Table,
+            name,
+            "use nonempty path segments with valid UTF-8 escapes and no escaped separator, NUL, . or ..",
+        )
+    })
+}
+
 fn check_static_paths(
     rows: &[Route<'_>],
     pages: &BTreeMap<&str, StaticPages>,
@@ -639,9 +662,11 @@ fn check_static_paths(
     }
     let mut claimed = BTreeSet::new();
     for row in rows {
-        let mut path: Vec<_> = parts(row.pattern).collect();
+        let mut path: Vec<_> = parts(row.pattern).map(literal).collect();
         if let Some(domain) = pages.get(row.name) {
-            let mut captures = path.iter().enumerate().filter(|(_, s)| s.starts_with(':'));
+            let mut captures = parts(row.pattern)
+                .enumerate()
+                .filter(|(_, s)| s.starts_with(':'));
             let Some((pos, _)) = captures.next() else {
                 return Err(invalid_table(row.name));
             };
@@ -649,12 +674,12 @@ fn check_static_paths(
                 return Err(invalid_table(row.name));
             }
             for slug in domain.0.iter() {
-                path[pos] = slug;
+                path[pos] = Cow::Borrowed(slug);
                 if !claimed.insert(path.clone()) {
                     return Err(invalid_table(row.name));
                 }
             }
-        } else if !path.iter().any(|s| s.starts_with(':')) && !claimed.insert(path) {
+        } else if !row.pattern.contains("/:") && !claimed.insert(path) {
             return Err(invalid_table(row.name));
         }
     }
@@ -666,7 +691,7 @@ fn index_patterns<'a, T>(
     reserve_literals: bool,
     pattern_of: impl Fn(&'a T) -> PathPattern<'a>,
     open: impl Fn(&T) -> bool,
-    mut accepted: impl FnMut(usize, &[&'a str], usize),
+    mut accepted: impl FnMut(usize, usize),
 ) -> Result<(), Refusal> {
     let has_typed_params = rows
         .iter()
@@ -712,7 +737,7 @@ fn index_patterns<'a, T>(
             }
             let _ = insert(&mut shapes, &pattern, Shape::from_parts(&pattern), || {});
         }
-        accepted(i, &pattern, visits);
+        accepted(i, visits);
     }
     Ok(())
 }
@@ -786,8 +811,7 @@ impl<'a> Routes<'a> {
             rows,
             index: Arc::new(index),
         };
-        let widened =
-            table.index.reserve_literals && overlapping_captures(rows.iter().map(|r| r.pattern));
+        let mut keys = Vec::with_capacity(rows.len());
         for (i, row) in rows.iter().enumerate() {
             if !row.name.split('.').all(contract_identifier)
                 || table.index.names.get(row.name) != Some(&i)
@@ -815,12 +839,9 @@ impl<'a> Routes<'a> {
                     {
                         return Err(invalid_table(row.name));
                     }
-                } else if !identifier(segment.strip_prefix('_').unwrap_or(segment))
-                    && !(widened && plain_literal(segment))
-                {
-                    return Err(invalid_table(row.name));
                 }
             }
+            keys.push((row, pattern_key(row.pattern, row.name)?));
             if row.params.iter().any(|p| {
                 matches!(p.kind, Kind::Enum(v) if v.is_empty() || v.iter().enumerate().any(|(i, s)| s.is_empty() || v[..i].contains(s)))
                     || (p.name.starts_with('_')
@@ -876,20 +897,20 @@ impl<'a> Routes<'a> {
         let pages = core::mem::take(&mut index.pages);
         check_static_paths(rows, &pages)?;
         index_patterns(
-            rows,
+            &keys,
             index.reserve_literals,
-            |row| PathPattern {
+            |(row, key)| PathPattern {
                 name: row.name,
-                pattern: row.pattern,
+                pattern: key,
                 params: row.params,
             },
-            |r| !pages.contains_key(r.name),
-            |i, pattern, _visits| {
+            |(row, _)| !pages.contains_key(row.name),
+            |i, _visits| {
                 #[cfg(debug_assertions)]
                 {
                     index.validation_visits += _visits;
                 }
-                index.insert(pattern, i);
+                index.insert(rows[i].pattern, i);
             },
         )?;
         index.pages = pages;
@@ -1034,7 +1055,7 @@ impl<'a> Routes<'a> {
                         Parameter::Text(s) | Parameter::Enum(s) => Cow::Borrowed(s.as_str()),
                         other => Cow::Owned(other.as_str(&mut buf).to_owned()),
                     },
-                    None => Cow::Borrowed(part),
+                    None => literal(part),
                 })
                 .collect();
             if self
@@ -1315,13 +1336,13 @@ fn expanded_overlap_visits(rows: &[Route<'_>]) -> usize {
                 continue;
             };
             if part.starts_with(':') {
-                pending.extend(node.children.values().map(|&id| (id, depth + 1)));
+                pending.extend(node.literals.values().map(|&id| (id, depth + 1)));
             } else {
-                pending.extend(node.children.get(":").map(|&id| (id, depth + 1)));
-                pending.extend(node.children.get(part).map(|&id| (id, depth + 1)));
+                pending.extend(node.literals.get(part).map(|&id| (id, depth + 1)));
             }
+            pending.extend(node.capture.map(|id| (id, depth + 1)));
         }
-        index.insert(&parts, i);
+        index.insert(row.pattern, i);
     }
     visits
 }

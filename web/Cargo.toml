@@ -13,6 +13,7 @@ exact-stdlib = { path = "../engine/stdlib" }
 exact-web-sdui = { path = "sdui" }
 exact-toolchain = { path = "../toolchain", optional = true }
 exact-filesystem = { path = "../filesystem" }
+exact-gpu-bake = { path = "../gpu/bake" }
 exact-style = { path = "../engine/style" }
 exact-markdown = { path = "../markdown" }
 url = "2"
