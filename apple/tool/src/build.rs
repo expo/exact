@@ -1231,7 +1231,8 @@ fn build_at(
                 || media
                 || own.config.sounds
                 || !hooks.app_fonts.is_empty()
-                || selection::drag_assets(&plan),
+                || selection::drag_assets(&plan)
+                || exact_module_schema::local::maps::has_layers(&plan),
         )?;
         haptics.stage(&bundle)?;
         publication::stage_font_stacks(&bundle, &plan)?;
