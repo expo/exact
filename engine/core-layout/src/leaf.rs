@@ -222,7 +222,10 @@ impl CoreLeaf {
                     }
                     if !label.is_empty() {
                         let measurer = self.measurer.borrow();
-                        if let Ok((measured, pts)) = measurer.unwrapped(label, font, i32::MAX) {
+                        // The size of the title and the distances around it.
+                        let sized = |room: Option<i32>| {
+                            let (measured, pts) =
+                                Self::title_text(&measurer, label, font, room).ok()?;
                             let mut text_w = measured.width.max(0);
                             let mut text_h = measured.height.max(0);
                             if let Some([exact_w, exact_h, _]) = pts {
@@ -231,17 +234,20 @@ impl CoreLeaf {
                             }
                             if SIZING_TITLES {
                                 let size = [&mut text_w, &mut text_h];
-                                self.fit_sizing_titles(&measurer, font, size);
+                                self.fit_sizing_titles(&measurer, font, room, size);
                             }
                             let mut chrome_size = chrome.dimensions(def_h);
                             if BUTTON_SUBTITLES {
                                 let size = [&mut text_w, &mut text_h];
-                                self.add_subtitle(&measurer, size, &mut chrome_size);
+                                self.add_subtitle(&measurer, room, size, &mut chrome_size);
                             }
+                            Some((text_w, text_h, chrome_size, pts.is_some()))
+                        };
+                        if let Some((mut text_w, text_h, chrome_size, exact)) = sized(None) {
                             // Native titles round outward. A fractional button can round
                             // inward on the pixel grid and wrap even a single short word.
                             let [chrome_x, chrome_y, floor] = chrome_size;
-                            if chrome.standard && pts.is_some() {
+                            if chrome.standard && exact {
                                 text_w = text_w.saturating_add(63) / 64 * 64;
                             }
                             let (content_w, content_h) =
@@ -264,6 +270,15 @@ impl CoreLeaf {
                             let min_h = if face_h > 0 { face_h } else { floor };
                             w = content_w.saturating_add(chrome_x).max(face_w);
                             h = content_h.saturating_add(chrome_y).max(min_h);
+                            // A title on more lines keeps what the button has around one line.
+                            let beside = if chrome.column { chrome_x } else { w - text_w };
+                            let room = known[0].filter(|offer| chrome.wraps && offer.raw() < w);
+                            let room = room.map(|offer| offer.raw() - beside);
+                            // UIKit measures one line where nothing is left for the title.
+                            if let Some(room) = room.filter(|&room| room > 0) {
+                                let lines = sized(Some(room)).map_or(text_h, |size| size.1);
+                                h = h.saturating_add((lines - text_h).max(0));
+                            }
                         }
                     } else if face_w == 0 && face_h == 0 && chrome.symbol_extent > 0 {
                         let [chrome_x, chrome_y, floor] = chrome.dimensions(def_h);
@@ -943,3 +958,5 @@ mod one_line_tests;
 mod tests;
 #[cfg(test)]
 pub(crate) use tests::styled;
+#[cfg(test)]
+mod wrap_tests;

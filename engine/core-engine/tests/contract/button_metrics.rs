@@ -402,6 +402,10 @@ fn button_face_border_radius_zero_child_text_and_blank_prefix_updates() {
         text (prefix ? "Pre" : "")
         image "symbol:sf/star"
         text "Save"
+      button "One" appearance="auto" white-space="nowrap"
+      button "More" appearance="auto" white-space="normal"
+      button appearance="auto" white-space="normal"
+        text "One" white-space="nowrap"
 "#,
     )
     .unwrap();
@@ -427,6 +431,9 @@ fn button_face_border_radius_zero_child_text_and_blank_prefix_updates() {
     let cf = scene.row::<ButtonFace>(child_face).unwrap().0;
     assert_eq!(cf.text_align, 1);
     assert_eq!(cf.line_break, 1);
+    let breaks = |id: &u32| scene.row::<ButtonFace>(*id).unwrap().0.line_break;
+    let breaks: Vec<_> = buttons[3..].iter().map(breaks).collect();
+    assert_eq!(breaks, [1, 2, 1], "`nowrap` keeps a title on one line");
 
     // Blank leading <text> before <image> does not force trailing image_placement.
     assert!(scene.row::<ButtonFace>(prefix_btn).is_none());
