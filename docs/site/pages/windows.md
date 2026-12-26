@@ -79,7 +79,7 @@ Linux and Windows refuse `target` and `window` on a link, so use `openWindow` in
 - On an iPad, a link goes to the root's `navigate` action first, so `window="new"` opens in place. Call `openWindow` from a button to get a second scene.
 - An iPad app with an [account collection](sign-in.md#keep-records-per-account) has one window, because only one at a time can hold the rows of an account. Its links and `openWindow` calls open in place, and `exact check ios` warns about it once.
 - On macOS, `exact check macos` refuses an account collection in an app that can open a second window.
-- `close()` closes the window whose action calls it, also from a dialog, a modal page or after an awaited answer. `close(id)` closes a dialog and leaves the window open.
+- `close()` closes the window whose action calls it, also from a dialog or a modal page, and in the action that takes an answer. `close(id)` closes a dialog and leaves the window open.
 - On an iPad and on Android, the app's only window stays open. On macOS and Linux, the app ends with its last window.
 - On macOS, `keepRunning` or a status item keeps the app running, and `close()` then hides its first window as `hideWindow()` does.
 

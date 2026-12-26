@@ -33,7 +33,7 @@ component App:
               button "Not yet" press=dismiss testId="dismiss"
             button "Warn" commandfor="lost" command="show-modal" testId="warn"
             dialog id="lost" role="alertdialog" aria-label="Close without saving?":
-              button "Close anyway" press=done destructive=true
+              button "Close anyway" press=done destructive=true commandfor="lost" command="close"
               button "Cancel" commandfor="lost" command="close"
         if e.name == "sheet":
           column navigationKey=`${e.id}` position="absolute" inset=0:
