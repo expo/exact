@@ -194,6 +194,13 @@ impl Editors {
     pub fn register(&self, native: &Native) {
         if let Some(edit) = &native.edit {
             history::watch(native, edit);
+        }
+        self.keep(native);
+    }
+
+    /// Follow the focus of a field again after it left the window.
+    pub fn keep(&self, native: &Native) {
+        if let Some(edit) = &native.edit {
             self.fields
                 .borrow_mut()
                 .insert(native.widget.clone(), Rc::downgrade(edit));

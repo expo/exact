@@ -75,8 +75,16 @@ pub(crate) fn viewport_admit(
                     }
                     (TypeKind::Number, "number or number?")
                 }
-                Some(Field::Segments) => {
-                    segment_order(plan, field.ty).map_err(|why| (row.name, why))?;
+                Some(Field::Hover | Field::AnyHover) => (TypeKind::String, "string"),
+                Some(Field::AnyPointer) => {
+                    let elem = ty.elem.filter(|_| ty.kind == TypeKind::List);
+                    if elem.is_some_and(|id| plan.type_(id).kind == TypeKind::String) {
+                        continue;
+                    }
+                    return Err((row.name, "declare viewport.anyPointer as string[]".into()));
+                }
+                Some(Field::Segments | Field::Visual) => {
+                    number_order(plan, field.ty, name).map_err(|why| (row.name, why))?;
                     continue;
                 }
                 None if name == "screenReader" => (TypeKind::String, "string"),
@@ -141,27 +149,38 @@ fn projected_viewport(plan: &Plan, reads: &Reads, gated: bool) -> bool {
         || gated
 }
 
-/// A sampled frame's numbers in the order of the declared record's fields.
-fn segment_order(plan: &Plan, ty: exact_plan::TypesId) -> Checked<Vec<usize>> {
-    let list = plan.type_(ty);
-    let remedy = "Declare viewport.segments as a list of records with at least one number field named x, y, width or height.";
-    let record = list
-        .elem
-        .filter(|_| list.kind == TypeKind::List)
-        .map(|id| plan.type_(id))
-        .filter(|record| record.kind == TypeKind::Record && !record.fields.is_empty())
-        .ok_or(remedy)?;
+/// A sample's numbers in the order of the declared record's fields, for `segments`, a list of
+/// such records, and `visualViewport`, one record.
+fn number_order(plan: &Plan, ty: exact_plan::TypesId, name: &str) -> Checked<Vec<usize>> {
+    let (sampled, what) = if name == "segments" {
+        (&topology::FRAME[..], "a list of records")
+    } else {
+        (&topology::VISUAL[..], "a record")
+    };
+    let (last, rest) = sampled.split_last().unwrap();
+    let remedy = format!(
+        "Declare viewport.{name} as {what} with at least one number field named {} or {last}.",
+        rest.join(", ")
+    );
+    let mut record = plan.type_(ty);
+    if name == "segments" {
+        let elem = record.elem.filter(|_| record.kind == TypeKind::List);
+        record = plan.type_(elem.ok_or_else(|| remedy.clone())?);
+    }
+    if record.kind != TypeKind::Record || record.fields.is_empty() {
+        return Err(remedy);
+    }
     record
         .fields
         .iter()
         .map(|id| {
             let field = plan.field(id);
-            let name = plan.str(field.name);
-            topology::FRAME
+            let key = plan.str(field.name);
+            sampled
                 .iter()
-                .position(|&key| key == name)
+                .position(|&name| name == key)
                 .filter(|_| plan.type_(field.ty).kind == TypeKind::Number)
-                .ok_or_else(|| format!("Invalid viewport.segments field `{name}`. {remedy}"))
+                .ok_or_else(|| format!("Invalid viewport.{name} field `{key}`. {remedy}"))
         })
         .collect()
 }
@@ -319,7 +338,14 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
         all
     };
     let baked = exact_plan_analysis::viewport::Viewport::default();
-    let mut segments = Vec::new();
+    let declared = |name: &str| {
+        let mut fields = plan.type_(row.ty).fields.iter().map(|id| plan.field(id));
+        fields.find(|field| plan.str(field.name) == name)
+    };
+    let order = |name: &str| {
+        declared(name).map_or(Ok(Vec::new()), |field| number_order(plan, field.ty, name))
+    };
+    let (segments, visual) = (order("segments")?, order("visualViewport")?);
     let optional_density = plan
         .type_(row.ty)
         .fields
@@ -335,7 +361,11 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
         "segments" => Ok("[]".to_owned()),
         _ if matches!(Field::named(name), Some(Field::SafeArea(..))) => Ok("0".to_owned()),
         "devicePixelRatio" if !optional_density => Ok("1".to_owned()),
-        _ => value(&baked.field(name).expect("admitted viewport fact")),
+        _ => {
+            let field = declared(name).expect("declared viewport field");
+            let fact = baked.declared(plan, &field);
+            value(&fact.expect("admitted viewport fact"))
+        }
     };
     for f in plan.type_(row.ty).fields.iter() {
         let field = plan.field(f);
@@ -352,18 +382,20 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
             let index = sampled_fields(all)
                 .position(|field| field == name)
                 .expect("selected viewport fact");
-            format!("facts?facts[{index}]:{}", default(name)?)
+            let mut fact = format!("facts[{index}]");
+            if name == "visualViewport" {
+                let fields = crate::resource::comma(visual.iter().map(|at| format!("s[{at}]")));
+                fact = format!("(s=>[{fields}])({fact})");
+            }
+            format!("facts?{fact}:{}", default(name)?)
         } else if !reads.reads(name) {
             default(name)?
         } else {
             sample
         };
-        if name == "segments" {
-            segments = segment_order(plan, field.ty)?;
-            if reads.reads(name) {
-                let fields = crate::resource::comma(segments.iter().map(|at| format!("s[{at}]")));
-                read = format!("({read}).map(s=>[{fields}])");
-            }
+        if name == "segments" && reads.reads(name) {
+            let fields = crate::resource::comma(segments.iter().map(|at| format!("s[{at}]")));
+            read = format!("({read}).map(s=>[{fields}])");
         }
         values.push(read);
     }
@@ -424,7 +456,14 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
                 "n===null||(Number.isFinite(n)&&n>0)".to_owned()
             }
             _ => match Field::named(name) {
-                Some(field) => field.valid("n", segments.iter().copied()),
+                Some(field) => {
+                    let order = if *name == "visualViewport" {
+                        &visual
+                    } else {
+                        &segments
+                    };
+                    field.valid("n", order.iter().copied())
+                }
                 None => continue,
             },
         };

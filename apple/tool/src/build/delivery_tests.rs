@@ -109,7 +109,13 @@ fn signed_map_update_requires_the_linked_mapkit_view() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let source = root().join("modules/packages/maps/tests/places");
-    for file in ["app.contract", "app.json"] {
+    fs::create_dir(app.join("assets")).unwrap();
+    for file in [
+        "app.contract",
+        "app.json",
+        "assets/cafe.png",
+        "assets/cafe-on.png",
+    ] {
         fs::copy(source.join(file), app.join(file)).unwrap();
     }
     let map = contract::compile_path(&app.join("app.contract")).unwrap();

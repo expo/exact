@@ -565,6 +565,7 @@ fn prepare_inner(
     world::Worlds::init(
         manifest,
         &mut plan,
+        map,
         census,
         app,
         &mut external_inputs,
@@ -605,7 +606,8 @@ fn prepare_inner(
         census,
     )?;
     page_scroll::admit(&plan, census, standalone, snapshot.is_some());
-    let preview_head = previews.document_head(&census.frame_sizing, &mut assets);
+    let preview_head =
+        previews.document_head(&census.frame_sizing, options.development, &mut assets);
     let control_mode_css = std::mem::take(&mut census.mode_css);
     let control_paired_paint = census.paired_paint;
     let base_live = (drag || resource::live(&plan, snapshot.is_some())) && !literal_mode;
@@ -826,7 +828,8 @@ fn prepare_inner(
             .check_screens()
             .map_err(input_error("Keep only metadata and discovery links"))?;
     }
-    census.map_in_head = collected.site_head.moves_map();
+    let preview_script = preview_head.contains("<script").then_some(&*preview_head);
+    census.map_in_head = collected.site_head.moves_map() || preview_script.is_some();
     census.sdui_document = uses_sdui && census.embed.is_none();
     let tx_split = region_tx::check_eligible(
         &plan,
@@ -1038,7 +1041,7 @@ fn prepare_inner(
             if let Some((range, _)) = import_map.remove(file) {
                 collected
                     .site_head
-                    .combine(bytes, range, &collected.head)
+                    .combine(bytes, range, &collected.head, preview_script)
                     .map_err(input_error("Check host.web.head"))?;
             }
         }
@@ -1137,6 +1140,7 @@ fn prepare_inner(
     if census.refusals.is_empty() {
         warnings.extend(motion_warning);
         warnings.extend(routes::split::sheet_notes(&plan, map, app));
+        warnings.extend(drawing::keyboard_notes(&plan, map, app));
     }
     if census.emitted_live && (options.development || routes::enabled(&plan)) {
         warnings.extend(routes::kept_values_note(&plan, map, app));

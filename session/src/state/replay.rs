@@ -122,7 +122,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         }
         self.source_shifts.retain(|(at, _)| *at <= cursor);
         if self.authored.is_some() {
-            self.authored = self.app.as_deref().map(crate::authored::Sources::read);
+            self.authored = crate::authored::Sources::preview(self.app.as_deref());
         }
         self.digests.truncate(n + 1);
         self.revisions.truncate(n);

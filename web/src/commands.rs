@@ -49,6 +49,8 @@ pub(crate) struct Selection {
     geometry: bool,
     range: bool,
     metrics: bool,
+    /// Whether an action calls `elementFromPoint`, and `elementsFromPoint`.
+    point: (bool, bool),
     popover: bool,
     pub(crate) context: bool,
     pub(crate) picture: bool,
@@ -339,6 +341,8 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     Some(Stdlib::Frame | Stdlib::Measure) => seen.geometry = true,
                     Some(Stdlib::RangeFrame) => seen.range = true,
                     Some(Stdlib::ScrollMetrics) => seen.metrics = true,
+                    Some(Stdlib::ElementFromPoint) => seen.point.0 = true,
+                    Some(Stdlib::ElementsFromPoint) => seen.point.1 = true,
                     Some(Stdlib::QuerySelectorAll) => seen.browser = true,
                     _ => {}
                 }
@@ -406,6 +410,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             || seen.geometry
             || seen.range
             || seen.metrics
+            || seen.point != (false, false)
             || seen.popover
             || seen.element_command
             || seen.fields;
@@ -1076,6 +1081,12 @@ pub(crate) fn wire(
         if selection.metrics {
             let metrics = include_str!("scroll-metrics.js");
             script.push_str(&crate::page_scroll::select(plan, "page", metrics));
+        }
+        let (one, all) = selection.point;
+        if one || all {
+            let point = select_template(include_str!("element-from-point.js"), "one", one);
+            let point = select_template(&point, "all", all);
+            script.push_str(&crate::events::compact_script(&point));
         }
         script.push_if(selection.fields, "/*field-command*/");
         script.push_if(
