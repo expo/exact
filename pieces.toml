@@ -3428,6 +3428,7 @@ grow = [
   [10, "Send a command to the element on the open screen when covered screens repeat its id, and name a reveal that finds none."],
   [50, "A declared sound repeats without a gap until it is stopped or its page is left, on the web, iOS, macOS and Android."],
   [776, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
+  [22, "Pass any mutation's answer to `then` and compute an interval. An action after `then` could take the reply only on a `parallel` mutation."],
 ]
 
 [[piece]]
