@@ -304,12 +304,13 @@ def android_debug_files(root, libraries, files):
 
 
 def archive_libraries(base, names):
-    """The digest of each approved native library that comes from an Android archive."""
+    """The digest of each native library and asset that comes from an Android archive."""
     if "assets/ExactKeep.json" not in names:
         return {}
     with ZipFile(base) as z:
         receipt = json.loads(z.read("assets/ExactKeep.json"))
-    return {"lib/arm64-v8a/" + name: sha for name, sha in dict(*receipt[3:]).items()}
+    return {name if name.startswith("assets/") else "lib/arm64-v8a/" + name: sha
+            for name, sha in dict(*receipt[3:]).items()}
 
 
 def android_input(root, world):
@@ -344,7 +345,7 @@ def android_input(root, world):
     with ZipFile(base) as z:
         check(all(z.getinfo(n).file_size for n in required), "empty base module entry")
         for name, sha in archives.items():
-            check(name in names and digest(z.read(name)) == sha, f"{name} is not the approved native library")
+            check(name in names and digest(z.read(name)) == sha, f"{name} is not the file of the selected Android library")
         if world:
             check(z.read("assets/world.name") == world.encode(), "wrong Android world name")
         result = {"plan": digest(z.read("assets/app.plan"))}
@@ -588,7 +589,7 @@ def profile_grants(profile, meta):
               and all(isinstance(v, str) and v for v in allowed)
               and all("*" in allowed or v in allowed for v in domains),
               "Enable Associated Domains for the App ID and regenerate the distribution "
-              "profile to cover every domain in host.ios.associatedDomains.")
+              "profile to cover every domain in host.ios.associatedDomains and passkeys.rpId.")
     requested = signed_groups(meta, team)
     if requested:
         groups = permissions.get(KEYCHAIN)
@@ -692,7 +693,7 @@ def distribution(app, meta):
     check_app_grants(ent, team, meta["id"])
     if meta.get("associated_domains"):
         check(ent.get(DOMAINS) == meta["associated_domains"],
-              f"Rebuild the archive with {DOMAINS} matching host.ios.associatedDomains.")
+              f"Rebuild the archive with {DOMAINS} matching host.ios.associatedDomains and passkeys.rpId.")
     if allowed is not None or meta.get(KEYCHAIN):
         check(ent.get(KEYCHAIN, []) == signed_groups(meta, team),
               f"Rebuild with the approved {KEYCHAIN} entitlement.")
@@ -964,11 +965,19 @@ def approve(app, root, approval, platform, version, build):
                   "Set host.ios.associatedDomains to false or a list of nonempty strings.")
             if domains:
                 meta["associated_domains"] = domains
+        selected = linked_capabilities(only(root / "App.xcarchive/Products/Applications", "*.app"))
+        if "passkeys" in selected:
+            # The build adds this domain after the declared ones.
+            domain = config.get("config", {}).get("@exact/passkeys", {}).get("passkeys.rpId")
+            check(domain and "passkeys" in config.get("grants", []),
+                  "Approve passkeys in app.json grants and set passkeys.rpId, or remove the package and rebuild.")
+            own = f"webcredentials:{domain}"
+            domains = meta.get("associated_domains", [])
+            meta["associated_domains"] = domains if own in domains else [*domains, own]
         if meta["product"] == "ios":
             grants = config.get("grants", [])
             if "notifications.push" in grants:
                 meta["push"] = True
-            selected = linked_capabilities(only(root / "App.xcarchive/Products/Applications", "*.app"))
             for name, flag in (("signin.apple", "apple_sign_in"), ("device.health-read", "healthkit"),
                                ("device.health-write", "healthkit")):
                 if name in selected:

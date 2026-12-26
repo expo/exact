@@ -60,6 +60,25 @@ fn layout_pan_selects_captured_input_without_pointer_handlers() {
 }
 
 #[test]
+fn a_neutral_value_and_a_stepper_link_only_where_used() {
+    let config = MacosAppConfig::defaults_for("Cards");
+    for (attrs, neutral, stepper) in [
+        ("", false, false),
+        ("-exact-neutral-value=50", true, false),
+        ("appearance=\"-exact-stepper\"", false, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    input type=\"range\" {attrs} aria-label=\"Cards\"\n"
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("slider.neutralValue = "), neutral, "{attrs}");
+        assert_eq!(swift.contains("class SceneStepperView"), stepper, "{attrs}");
+    }
+}
+
+#[test]
 fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
     for (binding, child, needed, ordered) in [
         ("", "text \"No keys\"", false, false),
@@ -396,6 +415,30 @@ fn element_reveal_only_links_with_a_scroll_command() {
             .unwrap();
         assert_eq!(mask & exact_core_plan::HOST_COMMANDS != 0, enabled);
         exact_core_link::admit_ios(&plan, false).unwrap();
+    }
+}
+
+#[test]
+fn a_reveal_that_names_an_action_is_answered_where_nothing_scrolls() {
+    for (then, observer) in [("", false), (", then=finished", true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state last = "@then/finished"
+  action finished(outcome: string):
+    last = outcome
+  action run:
+    scrollIntoView("end"{then})
+  view:
+    column:
+      button "Run" press=run
+      text last id="end"
+"#
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Reveal"), true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("final class RevealResults"), observer);
+        assert_eq!(swift.contains("macRevealOrigin("), observer);
     }
 }
 

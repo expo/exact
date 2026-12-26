@@ -20,7 +20,9 @@ pub use display::{Answer, Calls, Frame, Held};
 pub use display::{AudioEvent, AudioTrack};
 /// An off-thread interpreter for packaged TypeScript functions.
 #[cfg(feature = "script")]
-pub type Script = display::worker::Worker<false>;
+pub type Script<S = ()> = display::worker::Worker<false, S>;
+#[cfg(feature = "script-http")]
+pub use display::{app_files::AppFiles, worker::Requests};
 use exact_core_plan::{app_source_names, vocab::NodeType, Admitted, IntoPlan, Links, StyleColumn};
 #[cfg(all(windows, feature = "screen-capture"))]
 pub use exact_pkg_screen_capture as screen_capture;
@@ -46,6 +48,8 @@ pub mod field;
 pub mod forms;
 #[cfg(feature = "web")]
 pub mod frames;
+#[cfg(feature = "hints")]
+pub mod hints;
 #[cfg(feature = "picture-preview")]
 mod picture;
 #[cfg(feature = "picture-preview")]
@@ -119,6 +123,8 @@ mod reads;
 mod sources;
 pub use reads::Host;
 pub use sources::Sources;
+#[cfg(feature = "web-pictures")]
+mod detail;
 #[cfg(all(test, feature = "web-pictures"))]
 mod tests;
 mod viewport;
@@ -585,7 +591,7 @@ impl Program {
             #[cfg(feature = "text-export")]
             ("saveFile", 4) if C::TEXT_EXPORT => false,
             #[cfg(feature = "web")]
-            ("postMessage", 3) => false,
+            ("postMessage", 3) | ("navigate" | "traverseHistory", 2) | ("stopLoading", 1) => false,
             // It does nothing in an app without an `iframe`.
             ("reload", 2) => false,
             _ => {
@@ -694,6 +700,8 @@ pub struct Targets {
     forms: Arc<std::sync::Mutex<win32::forms::Pending>>,
     #[cfg(all(windows, feature = "web"))]
     frames: Arc<std::sync::Mutex<win32::frames::Pending>>,
+    #[cfg(feature = "web")]
+    reports: frames::Reports,
     version: Arc<AtomicU64>,
     #[cfg(all(windows, feature = "shell"))]
     cursor: Arc<std::sync::atomic::AtomicU8>,
@@ -701,6 +709,8 @@ pub struct Targets {
     copies: Arc<std::sync::Mutex<win32::copies::Pending>>,
     #[cfg(all(windows, feature = "controls"))]
     options: Arc<std::sync::Mutex<win32::options::Pending>>,
+    #[cfg(all(windows, feature = "hints"))]
+    hint: Arc<win32::hints::Slot>,
     #[cfg(all(windows, feature = "shortcut-menu"))]
     popup: Arc<std::sync::Mutex<win32::shortcut::Pending>>,
     #[cfg(all(windows, feature = "tray"))]
@@ -752,6 +762,8 @@ struct Viewport {
     forms: forms::Forms,
     #[cfg(feature = "web")]
     frames: frames::Frames,
+    #[cfg(feature = "hints")]
+    hints: hints::Hints,
     targets: Targets,
     text: TextLayer,
     wheel_since: u64,
@@ -836,7 +848,8 @@ impl<C: Sources> Display<C> {
         Self::start(&program, calls, pixels, dpi, targets, wake)
     }
 
-    fn start(
+    /// Open a program with the painter that it names.
+    pub fn start(
         program: &Program,
         calls: C,
         pixels: (u32, u32),
@@ -935,6 +948,8 @@ impl<C: Sources> Display<C> {
                 forms: Default::default(),
                 #[cfg(feature = "web")]
                 frames,
+                #[cfg(feature = "hints")]
+                hints: Default::default(),
                 targets,
                 text: TextLayer::default(),
                 wheel_since: 1,
@@ -979,7 +994,20 @@ impl<C: Sources> Display<C> {
     }
 
     fn receive(&mut self, message: Message) -> Result<Option<Input>, String> {
+        let input = self.read(message)?;
+        #[cfg(feature = "hints")]
+        let input = input.map(|input| self.view.hints.heed(input));
+        Ok(input)
+    }
+
+    fn read(&mut self, message: Message) -> Result<Option<Input>, String> {
         let input = self.view.accept(&message);
+        #[cfg(feature = "web")]
+        let input = {
+            let view = &mut self.view;
+            let told = view.frames.told(&mut self.host, &view.targets.reports)?;
+            input.or(told.then_some(Input::Tick))
+        };
         #[cfg(feature = "button-access")]
         if let (Some(_), Some(request)) = (input, message.button) {
             request.deliver(&mut self.host)?;
@@ -990,6 +1018,8 @@ impl<C: Sources> Display<C> {
         }
         #[cfg(feature = "web")]
         if let (Some(_), Some(heard)) = (input, message.heard) {
+            #[cfg(feature = "hints")]
+            self.view.hints.heard(&heard);
             let shown = self.view.shown;
             self.view.frames.deliver(&mut self.host, heard, shown)?;
         }
@@ -1231,11 +1261,15 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
                 effects,
                 Some(Viewport {
                     labels: Some(labels),
+                    #[cfg(feature = "forms")]
+                    forms,
                     ..
                 }),
             ) => {
                 commands.clear();
                 labels.begin(display::frame::Grid::new(host.size(), dest));
+                #[cfg(feature = "forms")]
+                forms.tops(&mut labels.tops);
                 let painted = host.stage_native_layers::<HARDWARE>(
                     pixels,
                     labels,

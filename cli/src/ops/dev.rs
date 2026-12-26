@@ -13,6 +13,7 @@ use exact_apple_tool::{
     interactive::{self, HumanSimulator, Selection},
 };
 use exact_diag::{ids, Diagnostic};
+use exact_macos::build::{self, BuildError};
 use exact_op::{Outcome, Request, Verdict};
 use serde_json::{json, Value};
 use std::{
@@ -30,7 +31,6 @@ use terminal::TerminalGuard;
 use watch::{InputWatch, SourceTarget};
 
 const DEV_SESSION: &str = "dev-interactive";
-const DEFAULT_IOS_URL: &str = "exact3:///";
 
 pub fn run(request: &Request) -> Outcome {
     let app = request.cwd.clone();
@@ -82,7 +82,7 @@ pub fn run(request: &Request) -> Outcome {
     if host == Some("ios") {
         match ios.choose(sim_arg, pick, can_tty.then_some(&mut None)) {
             Ok(chosen) => ios_host = chosen,
-            Err(err) => return Outcome::refused(vec![launch_refusal(&app, err)]),
+            Err(err) => return Outcome::refused(ios_refusals(&app, err)),
         }
     }
 
@@ -135,12 +135,16 @@ pub fn run(request: &Request) -> Outcome {
         open_browser(&s.url());
     }
     let launch = match host {
-        Some("ios") => ios.stamp_and_launch(ios_host),
-        Some("macos") => macos.launch(&mut inputs).map_err(Into::into),
+        Some("ios") => ios
+            .stamp_and_launch(ios_host)
+            .map_err(|err| ios_refusals(&app, err)),
+        Some("macos") => macos
+            .launch(&mut inputs)
+            .map_err(|err| macos_refusals(&app, err)),
         _ => Ok(()),
     };
-    if let Err(err) = launch {
-        return Outcome::refused(vec![launch_refusal(&app, err)]);
+    if let Err(refusals) = launch {
+        return Outcome::refused(refusals);
     }
 
     if interactive {
@@ -176,7 +180,7 @@ pub fn run(request: &Request) -> Outcome {
                     b'm' => {
                         inputs.watch_typescript();
                         if let Err(err) = macos.launch(&mut inputs) {
-                            eprintln!("exact dev (macOS): {err}");
+                            report_macos_error(&app, err);
                         }
                     }
                     key @ (b'i' | b'I') => {
@@ -216,7 +220,7 @@ pub fn run(request: &Request) -> Outcome {
                     report_ios_error(&app, err);
                 }
                 if let Err(err) = macos.reload(inputs) {
-                    eprintln!("exact dev (macOS): {err}");
+                    report_macos_error(&app, err);
                 }
                 scan = Instant::now();
             });
@@ -299,7 +303,7 @@ fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
         let mut runner = IosRunner::new(app.to_owned());
         let host = match runner.preflight(io::stderr()) {
             Ok(host) => host,
-            Err(error) => return Outcome::refused(vec![launch_refusal(app, error)]),
+            Err(error) => return Outcome::refused(ios_refusals(app, error)),
         };
         let choice = resolve_simulator(app, sim_arg, false, None)
             .and_then(|sim| sim.ok_or_else(|| "no iOS Simulator selected".into()));
@@ -314,10 +318,11 @@ fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
     }
     if host == Some("macos") {
         let cache = dev_cache(app, "dev-macos");
-        if let Err(err) = exact_macos::build::build_or_stamp_dev_host(app, &cache) {
-            return Outcome::refused(vec![refused(err, None)]);
+        if let Err(err) = build::build_dev_generation_observing(app, &cache, None, None) {
+            return Outcome::refused(macos_refusals(app, err));
         }
-        let text = "exact dev --once: macOS dev host build passed\n";
+        let text =
+            "exact dev --once: macOS dev host build passed. To open the app, leave out --once.\n";
         return dev_result(host, None, 1, None, false, text.into());
     }
 
@@ -350,13 +355,13 @@ fn stamp_ios_once(
         .map_err(Into::into)
         .and_then(|out| stamp(out.path()));
     if let Err(error) = build {
-        return Outcome::refused(vec![launch_refusal(app, error)]);
+        return Outcome::refused(ios_refusals(app, error));
     }
     if remember {
         let _ = interactive::write_remembered(app, &sim.udid);
     }
     let target = simulator_label(sim);
-    let text = format!("exact dev --once: iOS build passed for {target}\n");
+    let text = format!("exact dev --once: iOS build passed for {target}. To install and open the app, leave out --once.\n");
     dev_result(Some("ios"), None, 1, Some(sim), false, text)
 }
 
@@ -485,18 +490,16 @@ impl IosRunner {
             InteractiveHost::Resident => {
                 let publication = Resident::launch_live(DEV_SESSION, &gen_dir, &self.app)?;
                 interactive::boot_and_raise(&sim)?;
-                let pid = interactive::launch_interactive(&sim, &publication, DEFAULT_IOS_URL)?;
+                let url = interactive::first_url(&self.app, &publication.bundle)?;
+                let pid = interactive::launch_interactive(&sim, &publication, &url)?;
                 (publication.identifier.clone(), Some(publication), pid)
             }
             InteractiveHost::Modules => {
                 let product = self.modules.build(&self.app, &gen_dir)?;
                 interactive::boot_and_raise(&sim)?;
-                let pid = interactive::launch_bundle(
-                    &sim,
-                    &product.bundle,
-                    &product.identifier,
-                    DEFAULT_IOS_URL,
-                )?;
+                let url = interactive::first_url(&self.app, &product.bundle)?;
+                let pid =
+                    interactive::launch_bundle(&sim, &product.bundle, &product.identifier, &url)?;
                 (product.identifier, None, pid)
             }
         };
@@ -587,21 +590,21 @@ impl MacosRunner {
         }
     }
 
-    fn launch(&mut self, inputs: &mut InputWatch) -> Result<(), String> {
+    fn launch(&mut self, inputs: &mut InputWatch) -> Result<(), BuildError> {
         self.active = true;
         self.reload(inputs)
     }
 
     /// Non-destructive staged reload (`LLP 1258.002` D2, `P13`): stamp, sign, and launch the
     /// next generation bundle BEFORE terminating the running app or deleting the prior bundle.
-    fn reload(&mut self, inputs: &mut InputWatch) -> Result<(), String> {
+    fn reload(&mut self, inputs: &mut InputWatch) -> Result<(), BuildError> {
         if !self.active {
             return Ok(());
         }
         eprintln!("exact dev (macOS): stamping and launching native AppKit host...");
         let next_gen = self.generation + 1;
         let mut paths = Vec::new();
-        let product = exact_macos::build::build_dev_generation_observing(
+        let product = build::build_dev_generation_observing(
             &self.app,
             &self.cache_dir,
             Some(next_gen),
@@ -617,7 +620,7 @@ impl MacosRunner {
             Ok(c) => c,
             Err(e) => {
                 Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
-                return Err(format!("launch {}: {e}", product.executable.display()));
+                return Err(format!("launch {}: {e}", product.executable.display()).into());
             }
         };
         let pid = child.id();
@@ -679,11 +682,86 @@ impl Drop for MacosRunner {
 }
 
 fn report_ios_error(app: &Path, error: exact_apple_tool::Failure) {
-    if matches!(error, exact_apple_tool::Failure::ResidentSwift { .. }) {
-        eprint!("{}", exact_diag::render(&launch_refusal(app, error)));
+    use exact_apple_tool::Failure::{DevelopmentHost, ResidentSwift};
+    if matches!(error, DevelopmentHost(_) | ResidentSwift { .. }) {
+        for refusal in ios_refusals(app, error) {
+            eprint!("{}", exact_diag::render(&refusal));
+        }
     } else {
         eprintln!("exact dev (iOS): {error}");
     }
+}
+
+/// For a construct that the host cannot run, print the findings of `exact check ios`. They name
+/// the line and the repair.
+fn ios_refusals(app: &Path, error: exact_apple_tool::Failure) -> Vec<Diagnostic> {
+    let exact_apple_tool::Failure::DevelopmentHost(named) = error else {
+        return vec![launch_refusal(app, error)];
+    };
+    let argv = ["check", "ios"].map(String::from);
+    let mut found = crate::parse::parse(&crate::grammar(), &argv, app)
+        .map(|(op, request)| (op.handler)(&request).findings)
+        .unwrap_or_default();
+    found.retain(|finding| finding.severity == exact_diag::Severity::Error);
+    if found.is_empty() {
+        found = named;
+    }
+    found
+}
+
+fn report_macos_error(app: &Path, error: BuildError) {
+    if matches!(error, BuildError::Source(_) | BuildError::Presentation(_)) {
+        for refusal in macos_refusals(app, error) {
+            eprint!("{}", exact_diag::render(&refusal));
+        }
+    } else {
+        eprintln!("exact dev (macOS): {error}");
+    }
+}
+
+fn macos_refusals(app: &Path, error: BuildError) -> Vec<Diagnostic> {
+    match error {
+        BuildError::Source(findings) => findings,
+        BuildError::Presentation(failure) => {
+            super::release::macos_build_refusal(app, *failure).findings
+        }
+        error => vec![refused(error.to_string(), None)],
+    }
+}
+
+const SIMULATOR_BUILD: &str = "exact build ios --sdk simulator --profile direct";
+
+/// Why `exact dev ios` cannot run an app with its own module, by the plan of its build, and the
+/// first setting to blame. The check names the `styles` with their lines, in warnings of their own.
+pub(super) fn module_refusal(app: &Path, styles: bool) -> Option<(String, Option<String>)> {
+    use exact_apple_stamp::classify::{module_supplies, NativeReason};
+    let argv = SIMULATOR_BUILD.split(' ').skip(1).chain(["--plan"]);
+    let argv: Vec<_> = argv.map(String::from).collect();
+    // An app can select the same provider and lose its link by adding a video.
+    let plan = crate::parse::parse(&crate::grammar(), &argv, app)
+        .ok()
+        .filter(|(_, request)| request.flag("plan"))
+        .map(|(op, request)| (op.handler)(&request).result)
+        .unwrap_or(Value::Null);
+    if plan["module_link"] == true || plan["state"] == "prepared" {
+        return None;
+    }
+    let mut blockers: Vec<NativeReason> =
+        serde_json::from_value(plan["native_reasons"].clone()).unwrap_or_default();
+    blockers.retain(|r| !module_supplies(r, true, true));
+    let count = blockers.len();
+    blockers.retain(|r| styles || r.kind != "uikit_style_unsupported");
+    if blockers.is_empty() && count > 0 {
+        return None;
+    }
+    let mut message = String::from("`exact dev ios` cannot run this app with its own module.");
+    if blockers.is_empty() {
+        message.push_str(" The module SDK lacks its audio, another package or a part of its page.");
+    }
+    for reason in &blockers {
+        message.push_str(&format!(" {}.", reason.detail.trim_end_matches('.')));
+    }
+    Some((message, blockers.into_iter().find_map(|r| r.key)))
 }
 
 fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
@@ -696,79 +774,33 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
     else {
         return refused(error.to_string(), None);
     };
-    let build = crate::operation("build").expect("build operation");
-    let option = |name| {
-        let arg = build
-            .args
-            .iter()
-            .find(|arg| arg.name == name)
-            .expect("build argument");
-        format!("--{}", arg.name)
-    };
-    let simulator = exact_apple_stamp::SdkTarget::Simulator.as_str();
-    let profile = exact_toolchain_api::DistributionProfile::Direct.as_str();
-    let build_argv = [
-        "exact",
-        build.verb,
-        "ios",
-        &option("sdk"),
-        simulator,
-        &option("profile"),
-        profile,
-    ];
-    let inspect: Vec<_> = build_argv
-        .into_iter()
-        .chain(["--plan", "--json"])
-        .map(String::from)
-        .collect();
-    // An app can select the same provider and lose its link by adding a video.
-    let plan = crate::parse::parse(&crate::grammar(), &inspect[1..], app)
-        .ok()
-        .filter(|(_, request)| request.flag("plan"))
-        .map(|(op, request)| (op.handler)(&request).result)
-        .unwrap_or(Value::Null);
-    let can_link = plan["module_link"] == true || plan["state"] == "prepared";
-    let mut guidance = String::from("The prebuilt iOS development host cannot load this provider.");
-    let diagnostic = |message| {
-        Diagnostic::new(ids::DEV_REFUSED, message)
-            .actual(provider)
-            .lost("The development launcher did not complete.")
-    };
-    if !can_link {
-        guidance.push_str(" The standalone build cannot link this app for the simulator.");
-        if let Some(reasons) = plan["native_reasons"].as_array() {
-            for reason in reasons {
-                if reason["kind"]
-                    .as_str()
-                    .is_some_and(|kind| kind.ends_with("_unsupported"))
-                {
-                    if let Some(detail) = reason["detail"].as_str() {
-                        guidance.push(' ');
-                        guidance.push_str(detail);
-                    }
-                }
-            }
-        }
-        return diagnostic(guidance).fix(Fix::command(
-            "Check the standalone simulator build",
-            Applicability::None,
-            inspect,
-        ));
+    let lost = "The development launcher did not complete.";
+    if let Some((message, setting)) = module_refusal(app, true) {
+        return Diagnostic::new(ids::DEV_REFUSED, message)
+            .actual(setting.unwrap_or(provider))
+            .lost(lost)
+            .fix(Fix::command(
+                "Check the standalone simulator build",
+                Applicability::None,
+                SIMULATOR_BUILD.split(' ').chain(["--plan", "--json"]),
+            ));
     }
-    let output = format!(".exact/build/ios/{simulator}/{bundle}");
-    guidance.push_str(
-        " With Xcode and one booted simulator, run these commands in order from the app directory.",
+    let output = format!(".exact/build/ios/simulator/{bundle}");
+    let mut guidance = String::from(
+        "The prebuilt iOS development host cannot load this provider. With Xcode and one booted simulator, run these commands in order from the app directory.",
     );
     if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none() {
-        guidance.push_str(&format!(
-            " For a source checkout, add `{} <simulator-pack-directory>` to the build command.",
-            option("host-pack")
-        ));
+        guidance.push_str(
+            " For a source checkout, add `--host-pack <simulator-pack-directory>` to the build command.",
+        );
     }
     let command =
         |title, argv: &[&str]| Fix::command(title, Applicability::None, argv.iter().copied());
-    diagnostic(guidance)
-        .fix(command("Build the standalone app", &build_argv))
+    let build: Vec<_> = SIMULATOR_BUILD.split(' ').collect();
+    Diagnostic::new(ids::DEV_REFUSED, guidance)
+        .actual(provider)
+        .lost(lost)
+        .fix(command("Build the standalone app", &build))
         .fix(command(
             "Install the app",
             &["xcrun", "simctl", "install", "booted", &output],

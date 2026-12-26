@@ -400,6 +400,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         use NativeEvent::*;
         match kind {
             Activate | Submit | ControlChange | DoubleTap | SwipeLeft | SwipeRight => true,
+            #[cfg(exact_atom_press)]
+            AtomPress => true,
             ControlInput => self.live_native_slot(target, true).is_some_and(|id| {
                 let core = self.session.as_ref().expect("live target").core();
                 !matches!(self.view.sites.site(core, id), Some((Kind::Range, _)))
@@ -449,6 +451,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             verdict = self.deliver_action(slot, kind, payload, writes);
             if verdict != Verdict::Accepted {
+                return verdict;
+            }
+            // `focus` and `blur` do not bubble, so only their bubbling pair can stop here.
+            #[cfg(not(exact_core_product))]
+            if matches!(kind, EventKind::Focusin | EventKind::Focusout)
+                && self.authored_test()
+                && self.session.as_ref().is_some_and(|s| s.stopped_key())
+            {
                 return verdict;
             }
         }
@@ -926,23 +936,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             } => (revision == target.revision && generation == target.generation)
                 .then_some(*input)
                 .ok_or(Verdict::Dropped),
-            // Account origins post counted activations and list edits with the displayed target.
             #[cfg(exact_native)]
             Event::Native {
                 target,
                 ref mut kind,
-                ref value,
                 request: _request,
                 ..
-            } if captured
-                || cfg!(exact_list_selection)
-                    && *kind == NativeEvent::ControlChange
-                    && _request == 0
-                    && matches!(value.as_str(), "true" | "false")
-                || cfg!(exact_press_detail)
-                    && *kind == NativeEvent::Activate
-                    && !value.is_empty() =>
-            {
+            } if captured => {
                 if !self.native_receiver(*kind) {
                     return Err(Verdict::AppRefused);
                 }
@@ -950,21 +950,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Err(Verdict::Dropped);
                 }
                 // Only handler events require an interactive target. Intrinsic size
-                // validates the displayed native view at delivery.
-                if *kind == NativeEvent::IntrinsicSize {
+                // validates the displayed native view at delivery. A ticket names the
+                // reveal that ended.
+                if matches!(*kind, NativeEvent::IntrinsicSize | NativeEvent::RevealEnd) {
                     return Ok(*input);
                 }
-                if let Some(_id) = self.navigable(target, *kind) {
-                    #[cfg(exact_list_selection)]
-                    if !captured
-                        && *kind == NativeEvent::ControlChange
-                        && !self
-                            .view
-                            .sites
-                            .selection_row(self.session.as_ref().unwrap().core(), _id)
-                    {
-                        return Err(Verdict::Dropped);
-                    }
+                if self.navigable(target, *kind).is_some() {
                     return Ok(*input);
                 }
                 #[cfg(exact_canvas_pans)]

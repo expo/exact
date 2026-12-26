@@ -112,6 +112,14 @@ pub(crate) struct Compiled<'a> {
     mappings: BTreeMap<u32, Mappings<'a>>,
 }
 
+impl<'a> Compiled<'a> {
+    /// The view of the shared component `name`.
+    pub(crate) fn view(&self, name: &str) -> Option<&'a [Node]> {
+        let def = self.defs.iter().find(|((shared, _), _)| shared == name);
+        def.map(|(_, def)| def.component.view.as_slice())
+    }
+}
+
 fn expr_reads<'a>(value: &'a Expr, names: &mut BTreeSet<&'a str>, bound: &mut Vec<&'a str>) {
     if let Expr::Ident(name, _) = value {
         if !bound.contains(&name.as_str()) {
@@ -561,7 +569,7 @@ impl<'a> Lowerer<'a> {
             (self.menu_parent, self.button_context) = (
                 def.context
                     .popover_child
-                    .then_some(crate::menu_rows::Parent::Popover),
+                    .then_some(crate::menu_rows::Parent::Menu),
                 None,
             );
             // Compile local state initializers (evaluated in the def's frame upon instance creation).
@@ -677,7 +685,9 @@ impl<'a> Lowerer<'a> {
         locals: u16,
         parent_tag: Option<&str>,
     ) -> Result<(), LowerError> {
-        let popover = matches!(self.menu_parent, Some(crate::menu_rows::Parent::Popover));
+        let popover = self
+            .menu_parent
+            .is_some_and(crate::menu_rows::Parent::popover);
         let Some(def) = self
             .components
             .site_contexts

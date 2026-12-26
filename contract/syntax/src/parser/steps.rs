@@ -125,6 +125,7 @@ impl Parser<'_> {
                         | Step::FailFetch { .. }
                         | Step::AnswerCall { .. }
                         | Step::FailCall { .. }
+                        | Step::FailSecret { .. }
                         | Step::Prefer { .. }
                 )
         });
@@ -997,8 +998,8 @@ impl Parser<'_> {
                 let source = self.launch_str("answer call", "the declared source or module operation")?;
                 self.expect_word("with")?;
                 let body = self.json_value(false)?;
-                if body.len() > 65536 {
-                    return self.err("syntax-expected-step", "answer call takes at most 64 KiB of JSON");
+                if body.len() > super::json::MAX_REPLY {
+                    return self.err("syntax-expected-step", "answer call takes at most 8 MiB of JSON");
                 }
                 Step::AnswerCall { source, body, span }
             }
@@ -1334,6 +1335,7 @@ pub(super) fn launch_word(step: &Step) -> &'static str {
         Step::FailFetch { .. } => "fail fetch",
         Step::AnswerCall { .. } => "answer call",
         Step::FailCall { .. } => "fail call",
+        Step::FailSecret { .. } => "fail secret",
         _ => "",
     }
 }
@@ -1361,6 +1363,9 @@ pub fn same_launch(a: &Step, b: &Step) -> bool {
             Step::FailCall { source, .. } | Step::AnswerCall { source, .. } => Some(source),
             _ => None,
         }
+    }
+    if let (Step::FailSecret { name: x, .. }, Step::FailSecret { name: y, .. }) = (a, b) {
+        return x == y;
     }
     if let (Some(x), Some(y)) = (call_selector(a), call_selector(b)) {
         return x == y;

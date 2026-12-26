@@ -1256,7 +1256,7 @@
     },
     {
       "name": "mutation_failures", "format_extension": true, "failure_extension": true,
-      "_comment": "LLP 1172.013 E11. In mutation order, one action taking Failure and optionally the local send key.",
+      "_comment": "LLP 1172.013 E11. In mutation order, one action taking Failure and optionally the local send key. A parallel mutation with `then` has two rows. The second names that action, which takes the reply and optionally the key. The first names the failure action, or the same action when there is none.",
       "fields": [
         {"name": "mutation", "codec": "idx:mutations"},
         {"name": "action", "codec": "idx:actions"}
@@ -1383,7 +1383,7 @@
       ]
     },
     {
-      "name": "send_keys", "format_extension": true, "send_key_extension": true,
+      "name": "send_keys", "format_extension": true,
       "_comment": "LLP 1172.013 E11. One scalar key type per keyed parallel mutation, in mutation order.",
       "fields": [
         {"name": "mutation", "codec": "idx:mutations"},

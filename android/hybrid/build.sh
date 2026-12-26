@@ -237,7 +237,7 @@ esac
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$default_sdk}}"
 build_tools=$(ls -d "$sdk"/build-tools/* | sort -V | tail -1)
 platform=$(ls -d "$sdk"/platforms/android-* | sort -V | tail -1)
-ndk=$(ls -d "$sdk"/ndk/* | sort -V | tail -1)
+ndk=$(ls -d "$sdk"/ndk/[0-9]* | sort -V | tail -1)
 strip_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-strip"
 ar_bin="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/llvm-ar"
 
@@ -344,6 +344,7 @@ fi
 
 echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..." >&3
 . "$root/android/hybrid/plan-features.sh"
+. "$root/android/hybrid/sounds.sh"
 languages_source=clock/PreferredLanguagesStub.kt
 if [ "$has_catalogs" = 1 ]; then
     languages_source=clock/PreferredLanguages.kt
@@ -360,11 +361,17 @@ if [ "$material_sp" != 0 ]; then
     printf '\nprivate val materialSp = intArrayOf(%s)\n' "$material_sp" >> "$stage/WindowFont.kt"
 fi
 rm -f "$stage/assets/app.plan.map.json" "$stage/assets/app.bundle.json" "$stage/assets/app.bundle.mjs" "$stage/assets"/.app.*.exact-publication.lock
+if [ -d "$nv_stage/src/assets" ]; then
+    cp -R "$nv_stage/src/assets/." "$stage/assets/"
+fi
+has_app_http=0
 if [ "$has_ibc" = "1" ]; then
     if [ ! -s "$stage/assets/app.ibc" ]; then
         echo "error: app sources require nonempty assets/app.ibc" >&2
         exit 1
     fi
+    host_tool exact-android-tool ibex-features "$stage/assets/app.ibc" >> "$stage/providers.meta"
+    has_app_http=$(provider_flag app_http)
 else
     rm -f "$stage/assets/app.ibc"
 fi
@@ -446,7 +453,8 @@ for option in \
     "$has_toggles:--cfg exact_android_toggles --cfg exact_control_label" \
     "$has_slider:--cfg exact_android_slider --cfg exact_slider_text" \
     "$has_text_selection:--cfg exact_android_selection" \
-    "$has_sizing_titles:--cfg exact_sizing_titles"
+    "$has_sizing_titles:--cfg exact_sizing_titles" \
+    "$has_popover_anchor:--cfg exact_popover_anchor"
 do
     if [ "${option%:*}" = 1 ]; then
         rustflags="${option#*:} $rustflags"
@@ -488,6 +496,7 @@ for option in \
     "$has_layout_motion:layout_motion" \
     "$has_open_url:android_open_url" \
     "$has_share:android_share" \
+    "$has_sounds:sounds" \
     "$has_root_settings:root_settings" \
     "$has_wakelock:wakelock"
 do
@@ -518,8 +527,13 @@ fi
 if [ "$has_native_views" = "1" ]; then
     rustflags="--cfg exact_native_views $rustflags"
 fi
-if [ "$has_local_calls" = 1 ]; then
+# Requests of `app.ts` share the queue of the calls to app-owned modules.
+if [ "$has_local_calls$has_app_http" != 00 ]; then
     rustflags="--cfg exact_local_calls $rustflags"
+    [ "$has_local_calls" = 1 ] || rustflags="--cfg exact_no_module_calls $rustflags"
+fi
+if [ "$has_app_http" = 1 ]; then
+    rustflags="--cfg exact_app_http $rustflags"
 fi
 if [ "$profile" = host-dev ]; then
     rustflags="--cfg exact_android_diagnostics $rustflags"
@@ -578,6 +592,7 @@ for option in \
     "$has_hrefs:hrefs:Java_exact_android_HrefNative_*;" \
     "$has_native_views:native-views:Java_exact_android_ExactNativeViewHost_nativeCapability; Java_exact_android_NativeMeasurement_report;" \
     "$has_local_calls:calls:Java_exact_android_LocalCalls_*;" \
+    "$has_app_http:http:Java_exact_android_AppHttpNative_*;" \
     "$has_clipboard:clipboard:Java_exact_android_ClipboardNative_*;" \
     "$has_root_settings:settings:Java_exact_android_SettingsNative_createApp;" \
     "$has_wakelock:wake:Java_exact_android_power_WakeNative_takeDelta;" \
@@ -590,7 +605,8 @@ for option in \
     "$has_image_sizes:images:Java_exact_android_images_ImageNative_report;" \
     "$has_placement:placement:Java_exact_android_PlacementNative_*;" \
     "$has_open_url:url:Java_exact_android_OpenUrlNative_take;" \
-    "$has_haptics:haptics:Java_exact_android_HapticNative_take;"
+    "$has_haptics:haptics:Java_exact_android_HapticNative_take;" \
+    "$has_sounds:sounds:Java_exact_android_SoundNative_*;"
 do
     if [ "${option%%:*}" = 1 ]; then
         option=${option#*:}
@@ -683,8 +699,10 @@ if [ "$use_core" = 1 ] && [ "$has_delivery" = 0 ] && {
         rustflags="--cfg exact_canvas_pans $rustflags"
     fi
 else
-    # A reloaded plan or a signed update can introduce a layout pan or a viewport reader.
+    # The general engine sends the root field in every dialog row, even without routed sheets.
+    # It also retains layout pans and viewport readers for a later plan.
     has_pan=1
+    has_route_sheets=1
     viewport_scheme=1
 fi
 # A development host can receive another plan. Typography publishes TextStyle
@@ -759,6 +777,7 @@ else
 fi
 
 delivery_library
+sound_library
 if [ -f "$nv_stage/src/RustModule.kt" ]; then
     . "$root/android/hybrid/rust-modules.sh"
 fi
@@ -824,8 +843,11 @@ for f in "$host_dir"/*.kt; do
             [ "$profile" != host-dev ] && [ "$has_scene_overflow" = 0 ] || f="$host_dir/scroll/WheelScroll.kt"
             ;;
         ScrollSnapStub.kt) [ "$has_scroll_snap" = 0 ] || f="$host_dir/scroll/ScrollSnap.kt" ;;
+        PopoverAnchorStub.kt) [ "$has_popover_anchor" = 0 ] || f="$host_dir/dialogs/PopoverAnchor.kt" ;;
         PopoverStub.kt) [ "$has_popovers" = 0 ] || f="$host_dir/dialogs/Popover.kt" ;;
         RouteSheetsStub.kt) [ "$has_route_sheets" = 0 ] || f="$host_dir/dialogs/RouteSheets.kt" ;;
+        RouteZoomStub.kt) [ "$has_route_zoom" = 0 ] || f="$host_dir/motion/RouteZoom.kt" ;;
+        SoundsStub.kt) [ "$has_sounds" = 0 ] || { set -- "$@" "$stage/SoundSession.kt" "$host_dir/sounds/SoundOutput.kt"; f="$host_dir/sounds/Sounds.kt"; } ;;
         LinkRoleStub.kt) [ "$has_link_role" = 0 ] || f="$host_dir/links/LinkRole.kt" ;;
         GestureController.kt) [ "$stub_gestures" = 0 ] || f="$host_dir/gestures/GestureControllerStub.kt" ;;
         ProgressStub.kt) [ "$has_progress" = 0 ] || f="$host_dir/controls/Progress.kt" ;;
@@ -925,6 +947,7 @@ for f in "$host_dir"/*.kt; do
         "$has_set_scheme:scheme/AppScheme.kt" \
         "$has_hrefs:ExactExternalLinkStub.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
+        "$has_app_http:ibex/AppHttp.kt" \
         "$has_frames:ExactFrameHostStub.kt" \
         "$has_video:ExactVideoHostStub.kt" \
         "$has_audio:ExactAudioHostStub.kt" \
@@ -1088,18 +1111,18 @@ compile_host() {
     (
         cd "$stage/classes/exact/android"
         rm -f ImageEventsStubKt.class images/ImageResultsStubKt.class images/ImageDataStubKt.class LayoutPanStubKt.class \
-            LinkRoleStubKt.class \
+            LinkRoleStubKt.class ExactProtocolStubKt.class \
             SettingsStubKt.class ScrollSnapStubKt.class orientation/ScreenActivityStubKt.class \
-            HapticsStubKt.class ShareStubKt.class \
+            HapticsStubKt.class ShareStubKt.class SoundsStubKt.class \
             power/WakeActivityStubKt.class StatusBarStubKt.class BorderPatternStubKt.class BoxShadowStubKt.class \
-            PopoverStubKt.class RouteSheetsStubKt.class RoundedClipsStubKt.class VirtualHitTestStubKt.class \
+            PopoverAnchorStubKt.class PopoverStubKt.class RouteSheetsStubKt.class RouteZoomStubKt.class RoundedClipsStubKt.class VirtualHitTestStubKt.class \
             InlineControlsStubKt.class OpenUrlStubKt.class ExactGradientsStubKt.class \
             ExactBackdropBlurStubKt.class CanvasEffectsKt.class SceneOverflowStubKt.class \
             TextBoxStubKt.class TextSelectionStubKt.class TextDecorationStubKt.class TextDecorationKt.class CaretStubKt.class \
             TapPositionsStubKt.class ExactPickerHostStubKt.class CompositionStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
             SelectMenuStubKt.class \
             ExactLocalCallsStubKt.class ExactAudioHostStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class PreferredLanguagesStubKt.class \
-            RustSourcesStubKt.class \
+            RustSourcesStubKt.class AppHttpStubKt.class \
             ExactPageStubKt.class PlayerReportsStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class KeyboardDismissalStubKt.class \
             ProgressStubKt.class TogglesStubKt.class SliderStubKt.class AppSchemeStubKt.class \
             MaterialBackdropStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
@@ -1182,9 +1205,9 @@ else
                 "$stage/app-modules.jar" "$kotlin_stdlib"
             set -- "$@" --pg-conf "$nv_stage/src/consumer.pro"
         fi
-        if [ -f "$nv_stage/src/activities.pro" ]; then
-            set -- "$@" --pg-conf "$nv_stage/src/activities.pro"
-        fi
+        for rules in activities layouts; do
+            [ ! -f "$nv_stage/src/$rules.pro" ] || set -- "$@" --pg-conf "$nv_stage/src/$rules.pro"
+        done
         if [ -n "$play_input" ]; then
             set -- "$@" --pg-map-output "$stage/unstripped/mapping.txt"
         fi
@@ -1248,18 +1271,17 @@ has_pictures=$has_images
 if [ "$has_background_playback$has_media_artwork" = "11" ]; then
     has_pictures=1
 fi
-if [ "$has_images$has_video$has_audio$has_fonts" != "0000" ] && [ -d "$app_dir/assets" ] && [ ! -L "$app_dir/assets" ]; then
-    python3 - "$app_dir/assets" "$stage/assets/app_assets" "$has_pictures" "$has_video" "$has_fonts" "$has_audio" <<'PYEOF'
+if [ "$has_images$has_video$has_audio$has_fonts$has_sounds" != "00000" ] && [ -d "$app_dir/assets" ] && [ ! -L "$app_dir/assets" ]; then
+    python3 - "$app_dir/assets" "$stage/assets/app_assets" "$has_pictures" "$has_video" "$has_fonts" "$has_audio" "$has_sounds" <<'PYEOF'
 import os, shutil, sys
-src_root, dst_root, has_images, has_video, has_fonts, has_audio = sys.argv[1], sys.argv[2], *(arg == "1" for arg in sys.argv[3:7])
-AUDIO_EXT = {".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg"}
+src_root, dst_root, has_images, has_video, has_fonts, has_audio, has_sounds = sys.argv[1], sys.argv[2], *(arg == "1" for arg in sys.argv[3:8])
+AUDIO_EXT = {".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg"} if has_audio else {".wav"} if has_sounds else set()
 ALLOWED_EXT = set()
 if has_images:
     ALLOWED_EXT.update({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif"})
 if has_video:
     ALLOWED_EXT.update({".mp4", ".m4v"})
-if has_audio:
-    ALLOWED_EXT.update(AUDIO_EXT)
+ALLOWED_EXT.update(AUDIO_EXT)
 if has_fonts:
     ALLOWED_EXT.update({".ttf", ".otf"})
 for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
@@ -1277,7 +1299,7 @@ for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
         if has_fonts and os.path.splitext(fn)[1].lower() in {".ttf", ".otf"} and os.path.splitext(fn)[1] not in {".ttf", ".otf", ".TTF", ".OTF"}:
             raise SystemExit(f"bundled font `{fn}` must use `.ttf`/`.otf` extension (no mixed case)")
         ext = os.path.splitext(fn)[1]
-        if has_audio and ext.lower() in AUDIO_EXT and ext not in AUDIO_EXT:
+        if ext.lower() in AUDIO_EXT and ext not in AUDIO_EXT:
             raise SystemExit(f"bundled audio `{fn}` must use a lowercase `{ext.lower()}` extension")
         rel = os.path.relpath(full, src_root)
         dest = os.path.join(dst_root, rel)
@@ -1285,6 +1307,26 @@ for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
         shutil.copyfile(full, dest)
 PYEOF
 fi
+# The files that `assets` in app.json lists, of any type. Contract has checked that they exist.
+python3 - "$app_dir" "$stage/assets" <<'PYEOF'
+import json, sys
+from pathlib import Path
+from shutil import copyfile
+app, stage = map(Path, sys.argv[1:])
+manifest = app / "app.json"
+def stage_file(file):
+    if file.is_dir():
+        for child in file.iterdir():
+            if not child.name.startswith("."):
+                stage_file(child)
+        return
+    # The host names the app's `assets` folder `app_assets`.
+    to = stage / f"app_{file.relative_to(app).as_posix()}"
+    to.parent.mkdir(parents=True, exist_ok=True)
+    copyfile(file, to)
+for name in json.loads(manifest.read_text()).get("assets", []) if manifest.exists() else []:
+    stage_file(app / name)
+PYEOF
 delivery_assets
 if [ -d "$nv_stage/src/META-INF/services" ]; then
     cp -R "$nv_stage/src/META-INF" "$stage/"
@@ -1307,6 +1349,7 @@ elif [ -n "${EXACT_ANDROID_ICON:-}" ]; then
     "$build_tools/aapt2" compile --dir "$icon_res" -o "$stage/icon.zip"
     set -- "$stage/icon.zip"
 fi
+if [ -f "$nv_stage/src/sounds.zip" ]; then set -- "$@" "$nv_stage/src/sounds.zip"; fi
 if [ -n "$version_code" ]; then
     set -- "$@" --version-code "$version_code"
 fi

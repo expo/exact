@@ -453,6 +453,7 @@ pub(crate) struct OwnerPolicy {
     pub section_reorder: bool,
     pub element_scroll: bool,
     pub smooth_end: bool,
+    pub smooth_row: bool,
     pub scroll_policy: bool,
     pub scroll_content_inset: bool,
     pub view_margins: bool,
@@ -519,7 +520,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
                 .any(|code| selection::literal_string(plan, code) == Some(name))
     };
     let arrangement = hatch("arranged-panes");
-    let inspector = !plan.route_inspectors.is_empty();
+    let inspector = selection::attached_inspectors(plan);
     let keyboard_reader = exact_core_plan::geometry_keyboard(plan);
     let owner_keyboard = inspector
         || insets.routed
@@ -579,6 +580,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         section_reorder: exact_core_plan::lists::uses_section_reorder(plan),
         element_scroll: exact_core_link::plan_uses_element_scroll(plan),
         smooth_end: selection::smooth_end_reveal(plan),
+        smooth_row: selection::smooth_row_reveal(plan),
         keep_height: owner_keyboard
             || (insets.routed && keyboard_reader)
             || matches!(widget, Some("overlays-content" | "resizes-visual")),
@@ -689,7 +691,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         no_chrome_badges(out);
     }
     swift_sources! { out;
-        policy.scroll_indicators || hooks.resident || (hooks.development && hooks.scroll) => [r#"@MainActor func applyScrollIndicators(_ view: UIView, _ node: ExactSceneNode) {
+        policy.scroll_indicators || (universal && hooks.scroll) => [r#"@MainActor func applyScrollIndicators(_ view: UIView, _ node: ExactSceneNode) {
   guard node.flags & SceneFlag.scrolls != 0, let scroll = view as? UIScrollView else { return }
   let visible = node.flags & SceneFlag.scrollbarHidden == 0
   if scroll.showsVerticalScrollIndicator != visible { scroll.showsVerticalScrollIndicator = visible }
@@ -730,6 +732,7 @@ class RouteStack: UINavigationController {
   }
 }
 "#] else "typealias RouteStack = UINavigationController\n";
+        hooks.route_zoom => [include_str!("../../../swift/RouteZoom.swift")];
         route_bar => [include_str!("../../../panes/RouteBar.swift")]
             else "typealias WindowScreen = LaunchScreen\n";
         policy.edge_bar && hooks.window_host && hooks.scroll => [include_str!("../../../swift/ScrollEdgeBar.swift")];
@@ -779,6 +782,7 @@ class RouteStack: UINavigationController {
 }
 "#];
         policy.keep_height => [&reader("keepsViewportHeight", true)];
+        live || insets.keyboard => [&inset_reader("readsKeyboardHeight", "keyboard", true)];
         hooks.snap => [include_str!("../../../swift/SnapAreas.swift")];
     }
     let needs_credit = live
@@ -1180,6 +1184,10 @@ pub(crate) fn attach_effect_hosts(
                 &["ParagraphStorage", "SelectableParagraph", file],
             );
             sources.swift(exact_core_plan::atom_faces(plan), "selection/AtomCopy");
+            sources.swift(
+                exact_core_plan::atom_press(plan),
+                "selection/PressParagraph",
+            );
         }
         if reloadable || exact_core_plan::uses_selection_group(plan) {
             sources.group("swift", &["TextSelection", "TextSelectionLayout"]);
@@ -1196,6 +1204,13 @@ pub(crate) fn attach_effect_hosts(
     } else if !canvas {
         hooks.vector_colours = exact_vector::uikit_system_colors(plan);
     }
+    if !canvas && reloadable {
+        hooks.background_colours = crate::build::system_colours::all();
+    } else if !canvas {
+        hooks.background_colours = exact_core_link::system_backgrounds(plan);
+    }
+    let background = !hooks.background_colours.is_empty();
+    sources.swift(background, "accent/SystemBackground");
     let accent = enabled(exact_core_link::plan_paints_accent);
     sources.swift(accent, "accent/AccentPaint");
     hooks.alpha_shadow = enabled(exact_core_link::plan_uses_alpha_shadow);

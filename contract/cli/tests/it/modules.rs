@@ -148,7 +148,7 @@ fn module_call_repairs_use_the_local_alias() {
 }
 
 #[test]
-fn android_refuses_the_http_import_through_a_relative_module() {
+fn each_native_host_accepts_the_http_import_through_a_relative_module() {
     let app = crate::diagnostics::App::new("android-http");
     let path = app.write(
         "app.contract",
@@ -173,18 +173,7 @@ export function save() {{ return fetch("https://api.example.test", "POST"); }}"#
         );
         for host in ["ios", "macos", "android"] {
             let result = session.check_target(&path, Some(host), &mut Default::default());
-            if host == "android" {
-                let errors = result.err().expect("Android has no HTTP transport");
-                assert!(
-                    errors
-                        .iter()
-                        .any(|e| e.id == "contract-module-target-unsupported"
-                            && e.message.contains("exact:http")),
-                    "{errors:?}"
-                );
-            } else {
-                assert!(result.is_ok(), "{host}: {:?}", result.err());
-            }
+            assert!(result.is_ok(), "{host}: {:?}", result.err());
         }
     }
 }
@@ -461,26 +450,28 @@ component App:
         serde_json::from_str(plan.str(plan.modules[0].substitute)).unwrap();
     assert_eq!(wire["schemaWire"]["sort"]["wire"]["kind"], "string");
     assert_eq!(wire["stream"]["kind"], "latest-value");
+    app.write(
+        "modules/meter/android/Meter.kt",
+        "package exact.local.meter\n",
+    );
     let mut session = contract::CompileSession::default();
-    for host in ["ios", "macos"] {
+    for host in ["ios", "macos", "android", "web"] {
         let checked = session.check_target(&path, Some(host), &mut Default::default());
         assert!(checked.is_ok(), "{host}: {:?}", checked.err());
     }
-    for host in ["android", "web", "linux"] {
-        let errors = session
-            .check_target(&path, Some(host), &mut Default::default())
-            .err()
-            .unwrap();
-        assert!(
-            errors
-                .iter()
-                .any(|e| e.id == "contract-module-target-unsupported"
-                    && e.message.contains("observeDeck")
-                    && e.message.contains("read")
-                    && e.message.contains(host)),
-            "{host}: {errors:?}"
-        );
-    }
+    let errors = session
+        .check_target(&path, Some("linux"), &mut Default::default())
+        .err()
+        .unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.id == "contract-module-target-unsupported"
+                && e.message.contains("observeDeck")
+                && e.message.contains("read")
+                && e.message.contains("linux")),
+        "{errors:?}"
+    );
     for (args, id, repair) in [
         (
             "deckID=deckID, search=search",
@@ -734,29 +725,25 @@ fn secret_error(app: &crate::diagnostics::App, path: &std::path::Path) -> contra
 }
 
 #[test]
-fn secrets_read_the_grants_from_an_entry_of_any_extension() {
+fn secrets_check_names_in_another_entry_and_refuse_the_import_there() {
     let app = crate::diagnostics::App::new("secret-entry");
     let path = app.write("app.contract", SECRET_CONTRACT);
     app.write(
         "app.mts",
         &format!("{SECRET_GRANTS}export {{ probe }} from \"./keys\";"),
     );
-    for (name, refused) in [("totp.entries", false), ("other", true)] {
+    for (name, id) in [
+        ("totp.entries", "contract-module-entry-unsupported"),
+        ("other", "secret-name-missing"),
+    ] {
         app.write(
             "keys.ts",
             &format!(
                 "import {{ read }} from \"exact:secrets\";\nexport async function probe() {{ return await read(\"{name}\") ?? \"\"; }}"
             ),
         );
-        match contract::compile_path(&path) {
-            Ok(_) => assert!(!refused, "{name} was admitted"),
-            Err(e) => {
-                assert!(!e.id.starts_with("secret-name") || refused, "{name}: {e:?}");
-                if refused {
-                    assert_eq!(e.id, "secret-name-missing", "{e:?}");
-                }
-            }
-        }
+        let e = contract::compile_path(&path).expect_err(name);
+        assert_eq!(e.id, id, "{name}: {e:?}");
     }
 }
 

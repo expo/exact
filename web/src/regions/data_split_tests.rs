@@ -15,6 +15,8 @@ const ROUTED: &str = "apps/web-fixture/routes";
 const READ: &str = "web/tests/route-loading/read-routes";
 const STACK_ROUTES: &str = "web/tests/route-loading/stack-routes";
 
+#[path = "data_split_tests/client_shell_tests.rs"]
+mod client_shell;
 #[path = "data_split_tests/drawn_routes_tests.rs"]
 mod drawn_routes;
 #[path = "data_split_tests/fixture_tests.rs"]
@@ -847,6 +849,9 @@ fn unwrapped(library: Vec<String>) -> Vec<String> {
         "addEventListener('popstate',",
         "const regionArms=",
         "function regionArm(name){",
+        "let regionShown",
+        "function regionSeen(){",
+        "function regionFailed(",
     ];
     library
         .into_iter()
@@ -904,7 +909,14 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
                 .strip_prefix("export default function(r,regionLibrary){")
                 .and_then(|rest| rest.strip_suffix('}'))
                 .unwrap();
-            let mut route = statements(route_body);
+            // Only a runtime that loads as a module can start after a traversal.
+            let mut route_body = unhandled(route_body);
+            let (before, after) = crate::routes::requests::EARLY_TRAVERSAL;
+            for added in [before, after] {
+                assert_eq!(route_body.matches(added).count(), 1, "{app} {file}");
+                route_body = route_body.replacen(added, "", 1);
+            }
+            let mut route = statements(&route_body);
             assert!(
                 route[0].contains("regionLibrary({"),
                 "{app} {file}: {}",

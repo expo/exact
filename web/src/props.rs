@@ -84,6 +84,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::AccessibilityModal => Attribute("aria-modal", Printer::Boolean, Target::Any),
         P::AccessibilityRequired => Attribute("aria-required", Printer::Boolean, Target::Any),
         P::AccessibilityAtomic => Attribute("aria-atomic", Printer::Boolean, Target::Any),
+        P::AccessibilityActions => Attribute("aria-actions", Printer::References, Target::Any),
         P::AccessibilityControls => Attribute("aria-controls", Printer::References, Target::Any),
         P::AccessibilityDescribedBy => Attribute("aria-describedby", Printer::References, Target::Any),
         P::AccessibilityLabelledBy => Attribute("aria-labelledby", Printer::References, Target::Any),
@@ -199,7 +200,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::PathLength => Attribute("pathLength", Printer::Number, Target::Svg("path circle ellipse rect line polyline polygon")),
         P::Text => Text,
         P::Markup => Elsewhere("constant reader pieces lower into ordinary child elements"),
-        P::Atoms | P::AtomStyles | P::AtomFaces => Elsewhere("the editor projects atoms over source ranges"),
+        P::Atoms | P::AtomStyles | P::AtomFaces => Elsewhere("the editor projects atoms over source ranges, and read text draws them as labels"),
         P::SemanticTag => Element,
         P::NavigationKey => Route,
         P::NavigationSelectedDetent | P::NavigationDetentRequest | P::NavigationGrabber => Inert("the browser has no native sheet detents or grabber"),
@@ -288,6 +289,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::ScrollInsetAdjustment | P::ScrollIndicatorAdjustment | P::ScrollContentInset |
         P::ScrollVerticalIndicatorInsets | P::ScrollHorizontalIndicatorInsets =>
             Inert("the browser owns native scroll and indicator adjustment"),
+        P::NavigationSource => Inert("a browser opens the page without growing it out of its source"),
         P::KeyboardDismissMode => Inert("the browser controls software keyboard dismissal during scroll"),
         P::Refreshing => Attribute("data-exact-refreshing", Printer::Boolean, Target::Any),
         P::ListRows => Inert("a browser has no list cell; the rows are drawn as authored"),
@@ -298,7 +300,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         }
         P::ShowsScrollIndicator | P::Selectable | P::Focusable | P::ScrollLocked | P::NativeViewModuleName |
         P::NativeViewProps | P::ScrollTop | P::SwipeIndicator |
-        P::ScrollLeft | P::EmojiPicker | P::NavigationSource | P::ListItemKey |
+        P::ScrollLeft | P::EmojiPicker | P::ListItemKey |
         P::EstimatedItemWidth | P::InitialItemCount |
         P::NavigationSplit | P::Action |
         P::BitmapWidth | P::BitmapHeight | P::SymbolEffectValue | P::SharedElement |
@@ -309,7 +311,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Decorations | P::DecorationStyles | P::Partition | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
         P::Orientationlock |
         P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
-        P::AccessibilityDefaultFocus | P::ButtonRole |
+        P::AccessibilityDefaultFocus | P::ButtonRole | P::NeutralValue |
         P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |
         P::TipImage | P::TipDone => Behaviour("this property needs host behaviour beyond an HTML attribute"),
     }
@@ -1093,7 +1095,7 @@ pub(crate) fn attribute_at(
         return Err(super::nodes::FILE_INPUT.into());
     }
     if id == PropId::Atoms {
-        return Ok(" data-exact-atoms data-exact-editor".into());
+        return Ok(pick(tag == "textarea", " data-exact-atoms data-exact-editor").into());
     }
     if id == PropId::Value && matches!(tag, "select" | "textarea") {
         return Ok(String::new());

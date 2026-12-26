@@ -165,11 +165,15 @@ row_hooks! {
     client_shell: bool = false,
     menu_pointer: bool = false,
     character: bool = false,
+    paste_html: bool = false,
+    drag_record: bool = false,
     /// Delivers the document's early media events, where no log of early presses does.
     early_media: String = String::new(),
     layout_pan: bool = false,
     fieldset: bool = false,
     source_selection: bool = false,
+    /// A field sends the presses on its atoms.
+    field_press: bool = false,
     retain_events: bool = false,
     control_dispatch: Option<bool> = None,
     window_rows: bool = false,
@@ -182,6 +186,8 @@ row_hooks! {
     after_scroll: bool = false,
     window_margin: (bool, Option<crate::events::reach::EdgeMargin>) = (false, None),
     contained_reach: bool = true,
+    /// An element can leave a copy among the children of its parent.
+    exits: bool = false,
     row_input: bool = true,
     file_input: bool = false,
     unbound_multi_input: bool = false,

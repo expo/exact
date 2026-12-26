@@ -1,6 +1,6 @@
 use crate::PresenterRefusal;
 use exact_core_plan::{
-    vocab::{NodeType, PropId},
+    vocab::{NodeType, PropId, StyleId},
     AdmissionSite, BindingKey,
 };
 use exact_plan::{BindingsId, BindingsRow, EventKind, Plan};
@@ -38,9 +38,30 @@ pub fn appkit_scale_keyframes(plan: &Plan) -> bool {
         .any(|id| !all_stops(plan, &plan.binding(id), |s| s.scale.is_none()))
 }
 
+/// Whether a keyframe scales each axis, or plays on a box whose own factors can differ.
 pub fn appkit_scale_pairs(plan: &Plan) -> bool {
     crate::animation_bindings(plan)
         .any(|id| !all_stops(plan, &plan.binding(id), |s| !s.scales_axes()))
+        || appkit_scale_keyframes(plan)
+            && plan.bindings.iter().any(|b| {
+                let mut differ = false;
+                b.is_style(StyleId::Scale)
+                    && (!closed_factors(plan, &b, |[x, y]| differ |= x != y) || differ)
+            })
+}
+
+/// Reads each value a box's `scale` can take. Returns false when one is computed.
+fn closed_factors(plan: &Plan, binding: &BindingsRow, mut read: impl FnMut([f32; 2])) -> bool {
+    exact_core_plan::binding_closed_values(plan, binding, |value| {
+        if let Some(factors) = value
+            .as_str()
+            .and_then(exact_kernel_style::style::space::scale)
+        {
+            read(factors);
+        }
+        Some(())
+    })
+    .is_some()
 }
 
 fn all_stops(
@@ -62,24 +83,6 @@ fn all_stops(
     }
     exact_core_plan::guarded_forms::<{ exact_core_plan::GUARD_CALLS }>(plan, binding, parse)
         .is_some_and(|forms| forms.iter().all(|(_, d)| supported(d)))
-}
-
-/// Password, search and address-list inputs have editors of their own.
-fn pastes(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
-    use exact_core_plan::{vocab::PropId, BindingKey};
-    node.node_type == NodeType::TextInput as u8
-        && exact_core_plan::node_bindings(plan, node).all(|b| {
-            let single = exact_plan::Value::Bool(false);
-            let mut plain = !b.is_prop(PropId::Multiple)
-                || exact_core_plan::literal_value(plan, &b) == Some(single);
-            let closed = !b.is_prop(PropId::Type)
-                || exact_core_plan::closed_string_words(plan, &b, |word| {
-                    plain &= !["password", "search"]
-                        .iter()
-                        .any(|own| word.eq_ignore_ascii_case(own));
-                });
-            closed && plain
-        })
 }
 
 /// Check AppKit presenters against the plan. A refused motion still needs native
@@ -128,7 +131,7 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
     };
     report(
         pasted
-            .filter(|(_, node)| is_origin || !pastes(plan, node))
+            .filter(|(_, node)| is_origin || !exact_core_plan::hears_paste(plan, node))
             .map(|(id, _)| AdmissionSite::Node(id))
             .collect(),
         "handlers.event.paste",
@@ -214,6 +217,23 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
         "host.macos.progressive-blur",
         "AppKit's materials are uniform and cannot fade like `progressive-blur`",
         "On macOS, choose a uniform material such as `thin`, or `none`.",
+    );
+    report(
+        (0..)
+            .zip(plan.bindings.iter())
+            .filter(|(_, b)| {
+                let mut mirrors = false;
+                b.is_style(StyleId::Scale)
+                    && {
+                        closed_factors(plan, b, |[x, y]| mirrors |= x * y < 0.0);
+                        mirrors
+                    }
+            })
+            .map(|(id, _)| AdmissionSite::Binding(BindingsId(id)))
+            .collect(),
+        "host.macos.mirrored-scale",
+        "AppKit cannot mirror a view with a `scale` whose two factors have opposite signs",
+        "On macOS, draw the mirrored picture as its own asset or symbol, or use factors of the same sign.",
     );
     let animations = report(
         crate::animation_bindings(plan)

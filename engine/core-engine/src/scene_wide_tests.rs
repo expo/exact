@@ -624,6 +624,85 @@ fn structural_edits_keep_snap_rows_in_scroller_coordinates() {
     }
 }
 
+const PHOTOS: &str = r#"routes nav
+  home "/"
+    photo "/photo/:id"
+component App
+  state photos = [1, 2, 3]
+  action show(id: number)
+    nav = push(nav, path("photo", `${id}`))
+  action close
+    nav = back(nav)
+  action turn
+    photos = [3, 2, 1]
+  action lose
+    photos = [1, 3]
+  view
+    main navigationBack="back"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` navigationSource=(e.name == "photo" ? `photo-${e.params.id}` : "")
+          if e.name == "home"
+            for n in photos key=n
+              box id=`photo-${n}` testId=`photo-${n}` width=10 height=10
+          button "Two" press=show(2) testId=`two-${e.name}`
+          button "Three" press=show(3) testId=`three-${e.name}`
+          button "Turn" press=turn testId=`turn-${e.name}`
+          button "Lose" press=lose testId=`lose-${e.name}`
+          button "Close" press=close testId=`close-${e.name}`
+"#;
+
+/// The photo that each page grows out of, by the photo's `testId`.
+fn sources(h: &mut Host) -> Vec<Option<&'static str>> {
+    let shown = [1, 2, 3].map(|n| {
+        let name = ["photo-1", "photo-2", "photo-3"][n - 1];
+        let question = Question::Find {
+            test_id: name.into(),
+        };
+        match h.engine.sync(question) {
+            Ok(Answered::Node(Some(node))) => (node, name),
+            _ => (0, name),
+        }
+    });
+    let sides = &h.scene.tables().sides;
+    let mut entries: Vec<_> = sides.entries.values().map(|(entry, _)| *entry).collect();
+    entries.sort_by_key(|entry| entry.stack_order());
+    entries
+        .iter()
+        .map(|entry| {
+            let (row, _) = sides.route_sources.get(&u64::from(entry.node))?;
+            let photo = shown.iter().find(|(node, _)| *node == row.source);
+            Some(photo.expect("a source on a page").1)
+        })
+        .collect()
+}
+
+#[test]
+fn a_page_names_its_source_on_the_page_beneath_while_that_is_there() {
+    let plan = contract::compile(PHOTOS).unwrap();
+    let (mut delta, mut whole) = (booted(&plan), booted(&plan));
+    whole.engine.tests.seed = Seed::FullProjection;
+    assert_eq!(sources(&mut delta), [None]);
+    for (step, expected) in [
+        ("two-home", vec![None, Some("photo-2")]),
+        ("turn-photo", vec![None, Some("photo-2")]),
+        // The third photo is on the first page, which is not beneath the new one.
+        ("three-photo", vec![None, Some("photo-2"), None]),
+        ("close-photo", vec![None, Some("photo-2")]),
+        ("lose-photo", vec![None, None]),
+        ("turn-photo", vec![None, Some("photo-2")]),
+        ("close-photo", vec![None]),
+        ("three-home", vec![None, Some("photo-3")]),
+    ] {
+        compare(&mut delta, &mut whole, step);
+        assert_eq!(sources(&mut delta), expected, "{step}");
+    }
+    // The address of a photo opens its parent beneath, so Back can return it to its place.
+    let mut cold = Host::new(&plan);
+    cold.engine.open("/photo/2").unwrap();
+    cold.apply(&Op::Present);
+    assert_eq!(sources(&mut cold), [None, Some("photo-2")]);
+}
+
 /// A page with a snap pager and three reorder lists: a plain one, one that shares its items
 /// and can be empty, and a grouped one. Its buttons change a row beside, above or inside them. `ROWS` is the length of the page beside them.
 const LISTS: &str = r#"component App:
@@ -873,4 +952,93 @@ fn an_edit_beside_a_pager_and_reorder_lists_costs_the_same_in_a_page_of_any_leng
         // A release build counts nothing.
         assert!(work[0][0][0] > 0 || !cfg!(debug_assertions));
     }
+}
+
+/// Overlapping items, one group to 40 points of height: `order` alone, `z-index` beside it,
+/// an absolutely positioned sibling, one grid cell, a level-0 sibling, a plain row under a
+/// later sibling, and a block, which has no `order`.
+const OVERLAPS: &str = r#"component App
+  state on = true
+  action flip
+    on = !on
+  view
+    column width=300
+      row height=40 padding-left=20
+        button testId="a" press=flip width=60 height=40 margin-left=-20 order=(on ? 1 : 0)
+          text "a"
+        button testId="b" press=flip width=60 height=40 margin-left=-20
+          text "b"
+        button testId="c" press=flip width=60 height=40 margin-left=-20 order=(on ? -1 : 0)
+          text "c"
+      row height=40 padding-left=20
+        button testId="d" press=flip width=60 height=40 margin-left=-20 order=1
+          text "d"
+        button testId="e" press=flip width=60 height=40 margin-left=-20 z-index=1
+          text "e"
+      row height=40 position="relative"
+        button testId="f" press=flip position="absolute" left=30 top=0 width=60 height=40 order=2
+          text "f"
+        button testId="g" press=flip position="relative" width=60 height=40 order=1
+          text "g"
+      view display="grid" height=40 grid-template-columns="60px" grid-template-rows="40px"
+        button testId="h" press=flip width=60 height=40 grid-column=1 grid-row=1 order=(on ? 1 : 0)
+          text "h"
+        button testId="i" press=flip width=60 height=40 grid-column=1 grid-row=1
+          text "i"
+      row height=40
+        button testId="j" press=flip width=60 height=40 order=1
+          text "j"
+        button testId="k" press=flip width=60 height=40 position="relative" left=30
+          text "k"
+      row height=40
+        button testId="l" press=flip width=60 height=40 order=(on ? 2 : 0)
+          text "l"
+      button testId="m" press=flip width=60 height=40 margin-top=-20
+        text "m"
+      view
+        button testId="n" press=flip width=60 height=40 position="relative" order=1
+          text "n"
+        button testId="o" press=flip width=60 height=40 position="relative" margin-top=-20
+          text "o"
+"#;
+
+/// The two buttons at a point of [`OVERLAPS`], the lower one first, as it starts and after a
+/// press. Chromium's `elementFromPoint` gives the same top ones for its web publication.
+const PAIRS: [(f32, f32, [[&str; 2]; 2]); 8] = [
+    (45., 20., [["c", "b"], ["a", "b"]]),
+    (85., 20., [["b", "a"], ["b", "c"]]),
+    (45., 60., [["d", "e"]; 2]),
+    (45., 100., [["f", "g"]; 2]),
+    (30., 140., [["i", "h"], ["h", "i"]]),
+    (75., 180., [["j", "k"]; 2]),
+    (30., 230., [["l", "m"]; 2]),
+    (30., 290., [["n", "o"]; 2]),
+];
+
+#[test]
+fn a_later_order_paints_on_top_and_takes_the_touch() {
+    let plan = contract::compile(OVERLAPS).unwrap();
+    let mut delta = booted(&plan);
+    let mut whole = booted(&plan);
+    whole.engine.tests.seed = Seed::FullProjection;
+    let reading = delta.scene.all_reading_order();
+    for step in 0..3 {
+        if step != 0 {
+            compare(&mut delta, &mut whole, "a");
+        }
+        let painted = delta.scene.paint_order();
+        let place = |id: u32| painted.iter().position(|&n| n == id).unwrap();
+        for (x, y, pairs) in PAIRS {
+            let [under, top] = pairs[step % 2].map(|name| delta.node(name));
+            assert!(place(under) < place(top), "{x},{y} at step {step}");
+            let hit = delta.scene.hit(x, y, &|_| (0., 0.));
+            assert_eq!(hit, Some(top), "{x},{y} at step {step}");
+        }
+        assert_eq!(delta.scene.all_reading_order(), reading, "step {step}");
+    }
+    // UIKit draws no view for a plain box. A row whose items have ranks keeps one.
+    let l = delta.node("l");
+    let row = delta.scene.parent(l).unwrap();
+    let (row, _) = delta.scene.row::<exact_scene::PaintOrder>(row).unwrap();
+    assert_eq!((row.rank, row.isolated), (0, 1));
 }

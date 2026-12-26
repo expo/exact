@@ -55,6 +55,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "-exact-accessibility-default-focus" => Some(
             "Where VoiceOver starts when a window opens on iOS or macOS. The first marked element in the window's opening scene is suggested once. Keyboard focus stays where it is.",
         ),
+        "-exact-neutral-value" => Some(
+            "Where the fill of an `input type=\"range\"` starts on iOS and macOS 26, such as 1 for a playback speed from 0.5 to 2. The fill runs from there to the value, and at the neutral value there is none. The value, its bounds, its step and what VoiceOver reads stay the same. Earlier systems fill from `min`.",
+        ),
         "-exact-button-role" => Some(
             r#""close", "cancel" or "confirm" on a button directly in a route's `header`, on iOS and macOS. A button with no title gets the system's: iOS draws its own symbol, macOS shows the word, and both speak it in the app's language. A title replaces what the button shows. An `aria-label` replaces the word and leaves the symbol. "confirm" is prominent on iOS. For Return on a Mac add `-exact-return-presses="default"`. The button's `press` or command still decides what happens."#,
         ),
@@ -108,7 +111,7 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
         name: "gesture",
         accepts: r#"a literal string of clauses separated by `;`, such as `gesture="tap(taps=2)"`: `swipe(...)`, `detents(...)`, `height-drag(...)`, `photo-transform(...)`, `tap(...)`, `long-press(...)` and `pan`, joined by `simultaneous(i, j)`, `exclusive(i, j)`, `sequence(i, j)` or `require-failure(i, j)`"#,
         only: "an element of the view",
-        note: "Moves the element under the finger. Handlers on the same element take the release: `swipeleft` and `swiperight`, `detentrelease`, `heightrelease`, `transformrelease`, `dblclick` for `tap(taps=2)`, and `longpress`. iOS needs a standalone build, Linux takes a few literal shapes, and macOS runs none. More: https://exact.expo.dev/docs/learn/motion#gestures",
+        note: "Moves the element under the finger. Handlers on the same element take the release: `swipeleft` and `swiperight`, `detentrelease`, `heightrelease`, `transformrelease`, `dblclick` for `tap(taps=2)`, and `longpress`. iOS needs a standalone build, Linux takes a few literal shapes, and macOS runs only `swipe(...)`. More: https://exact.expo.dev/docs/learn/motion#gestures",
     },
     CompileAttr {
         name: "open",
@@ -226,7 +229,7 @@ pub fn collection_edge_refusal(event: &str) -> String {
 
 /// What `transform` is on a box (LLP 1055.000 D5), printed by `contract
 /// vocab` and, with a clause naming the value's own fault, as the refusal.
-pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is the individual `translate`, `rotate` and `scale` properties: a value made of those functions, each at most once, in that order (CSS applies the rows translate, then rotate, then scale: CSS Transforms 2 §6.1) lowers to the rows it equals, so `transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`, `transform=\"scale(0.8)\"` is `scale=0.8`, and `transform=\"translate(10px) rotate(45deg) scale(1.5)\"` is all three; `none` is no row. The rest of the property is deferred on a box and accepted only on SVG elements: `matrix`, a skew, a per-axis or 3D scale, a 3D function, a function repeated, functions in another order (`scale(2) translate(10px)` is not `translate(10px) scale(2)`), and a bound string the compiler cannot read";
+pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is the individual `translate`, `rotate` and `scale` properties: a value made of those functions, each at most once, in that order (CSS applies the rows translate, then rotate, then scale: CSS Transforms 2 §6.1) lowers to the rows it equals, so `transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`, `transform=\"scale(0.8)\"` is `scale=0.8`, and `transform=\"translate(10px) rotate(45deg) scale(1.5)\"` is all three; `none` is no row. The rest of the property is deferred on a box and accepted only on SVG elements: `matrix`, a skew, a 3D function, a function repeated, functions in another order (`scale(2) translate(10px)` is not `translate(10px) scale(2)`), and a bound string the compiler cannot read";
 
 /// Shared by the tag and attribute lookups (LLP 1115.000 D15).
 macro_rules! button_default {
@@ -640,71 +643,5 @@ pub fn refusal(name: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Every scanned spelling resolves, or is a refusal the compiler names.
-    #[test]
-    fn every_candidate_resolves_or_is_a_refusal() {
-        for name in TAG_CANDIDATES {
-            assert!(
-                tags::tag(name).is_some(),
-                "tag `{name}` is scanned but refused"
-            );
-        }
-        for name in ATTR_CANDIDATES {
-            assert!(
-                tags::attr(name).is_some(),
-                "attribute `{name}` is scanned but refused"
-            );
-        }
-        for name in RENAMED_CANDIDATES {
-            assert!(tags::attr(name).is_none(), "renamed `{name}` is admitted");
-            assert!(
-                tags::renamed(name).is_some() || matches!(*name, "className" | "class" | "style"),
-                "`{name}` is scanned in `renamed` but names nothing"
-            );
-        }
-        for name in HTML_CANDIDATES {
-            assert!(tags::tag(name).is_none(), "HTML `{name}` is admitted");
-            assert!(tags::html_tag(name).is_some(), "`{name}` names nothing");
-        }
-    }
-
-    /// Arm bodies are skipped: their value literals are never candidates.
-    #[test]
-    fn the_scan_reads_patterns_only() {
-        for value in ["flex", "pre-wrap", "absolute", "font-size", "hidden"] {
-            assert!(
-                !TAG_CANDIDATES.contains(&value),
-                "`{value}` scanned as a tag"
-            );
-            assert!(
-                !RENAMED_CANDIDATES.contains(&value),
-                "`{value}` scanned as renamed"
-            );
-        }
-        for name in ["column", "feSpotLight", "rect", "clipPath", "head", "label"] {
-            assert!(TAG_CANDIDATES.contains(&name), "tag `{name}` missed");
-        }
-        assert!(
-            ATTR_CANDIDATES.contains(&"press"),
-            "attribute `press` missed"
-        );
-        // Style names are a table, not scanned arms (LLP 1081 D8).
-        let listed: Vec<&str> = attrs().into_iter().map(|(n, _)| n).collect();
-        for name in [
-            "padding",
-            "animation-play-state",
-            "overscroll-behavior",
-            "-exact-press-opacity",
-        ] {
-            assert!(listed.contains(&name), "attribute `{name}` missed");
-        }
-        assert!(RENAMED_CANDIDATES.contains(&"keyboardAvoiding"));
-        assert!(HTML_CANDIDATES.contains(&"form"));
-        assert!(!HTML_CANDIDATES.contains(&"label"));
-        assert_eq!(default(StyleId::PaddingTop), Some("0"));
-        assert_eq!(default(StyleId::FlexDirection), Some("row"));
-    }
-}
+#[path = "vocab_tests.rs"]
+mod tests;

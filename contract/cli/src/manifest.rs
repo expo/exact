@@ -3,6 +3,7 @@
 //! compiler checks a plan's app identity against it. The compatibility id
 //! and the embedded receipt that also read it are the bake's (`exact-bake`).
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 pub(crate) mod auth;
@@ -16,6 +17,7 @@ pub use web_routes::{
 };
 pub use widgets::{Configuration, Parameter, Widget};
 mod activities;
+mod channels;
 pub use activities::Activity;
 mod watch;
 pub use watch::{WatchEntry, WATCH_KIND};
@@ -94,6 +96,9 @@ pub struct EventStream {
     pub on_end: Option<String>,
     /// Maximum interval between incoming bytes.
     pub idle_ms: Option<u64>,
+    /// Open another connection when one drops, after a growing delay.
+    #[serde(default)]
+    pub reconnect: bool,
 }
 
 /// A stream bound to the plan that issues the request.
@@ -101,7 +106,7 @@ pub struct EventStream {
 pub struct ResolvedStream {
     /// Declared resource name.
     pub resource: exact_plan::StrId,
-    /// Fixed URL when this resource receives WebSocket messages.
+    /// URL template when this resource receives WebSocket messages.
     pub socket_url: Option<exact_plan::StrId>,
     /// Action that receives each decoded value.
     pub on_event: exact_plan::ActionsId,
@@ -111,6 +116,8 @@ pub struct ResolvedStream {
     pub on_end: Option<exact_plan::ActionsId>,
     /// Transport idle deadline in milliseconds.
     pub idle: u64,
+    /// Whether a dropped connection opens again.
+    pub reconnect: bool,
 }
 
 impl EventStream {
@@ -131,22 +138,25 @@ impl EventStream {
         if plan.pagination(ResourcesId(i as u32)).is_some() {
             return Err(format!("{name} is paginated and needs one reply per page"));
         }
+        if !row.each.is_empty() {
+            return Err(format!("Remove `for` from {name}. Each row would hold a connection, and a browser allows six to a host over HTTP/1.1. Read one stream that carries every row"));
+        }
+        if row.keep {
+            return Err(format!(
+                "Remove `keep` from {name}. An event from an earlier visit would be shown as if it were live"
+            ));
+        }
         let fetch = plan
             .fetch_named(plan.str(row.source))
             .ok_or_else(|| format!("{name} needs a declared source with a URL"))?;
-        if !row.each.is_empty()
-            || row.keep
-            || row.args.len != 0
-            || plan.str(fetch.method) != "GET"
+        if plan.str(fetch.method) != "GET"
             || !plan.str(fetch.body).is_empty()
-            || fetch.params.len != 0
-            || !plan.str(fetch.pointer).is_empty()
             || plan
                 .fetch_parts(fetch.headers)
                 .any(|(n, _)| n.eq_ignore_ascii_case("accept"))
         {
             return Err(format!(
-                "{name} needs a fixed GET without keep, pointer or an Accept override"
+                "{name} needs a GET without a body or an Accept override"
             ));
         }
         let callback = |name: &str| -> Result<ActionsId, String> {
@@ -180,6 +190,7 @@ impl EventStream {
             on_open: self.on_open.as_deref().map(callback).transpose()?,
             on_end: self.on_end.as_deref().map(callback).transpose()?,
             idle,
+            reconnect: self.reconnect,
         })
     }
 }
@@ -271,7 +282,7 @@ impl Manifest {
         development: bool,
     ) -> Result<(), String> {
         if !self.data_actor().is_empty() && !(standalone_apple && development) {
-            return Err("app.json/dataActor requires a standalone development build. Use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release awaits owner ratification and verification on a physical iPhone. Remove dataActor for other products.".into());
+            return Err("app.json/dataActor requires a standalone development build. Use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release builds refuse it. Remove dataActor for other products.".into());
         }
         Ok(())
     }
@@ -305,13 +316,7 @@ impl Manifest {
                 return Err(fail(format!("WebSocket source `{name}` requires the web publisher. Use a separate HTTP source on this target.")));
             }
             let resources = file.components.iter().flat_map(|c| &c.resources);
-            let one_shot = resources
-                .clone()
-                .any(|r| r.placeholder.as_ref().is_some_and(|p| p.source == *name))
-                || file
-                    .collections()
-                    .iter()
-                    .any(|c| c.served.as_ref().is_some_and(|s| s.source == *name));
+            let one_shot = previews(file, name);
             let mut owners = resources.filter(|r| r.source == *name);
             if let Some(target) = source.socket_target() {
                 if !file
@@ -490,11 +495,15 @@ impl Manifest {
         Ok(icon.map(|(_, bytes)| bytes))
     }
 
-    /// Decode each PNG in `icons` that a build for `host` packages. Apple's reader draws what it
-    /// can of a damaged one and reports nothing.
-    pub fn check_icons(&self, app_dir: &Path, host: &str) -> Result<(), String> {
+    /// Read the sounds and decode each PNG in `icons` that a build for `host` packages. Apple's
+    /// reader draws what it can of a damaged one and reports nothing.
+    pub fn check_files(&self, app_dir: &Path, host: &str) -> Result<(), String> {
+        self.assets(app_dir)?;
         let packaged = match host {
-            "android" => Vec::from_iter(self.largest_png(app_dir, "maskable")?),
+            "android" => {
+                self.notification_channels(app_dir)?;
+                Vec::from_iter(self.largest_png(app_dir, "maskable")?)
+            }
             "macos" => Vec::from_iter(self.largest_png(app_dir, "any")?),
             // A stamped app and a site take every listed PNG that is there.
             "ios" | "web" => {
@@ -524,6 +533,49 @@ impl Manifest {
         })
     }
 
+    /// The files that `assets` lists, such as `assets/word.wav`, with those of each listed folder.
+    pub fn assets(&self, app_dir: &Path) -> Result<BTreeSet<String>, String> {
+        fn walk(app: &Path, path: &str, files: &mut BTreeSet<String>) -> std::io::Result<()> {
+            let file = app.join(path);
+            let kind = file.symlink_metadata()?;
+            if kind.is_symlink() {
+                return Err(std::io::Error::other("it is a link"));
+            }
+            if !kind.is_dir() {
+                std::fs::File::open(file)?;
+                files.insert(path.into());
+                return Ok(());
+            }
+            for entry in std::fs::read_dir(file)? {
+                let name = entry?.file_name();
+                let name = name.to_string_lossy();
+                if !name.starts_with('.') {
+                    walk(app, &format!("{path}/{name}"), files)?;
+                }
+            }
+            Ok(())
+        }
+        let mut files = BTreeSet::new();
+        let listed = self.json["assets"].as_array().into_iter().flatten();
+        for path in listed.filter_map(|path| path.as_str()) {
+            walk(app_dir, path, &mut files).map_err(|e| {
+                format!("app.json: `assets` lists {path:?}, which cannot be read: {e}")
+            })?;
+        }
+        Ok(files)
+    }
+
+    /// Read a file that `app.json` names inside the app's folder.
+    fn read_app_file(app_dir: &Path, path: &str) -> Result<Vec<u8>, String> {
+        let unread = |e: std::io::Error| format!("cannot be read: {e}");
+        let file = app_dir.join(path).canonicalize().map_err(unread)?;
+        let root = app_dir.canonicalize().map_err(|e| e.to_string())?;
+        if !file.starts_with(root) {
+            return Err("is outside the app's folder".into());
+        }
+        std::fs::read(file).map_err(unread)
+    }
+
     fn largest_png(
         &self,
         app_dir: &Path,
@@ -541,13 +593,7 @@ impl Manifest {
                 continue;
             }
             let refuse = |why: &str| format!("app.json: the icon {src:?} {why}");
-            let file = app_dir.join(path).canonicalize();
-            let file = file.map_err(|e| refuse(&format!("cannot be read: {e}")))?;
-            let root = app_dir.canonicalize().map_err(|e| e.to_string())?;
-            if !file.starts_with(root) {
-                return Err(refuse("is outside the app's folder"));
-            }
-            let bytes = std::fs::read(file).map_err(|e| refuse(&format!("cannot be read: {e}")))?;
+            let bytes = Self::read_app_file(app_dir, path).map_err(|why| refuse(&why))?;
             // A PNG starts with its signature and an IHDR chunk, whose first field is the width.
             let width = bytes
                 .get(16..20)
@@ -942,6 +988,13 @@ impl Manifest {
             .unwrap_or(if platform == "web" { "0" } else { "A" })
             .to_string()
     }
+}
+
+/// Whether a placeholder or a served collection reads one answer from the source `name`.
+pub(crate) fn previews(file: &contract_syntax::File, name: &str) -> bool {
+    let mut resources = file.components.iter().flat_map(|c| &c.resources);
+    resources.any(|r| r.placeholder.as_ref().is_some_and(|p| p.source == *name))
+        || (file.collections().iter()).any(|c| c.served.as_ref().is_some_and(|s| s.source == *name))
 }
 
 /// Standard base64 with padding, as `keys` validated it.

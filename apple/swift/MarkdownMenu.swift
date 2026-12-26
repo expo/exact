@@ -15,28 +15,12 @@ extension SessionView {
     return { _ = area.applyMarkdown(command, argument) }
   }
 
-  func textView(
-    _ view: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]
-  ) -> UIMenu? {
-    markdownMenu(view, [range], suggestedActions)
-  }
-
-  // Text of both directions can give one drag several ranges.
-  @available(iOS 26.0, *)
-  func textView(
-    _ view: UITextView, editMenuForTextInRanges ranges: [NSValue], suggestedActions: [UIMenuElement]
-  ) -> UIMenu? {
-    markdownMenu(view, ranges.map(\.rangeValue), suggestedActions)
-  }
-
-  private func markdownMenu(
-    _ view: UITextView, _ ranges: [NSRange], _ suggestedActions: [UIMenuElement]
-  ) -> UIMenu? {
+  func markdownMenus(_ view: UITextView, _ ranges: [NSRange]) -> [UIMenuElement] {
     guard let area = view as? MarkdownTextArea, let id = UInt32(exactly: area.tag),
       area.textInputHost === self, area.markdownMode != 0,
       let generation = snapshot?.node(id)?.generation, area.ranges == ranges,
       let source = area.text
-    else { return nil }
+    else { return [] }
     let current = { [weak self, weak area] () -> MarkdownTextArea? in
       // The field can be recycled or changed while the menu is visible.
       guard let self, let area, area.textInputHost === self, area.editMode != 0,
@@ -51,9 +35,8 @@ extension SessionView {
         _ = current()?.applyMarkdown(command)
       }
     }
-    let menus =
-      (items.isEmpty ? [] : [UIMenu(title: "Format", children: items)]) + blockMenu(area, current)
-    return menus.isEmpty ? nil : UIMenu(children: suggestedActions + menus)
+    return (items.isEmpty ? [] : [UIMenu(title: "Format", children: items)])
+      + blockMenu(area, current)
   }
 
   // BlockMoves.swift takes this over for a plan that moves blocks.
@@ -98,10 +81,11 @@ final class MarkdownTextArea: MarkdownTextAreaBase {
   // Return replaces one range.
   private var activeMode: UInt32 { ranges.count == 1 ? editMode & 3 : 0 }
 
-  // Markdown is source: three hyphens are a divider, and a long dash is not.
+  // In Markdown both are off unless the app turns them on (`field_hints` in core-plan).
   override func becomeFirstResponder() -> Bool {
-    let source = markdownMode != 0
-    (smartDashesType, smartQuotesType) = source ? (.no, .no) : (.default, .default)
+    let off = fieldHints?.substitutions_off ?? 0
+    smartQuotesType = off & 1 == 0 ? .default : .no
+    smartDashesType = off & 2 == 0 ? .default : .no
     return super.becomeFirstResponder()
   }
 

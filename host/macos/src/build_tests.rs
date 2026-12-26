@@ -138,6 +138,7 @@ fn video_controls_require_a_dedicated_development_host() {
 #[test]
 fn seeded_workspace_and_popover_readers_match_the_release_archive() {
     let panel = include_str!("../tests/menus/sides.contract");
+    let named = include_str!("../tests/menus/anchors.contract");
     let words = include_str!("../tests/words/app.contract");
     let config =
         super::MacosAppConfig::parse_json(include_str!("../tests/words/app.json"), "Words")
@@ -157,6 +158,7 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         (&no_action, &config, false, true),
         (words, &config, true, true),
         (panel, &hello, false, false),
+        (named, &hello, false, false),
     ] {
         let plan = contract::compile(source).unwrap();
         let (selected, args) = super::preview_recipe_args(&plan, settings, true).unwrap();
@@ -177,12 +179,15 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         }
         for (flag, enabled) in [
             ("exact_mac_type_select", type_select),
-            ("exact_popover_side", source == panel),
+            ("exact_popover_side", source == panel || source == named),
         ] {
             assert_eq!(args.iter().any(|arg| arg.contains(flag)), enabled, "{flag}");
             let define = format!("#define {}", flag.to_ascii_uppercase());
             assert_eq!(read("Bridge.h").contains(&define), enabled, "{flag}");
         }
+        let flag = args.iter().any(|arg| arg.contains("exact_popover_anchor"));
+        let linked = read("Links.swift").contains("private func macBox(");
+        assert_eq!((flag, linked), (source == named, source == named));
         let scene = read("Scene.h");
         if let Some((before, guarded)) = scene.split_once("#ifdef EXACT_MAC_TYPE_SELECT") {
             assert!(!before.contains("type_select_offset"));
@@ -192,6 +197,23 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         } else {
             assert!(!type_select && !scene.contains("type_select_offset"));
         }
+    }
+}
+
+#[test]
+fn only_an_app_that_sets_font_smoothing_builds_its_reader() {
+    let config = super::MacosAppConfig::defaults_for("Smooth");
+    for (style, enabled) in [("", false), (" -webkit-font-smoothing=\"auto\"", true)] {
+        let source = format!(
+            "component App:\n  view:\n    column{style}:\n      input aria-label=\"Name\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let (selected, args) = super::preview_recipe_args(&plan, &config, true).unwrap();
+        let (_, links) = crate::links::emit_with_updates(&selected, true, false, true);
+        assert_eq!(links.contains("NSTextLayoutManagerDelegate"), enabled);
+        assert_eq!(selected.scene_admission, enabled);
+        let flag = args.iter().any(|arg| arg.contains("exact_font_smoothing"));
+        assert_eq!(flag, enabled);
     }
 }
 
@@ -309,6 +331,18 @@ fn a_contained_scroller_selects_the_native_header() {
         let (_, links) = crate::links::emit_with_updates(&selected, true, false, true);
         assert_eq!(links.contains("extent?.overscroll_y"), contained);
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn smoothed_text_typechecks_without_a_field() {
+    let config = super::MacosAppConfig::defaults_for("Smooth");
+    let source =
+        "component App:\n  view:\n    text \"Log\" -webkit-font-smoothing=\"antialiased\"\n";
+    let plan = contract::compile(source).unwrap();
+    let selected = super::select_for_plan(&plan, &config, true);
+    assert!(selected.archive_plan.font_smoothing && !selected.field);
+    typecheck_host(&config, selected);
 }
 
 #[cfg(target_os = "macos")]
@@ -573,6 +607,17 @@ fn delivery_records_the_host_features_a_plan_selects() {
     assert!(has(&press, "pointer") && has(&pan, "pointer"));
     let tables = |list: &[String]| list.iter().filter(|n| n.starts_with("tables.")).count();
     assert!(tables(&pan) > tables(&press), "{pan:?} {press:?}");
+
+    // An installed app that does not time its video would drop every `timeupdate`.
+    let video = |event: &str, arguments: &str| {
+        let source = format!(
+            "component App:\n  state n = 0\n  action heard({arguments}):\n    n = n + 1\n  view:\n    video \"https://media.example/clip.mp4\" {event}=heard\n"
+        );
+        features(&source, &config)
+    };
+    let (play, ticks) = (video("play", ""), video("timeupdate", "seconds: number"));
+    assert!(has(&play, "video_reports") && !has(&play, "video_ticks"));
+    assert!(has(&ticks, "video_reports") && has(&ticks, "video_ticks"));
 
     // A native store answers calls that the bytecode of a build without it must implement.
     assert!(!has(&text, "store"));
@@ -1110,6 +1155,22 @@ fn interestfor_checks_the_shared_tooltip_settings() {
 }
 
 #[test]
+fn only_an_app_with_a_labelled_text_links_its_reader() {
+    let config = super::MacosAppConfig::defaults_for("Labels");
+    for (view, expected) in [
+        (r#"text "★ 4.9""#, false),
+        (r#"button "Buy" aria-label="Buy now""#, false),
+        (r#"text "★ 4.9" aria-label="4.9 of 5 stars""#, true),
+    ] {
+        let source = format!("component App:\n  view:\n    column:\n      {view}\n");
+        let plan = contract::compile(&source).unwrap();
+        let (_, swift) = super::emit_links(&super::select_for_plan(&plan, &config, true));
+        assert_eq!(swift.contains("func macName("), expected, "{view}");
+        assert_eq!(swift.contains("view.setAccessibilityLabel(name)"), expected);
+    }
+}
+
+#[test]
 fn interestfor_alone_selects_the_tooltip_timer_and_scene_field() {
     let config = super::MacosAppConfig::parse_json(
         r#"{"web_tooltips":{"hover_delay_ms":475,"focus_delay_ms":150}}"#,
@@ -1129,6 +1190,7 @@ fn interestfor_alone_selects_the_tooltip_timer_and_scene_field() {
         let selected = super::select_for_plan(&plan, &config, true);
         let (_, swift) = super::emit_links(&selected);
         assert_eq!(selected.archive_plan.interest, expected);
+        assert!(selected.archive_plan.text_popover);
         for token in [
             "NSInitialToolTipDelay",
             "macHoverDelay: Int? = 475",

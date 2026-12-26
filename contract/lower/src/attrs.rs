@@ -658,6 +658,9 @@ impl Lowerer<'_> {
                     };
                     let (code, ty) = self.typed_value(value, scope, locals, motion)?;
                     self.check_style(a, rows, &ty, font, scope)?;
+                    if *rows == [StyleId::Scale] {
+                        self.check_factors(a, &ty, siblings, scope)?;
+                    }
                     code
                 };
                 for &row in rows {
@@ -683,6 +686,11 @@ impl Lowerer<'_> {
                 if prop == PropId::AccessibilityDefaultFocus {
                     if let Some(sites) = &mut self.sites {
                         sites.default_focus.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::NeutralValue {
+                    if let Some(sites) = &mut self.sites {
+                        sites.neutral_value.get_or_insert(a.span);
                     }
                 }
                 if prop == PropId::LiftInset {

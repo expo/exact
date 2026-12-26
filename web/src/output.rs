@@ -3,6 +3,7 @@ use crate::diagnostic::{invalid, refusal, IO};
 use crate::output_measure::{brotli_bytes, measure_brotli_parallel, Measure};
 use crate::plan::Plan;
 use crate::projection::{escape, Page};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use exact_diag::Diagnostic;
 use exact_op::{Artifact, Outcome};
 use serde_json::json;
@@ -304,9 +305,10 @@ pub(crate) fn session_asset(activation: &str) -> Option<(String, String, &[u8])>
     if script.contains("</script>") {
         return None;
     }
-    let digest = format!("{:x}", Sha256::digest(script.as_bytes()));
-    let file = format!("assets/session.{}.js", &digest[..12]);
-    let tag = format!(r#"<script src="/{file}"></script>"#);
+    let digest = Sha256::digest(script.as_bytes());
+    let file = format!("assets/session.{}.js", &format!("{digest:x}")[..12]);
+    let integrity = STANDARD.encode(digest);
+    let tag = format!(r#"<script src="/{file}" integrity="sha256-{integrity}"></script>"#);
     Some((file, tag, script.as_bytes()))
 }
 
@@ -491,6 +493,7 @@ fn check_path(kind: &str, url: &str) -> Result<(), Box<Diagnostic>> {
         "404.html"
             | "delivery.js"
             | "delivery.json"
+            | "exact-offline.js"
             | "exact-modules.mjs"
             | "exact-motion.mjs"
             | "exact-preview.mjs"
@@ -708,7 +711,7 @@ pub(crate) fn publish_recorded(
             "Choose a new output destination in a writable parent and retry",
         )
     };
-    if let Some(sidecar) = replaced {
+    if let Some(record) = replaced {
         let mut old = tempfile::Builder::new()
             .prefix(".exact-site-")
             .tempdir_in(parent)
@@ -720,7 +723,7 @@ pub(crate) fn publish_recorded(
             old.disable_cleanup(std::fs::rename(&kept, out).is_err());
             return Err(publish_error()(error).into());
         }
-        let _ = std::fs::remove_file(sidecar);
+        let _ = std::fs::remove_file(record);
     } else {
         std::fs::rename(stage.path(), out).map_err(publish_error())?;
     }

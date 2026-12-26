@@ -635,10 +635,11 @@ fn the_apple_origin_selection_is_the_one_the_native_hosts_emit() -> Result<()> {
         let selected = crate::selection::OriginArchive::for_envelope(&compiled.envelope)?;
         let apple = selected.collection;
         assert!(!selected.code.paged);
-        assert!(!selected.code.rereads);
+        assert!(!selected.code.rereads && !selected.bundle_version);
         let updated = selected.with_updates(true);
         assert!(updated.code.paged);
-        assert!(updated.code.rereads);
+        assert!(updated.code.rereads && updated.code.shared_answers);
+        assert!(updated.bundle_version);
         let mut large = compiled.plan.plan().clone();
         large
             .code_mut()
@@ -1165,10 +1166,17 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             "    column:",
             "    column:\n      text `${clock.firstDayOfWeek}`",
         );
+    let versioned = format!("type Build = {{ version: string }}\n{ORIGIN}")
+        .replace(
+            "  view:",
+            "  resource release = exactDelivery() as shape Build\n  view:",
+        )
+        .replace("    column:", "    column:\n      text release.version");
     for (app, selects) in [
         (App::new("plain-origin", ORIGIN), &[][..]),
         (app, &["-localized"]),
         (App::new("weekly-origin", &weekly), &["-localized"]),
+        (App::new("versioned-origin", &versioned), &["-version"]),
         (App::new("spaced-origin", &spaced(ORIGIN)), &["-spacing"]),
         (App::new("cards", &cards), &["-list-selection"]),
         (
@@ -1200,6 +1208,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             press_detail: false,
             context_events: true,
             popover_side: false,
+            popover_anchor: false,
             background_layers: false,
             button_hints: false,
             live_options: false,
@@ -1214,15 +1223,18 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             delivery::archive_command(target, "account-origin", Some(account), false)?;
         assert!(account.iter().any(|s| s.contains("exact_context_events")));
         for args in [origin, account] {
+            // Without this choice the engine keeps every resolver, also that of `aria-actions`.
+            assert!(!args.iter().any(|s| s.contains("exact_core_product")));
             let dir = args.windows(2).find(|a| a[0] == "--target-dir").unwrap();
             // The name of the checkout can hold a suffix too.
             let dir = Path::new(&dir[1]).file_name().unwrap().to_str().unwrap();
-            for suffix in ["-localized", "-spacing", "-list-selection"] {
+            for suffix in ["-localized", "-version", "-spacing", "-list-selection"] {
                 assert_eq!(dir.contains(suffix), selects.contains(&suffix), "{dir}");
             }
             let spacing = selects.contains(&"-spacing");
             for (flag, set) in [
                 ("exact_localized", selects.contains(&"-localized")),
+                ("exact_bundle_version", selects.contains(&"-version")),
                 ("exact_no_system_spacing", !spacing),
                 ("exact_typography", spacing || bound),
                 ("exact_list_selection", bound),

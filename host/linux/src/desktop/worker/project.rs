@@ -444,7 +444,7 @@ pub(super) fn project<const MOTION: bool>(
                     && (!whole || meta.opacity == 1.);
                 // The root holds a page that has to scroll as a whole.
                 let holds = whole && scene.parent(node).is_none();
-                if passive && !holds && native::structure(role).is_none() {
+                if passive && !holds && !meta.anchor_name && native::structure(role).is_none() {
                     return false;
                 }
                 group = true;
@@ -553,6 +553,10 @@ pub(super) fn project<const MOTION: bool>(
             #[cfg(feature = "commands")]
             picker,
             #[cfg(feature = "commands")]
+            files: (kind == Kind::File)
+                .then(|| host.engine.file_input(node))
+                .flatten(),
+            #[cfg(feature = "commands")]
             form: matches!(kind, Kind::Checkbox | Kind::Switch | Kind::Range)
                 .then(|| host.engine.form_state(node))
                 .flatten()
@@ -592,7 +596,7 @@ pub(super) fn project<const MOTION: bool>(
             state: authored.state,
             value: authored.value,
             enabled: resolved
-                && (!host.inert(node) || group && host.nav.holds_modal(scene, node))
+                && (!host.inert(node) || group && host.nav.holds_modal(scene, companion, node))
                 && flags & flag::DISABLED == 0
                 && (routed || meta.href.as_deref().is_none_or(api::web_link) || meta.has_press),
             group,

@@ -47,6 +47,7 @@ const QUERIES: &[&str] = &[
     "--has-pan",
     "--has-paragraphs",
     "--has-player-events",
+    "--has-popover-anchor",
     "--has-popovers",
     "--has-press-detail",
     "--has-press-feedback",
@@ -56,6 +57,7 @@ const QUERIES: &[&str] = &[
     "--has-root-settings",
     "--has-rounded-clips",
     "--has-route-sheets",
+    "--has-route-zoom",
     "--has-routes",
     "--has-scene-overflow",
     "--has-scroll-snap",
@@ -64,6 +66,7 @@ const QUERIES: &[&str] = &[
     "--has-share",
     "--has-sizing-titles",
     "--has-slider",
+    "--has-sounds=<app.json>",
     "--has-status-bar-style",
     "--has-text-box",
     "--has-text-decoration",
@@ -106,7 +109,10 @@ fn main() {
                 "--has-share" => exact_core_plan::share_required(&plan),
                 "--has-wakelock" => exact_core_plan::wakelock_required(&plan),
                 "--has-root-settings" => plan.root_settings_required(),
-                "--has-clock" => !exact_core_plan::never_wakes(&plan),
+                "--has-clock" => {
+                    // A sound has a time on the session's clock.
+                    !exact_core_plan::never_wakes(&plan) || exact_core_plan::sounds_required(&plan)
+                }
                 "--has-catalogs" => plan.locale.is_some(),
                 "--has-wall-clock" => exact_origin_state::time::reads_wall_clock(&plan),
                 "--has-frames" => exact_core_link::reader::selected(&plan),
@@ -153,6 +159,12 @@ fn main() {
                 "--has-text-selection" => exact_core_plan::uses_text_selection(&plan),
                 "--has-text-decoration" => exact_core_link::plan_uses_text_decoration(&plan),
                 "--has-text-box" => bindings.iter().any(|b| b.is_style(StyleId::TextBoxTrim)),
+                flag if flag.starts_with("--has-sounds=") => {
+                    let path = std::path::Path::new(flag.split_once('=').unwrap().1);
+                    let session = exact_core_link::app_sound_session(&plan, path);
+                    answers.push(session.unwrap_or_else(|e| fail(e)).unwrap_or("0".into()));
+                    continue;
+                }
                 "--material-sp" => {
                     answers.push(material_sp(&plan));
                     continue;
@@ -175,6 +187,11 @@ fn main() {
                         || exact_core_link::plan_uses_route_sheets(&plan)
                 }
                 "--has-route-sheets" => exact_core_link::plan_uses_route_sheets(&plan),
+                "--has-route-zoom" => {
+                    plan.router.is_some()
+                        && bindings.iter().any(|b| b.is_prop(PropId::NavigationSource))
+                }
+                "--has-popover-anchor" => native_tables::popover_anchor(&plan),
                 "--has-popovers" => bindings.iter().any(|b| b.is_prop(PropId::Popover)),
                 "--has-composition-end" => exact_core_link::plan_uses_composition_end(&plan),
                 "--has-field-sizing" => exact_core_link::plan_uses_growing_textarea(&plan),

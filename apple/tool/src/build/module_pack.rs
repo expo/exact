@@ -147,6 +147,41 @@ impl SimulatorLink {
     }
 }
 
+/// Compiles the app's TypeScript and Swift with the checkout's sources alone, so that
+/// a mistake is reported before `pack_dev_sim` spends minutes on the module SDK.
+pub fn check_sources(app: &Path) -> Result<()> {
+    let (plan, map) = origin::compile(
+        &app.join("app.contract"),
+        origin::Target::Resident,
+        |errors| contract::format_compile_errors(&errors).into(),
+    )?;
+    actor::check(&plan, &map)?;
+    let mut packages = native_views::local::ios(&plan, app)?;
+    return_if!(!packages.can_reuse_host() => Ok(()));
+    packages.enable_installed_abi();
+    let manifest = contract::Manifest::read(app)?;
+    let (triple, _) = swift_link::deployment_target(true, Some(&manifest))?;
+    let (_, sdk_name, _) = catalogue::names(true);
+    let out = tempfile::tempdir()?;
+    let ctx = native_views::local::Build {
+        out: out.path(),
+        cache: &app
+            .join(".exact/ios-cache")
+            .join(SdkTarget::Simulator.as_str()),
+        resources: out.path(),
+        sdk: &run_in(
+            app,
+            "xcrun",
+            &strings(&["--sdk", sdk_name, "--show-sdk-path"]),
+        )?,
+        sdk_name,
+        triple: &triple,
+        has_exact_modules: false,
+    };
+    packages.attach_development(&ctx, &mut Vec::new())?;
+    Ok(())
+}
+
 pub fn link(input: LinkInput<'_>) -> std::result::Result<(), StampError> {
     link_app(input, None).map_err(|e| StampError::new("stamp.module-link", e.to_string()))
 }
@@ -404,33 +439,6 @@ fn icon_args(sdk_name: &str, minimum_os: &str, families: &[u8]) -> Vec<String> {
         ]));
     }
     args
-}
-
-/// Keep the .app and the AppDrop payload from the same staged publication.
-pub fn archive(bundle: &Path, output: &Path) -> std::result::Result<(), StampError> {
-    let folder = bundle
-        .parent()
-        .ok_or_else(|| StampError::new("stamp.archive", "missing staging directory"))?;
-    let payload = folder.join("Payload");
-    let staged = payload.join(bundle.file_name().unwrap());
-    let io = |e: std::io::Error| StampError::new("stamp.archive", e.to_string());
-    fs::create_dir(&payload).map_err(io)?;
-    fs::rename(bundle, &staged).map_err(io)?;
-    run_in(
-        folder,
-        "/usr/bin/ditto",
-        &strings(&[
-            "-c",
-            "-k",
-            "--norsrc",
-            "--keepParent",
-            "Payload",
-            &output.display().to_string(),
-        ]),
-    )
-    .map_err(|e| StampError::new("stamp.archive", e.to_string()))?;
-    fs::rename(&staged, bundle).map_err(io)?;
-    fs::remove_dir(payload).map_err(io)
 }
 
 #[cfg(test)]

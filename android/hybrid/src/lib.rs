@@ -15,6 +15,8 @@ use exact_scene::{FieldHints, Gesture, NativeEvent};
 use exact_scene::{Snapshot, Target};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+#[cfg(exact_app_http)]
+pub mod app_http;
 #[cfg(any(exact_app_scheme, not(exact_core_product)))]
 mod app_scheme;
 #[cfg(all(exact_native, exact_audio))]
@@ -61,6 +63,8 @@ pub mod player;
 mod route_sheets;
 #[cfg(all(exact_native, exact_geometry_observers))]
 mod sizes;
+#[cfg(any(exact_sounds, not(target_os = "android")))]
+pub mod sounds;
 #[cfg(exact_rust_sources)]
 mod sources;
 #[cfg(exact_canvas_images)]
@@ -255,6 +259,8 @@ pub struct Session {
     #[cfg(any(exact_wall_clock, not(exact_core_product)))]
     pub(crate) wall_clock: exact_core_plan::host_facts::HostFacts,
     pub(crate) error: String,
+    #[cfg(any(exact_sounds, not(target_os = "android")))]
+    sounds: sounds::Sounds,
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     pub(crate) tier2_delta: tier2_text::Tier2DeltaState,
     #[cfg(all(exact_native, exact_video))]
@@ -267,6 +273,8 @@ pub struct Session {
     pub(crate) ibex: Option<exact_core_engine::ibex_carrier::IbexAppCarrier>,
     #[cfg(exact_local_calls)]
     local_calls: local_calls::LocalCalls,
+    #[cfg(exact_app_http)]
+    app_http: app_http::AppHttp,
     #[cfg(all(exact_native, exact_transforms))]
     pub(crate) live_transforms: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_gradients))]
@@ -350,6 +358,10 @@ impl Session {
             let v = self.engine.run();
             if v == Verdict::Idle {
                 return last;
+            }
+            #[cfg(feature = "app-modules")]
+            if let Some(why) = self.engine.view_event_refusal() {
+                self.error = why.into();
             }
             last = v;
         }
@@ -549,6 +561,8 @@ impl Session {
             test_ids: HashMap::new(),
             delta_buf: Vec::with_capacity(16 * 1024),
             dark,
+            #[cfg(any(exact_sounds, not(target_os = "android")))]
+            sounds: Default::default(),
             #[cfg(any(exact_app_scheme, not(exact_core_product)))]
             app_scheme: app_scheme::AppScheme::new(dark),
             pending_theme_refresh: false,
@@ -585,6 +599,8 @@ impl Session {
             ibex: carrier,
             #[cfg(exact_local_calls)]
             local_calls: Default::default(),
+            #[cfg(exact_app_http)]
+            app_http: Default::default(),
             #[cfg(all(exact_native, exact_transforms))]
             live_transforms: BTreeSet::new(),
             #[cfg(all(exact_native, exact_gradients))]
@@ -726,6 +742,7 @@ impl Session {
         #[cfg(exact_android_diagnostics)]
         for index in std::mem::replace(&mut self.next_report, end)..end {
             log_warning(turn_warning(&self.engine, index));
+            log_warning(self.engine.next_limit());
         }
         self.engine.forget_turns(end);
         #[cfg(exact_rust_sources)]
@@ -1267,7 +1284,7 @@ mod dynamic_colours_tests;
 #[cfg(test)]
 mod tests;
 
-#[cfg(any(test, exact_android_diagnostics, exact_root_settings))]
+#[cfg(any(test, exact_android_diagnostics, exact_root_settings, exact_sounds))]
 fn log_warning(warning: Option<String>) {
     let Some(line) = warning else { return };
     #[cfg(target_os = "android")]
@@ -1293,14 +1310,16 @@ fn turn_warning(engine: &ActiveEngine, index: u64) -> Option<String> {
     let action = reason
         .and_then(|r| r.action)
         .map_or("action", |id| plan.str(plan.action(id).name));
+    if let (true, Some(error)) = (index + 1 == engine.next_turn_index(), engine.layout_error()) {
+        return Some(error);
+    }
     style_warning(action, key).or_else(|| style_warning(action, &reason?.message(plan)))
 }
 
 #[cfg(any(test, exact_android_diagnostics))]
 fn style_warning(action: &str, reason: &str) -> Option<String> {
-    use exact_core::layout_seam::LayoutRefusalKey::UnstableInsets;
-    let repair = if reason == UnstableInsets.key() {
-        UnstableInsets.fix()
+    let repair = if let Some(key) = exact_core::layout_seam::LayoutRefusalKey::named(reason) {
+        key.fix()
     } else if reason.starts_with("Invalid `animation` binding ")
         || reason.contains("\"animation.unreadable\":")
     {

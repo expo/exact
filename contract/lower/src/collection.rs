@@ -3,7 +3,7 @@
 //! carousel (LLP 1070 H2).
 use super::scroll_bounds::{flex_bounds, is_keyword, limits_height};
 use super::{err, tags, values::numeric_literal, LowerError, Lowerer};
-use contract_syntax::{Attr, Expr, Node, Span};
+use contract_syntax::{Attr, Expr, Node, Span, TemplatePart};
 use contract_types::{Scope, Ty};
 use exact_kernel_style::style::{
     calc, metrics::Column, relative, scale, theme, Dimension, StyleValue,
@@ -301,10 +301,27 @@ fn reach_margin(a: &Attr, virtualized: bool) -> Result<(), LowerError> {
     }
 }
 
+/// Its arguments are the written label and the name to use when that is blank.
 pub(super) const GRIP_NAME: &str = "@section-grip-name";
 
+/// Whether the node makes only rows without a grip. A drag leaves them in their place.
+fn stays(node: &Node) -> bool {
+    match node {
+        Node::Element { tag, .. } => {
+            matches!(tag.as_str(), "row" | "button" | "link")
+                && !Node::walk(std::slice::from_ref(node)).any(|part| {
+                    matches!(part, Node::Element { attrs, .. }
+                        if attrs.iter().any(|a| a.name == "reorderFor"))
+                })
+        }
+        Node::Use { .. } | Node::Children { .. } => false,
+        region => region.children().all(stays),
+    }
+}
+
 // Match the expanded list before the grouped sheet inserts card columns (LLP 1215.004 D3).
-fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<Expr> {
+// Returns the loop's item name, its list and its key.
+fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<(String, Expr, Expr)> {
     fn part<'a>(
         node: &'a mut Node,
         name: &str,
@@ -336,11 +353,11 @@ fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<Expr> {
     fn text(node: &mut Node) -> bool {
         matches!(part(node, "text", &[]), Some((_, [])))
     }
-    fn fixed(node: &mut Node, name: &str) -> Option<()> {
-        let (_, [title]) = part(node, name, &[])? else {
-            return None;
+    fn header(node: &mut Node) -> bool {
+        let Some((_, [title])) = part(node, "header", &[]) else {
+            return false;
         };
-        text(title).then_some(())
+        text(title)
     }
     let size = |attrs: &[Attr], name| match literal(attrs, name)?.value {
         Expr::Number(n, _) if n.is_finite() => Some(n),
@@ -366,10 +383,7 @@ fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<Expr> {
     let mut keyed = None;
     for section in sections {
         let (_, rows) = part(section, "section", &[])?;
-        let rows = if rows
-            .first_mut()
-            .is_some_and(|n| fixed(n, "header").is_some())
-        {
+        let rows = if rows.first_mut().is_some_and(header) {
             &mut rows[1..]
         } else {
             rows
@@ -377,25 +391,31 @@ fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<Expr> {
         if rows.is_empty() {
             return None;
         }
-        if let [Node::Each {
-            var,
-            key: Expr::Ident(key, _),
-            list,
-            body,
-            ..
-        }] = rows
-        {
-            if var != key || keyed.is_some() {
+        for row in rows {
+            if stays(row) {
+                continue;
+            }
+            let Node::Each {
+                var,
+                key,
+                list,
+                body,
+                ..
+            } = row
+            else {
+                return None;
+            };
+            let item = match &*key {
+                Expr::Member(record, ..) => &**record,
+                key => key,
+            };
+            if !matches!(item, Expr::Ident(name, _) if name == var) || keyed.is_some() {
                 return None;
             }
-            keyed = Some((list, body));
-        } else {
-            for row in rows {
-                fixed(row, "row")?;
-            }
+            keyed = Some((var, list, key, body));
         }
     }
-    let (list, body) = keyed?;
+    let (var, list, key, body) = keyed?;
     let [row] = body.as_mut_slice() else {
         return None;
     };
@@ -445,15 +465,17 @@ fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<Expr> {
     };
     attrs.push(implied("role", Expr::Str("button".into(), span)));
     attrs.push(implied("flex-shrink", Expr::Number(0., span)));
+    let by_key = vec![
+        TemplatePart::Text("Reorder ".into()),
+        TemplatePart::Expr((*key).clone()),
+    ];
+    let by_key = Expr::Template(by_key, span);
     if let Some(a) = attrs.iter_mut().find(|a| a.name == "aria-label") {
-        a.value = Expr::Call(GRIP_NAME.into(), vec![a.value.clone()], a.span);
+        a.value = Expr::Call(GRIP_NAME.into(), vec![a.value.clone(), by_key], a.span);
     } else {
-        attrs.push(implied(
-            "aria-label",
-            Expr::Call(GRIP_NAME.into(), vec![], span),
-        ));
+        attrs.push(implied("aria-label", by_key));
     }
-    Some(list.clone())
+    Some((var.clone(), list.clone(), key.clone()))
 }
 
 impl Lowerer<'_> {
@@ -467,14 +489,23 @@ impl Lowerer<'_> {
             return Ok(None);
         };
         let mut sections = children.to_vec();
-        let ty = section_grip(attrs, &mut sections)
-            .and_then(|list| scope.probe(&list, &self.types.shapes).ok());
-        if !matches!(ty, Some(Ty::List(t) | Ty::BoundedList(t, _)) if *t == Ty::String) {
+        let shapes = &self.types.shapes;
+        let key = section_grip(attrs, &mut sections).and_then(|(var, list, key)| {
+            let (Ty::List(item) | Ty::BoundedList(item, _)) = scope.probe(&list, shapes).ok()?
+            else {
+                return None;
+            };
+            let mut inner = scope.clone();
+            inner.push_each(&var, None, *item);
+            inner.probe(&key, shapes).ok()
+        });
+        if key != Some(Ty::String) {
             return err(
                 "lower-reorder-collection",
-                "Give the grouped list an `id` and one section with `for item in strings key=item`. \
+                "Give the grouped list an `id` and one section with `for item in strings key=item` or `for item in records key=item.id`. \
                  Give its row a 44 by 44 box with `touch-action=\"none\"` and `reorderFor` naming the list, then text. \
-                 Set list and row heights to at least 44. Keep other sections fixed. \
+                 Set list and row heights to at least 44. \
+                 Put a `row`, `button` or `link` without a grip before or after that loop, or in another section. \
                  To keep sections without reordering, remove `reorderdrop` and `reorderFor`. \
                  For a flat `list virtualized=true` without `listStyle` or `section`, use one direct `for` keyed by a string.",
                 drop.span,

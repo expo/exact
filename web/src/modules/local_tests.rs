@@ -622,7 +622,9 @@ fn a_provider_addresses_the_files_of_modules_web() {
 fn a_provider_that_names_no_file_of_modules_web_is_refused() {
     let refusal = |call: &str, files: &[(&str, &str)]| {
         let tmp = tempfile::tempdir().unwrap();
-        let app = viewer(tmp.path(), &VIEWER.replace("\"worker.mjs\"", call), files);
+        let source = VIEWER.replace("address(\"worker.mjs\")", call);
+        assert_ne!(source, VIEWER);
+        let app = viewer(tmp.path(), &source, files);
         let result = crate::build(&crate::tests::options(&app, &tmp.path().join("out")));
         assert_ne!(result.exit_code, 0);
         format!("{:?}", result.findings)
@@ -631,14 +633,165 @@ fn a_provider_that_names_no_file_of_modules_web_is_refused() {
         ("modules/web/worker.mjs", ""),
         ("modules/web/data/model.bin", ""),
     ];
-    for name in ["work.mjs", "../viewer/web/index.mjs"] {
-        let why = refusal(&format!("'{name}'"), &files);
+    let constant = |name| format!("(() => {{ const file = `{name}`; return address(file); }})()");
+    for call in [
+        "address('work.mjs')",
+        "address('../viewer/web/index.mjs')",
+        &constant("work.mjs"),
+    ] {
+        let name = call.split(['\'', '`']).nth(1).unwrap();
+        let why = refusal(call, &files);
         assert!(why.contains(name), "{why}");
         assert!(why.contains("modules/viewer/web/index.mjs"), "{why}");
         assert!(why.contains("data/model.bin, worker.mjs"), "{why}");
     }
-    let why = refusal("\"worker.mjs\"", &[]);
+    let why = refusal("address('worker.mjs')", &[]);
     assert!(why.contains("has no files"), "{why}");
+}
+
+#[test]
+fn a_provider_addresses_the_files_that_the_app_lists() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = r#"import { moduleURL } from "exact:modules";
+export const roster = {"viewer-view": {view: class {
+  constructor({element}) {
+    element.title = moduleURL("assets/words/en.wav");
+  }
+}}};
+"#;
+    let app = viewer(tmp.path(), source, &[]);
+    let word = app.join("assets/words/en.wav");
+    fs::create_dir_all(word.parent().unwrap()).unwrap();
+    fs::write(&word, "one").unwrap();
+    let build = |out: &str| crate::build(&crate::tests::options(&app, &tmp.path().join(out)));
+
+    let why = format!("{:?}", build("unlisted").findings);
+    assert!(why.contains("`assets` in app.json"), "{why}");
+
+    let manifest = fs::read_to_string(app.join("app.json")).unwrap();
+    let list = |path: &str| {
+        let listed = manifest.replace(
+            "\"packages\"",
+            &format!("\"assets\":[{path:?}],\"packages\""),
+        );
+        fs::write(app.join("app.json"), listed).unwrap();
+    };
+    list("assets/words");
+    let published = |out: &str| {
+        crate::tests::publish(&app, &tmp.path().join(out));
+        let file = "exact-app-modules/*/assets/words/en.wav";
+        let file = crate::tests::addressed(&tmp.path().join(out), file).unwrap();
+        (
+            fs::read_to_string(&file).unwrap(),
+            provider(&tmp.path().join(out)).0,
+        )
+    };
+    let first = published("first");
+    assert_eq!(first.0, "one");
+    fs::write(&word, "two").unwrap();
+    let second = published("second");
+    assert_eq!(second.0, "two");
+    assert_ne!(first.1, second.1, "a new file has a new address");
+
+    let own = app.join("modules/web/assets/words/en.wav");
+    fs::create_dir_all(own.parent().unwrap()).unwrap();
+    fs::write(&own, "other").unwrap();
+    let why = format!("{:?}", build("twice").findings);
+    assert!(
+        why.contains("modules/web/assets/words/en.wav has the address"),
+        "{why}"
+    );
+    fs::remove_file(own).unwrap();
+
+    list("assets/words/nl.wav");
+    let why = format!("{:?}", build("missing").findings);
+    assert!(why.contains("app.json: `assets` lists"), "{why}");
+}
+
+#[test]
+fn a_name_that_changes_is_left_to_the_browser() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = VIEWER.replace(
+        "const model",
+        "let file = \"work\";\nfile += \"er.mjs\";\nexport const worker = address(file);\nconst model",
+    );
+    let files = [
+        ("modules/web/worker.mjs", ""),
+        ("modules/web/data/model.bin", ""),
+    ];
+    let app = viewer(tmp.path(), &source, &files);
+    crate::tests::publish(&app, &tmp.path().join("out"));
+}
+
+#[test]
+fn a_misspelled_import_names_the_provider_and_the_export() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = VIEWER.replace("moduleURL as", "moduleUrl as");
+    let app = viewer(tmp.path(), &source, &[("modules/web/worker.mjs", "")]);
+    let result = crate::build(&crate::tests::options(&app, &tmp.path().join("out")));
+    assert_ne!(result.exit_code, 0);
+    let why = &result.findings[0].message;
+    for part in [
+        "No matching export in \"exact:modules\" for import \"moduleUrl\"",
+        "modules/viewer/web/index.mjs:1:9",
+        "exact:modules exports moduleURL",
+    ] {
+        assert!(why.contains(part), "{why}");
+    }
+    assert!(!why.contains("modules.mjs"), "{why}");
+}
+
+#[test]
+fn the_guide_types_module_addresses_for_an_editor() {
+    let guide = Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/AUTHORING.md");
+    let guide = fs::read_to_string(guide).unwrap();
+    let block = |file: &str| {
+        let (_, rest) = guide.split_once(&format!("`{file}`:\n\n```ts\n")).unwrap();
+        rest.split_once("```").unwrap().0
+    };
+    let types = "modules/viewer/web/exact-modules.d.ts";
+    let entry = "modules/viewer/web/index.ts";
+    let tmp = tempfile::tempdir().unwrap();
+    let files = [
+        ("modules/web/worker.mjs", ""),
+        (types, block(types)),
+        (entry, block(entry)),
+    ];
+    let app = viewer(tmp.path(), "", &files);
+    fs::remove_file(app.join("modules/viewer/web/index.mjs")).unwrap();
+    crate::tests::publish(&app, &tmp.path().join("out"));
+
+    // An editor without a project file reads the entry and what it references.
+    let tools = crate::app_data::types::required(&app).unwrap();
+    let check = || {
+        let run = std::process::Command::new(tools.checker())
+            .current_dir(&app)
+            .args(["--noEmit", "--strict", "--pretty", "false"])
+            .args(["--target", "ES2020", "--module", "ESNext"])
+            .args([
+                "--moduleResolution",
+                "bundler",
+                "--lib",
+                "ES2020,DOM",
+                entry,
+            ])
+            .output()
+            .unwrap();
+        (run.status.success(), String::from_utf8(run.stdout).unwrap())
+    };
+    let (passed, why) = check();
+    assert!(passed, "{why}");
+    let source = block(entry);
+    for (from, to, code) in [
+        ("{ moduleURL }", "{ moduleUrl }", "TS2724"),
+        ("moduleURL(\"worker.mjs\")", "moduleURL(1)", "TS2345"),
+        ("/// <reference", "// <reference", "TS2307"),
+    ] {
+        assert!(source.contains(from), "{from}");
+        fs::write(app.join(entry), source.replace(from, to)).unwrap();
+        let (passed, why) = check();
+        assert!(!passed && why.contains(code), "{why}");
+    }
 }
 
 #[test]

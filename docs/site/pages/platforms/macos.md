@@ -42,6 +42,8 @@ Buttons in a page's `header` go in the window's toolbar. If the first of them ap
 
 Set the oldest macOS the app supports in `host.macos.minimumOS`. The default is macOS 14.0.
 
+Put an `Info.plist` key that a native SDK asks for in `host.macos.infoPlist`, as [on iOS](ios.md#set-a-key-that-an-sdk-asks-for). To load plain HTTP from local hosts, set `host.macos.appTransportSecurity.allowsLocalNetworking` to `true`, or `allowsArbitraryLoads` for any host.
+
 ```json
 {
   "host": {
@@ -180,6 +182,8 @@ exact build macos --release --profile direct --dmg \
 
 `--release` adds a zip of the debug symbols. `--dmg` also writes a disk image. `--notary-profile` names a profile that `xcrun notarytool store-credentials` saved in your Keychain: the build submits the app to Apple, waits and staples the ticket. `--dmg`, `--sign-identity` and `--notary-profile` need `--release`.
 
+To send a zip in place of the disk image, make it with `ditto -c -k --norsrc --noextattr --keepParent MyApp.app MyApp.zip`. Without `--norsrc --noextattr`, the zip can hold extended attributes as `._` files, and `unzip` leaves them in the app, which breaks its signature.
+
 ### Include a signed helper
 
 A direct release can carry one command-line tool that your Swift module runs. Put the executable in the app directory. In `app.json`, map it to a file directly under `Helpers/`. Keep ordinary files and directories under `Resources/`.
@@ -219,8 +223,8 @@ Run the executable in a built app with these flags to press, type and resize wit
 | `--exact-probe <report.json>` | Writes a report when the script ends: the `texts` in the page, `focused_test_id`, `dialogs_open`, the window size and the script's result. The other flags in this table except `--exact-background` need it. Without it they make the app exit with status 1. |
 | `--exact-script '<steps>'` | Runs the [steps](#script-steps) in order. |
 | `--exact-snapshot-png <image.png>` | Saves a picture of the page before the report is written, with any open dialog. |
-| `--exact-background` | Runs without showing a window. Such a run cannot show system prompts: a module's `present` operation needs a visible window in the active app and is refused with `busy`. |
-| `--exact-exit-after-probe` | Quits after the report is written. |
+| `--exact-background` | Runs without showing a window. Such a run cannot show system prompts: a module's `present` operation needs a visible window in the active app and is refused with `busy`. A `CADisplayLink` that a module takes from its view never fires, so step its animation from a timer in such a run. |
+| `--exact-exit-after-probe` | Quits after the report is written. The exit status is 1 if the script missed a step. |
 | `--exact-settings-dir <dir>` | Keeps `persist` state in [a directory you choose](../data.md#isolate-a-packaged-macos-probe). |
 
 If a flag that starts with `--exact-` is misspelled, the app names the nearest one on stderr and exits with status 1. When it cannot write the report or the picture, or runs with `--exact-background` and cannot open its page, it says why on stderr and exits with status 1.
@@ -244,15 +248,15 @@ report=$(mktemp)
 [{"step": "wait-for:Step:90000", "reason": "Write wait-for:<testId>:<whole number from 1 to 60000>."}]
 ```
 
-On timeout, the probe adds the step to `script.missed` and records the target and elapsed time in `script.timeouts`, for example `[{"test_id":"Step","waited_ms":2000}]`. The remaining steps still run. Check the report for the final state. A plain `press` tries once. If the button is mounted but disabled, the probe lists the refused press in `script.missed`. A fixed `wait:250` always waits for the full 250 milliseconds.
+On timeout, the probe adds the step to `script.missed` and records the target and elapsed time in `script.timeouts`, for example `[{"test_id":"Step","waited_ms":2000}]`. The remaining steps still run. A plain `press` tries once. If the button is mounted but disabled, the probe lists the refused press in `script.missed`. A fixed `wait:250` always waits for the full 250 milliseconds.
 
-The app can exit successfully after missing a step. For this three-step script, check that all three steps ran, none missed and pressing **Step** changed the label to **Resume**.
+The app writes a line on stderr for each missed step, such as `exact-macos: missed press:Step: No element with this testId is mounted.` With `--exact-exit-after-probe` it then exits with status 1. A step that ran can still lead to the wrong page, so check the report for the final state. For this script, pressing **Step** changes the label to **Resume**.
 
 ```sh
 REPORT="$report" bun -e '
-  const { script, texts } = await Bun.file(Bun.env.REPORT).json();
-  if (script.steps !== 3 || script.missed.length || !texts.includes("Resume")) {
-    console.error({ script, texts });
+  const { texts } = await Bun.file(Bun.env.REPORT).json();
+  if (!texts.includes("Resume")) {
+    console.error({ texts });
     process.exit(1);
   }
 '
@@ -275,6 +279,7 @@ Separate the steps with `;`.
 | `shortcut:<chord>` | Presses the enabled element whose `aria-keyshortcuts` has the chord, such as `shortcut:Meta+Shift+K`. `cmd` and `command` also mean `Meta`, and case does not matter. While a field is being edited, it keeps its own keys, such as `Meta+Z` and `Meta+A`, and the step is missed. |
 | `key:<characters>`, `key:<characters>:<key code>` | Sends a key-down event to the window. |
 | `tab` | Moves the focus to the next control. |
+| `back` | Goes back a page, as the toolbar’s Back button and ⌘[ do. |
 | `scroll:<testId>:<points>`, `scroll-settle:<testId>` | Scrolls to an offset, or ends the scroll. |
 | `hover:<testId>`, `contextmenu:<testId>` | Moves the pointer to the middle of the element, or opens its context menu there. |
 | `request-close:<testId>` | Asks an open `dialog` to close, as Escape does. |
@@ -849,7 +854,7 @@ public func setArchived(_ archived: Bool, ids: [Int]) async throws {
 
 If a row is missing or already has the requested state, throwing rolls back the whole batch. Add `async archive() -> bool` to `module.contract` and import `archive` with the other operations in `app.contract`. Add a mutation and an action to `App`.
 
-```contract
+```text
   mutation archived as shape bool
   action archiveWords:
     send archived = archive()
@@ -857,7 +862,7 @@ If a row is missing or already has the requested state, throwing rolls back the 
 
 Under `main`, add the button and a place to try text undo.
 
-```contract
+```text
       button "Archive" press=archiveWords disabled=pending(archived) testId="archive"
       if failed(archived):
         text "Archive failed" testId="archive-error"
@@ -931,6 +936,12 @@ The [undo manager](https://developer.apple.com/library/archive/documentation/Coc
 3. Type in **Draft** and press ⌘Z. The text changes and the rows stay archived. Move focus out of the editor and choose **Undo Archive**. Both windows show **oak elm oak**. Choose **Redo Archive** to hide all three again.
 4. Undo again in the first window. Press **Archive** in the second. **Redo Archive** in the first now fails because the second has already archived the rows. The second window can still undo its edit.
 
+## Exchange messages with an HTML document
+
+An `iframe` with a local HTML file or a `data:text/html` URL runs the scripts of its document when it has `sandbox="allow-scripts"` and a `message` handler. The app and the document send each other texts as they do [on Windows](windows.md#exchange-messages-with-a-document), and the example there runs on a Mac unchanged.
+
+`reload("board")` starts the document in the `iframe` with the `id` `board` again. Its `load` action runs again, and a `postMessage` after it in the same action goes to the new start.
+
 ## Export a text file
 
 In a standalone Mac app, add `"fs.write doc:/"` to the `grants` array in `app.json`. Call `saveFile` with `text` in a button's press action.
@@ -964,7 +975,7 @@ Return `false` on `.cancel`. If the destination is missing or the write fails, t
 
 ## Save a package from a Swift document writer
 
-A Swift module can give its window an [`NSDocument`](https://developer.apple.com/documentation/appkit/nsdocument) that saves a folder which Finder shows as one file. The page edits the text and Swift owns the media files. AppKit supplies Save, Save As, autosave, the window title and the question on closing an unsaved document.
+A Swift module can give its window an [`NSDocument`](https://developer.apple.com/documentation/appkit/nsdocument) that saves a folder which Finder shows as one file. The page edits the text and Swift owns the media files. AppKit supplies Save, Save As, autosave, the window title and the question on closing an unsaved document. A lesson that has no name yet comes back if the app stops.
 
 Name one document type in `app.json`. `type` is a reverse-DNS name that your app owns.
 
@@ -994,7 +1005,7 @@ import AppKit
 import ExactAppModules
 import ExactModules
 
-final class LessonModule: ExactModule, ExactDocumentWriter {
+final class LessonModule: ExactModule, ExactDocumentWriter, ExactDocumentReader {
   struct Lesson: Sendable {
     var text = ""
     var audio: [String: URL] = [:]
@@ -1024,6 +1035,17 @@ final class LessonModule: ExactModule, ExactDocumentWriter {
     return url.lastPathComponent
   }
 
+  func read(from package: URL) throws {
+    var saved = Lesson()
+    saved.text = try String(contentsOf: package.appending(path: "text.txt"), encoding: .utf8)
+    for file in try FileManager.default.contentsOfDirectory(
+      at: package.appending(path: "media"), includingPropertiesForKeys: nil)
+    {
+      saved.audio[file.lastPathComponent] = file
+    }
+    lesson = saved
+  }
+
   func snapshot() throws -> Lesson { lesson }
 
   nonisolated func write(_ lesson: Lesson, to package: ExactDocumentPackage) async throws {
@@ -1043,13 +1065,19 @@ use open, edit, addAudio from "local/lesson"
 
 component App:
   state body = ""
-  mutation opened as shape string
+  mutation opened as shape string then show
   mutation edited as shape string
   mutation added as shape string
   task start mount:
     after(1, load)
   action load:
     send opened = open()
+  action show:
+    match opened:
+      some(text):
+        body = text
+      none:
+        body = ""
   action type(text: string):
     body = text
     send edited = edit(text=text)
@@ -1070,9 +1098,16 @@ For each save, autosaves included, Exact first commits the field being edited an
 - `write` must not wait for the main actor, because AppKit can block it until a save ends.
 - Keep the source of each new media file until a save has written it.
 
-To show a package that is already saved, read its text and the names of its media files in `open`, then pass its location: `openDocument(self, at: url)`. Calling `openDocument` again replaces the window's document. It throws while the current one has unsaved edits or is saving.
+To show a package that is already saved, pass its location: `openDocument(self, at: url)` calls `read(from:)` with it if the module has one. Calling `openDocument` again replaces the window's document. It throws while the current one has unsaved edits or is saving.
 
-A document that was never saved has no autosaved draft. Closing its window or quitting asks whether to save it. If an edit takes more than two seconds to reach Swift, the window stays open.
+Closing the window of an unsaved document or quitting asks whether to save it. If an edit takes more than two seconds to reach Swift, the window stays open.
+
+AppKit also autosaves a document that was never saved, media included, to a draft in its Autosave Information folder. If the app stops, the next launch gives the draft to `read(from:)` when `open` calls `openDocument(self)`, and the document is again unsaved and has no name. Saving or discarding it removes the draft. Where macOS is set to keep windows when an app quits, quitting keeps the draft too, and does not ask.
+
+- The files of the document are in `document.fileURL`, or in `document.autosavedContentsFileURL` before the first save. Play a recording from there, because its place changes with the first save.
+- Each call of `openDocument(self)` takes one draft, first the one edited last. Others wait for another call or another launch.
+- If `read` throws, `openDocument` throws too. That draft stays for the next launch, and another call goes on without it.
+- A module that is only an `ExactDocumentWriter` keeps no draft.
 
 An app declares one document type. **File** offers Save and Save As. Opening a package from Finder, **New**, **Duplicate** and **Revert** are not supported.
 

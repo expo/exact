@@ -130,10 +130,10 @@ fn staged_for(bootstrap: &str, set: &str) -> (String, String) {
 app_dir=$1; stage=$1; nv_stage=$1; installed=0; use_core=1
 allow_cleartext=0; has_open_url=0; world_game=; back_to_first_tab=0; has_fonts=0; has_tier2=0
 printf 'keyboard=1\nmin_sdk=29\nstaged_native_views=2\ntext_root=0\nviewport_scheme=1\n' > "$stage/providers.meta"
-host_tool() { if [ "$1" = exact-core-link ]; then echo "1 1 1 0 14,16 0"; else sort "$5"; fi; }
+host_tool() { if [ "$1" = exact-core-link ]; then echo "1 1 1 1 0 14,16 0"; else sort "$5"; fi; }
 "#;
     let asked = r#". "$2"
-plan_answers --has-images "--has-clipboard-writer=$app_dir/app.json" --has-pan --has-fonts \
+plan_answers --has-images "--has-clipboard-writer=$app_dir/app.json" --has-pan --has-route-sheets --has-fonts \
     --material-sp --tier2-text "$stage/assets/app.plan" > "$stage/plan-flags"
 delivery_assets
 "#;
@@ -273,6 +273,7 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     kt.push(Path::new(HOST).join("RustSourcesStub.kt"));
     kt.push(hybrid.join("../../modules/packages/clipboard/android/ClipboardText.kt"));
     kt.push(hybrid.join("tests/jvm/url/Grants.kt"));
+    kt.push(hybrid.join("tests/jvm/SoundSession.kt"));
     kotlin(&[&android, &shell, &stdlib], &host, &kt);
     assert!(!host.join("exact/android/RustSources.class").exists());
 

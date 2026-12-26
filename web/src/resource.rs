@@ -117,10 +117,16 @@ fn transactional_fact(plan: &Plan) -> bool {
         || (crate::projection::nodes::controlled(plan)
             && (!crate::control::admission::outside(plan)
                 || crate::active::events::reach::enabled(plan)))
+        // The resource script has no routes, and a list without a window selects no routed script.
+        || plan.router.is_some()
+            && crate::active::events::reach::enabled(plan)
+            && !crate::routes::enabled(plan)
         || sources::platforms(plan)
         || crate::admission::auth::declared(plan)
         || sources::keyed(plan)
         || sources::tracks_inputs(plan)
+        // Two reads with fixed arguments trade an answer when a gate opens.
+        || sources::shares_answers(plan) && plan.resources.iter().any(|r| !r.gate.is_empty())
         || !sources::failures(plan).current.is_empty()
         || plan
             .resources
@@ -135,6 +141,7 @@ fn transactional_fact(plan: &Plan) -> bool {
             matches!(h.event, Reachend | Navigate)
         })
         || active::needs_turns(plan)
+        || active::refreshes_after(plan)
 }
 pub(crate) use crate::mutation::guarded;
 #[path = "sources.rs"]
@@ -344,7 +351,12 @@ impl<'a> NodeContext<'a> {
         let has_color = mode::style(plan, &node, StyleId::TextColor)
             .is_some_and(|b| crate::projection::nodes::keep_style(tag, b.id, b.written));
         let implied = demand.reads && !has_color;
-        let fallback = if pressable { "unset" } else { "revert-layer" };
+        let inherits = crate::projection::nodes::inherits_ink(plan, id, &node, tag);
+        let fallback = if pressable || inherits {
+            "unset"
+        } else {
+            "revert-layer"
+        };
         let mut base = String::new();
         if pressable {
             attrs.push("type:\"button\"".into());
@@ -360,6 +372,8 @@ impl<'a> NodeContext<'a> {
             base.push_str(&mode::boundary_ink(plan, &tuples, ink, fallback, census));
         } else if implied {
             base.push_str(&format!("color:var({ink},{fallback});"));
+        } else if inherits {
+            base.push_str("color:inherit;");
         }
         if !base.is_empty() {
             style_parts.static_css.push(quote(&base));
@@ -490,6 +504,13 @@ impl<'a> NodeContext<'a> {
                     {
                         return Ok(());
                     }
+                    let atom = matches!(prop, PropId::Atoms | PropId::AtomFaces);
+                    let atom_field = atom
+                        .then(|| crate::live_replies::atom_field(plan, node_site, prop))
+                        .flatten();
+                    if atom && atom_field.is_none() {
+                        return Ok(());
+                    }
                     let inert_prop =
                         matches!(props::disposition(prop), props::Disposition::Inert(_));
                     if props::dataset(&b) {
@@ -577,8 +598,8 @@ impl<'a> NodeContext<'a> {
                         } else if crate::routes::joined(plan) {
                             attrs.push(crate::routes::pane_attr(plan, node_site, &covered));
                         }
-                    } else if matches!(prop, PropId::Atoms | PropId::AtomFaces) {
-                        editor.push_str(&format!(",{}:{}", prop.name(), keep(census, value)?));
+                    } else if let Some(field) = atom_field {
+                        editor.push_str(&format!(",{field}:{}", keep(census, value)?));
                     } else if prop == PropId::Text {
                         text = Some(keep(census, value)?);
                     } else if !(prop == PropId::AccessibilityRole
@@ -765,7 +786,9 @@ impl<'a> NodeContext<'a> {
             } else {
                 h.event
             };
-            let event = match crate::active::events::admit_for(delivered, in_window) {
+            let admitted = events::admit_for(delivered, in_window)
+                .and_then(|event| events::on_node(plan, node_id, h.event, event));
+            let event = match admitted {
                 Ok(mut event)
                     if node.node_type == NodeType::Image as u8 && h.event == EventKind::Error =>
                 {
@@ -1162,9 +1185,6 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         return crate::mutation::script(plan, page, census, census.development, None);
     }
     let emitted_start = census.emitted_handlers;
-    if plan.router.is_some() || !plan.mutations.is_empty() {
-        return Err("resource routes or mutations".into());
-    }
     let mut js = crate::expr::SCRIPT_START.to_owned();
     let root = crate::embed_build::script_root(census.fragment.as_deref());
     js.push_str(&format!("const r={root};"));

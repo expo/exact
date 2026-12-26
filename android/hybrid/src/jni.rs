@@ -63,6 +63,8 @@ macro_rules! launch_jni {
     };
 }
 
+#[cfg(exact_app_http)]
+mod app_http;
 #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
 mod clipboard;
 #[cfg(exact_dynamic_colours)]
@@ -132,6 +134,8 @@ const JNI_VERSION_1_6: JInt = 0x0001_0006;
 union JValue {
     z: JBoolean,
     i: JInt,
+    #[cfg(exact_app_http)]
+    j: JLong,
     f: JFloat,
     l: JObject,
 }
@@ -574,6 +578,31 @@ session_jni!(Java_exact_android_HapticNative_take(
     } else {
         new_byte_array(env, &kinds)
     }
+});
+
+#[cfg(exact_sounds)]
+session_jni!(Java_exact_android_SoundNative_take(
+    env, session: &mut Session,
+    monotonic_ns: JLong,
+    ended: JBoolean
+) -> JByteArray, fallback(ptr::null_mut()) {
+    let monotonic = (monotonic_ns != 0).then_some(monotonic_ns as f64 / 1e6);
+    let turn = session.take_sounds(monotonic, ended != 0);
+    for why in turn.dropped {
+        crate::log_warning(Some(format!("Sound dropped: {why}")));
+    }
+    if turn.records.is_empty() {
+        ptr::null_mut()
+    } else {
+        new_byte_array(env, &turn.records)
+    }
+});
+
+#[cfg(exact_sounds)]
+session_jni!(Java_exact_android_SoundNative_files(
+    env, session: &mut Session
+) -> JObjectArray, fallback(ptr::null_mut()) {
+    new_string_array(env, &crate::sounds::files(session.engine.plan()))
 });
 
 session_jni!(Java_exact_android_Native_takeKept(
@@ -1296,7 +1325,7 @@ pub unsafe extern "C" fn Java_exact_android_Native_destroy(
     }
 }
 
-#[cfg(exact_local_calls)]
+#[cfg(all(exact_local_calls, not(exact_no_module_calls)))]
 session_jni!(Java_exact_android_LocalCalls_take(
     env, session: &mut Session,
 ) -> JByteArray, fallback(ptr::null_mut()) {
@@ -1308,18 +1337,23 @@ session_jni!(Java_exact_android_LocalCalls_take(
     }
 });
 
-#[cfg(exact_local_calls)]
+#[cfg(all(exact_local_calls, not(exact_no_module_calls)))]
 session_jni!(Java_exact_android_LocalCalls_complete(
     env, session: &mut Session,
     id: JLong,
     reply: JByteArray,
     now: JLong,
 ) -> JBoolean, fallback(0) {
-    let bytes = read_byte_array(env, reply).filter(|b| !b.is_empty());
+    // Kotlin sends null for a call that failed.
+    let bytes = if reply.is_null() {
+        None
+    } else {
+        read_byte_array(env, reply)
+    };
     session.complete_local_call(id as u64, bytes, now as u64) as JBoolean
 });
 
-#[cfg(all(exact_local_calls, feature = "app-modules"))]
+#[cfg(all(exact_local_calls, not(exact_no_module_calls), feature = "app-modules"))]
 session_jni!(Java_exact_android_LocalCalls_sample(
     env, session: &mut Session,
     ticket: JLong,

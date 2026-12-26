@@ -175,7 +175,7 @@ theme
 
 A component can declare design parameters under `params:`, each with a token as its default, and read them as `param.<name>`. This component uses two tokens from the `pulse` design above.
 
-```contract
+```text
 component App:
   view:
     PostButton(label="Post")
@@ -193,7 +193,7 @@ component PostButton:
 
 Append this block to `app.forma` to give `PostButton` a 20 px radius while other elements keep using `radius.card`.
 
-```forma
+```text
 params
   PostButton.radius = 20px
 ```
@@ -211,6 +211,8 @@ If you change the dark value of `text.muted` to `#333333`, the checker prints a 
 ```text
 ./app.forma:9:3: forma-contrast: `text.muted` on `surface.card` is 1.35:1 in dark: below 4.5:1, WCAG's ratio for text
 ```
+
+`exact check` measures `AccentColor` where the app uses it. It warns below 3:1 under the white label of a prominent button, and below 4.5:1 as the text of a link that has no `color` of its own.
 
 A refusal has the same form and exits with status 1. Run `exact check <host>` as well to catch styles the host refuses.
 

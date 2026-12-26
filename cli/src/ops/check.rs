@@ -171,6 +171,10 @@ pub fn run(request: &Request) -> Outcome {
             }
         };
     }
+    if request.string("stdin-as").is_some() && !request.flag("stdin") {
+        let message = "Add --stdin to check the text on stdin as the --stdin-as file, or omit --stdin-as to check a saved file.";
+        return Outcome::refused(vec![Diagnostic::new(ids::CLI_ARGUMENT_MALFORMED, message)]);
+    }
     if request.flag("grammar-textmate") {
         let grammar = contract_lower::editor_grammar::generate_textmate_grammar();
         let text = serde_json::to_string_pretty(&grammar).unwrap_or_default();
@@ -408,6 +412,7 @@ fn check_report(
     const FORMAT: &str = "command.format";
     let preview = request.host.is_none() && request.flag("strict");
     let host = request.host.or(preview.then_some("preview"));
+    let mut unchecked = None;
     let admission_plan = host.and_then(|host| {
         // A named target checks grants again after selecting the account product.
         // Keep the original error unless admission supplies a more specific refusal.
@@ -415,6 +420,7 @@ fn check_report(
             !d.error.is_warning() && d.error.id != "app-auth-source-secret"
         };
         if !report.ok && (preview || report.diagnostics.iter().any(blocks_admission)) {
+            unchecked = request.host;
             return None;
         }
         // Admission needs the same entry the editor checked, even before the first save.
@@ -651,6 +657,14 @@ fn check_report(
             Ok(missing) => tools = missing,
             Err(why) => findings.push(Diagnostic::new(ids::CHECK_FINDING, why)),
         }
+        let settings = map.admitted_manifest().map(|(manifest, _)| &manifest.json);
+        for key in ["shortcuts", "file_handlers"] {
+            if host != "web" && settings.is_some_and(|m| m[key].get(0).is_some()) {
+                let message =
+                    format!("`{key}` in app.json has no effect on {host}. Only a web app uses it.");
+                findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual(key));
+            }
+        }
         let watch = map
             .admitted_manifest()
             .filter(|_| host == "ios" && request.flags.get("release") != Some(&true))
@@ -863,9 +877,6 @@ fn check_report(
                     Default::default(),
                 );
             }
-            if let Err(message) = exact_js_ts_build::calls::check_android(app_dir) {
-                refuse(message, Some("exact:http".into()), None, Default::default());
-            }
             if request.args.get("host-pack").is_some_and(Option::is_some) {
                 let mut unsupported = |feature: &str| {
                     refuse(
@@ -965,24 +976,38 @@ fn check_report(
             let sites = r.sites().collect();
             refuse(r.message, r.key, r.guidance, sites);
         }
-        if let Some(Err(why)) = (map.admitted_manifest()).map(|(m, _)| m.check_icons(app_dir, host))
+        if let Some(Err(why)) = (map.admitted_manifest()).map(|(m, _)| m.check_files(app_dir, host))
         {
             findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
         }
         // `--strict` fails on a warning, so it omits what a shipped app runs without.
         let warn = request.verb == "check" && !request.flag("strict");
         if warn && !findings.iter().any(is_error) {
+            let own = |id: &&str| id.starts_with("local/");
+            let modules = host == "ios" && plan.package_extensions().values().any(own);
+            let refusal = modules.then(|| super::dev::module_refusal(app_dir, false));
+            if let Some((message, setting)) = refusal.flatten() {
+                let entry = app_dir.join("app.contract").display().to_string();
+                let build = "cargo run --locked -p exact-apple-tool -- build simulator core --app";
+                let fix = Fix::command(
+                    "Build a standalone app from the root of an Exact checkout",
+                    Applicability::None,
+                    build.split(' ').chain([entry.as_str()]),
+                );
+                let finding = Diagnostic::new(ids::CHECK_WARNING, message);
+                findings.push(finding.actual(setting.unwrap_or("modules".into())).fix(fix));
+            }
             let (mut warned, mut sources) = (contract::unheeded_uses(&plan, host), None);
             if host == "ios" && !is_origin {
                 warned.extend(ios::development_styles(&plan, false));
                 sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
             }
-            let warned = warned.into_iter().map(|(site, why)| (Some(site), why));
-            for (site, message) in warned.chain(sources.map(|why| (None, why))) {
+            let warned = contract::by_message(warned).into_iter();
+            for (sites, message) in warned.chain(sources.map(|why| ([].into(), why))) {
+                let mut ranges = admit::refusal_ranges(&ctx, None, &sites).into_iter();
                 let mut warning = Diagnostic::new(ids::CHECK_WARNING, message);
-                let sites = site.into_iter().collect();
-                warning.range = admit::refusal_ranges(&ctx, None, &sites).pop();
-                findings.push(warning);
+                warning.range = ranges.next();
+                findings.push(ranges.fold(warning, |w, range| w.related(range, "Here too.")));
             }
         }
     }
@@ -997,6 +1022,9 @@ fn check_report(
     } else {
         unmapped.join("\n")
     };
+    if let Some(host) = unchecked {
+        text = format!("Fix these errors to see what {host} refuses.\n{text}");
+    }
     let mut result = json!({ "file": target, "ok": overall_ok, "errors": error_count, "holes": holes, "grammar": null });
     if let Some((message, report)) = activities {
         text.push('\n');

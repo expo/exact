@@ -19,6 +19,8 @@ pub struct Release {
     pub protocol_routes: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub background_audio: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub info_keys: BTreeMap<String, Value>,
 }
 
 impl Release {
@@ -54,6 +56,9 @@ impl Release {
         if self.background_audio {
             add("UIBackgroundModes", serde_json::json!("audio"));
         }
+        for item in &self.info_keys {
+            add("Info.plist", serde_json::json!(item));
+        }
         for item in &self.protocol_routes {
             add("route", serde_json::json!(item));
         }
@@ -85,6 +90,13 @@ impl Release {
             return Err(format!(
                 "{id}: adding audio to host.ios.backgroundModes requires a new binary"
             ));
+        }
+        for (key, value) in &candidate.info_keys {
+            if self.info_keys.get(key) != Some(value) {
+                return Err(format!(
+                    "{id}: changed infoPlist.{key} requires a new binary"
+                ));
+            }
         }
         for (scheme, route) in &candidate.protocol_routes {
             if self.protocol_routes.get(scheme) != Some(route) {
@@ -293,8 +305,18 @@ fn selected_release(
     let mut implementations = BTreeMap::new();
     let mut slices = vec![];
     let manifest = read_manifest(&app)?;
+    let mut config_values = BTreeMap::<String, BTreeMap<_, _>>::new();
     for (schema, digests) in providers {
         let id = &schema.package_id;
+        let provider = schema.default_provider(target).into_iter();
+        for key in (schema.slices.iter().flat_map(|s| &s.required_config_keys))
+            .chain(provider.flat_map(|p| &p.required_config_keys))
+        {
+            if let Some(value) = manifest["config"][id][key].as_str() {
+                let values = config_values.entry(id.clone()).or_default();
+                values.insert(key.clone(), value.into());
+            }
+        }
         for slice in &schema.slices {
             if target == Target::Linux {
                 for grant in &slice.grants {
@@ -313,7 +335,6 @@ fn selected_release(
     } else {
         None
     };
-    let mut config_values = BTreeMap::new();
     let mut transport = None;
     let mut speech = None;
     for id in packages {
@@ -453,6 +474,7 @@ fn selected_release(
         swift_pins,
         protocol_routes,
         background_audio,
+        info_keys: info_keys(&manifest, target)?,
     })
 }
 
@@ -466,7 +488,8 @@ fn plays_media(plan: &exact_plan::Plan) -> bool {
     plan.nodes.iter().any(|node| node.node_type == media)
 }
 
-/// No release record and no file for apps without a recorded provider.
+/// No release record and no file for an app without a recorded provider, an
+/// `infoPlist` key, a protocol handler or background audio.
 pub fn release(
     app: &Path,
     plan: &exact_plan::Plan,
@@ -484,13 +507,20 @@ pub fn release_record(
     target: Target,
     providers: LinkedCalls,
 ) -> Result<Option<Release>, String> {
-    if recorded_providers(plan, target).next().is_none() {
-        if target == Target::Ios {
-            let manifest = read_manifest(app)?;
-            check_ios_background(&manifest, &BTreeSet::new())?;
-            ios_background_audio(&manifest, [], plays_media(plan))?;
+    if providers.is_empty() && recorded_providers(plan, target).next().is_none() {
+        if !target.is_apple() {
+            return Ok(None);
         }
-        return Ok(None);
+        let manifest = read_manifest(app)?;
+        let mut fixed = !info_keys(&manifest, target)?.is_empty() || !routes(&manifest)?.is_empty();
+        if target == Target::Ios {
+            check_ios_background(&manifest, &BTreeSet::new())?;
+            fixed |= ios_background_audio(&manifest, [], plays_media(plan))?;
+        }
+        // An update cannot change what the build fixed, so that needs a record too.
+        if !fixed {
+            return Ok(None);
+        }
     }
     inspect_selected(app, plan, target, providers).map(Some)
 }
@@ -525,7 +555,7 @@ fn inspect_selected(
     let id = manifest["app"]["id"]
         .as_str()
         .or_else(|| manifest["id"].as_str())
-        .ok_or("local modules need an app.id for a release")?;
+        .ok_or("set app.id in app.json; a release record needs it")?;
     if target == Target::Ios {
         ios_background_audio(&manifest, packages.iter().copied(), plays_media(plan))?;
     }
@@ -542,13 +572,7 @@ pub fn linux_providers(
     let standard = provider_ids(plan)
         .find(|id| provider_interface(id) == NOTIFICATIONS)
         .map(|id| {
-            let mut schema = linked_slice(
-                plan,
-                id,
-                notifications(),
-                &[("local", &[SCHEDULE]), ("dismiss", &[CANCEL])],
-                include_bytes!("../../../registry/declarations/notifications.json"),
-            )?;
+            let mut schema = reminder_provider(plan, id, notifications())?;
             // Another target's rule can name a slice that this executable leaves out.
             let slices: BTreeSet<_> = schema.slices.iter().map(|s| &s.name).collect();
             for target in schema.providers.iter_mut().flat_map(|p| &mut p.targets) {

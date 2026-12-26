@@ -198,7 +198,8 @@ final class SessionView: UIView {
       var ground = UIColor.systemBackground
       if let root, let paint = layers[root] ?? views[root]?.layer,
         paint.superlayer === layer, !paint.isHidden, paint.opacity == 1,
-        paint.mask == nil, paint.cornerRadius == 0, paint.frame.contains(bounds),
+        paint.mask == nil, paint.cornerRadius == 0,
+        paint.frame.insetBy(dx: -0.5, dy: -0.5).contains(bounds),
         let fill = opaqueGroundColor(of: paint, in: host.traitCollection),
         snapshot?.row(root, .paint) as ExactScenePaint? != nil
       {
@@ -395,11 +396,22 @@ final class SessionView: UIView {
   #if SCROLL && VIEWPORT
     var scrollInsets = ViewportScrollInsets()
   #endif
+  #if DEVELOPMENT
+    /// The screen shows the description. An NSError adds its domain and code to it.
+    struct EngineRefusal: Error, CustomStringConvertible {
+      let description: String
+    }
+  #endif
   @inline(__always) private static func requireSession(
     _ raw: UnsafeMutableRawPointer, _ accepted: Bool
   ) throws {
     if !accepted {
-      throw NSError(domain: stringBytes { exact_session_error(raw, $0) }, code: 1)
+      let reason = stringBytes { exact_session_error(raw, $0) }
+      #if DEVELOPMENT
+        throw EngineRefusal(description: reason)
+      #else
+        throw NSError(domain: reason, code: 1)
+      #endif
     }
   }
   #if DEVELOPMENT

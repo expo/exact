@@ -45,8 +45,19 @@ pub(crate) fn emit_live_regions(selected: &SelectedPlan, swift: &mut String) {
         writeln!(swift, "let macLiveAssertiveMask: UInt32 = {LIVEASSERTIVE}").unwrap();
         writeln!(swift, "let macLiveOffMask: UInt32 = {LIVEOFF}").unwrap();
     }
+    swift_sources!(swift; selected.live_regions || selected.access_actions => [include_str!("../swift/ShownNodes.swift")]);
     swift_sources!(swift; selected.live_regions => [include_str!("../swift/LiveRegions.swift")]
         else "struct MacLiveRegions { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
+}
+
+pub(crate) fn emit_disclosures(selected: &SelectedPlan, swift: &mut String) {
+    use exact_scene::state::{COLLAPSED, EXPANDED};
+    swift_sources!(swift; selected.disclosures => [include_str!("../swift/Disclosure.swift"), &format!(
+        "let macExpandedMask: UInt32 = {EXPANDED}\nlet macCollapsedMask: UInt32 = {COLLAPSED}\n"
+    )] else r#"typealias MacDisclosureBox = SceneBoxView
+@inline(__always) func syncMacDisclosure(_ view: SceneControlView, _ snapshot: Snapshot) {}
+@inline(__always) func returnMacDisclosureFocus(_ host: SessionView, _ snapshot: Snapshot) {}
+"#);
 }
 
 pub(crate) fn emit_default_focus(selected: &SelectedPlan, swift: &mut String) {
@@ -56,6 +67,15 @@ pub(crate) fn emit_default_focus(selected: &SelectedPlan, swift: &mut String) {
     }
     swift_sources!(swift; selected.default_focus => [include_str!("../swift/DefaultFocus.swift")]
         else "struct MacDefaultFocus { @inline(__always) func offer(_: SessionView) {} }\n");
+}
+
+pub(crate) fn emit_access_actions(selected: &SelectedPlan, swift: &mut String) {
+    swift_sources!(swift; selected.access_actions => [include_str!("../swift/AccessActions.swift")]
+        else "struct MacAccessActions { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
+    let swipes = selected.swipe_actions && selected.scroll;
+    swift_sources!(swift; selected.access_actions || swipes || selected.archive_plan.gestures => [
+        include_str!("../swift/ElementActions.swift")
+    ]);
 }
 
 pub(crate) fn emit_route_owners(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
@@ -89,10 +109,17 @@ pub(crate) fn emit_route_owners(selected: &SelectedPlan, header: &mut String, sw
 }
 
 pub(crate) fn emit_workspace_links(selected: &SelectedPlan, swift: &mut String) {
-    hooks! { swift, selected.workspace_activation;
-        @MainActor "activateMacListRow(_ host: SessionView, _ target: ExactSceneTarget, _ event: NSEvent?)" =>
-            "if event?.clickCount == 2 { (host.workspaceStorage as? MacWorkspace)?.activateListRow(target) }";
+    hooks! { swift, selected.double_clicks;
+        @MainActor "postMacDoubleClick(_ host: SessionView, _ id: UInt32, _ generation: UInt32, _ event: NSEvent?)" =>
+            "if event?.clickCount == 2 { host.postDoubleClick(id, generation: generation) }";
+        // A captured release never reaches the view that the click went down in.
+        @MainActor "releaseMacDoubleClick(_ host: SessionView, _ event: NSEvent, from down: NSPoint)" =>
+            "if event.clickCount == 2 { host.contentHit(at: down)?.mouseUp(with: event) }";
+        // A text view takes the release itself while it tracks the selection.
+        @MainActor "passMacDoubleClick(_ text: NSView, _ event: NSEvent)" =>
+            "if event.clickCount == 2, let up = NSApp.currentEvent, up.type == .leftMouseUp { text.superview?.mouseUp(with: up) }";
     }
+    swift_sources!(swift; selected.double_clicks => [include_str!("../swift/DoubleClick.swift")]);
     hooks! { swift, selected.workspace || !selected.route_dividers.is_empty();
         @MainActor "syncMacWorkspace(_ host: SessionView, _ snapshot: Snapshot, _ whole: Bool, _ changed: Set<UInt32>, _ removed: [UInt32], _ revision: Revision)" =>
             ["{\n  host.routeDividers.sync(host, snapshot)\n  syncWorkspacePanes(host, snapshot, whole, changed, removed, revision)\n}"];
@@ -194,6 +221,11 @@ struct MacExportCommand {
     swift_sources!(swift; selected.archive_plan.inline_atoms => [
         include_str!("../../../apple/fonts/AtomPill.swift"),
         include_str!("../swift/AtomText.swift"),
+        if selected.archive_plan.atom_press {
+            concat!(include_str!("../../../apple/fonts/AtomPress.swift"), include_str!("../swift/AtomPress.swift"))
+        } else {
+            include_str!("../../../apple/fonts/NoAtomPress.swift")
+        },
         optional(selected.text_selection && selected.native_hints, include_str!("../swift/AtomReader.swift"))
     ]);
     swift_sources!(swift; selected.inline_paragraphs || selected.origin => [
@@ -369,28 +401,55 @@ struct MacTransitions {
 }
 
 fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
+    let picture = |line| optional(selected.video_picture, line);
+    let [layer, float, keeps, close, detach, ready] = [
+        " && !pictureNeedsLayer(view)",
+        "floatMacVideo(host, kind, word)",
+        ", !keepsMacPicture(view)",
+        "  floatMacVideo(host, 85, 0)\n",
+        "  detachMacPicture(view)\n",
+        "  readyMacPicture(vid, host, id, row)\n",
+    ]
+    .map(picture);
+    let report = optional(selected.video_reports, "  reportMacVideo(vid, host, id)\n");
+    swift_sources!(swift; selected.video_reports => [&format!(
+        "enum MediaPlayback {{ static let videoTicks = {} }}\n",
+        selected.archive_plan.playback.video_ticks
+    )]);
     swift_sources!(swift; selected.video_controls => [
-        "func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) { view.presentPlaybackControls(shown) }\n"
+        &format!("@MainActor func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) {{ view.presentPlaybackControls(shown{layer}) }}\n")
     ] else r#"@inline(__always) func macVideoKeyView(_ view: NSView) -> NSView? { nil }
 @inline(__always) func macVideoBlocksFocus(_ responder: NSResponder?) -> Bool { false }
 "#);
     swift_sources!(swift; selected.video && !selected.video_controls => ["@inline(__always) func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) {}\n"]);
-    swift_sources!(swift; selected.video_seeks => [include_str!("../swift/VideoSeek.swift")] else r#"
-struct MacVideoSeek {
-  @inline(__always) func apply(_ host: SessionView, _ kind: UInt32, _ word: UInt32) {}
-}
-"#);
+    swift_sources!(swift; selected.video_seeks => [include_str!("../swift/VideoSeek.swift")] else &format!(r#"
+struct MacVideoSeek {{
+  @MainActor @inline(__always) func apply(_ host: SessionView, _ kind: UInt32, _ word: UInt32) {{ {float} }}
+}}
+"#));
+    swift_sources!(swift; selected.video && !selected.video_picture => [r#"
+@inline(__always) func floatMacVideo(_ host: SessionView, _ kind: UInt32, _ word: UInt32) {}
+@inline(__always) func adoptPicture(_ view: SceneVideoView, _ controls: NSView) {}
+"#]);
     hooks! { swift, selected.video;
         @inline(__always) "isVideoSceneKind(_ kind: UInt32) -> Bool" => ["{ kind == SceneKind.video.rawValue }"], "false";
         "makeMacVideoView(_ id: UInt32) -> NSView" =>
             ["{ SceneVideoView(nodeId: id, frame: .zero) }"], "SceneBoxView(nodeId: id, frame: .zero)";
         "isMacVideoView(_ view: NSView) -> Bool" => ["{ view is SceneVideoView }"], "false";
-        "retireMacVideo(_ view: NSView)" => "(view as? SceneVideoView)?.stopPlayback()";
-        "closeMacVideos(_ host: SessionView)" =>
-            "for case let view as SceneVideoView in host.views.values { view.stopPlayback() }";
-        "resetRecycledMacVideo(_ view: NSView, newId: UInt32)" =>
-            "(view as? SceneVideoView)?.resetForRecycle(newId: newId)";
-        "configureMacVideoView(_ view: NSView, _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ testId: String?, _ disabled: Bool, _ pointerNone: Bool) -> Bool" => [r#"{
+        "prepareMacVideoSnapshot(_ view: NSView)" => "(view as? SceneVideoView)?.prepareForSnapshot()";
+    }
+    swift_sources!(swift; selected.video => [r#"@MainActor func retireMacVideo(_ view: NSView) {
+  guard let view = view as? SceneVideoView"#, keeps, r#" else { return }
+  view.stopPlayback()
+}
+@MainActor func closeMacVideos(_ host: SessionView) {
+"#, close, r#"  for case let view as SceneVideoView in host.views.values { view.stopPlayback() }
+}
+@MainActor func resetRecycledMacVideo(_ view: NSView, newId: UInt32) {
+  guard let view = view as? SceneVideoView else { return }
+"#, detach, r#"  view.resetForRecycle(newId: newId)
+}
+@MainActor func configureMacVideoView(_ view: NSView, _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ testId: String?, _ disabled: Bool, _ pointerNone: Bool) -> Bool {
   guard let vid = view as? SceneVideoView else { return false }
   let previous = vid.controls
   let focused = previous.map { (view.window?.firstResponder as? NSView)?.isDescendant(of: $0) == true } ?? false
@@ -404,7 +463,7 @@ struct MacVideoSeek {
   }
   let paint: ExactScenePaint? = snapshot.row(id, .paint)
   vid.axHidden = snapshot.isAccessibilityHidden(id)
-  vid.configure(
+"#, ready, report, r#"  vid.configure(
     source: src, flags: row?.flags ?? 1, fit: row?.fit ?? 0, label: snapshot.name(id), paint: paint,
     volume: row?.volume ?? 1, rate: row?.rate ?? 1, position: row?.position ?? -1)
   if enabledChanged || previous !== vid.controls {
@@ -413,9 +472,12 @@ struct MacVideoSeek {
   }
   vid.setAccessibilityIdentifier(testId ?? "")
   return true
-}"#], "false";
-        "prepareMacVideoSnapshot(_ view: NSView)" => "(view as? SceneVideoView)?.prepareForSnapshot()";
-    }
+}
+"#] else r#"@inline(__always) func retireMacVideo(_ view: NSView) {}
+@inline(__always) func closeMacVideos(_ host: SessionView) {}
+@inline(__always) func resetRecycledMacVideo(_ view: NSView, newId: UInt32) {}
+@inline(__always) func configureMacVideoView(_ view: NSView, _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ testId: String?, _ disabled: Bool, _ pointerNone: Bool) -> Bool { false }
+"#);
 
     swift_sources!(swift; selected.worlds => [&selected.world_selector]);
     hooks! { swift, selected.worlds;
@@ -542,7 +604,10 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
             ];
             selected.date_time_picker => [include_str!("../swift/MacDateTimePicker.swift")];
             selected.archive_plan.live_options => [include_str!("../swift/LiveOptions.swift")];
+            selected.stepper => [include_str!("../swift/Stepper.swift")];
         }
+        swift_sources!(swift; selected.archive_plan.slider_neutral => [include_str!("../swift/SliderNeutral.swift")]
+            else "@inline(__always) func fillMacSlider(_: NSSlider, _: ExactSceneFormControl?) {}\n");
         let checked = exact_scene::state::CHECKED;
         writeln!(swift, "let macFormCheckedMask: UInt32 = {checked}").unwrap();
         let node = "nodeId: id";
@@ -557,6 +622,7 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
             (true, "checkbox", "SceneCheckboxView", node),
             (true, "switch", "SceneSwitchView", node),
             (true, "range", "SceneRangeView", node),
+            (selected.stepper, "stepper", "SceneStepperView", node),
             (selected.day_picker, "date", "", ""),
             (selected.time_picker, "time", "MacTimePicker", frame),
             (
@@ -652,16 +718,9 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
 }"#], "false";
     }
 
-    hooks! { swift, selected.archive_plan.mac_paragraph_menus;
-        "appContextHandler(_ scene: Snapshot, _ owner: UInt32?, _ listener: UInt32?) -> UInt32?" => [r#"{
-  if let owner, let listener, listener != owner, let node = scene.node(owner),
-    node.flags & SceneFlag.nativeContextMenu == 0,
-    let text: ExactSceneText = scene.row(listener, .text), text.selectable != 0
-  {
-    return listener
-  }
-  return owner ?? listener
-}"#], "owner ?? listener";
+    hooks! { swift, selected.toolbar_menus();
+        "toolbarMenuButton(_ title: String, _ target: AnyObject, _ action: Selector) -> NSButton?" =>
+            "MacToolbarMenuButton(title: title, target: target, action: action)", "nil";
     }
     hooks! { swift, selected.context_menus && selected.native_hints;
         "snapshotContextMenuTarget(_ snapshot: Snapshot, _ id: UInt32) -> UInt32?" => [r#"{

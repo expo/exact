@@ -188,7 +188,7 @@ impl Selected {
             BuildAction::LinkOwn(own) => (Some(*own), false),
             BuildAction::LinkObserved(own) => (Some(*own), true),
             #[cfg(test)]
-            BuildAction::ListSwift(own, _) => (Some(*own), false),
+            BuildAction::ListSwift(build, _) => return Self::of(build),
             _ => (None, false),
         };
         Self {
@@ -270,6 +270,7 @@ impl Selected {
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_atom_faces(plan) {
             reject_if!(!per_app => message.into());
             self.config.inline_atoms = true;
+            self.config.atom_press = exact_core_plan::atom_press(plan);
         }
         if let Some((_, message)) = exact_apple_stamp::classify::tier2_atom_faces(plan) {
             reject_if!(self.is_tier2() => message.into());
@@ -287,9 +288,7 @@ impl Selected {
         reject_if!(hatches && !per_app =>
             "UIKit element hatches require a per-app standalone UIKit archive".into());
         let screen = self.config.wakelock || self.config.orientationlock;
-        if !self.config.playback.audio
-            && !self.config.playback.video_policy
-            && !self.config.playback.drives_video()
+        if !self.config.playback.needs_own_app()
             && self.config.data_actor.is_empty()
             && !local
             && !self.config.field_decorations
@@ -330,6 +329,10 @@ impl Selected {
         }
         self.config.popover_side =
             resident || self.is_dynamic_core() || selection::popover_side(plan);
+        self.config.text_popover =
+            resident || self.is_dynamic_core() || selection::text_popover(plan);
+        self.config.popover_anchor =
+            resident || self.is_dynamic_core() || selection::popover_anchor(plan);
         self.config.background_layers =
             resident || self.is_dynamic_core() || selection::background_layers(plan);
         self.config.positions = !has_canvas && !resident && keyed_translation(plan);
@@ -426,7 +429,7 @@ impl Selected {
 
     pub(super) fn apply_plist(&self, opts: &mut exact_apple_stamp::plist::PlistOptions) {
         self.packages.apply_plist(opts);
-        if self.config.playback.background {
+        if self.config.playback.background || self.config.playback.picture {
             opts.add_background_modes(["audio".into()]);
         }
     }
@@ -549,6 +552,7 @@ impl Selected {
         self.config.shared_streams = exact_core_plan::shares_streams(plan);
         self.config.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
         self.config.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
+        self.config.section_rows = exact_core_plan::lists::windows_sections(plan);
         if !self.text_root && !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
             return Ok(());
         }
@@ -566,6 +570,7 @@ impl Selected {
             self.config.wall_clock =
                 exact_origin_state::time::reads_wall_clock(plan) || plan.has_live_sources();
             self.config.root_settings = plan.root_settings_required();
+            self.config.later_rows = exact_core_plan::lists::opens_long_pages(plan);
             let mut gaps = exact_core_link::ProductGaps::default();
             self.config.development = self.development;
             let links = self.config.emit_links(

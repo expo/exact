@@ -7,7 +7,7 @@ use core::cell::{Cell, RefCell};
 use exact_core::{
     layout_seam::{
         font_size, form_control_size, native_button_size, FontSize, LayoutDriver, LayoutKind,
-        MeasureFont, Measurement, OwnedTextRun, TextSource, SIZING_TITLES,
+        MeasureFont, Measurement, OwnedTextRun, TextSource, BUTTON_SUBTITLES, SIZING_TITLES,
     },
     style_ir::{ComputedStyle, TypographyRows},
     CoreFault, SlotId,
@@ -28,6 +28,7 @@ pub(crate) use reservation::auto_ratio;
 pub(crate) use reservation::uncaptured;
 #[cfg(exact_select_control)]
 mod select;
+mod subtitle;
 mod width_cache;
 use width_cache::TypographicLeaf;
 
@@ -229,9 +230,14 @@ impl CoreLeaf {
                                 let size = [&mut text_w, &mut text_h];
                                 self.fit_sizing_titles(&measurer, font, size);
                             }
+                            let mut chrome_size = chrome.dimensions(def_h);
+                            if BUTTON_SUBTITLES {
+                                let size = [&mut text_w, &mut text_h];
+                                self.add_subtitle(&measurer, size, &mut chrome_size);
+                            }
                             // Native titles round outward. A fractional button can round
                             // inward on the pixel grid and wrap even a single short word.
-                            let [chrome_x, chrome_y, floor] = chrome.dimensions(def_h);
+                            let [chrome_x, chrome_y, floor] = chrome_size;
                             if chrome.standard && pts.is_some() {
                                 text_w = text_w.saturating_add(63) / 64 * 64;
                             }
@@ -280,6 +286,12 @@ impl CoreLeaf {
                 // The handle is 44 dp high (m3.material.io/components/sliders/specs), in a touch target of 48.
                 #[cfg(exact_android_slider)]
                 let h = if k == LayoutKind::Range { 48 * 64 } else { h };
+                // A regular `NSStepper` is a narrow pair of arrows.
+                #[cfg(exact_host_appkit)]
+                let [w, h] = match k {
+                    LayoutKind::Stepper => [20 * 64, 24 * 64],
+                    _ => [w, h],
+                };
                 #[cfg(exact_switch_control)]
                 let [w, h] = match self.measurer.borrow().switch_size {
                     size if k == LayoutKind::Switch && size != [0; 2] => size,
@@ -772,6 +784,7 @@ impl super::CoreLayoutDriver {
         }
         if let Some(key) = key {
             self.refresh_leaf(id, key);
+            self.restyle_slot(id)?;
         } else if kind == Image {
             self.mark_button_dirty(id);
         }

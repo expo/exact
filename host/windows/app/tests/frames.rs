@@ -1,14 +1,18 @@
 //! What the window is told about each `iframe` (LLP 1271.009). No WebView2 runs here.
 #![cfg(feature = "web")]
 mod support;
-use exact_linux::{host::pages::Ask, Rect};
+use exact_linux::{
+    host::pages::{Ask, At, Told},
+    Rect,
+};
+use exact_plan::EventKind::*;
 use exact_windows::{
     frames::{Content, Heard, Measured, Shown},
-    Display, Input,
+    Display, Held, Input,
 };
 use exact_windows_api::describe;
 use exact_windows_app::Standard;
-use std::{path::Path, sync::Arc};
+use std::{path::Path, sync::Arc, time::Duration};
 use support::*;
 
 fn page() -> Display<Standard> {
@@ -50,6 +54,15 @@ fn measure(display: &mut Display<Standard>, shown: &Shown, height: f32) {
 fn hear(display: &mut Display<Standard>, heard: Heard) {
     let message = display.targets().heard(heard);
     display.deliver(message, |frame, _| Ok(frame)).unwrap();
+}
+
+const fn held(shift: bool) -> Held {
+    Held {
+        shift,
+        control: false,
+        alt: false,
+        meta: false,
+    }
 }
 
 fn says(display: &mut Display<Standard>, text: &str) -> bool {
@@ -200,7 +213,7 @@ fn seeded_a_document_with_scripts_talks_with_the_app() {
 }
 
 #[test]
-fn seeded_reload_loads_a_web_page_or_a_document_again() {
+fn seeded_the_app_loads_a_page_again_and_moves_it() {
     let mut app = open("pages");
     let page = shown(&mut app, "page");
     assert_eq!(page.content, Content::Web("https://pages.test/one".into()));
@@ -216,6 +229,16 @@ fn seeded_reload_loads_a_web_page_or_a_document_again() {
     assert_eq!(shown(&mut app, "page"), page);
     hear(&mut app, Heard::Loaded(page.document));
     assert!(says(&mut app, "Loaded 2"));
+
+    // Only the web page moves, and only to an address of the web.
+    for name in ["go", "far", "halt"] {
+        click(&mut app, name);
+    }
+    let to = Ask::Navigate("https://pages.test/two".into());
+    let moves = [to, Ask::Refused, Ask::Traverse(-2), Ask::Stop];
+    let moves = moves.map(|ask| (page.document, ask));
+    assert_eq!(app.asks(), moves);
+    assert_eq!(shown(&mut app, "page"), page);
 
     click(&mut app, "second");
     let next = shown(&mut app, "page");
@@ -233,4 +256,184 @@ fn seeded_reload_loads_a_web_page_or_a_document_again() {
     assert!(again.document != note.document && again.content == note.content);
     measure(&mut app, &again, 40.);
     assert!(says(&mut app, "Notes 2"));
+}
+
+#[test]
+fn seeded_tab_goes_through_the_documents_of_a_page() {
+    const TAB: Input = Input::Stroke("Tab", held(false), false);
+    const BACK: Input = Input::Stroke("Tab", held(true), false);
+    let mut app = open("tab");
+    let turn = |app: &mut Display<Standard>, name: &str| {
+        let entry = shown(app, name).entry?;
+        Some((entry.turn, entry.at))
+    };
+    let focus = |app: &Display<Standard>, name: &str| app.host.focus() == app.host.find(name);
+    let links = shown(&mut app, "links").document;
+    let empty = shown(&mut app, "empty").document;
+    let left = |document, back| Heard::Left { document, back };
+    send(&mut app, TAB);
+    assert!(focus(&app, "before") && turn(&mut app, "links").is_none());
+    send(&mut app, TAB);
+    assert_eq!(turn(&mut app, "links"), Some((1, At::Start)));
+    hear(&mut app, Heard::Entered(links));
+    hear(&mut app, left(links, false));
+    assert_eq!(turn(&mut app, "links"), None);
+    assert_eq!(turn(&mut app, "empty"), Some((2, At::Start)));
+    hear(&mut app, left(empty, false));
+    assert!(focus(&app, "after"));
+    send(&mut app, BACK);
+    assert_eq!(turn(&mut app, "empty"), Some((3, At::End)));
+    hear(&mut app, left(empty, true));
+    hear(&mut app, left(links, true));
+    assert!(focus(&app, "before"));
+
+    // Tab has left the document, and the person has already pressed something else.
+    hear(&mut app, Heard::Entered(links));
+    click(&mut app, "after");
+    hear(&mut app, left(links, false));
+    assert!(focus(&app, "after"));
+
+    // A click gives a document the keyboard. A dialog takes it and gives it back.
+    hear(&mut app, Heard::Entered(links));
+    assert_eq!(turn(&mut app, "links"), Some((4, At::End)));
+    assert_eq!(app.host.page_chords(), ["F8", "Control+K"]);
+    send(&mut app, Input::Stroke("F8", held(false), false));
+    assert!(focus(&app, "yes") && turn(&mut app, "links").is_none());
+    // Tab stays in the dialog.
+    send(&mut app, TAB);
+    assert!(focus(&app, "yes"));
+    send(&mut app, Input::Stroke("Enter", held(false), false));
+    assert_eq!(turn(&mut app, "links"), Some((5, At::Last)));
+
+    // The one stop of a page: the page has the keyboard until the next Tab.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tab");
+    let source = r#"component App:
+  view:
+    column:
+      iframe src="pages/links.html" sandbox="" width=300 height=60 testId="links"
+      box inert=true:
+        iframe src="pages/empty.html" sandbox="" width=300 height=60
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut app = launch(&root, describe(&root, false).unwrap(), plan, None, || {});
+    let links = shown(&mut app, "links").document;
+    send(&mut app, TAB);
+    hear(&mut app, left(links, false));
+    assert_eq!(turn(&mut app, "links"), Some((1, At::Start)));
+    send(&mut app, TAB);
+    assert_eq!(turn(&mut app, "links"), Some((2, At::Start)));
+}
+
+#[test]
+fn seeded_tab_out_of_a_document_opens_the_hint_of_the_next_button() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tab");
+    let source = r#"component App:
+  view:
+    column:
+      button "Before" testId="before"
+      iframe src="pages/links.html" sandbox="" width=300 height=60 testId="links"
+      button "After" interestfor="tip" testId="after"
+      text "Comes after" id="tip" popover="hint"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut app = launch(&root, describe(&root, false).unwrap(), plan, None, || {});
+    let document = shown(&mut app, "links").document;
+    // No key comes before this Tab.
+    click(&mut app, "before");
+    hear(&mut app, Heard::Entered(document));
+    assert!(app.hint(Duration::ZERO, true, true).is_none());
+    let left = Heard::Left {
+        document,
+        back: false,
+    };
+    hear(&mut app, left);
+    assert!(app.host.focus() == app.host.find("after"));
+    assert!(app.hint(Duration::ZERO, true, true).is_none());
+    let hint = app.hint(Duration::from_millis(500), true, true);
+    assert_eq!(hint.unwrap().text, "Comes after");
+}
+
+#[test]
+fn seeded_the_app_hears_what_a_web_page_does() {
+    let mut app = open("browse");
+    let page = shown(&mut app, "page");
+    assert!(page.listens && !shown(&mut app, "quiet").listens);
+    let told = |event, title: &str| Told {
+        event,
+        url: "https://pages.test/two".into(),
+        title: title.into(),
+        back: true,
+        forward: false,
+        loading: true,
+        destination: String::new(),
+        error: "",
+        message: String::new(),
+    };
+    let tell = |app: &mut Display<Standard>, all: Vec<Told>| {
+        let targets = app.targets();
+        let sent = all
+            .into_iter()
+            .filter_map(|told| targets.told(page.document, told));
+        let mut sent: Vec<_> = sent.collect();
+        // One message is enough for all of them.
+        assert_eq!(sent.len(), 1);
+        let message = sent.pop().unwrap();
+        app.deliver(message, |frame, _| Ok(frame)).unwrap();
+    };
+    let link = Told {
+        destination: "https://pages.test/one".into(),
+        ..told(Navigate, "Last")
+    };
+    // Of changes in a row that the app has not read, the last one counts.
+    tell(
+        &mut app,
+        vec![
+            told(Currententrychange, "First"),
+            told(Currententrychange, "Last"),
+            told(Navigatesuccess, "Last"),
+            link,
+        ],
+    );
+    assert!(says(&mut app, "Trail +, 1 arrived"));
+    assert!(says(
+        &mut app,
+        r#"At https://pages.test/two "Last" back true forward false loading true"#
+    ));
+    let link = "Link https://pages.test/one from https://pages.test/two";
+    assert!(says(&mut app, link));
+    let broken = Told {
+        error: "NetworkError",
+        message: "HTTP 404".into(),
+        back: false,
+        forward: true,
+        loading: false,
+        ..told(Navigateerror, "")
+    };
+    tell(&mut app, vec![broken]);
+    assert!(says(&mut app, "Problem NetworkError: HTTP 404, back false"));
+    assert!(says(
+        &mut app,
+        r#"At https://pages.test/two "" back false forward true loading false"#
+    ));
+
+    // The queue was full, so the message for this report is lost. Any other one is as good.
+    drop(app.targets().told(page.document, told(Navigatesuccess, "")));
+    show(&mut app);
+    assert!(says(&mut app, "Trail +, 2 arrived"));
+
+    // An action has named another page. What the last one did since says nothing.
+    let leaves = Told {
+        destination: "https://pages.test/leave".into(),
+        ..told(Navigate, "")
+    };
+    tell(&mut app, vec![leaves, told(Navigatesuccess, "")]);
+    assert!(says(&mut app, "2 links"));
+    let next = shown(&mut app, "page");
+    assert_ne!(next.document, page.document);
+    tell(&mut app, vec![told(Navigatesuccess, "")]);
+    assert!(says(&mut app, "Trail +, 2 arrived"));
+
+    // An address that no web page has goes to the window, which says so in its turn.
+    click(&mut app, "refuse");
+    assert_eq!(app.asks(), [(next.document, Ask::Refused)]);
 }

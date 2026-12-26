@@ -288,7 +288,8 @@ pub enum FieldAction {
     Submit,
     Control(ControlEdit),
     Choose(Box<FieldChoice>),
-    Files(Box<FileSelection>),
+    /// The session's Picked metadata. Only the presenting window can resolve its handles.
+    Files(String),
     Dialog(Box<DialogInput>),
     /// A pointer crossing on a shown control, including a non-pressable group.
     Hover(bool),
@@ -333,15 +334,6 @@ pub struct DialogInput {
     pub dialog: Node,
     pub generation: u32,
     pub top: Option<String>,
-}
-
-/// A shown file field's constraints and the session's Picked metadata.
-/// Only the presenting window can resolve the handles in this record.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FileSelection {
-    pub accept: String,
-    pub multiple: bool,
-    pub wire: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -862,6 +854,11 @@ pub trait Engine {
     /// even if `before` is past it. A reader requesting a forgotten index starts
     /// at the oldest record still kept.
     fn forget_turns(&mut self, _before: u64) {}
+    /// The next refusal by the step limit that the host has not logged, each value's only once.
+    /// A reply causes most of them, and a refused reply shows nothing but `failed` on the screen.
+    fn next_limit(&mut self) -> Option<String> {
+        None
+    }
     /// Poll one bounded step of closing and releasing retained layout storage.
     /// Returns `true` when nothing remains to release, leaving the engine ready
     /// to drop in bounded work.

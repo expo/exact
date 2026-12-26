@@ -3,6 +3,8 @@
 // `modules/web/index.js` ABI-1 modules (`abi === 1`, `roster`, `create`, `setProps`, `destroy`, `later`).
 // Loaded only by publications whose plan reaches a native package or app-owned native view; 0 B otherwise.
 const NATIVE_EVENT_NAMES = ["press", "change", "hover", "focus", "blur", "key", "submit", "load", "message"];
+// Invalid provider data never enters a turn. Say so without printing the data.
+const dropped = (event, {message}) => console.error(`exact: dropped the view event ${event}: ${message}`);
 
 /*streams{*/const standardStreams = {};
 /*}else{*//*}streams*//*local{*/
@@ -322,8 +324,8 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     const fn = impl?.[op];
     if (Object.hasOwn(api.streams, op)) {
       if (!sample) throw Error("stream needs a resource");
-      const [type, delivery] = api.streams[op];
-      const stream = liveValues(fn.call(impl, Object.freeze({signal})), signal);
+      const [type, delivery/*local{*/, fields/*}else{*//*}local*/] = api.streams[op], context = Object.freeze({signal});
+      const stream = liveValues(/*local{*/fields ? fn.call(impl, mapFields(api, fields, options, false), context) : /*}else{*//*}local*/fn.call(impl, context), signal);
       const values = delivery.kind === "latest-value" ? latestValues(stream, doc?.defaultView ?? globalThis, signal) : stream;
       let seen = false, last;
       // Ordered sources are backpressured by the synchronous commit.
@@ -407,6 +409,16 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     const state = mountedViews.get(node);
     return pending.catch(error => failedMount(node, state, error));
   };
+  // A view reports on its own, so another page over it does not stop the report. An `inert` that the
+  // app wrote does. The live patch keeps a cover in `row.inert` and the app's own in `row.attrs`.
+  function silenced(node, name) {
+    if (!/^(load$|message$|exact:event:)/.test(name)) return node.closest?.("[inert],[hidden],[aria-hidden=true]");
+    for (let at = node; at; at = at.parentElement) {
+      const row = at._row;
+      if (at.inert && (row ? row.attrs?.inert === "" : at.dataset?.routePane !== "")) return true;
+    }
+    return false;
+  }
   async function mount(node, tag, rawProps, emitViewEvent) {
     if (destroyed) return null;
     const spec = views[tag];
@@ -452,9 +464,9 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       const name = typeof kind === "number" ? NATIVE_EVENT_NAMES[kind] : String(kind);
       if (!name) return;
       const value = payload === undefined ? null : payload;
-      const revision = state.revision;
+      // A prop update keeps the mount, so its reports still arrive (LLP 1172.008.003).
       queueMicrotask(() => {
-        if (!live() || revision !== state.revision || node.closest?.("[inert],[hidden],[aria-hidden=true]")) return;
+        if (!live() || silenced(node, name)) return;
         state.emit(name, value);
       });
     };
@@ -486,10 +498,12 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       /*local{*/
       if (extension.startsWith("local/")) {
         const type = mod.__exact.events[viewName]?.[name];
-        if (!type || args.length !== (type.kind === "unit" ? 0 : 1)) return;
         try {
+          if (!type) throw Error("module.contract does not declare it");
+          const takes = type.kind === "unit" ? 0 : 1;
+          if (args.length !== takes) throw Error(`it takes ${takes} arguments, not ${args.length}`);
           dispatchKind("exact:event:" + name, args.map(v => convert(mod.__exact, type, v, true)));
-        } catch { /* Invalid provider data never enters a turn. */ }
+        } catch (error) { dropped(name, error); }
       }
       else /*}else{*//*}local*/if (NATIVE_EVENT_NAMES.includes(name)) dispatchKind(name, args.length <= 1 ? args[0] : args);
       else dispatchKind(8, JSON.stringify({ "exact:event": String(name), args }));
@@ -562,10 +576,10 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     }
     throw new Error("invalid module value");
   }
-  mounted.decode = (args, shapes) => {
+  mounted.decode = (args, shapes, event) => {
     if (!Array.isArray(args) || args.length !== shapes.length) return null;
     try { return shapes.map((shape,i) => decode(args[i], shape)); }
-    catch { return null; }
+    catch (error) { dropped(event.slice("exact:event:".length), error); return null; }
   };
   mounted.rows = rows;
   mounted.views = views;

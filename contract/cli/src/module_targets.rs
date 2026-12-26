@@ -38,11 +38,10 @@ fn reached(plan: &Plan) -> impl Iterator<Item = (&str, &str, &str, &str)> {
                     .strip_prefix(local::maps::CAMERA)
                     .or_else(|| extension.strip_prefix(local::maps::OVERLAYS)),
             ),
-            local::BROWSER_PROVIDER => (
-                local::webview::BROWSER,
-                extension.strip_prefix(local::webview::BROWSER_SCHEMA),
-            ),
-            _ => return None,
+            _ => {
+                let view = local::standard_view(provider)?;
+                (view.slice, view.digest(extension))
+            }
         };
         Some((
             local::provider_interface(provider),
@@ -176,32 +175,76 @@ pub fn check_plan_target(
             Span::default(),
         )]);
     }
-    if map.is_none() && exact_core_plan::button_role(plan) {
-        if let Some(error) = button_role_refusal(target, Span::default()) {
+    if map.is_none() {
+        let refused = APPLE_ONLY.iter().filter(|only| (only.used)(plan));
+        if let Some(error) = refused
+            .filter_map(|only| only.refusal(target, Span::default()))
+            .next()
+        {
             return Err(vec![error]);
         }
     }
-    if map.is_none() && exact_core_plan::default_focus(plan) {
-        if let Some(error) = default_focus_refusal(target, Span::default()) {
+    if map.is_none() && exact_core_plan::access_actions(plan) {
+        if let Some(error) = access_actions_refusal(target, Span::default()) {
             return Err(vec![error]);
         }
     }
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
-pub(crate) fn button_role_refusal(target: &str, span: Span) -> Option<CompileError> {
-    (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
-        id: "lower-attr-tag",
-        span,
-        message: format!("`{target}` has no system toolbar buttons. Remove `-exact-button-role` and give the button a title, or use the role in an iOS or macOS entry."),
-    }.into())
+/// What only the UIKit and AppKit hosts draw.
+pub(crate) struct AppleOnly {
+    used: fn(&Plan) -> bool,
+    pub(crate) site: fn(&contract_lower::Sites) -> Option<Span>,
+    /// What another target does, and the remedy.
+    message: &'static str,
 }
 
-pub(crate) fn default_focus_refusal(target: &str, span: Span) -> Option<CompileError> {
-    (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
+pub(crate) const APPLE_ONLY: [AppleOnly; 4] = [
+    AppleOnly {
+        used: exact_core_plan::button_role,
+        site: |sites| sites.button_role,
+        message: "has no system toolbar buttons. Remove `-exact-button-role` and give the button a title",
+    },
+    AppleOnly {
+        used: exact_core_plan::default_focus,
+        site: |sites| sites.default_focus,
+        message: "cannot suggest where a screen reader starts. Remove `-exact-accessibility-default-focus`",
+    },
+    AppleOnly {
+        used: exact_core_plan::slider_neutral,
+        site: |sites| sites.neutral_value,
+        message: "fills a slider from `min`. Remove `-exact-neutral-value`",
+    },
+    AppleOnly {
+        used: exact_core_plan::needs_stepper,
+        site: |sites| sites.stepper,
+        message: "has no native stepper. Remove `appearance=\"-exact-stepper\"` to show a slider",
+    },
+];
+
+impl AppleOnly {
+    pub(crate) fn refusal(&self, target: &str, span: Span) -> Option<CompileError> {
+        (!matches!(target, "ios" | "macos")).then(|| {
+            let message = format!(
+                "`{target}` {}, or use it in an iOS or macOS entry.",
+                self.message
+            );
+            contract_lower::LowerError {
+                id: "lower-attr-tag",
+                span,
+                message,
+            }
+            .into()
+        })
+    }
+}
+
+pub(crate) fn access_actions_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "web" | "ios" | "macos")).then(|| contract_lower::LowerError {
         id: "lower-attr-tag",
         span,
-        message: format!("`{target}` cannot suggest where a screen reader starts. Remove `-exact-accessibility-default-focus`, or use it in an iOS or macOS entry."),
+        message: format!("`{target}` cannot offer another button's press on an element. Remove `aria-actions`. The buttons it names stay available on their own."),
     }.into())
 }
 

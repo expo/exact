@@ -16,7 +16,7 @@ use analysis::{
     is_provably_numeric_bracket, is_safe_math_member, may_have_ts_type_annotation,
     static_member_after, ConstStrEval,
 };
-use lex::{import_meta_at, is_member_op, tokenize, Tok, TokKind};
+use lex::{follows_name_op, import_meta_at, tokenize, Tok, TokKind};
 pub use locals::check_actor_globals;
 use std::{borrow::Cow, cell::OnceCell, ops::Range};
 
@@ -49,7 +49,7 @@ pub struct Finding {
     pub byte_end: usize,
     pub in_function: bool,
     /// When `true`, the finding is an object-literal shorthand property (`{ window }`)
-    /// so trap rewriting emits `window: (()=>{throw ...})()` to preserve valid JS syntax.
+    /// so trap rewriting emits `window: new function(){throw ...}()` to preserve valid JS syntax.
     pub shorthand_key: bool,
     pub disposition: Disposition,
     pub reason: &'static str,
@@ -182,6 +182,12 @@ fn restricted_property(name: &str) -> bool {
     matches!(name, "constructor" | "eval" | "Function" | "require")
 }
 
+fn is_host_global(name: &str) -> bool {
+    matches!(name, "crypto" | "Date" | "Math" | "setTimeout")
+        || is_foreign_global(name)
+        || is_nondeterministic_global(name)
+}
+
 fn inspect(
     bundle: &Bundle<'_>,
     range: Range<usize>,
@@ -222,7 +228,9 @@ fn inspect(
     const BRACE_EXPR: u8 = 1 << 3;
     const BRACE_CLASS: u8 = 1 << 4;
     let mut brace_flags: Vec<u8> = Vec::with_capacity(16);
-    let mut paren_for_state: Vec<Option<bool>> = Vec::with_capacity(8); // Some(saw_semi) when `for (...)`
+    // For each open `(`, the brace depth at which `of` can be the loop keyword: that of a
+    // `for (` until its first `;`. In a function body inside the header, `of` is a variable.
+    let mut paren_for_depth: Vec<Option<usize>> = Vec::with_capacity(8);
     let mut fn_depth = 0usize;
     let mut pending_fn_paren_depth: Option<usize> = None;
     let mut pending_fn_is_expr = false;
@@ -282,16 +290,16 @@ fn inspect(
             TokKind::LParen => {
                 let is_for = i > 0
                     && ((matches!(&tokens[i - 1].kind, TokKind::Ident(id) if id == "for")
-                        && (i < 2 || !is_member_op(&tokens[i - 2].kind)))
+                        && !follows_name_op(&tokens, i - 1))
                         || (i >= 2
                             && matches!(&tokens[i - 1].kind, TokKind::Ident(id) if id == "await")
                             && matches!(&tokens[i - 2].kind, TokKind::Ident(id) if id == "for")
-                            && (i < 3 || !is_member_op(&tokens[i - 3].kind))));
-                paren_for_state.push(is_for.then_some(false));
+                            && !follows_name_op(&tokens, i - 2)));
+                paren_for_depth.push(is_for.then_some(brace_flags.len()));
                 paren_depth += 1;
             }
             TokKind::RParen | TokKind::ControlRParen => {
-                let _ = paren_for_state.pop();
+                let _ = paren_for_depth.pop();
                 paren_depth = paren_depth.saturating_sub(1);
             }
             TokKind::LBrace => {
@@ -345,8 +353,8 @@ fn inspect(
             }
             TokKind::Other(';') => {
                 pending_async = false;
-                if let Some(Some(saw_semi)) = paren_for_state.last_mut() {
-                    *saw_semi = true;
+                if let Some(depth) = paren_for_depth.last_mut() {
+                    *depth = None;
                 }
             }
             _ => {}
@@ -356,9 +364,10 @@ fn inspect(
         let top_brace = brace_flags.last().copied().unwrap_or(0);
         let in_obj_literal = top_brace & BRACE_OBJ != 0;
         let in_class_body = top_brace & BRACE_CLASS != 0;
-        let prev_is_member = i > 0 && is_member_op(&tokens[i - 1].kind);
+        let is_name = follows_name_op(&tokens, i);
         let prev_is_typeof = i > 0
             && matches!(&tokens[i - 1].kind, TokKind::Ident(id) if id == "typeof")
+            && !follows_name_op(&tokens, i - 1)
             && !parsed.is_some_and(|p| p.asserted_typeof.contains(&tokens[i - 1].start));
         let in_prop_key_pos =
             i > 0 && matches!(tokens[i - 1].kind, TokKind::LBrace | TokKind::Other(','));
@@ -406,7 +415,7 @@ fn inspect(
                     }
                     ConstStrEval::Dynamic => {
                         let in_for_of_lhs =
-                            paren_for_state.last().copied().flatten() == Some(false);
+                            paren_for_depth.last().copied().flatten() == Some(brace_flags.len());
                         let in_async_context = !in_fn
                             || pending_async
                             || brace_flags
@@ -484,9 +493,11 @@ fn inspect(
             i += 1;
             continue;
         }
-        if prev_is_member {
+        if is_name {
             if let TokKind::Ident(prop) = &tok.kind {
-                if restricted_property(prop)
+                // A class declares each of its private names, so none reaches a built-in member.
+                if tokens[i - 1].kind != TokKind::Other('#')
+                    && restricted_property(prop)
                     && !bundle
                         .locals()
                         .view_comparisons
@@ -817,11 +828,7 @@ fn inspect(
             };
             let crypto_call =
                 possible_call && bundle.locals().crypto_calls.contains(&(base + tok.start));
-            let is_special = crypto_call
-                || matches!(name_str, "crypto" | "Date" | "Math" | "setTimeout")
-                || is_foreign_global(name_str)
-                || is_nondeterministic_global(name_str);
-            if !is_special {
+            if !crypto_call && !is_host_global(name_str) {
                 i += 1;
                 continue;
             }
@@ -836,6 +843,12 @@ fn inspect(
                     Some(TokKind::RBrace | TokKind::Other(','))
                 );
 
+            // The scan above takes the body of a method for a block.
+            let in_function = || {
+                in_fn
+                    || origin == ModuleOrigin::NodeModules
+                        && bundle.locals().function_reads.contains(&(base + tok.start))
+            };
             let mut bridge = |symbol, byte_end, reason| {
                 report.bridged_e14.push(Finding {
                     symbol,
@@ -891,7 +904,7 @@ fn inspect(
                         tok.start,
                         end,
                         origin,
-                        in_fn && !assign_lhs,
+                        !assign_lhs && in_function(),
                         is_shorthand,
                         "crypto grant missing or unresolved crypto alias/access",
                     );
@@ -925,7 +938,7 @@ fn inspect(
                         tok.start,
                         end,
                         origin,
-                        in_fn && !assign_lhs,
+                        !assign_lhs && in_function(),
                         is_shorthand,
                         "ungranted Date clock access or alias",
                     );
@@ -987,7 +1000,7 @@ fn inspect(
                             tok.start,
                             e,
                             origin,
-                            in_fn && !assign_lhs,
+                            !assign_lhs && in_function(),
                             false,
                             "non-allowlisted Math member (random or alias-exposing inherited method)",
                         );
@@ -1003,7 +1016,7 @@ fn inspect(
                             tok.start,
                             tok.end,
                             origin,
-                            in_fn && !bare_assign_lhs,
+                            !bare_assign_lhs && in_function(),
                             is_shorthand,
                             "unresolved Math alias or dynamic computed access",
                         );
@@ -1029,7 +1042,7 @@ fn inspect(
                         tok.start,
                         tok.end,
                         origin,
-                        (in_fn || absent_member) && !bare_assign_lhs,
+                        !bare_assign_lhs && (absent_member || in_function()),
                         is_shorthand,
                         "ungranted setTimeout",
                     );
@@ -1053,9 +1066,9 @@ fn inspect(
                     tok.start,
                     tok.end,
                     origin,
-                    (in_fn || absent_member)
-                        && !bare_assign_lhs
-                        && !(i > 0 && tokens[i - 1].kind == TokKind::Spread),
+                    !bare_assign_lhs
+                        && !(i > 0 && tokens[i - 1].kind == TokKind::Spread)
+                        && (absent_member || in_function()),
                     is_shorthand,
                     "foreign host or nondeterministic global",
                 );
@@ -1096,7 +1109,8 @@ fn rewrite<'a>(src: &'a str, report: &AdmissionReport) -> Cow<'a, str> {
             rewritten.push_str(&src[trap.byte_start..trap.byte_end]);
             rewritten.push_str(": ");
         }
-        rewritten.push_str("(()=>{throw new ReferenceError(\"Native code may not read `");
+        // This expression can follow `new`, and a line that ends without a semicolon.
+        rewritten.push_str("new function(){throw new ReferenceError(\"Native code may not read `");
         for ch in trap.symbol.chars() {
             match ch {
                 '\\' => rewritten.push_str("\\\\"),
@@ -1104,7 +1118,7 @@ fn rewrite<'a>(src: &'a str, report: &AdmissionReport) -> Cow<'a, str> {
                 _ => rewritten.push(ch),
             }
         }
-        rewritten.push_str("`\");})()");
+        rewritten.push_str("`\")}()");
         cursor = trap.byte_end;
     }
     rewritten.push_str(&src[cursor..]);
@@ -1306,6 +1320,8 @@ pub struct GrantExport {
     pub range: Range<usize>,
     /// Only the app plan can say whether another consumer needs these lines.
     pub fetch: Vec<String>,
+    /// The `fs.read` lines, for `exactBodyFrom`.
+    pub files: Vec<String>,
     pub secrets: Vec<String>,
     /// Every line, for a host that reads more than the fetch grants.
     pub lines: String,
@@ -1350,6 +1366,7 @@ pub fn app_grant_export(
         }
         .ok_or_else(|| error("declare grants as a standalone export const grants = '…'"))?;
         let mut fetch = Vec::new();
+        let mut files = Vec::new();
         let mut secrets = Vec::new();
         for line in literal.lines().map(str::trim) {
             let kind = line.split_whitespace().next();
@@ -1358,6 +1375,7 @@ pub fn app_grant_export(
                 "timers" => return Err(error(STATELESS_TIMER_ERROR)),
                 "crypto.random" => grants.crypto_random = true,
                 _ if kind == Some("net.fetch") => fetch.push(line.to_owned()),
+                _ if kind == Some("fs.read") => files.push(line.to_owned()),
                 _ if matches!(kind, Some("secret.keep" | "secret.hold")) => {
                     secrets.push(line.to_owned())
                 }
@@ -1372,6 +1390,7 @@ pub fn app_grant_export(
         return Ok(Some(GrantExport {
             range: export.span.start as usize..export.span.end as usize,
             fetch,
+            files,
             secrets,
             lines: literal.to_owned(),
         }));

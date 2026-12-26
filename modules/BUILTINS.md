@@ -91,7 +91,7 @@ Every host accepts all eight fields of `exactTime()`.
 | `resolvedLocale` | `string` | Locale of the strings table that `t` reads. Without a table, the device's or browser's `locale` on every host |
 | `timeZone` | `string` | Time zone, such as `"Europe/Paris"` |
 | `firstDayOfWeek` | `number` | First day of the week, from 1 for Monday to 7 for Sunday |
-| `seed` | `number` | Random whole number for each launch on the web, Linux and Windows. Always 0 on iOS, Android and macOS |
+| `seed` | `number` | Random whole number below 2^32, new at each launch |
 
 On iOS, macOS and Windows, `firstDayOfWeek` follows the region and the
 person's own choice in system settings. Android, Linux and the web follow
@@ -132,14 +132,15 @@ browser that does not report week data gives 7.
 | `visibilityState` | `string` | Web, Android, macOS, Windows | `"visible"` |
 | `hasFocus` | `bool` | Web, Android, macOS, Linux, Windows | `true` |
 | `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android app that calls `share`. `false` elsewhere |
+| `canShareFiles` | `bool` | Web | `false` |
 | `canSharePictures` | `bool` | None | `true` on iOS and macOS, `false` elsewhere |
-| [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `false` |
+| [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `true` in an iOS or macOS app that can float a video, `false` elsewhere |
 | `onLine` | `bool` | Web | `true` |
 | `navigationType` | `string` | Web | `""` |
 | `name` | `string` | macOS (the window's name), Web (the tab's `window.name`) | `""` |
 | `persisted` | `bool` | macOS, Windows (with [`keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window) or [an icon in the notification area](../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area)) | `false`. The web refuses it |
 | `restores` | `number` | macOS, Windows (with [`keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window) or [an icon in the notification area](../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area)) | 0. The web refuses it |
-| `frozen`, `canShareFiles`, `canOpenFiles`, `iframePartition` | `bool` | None | `false`. The web refuses them |
+| `frozen`, `canOpenFiles`, `iframePartition` | `bool` | None | `false`. The web refuses them |
 
 Because `onLine` is always `true` in a native app, handle a failed request
 instead of reading it. Standalone iOS, macOS and Android apps without
@@ -331,9 +332,12 @@ component App:
       button "Share" press=send
 ```
 
-The web and Android accept `files=` only in a branch that cannot run there:
+The web and Android accept a picture only in a branch that cannot run there:
 `if page.canSharePictures`, or a comparison of `page.platform` with a literal
 name.
+
+On the web, you can also [share a file that the app
+holds](../web/DATA.md#share-a-file).
 
 To keep the links and emphasis of a text, pass an HTML version of it beside
 `text=`, as in `share(text="Read this", html="Read <b>this</b>")`. On iOS and
@@ -346,10 +350,10 @@ On Android, the message and the link go to the other app as one text,
 with a space between them. Write a whole URL, such as
 `https://example.com`. Android refuses a `file` URL.
 
-On iOS and macOS, `exactPage().canShareFiles` is false even with an
-`fs.read` grant. The host check rejects a literal `app:/` path in
-`files=`. If a computed value produces a path at run time, the host
-refuses the whole request, including any text or pictures.
+On iOS, macOS and Android, `exactPage().canShareFiles` is false even with an
+`fs.read` grant. The host check rejects a literal `app:/` path in `files=`
+outside `if page.canShareFiles`. If a computed value produces a path at run
+time, iOS and macOS refuse the whole request, including any text or pictures.
 
 A browser can lack a share sheet. Show the button where the `canShare` field
 of `exactPage()` is true, and a `copyText` button elsewhere. When a host
@@ -394,7 +398,7 @@ component App:
 
 ## Read the HTML of a paste
 
-On macOS, a `paste=` handler can read the HTML that the reader copied beside
+On iOS, macOS and the web, a `paste=` handler can read the HTML that the reader copied beside
 its text, such as the address of a link. `e.html` is `none` for a copy
 without HTML, for one over 1 MiB, and for Paste and Match Style. The field
 still inserts plain text.
@@ -586,9 +590,10 @@ component App:
 and Android keep it between 0.25 and 4. `currentTime` is a position in
 seconds. The player jumps there each time the value changes.
 
-On the web, in a standalone iOS app and on Android, a `video` reports
-`play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. They
-also fire when the viewer uses the playback controls:
+On the web, in a standalone iOS or Mac app and on Android, a `video`
+reports `play`, `pause`, `ended`, `error`, `timeupdate` and
+`durationchange`. They also fire when the viewer uses the playback
+controls:
 
 ```contract
 component App:
@@ -609,8 +614,11 @@ component App:
 The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
 `playbackVisibilityThreshold` on `video`. `exact check` refuses them for
-iOS, macOS and Android, except that iOS and macOS accept the literal
-`disablepictureinpicture=true`.
+iOS, macOS and Android, except that iOS and macOS accept
+`disablepictureinpicture`.
+
+A person can [float a video](../web/INTERACTIONS.md#float-a-video) above
+other apps on the web, iOS and macOS.
 
 The `audio` element plays sound on the web, in standalone iOS apps and on
 Android. On iOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`,

@@ -1526,6 +1526,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-plan",
+ "exact-scene",
  "sha2 0.10.9",
 ]
 
@@ -1557,6 +1558,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-android-sound"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-android",
+ "exact-core-engine",
+ "exact-core-link",
+ "exact-core-plan",
+ "exact-engine-api",
+ "exact-scene",
+ "jni",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "exact-android-tool"
 version = "0.1.0"
 dependencies = [
@@ -1571,11 +1588,14 @@ dependencies = [
  "exact-module-schema",
  "exact-native-cache",
  "exact-origin-state",
+ "exact-pkg-contacts",
  "exact-pkg-device",
  "exact-pkg-in-app-browser",
+ "exact-pkg-local-auth",
  "exact-pkg-location",
  "exact-pkg-media",
  "exact-pkg-notifications",
+ "exact-pkg-passkeys",
  "exact-plan",
  "exact-schema",
  "exact-toolchain-api",
@@ -1802,6 +1822,7 @@ name = "exact-apple-stamp"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "crc32fast",
  "exact-core-link",
  "exact-core-plan",
  "exact-module-schema",
@@ -1817,6 +1838,7 @@ dependencies = [
  "icu_casemap",
  "icu_normalizer",
  "libc",
+ "miniz_oxide 0.9.1",
  "resvg",
  "rustix",
  "serde",
@@ -1866,11 +1888,14 @@ dependencies = [
  "exact-partition-writer",
  "exact-pkg-background",
  "exact-pkg-clipboard",
+ "exact-pkg-contacts",
  "exact-pkg-device",
  "exact-pkg-in-app-browser",
+ "exact-pkg-local-auth",
  "exact-pkg-location",
  "exact-pkg-media",
  "exact-pkg-notifications",
+ "exact-pkg-passkeys",
  "exact-plan",
  "exact-scene",
  "exact-scene-images",
@@ -3092,6 +3117,7 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-carrier",
  "exact-engine-origin",
+ "exact-fs",
  "exact-gpu-bake",
  "exact-gpu-device",
  "exact-gpu-manifest",
@@ -3165,6 +3191,7 @@ dependencies = [
  "exact-delivery",
  "exact-js-ibex",
  "exact-kernel-style",
+ "exact-linux-api",
  "exact-module-schema",
  "exact-motion",
  "exact-origin-state",
@@ -3334,6 +3361,7 @@ dependencies = [
  "exact-pkg-auth-session",
  "exact-pkg-background",
  "exact-pkg-clipboard",
+ "exact-pkg-contacts",
  "exact-pkg-device",
  "exact-pkg-in-app-browser",
  "exact-pkg-keyboard",
@@ -3344,6 +3372,7 @@ dependencies = [
  "exact-pkg-media",
  "exact-pkg-notifications",
  "exact-pkg-oauth",
+ "exact-pkg-passkeys",
  "exact-pkg-photos",
  "exact-pkg-sign-in",
  "exact-pkg-webview",
@@ -3530,6 +3559,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-pkg-contacts"
+version = "0.1.0"
+dependencies = [
+ "exact-module-door",
+ "exact-module-schema",
+]
+
+[[package]]
 name = "exact-pkg-device"
 version = "0.1.0"
 dependencies = [
@@ -3566,7 +3603,6 @@ dependencies = [
  "exact-module-door",
  "exact-module-doubles",
  "exact-module-schema",
- "exact-secrets",
  "serde",
  "serde_json",
 ]
@@ -3637,6 +3673,15 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "exact-pkg-passkeys"
+version = "0.1.0"
+dependencies = [
+ "exact-module-door",
+ "exact-module-schema",
+ "serde_json",
 ]
 
 [[package]]
@@ -3898,6 +3943,7 @@ dependencies = [
  "libc",
  "png",
  "rustix",
+ "serde",
  "serde_json",
  "tempfile",
  "tzdb",
@@ -3981,6 +4027,7 @@ dependencies = [
  "contract-analyze",
  "contract-certify",
  "contract-certify-validator",
+ "contract-lower",
  "contract-syntax",
  "contract-validate",
  "exact-apple-inputs",
@@ -4028,6 +4075,7 @@ dependencies = [
  "contract",
  "exact-diag",
  "exact-op",
+ "exact-plan",
  "exact-session",
  "exact-session-host",
  "exact-session-host-conformance",
@@ -4319,7 +4367,9 @@ dependencies = [
  "exact-markdown",
  "exact-plan",
  "exact-scene",
+ "exact-stdlib",
  "exact-terminal",
+ "exact-text",
  "ibex-ts",
  "libc",
  "png",
@@ -4590,6 +4640,8 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-core-plan",
+ "exact-grants",
+ "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-linux",
  "exact-linux-api",

@@ -543,6 +543,7 @@ fn compile_for(
         || link::plan_uses_vectors(&plan)
         || link::plan_uses_video(&plan)
         || exact_core_plan::native_tables::uses_audio(&plan)
+        || exact_core_plan::sounds_required(&plan)
         || link::plan_uses_native_views(&plan)
         || plan.account_call().is_some()
         || !plan.package_extensions().is_empty()
@@ -605,6 +606,11 @@ pub fn stage(app: &Path, dir: &Path, plan: &Plan) -> Result<PathBuf> {
         fs::write(assets.join("launch.exls"), manifest).map_err(|e| e.to_string())?;
     }
     images(app, plan, Some(&assets.join("app_assets")))?;
+    for name in contract::Manifest::read(app)?.assets(app)? {
+        let to = assets.join(format!("app_{name}"));
+        io(fs::create_dir_all(to.parent().unwrap()), "stage assets")?;
+        io(fs::copy(app.join(&name), to), "stage assets")?;
+    }
     Ok(payload)
 }
 

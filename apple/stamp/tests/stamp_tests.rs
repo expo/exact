@@ -29,6 +29,8 @@ mod delivery;
 mod fields;
 #[path = "stamp_tests/fresh_entry.rs"]
 mod fresh_entry;
+#[path = "stamp_tests/info_keys.rs"]
+mod info_keys;
 #[path = "stamp_tests/materials.rs"]
 mod materials;
 #[path = "stamp_tests/module_link.rs"]
@@ -171,6 +173,7 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
             module_readers: false,
             module_app_code: false,
             plan_readers: false,
+            native_tabs: false,
             surface_set: ArtifactSurfaceSet {
                 artifact_kind: ArtifactKind::MainExecutable,
                 artifact_id: host_id.into(),
@@ -265,7 +268,7 @@ fn seeded_unknown_manifest_key_fails_closed_at_every_scope() {
 }
 
 #[test]
-fn seeded_native_blockers_and_raw_plist_entitlements_refused() {
+fn seeded_native_blockers_and_raw_entitlements_refused() {
     let manifest = HostPackManifest::default_for(SdkTarget::Device);
     let cases = [
         (
@@ -288,17 +291,9 @@ fn seeded_native_blockers_and_raw_plist_entitlements_refused() {
             serde_json::json!({
                 "name": "Hello",
                 "app": { "id": "com.exact.hello", "name": "Hello" },
-                "host": { "ios": { "infoPlist": { "Foo": "Bar" } } }
-            }),
-            "raw_plist_or_entitlements_refused",
-        ),
-        (
-            serde_json::json!({
-                "name": "Hello",
-                "app": { "id": "com.exact.hello", "name": "Hello" },
                 "host": { "ios": { "entitlements": { "aps-environment": "development" } } }
             }),
-            "raw_plist_or_entitlements_refused",
+            "raw_entitlements_refused",
         ),
         (
             serde_json::json!({
@@ -565,6 +560,16 @@ fn development_hosts_refuse_unlinked_features() {
         for (command, event, refusal) in [
             ("fastSeek(\"clip\", 3)", "", Some("video_seek_unlinked")),
             ("paused = true", "pause=back", Some("video_events_unlinked")),
+            (
+                "requestPictureInPicture(\"clip\")",
+                "",
+                Some("video_picture_unlinked"),
+            ),
+            (
+                "paused = true",
+                "enterpictureinpicture=back",
+                Some("video_picture_unlinked"),
+            ),
             ("paused = false", "", None),
         ] {
             let source = format!("component App\n  state paused = true\n  action back\n    {command}\n  view\n    column\n      video \"assets/clip.mp4\" id=\"clip\" paused=paused {event}\n      button \"Back\" press=back\n");
@@ -1373,6 +1378,10 @@ fn seeded_unused_local_packages_leave_the_template_unchanged() {
     fs::write(&extra, "// unrelated native input").unwrap();
     assert!(!inspect().stampable);
     fs::remove_file(extra).unwrap();
+    // A folder of scripts is not part of the app.
+    fs::create_dir(app.path().join("tools")).unwrap();
+    fs::write(app.path().join("tools/measure.swift"), "import AppKit").unwrap();
+    assert_eq!(inspect(), before);
     listed["link"] = serde_json::json!(["local/barcode"]);
     write_hello_app(app.path(), listed);
     assert!(!inspect().stampable);

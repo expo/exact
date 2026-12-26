@@ -1,7 +1,21 @@
-use super::{swift, SwiftHooks, SwiftSource};
+use super::{swift, SwiftFiles, SwiftHooks, SwiftSource};
 use std::fmt::Write;
 
-pub fn text_input_hints(selection: bool) -> String {
+/// `UIKit` has no trait for `-exact-text-replacement`.
+const SMART_TYPING: &str = r"  private func applySmartTyping(_ input: TextInputView, _ off: UInt32) -> Bool {
+    let quotes: UITextSmartQuotesType = off & 1 == 0 ? .default : .no
+    let dashes: UITextSmartDashesType = off & 2 == 0 ? .default : .no
+    guard input.smartQuotesType != quotes || input.smartDashesType != dashes else { return false }
+    if let field = input as? UITextField {
+      (field.smartQuotesType, field.smartDashesType) = (quotes, dashes)
+    } else if let area = input as? UITextView {
+      (area.smartQuotesType, area.smartDashesType) = (quotes, dashes)
+    }
+    return input.isFirstResponder
+  }
+";
+
+pub fn text_input_hints(selection: bool, smart_typing: bool) -> String {
     let mut out = r#"  func applyTextInputHints(_ id: UInt32, _ input: TextInputView) -> Bool {
     guard let snapshot, let r: ExactSceneFieldHints = snapshot.row(id, .fieldhints) else { return false }
 "#.to_owned();
@@ -16,14 +30,20 @@ pub fn text_input_hints(selection: bool) -> String {
     var keyboard = field_keyboard(r.keyboard)
     var correction: UITextAutocorrectionType = r.correction_off != 0 ? .no : .default
     if let field = input as? UITextField { searchKeyboardDefaults(field, &keyboard, &correction) }
-    return input.textInputApplyTraits(
+";
+    out += swift(
+        smart_typing,
+        "    let typing = applySmartTyping(input, r.substitutions_off)\n    return ",
+        "    return ",
+    );
+    out += r"input.textInputApplyTraits(
       field_capitalization(r.capitalization),
       r.keyboard == 1 ? UIView(frame: .zero) : nil, keyboard,
       field_returnkey(r.returnkey), fieldContent(r.content),
       correction, r.spelling_off != 0 ? .no : .default,
-      r.secure != 0)
-  }
-";
+      r.secure != 0)";
+    out += swift(smart_typing, " || typing\n  }\n", "\n  }\n");
+    out.when(smart_typing, SMART_TYPING);
     out
 }
 
@@ -60,13 +80,40 @@ pub fn standalone_search_hooks(padded_fields: bool) -> String {
         alerts: true,
         ..SwiftHooks::default()
     };
-    let hints = text_input_hints(false);
+    let hints = text_input_hints(false, false);
     let mut out = format!("import UIKit\nextension SessionView {{\n{hints}}}\n{NO_SELECTION}");
     hooks.emit_control_hooks(&mut out);
     out
 }
 
 impl SwiftHooks {
+    /// Link the paste report, whose event goes through `NativeInput.swift`.
+    pub(crate) fn select_paste(
+        &mut self,
+        plan: &exact_plan::Plan,
+        all: bool,
+        sources: &mut Vec<std::path::PathBuf>,
+    ) {
+        self.paste = self.field && (all || crate::selection::paste(plan));
+        self.paste_html = self.paste && (all || exact_core_plan::paste_html_required(plan));
+        sources.swift(self.paste, "scene/PasteOrder");
+        sources.swift(self.paste_html, "scene/PasteHTML");
+        sources.swift(self.paste && !self.paste_html, "scene/PastePlain");
+        sources.swift(self.paste, "paste/PasteReport");
+        sources.swift(self.paste && self.textarea, "paste/AreaPaste");
+    }
+
+    /// The class of a one-line field, and the class that a paste report extends.
+    pub(super) fn line_field(&self) -> (&'static str, Option<&'static str>) {
+        let plain = swift(self.field_length, "LimitedTextField", "UITextField");
+        let base = swift(self.padded_fields, "InsetTextField", plain);
+        if self.paste {
+            ("PasteField", Some(base))
+        } else {
+            (base, None)
+        }
+    }
+
     /// The class of a pressable row and of a label in an app without appearance styles.
     pub(super) fn plain_control(&self) -> &'static str {
         swift(self.switch_control, "SwitchHolder", "SceneControlBase")
@@ -77,10 +124,7 @@ impl SwiftHooks {
         let editors = [
             (self.textarea, "extension SceneTextArea"),
             (self.padded_fields, "extension InsetTextField"),
-            (
-                !self.padded_fields,
-                "final class LimitedTextField: UITextField",
-            ),
+            (!self.padded_fields, "class LimitedTextField: UITextField"),
             (
                 self.search_field && self.padded_fields,
                 "extension InsetSearchTextField",
@@ -148,7 +192,8 @@ impl SwiftHooks {
             |name, value| format!("@inline(__always) func links{name}() -> Bool {{ {value} }}\n");
         swift_sources! { out;
             self.file_picker => [&flag("FileCancel", self.file_cancel)];
-            self.slider => [&flag("SliderText", self.slider_text)];
+            self.slider || self.stepper => [&flag("SliderText", self.slider_text)];
+            self.slider => [&flag("SliderNeutral", self.slider_neutral)];
             self.select_control => [&flag("LiveOptions", self.live_options)];
             self.radio_segments && self.scroll_touch => ["extension RadioSegments: SceneTapTarget {}\n"];
             !self.radio_segments => [r#"struct RadioGroups {
@@ -156,18 +201,34 @@ impl SwiftHooks {
 }
 "#];
         }
-        if self.file_picker {
+        if self.file_picker || self.paste {
             out.when(self.picked_files, "@_spi(Picker) import ExactAppModules\n");
             out.method(
                 "@MainActor @inline(__always) ",
-                "registerPickedFiles(_ picker: SceneFilePicker, _ files: PickedFiles, _ count: Int)",
-                swift(self.picked_files, r"
-    guard let view = picker.host else { return }
+                "registerPickedFiles(_ view: SessionView, _ directory: URL, _ paths: [String])",
+                swift(
+                    self.picked_files,
+                    r"
     let host = AppModuleHost.owned(by: view)
     let services = host.services as? ExactSDKHost ?? ExactSDKHost(anchor: view)
     host.services = services
-    services.registerPickedFiles(files.directory, count: count)
-", ""),
+    services.registerPickedFiles(directory, paths: paths)
+",
+                    "",
+                ),
+            );
+        }
+        if self.paste {
+            out.method(
+                "@MainActor @inline(__always) ",
+                "forgetPickedFiles(_ view: SessionView, _ directory: URL)",
+                swift(
+                    self.picked_files,
+                    r"
+    (AppModuleHost.attached(to: view)?.services as? ExactSDKHost)?.forgetPickedFiles(directory)
+",
+                    "",
+                ),
             );
         }
         let scopes = self.select_control && (self.owner.search_controls || self.owner.reloadable);
@@ -199,6 +260,7 @@ impl SwiftHooks {
             (self.vectors, "svg", "VectorView", None, View),
             (self.button, "button", "Button", system, View),
             (self.slider, "range", "Slider", None, Control),
+            (self.stepper, "stepper", "Stepper", None, Control),
             (self.select_control, "select", "Select", system, Control),
             (self.switch_control, "switch", "Switch", Some(""), Control),
             (self.file_picker, "file", "FilePicker", None, Picker),
@@ -262,10 +324,19 @@ impl SwiftHooks {
             };
             let base = if self.field_atoms {
                 let _ = writeln!(out, "typealias AtomTextAreaBase = {base}");
-                "AtomTextArea"
+                swift(self.field_presses, "PressTextArea", "AtomTextArea")
             } else {
                 base
             };
+            let base = if self.paste && self.textarea {
+                let _ = writeln!(out, "typealias PasteAreaBase = {base}");
+                "PasteArea"
+            } else {
+                base
+            };
+            if let (_, Some(base)) = self.line_field() {
+                let _ = writeln!(out, "typealias PasteFieldBase = {base}");
+            }
             if self.textarea && self.markdown {
                 let _ = writeln!(out, "typealias MarkdownTextAreaBase = {base}");
             }

@@ -928,9 +928,9 @@ impl Session {
                     if ts.weight != 0 {
                         font_weight = ts.weight as u16;
                     }
-                    // EditText distinguishes explicit left from the paragraph's leading edge.
+                    // Left is an edge of the box. Without an alignment, a paragraph's own direction decides.
                     text_align = match ts.alignment {
-                        1 if !cfg!(exact_text_root) && n.kind == Kind::Field as u32 => 3,
+                        1 if !cfg!(exact_text_root) => 3,
                         2 => 1,
                         3 | 6 => 2,
                         _ => 0,
@@ -1184,6 +1184,8 @@ impl Session {
                 }
             }
             crate::entries_delta::encode_entries_tail(&mut buf, &entry_rows);
+            #[cfg(exact_native)]
+            crate::entries_delta::encode_route_sources(&mut buf, &self.snapshot);
         }
         push_records(&mut buf, AX_VALUE_TAIL_MAGIC, &valued_entries);
         #[cfg(all(exact_native, any(exact_material_backdrop, not(target_os = "android"))))]

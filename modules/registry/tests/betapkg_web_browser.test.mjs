@@ -8,7 +8,7 @@
 // permission grants the driver asks for. Each seed edits one served adapter and the check
 // written for its guard fails.
 import { afterAll, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
+import { createHash, createPublicKey, verify } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -21,7 +21,7 @@ import { scriptIn } from "../../../web/tests/support/browser.mjs";
 
 const ROOT = resolve(import.meta.dir, "../../..");
 const HERE = resolve(import.meta.dir, "betapkg_web_browser");
-const PACKAGES = ["auth-session", "background", "clipboard", "device", "in-app-browser", "keyboard", "local-auth", "local-server", "location", "media", "notifications", "oauth", "photos", "sign-in", "webview"];
+const PACKAGES = ["auth-session", "background", "clipboard", "contacts", "device", "in-app-browser", "keyboard", "local-auth", "local-server", "location", "media", "notifications", "oauth", "passkeys", "photos", "sign-in", "webview"];
 const FRAME_ORIGIN = "https://frame.exact.test";
 const CSP = `default-src 'self'; script-src 'self'; connect-src 'self' blob:; frame-src ${FRAME_ORIGIN}; img-src 'self' blob:; media-src 'self' blob:`;
 const PAGE = `<!doctype html><meta charset="utf-8"><title>Beta packages</title>
@@ -195,14 +195,21 @@ for (const engine of Object.keys(ENGINES)) {
   }, 180_000);
 }
 
-const EXPECTED_CHECKS = 142;
+const EXPECTED_CHECKS = 174;
 
 /** One guard removed from a served adapter, and the check written for it. */
 const SEEDS = [
   { tag: "browser-opener", file: "in-app-browser/web/in-app-browser.mjs", edits: [["tab.opener = null;", ""]], fails: "in-app-browser: the tab has no opener" },
   { tag: "browser-listener", file: "in-app-browser/web/in-app-browser.mjs", edits: [['signal?.removeEventListener("abort", cancel);', ""]], fails: "in-app-browser: destroy leaves no listener or interval" },
+  { tag: "contacts-cause", file: "contacts/web/contacts.mjs", edits: [["if (!contacts?.select)", "if (false)"]], fails: "contacts: a browser without a picker says so" },
+  { tag: "contacts-abort", file: "contacts/web/contacts.mjs", edits: [['signal?.addEventListener("abort", cancel, {once: true});', ""]], fails: "contacts: an abort ends a waiting call" },
   { tag: "location-denied", file: "location/web/location.mjs", edits: [['1: "denied"', '1: "unavailable"']], fails: "location: error 1 answers denied without a position" },
   { tag: "location-abort", file: "location/web/location.mjs", edits: [['signal?.addEventListener("abort", cancel, {once: true});', ""]], fails: "location: an abort cancels a waiting request" },
+  { tag: "passkeys-derived", file: "passkeys/web/passkeys.mjs", edits: [["extensions.prf = {enabled: extensions.prf.enabled};", ";"]], fails: "passkeys: the JSON for the server has no derived value" },
+  { tag: "passkeys-cancelled", file: "passkeys/web/passkeys.mjs", edits: [['NotAllowedError: "cancelled"', 'NotAllowedError: "refused"']], fails: "passkeys: NotAllowedError answers cancelled" },
+  { tag: "passkeys-press", file: "passkeys/web/passkeys.mjs", edits: [["doc.hidden || win.navigator.userActivation?.isActive === false", "false"]], fails: "passkeys: a request without a press opens nothing" },
+  { tag: "passkeys-busy", file: "passkeys/web/passkeys.mjs", edits: [['if (open) throw failure("busy", "Another passkey request is open.");', ""]], fails: "passkeys: a second request answers busy" },
+  { tag: "passkeys-abort", file: "passkeys/web/passkeys.mjs", edits: [['signal?.addEventListener("abort", cancel, {once: true});', ""]], fails: "passkeys: an abort ends a waiting request" },
   { tag: "oauth-state", file: "oauth/web/oauth.mjs", edits: [["if (!constantTimeEqual(returnedState, state)) {", "if (false) {"]], fails: "oauth: a callback with another state is refused before the token exchange" },
   { tag: "oauth-s256", file: "oauth/web/oauth.mjs", edits: [["return base64UrlEncode(new Uint8Array(digest));", "return base64UrlEncode(new Uint8Array(digest).reverse());"]], fails: "oauth: WebCrypto S256 challenge matches RFC 7636" },
   { tag: "auth-session-destroy", file: "auth-session/web/auth-session.mjs", edits: [['activeCleanup(makeError("SESSION_DESTROYED"', 'void (makeError("SESSION_DESTROYED"']], fails: "auth-session: destroy ends an open sheet" },
@@ -313,6 +320,162 @@ component App:
   } finally {
     await browser.close();
     rmSync(app, {recursive: true, force: true});
+  }
+}, 30000);
+
+test("a published app makes a passkey, signs in with it and keeps the derived value from its server", async () => {
+  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
+  const app = mkdtempSync(join(tmpdir(), "exact-passkeys-"));
+  const browser = await suiteBrowser();
+  const challenge = base64Url(Buffer.alloc(32, 0xfb));
+  const prf = { eval: { first: base64Url("notes-key-v1") } };
+  const creation = JSON.stringify({
+    challenge, rp: { name: "Notes" }, user: { id: "AQ", name: "ada", displayName: "Ada" },
+    pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+    authenticatorSelection: { residentKey: "required", userVerification: "required" }, extensions: { prf },
+  });
+  const request = JSON.stringify({ challenge, userVerification: "required", extensions: { prf } });
+  const source = `use create, get, isSupported, PasskeyResult from "@exact/passkeys"
+component App:
+  state creation = ""
+  state request = ""
+  mutation made as shape PasskeyResult
+  mutation signed as shape PasskeyResult
+  mutation ready as shape bool
+  action setCreation(value: string):
+    creation = value
+  action setRequest(value: string):
+    request = value
+  action look:
+    send ready = isSupported()
+  action register:
+    send made = create(options=creation)
+  action enter:
+    send signed = get(options=request)
+  view:
+    column:
+      input value=creation input=setCreation aria-label="Creation options"
+      input value=request input=setRequest aria-label="Request options"
+      button "Register" press=register
+      button "Sign in" press=enter
+      button "Check" press=look
+      if match ready { case some(works) => works, case none => false }:
+        text "Passkeys work here"
+${["made", "signed"].map((id) => `      text (match ${id} { case some(r) => \`\${r.status} \${match r.prf { case some(p) => p.first ?? "", case none => "" }} \${r.credential ?? ""}\`, case none => "" }) testId="${id}"\n`).join("")}`;
+  try {
+    writeFileSync(join(app, "app.contract"), source);
+    const publish = (grants) => {
+      writeFileSync(join(app, "app.json"), JSON.stringify({ app: { id: "dev.exact.passkeys", name: "Notes" }, packages: ["@exact/passkeys"], grants }));
+      const build = Bun.spawnSync([exact, "--static-web", "build", app, "--out", join(app, "site"), "--json"], { cwd: ROOT });
+      return JSON.parse(build.stdout.toString());
+    };
+    expect(publish([]).findings.map((f) => f.message).join(" ")).toContain("passkeys");
+    // A page belongs to its own domain, so app.json names none.
+    const result = publish(["passkeys"]);
+    expect(result.verdict, JSON.stringify(result.findings)).toBe("pass");
+    writeFileSync(join(app, "site.json"), JSON.stringify(result));
+    await withStaticHandler(join(app, "site"), async (address) => {
+      // An IP address cannot own a passkey.
+      const origin = address.replace("127.0.0.1", "localhost");
+      const page = await browser.newPage();
+      try {
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send("WebAuthn.enable");
+        const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
+          protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true,
+          hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true,
+        } });
+        await page.goto(origin);
+        await page.getByLabel("Creation options").fill(creation);
+        await page.getByLabel("Request options").fill(request);
+        const ceremony = async (button, id) => {
+          await page.getByRole("button", { name: button }).click();
+          await page.waitForFunction((id) => document.querySelector(`[data-testid=${id}]`).textContent, id, { timeout: 5000 });
+          const [status, derived, ...json] = (await page.getByTestId(id).textContent()).split(" ");
+          expect(status).toBe("completed");
+          expect(json.join(" ")).not.toContain(derived || "results");
+          return { derived, ...JSON.parse(json.join(" ")) };
+        };
+        const made = await ceremony("Register", "made");
+        const signed = await ceremony("Sign in", "signed");
+        expect(made.clientExtensionResults.prf).toEqual({ enabled: true });
+        expect(signed.clientExtensionResults.prf).toEqual({});
+        expect(Buffer.from(signed.derived, "base64url").length).toBe(32);
+        // The server's half: the key of the registration verifies the sign-in.
+        const bytes = (text) => Buffer.from(text, "base64url");
+        const { authenticatorData, clientDataJSON, signature } = signed.response;
+        expect(JSON.parse(bytes(clientDataJSON))).toMatchObject({ type: "webauthn.get", challenge, origin: new URL(origin).origin });
+        const key = createPublicKey({ key: bytes(made.response.publicKey), format: "der", type: "spki" });
+        const covered = Buffer.concat([bytes(authenticatorData), createHash("sha256").update(bytes(clientDataJSON)).digest()]);
+        expect(signed.id).toBe(made.id);
+        expect(verify("sha256", covered, key, bytes(signature))).toBe(true);
+        // Nobody answers the next request. Another call still gets its reply.
+        await cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId, enabled: false });
+        await page.getByRole("button", { name: "Sign in" }).click();
+        await page.getByRole("button", { name: "Check" }).click();
+        await page.getByText("Passkeys work here").waitFor({ timeout: 5000 });
+      } finally {
+        await page.close();
+      }
+    });
+  } finally {
+    await browser.close();
+    rmSync(app, { recursive: true, force: true });
+  }
+}, 30000);
+
+test("a published app opens the contact picker from a press, and a newer choice ends the wait for the first", async () => {
+  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
+  const dir = mkdtempSync(join(tmpdir(), "exact-contacts-"));
+  const site = join(dir, "site");
+  const browser = await suiteBrowser();
+  try {
+    const build = Bun.spawnSync([exact, "--static-web", "build", "modules/packages/contacts/tests/invite", "--out", site, "--json"], {cwd: ROOT});
+    const result = JSON.parse(build.stdout.toString());
+    expect(result.verdict, JSON.stringify(result.findings)).toBe("pass");
+    writeFileSync(site + ".json", JSON.stringify(result));
+    await withStaticHandler(site, async origin => {
+      const page = await browser.newPage();
+      try {
+        await page.addInitScript(() => {
+          window.calls = [];
+          // The provider listens on the signal of its call just before it opens the picker.
+          let signal;
+          AbortSignal.prototype.addEventListener = function (...args) {
+            signal = this;
+            return EventTarget.prototype.addEventListener.apply(this, args);
+          };
+          Object.defineProperty(navigator, "contacts", {value: {select: (properties, options) => new Promise(answer => {
+            calls.push({asked: [properties, options.multiple, navigator.userActivation.isActive], answer, signal});
+            signal = undefined;
+          })}});
+        });
+        await page.goto(origin);
+        const press = async (id, count) => {
+          await page.getByTestId(id).click({timeout: 5000});
+          await page.waitForFunction(count => calls.length === count, count, {timeout: 5000});
+        };
+        const shows = text => page.getByTestId("status").and(page.getByText(text, {exact: true})).waitFor({timeout: 5000});
+        await press("invite", 1);
+        await press("write", 2);
+        expect(await page.evaluate(() => calls.map(call => call.asked))).toEqual([[["name", "tel"], true, true], [["email"], false, true]]);
+        expect(await page.evaluate(() => calls.map(call => call.signal?.aborted))).toEqual([true, false]);
+        await page.evaluate(() => {
+          calls[0].answer([{name: ["Ada"], tel: ["555-0100"]}, {name: ["Grace"], tel: []}]);
+          calls[1].answer([{email: ["ada@example.com"]}]);
+        });
+        await shows("1 chosen");
+        await page.getByText("ada@example.com", {exact: true}).waitFor({timeout: 5000});
+        await press("invite", 3);
+        await page.evaluate(() => calls[2].answer([]));
+        await shows("0 chosen");
+      } finally {
+        await page.close();
+      }
+    });
+  } finally {
+    await browser.close();
+    rmSync(dir, {recursive: true, force: true});
   }
 }, 30000);
 

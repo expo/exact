@@ -21,7 +21,7 @@ mod below;
 pub(crate) use below::{every_tab, opened_stack};
 mod data_arms;
 pub(crate) use data_arms::{reads_route, RouteTargets};
-mod data_library;
+pub(crate) mod data_library;
 pub(crate) mod data_split;
 mod eligibility;
 mod loader;
@@ -38,7 +38,8 @@ use loader::*;
 use name_guards::*;
 pub(crate) use name_guards::{
     beside_documents, every_page_lists, has_live_view, one_page, own_view, route_candidates,
-    selection, skip_undrawn, unmatched_name_guard, LiveViews, NameGuards,
+    route_selections, route_views, selection, skip_undrawn, unmatched_name_guard, LiveViews,
+    NameGuards,
 };
 
 type Files = BTreeMap<String, Vec<u8>>;
@@ -101,7 +102,7 @@ impl Draft {
         let name = route_name(runner)?;
         let arms = selection(plan, runner);
         let mut selected = plan.selection();
-        selected.facts.route_arms = Some(arms.clone());
+        selected.facts.route_arms = Some(arms.clone()).into();
         let timers = cold_timers(&selected, runner, true);
         Ok(Self { name, arms, timers })
     }
@@ -177,6 +178,8 @@ struct Handoff<'a> {
     covering: String,
     keep_covering: bool,
     route_url: &'a str,
+    /// A scalar script left the published keys, which rows and component calls share.
+    published_keys: bool,
     /// The route-to-template manifest, the module's first statement: the host reads it
     /// there and the continuation opens each later route's template by it.
     paths: &'a str,
@@ -232,6 +235,7 @@ fn continuation(
         covering,
         keep_covering: _,
         route_url,
+        published_keys,
         paths,
     } = handoff;
     let mut js = String::new();
@@ -295,8 +299,14 @@ fn continuation(
         "const setup=regionSetup;regionSetup=null;for(const start of setup)start();",
         "published=nav;record=null;",
         "regionState.depart=null;",
-        "patch(r,source);",
     ));
+    // Adoption goes by position, and a scalar script never moves a row. Without the row keys, the
+    // patch would replace the rows and lose what a person typed.
+    js.push_if(
+        published_keys,
+        "if(regionState.publishedKeys){for(const n of r.querySelectorAll(':scope>script'))n.remove();adopt(r,source);}",
+    );
+    js.push_str("patch(r,source);");
     js.push_if(document.early_controls, crate::control::COLD_MODELS);
     js.push_if(document.rebind_controls, "source=null;");
     js.push_if(!redirects, "return ()=>{");
@@ -440,7 +450,7 @@ pub(crate) fn record_policies(
             files,
             import_map,
             split.verified_template_modules,
-            false,
+            plan.facts.motion.links_wasm(),
             plan.facts.modules.local_workers,
             head,
         )?;
@@ -490,7 +500,7 @@ pub(crate) fn redirects(plan: &Plan) -> bool {
 
 pub(crate) fn continues(plan: &Plan, runner: &DevStyleSnapshot) -> Result<bool, String> {
     let mut selected = plan.selection();
-    selected.facts.route_arms = Some(selection(plan, runner));
+    selected.facts.route_arms = Some(selection(plan, runner)).into();
     let timers = cold_timers(&selected, runner, false);
     let stack_views = stack_views(&selected);
     Ok(guarded_page(plan, runner)
@@ -802,14 +812,14 @@ pub(crate) fn included(
     parent: Option<exact_plan::NodesId>,
     arm: Option<ArmsId>,
 ) -> bool {
-    let excluded = plan
-        .facts
-        .excluded_def_arms
-        .get_or_init(|| excluded_def_arms(plan));
-    let visible = |arm| {
-        plan.arm_path(arm)
-            .all(|(id, region)| !excluded.contains(&id) && selected_arm(plan, id, region))
-    };
+    let included = plan.facts.route_arms.included.get_or_init(|| {
+        let excluded = plan
+            .facts
+            .excluded_def_arms
+            .get_or_init(|| excluded_def_arms(plan));
+        plan.arms_where(|id, region| !excluded.contains(&id) && selected_arm(plan, id, region))
+    });
+    let visible = |arm: Option<ArmsId>| arm.is_none_or(|arm| included[arm.0 as usize]);
     // A component use can also inherit its caller's arm.
     visible(arm)
         && parent.is_none_or(|id| {

@@ -12,7 +12,7 @@ use exact_plan::{
     launch_set::is_readonly_graphql_document, BindingKind, BindingsRow, EventKind, FetchesRow,
     NodesId, NodesRow, Plan, StackMemberKind, Value,
 };
-use exact_schema::{NodeType, PropId, StyleId};
+use exact_schema::{NodeType, PositionArea, PropId, StyleId};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
@@ -246,10 +246,13 @@ const PROPS: &[PropId] = {
         AccessibilityPressed,
         AccessibilityBusy,
         AccessibilityControls,
+        AccessibilityDescribedBy,
+        Interestfor,
         NavigationKey,
         NavigationBack,
         NavigationBar,
         NavigationScroll,
+        NavigationSource,
         Virtualized,
         ListRows,
         ListItemKey,
@@ -290,6 +293,7 @@ const FIELD: &[PropId] = {
         Spellcheck,
         Editable,
         Maxlength,
+        Rows,
         Autofocus,
         AccessibilityInvalid,
     ]
@@ -352,8 +356,21 @@ const FIELDS: &[&str] = &[
 const EVENTS: &[EventKind] = {
     use EventKind::*;
     &[
-        Press, Navigate, Reachend, Hover, Input, Change, Submit, Load, Error, Close, Cancel,
+        Press,
+        Navigate,
+        Reachend,
+        Hover,
+        Input,
+        Change,
+        Submit,
+        Load,
+        Error,
+        Close,
+        Cancel,
         Message,
+        Currententrychange,
+        Navigatesuccess,
+        Navigateerror,
     ]
 };
 
@@ -375,6 +392,9 @@ const COMMANDS: &[(&str, u64)] = &[
     // The third argument says that it goes to an `iframe`.
     ("postMessage", 3),
     ("reload", 2),
+    ("navigate", 2),
+    ("traverseHistory", 2),
+    ("stopLoading", 1),
 ];
 
 /// The commands that app.json must allow.
@@ -385,7 +405,15 @@ const GRANTS: &[(&str, &str)] = &[
 
 /// Each rule that no list above holds. A program built before the rule then has
 /// another digest.
-const STANDARD: &[&str] = &["translated", "menu bar", "shortcuts", "overlay", "text-fit"];
+const STANDARD: &[&str] = &[
+    "translated",
+    "menu bar",
+    "shortcuts",
+    "overlay",
+    "text-fit",
+    "hints",
+    "textarea",
+];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
 pub(crate) fn digest() -> String {
@@ -405,6 +433,9 @@ struct Report<'a> {
     head: bool,
     /// The menus that buttons in the notification area open.
     menus: BTreeSet<&'a str>,
+    /// The ids that `interestfor` names, and the elements that have them.
+    hints: BTreeSet<&'a str>,
+    tips: BTreeSet<NodesId>,
 }
 
 /// The literal text of a node's property.
@@ -412,6 +443,16 @@ fn literal<'a>(plan: &'a Plan, node: &NodesRow, prop: PropId) -> Option<&'a str>
     let mut bindings = node.bindings.iter().map(|id| plan.binding(id));
     let found = bindings.find(|b| b.is_prop(prop))?;
     found.direct_text(plan).map(str::trim)
+}
+
+/// Whether the element is a hint that `interestfor` opens.
+fn hint(plan: &Plan, node: &NodesRow, named: &BTreeSet<&str>) -> bool {
+    let text = |prop| literal(plan, node, prop);
+    text(PropId::Id).is_some_and(|id| named.contains(id))
+        && match text(PropId::Popover) {
+            Some("manual") => text(PropId::AccessibilityRole) == Some("tooltip"),
+            kind => kind == Some("hint"),
+        }
 }
 
 fn placed(plan: &Plan, node: &NodesRow) -> bool {
@@ -430,7 +471,7 @@ impl Report<'_> {
         }
     }
 
-    fn node(&mut self, id: NodesId, node: &NodesRow) {
+    fn node(&mut self, id: NodesId, node: &NodesRow, leaf: &dyn Fn(NodesId) -> bool) {
         let site = AdmissionSite::Node(id);
         let Some(kind) = NodeType::from_wire(node.node_type) else {
             return self.refuse("Windows does not know this element.".into(), Some(site));
@@ -480,21 +521,32 @@ impl Report<'_> {
                 None => self.refuse("Windows needs a literal control type.".into(), Some(site)),
             }
         }
+        // A tooltip of the system shows text alone.
+        if !self.tips.is_empty() && !matches!(kind, NodeType::View | NodeType::Text) {
+            let around = exact_core_plan::ancestor_nodes(self.plan, node.parent, node.arm);
+            if around.iter().any(|id| self.tips.contains(id)) {
+                self.refuse(HINT.into(), Some(site));
+            }
+        }
+        let tip = self.tips.contains(&id);
         for index in node.bindings.iter() {
             let binding = self.plan.binding(index);
-            // The painter shows a field's text on one line.
-            if kind == NodeType::TextInput
-                && (binding.kind, binding.id) == (BindingKind::Prop, PropId::SemanticTag as u16)
-            {
-                let tags = exact_core_plan::literal_values(self.plan, &binding);
-                if tags.is_none_or(|all| all.iter().any(|v| v.as_str() == Some("textarea"))) {
-                    self.refuse("Windows does not show `textarea` yet.".into(), Some(site));
-                }
-            }
             let site = AdmissionSite::NodeBinding(id, index);
             if binding.kind == BindingKind::Style && binding.id == StyleId::Fit as u16 {
-                if !exact_core_plan::shrinks_one_line(self.plan, id, &binding) {
+                if !exact_core_plan::shrinks_one_line(self.plan, id, &binding, leaf) {
                     self.refuse(FIT.into(), Some(site));
+                }
+                continue;
+            }
+            // The system draws a tooltip's surface.
+            if tip && binding.is_prop(PropId::DefaultSurface) {
+                continue;
+            }
+            if tip && binding.is_style(StyleId::PositionArea) {
+                let place = exact_core_plan::literal_value(self.plan, &binding);
+                let place = place.and_then(|v| PositionArea::from_name(v.as_str()?.trim()));
+                if place.is_none() {
+                    self.refuse(PLACE.into(), Some(site));
                 }
                 continue;
             }
@@ -513,6 +565,9 @@ impl Report<'_> {
             // The compiler accepts only a literal place that a system can have.
             PropId::MenuPlacement => return,
             PropId::Title => (button, TITLE),
+            PropId::Popover if !opens(PropId::Id) && hint(self.plan, node, &self.hints) => {
+                return;
+            }
             PropId::Popover => (
                 opens(PropId::Id)
                     && text(prop) == Some("auto")
@@ -700,6 +755,12 @@ const TITLE: &str =
 const POPOVER: &str =
     "Windows opens a popover only as the menu of a button with `-exact-menu=\"status\"`. Give it an `id`, `popover=\"auto\"` and `role=\"menu\"`, name it in the button's `popovertarget`, and write `popovertarget` and `popovertargetaction=\"hide\"` on each row.";
 
+const HINT: &str =
+    "Windows shows a hint as text in a tooltip of the system. Put only `text` in the element that `interestfor` names, or show a picture and a control in a `dialog`.";
+
+const PLACE: &str =
+    "Windows needs a literal `position-area` on a hint, such as `bottom` or `right`.";
+
 const OVERFLOW: &str =
     "Windows scrolls only a `scroll` or a list. Use one in place of `overflow` on this element.";
 
@@ -712,8 +773,14 @@ pub fn scrolling(plan: &Plan, app: &App) -> Vec<String> {
 
 /// Choose the program for a plan, or name everything that it cannot perform.
 pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
+    let hints = exact_linux_api::hints::named(plan);
+    let nodes = plan.nodes.iter().enumerate();
+    let tips = nodes
+        .filter(|(_, node)| hint(plan, node, &hints))
+        .map(|(index, _)| NodesId(index as u32));
     let mut report = Report {
         plan,
+        tips: tips.collect(),
         refusals: Vec::new(),
         controls: false,
         head: false,
@@ -723,10 +790,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             .filter(|n| placed(plan, n))
             .filter_map(|n| literal(plan, &n, PropId::Popovertarget))
             .collect(),
+        hints,
     };
     let status = plan_uses_menu_placement(plan, "status");
+    let leaf = exact_core_plan::leaf_test(plan);
     for (index, node) in plan.nodes.iter().enumerate() {
-        report.node(NodesId(index as u32), &node);
+        report.node(NodesId(index as u32), &node, &leaf);
     }
     for id in exact_core_plan::select_mounts(plan).collect::<BTreeSet<_>>() {
         report.refuse(
@@ -750,7 +819,11 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         }
     }
     // The plain program answers a press only inside the page.
-    let commands = [PropId::MenuPlacement, PropId::AccessibilityKeyShortcuts];
+    let commands = [
+        PropId::MenuPlacement,
+        PropId::AccessibilityKeyShortcuts,
+        PropId::Interestfor,
+    ];
     let mut bindings = plan.bindings.iter();
     let mut outside = bindings.any(|b| commands.iter().any(|prop| b.is_prop(*prop)));
     outside |= plan.bindings.iter().any(|b| {
@@ -777,6 +850,14 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         if let Some((_, grant)) = grant.filter(|(_, g)| !app.grants.iter().any(|a| a == g)) {
             report.refuse(
                 format!("`{name}` needs \"{grant}\" in the grants of app.json."),
+                None,
+            );
+        }
+        if matches!(name, "navigate" | "traverseHistory" | "stopLoading")
+            && !exact_core_link::reader::web_pages(plan)
+        {
+            report.refuse(
+                "`navigate`, `traverseHistory` and `stopLoading` move an `iframe` that shows a web page on Windows. This app has none. Give the `iframe` an address that starts with https:// as its first page.".into(),
                 None,
             );
         }

@@ -252,7 +252,7 @@ impl Host {
         let drains = commands.field_drain
             || commands.share
             || commands.open_url
-            || commands.seek
+            || commands.player
             || owner.element_scroll
             || scheme;
 
@@ -322,7 +322,9 @@ impl Host {
         let hooks = &mut self.hooks;
         hooks.layout_pan = swift_hooks::layout_pan(plan).or(hooks.layout_pan);
         hooks.tap_positions = plan.uses_tap_positions();
+        hooks.percent_knees = exact_core_plan::presentation::percent_knees(plan);
         hooks.field_length = selection::field_length(plan);
+        hooks.smart_typing = hooks.field && selection::smart_typing(plan);
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
         hooks.line_room = selection::line_room(plan);
         let carrier = CapturedInputs::CLOCK_SHOWN;
@@ -361,6 +363,7 @@ impl Host {
             pan.companions(files);
         }
         hooks.gesture_companions(plan, false, files);
+        files.element_actions();
         let scroll_policy = hooks.gestures || hooks.layout_pan.is_some() || flags.back_guards;
         files.swift(scroll_policy, "swift/GestureScroll");
         self.links.native = hooks.native_hints;
@@ -369,6 +372,9 @@ impl Host {
         let submit = selection::field_submit(plan);
         let separator = selection::separator_keys(plan);
         files.swift(separator, "swift/Separator");
+        let disclosures = selection::disclosures(plan);
+        files.swift(disclosures, "swift/Disclosure");
+        files.swift(disclosures && hooks.field, "swift/HiddenEditor");
         let keys = selection::window_keys(plan) || separator;
         let receiver = hooks.gesture_commits || hooks.layout_pan.is_some();
         let receivers = [flags.field_policy, submit, keys, hooks.hover, receiver];
@@ -381,17 +387,25 @@ impl Host {
             swift_hooks::measurement(true).1,
             false,
         );
+        hooks.select_paste(plan, false, files);
         hooks.emit(swift);
         let commands = Commands {
             field_drain: hooks.field,
             // The declared drain links even before the plan has a command.
-            seek: self.command_drain,
+            player: self.command_drain,
             ..commands
         };
+        let answers = commands.reveal_results;
         sharing::emit(Some(carrier), commands, files, header, swift);
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);
-        let native = receiver || keys || hooks.hover || hooks.alerts || composition;
+        let native = receiver
+            || keys
+            || hooks.hover
+            || hooks.alerts
+            || composition
+            || answers
+            || hooks.paste;
         captured_inputs::add_event_sources(files, plan, hooks.field, false, native);
         if hooks.field {
             files.swift(hooks.field_length, "controls/FieldLength");

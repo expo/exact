@@ -111,7 +111,7 @@ component App:
     nav = select(nav, name)
   view:
     main navigationKey=`${top(nav).id}` width="100%" height="100%" display="flex" flex-direction="column":
-      column flex=1 navigationKey=`${top(nav).id}` navigationBar="auto":
+      column flex=1 navigationKey=`${top(nav).id}` navigationBar="auto" navigationSource="photo":
         header testId="header":
           text "Chats" role="heading" aria-level=1
         text "body"
@@ -132,6 +132,31 @@ component App:
         let at = controls.iter().find(|c| c.node == node).expect(tab).rect;
         d.click(at.x + at.w / 2, at.y + at.h / 2);
         assert_eq!(d.host.url(), url);
+    }
+}
+
+#[test]
+fn a_clear_bar_draws_the_header_without_its_background() {
+    for (look, drawn) in [
+        ("auto", true),
+        ("opaque", true),
+        ("transparent", false),
+        ("clear", false),
+    ] {
+        let source = format!(
+            r##"routes nav:
+  home "/"
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}` width="100%" height="100%":
+      column navigationKey=`${{top(nav).id}}` navigationBar="{look}" background-color="#ffffff":
+        header height=60 background-color="#ff0000":
+          text "Reading" role="heading" aria-level=2
+"##
+        );
+        let mut d = Driver::launch(&source, "/", 320);
+        let pixel = d.host.frame().unwrap().pixel(300, 50).unwrap();
+        assert_eq!(pixel == 0xffff0000, drawn, "{look}: {pixel:x}");
     }
 }
 

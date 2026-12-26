@@ -10,8 +10,10 @@ name = "exact-apple-tool"
 path = "src/main.rs"
 
 [dependencies]
+exact-pkg-contacts = { path = "../../modules/packages/contacts" }
 exact-pkg-device = { path = "../../modules/packages/device" }
 exact-pkg-in-app-browser = { path = "../../modules/packages/in-app-browser" }
+exact-pkg-local-auth = { path = "../../modules/packages/local-auth" }
 exact-pkg-location = { path = "../../modules/packages/location" }
 exact-native-cache = { path = "../../js/native-cache" }
 exact-static-web = { path = "../../web" }
@@ -19,6 +21,7 @@ exact-js-ts-build = { path = "../../js/ts-build" }
 exact-grants = { path = "../../grants" }
 exact-js-ibex = { path = "../../js/ibex" }
 exact-pkg-notifications = { path = "../../modules/packages/notifications" }
+exact-pkg-passkeys = { path = "../../modules/packages/passkeys" }
 exact-pkg-media = { path = "../../modules/packages/media" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 exact-pkg-background = { path = "../../modules/packages/background" }

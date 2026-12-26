@@ -20,6 +20,7 @@
 #![deny(missing_docs)]
 
 mod a11y_merge;
+mod access_actions;
 mod action_bodies;
 mod alert_parts;
 pub mod anatomy;
@@ -40,6 +41,7 @@ mod components;
 mod components_admit;
 mod components_census;
 pub use components_census::{ComponentCensus, FramingCensus, FramingStage};
+mod components_drawings;
 mod components_frames;
 mod components_inputs;
 mod components_svg_tint;
@@ -164,7 +166,7 @@ pub use sites::{
     Sites, Written,
 };
 pub use states::PRESS_OPACITY_TO;
-pub use stmts::{local_effect, merge_updates};
+pub use stmts::{local_effect, merge_updates, EFFECTS};
 pub use swipe_rows::expand_row_deletes;
 pub use theme::{lint_folding, native_palette, vocab as forma_vocab};
 
@@ -214,7 +216,7 @@ pub use theme::packages::{banded as package_band_line, unband as package_unband}
 /// What a design is checked against (LLP 1121 D2): the schema's roles.
 pub use theme::retained::DesignScan;
 pub use theme::rows;
-pub use warnings::{warnings, MAX_WARNINGS};
+pub use warnings::{visits::walks_visits, warnings, MAX_WARNINGS};
 
 use contract_syntax::{Attr, Expr, File, FnDecl, Node, Owner, Span};
 use contract_types::{Ref, Scope, Ty, Types};
@@ -265,7 +267,8 @@ pub(crate) struct Lowerer<'a> {
     field_defaults: Option<&'a contract_syntax::FieldDefaults>,
     pub theme: Vec<theme::ThemeEntry>,
     inherited_dials: Vec<(String, exact_forma::Kind)>,
-    sites: Option<Sites>,
+    /// Boxed, since unoptimised code copies a lowerer on the stack.
+    sites: Option<Box<Sites>>,
     origin: Option<&'a mut origin::OriginState>,
     text_styles: Option<&'a mut warnings::TextStyles>,
     pub types: &'a Types,
@@ -434,9 +437,6 @@ struct FontUse<F = DeclaredFont> {
     italic: Option<bool>,
 }
 
-/// At most this many refusals from one lowering.
-pub const MAX_REFUSALS: usize = 20;
-
 impl From<LowerError> for Vec<LowerError> {
     fn from(e: LowerError) -> Self {
         vec![e]
@@ -477,7 +477,7 @@ fn lower_with_sites(
                 ),
                 span,
             })
-        }).take(MAX_REFUSALS).collect());
+        }).collect());
     }
     let root = &ex.root;
     let types = selective.and_then(|p| p.types.as_ref()).unwrap_or(types);
@@ -497,7 +497,7 @@ fn lower_with_sites(
         field_defaults: file.names.vnext().map(|vn| &vn.field_defaults),
         theme: Vec::new(),
         inherited_dials: Vec::new(),
-        sites: capture.is_mapped().then(|| Sites::declared(file, ex, capture)),
+        sites: capture.is_mapped().then(|| Box::new(Sites::declared(file, ex, capture))),
         text_styles,
         origin: origin.map(|origin| &mut origin.state),
         types,
@@ -617,12 +617,11 @@ fn lower_with_sites(
             .into();
             l.selection_program(&plan, file)?;
             if let Some(sites) = &l.sites { sites.check_regions(plan.regions.len(), root.span)?; }
-            Ok((plan, l.sites))
+            Ok((plan, l.sites.map(|sites| *sites)))
         }
         Err(fatal) => Err(error::merge_refusals(
             std::mem::take(&mut l.errors),
             fatal,
-            MAX_REFUSALS,
         )),
     }
 }
@@ -696,8 +695,10 @@ fn lower_body<'a>(
         l.resources.push(id);
     }
     let interest = menu_rows::interest(&full_ex.root.view, &mut l.hint_ids)?;
+    let access_actions = access_actions::check(&full_ex.root.view, &mut l.hint_ids)?;
     if let Some(sites) = &mut l.sites {
         sites.interest = interest;
+        sites.access_actions = access_actions;
     }
     l.declare_module_sources(file, root_types, &full_ex.root.view)?;
     // A mutation is a slot of `option<T>`, `none` at boot, plus its row.
@@ -711,10 +712,18 @@ fn lower_body<'a>(
             if let (Owner::Arm { tag, .. }, _) = ex.requests[&m.name] {
                 l.sharing.mutation_arms.insert(tag);
             }
-            let boolean = l.ty_id(&Ty::Bool)?;
+            // A keyed owner holds the keys of its outstanding sends, any other a flag.
+            let (pending, idle) = match root_types.send_keys.get(&i) {
+                Some(key) => (
+                    Ty::List(Box::new(key.clone())),
+                    Value::List(Vec::new().into()),
+                ),
+                None => (Ty::Bool, Value::Bool(false)),
+            };
+            let pending = l.ty_id(&pending)?;
             let failure = l.ty_id(&Ty::Option(Box::new(Ty::Record("Failure".into()))))?;
-            let idle = l.b.constant(&Value::Bool(false));
-            l.b.slot(&format!("@pending:{}", m.name), boolean, idle);
+            let idle = l.b.constant(&idle);
+            l.b.slot(&format!("@pending:{}", m.name), pending, idle);
             l.b.slot(&format!("@failed:{}", m.name), failure, init);
         }
         l.mutation_slots.push(slot);
@@ -868,17 +877,14 @@ fn lower_body<'a>(
         if let Some(key) = root_types.send_keys.get(&i) {
             let ty = l.ty_id(key)?;
             l.b.send_key(l.mutations[i], ty);
-            if let Some(sites) = &mut l.sites {
-                sites.send_key.get_or_insert(m.span);
-            }
-        }
-        if let Some((name, _)) = &m.then {
-            let action = l.actions[l.action_names[name.as_str()]];
-            l.b.set_mutation_then(l.mutations[i], action);
         }
         if let Some((name, _)) = &m.failed {
             let action = l.actions[l.action_names[name.as_str()]];
             l.b.set_mutation_failure(l.mutations[i], action);
+        }
+        if let Some((name, _)) = &m.then {
+            let action = l.actions[l.action_names[name.as_str()]];
+            l.b.set_mutation_then(l.mutations[i], action);
         }
     }
     // Each module event the root hears, and the action it runs (LLP 1133.004 D6).
@@ -958,10 +964,13 @@ fn lower_body<'a>(
     l.host_transforms = tags::host_transform_recipients(l, view);
     if let Some(prep) = compiled {
         let kept = l.expandable(prep, full_ex);
-        l.cx.apart = l.drawn_apart(prep, full_ex, &kept);
+        let (apart, in_canvas) = l.drawn_apart(prep, full_ex, &kept);
+        let boxed = !in_canvas.is_empty();
+        l.cx.apart = apart;
+        l.cx.in_canvas.extend(in_canvas);
         let labelled = l.labelled_apart(&kept, full_ex);
         l.cx.apart.extend(labelled);
-        if !l.cx.apart.is_empty() {
+        if boxed || !l.cx.apart.is_empty() {
             return Err(Vec::new());
         }
         l.declare_component_defs(

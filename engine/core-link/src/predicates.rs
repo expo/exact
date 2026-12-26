@@ -37,6 +37,15 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
     any_native_tab_bar(p, |_| true)
 }
 
+/// Whether `p` can let a tab bar turn into a sidebar.
+pub fn plan_uses_sidebar_tabs(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| {
+        node_bindings(p, &n).any(|b| {
+            b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == "sidebar-adaptable")
+        })
+    })
+}
+
 /// Check individual lists because a page can also have text-only tabs.
 pub fn any_native_tab_bar(p: &Plan, include: impl Fn(exact_plan::NodesId) -> bool) -> bool {
     if p.routes.iter().filter(|r| r.tab).nth(1).is_none() {
@@ -345,6 +354,48 @@ pub fn plan_paints_accent(p: &Plan) -> bool {
     })
 }
 
+/// The system colours that backgrounds name, each one plus its role in the schema. Where state
+/// decides, these are the tokens of the design and the names in the expression. A role that the
+/// design replaces or that follows the tint is no system colour.
+pub fn system_backgrounds(p: &Plan) -> std::collections::BTreeSet<u8> {
+    use exact_core_plan::{guarded_forms, literal_value, paint::PaintValue, Declaration::Paint};
+    use exact_kernel_style::style::roles;
+    let read = |p: &Plan, b: &BindingsRow, v: &Value| crate::style::parse_with_roles(p, b, v, true);
+    let _batch = crate::style::theme_batch::enter(p);
+    let mut found = Vec::new();
+    for b in p.bindings.iter() {
+        if !b.is_style(StyleId::BackgroundColor) {
+            continue;
+        }
+        if let Some(v) = literal_value(p, &b) {
+            found.extend(read(p, &b, &v));
+        } else if let Some(forms) = guarded_forms::<{ crate::STYLE_CHOICES }>(p, &b, read) {
+            found.extend(forms.into_iter().map(|(_, form)| form));
+        } else {
+            let names = exact_core_plan::theme_css_colours(p);
+            found.extend(names.filter_map(|(name, _)| read(p, &b, &Value::str(name))));
+            let mut fallback = |_: &Value, form| {
+                found.push(form);
+                Some(())
+            };
+            crate::style::open_roles(p, &b, read, &mut fallback, false);
+        }
+    }
+    let role = |declaration| match declaration {
+        Paint(op) => match op.value {
+            PaintValue::Role(role) => Some(role),
+            _ => None,
+        },
+        _ => None,
+    };
+    let system = |&role: &u8| {
+        roles::role_of(role - 1).is_some_and(|row| {
+            !row.ios.starts_with('@') && crate::style::fixed_role_pair(p, row.name).is_none()
+        })
+    };
+    found.into_iter().filter_map(role).filter(system).collect()
+}
+
 fn each_expanded(p: &Plan, b: &BindingsRow, value: &Value, check: impl Fn(&Value) -> bool) -> bool {
     use exact_kernel_style::style::metrics;
     if !b.written && value.as_str().and_then(metrics::sheet).is_some() {
@@ -632,6 +683,20 @@ pub fn app_background_playback(plan: &Plan, path: &std::path::Path) -> Result<bo
         crate::native::app_manifest(path)?["audio_session"].as_str(),
     )
     .map_err(String::from)
+}
+
+/// The `audio_session` of an app whose sounds an Android host must play.
+pub fn app_sound_session(plan: &Plan, path: &std::path::Path) -> Result<Option<String>, String> {
+    if !exact_core_plan::sounds_required(plan) {
+        return Ok(None);
+    }
+    let manifest = crate::native::app_manifest(path)?;
+    match manifest["audio_session"].as_str().unwrap_or("ambient") {
+        session @ ("ambient" | "playback" | "playback-mix") => Ok(Some(session.into())),
+        other => Err(format!(
+            "audio_session in app.json is {other}. Use ambient, playback or playback-mix."
+        )),
+    }
 }
 
 /// Whether a video in `p` can ask a host for native playback controls (`P9`).

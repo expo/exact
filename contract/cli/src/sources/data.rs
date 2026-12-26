@@ -511,6 +511,7 @@ fn with_program<T>(
 /// module that forwards it, and refuse the import on a host that cannot load it.
 #[cfg(feature = "ts-imports")]
 fn secret_refusal(
+    module: &Path,
     walked: &[Walked],
     lines: &[String],
     reserved: &exact_js_admit::secrets::Reservations,
@@ -575,6 +576,15 @@ fn secret_refusal(
     };
     if let Err(refusal) = reserved.admit(lines, site, calls) {
         return Some(refuse(refusal.id, refusal.message, refusal.at));
+    }
+    if module.file_name().is_some_and(|name| name != "app.ts") {
+        let message = "`exact build` reads only `app.ts`, so it cannot load `exact:secrets` from \
+                       this entry. Rename the entry to `app.ts`.";
+        return Some(refuse(
+            "contract-module-entry-unsupported",
+            message.into(),
+            site,
+        ));
     }
     let message = format!(
         "{} cannot load `exact:secrets`. Remove the import from this target's entry.",
@@ -651,16 +661,6 @@ fn imported(
         let mut local = Vec::new();
         for (spec, bindings) in imports {
             if spec == "exact:http" {
-                if target == Some("android") {
-                    let mut error = super::name_error(
-                        "contract-module-target-unsupported",
-                        "Android cannot load `exact:http`. Use a Contract HTTP source instead."
-                            .into(),
-                        Span::default(),
-                    );
-                    error.file = Some(file.into());
-                    return Err(vec![error]);
-                }
                 *grants = None;
             } else if spec.starts_with('.') {
                 let Some(target) = ts_file(&lexical(&dir.join(&spec))) else {
@@ -695,7 +695,7 @@ fn imported(
     }
     if walked.iter().any(|w| w.direct.is_some()) {
         let host = target.or(loader.cx.page_target.as_deref());
-        if let Some(error) = secret_refusal(&walked, &secret_lines, &reserved, host) {
+        if let Some(error) = secret_refusal(module, &walked, &secret_lines, &reserved, host) {
             return Err(vec![error]);
         }
     }

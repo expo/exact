@@ -17,6 +17,7 @@ mod observe;
 pub(crate) use observe::{
     parent_summary_eq, Caller, Held, IntrinsicAnswer, Missed, ObservedEntry, ObservedNode,
 };
+mod pending;
 mod revalidate;
 mod rollback;
 mod state;
@@ -258,10 +259,10 @@ pub(crate) struct TxnState {
     /// With `true` its height follows the box below, which changed its own: it is not laid
     /// out alone, and the box above it is next.
     walked: Option<(NodeKey, bool)>,
-    /// A box got another parent in this turn.
+    /// A box got another parent in this turn, or lost its own.
     moved: bool,
     /// Transient partial multi-question prefix matches during one revalidation pass.
-    pub(crate) pending_obs: crate::no_std_collections::HashMap<NodeKey, (Epoch, u64, u8)>,
+    pub(crate) pending_obs: pending::PendingQuestions,
     /// The last run before the turn.
     pub(crate) run_before: u64,
 }
@@ -317,6 +318,11 @@ impl TxnState {
     fn inserted(&self, key: NodeKey) -> bool {
         key.index as usize >= self.initial_slots || self.recycled.contains(&key)
     }
+    /// Whether a rollback needs the earlier fields of `key`. Not for a box of this turn, unless
+    /// its parent went: that parent comes back with the counts the box gave it then.
+    fn saves_fields(&self, key: NodeKey) -> bool {
+        self.active && (self.moved || !self.inserted(key))
+    }
 
     fn mark_dirty(&mut self, node: NodeKey) {
         self.other_dirty = true;
@@ -339,6 +345,7 @@ impl TxnState {
         ] {
             marks.reclaim(arena);
         }
+        self.pending_obs.retire(arena);
     }
 
     fn clear(&mut self) {
@@ -355,10 +362,7 @@ impl TxnState {
         if self.scratch_heap.capacity() > KEPT {
             self.scratch_heap = BinaryHeap::new();
         }
-        self.pending_obs.clear();
-        if self.pending_obs.capacity() > KEPT {
-            self.pending_obs = Default::default();
-        }
+        self.pending_obs.clear(KEPT);
         self.legacy_saved = false;
         self.active = false;
         self.moved = false;
@@ -616,6 +620,7 @@ impl LayoutJob {
         finished!(self, "begin_txn", "layout");
         self.cancel();
         self.settle();
+        self.state.refused = None;
         self.state.txn.run_before = self.state.pass_serial;
         self.state.txn.active = true;
         self.state.txn.turn_begun = false;
@@ -753,7 +758,7 @@ impl LayoutJob {
     }
 
     fn save_fields(&mut self, key: NodeKey, touches_parent: bool) {
-        if !self.state.txn.active || self.state.txn.inserted(key) {
+        if !self.state.txn.saves_fields(key) {
             return;
         }
         let parent_epoch = if touches_parent {
@@ -892,7 +897,7 @@ impl LayoutJob {
         });
         self.state.bookmarks.remove(&self.state.arena, &key);
         self.state.leaf_memos.remove(&key);
-        if self.state.txn.active && !self.state.txn.inserted(key) {
+        if self.state.txn.saves_fields(key) {
             if !self.tree.has_measured_leaf(key) {
                 self.state.txn.undo.push(TxnUndo::TextField {
                     key,
@@ -938,7 +943,7 @@ impl LayoutJob {
         self.begin_edit();
         self.state.bookmarks.remove(&self.state.arena, &key);
         self.state.leaf_memos.remove(&key);
-        if self.state.txn.active && !self.state.txn.inserted(key) {
+        if self.state.txn.saves_fields(key) {
             self.state.txn.undo.push(TxnUndo::TextField {
                 key,
                 field: crate::style::TextFieldUndo::Text(self.tree.stored_text(key)),
@@ -1063,6 +1068,7 @@ impl LayoutJob {
             return true;
         };
         for &c in self.tree.orphan_children(&mut removing.undo.removed) {
+            self.state.txn.moved = true;
             self.state.txn.mark_dirty(c);
         }
         if !removing.undo.removed.orphaned() {
@@ -1185,6 +1191,11 @@ impl LayoutJob {
         }
     }
 
+    /// The box whose solver refused last in this transaction, and why.
+    pub fn refused(&self) -> Option<(NodeKey, LayoutRefusal)> {
+        self.state.refused
+    }
+
     /// Step an isolated `Work` until its root stack finishes and yields `FrameAnswer`.
     fn step_until_answer(
         &mut self,
@@ -1199,6 +1210,7 @@ impl LayoutJob {
                 let mut w = self.state.current.take().unwrap();
                 let q = w.pending_ask.take().unwrap();
                 if let Err(e) = self.ask(&mut w, q, Some(budget)) {
+                    self.state.refused = w.stack.last().map(|frame| (frame.node, e));
                     self.state.retire(w);
                     return Err(e);
                 }
@@ -1256,6 +1268,7 @@ impl LayoutJob {
                 }
                 FrameStep::Refuse(error) => {
                     let w = self.state.current.take().unwrap();
+                    self.state.refused = w.stack.last().map(|frame| (frame.node, error));
                     self.state.retire(w);
                     return Err(error);
                 }

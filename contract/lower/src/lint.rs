@@ -1,7 +1,7 @@
 //! Refusals that need no types: an element's tag, its attributes' names,
 //! and its literal style values against their rows.
 
-use crate::{dataset, native, shorthands, svg, tags, values, LowerError, MAX_REFUSALS};
+use crate::{dataset, native, shorthands, svg, tags, values, LowerError};
 use contract_syntax::{Attr, Expr, File, Node, Span};
 use contract_types::Ty;
 use exact_kernel_style::StyleId;
@@ -32,9 +32,10 @@ pub(crate) fn fragmentation(name: &str) -> Option<&'static str> {
     })
 }
 
-/// WAI-ARIA 1.2's states and properties: an unknown `aria-*` name is told
-/// whether ARIA has it, and which of these Contract carries (`tags::attr`).
+/// WAI-ARIA 1.2's states and properties, and `aria-actions` of the 1.3 draft: an unknown
+/// `aria-*` name is told whether ARIA has it, and which of these Contract carries (`tags::attr`).
 const ARIA: &[&str] = &[
+    "aria-actions",
     "aria-activedescendant",
     "aria-atomic",
     "aria-autocomplete",
@@ -931,7 +932,6 @@ fn lint_components(
     if checked(0) {
         errors.extend(crate::anatomy::platform(file));
     }
-    errors.truncate(MAX_REFUSALS);
     // A param by its full name, never its token's (LLP 1121 D15).
     let params = crate::params::tokens(file);
     for e in &mut errors {

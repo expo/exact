@@ -54,7 +54,7 @@ pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagn
         );
     }
     // `check_standalone` already requires the compiler for a data actor.
-    if ctx.host != "ios"
+    if !matches!(ctx.host, "ios" | "android")
         || verb != "check"
         || ctx
             .map
@@ -65,7 +65,8 @@ pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagn
     }
     if let Err(e) = exact_js_ts_build::Tools::resolve() {
         let message = format!(
-            "Skipped compiling app.ts. The standalone iOS build requires the TypeScript tools. {e}"
+            "Skipped compiling app.ts. A build for {} requires the TypeScript tools. {e}",
+            ctx.host
         );
         return Some(Diagnostic::new(ids::CHECK_WARNING, message).actual(e.code()));
     }
@@ -104,7 +105,7 @@ pub(super) fn linux_findings(
     let mut video = linux::VIDEO_REFUSAL.to_owned();
     if message != video {
         let links = [
-            linux::desktop_links(),
+            linux::window_links(plan),
             linux::providers::links(plan),
             linux::account::links(plan),
             linux::delivery::live_links(),
@@ -137,9 +138,11 @@ pub(super) fn linux_findings(
             &missing,
             &sites,
             |key, _, _| {
-                binding_repair(key)
-                    .is_none()
-                    .then(|| format!("Remove `{key}` from the Linux entry."))
+                let remove = || format!("Remove `{key}` from the Linux entry.");
+                if key == "command.hideWindow" {
+                    return Some(format!("{} {}", remove(), linux::HIDE_REPAIR));
+                }
+                binding_repair(key).is_none().then(remove)
             },
             findings,
         );
@@ -445,9 +448,7 @@ pub(super) fn push_admission_missing(
             None => ranges_for_key(ctx, &sources, key),
         };
         let uses = occurrences(count);
-        let (msg, hint) = if let Some(repair) =
-            exact_core_plan::native_tables::video_repair(key, host)
-        {
+        let (msg, hint) = if let Some(repair) = exact_core_plan::native_tables::video_repair(key) {
             let message =
                 format!("The `{host}` player cannot apply this setting ({uses}). {repair}");
             (message, Some(repair))
@@ -456,10 +457,6 @@ pub(super) fn push_admission_missing(
         })) {
             let hint = "Keep `user-select=\"text\"` and put the action on a separate button on iOS. macOS and the web support both on the same paragraph.";
             (format!("On iOS, a context menu (`contextmenu` or `contextPopover`) and `user-select=\"text\"` need the same long press to open the context menu and the edit menu. {hint}"), Some(hint.into()))
-        } else if host == "ios" && key == "handlers.event.paste" {
-            let repair = format!("{} For attachments from Files, use a separate image picker (`input type=\"file\" accept=\"image/*\" change=picked`).", binding_repair(key).unwrap_or_default());
-            let message = format!("iOS does not support `paste=` handlers ({uses}). {repair}");
-            (message, Some(repair))
         } else {
             let hint = guidance_for(key, count, sites).or_else(|| binding_repair(key).map(String::from));
             let mut msg = format!("{host} host does not admit `{key}` ({uses})");

@@ -217,7 +217,7 @@ fn a_page_of_the_wrong_type_is_refused_as_such_without_room_for_it() {
     let first = page(&"x".repeat(MAX_STRING - 4), &[]);
     for (reply, verdict) in [
         (page("large", &[]), Verdict::CommitRefused),
-        // Too many tags as well. A refusal for the type would print them.
+        // Too many tags as well. The page limit is the reason that stands.
         (page("", &["private", "private"]), Verdict::CommitRefused),
         (
             Value::list(vec![Value::str("private")]),
@@ -252,11 +252,11 @@ component App:
 }
 
 #[test]
-fn page_share_support_survives_a_focus_change() {
+fn page_support_survives_a_focus_change() {
     use exact_plan::Value;
     let mut engine = boot(
         r#"
-type PageFacts = { canShare: bool, canShareFiles: bool, hasFocus: bool, canSharePictures: bool }
+type PageFacts = { canShare: bool, canShareFiles: bool, hasFocus: bool, canSharePictures: bool, pictureInPictureEnabled: bool }
 component App:
   resource page = exactPage() as shape PageFacts
   view:
@@ -281,6 +281,7 @@ component App:
         // Android shares no picture.
         let pictures = available && !cfg!(exact_android_share);
         assert_eq!(page[3], Value::Bool(pictures));
+        assert_eq!(page[4], Value::Bool(cfg!(exact_video_picture)));
     }
 }
 

@@ -20,6 +20,17 @@ pub(crate) struct LocalScope<'a> {
 
 struct ValueScope<'a>(&'a Scope, &'a mut u16, bool);
 
+/// The action that a reveal names with `then=`, and the values to pass it before the result.
+pub fn reveal_then(args: &[Expr]) -> Option<(&str, &[Expr], Span)> {
+    args.iter().find_map(|a| match a {
+        Expr::NamedArg(n, callee, at) if n == "then" => {
+            let (action, held) = crate::components_frames::split_action_arg(callee)?;
+            Some((action, held, *at))
+        }
+        _ => None,
+    })
+}
+
 /// A host command's arguments in the order its hosts read them. `share`'s
 /// are named (LLP 1069.003 D1) and lower as `(title, text, url, files)`,
 /// `None` for an absent one, so the plan's `Command` op stays positional.
@@ -83,11 +94,12 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
     }
     // @ref LLP 1096 D2, LLP 1125 D10 — the sound first, then `at`, `gain`,
     // `group`, `playbackRate` and `pan`, `none` where the author left the
-    // default (now, 1, no group, 1, centred).
+    // default (now, 1, no group, 1, centred), and `loop` where it is written.
     if name == "playSound" {
         let src = args.iter().find(|a| !matches!(a, Expr::NamedArg(..)));
         return std::iter::once(src)
             .chain(["at", "gain", "group", "playbackRate", "pan"].map(named))
+            .chain(named("loop").map(Some))
             .collect();
     }
     // @ref LLP 1125 D7 — the output and the data, then `at` (`none` for now).
@@ -592,31 +604,25 @@ fn compile_call(
         );
         return Ok(Ty::Bool);
     }
-    if name == crate::collection::GRIP_NAME {
-        // The admitted loop's current item is its string key. Evaluate the label once.
-        let prefix = l.b.str("Reorder ");
-        let fallback = |asm: &mut Asm| {
-            asm.str(prefix).load_item(0).simple(Opcode::Concat);
-        };
-        if let [label] = args {
-            if !compile(l, asm, label, scope, locals)?.is_string() {
-                return err(
-                    "lower-attr-type",
-                    "Give the grip a string `aria-label` or omit it to name the row by its key.",
-                    span,
-                );
-            }
-            let blank = asm.label();
-            let end = asm.label();
-            asm.bind_local().load_local(*locals).call(Stdlib::Trim);
-            asm.str(l.b.str("")).simple(Opcode::Ne).jump_if_false(blank);
-            asm.load_local(*locals).jump(end);
-            asm.place(blank);
-            fallback(asm);
-            asm.place(end).drop_local();
-        } else {
-            fallback(asm);
+    if let (crate::collection::GRIP_NAME, [label, fallback]) = (name, args) {
+        if !compile(l, asm, label, scope, locals)?.is_string() {
+            return err(
+                "lower-attr-type",
+                "Give the grip a string `aria-label` or omit it to name the row by its key.",
+                span,
+            );
         }
+        let blank = asm.label();
+        let end = asm.label();
+        asm.bind_local();
+        let written = crate::next_local(locals, span)?;
+        asm.load_local(written).call(Stdlib::Trim);
+        asm.str(l.b.str("")).simple(Opcode::Ne).jump_if_false(blank);
+        asm.load_local(written).jump(end);
+        asm.place(blank);
+        compile(l, asm, fallback, scope, locals)?;
+        asm.place(end).drop_local();
+        *locals -= 1;
         return Ok(Ty::String);
     }
     if let (contract_syntax::COMPOSITE_KEY, [first, second]) = (name, args) {
@@ -763,8 +769,17 @@ fn compile_call(
             Some((Ref::Mutation(i), _)) => {
                 let mutation = l.mutations[i as usize];
                 if let Some(key) = args.get(1) {
+                    let owned = l.b.plan().mutation_status(i as usize);
+                    if let Some([slot, _]) = owned {
+                        asm.load_slot(slot);
+                    }
                     compile(l, asm, key, scope, locals)?;
-                    asm.op(Opcode::PendingKey, &[exact_plan::asm::Arg::Idx(mutation.0)])
+                    match owned {
+                        Some(_) => asm.call(Stdlib::Includes),
+                        None => {
+                            asm.op(Opcode::PendingKey, &[exact_plan::asm::Arg::Idx(mutation.0)])
+                        }
+                    }
                 } else {
                     l.mutation_read(asm, mutation, Opcode::PendingMutation)
                 }
@@ -868,8 +883,10 @@ fn compile_call(
         asm.str(l.b.str(&exact_stdlib::shortcut::label(chord, host)));
         return Ok(Ty::String);
     }
+    let base = *locals;
     let mut given = Vec::with_capacity(args.len());
-    for a in args {
+    let zoned = crate::formats::zoned(l, asm, f, args, scope, locals)?;
+    for a in &args[zoned..] {
         given.push(compile(l, asm, a, scope, locals)?);
     }
     // The defaults of trailing optional parameters the call omitted
@@ -909,6 +926,10 @@ fn compile_call(
         l.push_format_locale(asm)?;
     }
     asm.call(f);
+    while *locals > base {
+        *locals -= 1;
+        asm.drop_local();
+    }
     Ok(match (f, given.first(), given.get(1)) {
         // `first(T[])` is `option<T>` (LLP 1054.000 C4).
         (Stdlib::First | Stdlib::At, Some(Ty::List(item) | Ty::BoundedList(item, _)), _) => {

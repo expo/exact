@@ -398,6 +398,11 @@ fn action_commands_need_their_bridges_at_boot() {
             cfg!(exact_android_share),
             "exact_android_share",
         ),
+        (
+            "stopSounds()",
+            cfg!(exact_android_canvas),
+            "command.stopSounds",
+        ),
     ] {
         let source = format!(
             "component App\n  action go\n    {command}\n  view\n    button \"Go\" press=go\n"
@@ -1112,7 +1117,8 @@ fn a_self_moving_inset_warns_on_the_refused_turn() {
         Some("layout.unstable-insets")
     );
     let warning = crate::turn_warning(&session.engine, index).unwrap();
-    assert!(warning.starts_with("show refused."));
+    let named = "turn CommitRefused. Action `show` refused because of layout.unstable-insets";
+    assert!(warning.starts_with(named), "{warning}");
     assert!(warning.contains("inset") && warning.contains("padding"));
 }
 

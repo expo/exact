@@ -11,6 +11,8 @@ impl OriginArchive {
     pub(crate) fn with_updates(mut self, updates: bool) -> Self {
         self.code.paged |= updates;
         self.code.rereads |= updates;
+        self.code.shared_answers |= updates;
+        self.bundle_version |= updates;
         self
     }
 }
@@ -170,6 +172,7 @@ pub(super) fn product_archive(
                 press_detail: hooks.press_detail,
                 context_events: hooks.context_events,
                 popover_side: hooks.popover_side,
+                popover_anchor: hooks.popover_anchor,
                 background_layers: hooks.background_layers,
                 live_options: hooks.live_options,
             }),
@@ -227,6 +230,12 @@ pub(super) fn command(
     if hooks.press_detail {
         directory.as_mut_os_string().push("-press-detail");
     }
+    if hooks.popover_side {
+        directory.as_mut_os_string().push("-popover-side");
+    }
+    if hooks.popover_anchor {
+        directory.as_mut_os_string().push("-popover-anchor");
+    }
     if hooks.background_layers {
         directory.as_mut_os_string().push("-background-layers");
     }
@@ -244,6 +253,9 @@ pub(super) fn command(
     if selected.localized {
         directory.as_mut_os_string().push("-localized");
     }
+    if selected.bundle_version {
+        directory.as_mut_os_string().push("-version");
+    }
     if selected.system_spacing {
         directory.as_mut_os_string().push("-spacing");
     }
@@ -260,9 +272,12 @@ pub(super) fn command(
     }
     flags.extend(cfgs([
         (hooks.press_detail, "exact_press_detail"),
+        (hooks.popover_side, "exact_popover_side"),
+        (hooks.popover_anchor, "exact_popover_anchor"),
         (hooks.background_layers, "exact_background_layers"),
         (hooks.context_events, "exact_context_events"),
         (selected.localized, "exact_localized"),
+        (selected.bundle_version, "exact_bundle_version"),
         (!selected.system_spacing, super::NO_SYSTEM_SPACING),
         (selected.list_selection, "exact_list_selection"),
     ]));

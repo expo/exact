@@ -362,9 +362,11 @@ pub(super) fn populate_all_sides_for_node(
         );
         sides.drop_targets.insert(key, (DropTarget::new(node, 4, 1, 1, 1), "link".into()));
         sides.press_cues.insert(key, (PressCue::new(node, 1), String::new()));
+        sides.route_sources.insert(key, (RouteSource { node, source: outlet }, String::new()));
         sides
             .paragraph_links
             .insert(key, (ParagraphLinks::new(node), "0:1:https://example.org/".into()));
+        sides.access_actions.insert(key, (AccessActions::new(node), node.to_string()));
         sides.text_selections.insert(key, (TextSelection::new(node, 1), String::new()));
         let mut ramp = GradientRamp { count: 2, ..Default::default() };
         ramp.stops[0] = GradientStop::new(0., 0xff000000);

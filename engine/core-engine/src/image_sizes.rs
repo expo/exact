@@ -186,6 +186,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(())
     }
 
+    /// Report what a web page in the current `iframe` did, as `frames::navigation` takes it.
+    #[cfg(feature = "document-reader")]
+    pub fn webview_told(
+        &mut self,
+        (session, target, resource, source): (u64, Target, u32, &str),
+        event: exact_plan::EventKind,
+        state: [bool; 3],
+        texts: [&str; 5],
+    ) -> Result<(), String> {
+        if self.webview_current(session, target, resource, source) {
+            let record = crate::input::frames::navigation(state, texts);
+            self.companion_event(target.node, event, Some(record))?;
+        }
+        Ok(())
+    }
+
     /// Report that the current document has ended its messages.
     #[cfg(feature = "document-reader")]
     pub fn webview_closed(
@@ -739,12 +755,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Verdict::Accepted
     }
 
-    /// A receipt can outlive a mount or a change of source at the same node.
+    /// A receipt can outlive a mount or a change of source at the same node. A failure
+    /// carries the reason that the image's `error` action gets.
     pub fn terminal_image_result(
         &mut self,
         image: &ImageNodeRow,
         generation: u32,
-        loaded: bool,
+        result: Result<(), &str>,
     ) -> Result<(), String> {
         let Some(row) = self.shown_row(image.node, generation) else {
             return Ok(());
@@ -756,14 +773,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         {
             return Ok(());
         }
-        if loaded {
-            self.companion_event(image.node, EventKind::Load, None)
-        } else {
-            self.companion_event(
+        match result {
+            Ok(()) => self.companion_event(image.node, EventKind::Load, None),
+            Err(reason) => self.companion_event(
                 image.node,
                 EventKind::Error,
-                Some(exact_plan::Value::str("error")),
-            )
+                Some(exact_plan::Value::str(reason)),
+            ),
         }
     }
 

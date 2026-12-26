@@ -363,6 +363,7 @@ pub(crate) fn check_component_expanded(
     let _ = infer_owned_state_initializers(c, &mut ct, types, owners);
     let derives = derives::Dependencies::new(c);
     let handlers = Handlers::new(c, expansion.expanded);
+    super::mutations::bind_replies(c, &mut ct, &handlers);
     let settle = |ct: &mut ComponentTypes, sink: &mut Sink| {
         for _ in 0..(c.states.len() + c.mutations.len() + 2) {
             derives.settle(c, ct, types);
@@ -1285,8 +1286,13 @@ pub(crate) fn initializer_scope(
         format!(
             "`{shown}` is a derive. {reads}. Make `{state}` a derive too, or start it from a value and write it in an action"
         )
-    } else if c.mutations.iter().any(|m| m.name == name) {
-        format!("`{shown}` is a mutation. {reads}. Write its answer into `{state}` from the mutation's `then` action")
+    } else if let Some(m) = c.mutations.iter().find(|m| m.name == name) {
+        let fix = if m.mode == contract_syntax::MutationMode::Parallel {
+            format!("Read `{shown}` in the view, or make `{state}` a derive")
+        } else {
+            format!("Write its answer into `{state}` from the mutation's `then` action")
+        };
+        format!("`{shown}` is a mutation. {reads}. {fix}")
     } else if c.actions.iter().any(|a| a.name == name) {
         format!("`{shown}` is an action. {reads}")
     } else if c.states[i].name == name {

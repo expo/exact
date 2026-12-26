@@ -50,6 +50,18 @@ pub fn request(mut args: impl Iterator<Item = OsString>) -> Result<Asked, String
     Ok((request, package))
 }
 
+/// Everything this program keeps for an app is under one folder.
+#[cfg(any(windows, feature = "script"))]
+pub(crate) fn folder(app: &App) -> Result<PathBuf, String> {
+    let data = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
+    let data = PathBuf::from(data);
+    if !data.is_absolute() {
+        return Err("LOCALAPPDATA is not a full path".into());
+    }
+    let space = if app.dev { "dev" } else { "apps" };
+    Ok(data.join("Exact").join(space).join(&app.id))
+}
+
 /// What the standard program gives a page: its pictures, its requests and what
 /// it keeps on this computer.
 #[derive(Default)]
@@ -67,7 +79,7 @@ pub struct Standard {
     #[cfg(feature = "standard")]
     pub place: Option<exact_windows::place::Read>,
     #[cfg(feature = "script")]
-    script: Option<exact_windows::Script>,
+    pub script: Option<exact_windows::Script<std::sync::Arc<exact_windows::AppFiles>>>,
     #[cfg(feature = "modules")]
     pub modules: Option<exact_windows::modules::Services>,
     #[cfg(feature = "web")]
@@ -107,15 +119,20 @@ impl Standard {
 }
 
 impl Calls for Standard {
-    #[cfg(feature = "modules")]
+    #[cfg(any(feature = "modules", feature = "script"))]
     fn cancellable() -> bool {
         true
     }
 
-    #[cfg(feature = "modules")]
+    #[cfg(any(feature = "modules", feature = "script"))]
     fn cancel(&mut self, key: u64) {
+        #[cfg(feature = "modules")]
         if let Some(modules) = &mut self.modules {
             modules.cancel(key);
+        }
+        #[cfg(feature = "script")]
+        if let Some(script) = &mut self.script {
+            script.cancel(key);
         }
     }
 
@@ -249,7 +266,8 @@ pub fn check_linked(
         #[cfg(feature = "script")]
         script: match exact_core_plan::has_app_sources(&plan) {
             true => {
-                let script = exact_windows::Script::verified(&plan, app.module.clone(), &[])?;
+                let script = exact_windows::Script::sending(&plan, app.module.clone())?;
+                exact_windows::Requests::keep(&script.files, folder(&app));
                 Some(script)
             }
             false => None,
@@ -277,7 +295,7 @@ fn web(
     Ok(std::sync::Arc::new(exact_windows::frames::Web {
         documents: documents.into_iter().filter_map(html).collect(),
         #[cfg(windows)]
-        folder: window::folder(app)?.join("webview"),
+        folder: folder(app)?.join("webview"),
         #[cfg(not(windows))]
         folder: Default::default(),
         inspect: app.dev,

@@ -45,6 +45,7 @@ plan_answers \
     --has-pan \
     --has-paragraphs \
     --has-player-events \
+    --has-popover-anchor \
     --has-popovers \
     --has-press-detail \
     --has-press-feedback \
@@ -54,6 +55,7 @@ plan_answers \
     --has-root-settings \
     --has-rounded-clips \
     --has-route-sheets \
+    --has-route-zoom \
     --has-routes \
     --has-scene-overflow \
     --has-scroll-snap \
@@ -62,6 +64,7 @@ plan_answers \
     --has-share \
     --has-sizing-titles \
     --has-slider \
+    "--has-sounds=$app_dir/app.json" \
     --has-status-bar-style \
     --has-text-box \
     --has-text-decoration \
@@ -121,6 +124,7 @@ read -r \
     has_pan \
     has_paragraphs \
     has_player_events \
+    has_popover_anchor \
     has_popovers \
     has_press_detail \
     has_press \
@@ -130,6 +134,7 @@ read -r \
     has_root_settings \
     has_rounded_clips \
     has_route_sheets \
+    has_route_zoom \
     has_routes \
     has_scene_overflow \
     has_scroll_snap \
@@ -138,6 +143,7 @@ read -r \
     has_share \
     has_sizing_titles \
     has_slider \
+    sound_session \
     has_status_bar \
     has_text_box \
     has_text_decoration \

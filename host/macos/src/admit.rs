@@ -9,7 +9,7 @@ use exact_apple_tool::build::{account_origin, clipboard::clipboard_writer, nativ
 use exact_apple_tool::{reject_if, selection};
 use exact_core_plan::AdmissionSite;
 use exact_plan::Plan;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Check the complete AppKit presentation, including uses outside the candidate subtree.
@@ -112,7 +112,7 @@ pub(super) fn plan_refusals(
     is_origin: bool,
 ) -> (Vec<MacosAdmissionRefusal>, bool) {
     use exact_apple_tool::admit::{
-        date_time_picker_supported, inactive_site, last_prop, DATE_TIME_REPAIR,
+        date_time_picker_supported, inactive_site, last_prop, unkept_step, DATE_TIME_REPAIR,
     };
     use exact_core_plan::native_tables::{literal_string, unsupported_field_type};
     use exact_scene::{Host, Role};
@@ -121,6 +121,15 @@ pub(super) fn plan_refusals(
     let mut refusals = std::collections::BTreeMap::new();
     for (i, node) in plan.nodes.iter().enumerate() {
         let id = exact_plan::NodesId(i as u32);
+        if let Some(step) = unkept_step(plan, &node).filter(|_| !inactive_site(plan, id)) {
+            let key = format!("host.macos.{}", step.key);
+            let entry = refusals.entry(key.clone());
+            let r = entry.or_insert_with(|| MacosAdmissionRefusal {
+                guidance: Some(step.repair.into()),
+                ..keyed(key, format!("AppKit {}", step.reason))
+            });
+            r.sites.insert(AdmissionSite::NodeBinding(id, step.binding));
+        }
         let mut refuse = |key: String, message: String, repair: &str| {
             if !inactive_site(plan, id) {
                 let entry = refusals.entry(key.clone());
@@ -140,6 +149,23 @@ pub(super) fn plan_refusals(
                 "handlers.event.dblclick".into(),
                 "AppKit cannot deliver a TapEvent to dblclick.".into(),
                 "Use press with MouseEvent.detail to detect a double click on macOS.",
+            );
+        }
+        // Other elements are native views, which keep the mouse to themselves.
+        let hears = [
+            NodeType::View,
+            NodeType::Pressable,
+            NodeType::Text,
+            NodeType::Image,
+            NodeType::Svg,
+        ];
+        if exact_core_plan::handles(plan, &node, exact_plan::EventKind::Dblclick)
+            && !hears.iter().any(|kind| *kind as u8 == node.node_type)
+        {
+            refuse(
+                "host.macos.dblclick-target".into(),
+                "AppKit does not send dblclick to this element.".into(),
+                "Put dblclick on a button, a box, a text, an image or an SVG.",
             );
         }
         if node.handlers.iter().any(|id| {
@@ -242,6 +268,12 @@ pub(super) fn plan_refusals(
             "Page zoom requires a standalone AppKit session with window commands",
         ));
     }
+    if is_origin && !plan.reveal_actions().is_empty() {
+        out.push(keyed(
+            "command.scrollIntoView.then",
+            "scrollIntoView with then= requires a standalone Mac app",
+        ));
+    }
     out.extend(refusals.into_values());
     if exact_core_plan::any_command(plan, |name, _| name == "fastSeek") {
         let refusal = if !exact_core_link::plan_uses_video(plan) {
@@ -251,6 +283,18 @@ pub(super) fn plan_refusals(
         };
         out.extend(refusal.map(|message| keyed("command.fastSeek", message)));
     }
+    if is_origin && exact_apple_stamp::classify::unlinked_video_events(plan).is_some() {
+        out.push(keyed(
+            "handlers.player-unlinked",
+            "Build a standalone Mac app to receive playback events from a video.",
+        ));
+    }
+    let shared = is_origin && exact_core_plan::native_tables::drives_picture(plan);
+    let picture = exact_apple_tool::admit::picture_refusal(plan).or(shared.then_some((
+        "command.requestPictureInPicture",
+        "Build a standalone Mac app to float a video above other apps.",
+    )));
+    out.extend(picture.map(|(key, message)| keyed(key, message)));
     if exact_core_plan::text_export_required(plan)
         && (!granted(app_dir, "fs.write doc:/").unwrap_or(false) || is_origin)
     {
@@ -389,6 +433,24 @@ fn macos_checker<'a>(
         }
         refusals.is_empty().then_some(()).ok_or(refusals)
     }
+}
+
+/// Refuse what the engine of the shared development host cannot run. That host boots any plan,
+/// so its window would stay empty.
+pub(super) fn development(plan: &Plan) -> AdmissionResult {
+    let (links, host) = contract::target_links("macos", plan);
+    let mut sites = BTreeMap::<_, BTreeSet<_>>::new();
+    let admission = links.admit_on(host, plan, |site, key| {
+        sites.entry(key.to_owned()).or_default().insert(site);
+    });
+    let mut gaps = exact_core_link::ProductGaps::default();
+    let supported = admission.and_then(|admission| {
+        let supported = exact_core_plan::require_supported::<{ u32::MAX }>(&admission);
+        let missing = admission.missing;
+        gaps.appkit = Some(Box::new(exact_core_link::AppkitGaps { missing, sites }));
+        supported
+    });
+    supported.map_err(|error| vec![link_refusal(error, gaps)])
 }
 
 pub(super) fn link_refusal(
