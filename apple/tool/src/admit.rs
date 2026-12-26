@@ -45,7 +45,8 @@ impl IosAdmissionRefusal {
     }
 }
 
-pub(crate) const STANDALONE_BUILD: &str = "From an Exact checkout, build a standalone app with `cargo run --locked -p exact-apple-tool -- build simulator --app <path/to/app.contract> development`.";
+pub(crate) const STANDALONE_BUILD: &str =
+    "On a Mac with an Exact checkout, `exact dev ios` builds that app and opens it.";
 
 const WRAP_HINT: &str = "Write a literal `overflow-wrap=\"anywhere\"` or `\"break-word\"` on the outermost `text` of the paragraph.";
 
@@ -652,6 +653,9 @@ pub fn check_ios_plan(
     if let Err(message) = manifest.admit_data_actor(standalone, true) {
         refusals.push(app_error(Some("dataActor".into()), message, None));
     }
+    if let Err(message) = manifest.native_streams(plan, standalone) {
+        refusals.push(app_error(Some("event_streams".into()), message, None));
+    }
     if let Err(message) = build::clipboard::select(plan, &manifest.json, standalone) {
         refusals.push(app_error(Some("command.copyText".into()), message, None));
     }
@@ -875,7 +879,7 @@ fn style_binding(plan: &Plan, site: u32, name: &str) -> Option<exact_plan::Bindi
 }
 
 /// Styles the prebuilt development host refuses. `exact check ios` warns about each
-/// one that a standalone app draws, before `exact dev ios` stops on it.
+/// one that a standalone app draws.
 pub fn development_styles(plan: &Plan, canvas: bool) -> Vec<(AdmissionSite, String)> {
     let refused = |tier2| selection::style_refusals_for_product(plan, tier2, canvas);
     // Only a standalone app without a canvas links the inline text renderer.

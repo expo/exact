@@ -644,7 +644,8 @@ pub(crate) fn script(
         && !module_url
         && !census.split_regions
         && !shapes.selected()
-        && page.drag_style.is_empty();
+        && page.drag_style.is_empty()
+        && !crate::projection::nodes::shows_several(plan);
     page.boot.early_actions = page.cold.actions();
     page.boot.early_choices = page.cold.picks.is_some();
     page.boot.queued = page.cold.queued || page.boot.early_choices;
