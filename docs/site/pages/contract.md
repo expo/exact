@@ -887,7 +887,7 @@ component App:
 A write can get no answer, for example without a connection. `failed(added)` is then true until the next send, and [the action in a mutation's `then`](#send-a-mutation) does not run. Show success only from a reply, and leave the button usable so that a person can send the write again.
 
 - A source's lines are `url` (with `{param}` for an argument), `method`, `header "Name" "value"`, `body json` (the parameters as one JSON object, without any that only a `header` names), `graphql "..."`, and `pointer "/data"` (a JSON Pointer to the part of the answer to read). The answer is read field by field, and the fields that the type does not name are ignored.
-- For an HTTP error like `{"error":"not_available"}`, add `refusal "error"` to the source. The first nonempty top-level string in `reason` or the named field supplies both `code` and `reason`. Exact checks `reason` first. An `api` can set a default for its sources. A source can replace it or clear it with `refusal none`.
+- For an HTTP error like `{"error":"not_available"}`, add `refusal "error"` to the source. For `{"error":{"code":"not_available"}}`, add the JSON Pointer `refusal "/error/code"`. The first nonempty string in the top-level `reason` or the declared field supplies both `code` and `reason`. Exact checks `reason` first. An `api` can set a default for its sources. A source can replace it or clear it with `refusal none`.
 - The origin of an absolute URL is the source's grant. A source declared in Contract needs no `app.ts`.
 - `contract vocab source` lists every line a source takes.
 
@@ -1442,6 +1442,8 @@ component App:
 
 `firstDayOfWeek` is the day that starts the person’s week, from 1 for Monday to 7 for Sunday, as in Temporal’s `dayOfWeek`. On iOS, macOS and Windows it follows the region and the person’s own choice in system settings. Android, Linux and the web follow `formatLocale` (7 in `en-US` and 1 in `de-DE`), and a browser that does not report week data gives 7. On Android 14 and later, `formatLocale` includes the person’s own choice.
 
+`direction` is `"rtl"` while the app shows a [strings table](#translated-text) of a language that reads right to left, and `"ltr"` otherwise. Rows and text alignment mirror without it. Read it for what the layout cannot turn, such as an arrow: `text (time.direction == "rtl" ? "←" : "→")`.
+
 ```contract
 component App:
   state now = 0
@@ -1542,7 +1544,7 @@ component App:
 
 When an action succeeds, a web page saves its last choice. The tab keeps its language when it reloads, whatever other tabs choose. A new tab starts in the language last chosen in this app. The document’s `lang` uses the matching table’s name even when the page has no live `t` calls. A page that ships without a script keeps the manifest language. A saved choice takes precedence over the browser language. If storage is blocked, the choice lasts until the page reloads. An empty string clears the choice and follows the browser again. If a table fails to load, choose the language again to retry.
 
-If the page reads `clock.resolvedLocale`, keep `resource clock = exactTime()` active. When all clocks are idle, the language switch waits for one to open.
+If the page reads `clock.resolvedLocale` or `clock.direction`, keep `resource clock = exactTime()` active. When all clocks are idle, the language switch waits for one to open.
 
 #### Plural forms
 

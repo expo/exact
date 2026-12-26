@@ -71,6 +71,8 @@ mod motion;
 pub mod native_session;
 pub mod native_views;
 mod sdui;
+mod surface;
+pub use surface::canvas_refusals;
 mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
@@ -481,6 +483,7 @@ fn build_at(
             || owner.route_bar
             || search
             || selection::uikit_navigation_chrome(&plan)
+            || selection::headers::presented(&plan)
             || hooks.native_tab_bar
             || (owner.enabled && owner.insets.routed);
         sources.swift(hooks.hrefs, "controls/LinkFeedbackControl");
@@ -521,7 +524,7 @@ fn build_at(
         own.config.share_html = commands.share_html;
         own.config.reveal_results = commands.reveal_results;
         hooks.field = commands.field;
-        keyboard_host = hooks.field || fold_env || hooks.native_views;
+        hooks.canvas_keyboard = canvas_config.is_some_and(|config| config.canvas_keyboard);
         own.config.field_length = (origin.is_none() || account) && enabled(selection::field_length);
         hooks.field_length = hooks.field && own.config.field_length;
         hooks.padded_fields = hooks.field && enabled(selection::field_insets);
@@ -641,10 +644,6 @@ fn build_at(
             || hooks.needs_native_hints(&plan)
             || own.config.hatches
             || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
-        // The native engine takes each header out of its page, and an observer selects it too.
-        flags.nav_chrome |=
-            (native_hints || own.config.geometry_observers) && selection::headers::presented(&plan);
-        native_hints |= flags.nav_chrome;
         sources.swift(flags.nav_chrome, "swift/Chrome");
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.shortcut_rows = !native_hints && shortcuts;
@@ -1071,6 +1070,12 @@ fn build_at(
         hooks.fields_acceptance =
             development && matches!(app, "apple-fields" | "phase-field-composition");
         sources.swift(hooks.field_keys, "keyboard/FieldKeys");
+        let key_canvas = canvas_config.is_some_and(|config| config.key_canvas);
+        // A development host for a canvas links the key route only for an app that hears keys.
+        let key_surface = hooks.field_keys && (key_canvas || enabled(selection::key_box));
+        sources.swift(key_surface, "keyboard/KeySurface");
+        sources.swift(key_canvas, "keyboard/KeyCanvas");
+        sources.focus(key_surface);
         sources.swift(hooks.hover, "swift/Hover");
         let character = reloadable || plan.names_character();
         swift_link::context_sources(&mut sources, &hooks, character, own.is_tier2());
@@ -1162,6 +1167,7 @@ fn build_at(
         };
         hooks.prepare_background(&identifier, &manifest, &plan, app_bytecode.as_deref())?;
         hooks.select_image_readers(&plan, reloadable);
+        keyboard_host = hooks.keyboard_host();
         hooks.select_editors(search && origin.is_none(), keyboard_host, &mut sources);
         let chrome = flags.nav_chrome;
         let menus = own.config.bar_menus && hooks.alerts;

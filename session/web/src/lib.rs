@@ -142,7 +142,7 @@ impl Web {
         helper: &Path,
         test: Option<Arc<AtomicBool>>,
     ) -> Result<Self, String> {
-        let sources = Sources::read(app)?;
+        let sources = Sources::read(app, Some("web"))?;
         let source = sources
             .text("app.contract")
             .ok_or("Read the launched source; restore app.contract")?;
@@ -1196,6 +1196,7 @@ impl Web {
             place,
             &self.design.source_overlays(),
             self.design.selected_design(),
+            Some("web"),
             None,
         );
         let edit = match edit {
