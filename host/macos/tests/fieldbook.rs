@@ -1009,6 +1009,31 @@ fn glass_link_covers_each_native_button_style_and_leaves_plain_boxes_alone() {
         ));
         check_accent(&links, accent, style);
     }
+    for (around, style, tints) in [
+        ("accent-color=\"#0b6b3a\"", "filled", true),
+        ("accent-color=\"#0b6b3a\"", "prominent-glass", true),
+        ("accent-color=\"#0b6b3a\"", "bordered", false),
+        ("gap=8", "filled", false),
+    ] {
+        let links = emit(&format!(
+            "component App:\n  view:\n    column {around}:\n      button \"Go\" buttonStyle=\"{style}\"\n"
+        ));
+        assert_eq!(
+            links.contains("ExactAccentColor"),
+            tints,
+            "{around} {style}"
+        );
+    }
+    for (direction, stacks) in [("column", true), ("row", false)] {
+        let links = emit(&format!(
+            "component App:\n  view:\n    button flex-direction=\"{direction}\":\n      text \"Good\"\n      text \"2 days\"\n"
+        ));
+        assert_eq!(
+            links.contains("cell.attributedTitle = lines"),
+            stacks,
+            "{direction}"
+        );
+    }
     let dialog = r#"component App:
   action show:
     showModal("sheet")

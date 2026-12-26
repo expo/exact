@@ -23,9 +23,9 @@ pub struct Packages {
     pub apple_sign_in: bool,
     /// The domain whose passkeys the app may use.
     pub passkey_domain: Option<String>,
-    /// Grants of iOS modules, some of which sign entitlements.
-    ios_grants: BTreeSet<String>,
-    icloud_container: Option<String>,
+    /// Grants of iOS modules, some of which sign entitlements, each with the iCloud
+    /// container that its line names.
+    ios_grants: BTreeMap<String, Option<String>>,
     pub(in crate::build) receipt: Option<Vec<u8>>,
     graph: super::sdk::Graph,
     lock: PathBuf,
@@ -327,7 +327,12 @@ fn resolve_packages(
         let access = provider.access;
         result.apple_sign_in |= access.names.iter().any(|name| name == APPLE_SIGN_IN);
         if target == Target::Ios {
-            result.ios_grants.extend(access.names.iter().cloned());
+            let container = |name: &String| access.container(name).map(str::to_owned);
+            let grants = access
+                .names
+                .iter()
+                .map(|name| (name.clone(), container(name)));
+            result.ios_grants.extend(grants);
         }
         result.temporary_files |= provider.temporary_files;
         result.picked_files |= provider.picked_files;
@@ -340,7 +345,6 @@ fn resolve_packages(
         result.entitlements.extend(access.entitlements);
         result.live_activities |= access.live_activities;
         result.passkey_domain = result.passkey_domain.or(access.passkey_domain);
-        result.icloud_container = result.icloud_container.or(access.icloud_container);
         result.callbacks.extend(access.schemes);
         let grants = access
             .names
@@ -661,8 +665,8 @@ impl Packages {
             account,
         );
         let development = sdk == SdkTarget::Simulator || development;
-        for name in &self.ios_grants {
-            entitlements.enable_device(name, self.icloud_container.as_deref(), development);
+        for (name, container) in &self.ios_grants {
+            entitlements.enable_device(name, container.as_deref(), development);
         }
         if self.apple_sign_in {
             entitlements.enable_apple_sign_in();

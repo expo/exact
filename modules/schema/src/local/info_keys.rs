@@ -26,6 +26,9 @@ pub fn info_keys(manifest: &Value, target: Target) -> Result<BTreeMap<String, Va
                  without null or control characters"
             ));
         }
+        if target == Target::Ios && root(key) == "NSUbiquitousContainers" {
+            apple::ubiquitous_containers(manifest, value)?;
+        }
     }
     Ok(keys.clone().into_iter().collect())
 }

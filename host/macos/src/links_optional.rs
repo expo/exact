@@ -990,6 +990,25 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
         @MainActor "macApplyButtonAccent(_ face: MacButtonFace, _ accent: Bool, _ disabled: Bool)" =>
             "face.applyAccent(accent, disabled: disabled)";
     }
+    let tint = button_face && selected.button_tint;
+    swift_sources!(swift; tint => [include_str!("../swift/ButtonTint.swift")]
+        else "@inline(__always) func tintMacButton(_: MacButtonFace, _: Snapshot, _: UInt32) {}\n");
+    // Without `accent-color` the scene header can lack the scopes that this reads.
+    swift_sources!(swift; tint && selected.scene_admission => [include_str!("../swift/ButtonAccentScopes.swift")]
+        else "@inline(__always) func retintMacButtons(_: SessionView, _: Snapshot, _: Revision) {}\n");
+    if !(tint && selected.scene_admission) {
+        let accent = if tint { "appAccent" } else { "nil" };
+        writeln!(swift, "@inline(__always) func macButtonAccent(_: Snapshot, _: UInt32) -> (light: UInt32, dark: UInt32)? {{ {accent} }}").unwrap();
+    }
+    swift_sources!(swift; button_face && selected.archive_plan.button_subtitles => [include_str!("../swift/ButtonSubtitle.swift")]
+        else r#"struct MacButtonStack {
+  var title: String { "" }
+  @inline(__always) init?(_: SessionView, _: Snapshot, _: UInt32, _: MacButtonFaceSpec?) { return nil }
+  @inline(__always) func show(_: MacButtonFace, _: Snapshot, _: inout MacUpdateFonts) {}
+}
+@inline(__always) func newMacButtonCell() -> NSButtonCell { NSButtonCell(textCell: "") }
+@inline(__always) func fitMacStack(_: NSButtonCell) -> Bool { false }
+"#);
     if selected.material && selected.native_hints {
         emit_materials(swift);
     } else {
