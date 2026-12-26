@@ -5825,6 +5825,7 @@ grow = [
   [9, "Move three groups out of files near the line limit. Three files stand within 21 lines of the 1,500 that a source file may have, so the next change to any of them would fail the gate."],
   [32, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
   [4, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
+  [2, "Compile the examples of every guide. The guide test now reads every page under `docs/site/pages`, so an example that stops compiling fails the gate."],
 ]
 
 [[piece]]
