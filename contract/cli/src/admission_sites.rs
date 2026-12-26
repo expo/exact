@@ -843,6 +843,7 @@ impl SourceMap {
                 && match name {
                     _ if clipboard => exact_core_plan::clipboard_command(plan, called),
                     "scrollBy.page" => called == "scrollBy" && arity == 2,
+                    "requestFullscreen.window" => called == "requestFullscreen" && arity == 0,
                     "openURL.reply" => called == "openURL" && arity == 2,
                     "setSelectionRange.direction" => called == "setSelectionRange" && arity == 4,
                     _ if host == "macos" && AppKit.is_text_export(plan, called, arity) => {

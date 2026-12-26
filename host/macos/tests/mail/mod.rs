@@ -383,6 +383,19 @@ fn list_windows_on_main() {
 }
 
 #[test]
+#[ignore = "builds a window that stands in for AppKit's full screen, with direct and worker sessions"]
+fn seeded_the_window_enters_and_leaves_full_screen() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Screen",
+            include_str!("screen.contract"),
+            include_str!("ScreenWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "returns from a native dialog without the route sheet implementation"]
 fn fullscreen_dialog_on_main() {
     exercise_list_fixture(
@@ -440,12 +453,16 @@ fn search_menu_behind_a_sheet() {
 }
 
 fn exercise_search(worker: bool) {
-    exercise_list_fixture(
-        worker,
-        "Search",
-        include_str!("search.contract"),
-        include_str!("SearchWindow.swift"),
-    );
+    let window = include_str!("SearchWindow.swift");
+    exercise_list_fixture(worker, "Search", &search_fixture(), window);
+}
+
+/// The fixture builds for iOS too, whose header cannot show an unavailable scope.
+fn search_fixture() -> String {
+    let option = r#"option "All Collections" value="all""#;
+    let source = include_str!("search.contract");
+    assert!(source.contains(option));
+    source.replace(option, &format!("{option} disabled=indexing"))
 }
 
 #[test]
@@ -619,7 +636,7 @@ component App
 #[test]
 #[ignore = "checks region-only style reads in a split window"]
 fn header_search_regions() {
-    let source = include_str!("search.contract")
+    let source = search_fixture()
         .replace(
             "var(--exact-safe-area-inset-left)",
             "var(--exact-layout-margins-inset-left, 9px)",

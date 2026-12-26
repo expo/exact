@@ -30,6 +30,7 @@ plan_answers \
     --has-head \
     --has-hit-slop \
     --has-hrefs \
+    --has-image-blur \
     --has-image-events \
     --has-image-sizes \
     --has-images \
@@ -110,6 +111,7 @@ read -r \
     has_head \
     has_hit_slop \
     has_hrefs \
+    has_image_blur \
     has_image_events \
     has_image_sizes \
     has_images \

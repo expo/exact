@@ -37,6 +37,8 @@ pub(crate) struct Selection {
     pub(crate) focus: bool,
     select_text: bool,
     request_fullscreen: bool,
+    /// `requestFullscreen()` without an element, which takes the whole page.
+    page_fullscreen: bool,
     exit_fullscreen: bool,
     reveal: bool,
     pub(crate) seek: bool,
@@ -386,7 +388,9 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.dialog |=
                         !plan.facts.mounted_refs && matches!(name, "showModal" | "close");
                     seen.close_dialog |= name == "close";
-                    seen.request_fullscreen |= name == "requestFullscreen";
+                    let element = instruction.args[1] != 0;
+                    seen.request_fullscreen |= name == "requestFullscreen" && element;
+                    seen.page_fullscreen |= name == "requestFullscreen" && !element;
                     seen.exit_fullscreen |= name == "exitFullscreen";
                     seen.reveal |= name == "scrollIntoView";
                     seen.scrolls |=
@@ -749,6 +753,7 @@ pub(crate) fn lower(
             }
             return Ok(format!("browserCommands.push([{name}ById,{id},{key}]);"));
         }
+        ("requestFullscreen", []) => return Ok("browserCommands.push([enterFullscreen]);".into()),
         ("exitFullscreen", []) => return Ok("browserCommands.push([leaveFullscreen]);".into()),
         ("setRootFontSize", [value]) => {
             return Ok(format!("browserCommands.push([setRootFontSize,{value}]);"));
@@ -838,6 +843,7 @@ impl Selection {
             || self.scrolls_window
             || self.blur
             || self.picture
+            || self.page_fullscreen
             || self.exit_fullscreen
             || self.outbound
             || self.copy_text
@@ -1108,9 +1114,13 @@ pub(crate) fn wire(
     }
     script.push_if(selection.copy_text, include_str!("copy-text.js"));
     script.push_if(
-        selection.exit_fullscreen,
-        include_str!("exit-fullscreen.js"),
+        selection.page_fullscreen,
+        include_str!("page-fullscreen.js"),
     );
+    if selection.exit_fullscreen {
+        let leave = include_str!("exit-fullscreen.js");
+        script.push_str(&select_template(leave, "page", selection.page_fullscreen));
+    }
     if plan.facts.route_options.client_shell
         && plan
             .view_handlers()

@@ -177,3 +177,45 @@ fn a_role_needs_the_bar_that_routes_bring() {
     assert!(error.contains("`routes`"), "{error}");
     contract::compile(&one.replace(r#"-exact-button-role="close""#, r#""Close""#)).unwrap();
 }
+
+/// A stack that the app walks itself, whose routes name no component and no presentation, has
+/// the bar too. The role and `requires="navigation-bar"` ask for the same bar.
+#[test]
+fn a_role_and_a_required_bar_take_the_same_routes() {
+    let editor = r#"routes nav:
+  home "/"
+  notfound render=build
+component App:
+  state editing = true
+  action finish:
+    editing = false
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            text "Editor" role="heading" aria-level=2
+            button press=finish aria-label="Done" -exact-button-role="confirm"
+          text (editing ? "Editing" : "Saved")
+"#;
+    let requires = |source: &str| source.replace("header:", r#"header requires="navigation-bar":"#);
+    let plan = contract::compile(editor).unwrap();
+    assert!(plan.router.is_some());
+    assert_eq!(
+        plan.encode(),
+        contract::compile(&requires(editor)).unwrap().encode()
+    );
+
+    let start = editor.find("component App").unwrap();
+    let unrouted = editor[start..]
+        .replace("`${top(nav).id}`", "\"home\"")
+        .replace("for e in stack(nav) key=e.id", "if true")
+        .replace("`${e.id}`", "\"home\"");
+    let required =
+        requires(&unrouted).replace(r#"-exact-button-role="confirm""#, "width=44 height=44");
+    for source in [&unrouted, &requires(&unrouted), &required] {
+        let error = contract::compile(source).unwrap_err();
+        assert_eq!(error.id, "lower-route-bar", "{error}");
+        assert!(error.message.contains("declares no `routes`"), "{error}");
+    }
+}

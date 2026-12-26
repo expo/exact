@@ -951,7 +951,7 @@ fn check_grant(
 ) {
     match grant {
         GrantSpec::Capability { name } => {
-            if !has_grant(manifest, name) {
+            if !exact_module_schema::local::approves(manifest, name) {
                 issues.named(
                     "manifest-grant-missing",
                     "/grants/-",
