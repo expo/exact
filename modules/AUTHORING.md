@@ -3070,15 +3070,20 @@ For a protected device, use the bare grant in both `module.contract` and
 | `device.calendar-write-only` | `NSCalendarsWriteOnlyAccessUsageDescription` | iOS, macOS |
 | `device.local-network` | `NSLocalNetworkUsageDescription` | iOS, macOS |
 | `device.photos` | `NSPhotoLibraryUsageDescription` | iOS, macOS |
-| `device.photos-add` | `NSPhotoLibraryAddUsageDescription` | iOS |
-| `device.health-read` | `NSHealthShareUsageDescription` | iOS |
-| `device.health-write` | `NSHealthUpdateUsageDescription` | iOS |
-| `device.tracking` | `NSUserTrackingUsageDescription` | iOS |
+| `device.photos-add` | `NSPhotoLibraryAddUsageDescription` | iOS, macOS (optional) |
+| `device.health-read` | `NSHealthShareUsageDescription` | iOS, macOS (optional) |
+| `device.health-write` | `NSHealthUpdateUsageDescription` | iOS, macOS (optional) |
+| `device.motion` | [`NSMotionUsageDescription`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsmotionusagedescription) (optional) | iOS, macOS |
+| `device.tracking` | `NSUserTrackingUsageDescription`, and [`NSUserTrackingMarkdownUsageDescription`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsusertrackingmarkdownusagedescription) (optional) | iOS |
+| `geolocation` | `NSLocationUsageDescription` (optional) | macOS |
 | `local-auth` | [`NSFaceIDUsageDescription`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsfaceidusagedescription) | iOS |
 
-The builder writes the text to `Info.plist`. A signed Mac app also gets the
-entitlement for the device: Bluetooth, calendars, contacts, photos, camera or
-microphone. A grant does not ask the person. Your provider does, through the
+The builder writes the text to `Info.plist`. It refuses to build without one,
+unless the table says optional. Give an optional text if the provider uses an
+API that asks for it: step counts need the motion text, for example, and the
+accelerometer does not. A signed Mac app also gets the entitlement for the
+device: Bluetooth, calendars, contacts, photos, camera, microphone or location.
+A grant does not ask the person. Your provider does, through the
 platform's own API.
 
 Use `device.photos-add` alone to save photos without requesting library
@@ -3128,7 +3133,8 @@ cannot require these grants. On Android, declare
 in the module's `android/AndroidManifest.xml` and approve them in
 `android.permissions`.
 
-Changing a selected purpose requires a new native release.
+Changing a selected purpose requires a new native release. An update that only
+changes an optional text is accepted, but the installed app keeps its old one.
 
 If an SDK asks for another `Info.plist` key,
 [set it in `app.json`](https://github.com/expo/exact/blob/main/docs/site/pages/platforms/ios.md#set-a-key-that-an-sdk-asks-for).

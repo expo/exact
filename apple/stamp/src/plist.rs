@@ -626,6 +626,20 @@ impl XmlPlist {
 }
 
 /// Append the literal keys of app.json to a property list dictionary.
+/// Write the exceptions of `appTransportSecurity`, if the app sets any.
+pub fn write_transport_security(xml: &mut String, local: bool, arbitrary: bool) {
+    // The system ignores NSAllowsArbitraryLoads when NSAllowsLocalNetworking is present.
+    let key = match (arbitrary, local) {
+        (true, _) => "NSAllowsArbitraryLoads",
+        (_, true) => "NSAllowsLocalNetworking",
+        _ => return,
+    };
+    let _ = write!(
+        xml,
+        "<key>NSAppTransportSecurity</key><dict><key>{key}</key><true/></dict>"
+    );
+}
+
 pub fn write_info_keys(xml: &mut String, keys: &BTreeMap<String, Value>) {
     fn write_value(xml: &mut String, value: &Value) {
         let _ = match value {
@@ -793,16 +807,11 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
         w.strings(&opts.icon_files);
         w.0.push_str("</array></dict></dict>\n");
     }
-    if opts.allows_local_networking || opts.allows_arbitrary_loads {
-        w.0.push_str("<key>NSAppTransportSecurity</key><dict>");
-        // iOS ignores NSAllowsArbitraryLoads when NSAllowsLocalNetworking is present.
-        if opts.allows_arbitrary_loads {
-            w.bool_entry("NSAllowsArbitraryLoads", true);
-        } else {
-            w.bool_entry("NSAllowsLocalNetworking", true);
-        }
-        w.0.push_str("</dict>");
-    }
+    write_transport_security(
+        &mut w.0,
+        opts.allows_local_networking,
+        opts.allows_arbitrary_loads,
+    );
     let local_network = "NSLocalNetworkUsageDescription";
     // A module's own purpose replaces the one for the app's requests.
     if let Some(desc) = (opts.local_network_usage.as_ref())

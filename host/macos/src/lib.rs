@@ -146,6 +146,11 @@ pub struct MacosAppConfig {
     /// In a mixed app only these calls run in the native store.
     #[serde(default)]
     pub store_sources: Vec<String>,
+    /// The exceptions in `host.macos.appTransportSecurity`.
+    #[serde(default)]
+    pub allows_local_networking: bool,
+    #[serde(default)]
+    pub allows_arbitrary_loads: bool,
     /// Literal keys from `host.macos.infoPlist`.
     #[serde(default)]
     pub info_keys: BTreeMap<String, serde_json::Value>,
@@ -274,6 +279,14 @@ impl MacosAppConfig {
             ("/workerEngine", &mut config.worker_engine),
             ("/store", &mut config.store),
             ("/mcpRelay", &mut config.mcp_relay),
+            (
+                "/appTransportSecurity/allowsLocalNetworking",
+                &mut config.allows_local_networking,
+            ),
+            (
+                "/appTransportSecurity/allowsArbitraryLoads",
+                &mut config.allows_arbitrary_loads,
+            ),
             ("/window/hiddenTitle", &mut config.window.hidden_title),
             ("/window/keepRunning", &mut config.window.keep_running),
             ("/window/compactToolbar", &mut config.window.compact_toolbar),
@@ -329,6 +342,8 @@ impl MacosAppConfig {
             mcp_relay: false,
             rust_package: None,
             store_sources: Vec::new(),
+            allows_local_networking: false,
+            allows_arbitrary_loads: false,
             info_keys: BTreeMap::new(),
             launch: Vec::new(),
             tooltip_delays: [None; 2],

@@ -2030,7 +2030,7 @@
             },
             "infoPlist": {
               "type": "object",
-              "description": "Literal Info.plist keys, such as the ones a native SDK asks for. A key that Exact writes itself is refused with the setting to use.",
+              "description": "Literal Info.plist keys, such as the ones a native SDK asks for. A key that a setting or a grant decides is refused with its name.",
               "x-ios-impact": "stamp-plist"
             },
             "entitlements": {
@@ -2048,7 +2048,16 @@
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "infoPlist": {
               "type": "object",
-              "description": "Literal Info.plist keys, such as the ones a native SDK asks for. A key that Exact writes itself is refused with the setting to use."
+              "description": "Literal Info.plist keys, such as the ones a native SDK asks for. A key that a setting or a grant decides is refused with its name."
+            },
+            "appTransportSecurity": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "allowsArbitraryLoads": { "type": "boolean" },
+                "allowsLocalNetworking": { "type": "boolean" }
+              },
+              "description": "Typed NSAppTransportSecurity settings."
             },
             "resources": {
               "description": "Copy app-relative files or directories under Resources/. A signed direct release can also place one self-contained arm64 macOS executable at Helpers/<name>.",

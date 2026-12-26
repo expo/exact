@@ -296,7 +296,8 @@ fn seeded_an_app_sets_only_the_keys_that_the_mac_build_does_not_write() {
             "app": {"id": "com.example.shop", "name": "Shop"}, "lang": "de",
             "protocol_handlers": [{"protocol": "shop", "url": "/open?u=%s"}],
             "host": {"macos": {
-                "activationPolicy": "accessory", "infoPlist": keys, "workspace": {
+                "activationPolicy": "accessory", "infoPlist": keys,
+                "appTransportSecurity": {"allowsLocalNetworking": true}, "workspace": {
                     "panes": ["a", "b"], "dividers": ["c"], "rows": "d",
                     "documentField": "e", "documentTitle": "f"
                 },
@@ -326,6 +327,8 @@ fn seeded_an_app_sets_only_the_keys_that_the_mac_build_does_not_write() {
     for (key, value) in keys.as_object().unwrap() {
         assert_eq!(written.get(key), Some(value));
     }
+    let local = serde_json::json!({"NSAllowsLocalNetworking": true});
+    assert_eq!(written["NSAppTransportSecurity"], local);
     assert!(written.len() > 18, "{written:?}");
     for key in written.keys().filter(|key| keys.get(key).is_none()) {
         let error = app(serde_json::json!({(key.clone()): "x"})).err();

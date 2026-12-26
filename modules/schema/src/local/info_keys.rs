@@ -2,8 +2,8 @@
 use super::*;
 use exact_plan_analysis::device::DEVICES;
 
-/// The keys in `host.ios.infoPlist` or `host.macos.infoPlist`. A key that the build
-/// writes itself is refused with the setting that decides it.
+/// The keys in `host.ios.infoPlist` or `host.macos.infoPlist`. A key that a setting or
+/// a grant of Exact decides is refused with its name.
 pub fn info_keys(manifest: &Value, target: Target) -> Result<BTreeMap<String, Value>, String> {
     let host = if target == Target::Ios {
         "ios"
@@ -17,9 +17,7 @@ pub fn info_keys(manifest: &Value, target: Target) -> Result<BTreeMap<String, Va
         _ => return Err(format!("{field} must be an object of Info.plist keys")),
     };
     for (key, value) in keys {
-        // The system also reads `key~ipad` and `key-iphoneos`, in place of `key`.
-        let base = key.split(['~', '-']).next().unwrap_or(key);
-        if let Some(setting) = owner(base, target) {
+        if let Some(setting) = owner(root(key), target) {
             return Err(format!("Remove {key} from {field}. {setting}"));
         }
         if key.is_empty() || !plain(key) || !representable(value) {
@@ -30,6 +28,16 @@ pub fn info_keys(manifest: &Value, target: Target) -> Result<BTreeMap<String, Va
         }
     }
     Ok(keys.clone().into_iter().collect())
+}
+
+/// The key without its variant. In place of `key`, the system reads
+/// `key-<platform>~<device>`, where either part can be missing.
+fn root(key: &str) -> &str {
+    let name = key.split('~').next().unwrap_or(key);
+    ["-iphoneos", "-macos", "-macosx"]
+        .iter()
+        .find_map(|platform| name.strip_suffix(platform))
+        .unwrap_or(name)
 }
 
 /// The characters that XML 1.0 admits (section 2.2).
@@ -49,7 +57,7 @@ fn representable(value: &Value) -> bool {
     }
 }
 
-/// What to do instead, for a key that the build of this host writes.
+/// What to do instead, for a key that Exact decides on this host.
 fn owner(key: &str, target: Target) -> Option<String> {
     let ios = target == Target::Ios;
     for line in SETTINGS.lines() {
@@ -63,13 +71,19 @@ fn owner(key: &str, target: Target) -> Option<String> {
         let start = name.strip_suffix('*');
         if written && start.map_or(key == name, |start| key.starts_with(start)) {
             return Some(match words.next() {
+                Some("-") => format!(
+                    "It has no effect in an app's Info.plist on {}.",
+                    if ios { "iOS" } else { "macOS" }
+                ),
                 Some(setting) => format!("Set {setting} instead."),
                 None => "Exact writes it.".into(),
             });
         }
     }
-    if apple::usage_keys(target).any(|usage| usage == key) {
-        return Some(format!("Write the text in apple.permissions.{key}."));
+    if let Some(grant) = apple::usage_grant(key, target) {
+        return Some(format!(
+            "Grant {grant} and write the text in apple.permissions.{key}."
+        ));
     }
     // Location grants write no flag for a module.
     let mut flagged = DEVICES
@@ -81,10 +95,12 @@ fn owner(key: &str, target: Target) -> Option<String> {
     None
 }
 
-/// A key, the hosts whose build writes it, and the setting that decides it if there is one.
+/// A key, the hosts that refuse it, and the setting that decides it. Without a setting the
+/// build writes the key itself. A `-` marks a key that the app's own bundle has no use for.
 const SETTINGS: &str = "\
 ATSApplicationFontsPath macos
 BGTaskSchedulerPermittedIdentifiers ios background_tasks
+BGTaskSchedulerPermittedIdentifiers macos -
 CADisableMinimumFrameDurationOnPhone ios host.ios.gameMode
 CFBundleDevelopmentRegion macos lang
 CFBundleDisplayName both app.name
@@ -106,19 +122,24 @@ Exact* both
 INAlternativeAppNames ios host.ios.alternativeNames
 LSApplicationCategoryType ios categories
 LSApplicationQueriesSchemes ios open_url.schemes
+LSApplicationQueriesSchemes macos -
 LSMinimumSystemVersion macos host.macos.minimumOS
 LSRequiresIPhoneOS ios
 LSSupportsGameMode ios host.ios.gameMode
 LSUIElement macos host.macos.activationPolicy
 MinimumOSVersion ios host.ios.minimumOS
+NSAppClip both -
 NSAppTransportSecurity ios host.ios.appTransportSecurity
+NSAppTransportSecurity macos host.macos.appTransportSecurity
 NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac macos
+NSExtension both -
 NSHighResolutionCapable macos
 NSLocationAlways* ios apple.permissions.NSLocationWhenInUseUsageDescription
 NSPrincipalClass macos
 UIAppFonts ios
 UIApplicationSceneManifest ios
 UIBackgroundModes ios host.ios.backgroundModes or a grant such as device.bluetooth-background
+UIBackgroundModes macos -
 UIDeviceFamily ios host.ios.deviceFamily
 UILaunchScreen ios background_color
 UIStatusBarHidden ios host.ios.statusBarHidden

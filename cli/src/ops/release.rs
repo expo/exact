@@ -20,7 +20,7 @@ pub use store::publish;
 use super::check_admit::{self as admit, check_source_fix, source_finding};
 use exact_apple_stamp::classify::{classify_with_manifest, ClassifyRequest, DevelopmentHost};
 use exact_apple_stamp::host_manifest::{HostPackManifest, HostPartPin, HOST_MANIFEST_REL_PATH};
-use exact_apple_stamp::plist::BundleOverrides;
+use exact_apple_stamp::plist::{self, info_keys, BundleOverrides};
 use exact_apple_stamp::stamp::{
     assemble, ArchiveBundle, LinkModules, PrepareSigner, StampRequest, Tools,
 };
@@ -303,6 +303,7 @@ fn build_ios(
                 "native_reasons": classification.native_reasons,
                 "grants": classification.grants,
                 "entitlements": classification.entitlements,
+                "info_plist": info_keys(&manifest.json, plist::Target::Ios).unwrap_or_default(),
                 "privacy_manifest": classification.privacy_manifest,
                 "symbol_archive": classification.symbol_archive,
             }),
