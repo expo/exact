@@ -183,7 +183,7 @@ function writeRecord(fields/*retry-stamp{*/,arrived/*}else{*//*}retry-stamp*//*c
     catch(error){if(!arrived)throw error;console.error(error);/*}else{*//*}retry-stamp*/}finally{writing=false;}
   /*retry-stamp{*/}/*}else{*//*}retry-stamp*/
 }
-/*startup{*/let routeScope;const routeAddress=/*embed{*/routeEmbedAddress/*}else{*/()=>location.pathname+location.search/*}embed*/;/*}else{*/const start=current(),routeScope=start.scope||scopeKey+crypto.randomUUID(),routeAddress=/*embed{*/routeEmbedAddress/*}else{*/()=>location.pathname+location.search/*}embed*/;/*}startup*/
+/*startup{*/let routeScope;const routeAddress=/*embed{*/routeEmbedAddress/*}else{*/()=>location.pathname+location.search/*}embed*/;/*}else{*/const start=current(),routeScope=start.scope||scopeKey+Math.random(),routeAddress=/*embed{*/routeEmbedAddress/*}else{*/()=>location.pathname+location.search/*}embed*/;/*}startup*/
 /*stack-hash{*/function routeReadHash(){/*own-hash*/
   const entry=routeTop();
   if(entry[5]!==location.hash.slice(1))nav=routeMove('go',nav,entry[2]+location.hash);
@@ -211,7 +211,7 @@ function writeRecord(fields/*retry-stamp{*/,arrived/*}else{*//*}retry-stamp*//*c
   }/*}else{*//*}owner-kept*/
   /*development{*/routeRetire(nav);
   /*}else{*//*}development*/}
-/*startup{*/function routeOpen(){const start=current();routeScope=start.scope||scopeKey+crypto.randomUUID();/*}else{*//*}startup*/try{
+/*startup{*/function routeOpen(){const start=current();routeScope=start.scope||scopeKey+Math.random();/*}else{*//*}startup*/try{
   /*continuation{*/const captured=start===regionState.depart?.record;
   if(captured)start.router={...start.router};
   /*}else{*//*}continuation*/const d=routeURL(/*continuation{*/regionState.entry||location.pathname+location.search/*}else{*/routeAddress()/*}continuation*/,true),router=start.router;

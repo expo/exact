@@ -31,11 +31,6 @@ func refreshTextSelection(_ host: SessionView) {
   SelectionInput.active(host)?.reconcile()
 }
 
-private final class SelectionToken {
-  static let owner = SelectionToken()
-  static let current = SelectionToken()
-}
-
 private final class SelectionPosition: UITextPosition {
   let index: Int
   init(_ index: Int) { self.index = index }
@@ -108,21 +103,20 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
   private lazy var touch = UITextInteraction(for: .nonEditable)
   private lazy var outside = UITapGestureRecognizer(target: self, action: #selector(tap(_:)))
 
-  private static func key(_ token: SelectionToken) -> UnsafeRawPointer {
-    UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
-  }
+  private static let owner = unsafeBitCast(SelectionInput.self, to: UnsafeRawPointer.self)
+  private static let current = unsafeBitCast(SelectionPart.self, to: UnsafeRawPointer.self)
   static func on(_ view: UIView) -> SelectionInput? {
-    objc_getAssociatedObject(view, key(.owner)) as? SelectionInput
+    objc_getAssociatedObject(view, owner) as? SelectionInput
   }
   static func active(_ host: SessionView) -> SelectionInput? {
-    objc_getAssociatedObject(host, key(.current)) as? SelectionInput
+    objc_getAssociatedObject(host, current) as? SelectionInput
   }
   func bind(_ surface: SelectionInput?, to view: UIView) {
-    objc_setAssociatedObject(view, Self.key(.owner), surface, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    objc_setAssociatedObject(view, Self.owner, surface, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
   private func activate(_ host: SessionView) {
     if let previous = Self.active(host), previous !== self { previous.clear() }
-    objc_setAssociatedObject(host, Self.key(.current), self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    objc_setAssociatedObject(host, Self.current, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     if outside.view == nil {
       outside.cancelsTouchesInView = false
       host.addGestureRecognizer(outside)
@@ -238,7 +232,7 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
 
   func clear() {
     if let host, Self.active(host) === self {
-      objc_setAssociatedObject(host, Self.key(.current), nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      objc_setAssociatedObject(host, Self.current, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
     outside.view?.removeGestureRecognizer(outside)
     if selection != nil { setSelection(nil) }
@@ -372,11 +366,11 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
     return part.layout(label).direction(index)
   }
   func setBaseWritingDirection(_ writingDirection: NSWritingDirection, for range: UITextRange) {}
-  private func firstFragment(_ range: UITextRange, in clip: CGRect) -> CGRect? {
+  func firstRect(for range: UITextRange) -> CGRect {
     let span = self.range(range)
     for part in parts where part.start < NSMaxRange(span) && span.location < part.end {
       guard let label = part.label else { continue }
-      let visible = label.convert(clip, from: self).intersection(label.bounds)
+      let visible = label.convert(bounds, from: self).intersection(label.bounds)
       if visible.isEmpty { continue }
       let local = part.intersection(span)
       if local.length > 0, let first = part.layout(label).rectangles(local, firstIn: visible).first
@@ -384,10 +378,7 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
         return label.convert(first, to: self)
       }
     }
-    return nil
-  }
-  func firstRect(for range: UITextRange) -> CGRect {
-    firstFragment(range, in: bounds) ?? caretRect(for: range.start)
+    return caretRect(for: range.start)
   }
   func caretRect(for position: UITextPosition) -> CGRect {
     guard let (part, label, index) = paragraph(position) else { return .zero }

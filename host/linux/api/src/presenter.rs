@@ -82,6 +82,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if context_menus(plan) {
         protocol.push_str("-context");
     }
+    if super::motion::used(plan) {
+        protocol.push_str("-moves");
+    }
     protocol
 }
 

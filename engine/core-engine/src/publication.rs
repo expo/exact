@@ -95,6 +95,8 @@ pub(super) struct Sites<const SELECT: u32> {
     pub selectable_paragraphs: bool,
     #[cfg(not(exact_core_no_std))]
     pub focus_bubbles: bool,
+    #[cfg(not(exact_core_no_std))]
+    pub moves: bool,
     #[cfg(exact_native)]
     pub hover: bool,
     #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]

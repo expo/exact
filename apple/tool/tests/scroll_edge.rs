@@ -802,6 +802,7 @@ fn compile_real_session_probe(dir: &Path, name: &str, host_swift: &Path) -> Path
         root().join("apple/swift/Reports.swift"),
         root().join("apple/swift/FieldCommands.swift"),
         root().join("apple/swift/Reveal.swift"),
+        root().join("apple/reveal/RevealOffset.swift"),
         root().join("apple/swift/RowRecycle.swift"),
         host_swift.to_path_buf(),
         harness_swift,

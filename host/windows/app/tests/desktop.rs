@@ -24,6 +24,9 @@ mod isolated;
 #[path = "../../tests/desktop/process.rs"]
 mod process;
 #[cfg(feature = "standard")]
+#[path = "support/screen.rs"]
+mod screen;
+#[cfg(feature = "standard")]
 #[path = "support/taskbar.rs"]
 mod taskbar;
 #[cfg(feature = "standard")]

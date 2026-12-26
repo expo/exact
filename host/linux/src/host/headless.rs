@@ -192,17 +192,12 @@ impl Session {
         self.render()
     }
 
-    fn displayed(&self, node: u32) -> bool {
-        let scene = self.host.snapshot();
-        !std::iter::successors(Some(node), |&n| scene.parent(n)).any(|n| scene.display_none(n))
-    }
-
     fn sources(&self) -> impl Iterator<Item = &str> {
-        self.host
-            .companion
-            .nodes
-            .iter()
-            .filter_map(|(&id, m)| m.image_source.as_deref().filter(|_| self.displayed(id)))
+        self.host.companion.nodes.iter().filter_map(|(&id, m)| {
+            m.image_source
+                .as_deref()
+                .filter(|_| self.host.displayed(id))
+        })
     }
 
     fn validate_frame(&self) -> Result<(), String> {
@@ -217,7 +212,7 @@ impl Session {
         }
         let text = self.host.snapshot().rows::<exact_scene::Text>();
         for (row, label) in text.values() {
-            if !self.displayed(row.node) {
+            if !self.host.displayed(row.node) {
                 continue;
             }
             let meta = self.host.companion.node(row.node);

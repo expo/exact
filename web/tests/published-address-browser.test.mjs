@@ -250,6 +250,122 @@ component App:
   expect(await page.evaluate(() => [location.search, history.state])).toEqual(['', {kept: 1}]);
 }), 120000);
 
+// A browser leaves `crypto.randomUUID`, Web Locks and other APIs out of a page that came over plain
+// HTTP from another machine. A loopback address is exempt, so these pages use an address reserved for examples.
+const lan = 'http://192.0.2.20:3000';
+const answered = `source greeting() -> string:
+  url "https://words.example/greeting"
+`;
+const shown = `      if pending(words):
+        text "Loading"
+      else:
+        text words testId="words"
+`;
+const paged = (declared, body, render) => `routes nav:
+  home "/" render=build
+  second "/second" render=${render}
+component App:
+  state count = 0
+${declared}  action next:
+    count = count + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+${body}      button "Next" press=next
+      text \`\${count}\` testId="count"
+      if top(nav).name == "home":
+        h1 "Home"
+        link "Second" href="/second"
+${prose}
+      if top(nav).name == "second":
+        h1 "Second"
+        link "Home" href="/"
+${prose}
+`;
+const plain = {
+  resource: `${answered}component App:
+  resource words = greeting()
+  view:
+    column:
+${shown}`,
+  action: `${answered}component App:
+  state count = 0
+  resource words = greeting()
+  action next:
+    count = count + 1
+  view:
+    column:
+${shown}      button "Next" press=next
+      text \`\${count}\` testId="count"
+`,
+  routes: answered + paged('  resource words = greeting()\n', shown, 'build'),
+  deferred: paged('', '', 'build'),
+  split: paged('', '', 'request'),
+};
+// Without a resource, a release page loads its router with the first link, in one of two ways.
+// Its files hold this text.
+const late = {deferred: 'regionNavPath=', split: 'function regionCapture('};
+for (const engine of ['chromium', 'firefox', ...(process.platform === 'darwin' ? ['webkit'] : [])])
+  test(`${engine}: a page opens over plain HTTP from another machine`, async () => {
+    const browser = await suiteBrowser(engine);
+    try {
+      for (const [name, source] of Object.entries(plain)) for (const flags of late[name] ? [[]] : [[], ['--dev']]) {
+        const {site} = publish(`plain-http-${name}`, source, ...flags);
+        const page = await browser.newPage(), errors = [], what = [name, ...flags].join(' ');
+        if (late[name]) expect((await Promise.all([...new Bun.Glob('**/*.{html,js}').scanSync(site)]
+          .map(file => Bun.file(join(site, file)).text()))).join('')).toContain(late[name]);
+        page.setDefaultTimeout(5000);
+        page.on('pageerror', error => errors.push(error.message));
+        await page.route('https://words.example/greeting', route =>
+          route.fulfill({json: 'Hello', headers: {'access-control-allow-origin': '*'}}));
+        await page.route(lan + '/**', route => {
+          const {pathname} = new URL(route.request().url());
+          return route.fulfill({path: join(site, /\.\w+$/.test(pathname) ? pathname : join(pathname, 'index.html'))});
+        });
+        const shows = (id, text) => page.getByTestId(id).filter({hasText: text}).waitFor()
+          .catch(error => { throw Error(`${what}: ${errors.join() || error.message}`); });
+        const words = async () => { if (source.includes('greeting()')) await shows('words', /^Hello$/); };
+        await page.goto(lan);
+        expect(await page.evaluate(() => [isSecureContext, typeof crypto.randomUUID])).toEqual([false, 'undefined']);
+        await words();
+        if (name !== 'resource') {
+          await page.getByRole('button', {name: 'Next'}).click();
+          await shows('count', '1');
+        }
+        if (source.includes('routes nav:')) {
+          await page.getByRole('link', {name: 'Second'}).click();
+          await page.getByRole('heading', {name: 'Second'}).waitFor();
+          await page.reload();
+          await words();
+          await page.goBack();
+          await page.getByRole('heading', {name: 'Home'}).waitFor();
+        }
+        expect(errors, what).toEqual([]);
+      }
+    } finally {
+      await browser.close();
+    }
+  }, 120000);
+
+published('a page with accounts asks for HTTPS over plain HTTP', 'plain-http-account', `type Account = {state: string, error: string}
+component App:
+  resource account = exactAccount() as shape Account
+  view:
+    column:
+      text account.state testId="state"
+      text account.error testId="error"
+`, null, async (page, mode, html) => {
+  await page.route(lan + '/**', route => route.fulfill({contentType: 'text/html', body: html}));
+  await page.goto(lan);
+  await page.getByTestId('error').filter({hasText: 'HTTPS'}).waitFor();
+  expect(await page.getByTestId('state').innerText()).toBe('error');
+}, [], {'app.json': JSON.stringify({app: {id: 'test.plain', name: 'Plain'}, auth: {
+  kind: 'oauth2-pkce', issuer: 'https://id.example', authorizationEndpoint: 'https://id.example/authorize',
+  tokenEndpoint: 'https://id.example/token', clientId: 'plain', scopes: ['openid'], callback: 'test.plain:/oauth',
+  secret: 'auth.access_token',
+  web: {kind: 'cookie-session', session: '/session', signIn: '/sign-in', signOut: '/sign-out'}}})});
+
 // An element that is drawn again loses what a person scrolled or selected before the script ran.
 published('a page opened as it was built keeps every element', 'address-kept', `routes nav:
   home "/"

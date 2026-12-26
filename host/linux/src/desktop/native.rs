@@ -98,16 +98,24 @@ pub(super) fn wheel_step(
 pub(super) struct Background(Option<(gtk4::CssProvider, String)>);
 
 impl Background {
+    pub fn apply(&mut self, w: &impl IsA<Widget>, properties: String) {
+        self.set(w, properties, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+
+    /// Style the widget over what `apply` gives it.
+    pub fn cover(&mut self, w: &Widget, properties: String) {
+        self.set(w, properties, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+    }
+
     // Keep the provider local to the widget and its session.
     #[allow(deprecated)]
-    pub fn apply(&mut self, w: &impl IsA<Widget>, properties: String) {
+    fn set(&mut self, w: &impl IsA<Widget>, properties: String, priority: u32) {
         if properties.is_empty() && self.0.is_none() {
             return;
         }
         let (css, old) = self.0.get_or_insert_with(|| {
             let css = gtk4::CssProvider::new();
-            w.style_context()
-                .add_provider(&css, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+            w.style_context().add_provider(&css, priority);
             (css, String::new())
         });
         if properties != *old {
@@ -136,7 +144,7 @@ fn push_fill(css: &mut String, kind: Kind, rgba: u32) {
 
 // A percentage of a box that is not square, and a corner that follows the box around it, can have
 // another radius down than across.
-fn push_radii(css: &mut String, p: &exact_scene::Paint) {
+pub(super) fn push_radii(css: &mut String, p: &exact_scene::Paint) {
     write!(
         css,
         "border-radius: {}px {}px {}px {}px / {}px {}px {}px {}px;",
@@ -797,7 +805,7 @@ impl Native {
             group.imp().passive.set(c.passive);
             group.imp().single.set(false);
             // Fixed clips by default, including a child's shadow and focus ring.
-            w.set_overflow(if c.passive && !c.meta.height_owner {
+            w.set_overflow(if (c.passive || c.spills) && !c.meta.height_owner {
                 gtk4::Overflow::Visible
             } else {
                 gtk4::Overflow::Hidden

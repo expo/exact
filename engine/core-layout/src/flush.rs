@@ -25,7 +25,7 @@ pub(super) struct ButtonChrome {
 }
 
 impl ButtonChrome {
-    fn for_title(style: &ComputedStyle, symbol_extent: i32, insets: i32) -> Self {
+    pub(super) fn for_title(style: &ComputedStyle, symbol_extent: i32, insets: i32) -> Self {
         use exact_core::style_ir::{FlexDirection, StylePropId as P, StyleValue};
         let owns = |a, b| {
             !cfg!(target_os = "ios")
@@ -136,7 +136,7 @@ impl CoreLayoutDriver {
             } else {
                 None
             };
-            let face = symbol.and_then(|child| self.intrinsic.get(&child).copied());
+            let mut face = symbol.and_then(|child| self.intrinsic.get(&child).copied());
             let mut titles = None;
             if self.looks_for_titles() {
                 let mut captions = button.captions.iter().flat_map(|c| c.iter());
@@ -173,6 +173,16 @@ impl CoreLayoutDriver {
                     Err(title) => joined = title,
                 }
             }
+            let mut kept = None;
+            if let (Some((width, _)), Some(id), Some(titles)) = (&mut face, symbol, &titles) {
+                let old = self.face_rooms.first().and_then(|rooms| rooms.get(&id));
+                let shown = [joined.as_str(), titles];
+                let fit = self.fit_face(*width, old.copied(), shown, effective_font, style);
+                if let Some((largest, room)) = fit {
+                    kept = Some((id, (*width, room)));
+                    *width = largest;
+                }
+            }
             // Keep the last cell measurement across source edits. The worker can
             // coalesce them and AppKit need not report an unchanged face again.
             #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_canvas_images)))]
@@ -203,6 +213,9 @@ impl CoreLayoutDriver {
                 None => Rc::new(leaf),
             };
             self.install_button_leaf(id, key, leaf);
+            if let Some((symbol, room)) = kept {
+                self.set_face_room(symbol, Some(room));
+            }
         }
     }
 

@@ -1009,13 +1009,12 @@ final class SessionView: UIView {
           !(scroll is UITextView), scroll.contentSize != .zero
         else { continue }
         var size = scroll.contentSize
-        let edges = 2 * portBorder(scroll)
+        let edges = 2 * scrollBorder(scroll)
         size.width = max(size.width, CGFloat(extent.width) - edges)
         size.height = max(size.height, CGFloat(extent.height) - edges)
         resize(scroll, id, size)
       }
     }
-    fileprivate func portBorder<T>(_: T) -> CGFloat { 0 }
     // Fit a short document to the pixel-aligned port. Authored margins
     // extend travel even when the document fits before applying them.
     func fitScrollWidth(
@@ -1023,7 +1022,7 @@ final class SessionView: UIView {
       _ snapshot: Snapshot
     ) -> CGFloat? {
       guard scroll.maximumZoomScale == 1, let owner = snapshot.node(id),
-        width <= owner.frame.width - 2 * portBorder(scroll)
+        width <= owner.frame.width - 2 * scrollBorder(scroll)
       else { return nil }
       var port = scroll.bounds.width
       // A clipped axis publishes the owner's width and takes no side inset.
@@ -1047,14 +1046,14 @@ final class SessionView: UIView {
           (scroll as? ReportingScroll)?.reportAxis = scrollRow?.report_axis ?? 0
         #endif
         applyKeyboardDismissal(scroll, scrollRow, refresh: hasRefreshControl(self, scroll))
-        var size = snapshot.scrollExtent(id, inset: portBorder(scroll))
+        var size = snapshot.scrollExtent(id, inset: scrollBorder(scroll))
         size.width =
           fitScrollWidth(scroll, id, size.width, scrollRow?.width ?? 0, snapshot) ?? size.width
         // With no declared vertical travel, full-height cards and their
         // strip share one edge. Use its mounted height after pixel alignment.
         if scroll.maximumZoomScale == 1, let scrollRow, scrollRow.height == 0,
           scrollRow.width > 0, size.height != scroll.bounds.height,
-          snapshot.node(id)?.frame.height == size.height + 2 * portBorder(scroll)
+          snapshot.node(id)?.frame.height == size.height + 2 * scrollBorder(scroll)
         {
           size.height = scroll.bounds.height
         }
@@ -1157,7 +1156,7 @@ private func followKeyboardDrag<T: UIScrollView>(_: T) {}
     guard let snap = view.snapshot,
       (snap.row(id, .scrollextent) as ExactSceneScrollExtent?)?.width ?? 0 == 0,
       let width = view.fitScrollWidth(
-        scroll, id, snap.scrollExtent(id, inset: view.portBorder(scroll)).width, 0, snap),
+        scroll, id, snap.scrollExtent(id, inset: scrollBorder(scroll)).width, 0, snap),
       scroll.contentSize.width != width
     else { return }
     scroll.contentSize.width = width
@@ -1267,3 +1266,4 @@ private func resolveFontFamilyHook(_: some UIView, _: UInt32, _ f: UIFont) -> UI
 }
 
 private func moveIntersections(_: some UIView, _: UInt32?) {}
+private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
