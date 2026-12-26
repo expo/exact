@@ -366,7 +366,7 @@ export const sections: NavSection[] = [
         route: 'platforms',
         path: '/docs/platforms',
         source: 'site/pages/platforms/index.md',
-        description: 'Compare the platforms Exact builds for, what each one needs and what waits until after the beta.',
+        description: 'Compare the platforms Exact builds for, what each one needs and what is not there yet.',
       },
       {
         route: 'platformIos',

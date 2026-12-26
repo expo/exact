@@ -138,6 +138,7 @@ fn video_controls_require_a_dedicated_development_host() {
 #[test]
 fn seeded_workspace_and_popover_readers_match_the_release_archive() {
     let panel = include_str!("../tests/menus/sides.contract");
+    let named = include_str!("../tests/menus/anchors.contract");
     let words = include_str!("../tests/words/app.contract");
     let config =
         super::MacosAppConfig::parse_json(include_str!("../tests/words/app.json"), "Words")
@@ -157,6 +158,7 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         (&no_action, &config, false, true),
         (words, &config, true, true),
         (panel, &hello, false, false),
+        (named, &hello, false, false),
     ] {
         let plan = contract::compile(source).unwrap();
         let (selected, args) = super::preview_recipe_args(&plan, settings, true).unwrap();
@@ -177,12 +179,15 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         }
         for (flag, enabled) in [
             ("exact_mac_type_select", type_select),
-            ("exact_popover_side", source == panel),
+            ("exact_popover_side", source == panel || source == named),
         ] {
             assert_eq!(args.iter().any(|arg| arg.contains(flag)), enabled, "{flag}");
             let define = format!("#define {}", flag.to_ascii_uppercase());
             assert_eq!(read("Bridge.h").contains(&define), enabled, "{flag}");
         }
+        let flag = args.iter().any(|arg| arg.contains("exact_popover_anchor"));
+        let linked = read("Links.swift").contains("private func macBox(");
+        assert_eq!((flag, linked), (source == named, source == named));
         let scene = read("Scene.h");
         if let Some((before, guarded)) = scene.split_once("#ifdef EXACT_MAC_TYPE_SELECT") {
             assert!(!before.contains("type_select_offset"));
@@ -1136,6 +1141,22 @@ fn interestfor_checks_the_shared_tooltip_settings() {
     let config =
         parse(r#"{"hover_delay_ms":0,"focus_delay_ms":65535,"placement":"below"}"#).unwrap();
     assert_eq!(config.tooltip_delays, [Some(0), Some(65535)]);
+}
+
+#[test]
+fn only_an_app_with_a_labelled_text_links_its_reader() {
+    let config = super::MacosAppConfig::defaults_for("Labels");
+    for (view, expected) in [
+        (r#"text "★ 4.9""#, false),
+        (r#"button "Buy" aria-label="Buy now""#, false),
+        (r#"text "★ 4.9" aria-label="4.9 of 5 stars""#, true),
+    ] {
+        let source = format!("component App:\n  view:\n    column:\n      {view}\n");
+        let plan = contract::compile(&source).unwrap();
+        let (_, swift) = super::emit_links(&super::select_for_plan(&plan, &config, true));
+        assert_eq!(swift.contains("func macName("), expected, "{view}");
+        assert_eq!(swift.contains("view.setAccessibilityLabel(name)"), expected);
+    }
 }
 
 #[test]

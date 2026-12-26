@@ -705,6 +705,8 @@ pub(super) struct DialogEntry {
     root: Option<DialogRoot>,
     id: Option<String>,
     part: Option<(Properties, bool)>,
+    #[cfg(exact_popover_anchor)]
+    names: Option<anchors::Names>,
 }
 
 /// The dialogs a projection holds, kept by node so a revision updates the rows it changes.
@@ -716,6 +718,8 @@ pub(super) struct Dialogs {
     ids: BTreeMap<u32, String>,
     targets: NamedNodes,
     parts: BTreeMap<u32, (Properties, bool)>,
+    #[cfg(exact_popover_anchor)]
+    names: BTreeMap<u32, anchors::Names>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -732,6 +736,8 @@ struct DialogRoot {
     popover: bool,
 }
 
+#[cfg(exact_popover_anchor)]
+use crate::anchors;
 #[path = "native_menus.rs"]
 mod menus;
 use menus::POPOVER_ERR;
@@ -800,6 +806,8 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
             root: None,
             id: None,
             part: None,
+            #[cfg(exact_popover_anchor)]
+            names: columns.as_deref().and_then(anchors::names),
         };
         if alert || dialog || has_popover {
             let label = props
@@ -874,6 +882,10 @@ impl Dialogs {
         if let Some(part) = entry.part {
             self.parts.insert(node, part);
         }
+        #[cfg(exact_popover_anchor)]
+        if let Some(names) = entry.names {
+            self.names.insert(node, names);
+        }
     }
 
     #[cfg(all(exact_invokers, not(exact_core_no_std)))]
@@ -901,6 +913,8 @@ impl Dialogs {
     pub fn remove(&mut self, node: u32) {
         self.roots.remove(&node);
         self.parts.remove(&node);
+        #[cfg(exact_popover_anchor)]
+        self.names.remove(&node);
         remove_named_node(&mut self.targets, self.ids.remove(&node), node);
     }
 
@@ -936,6 +950,11 @@ impl Dialogs {
     /// A changed id can retarget a command or menu outside the delta.
     pub fn independent(&self, scene: &Snapshot, node: u32, next: Option<&DialogEntry>) -> bool {
         if self.turns(scene, node) {
+            return false;
+        }
+        // A named box can enter or leave far from the popover it places.
+        #[cfg(exact_popover_anchor)]
+        if self.names.get(&node) != next.and_then(|e| e.names.as_ref()) {
             return false;
         }
         if UIKIT_BAR_MENUS
@@ -1263,6 +1282,23 @@ impl Dialogs {
             };
             insert(&mut tables.sides, dialog, text);
         }
+        #[cfg(exact_popover_anchor)]
+        {
+            let named = self.names.iter().filter_map(|(&node, names)| {
+                let slot = numbers.id(node)?;
+                let around = exact_core_plan::native_tables::invocation_scope(_core, slot);
+                Some((rows.index(slot)?, (node, names, around)))
+            });
+            let named: Vec<_> = named.collect::<BTreeMap<_, _>>().into_values().collect();
+            let parent = |&node: &u32| menus::parent(reader, node);
+            let above = |node| {
+                core::iter::successors(parent(&node), parent).find(|n| self.roots.contains_key(n))
+            };
+            for (popover, anchor) in anchors::resolve(&named, above) {
+                let row = DialogPart::new(popover, anchor, 5, 0, 0);
+                side(&mut tables.sides, row);
+            }
+        }
         Ok(())
     }
 }
@@ -1332,6 +1368,9 @@ fn record_gesture(
         };
         spec
     };
+    if cfg!(exact_mac_swipes) && !exact_core_plan::presentation::swipes(&spec) {
+        return;
+    }
     let mut mask = 0u32;
     let (tx, ty) = match paint.and_then(|p| p.translate) {
         Some([x, y]) => {

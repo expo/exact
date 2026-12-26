@@ -125,6 +125,28 @@ const ROW: Device = Device {
 
 /// Every device grant. Adding a row is one entry here and no host code.
 pub const DEVICES: &[Device] = &[
+    // For an app's own native module: Exact has no Bluetooth API. The App
+    // Sandbox asks for this Mac entitlement, and other signed apps ignore it.
+    Device {
+        name: "bluetooth",
+        ios: &["NSBluetoothAlwaysUsageDescription"],
+        macos: &["NSBluetoothAlwaysUsageDescription"],
+        hardened: Some("com.apple.security.device.bluetooth"),
+        android: &[
+            "android.permission.BLUETOOTH_CONNECT",
+            "android.permission.BLUETOOTH_SCAN",
+        ],
+        android_features: &["bluetooth_le"],
+        ..ROW
+    },
+    Device {
+        name: "bluetooth-background",
+        purpose: false,
+        ios_modes: &["bluetooth-central"],
+        needs: Some("bluetooth"),
+        tvos: false,
+        ..ROW
+    },
     Device {
         name: "microphone",
         ios: &["NSMicrophoneUsageDescription"],

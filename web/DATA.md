@@ -226,7 +226,7 @@ For an editor buffer, `exact check --strict --stdin` checks preview admission ag
 
 For a feed that needs a subscription on open, [declare a WebSocket source](../contract/reference/docs/recipes/socket-ticket.md) and send a JSON message from the opening action.
 
-The [reply viewer](tests/fixtures/live-replies/app.contract) follows a same-origin GET. In [app.json](tests/fixtures/live-replies/app.json), `event_streams.event.on_event` names the root action that runs once per decoded event. Set `idle_ms` to the longest expected gap between bytes. Send a comment heartbeat to keep an otherwise quiet connection open. This standalone web beta needs an unkeyed resource without arguments, a pointer, an Accept override or `keep`. Optional `on_open` and `on_end` callbacks take no arguments. Callbacks cannot refresh resources. To fetch paginated history alongside a stream, declare a separate resource with `pages`.
+The [reply viewer](tests/fixtures/live-replies/app.contract) follows a same-origin GET. In [app.json](tests/fixtures/live-replies/app.json), `event_streams.event.on_event` names the root action that runs once per decoded event. Set `idle_ms` to the longest expected gap between bytes. Send a comment heartbeat to keep an otherwise quiet connection open. Read the stream in a root resource of a standalone page without routes. The source is a GET without a body or its own `Accept` header. Optional `on_open` and `on_end` callbacks take no arguments. Callbacks cannot refresh resources. To fetch paginated history alongside a stream, declare a separate resource with `pages`.
 
 For the example, send HTTP 200 with Content-Type `text/event-stream`. End each record with a blank line.
 
@@ -236,6 +236,54 @@ data: {"snapshot":true,"text":"Build started"}
 data: {"snapshot":false,"text":"**Tests passed**"}
 
 ```
+
+To follow what a person has open, pass it to the source. Here `event_streams.event.on_event` names `record`.
+
+```contract
+type Event = { text: string }
+source room(id: string, token: string) -> Event:
+  origin serving
+  url "/rooms/{id}/events"
+  header "X-Token" "{token}"
+component Chat:
+  state id = "general"
+  state token = "example"
+  state open = true
+  state log: string[] = []
+  resource event = room(id) with token when open as shape Event?
+  action record:
+    log = log.slice(max(0, log.length - 49)).concat([match event { case some(e) => e.text, case none => "" }])
+  action choose(next: string):
+    id = next
+    log = []
+  view:
+    column:
+      button "Random" press=choose("random")
+      text (pending(event) ? "Waiting" : log.join(", "))
+```
+
+When `id` changes, Exact closes the first connection and opens the next one. The first room delivers no more events and does not run `on_end`. `event` returns to `none`, and `pending(event)` is true until the first event of the new room. A resource that reads `Event` instead of `Event?` returns to its `else` value. An ordinary resource cannot share the source of a stream that reads `Event?`, so declare a second source for it. A change to a value after `with`, such as a new token, also opens a new connection but keeps the last event on screen. State such as `log` belongs to your app, so clear it when the room changes.
+
+If each event wraps the value, name its place with `pointer "/data/message"` in the source. An event without that place stops the reader.
+
+A stream takes no `keep`, because an old event would look live. It takes no `pages`, because a page has one reply. It takes no `for`, because a browser allows six connections to a host over HTTP/1.1 and each row would hold one. Ask your server for one stream that carries every row.
+
+A stream that ends stays closed. To open it again after a growing delay, set a state in `on_end` and wait in a [task](../docs/site/pages/contract.md):
+
+```contract
+  action record:
+    tries = 0
+  action closed:
+    down = true
+  action again:
+    tries = tries + 1
+    down = false
+    refresh event
+  task retry when down key=tries:
+    after(min(30000, 1000 * pow(2, tries)), again)
+```
+
+An `on_end` action that changes an argument opens the next connection at once, so do not count tries in an argument.
 
 A malformed event stops this reader. Earlier commits remain visible. Refresh explicitly to reconnect. Use a new snapshot or a separate history request to recover a gap. The example preserves order within one connection. It offers no replay guarantee. Other targets refuse the stream declaration. Use the static web build to check this entry.
 
@@ -253,7 +301,7 @@ for entry in reply.entries key=entry.id:
       text entry.text
 ```
 
-Use a stable row field as the key. The reader formats only the selected text, so a user message like `**hello**` stays literal. Moving a reply preserves its formatting without parsing it again.
+Use a stable row field as the key. The reader formats only the selected text, so a user message like `**hello**` stays literal. Moving a reply preserves its formatting without parsing it again. Headings, lists and quotations are the same elements as in [fixed Markdown](ELEMENTS-AND-STYLES.md), so list items hang and nest while a reply arrives.
 
 A row can use a `column` or `row` with numeric `gap` and `padding`. Keep a single Markdown binding across all branches. Beside it or in either arm of a row condition, you can show plain text from a literal or row field, offer a button or list files. For example, a change card can use these children in the `else` arm when the app tracks a selected ID and each entry carries a list of files.
 
@@ -350,6 +398,15 @@ Each shortcut or menu action swaps the block containing the caret or selection w
 On iOS and macOS every `format` command edits the native text area, and VoiceOver hears which block a move passed or why nothing moved. On iOS a result longer than `maxlength` leaves the field unchanged. With `-exact-block-handles=true`, VoiceOver offers both moves as actions, and the menu of the text has a Move Block submenu. macOS also shows the handle at the left of the text, with the same menu and drag as on the web. It keeps 28 points free for it. If the field has `field-sizing="content"`, set that padding yourself. iOS shows no handle.
 
 Set `"web_styled_markdown": true` to hide Markdown syntax in fields mounted on the client. Each field uses the reader's styles, keeps Markdown in its value and reports source offsets. Undo and redo stay with that field and reset when a new value replaces the draft. Server-rendered fields and browsers without plaintext editing support retain a native textarea.
+
+List items hang and nest in this field. It dims each paragraph of a quotation beside a bar for each level, strikes through a done task, shades fenced code and draws a divider as a line. Each paragraph is an element with these attributes, which a style sheet on the page can select:
+
+- `data-exact-line` names the kind: `body`, `h1` to `h6`, `bullet`, `ordered`, `task`, `done`, `rule`, `fence`, `code`, `footnote`, `table`, `embed`, `image` or `video`. A blank line has none.
+- `data-exact-level` is the level of a list item, from 1.
+- `data-exact-quote` is the number of quotations around the paragraph.
+- `data-exact-marker` is on the bullet, box or number inside a list item.
+
+The default rules are in a cascade layer, so any rule outside a layer overrides them. For example, `[data-exact-line=code]{background:none}` removes the shading.
 
 A styled field with `maxlength` refuses an edit, `format` or `setRangeText` command that leaves the source above the limit, counted in UTF-16 code units, unless the result is shorter. A draft saved above the limit therefore accepts only edits or commands that shorten it, while undo and redo can still restore a saved state above the limit. In a native Markdown textarea, a `format` or `setRangeText` command whose result exceeds `maxlength` leaves the field unchanged, even when the result is shorter than the current draft. A refused `format` or `setRangeText` command does not move focus in either field.
 
