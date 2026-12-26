@@ -6,9 +6,20 @@ final class Observe: XCTestCase {
 
   override func setUp() { continueAfterFailure = false }
 
-  @MainActor private func answer(_ button: String) {
-    let choice = home.alerts.buttons[button]
-    XCTAssertTrue(choice.waitForExistence(timeout: 30), home.debugDescription)
+  /// A press while the app still opens is lost, so press until the page answers.
+  @MainActor private func press(_ button: String, line: UInt = #line) {
+    let sent = app.staticTexts["Sent \(button)"]
+    for _ in 0..<5 where !sent.exists {
+      app.buttons[button].tap()
+      _ = sent.waitForExistence(timeout: 5)
+    }
+    XCTAssertTrue(sent.exists, app.debugDescription, line: line)
+  }
+
+  @MainActor private func answer(_ button: String, line: UInt = #line) {
+    let label = NSPredicate(format: "label BEGINSWITH %@", button)
+    let choice = home.alerts.buttons.matching(label).firstMatch
+    XCTAssertTrue(choice.waitForExistence(timeout: 30), home.debugDescription, line: line)
     choice.tap()
   }
 
@@ -26,66 +37,65 @@ final class Observe: XCTestCase {
     }
     let wait = XCTNSPredicateExpectation(predicate: shown, object: nil)
     let found = XCTWaiter.wait(for: [wait], timeout: 20)
-    XCTAssertEqual(found, .completed, "\(icon.debugDescription)", line: line)
+    XCTAssertEqual(found, .completed, icon.debugDescription, line: line)
     app.activate()
   }
 
   @MainActor private func shows(_ text: String, line: UInt = #line) {
-    let label = NSPredicate(format: "label CONTAINS %@", text)
+    let label = NSPredicate(format: "label BEGINSWITH %@", text)
     let found = app.staticTexts.matching(label).firstMatch.waitForExistence(timeout: 30)
-    XCTAssertTrue(found, "\(text) \(app.debugDescription)", line: line)
+    XCTAssertTrue(found, app.debugDescription, line: line)
+  }
+
+  @MainActor private func remindsOverTheApp(line: UInt = #line) {
+    let banner = home.descendants(matching: .any)["NotificationShortLookView"]
+    XCTAssertTrue(banner.waitForExistence(timeout: 20), home.debugDescription, line: line)
   }
 
   @MainActor func granted() {
     app.launch()
-    app.buttons["Both"].tap()
+    press("Both")
     answer("Allow")
     icon("5")
-    app.buttons["Twelve"].tap()
+    press("Twelve")
     shows("Shown 12")
     icon("12")
-    app.buttons["Three"].tap()
-    shows("Sent Three")
-    icon("3")
+    press("Three")
     app.terminate()
     icon("3")
-    app.buttons["Clear"].tap()
-    shows("Sent Clear")
+    press("Clear")
     icon("")
   }
 
   /// A reminder asked first, so the system answers for the number without a second question.
   @MainActor func afterReminder() {
     app.launch()
-    app.buttons["Remind"].tap()
+    press("Remind")
     answer("Allow")
-    app.buttons["Three"].tap()
-    shows("Sent Three")
+    remindsOverTheApp()
+    press("Three")
     icon("3")
     XCTAssertFalse(home.alerts.firstMatch.exists)
   }
 
-  /// The number asked first, and a reminder shows its banner over the app.
   @MainActor func beforeReminder() {
     app.launch()
-    app.buttons["Three"].tap()
+    press("Three")
     answer("Allow")
     icon("3")
-    app.buttons["Remind"].tap()
-    let banner = home.descendants(matching: .any)["NotificationShortLookView"]
-    XCTAssertTrue(banner.waitForExistence(timeout: 20), home.debugDescription)
+    press("Remind")
+    remindsOverTheApp()
+    XCTAssertFalse(home.alerts.firstMatch.exists)
   }
 
   @MainActor func refused() {
     app.launch()
-    app.buttons["Clear"].tap()
+    press("Clear")
     XCTAssertFalse(home.alerts.firstMatch.waitForExistence(timeout: 3))
-    app.buttons["Twelve"].tap()
-    answer("Don’t Allow")
+    press("Twelve")
+    answer("Don")
     shows("PermissionDenied")
-    icon("")
-    app.buttons["Three"].tap()
-    shows("Sent Three")
+    press("Three")
     icon("")
   }
 }

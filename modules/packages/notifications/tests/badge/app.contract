@@ -15,14 +15,18 @@ component App:
     sent = "Clear"
     clearAppBadge()
   action both:
+    sent = "Both"
     setAppBadge(count=8)
     setAppBadge(count=5)
   action twelve:
+    sent = "Twelve"
     send badge = show(12)
   action remind:
+    sent = "Remind"
     scheduleLocal(id="read", title="Read", requestPermission=true)
   view:
-    main padding=24:
+    // A banner covers the top of the page.
+    main padding=24 padding-top=140:
       column gap=12:
         button "Three" press=three height=44
         button "Clear" press=clear height=44
