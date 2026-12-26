@@ -142,7 +142,11 @@ pub(crate) fn check(view: &[Node], ids: &mut HintIds) -> Result<Uses, LowerError
                 });
             }
             if let Some(attr) = attrs.iter().find(|a| suggests(tag, a)) {
-                let first = match contract_syntax::input_control(tag, attrs) {
+                let control = contract_syntax::input_control(tag, attrs);
+                let stepper = contract_syntax::stepper(attrs).map(|_| "stepper");
+                // Before the id: a wrong kind of input needs no `datalist`.
+                crate::controls::check_suggestions(tag, stepper.or(control), attrs)?;
+                let first = match control {
                     Some(_) => &mut uses.marks,
                     None => &mut uses.suggestions,
                 };

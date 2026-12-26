@@ -60,11 +60,20 @@ pub(crate) fn check_optgroup(
 pub(crate) fn check_datalist(
     tag: &str,
     parent: Option<&str>,
+    positional: &[Expr],
     attrs: &[Attr],
     children: &[Node],
     span: Span,
 ) -> Result<(), LowerError> {
     if (tag, parent) == ("option", Some("datalist")) {
+        if positional.is_empty() && children.is_empty() && !attrs.iter().any(|a| a.name == "value")
+        {
+            return err(
+                "lower-option-value",
+                "an `option` of a `datalist` needs a `value` or a text: `option value=\"5\"`",
+                span,
+            );
+        }
         if let Some(a) = attrs.iter().find(|a| a.name == "selected") {
             return err(
                 "lower-attr-tag",

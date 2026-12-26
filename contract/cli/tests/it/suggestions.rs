@@ -104,18 +104,32 @@ fn a_list_names_one_datalist_of_its_component() {
     let unused = GOAL.replace(" list=\"goals\"", "");
     let named = r#"datalist id="goals""#;
     refused(&unused, named, "datalist", "needs a literal `id`");
-    let field = r#"input list="fruits""#;
+    let bound = r#"input list="fruits" bind=fruit"#;
     refused(
         FRUIT,
-        field,
-        r#"input type="password" list="fruits""#,
-        "a password takes none",
+        bound,
+        r#"input type=(fruit == "" ? "text" : "password") list="missing""#,
+        "not on `type=\"password\"`",
     );
-    let area = r#"textarea list="fruits""#;
+    for kind in ["color", "COLOR", "hidden", "PASSWORD"] {
+        for list in ["fruits", "missing"] {
+            let typed = format!(r#"input type="{kind}" list="{list}""#);
+            refused(FRUIT, bound, &typed, &format!("not on `type=\"{kind}\"`"));
+        }
+    }
+    let area = r#"textarea list="fruits" bind=fruit"#;
     refused(
         FRUIT,
-        field,
+        bound,
         area,
         "`list` names the `datalist` of an `input`",
     );
+}
+
+#[test]
+fn a_suggestion_needs_only_a_value() {
+    let written = r#"option "5" value="5""#;
+    contract::compile(&GOAL.replace(written, r#"option value="5""#)).unwrap();
+    let error = contract::compile(&GOAL.replace(written, "option")).unwrap_err();
+    assert!(error.to_string().contains("`value`"), "{error}");
 }

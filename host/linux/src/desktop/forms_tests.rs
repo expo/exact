@@ -301,7 +301,7 @@ const GOALS: &str = r#"component App:
         option "2"
         option "4" disabled=true
         option "5"
-        option "6"
+        option value="6"
         option "8.0"
         option "9"
         option "30"

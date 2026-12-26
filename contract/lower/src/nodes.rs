@@ -517,7 +517,7 @@ impl Lowerer<'_> {
         options::check_nesting(tag, parent_tag, *span)?;
         // As written: the refusal of a `class` names it, not the rows it expands to.
         options::check_optgroup(tag, attrs, *span)?;
-        options::check_datalist(tag, parent_tag, attrs, children, *span)?;
+        options::check_datalist(tag, parent_tag, positional, attrs, children, *span)?;
         controls::multiple::check_options(tag, expanded, children)?;
         let option_text = options::held_text(tag, positional, attrs, children, *span)?;
         let (positional, children) = match &option_text {
