@@ -1,6 +1,6 @@
 //! The controls of a page's `header` that the native bar takes.
 
-use super::bars::{bar_disabled, is_header, search_fields};
+use super::bars::{bar_disabled, bottom_toolbar, is_header, search_fields};
 use super::{appearance_none, has_prop, literal_string, names_role, node_styles};
 use exact_apple_stamp::popovers::last_prop;
 use exact_core_plan::{handles, literal_text, literal_value, BindingKey, ComponentCache, Mounts};
@@ -39,8 +39,7 @@ pub(super) fn bars(plan: &Plan, mounts: &Mounts) -> BTreeSet<NodesId> {
     bars
 }
 
-/// Whether UIKit presents a page with a header. The native engine takes that header out of the
-/// page, so only the bar can show its title and buttons. The small engine leaves it in the page.
+/// Whether UIKit presents a page with a header or a bottom toolbar, which its bars show.
 pub(crate) fn presented(plan: &Plan) -> bool {
     // Contract gives each navigation root a `navigationBack`, empty when the author wrote none.
     let root = |node: &NodesRow| has_prop(plan, node, PropId::NavigationBack);
@@ -54,11 +53,19 @@ pub(crate) fn presented(plan: &Plan) -> bool {
                 && node.parent.and_then(|body| plan.node(body).parent) == Some(page)
         })
     };
-    let bars = bars(plan, &Mounts::new(plan, &mut ComponentCache::default()));
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    let mut toolbar = false;
+    mounts.visit_child_sites(|id, parent, _| {
+        let page = plan.node(parent);
+        toolbar |= bottom_toolbar(plan, &plan.node(id))
+            && has_prop(plan, &page, PropId::NavigationKey)
+            && !root(&page);
+    });
+    let header =
+        |id| (plan.node(id).parent).is_none_or(|page| !root(&plan.node(page)) && !added(page, id));
     plan.nodes.iter().any(|node| root(&node))
-        && bars.into_iter().any(|id| {
-            (plan.node(id).parent).is_none_or(|page| !root(&plan.node(page)) && !added(page, id))
-        })
+        && (toolbar || bars(plan, &mounts).into_iter().any(header))
 }
 
 /// What the bar of a page can hold besides text.

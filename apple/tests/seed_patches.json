@@ -175,6 +175,7 @@
     "omit-replacement",
     "omits-released-status",
     "overlaps-opposite-border",
+    "pager-takes-sides",
     "pops-before-back-guard",
     "presents-dialog-before-apply",
     "presents-dialog-twice",
@@ -223,6 +224,7 @@
     "skips-native-sheet-focus",
     "skips-order",
     "skips-sibling-outlet-order",
+    "snap-ignores-flick",
     "sorts-dialog-stack",
     "stack-in-own-entry",
     "stages-retained-pop",
@@ -2143,8 +2145,8 @@
         "measure-caltrain-home-hidden-bar"
       ],
       "infrastructure": false,
-      "find": "          let chrome =\n            cover || usesOwnerViewport(self)\n            ? 0 : nav.navigationBar.frame.maxY + nav.view.safeAreaInsets.bottom\n",
-      "replace": "          let chrome =\n            (cover || usesOwnerViewport(self)) && !seeded(\"measure-caltrain-home-hidden-bar\")\n            ? 0 : nav.navigationBar.frame.maxY + nav.view.safeAreaInsets.bottom\n"
+      "find": "          let chrome =\n            cover || usesOwnerViewport(self)\n            ? 0 : nav.navigationBar.frame.maxY + bottom\n",
+      "replace": "          let chrome =\n            (cover || usesOwnerViewport(self)) && !seeded(\"measure-caltrain-home-hidden-bar\")\n            ? 0 : nav.navigationBar.frame.maxY + bottom\n"
     },
     {
       "file": "Navigation.swift",
@@ -2313,8 +2315,17 @@
         "css-snap"
       ],
       "infrastructure": false,
-      "find": "    target.pointee = s.snapAreas.target(\n      id, port, target.pointee, range: range, visible: visible, dragOrigin: view?.snapDragOrigin)\n",
-      "replace": "    target.pointee = s.snapAreas.target(\n      id, port, target.pointee, range: range, visible: visible, dragOrigin: view?.snapDragOrigin)\n    if view?.snapDragOrigin == nil, seeded(\"css-snap\") { target.pointee.x += 17 }\n"
+      "find": "    target.pointee = s.snapAreas.target(\n      id, port, target.pointee, range: range, visible: visible, dragOrigin: origin, flick: flick)\n",
+      "replace": "    target.pointee = s.snapAreas.target(\n      id, port, target.pointee, range: range, visible: visible, dragOrigin: origin, flick: flick)\n    if view?.snapDragOrigin == nil, seeded(\"css-snap\") { target.pointee.x += 17 }\n"
+    },
+    {
+      "file": "Snap.swift",
+      "seeds": [
+        "snap-ignores-flick"
+      ],
+      "infrastructure": false,
+      "find": "    if let view, var from = origin {\n",
+      "replace": "    if let view, var from = origin, !seeded(\"snap-ignores-flick\") {\n"
     },
     {
       "file": "Style.swift",
@@ -2510,8 +2521,8 @@
       "file": "Typography.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0)\n    let cache = typoCache\n",
-      "replace": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0) | (dropUL ? 1 << 58 : 0)\n    let cache = typoCache\n"
+      "find": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0) | (trimmed ? 1 << 58 : 0)\n    let cache = typoCache\n",
+      "replace": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0) | (trimmed ? 1 << 58 : 0)\n      | (dropUL ? 1 << 59 : 0)\n    let cache = typoCache\n"
     },
     {
       "file": "Typography.swift",
@@ -2524,8 +2535,8 @@
       "file": "Typography.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    if !hyphenate && line == nil && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)\n    {\n",
-      "replace": "    if !hyphenate && line == nil && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && !dropUL\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && (!collapse || isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!))\n    {\n"
+      "find": "    if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)\n    {\n",
+      "replace": "    if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural\n      && !dropUL\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && (!collapse || isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!))\n    {\n"
     },
     {
       "file": "Typography.swift",
@@ -2606,6 +2617,15 @@
       "infrastructure": false,
       "find": "    guard let result = response else { return nil }\n    guard result >= 0 else { return sessionError() }\n",
       "replace": "    guard let result = response else { return nil }\n    #if DEVELOPMENT\n      if seeded(\"safe-area-duplicate\") && result > 0 {\n        if changed { operationWork[\"viewport-updates\", default: 0] += 1 }\n        _ = sendViewportSample(self, session, size, font, sample, changed)\n      }\n    #endif\n    guard result >= 0 else { return sessionError() }\n"
+    },
+    {
+      "file": "Viewport.swift",
+      "seeds": [
+        "pager-takes-sides"
+      ],
+      "infrastructure": false,
+      "find": "      (scroll as? ViewportScroll)?.stripInsets == .zero && snapPagesFill(self, id)\n",
+      "replace": "      !seeded(\"pager-takes-sides\") && (scroll as? ViewportScroll)?.stripInsets == .zero && snapPagesFill(self, id)\n"
     },
     {
       "file": "Wake.swift",

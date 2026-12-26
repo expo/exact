@@ -400,7 +400,8 @@ fn migrate_keeps_the_scale_a_retired_press_factor_held() {
 #[test]
 fn host_enum_accepts_every_possible_answer() {
     let bake = |source: &str, field: &str, ty: &str| {
-        let src = format!("type Media = {{\n  {field}: {ty},\n}}\ncomponent Panel:\n  resource media = {source}() as shape Media\n  view:\n    text media.{field}\n");
+        let shown = if ty.ends_with("[]") { ".length" } else { "" };
+        let src = format!("type Media = {{\n  {field}: {ty},\n}}\ncomponent Panel:\n  resource media = {source}() as shape Media\n  view:\n    text media.{field}{shown}\n");
         contract::bake(contract::compile(&src).unwrap(), NoData)
     };
     for (source, field, narrow, missing) in [
@@ -424,5 +425,19 @@ fn host_enum_accepts_every_possible_answer() {
         r#"enum<"coarse","none","fine","other">"#,
     ] {
         assert!(bake("exactViewport", "pointer", ty).is_ok());
+    }
+    let refusal = |field: &str, ty: &str| {
+        let result = bake("exactViewport", field, ty);
+        format!("{:?}", result.err().expect("incomplete host enum"))
+    };
+    assert!(refusal("anyHover", r#"enum<"hover">"#).contains("none"));
+    // The remedy keeps the list.
+    let list = refusal("anyPointer", r#"enum<"coarse">[]"#);
+    assert!(
+        list.contains("fine") && list.contains("`string[]`"),
+        "{list}"
+    );
+    for ty in ["string[]", r#"enum<"coarse","fine">[]"#] {
+        assert!(bake("exactViewport", "anyPointer", ty).is_ok());
     }
 }

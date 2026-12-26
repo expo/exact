@@ -107,6 +107,7 @@ pub(crate) mod recorded;
 pub(crate) mod region_tx;
 pub(crate) mod regions;
 pub mod request;
+mod request_answers;
 pub(crate) mod resource;
 mod resource_heading;
 pub(crate) mod route_documents;
@@ -139,6 +140,7 @@ mod visit_writes;
 mod wall_time;
 pub(crate) mod web_keep;
 pub(crate) mod web_persist;
+mod webmcp;
 mod window_mode;
 pub mod witness;
 mod woff2;
@@ -564,6 +566,7 @@ fn prepare_inner(
     world::Worlds::init(
         manifest,
         &mut plan,
+        map,
         census,
         app,
         &mut external_inputs,
@@ -1138,6 +1141,7 @@ fn prepare_inner(
     if census.refusals.is_empty() {
         warnings.extend(motion_warning);
         warnings.extend(routes::split::sheet_notes(&plan, map, app));
+        warnings.extend(drawing::keyboard_notes(&plan, map, app));
     }
     if census.emitted_live && (options.development || routes::enabled(&plan)) {
         warnings.extend(routes::kept_values_note(&plan, map, app));

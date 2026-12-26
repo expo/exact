@@ -143,6 +143,8 @@ struct State {
     #[cfg(any(not(exact_core_product), exact_reveal_results))]
     reveals: reveals::Waiting,
     dialog_host: Option<crate::AdmissionHost>,
+    /// Whether an id can name a search field, which `close` ends like a dialog.
+    names_search: Option<fn(&Plan, &str) -> bool>,
     #[cfg(not(exact_core_product))]
     sent: Option<Box<BTreeMap<u32, (u64, Vec<Value>)>>>,
     last_turn_reset: bool,
@@ -720,6 +722,11 @@ struct ActionIntents {
     result: Option<results::Intent>,
     #[cfg(exact_list_selection)]
     boot_questions: BTreeMap<usize, exact_core_data::Question>,
+    /// The first order of the keys that a visit or another component instance owns.
+    #[cfg(exact_list_selection)]
+    locals: LocalWrites<Value>,
+    #[cfg(exact_list_selection)]
+    opened: Vec<Context<Value>>,
     #[cfg(exact_locale_choice)]
     locale_choice: Option<locale::Choice>,
     writes: Vec<(SlotsId, Value)>,

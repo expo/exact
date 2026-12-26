@@ -119,7 +119,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Placeholder => Attribute("placeholder", Printer::String, Target::Input),
         P::Value => Attribute("value", Printer::String, Target::Value),
         P::Type => Attribute("type", Printer::String, Target::Type),
-        P::InputMode => Attribute("inputmode", Printer::String, Target::Input),
+        P::InputMode => Attribute("inputmode", Printer::String, Target::Html(&["input", "textarea", "div"])),
         P::Autocapitalize => Attribute("autocapitalize", Printer::String, Target::Input),
         P::Autocorrect => Attribute("autocorrect", Printer::String, Target::Input),
         P::Spellcheck => Attribute("spellcheck", Printer::String, Target::Input),
@@ -131,6 +131,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
             NotYet("link transfers require browser drag delivery"),
         P::Springload =>
             Inert("the browser owns drag navigation for ordinary links"),
+        P::SearchBarPlacement | P::SearchScopeActivation => Inert("the page shows the authored control"),
         P::SearchResultsPlacement =>
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
         P::SmartQuotes | P::SmartDashes | P::TextReplacement =>

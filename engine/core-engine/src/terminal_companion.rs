@@ -317,12 +317,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     FloatVideo(_) => continue,
                     #[cfg(any(not(exact_core_product), exact_reveal_results))]
                     RevealTicket(..) => continue,
+                    #[cfg(any(not(exact_core_product), exact_text_ranges))]
+                    CommitRange(_) => continue,
                     // The terminal collects its own scroll commands.
                     Share(_) | SetPageZoom(_) | RevealInsets(..) | TextRange(..)
                     | RemoveAllRanges | ScrollBy(..) | Reveal(..) => continue,
                     FocusWindow => ("focus", Vec::new()),
                     HideWindow => ("hideWindow", Vec::new()),
-                    ExitFullscreen => ("exitFullscreen", Vec::new()),
+                    Fullscreen(true) => ("requestFullscreen", Vec::new()),
+                    Fullscreen(false) => ("exitFullscreen", Vec::new()),
                     SetWindowOpacity(bits) => {
                         let value = Value::Number(f32::from_bits(bits).into());
                         ("setWindowOpacity", alloc::vec![value])
@@ -697,6 +700,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .into_iter()
             .filter_map(|(name, args)| crate::EditorCommand::read(&name, &args))
             .collect()
+    }
+
+    /// Whether an action called `close()` since this was last asked.
+    pub fn take_window_close(&mut self) -> bool {
+        let session = self.session.as_mut();
+        session.is_some_and(|s| {
+            let closes = s.drain_command_overloads(|name, n| name == "close" && n == 0);
+            !closes.is_empty()
+        })
     }
 
     /// Consume desktop modal effects after the presentation catches up.

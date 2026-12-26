@@ -14,25 +14,25 @@ Do not read the LLPs front to back. Look up the property or step a change touche
 
 ## The gate
 
-The gate is `scripts/gate`. It runs the units a change selects. A unit is a declared command, run as written in the working tree (`loop/tables/units.toml`, and each table with a `check` in `copied/*.toml`), and a changed path selects the units that name it; a path no unit names selects every blocking unit. A unit that passed on this exact tree is not run again, on any worktree of this machine. It finishes within 30 s and returns one JSON verdict with every failure. Run it before you open a pull request. It builds offline, so run `cargo fetch --locked` once in a fresh clone. `scripts/gate --all --budget-ms 3600000` runs every blocking unit (`loop/README.md`).
+The gate is `scripts/gate`. It runs the units a change selects. A unit is a declared command, run as written in the working tree (`loop/tables/units.toml`, and each table with a `check` in `copied/*.toml`), and a changed path selects the units that name it; a path no unit names selects every blocking unit. A unit that passed on this exact tree is not run again, on any worktree of this machine. It finishes within 30 s and returns one JSON verdict with every failure. It runs on `main` after changes land, and no landing waits for it. It builds offline, so run `cargo fetch --locked` once in a fresh clone. `scripts/gate --all --budget-ms 3600000` runs every blocking unit (`loop/README.md`).
 
-Everything else (device runs, long suites, cross-platform builds) runs about hourly (`scripts/hourly`), and a failure there is attributed to its commit. Do not run the slow suites before landing; the gate decides what blocks.
+Everything else (device runs, long suites, cross-platform builds) runs about hourly (`scripts/hourly`), and a failure there is attributed to its commit.
 
 ## How a change lands
 
 A change lands on `main` as a squash-merged pull request. No queue orders the landings, and nothing has to be retested because `main` moved.
 
-- Commit, run `scripts/gate --base origin/main` once on your branch, open the pull request and merge it. Do not wait for other pull requests, or for a check that your change does not affect.
+- Before landing, run the tests you wrote or changed, and `scripts/queue check <branch> --message-file <file> --admission`, which checks ownership, privacy, the commit message and formatting. Then open the pull request and merge it. The gate, the hourly tier and every other test run on `main` afterwards.
 - Merge `main` into your branch only to resolve a conflict. Then rerun only the tests of the files that conflicted.
 - Leave `pieces.toml` alone when an existing piece grows. The daily tier reports the pieces over their ceilings, and one change a day settles them.
-- `main` may be broken for a short time. If your change broke it, fix it forward, or revert it if the fix is not quick. Unrelated failures on `main` do not hold your change.
+- `main` may be broken for a short time. If your change broke it, fix it forward, or revert it if the fix is not quick. A change that stops `main` from compiling is reverted at once and lands again when repaired. Unrelated failures on `main` do not hold your change.
 - Before you push a change for review, and again before it lands, its code has been simplified, its tests follow the [test optimization guidelines](TESTING.md), and its prose and commit message follow the [writing guidelines](#writing) (`rules/RULES.md`, "Readying a change"). Do this before testing; prose edited after testing needs no rerun unless it changes behavior, like a prompt or agent context.
 - A release is cut from a revision that passed `scripts/gate --all` and `scripts/hourly --tier all` on each host it ships for. Stability is established there, not at each landing.
 
 ## Repository rules
 
 - **Never `git stash`.** Every worktree of a checkout shares the stash, and work in it is lost silently. Commit to a branch.
-- **A source file is at most 1,500 lines.** The gate checks it, after enforcing canonical formatting (`rustfmt` on `.rs`, `swift-format` on `.swift`). Never compress whitespace or pack statements onto one line to satisfy a line cap.
+- **A source file is at most 1,500 lines.** The gate checks it on `main`, so a longer file does not hold a landing; split it in a following change. Formatting is canonical (`rustfmt` on `.rs`, `swift-format` on `.swift`). Never compress whitespace or pack statements onto one line to satisfy a line cap.
 - **Pay for what you use** (RULES.md, P9). Hello's size, launch and web bytes are ratchets; growth fails unless it is a recorded exception. Optional Apple Swift features and acceptance hooks enter through generated `Links.swift` stubs, not new `#if` matrices or `*_ACCEPTANCE` flags in `SessionView`.
 - **Edit the table, never generated code** (P15).
 - **No process-wide mutable state** (P12). Everything mutable hangs off a session.

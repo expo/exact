@@ -730,6 +730,10 @@ fn keyboard_host_hooks_are_absent_by_default_and_emitted_only_by_use() {
             native_views: true,
             ..SwiftHooks::default()
         },
+        SwiftHooks {
+            canvas_keyboard: true,
+            ..SwiftHooks::default()
+        },
     ] {
         let mut wired = String::new();
         hooks.emit(&mut wired);
@@ -738,6 +742,28 @@ fn keyboard_host_hooks_are_absent_by_default_and_emitted_only_by_use() {
             "func recordKeyboardLayout(_ screen: ScreenController, _ base: CGRect, _ minY: CGFloat?)"
         ));
         assert!(wired.contains("func observedKeyboardOverlap(_ host: UIView) -> CGRect?"));
+    }
+}
+
+#[test]
+fn a_page_without_keyup_gets_the_release_stubs_with_or_without_a_field() {
+    for (field, field_keys, key_releases, stubs) in [
+        (false, true, false, 1),
+        (true, true, false, 1),
+        (false, true, true, 0),
+        (true, false, false, 0),
+    ] {
+        let hooks = SwiftHooks {
+            field,
+            field_keys,
+            key_releases,
+            ..SwiftHooks::default()
+        };
+        let mut swift = String::new();
+        hooks.emit(&mut swift);
+        for name in ["func releaseKey(", "func releaseKeysWhenInactive("] {
+            assert_eq!(swift.matches(name).count(), stubs, "{name}");
+        }
     }
 }
 
@@ -823,11 +849,7 @@ fn fit_sheet_keeps_owner_and_refreshes_its_measurement_only_on_selected_routes()
     output.clear();
     hooks.emit(&mut output);
     assert!(output.contains("paintFitSheet") && output.contains("applyFitSheetGround"));
-    assert!(output.contains("entry.presentation != ScenePresentation.fullscreen.rawValue"));
-    hooks.route_detents.pop();
-    output.clear();
-    hooks.emit(&mut output);
-    assert!(!output.contains("paintFitSheet"));
+    assert!(output.contains("root.presentation != ScenePresentation.inspector.rawValue || ("));
 }
 
 #[test]

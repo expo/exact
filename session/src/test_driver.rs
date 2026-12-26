@@ -579,7 +579,7 @@ fn run_case<T>(
 }
 
 fn authored_test_ids(app: &Path) -> Vec<String> {
-    let Ok(sources) = crate::authored::Sources::read(app) else {
+    let Ok(sources) = crate::authored::Sources::read(app, None) else {
         return Vec::new();
     };
     let mut ids = std::collections::BTreeSet::new();

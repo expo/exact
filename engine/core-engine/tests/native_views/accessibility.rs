@@ -98,6 +98,43 @@ fn a_stepper_moves_by_whole_steps_and_stops_at_the_last() {
     assert_eq!(scene.row::<Text>(ids[1]).unwrap().1, "15 30 ");
 }
 
+/// A host has no native control to read the number of a spinbutton that the app draws.
+#[test]
+fn an_own_spinbutton_speaks_its_text_or_its_number() {
+    use exact_scene::Text;
+    let plan = contract::compile(
+        r#"component Order:
+  state quantity = 1
+  action adjust(key: string):
+    quantity = key == "ArrowUp" ? quantity + 1 : quantity - 1
+  view:
+    column:
+      column role="spinbutton" tabindex=0 keydown=adjust aria-label="Boxes" aria-valuenow=quantity aria-valuetext=(quantity == 1 ? "1 box" : "") testId="boxes":
+        text "Boxes"
+      column role="group" aria-valuetext="Other" testId="group":
+        text "Other"
+"#,
+    )
+    .unwrap();
+    let (mut engine, mut scene, ids) = mount(plan, &["boxes", "group"]);
+    engine.install_key_receiver();
+    let boxes = scene.item(ids[0]).unwrap().node;
+    assert_eq!(scene.row::<Text>(boxes.node).unwrap().1, "1 box");
+    assert!(scene.row::<Text>(ids[1]).is_none());
+    for (key, spoken) in [("ArrowUp", "2"), ("ArrowUp", "3"), ("ArrowDown", "2")] {
+        let event = Event::Native {
+            target: Target::new(scene.header.revision, boxes.node, boxes.generation),
+            kind: NativeEvent::Key,
+            request: 0,
+            value: format!("{key}\n{key}\nfalse\nfalse"),
+        };
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut scene);
+        assert_eq!(scene.row::<Text>(boxes.node).unwrap().1, spoken);
+    }
+}
+
 /// Bit 9 says that there is a neutral value, and bits 10 to 31 say where on the track it is.
 #[test]
 fn slider_neutral_value_follows_its_bounds_and_clears_without_moving_the_thumb() {

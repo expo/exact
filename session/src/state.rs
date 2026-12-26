@@ -279,8 +279,21 @@ pub(crate) struct State<E: Engine> {
     work: Vec<Seen>,
     test_work: Option<Vec<Seen>>,
     streams: BTreeMap<Ticket, streams::Subscription>,
+    /// A test's time, and the subscriptions that started at it.
+    stream_starts: (f64, u32),
     browsers: BTreeSet<Ticket>,
     withheld: BTreeSet<Ticket>,
+    /// Calls that `app.ts` has not answered.
+    scripted: BTreeSet<Ticket>,
+    /// Calls that were ever in `scripted`.
+    waited: BTreeSet<Ticket>,
+    /// The numbers of the requests that `app.ts` waits for.
+    requests: BTreeSet<u64>,
+    /// The unanswered calls of the session actor: the epoch each was asked in, and its source.
+    actor_calls: BTreeMap<Ticket, (u64, String)>,
+    asking: Option<replies::Asking>,
+    /// The session was rebuilt, so the functions of `app.ts` that run belong to its past.
+    pub(crate) restarted: bool,
     sends: crate::test_faults::DeferredSends,
     held_replies: crate::test_faults::DeferredReplies,
     /// Replies that a test released and the session has not delivered yet.
@@ -314,7 +327,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         name: String,
     ) -> Self {
         Self {
-            authored: app.map(crate::authored::Sources::read),
+            authored: crate::authored::Sources::preview(app),
             ..Self::without_sources(engine, make, app, name)
         }
     }
@@ -364,8 +377,15 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             work: vec![],
             test_work: None,
             streams: BTreeMap::new(),
+            stream_starts: (0., 0),
             browsers: BTreeSet::new(),
             withheld: BTreeSet::new(),
+            scripted: BTreeSet::new(),
+            waited: BTreeSet::new(),
+            requests: BTreeSet::new(),
+            actor_calls: BTreeMap::new(),
+            asking: None,
+            restarted: false,
             sends: Default::default(),
             held_replies: Default::default(),
             released: Default::default(),
@@ -662,7 +682,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 self.kept.take().map_or(file, |k| k.0),
                 std::fs::read(path).unwrap_or_default(),
             ));
-            self.authored = self.app.as_deref().map(crate::authored::Sources::read);
+            self.authored = crate::authored::Sources::preview(self.app.as_deref());
         }
         // The replay maps accepted presentation records to the candidate's stamps.
         let retain = |op: &Op| match op {

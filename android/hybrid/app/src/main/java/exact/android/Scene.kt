@@ -119,7 +119,7 @@ const val MASK_CHILDREN = 1 shl 5
 const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
 
-class SceneState : SelectionOwner() {
+class SceneState : ElementActionOwner() {
     internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
     internal val gradients = ExactGradients()
@@ -295,8 +295,10 @@ class SceneState : SelectionOwner() {
         if (STATUS_BAR_STYLE) removeStatus(node)
         if (BOX_SHADOWS) removeShadow(node)
         if (BORDER_PATTERNS) removeBorderPattern(node)
+        if (IMAGE_BLUR) removeImageBlur(node)
         if (HIT_SLOP) removeHitSlop(node)
         if (PRESS_FEEDBACK) removePress(node)
+        if (ELEMENT_ACTIONS) forgetElementActions(node)
         if (nodePool.size < 512) {
             node.reset(0)
             node.renderNode = null
@@ -761,8 +763,11 @@ class SceneState : SelectionOwner() {
                 if (STATUS_BAR_STYLE) readStatus(node, buf)
                 if (BOX_SHADOWS) readShadow(node, buf)
                 if (BORDER_PATTERNS) readBorderPattern(node, buf)
+                if (IMAGE_BLUR) readImageBlur(node, buf)
                 if (HIT_SLOP) readHitSlop(node, buf)
+                if (CONTEXT_MENUS) node.readContext(buf)
                 if (PRESS_FEEDBACK) readPress(node, buf)
+                if (ELEMENT_ACTIONS) readElementActions(node, buf)
                 if (DATE_PICKERS) removePicker(id)
                 if (SELECT_MENUS) removeSelect(id)
                 node.fieldHints = if (FIELD_LENGTH && buf.hasLimit()) buf.readLimitedField() else when (val tag = buf.get().toInt() and 0xFF) {

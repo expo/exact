@@ -122,6 +122,16 @@ pub mod orientation;
 mod origin_hooks;
 mod publication;
 mod publish;
+#[cfg(all(
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_text_ranges)
+))]
+mod range_commits;
+#[cfg(all(
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_text_ranges)
+))]
+pub use range_commits::RangeCommit;
 #[cfg(not(exact_native))]
 mod publisher;
 mod refusal;
@@ -290,6 +300,9 @@ pub struct CoreEngine<
     timing: ClockState,
     view: PublicationState<SELECT>,
     kept: Option<Box<KeptStore>>,
+    /// Why the last reply that was delivered gave no value.
+    #[cfg(feature = "ssr")]
+    pub reply_failure: Option<exact_core_plan::WorkFailure>,
     /// The mounted wake holders and the result committed with them (LLP 1172.008.001).
     #[cfg(any(exact_wakelock, feature = "development"))]
     wake: wake::Holders,
@@ -531,6 +544,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             host,
             log,
             timing: ClockState::default(),
+            #[cfg(feature = "ssr")]
+            reply_failure: None,
             view: PublicationState::new(scene, generation, sites),
             kept: None,
             #[cfg(any(exact_wakelock, feature = "development"))]

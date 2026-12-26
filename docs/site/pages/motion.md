@@ -34,12 +34,14 @@ component Card:
 | `opacity` | Yes | Yes | Yes | Yes | Refused |
 | `background-color` | Yes | Yes | Yes | Not yet | Refused |
 | `translate` | Yes | Yes | Yes | Yes | Refused |
+| `transform` | Yes | Refused | Refused | Refused | Refused |
 | `height` | Yes | Yes | Refused | Not yet | Refused |
 | A bound `rotate` | Yes | Yes | Without `scale` or `translate` | Yes | Refused |
 | `color`, `box-shadow` | Yes | Refused | Refused | Not yet | Refused |
 | `steps()` or `linear()` easing | Yes | Refused | Refused | Not yet | Refused |
 
 - `scale` takes one factor for both axes, or one for each: `scale="1 0.5"` halves the height. A template computes them, as in ``scale=`${progress} 1` ``. Use one number on a box with a `gesture` and in an `:active` block. A factor of zero hides the box, and it takes no press.
+- `transform` takes CSS's list of 2D functions, for a shear or for functions in another order: `transform="skewX(-3deg) scaleY(1.06)"`. A box takes up to 8 of `translate()`, `translateX()`, `translateY()`, `scale()`, `scaleX()`, `scaleY()`, `rotate()`, `skew()`, `skewX()`, `skewY()` and `matrix()`, as a literal or a choice between literals. They apply after the box's own `translate`, `rotate` and `scale`, around `transform-origin`. A press lands where the box is drawn. Give both ends of a transition the same functions in the same order, or `none`. For a percentage, use the `translate` property. Every host draws a list that is only `translate()`, `rotate()` and `scale()`, each at most once and in that order, when it stands alone on a box that does not animate `transform`. The web alone draws the others, and `exact check` refuses them for other hosts. There, use the three properties by name.
 - macOS animates `scale` only when the box keeps its size, and hides the box at once when a factor becomes 0. `exact check macos` refuses a literal pair with opposite signs, such as `scale="-1 1"`, because AppKit cannot mirror a view.
 - macOS turns a box about its center. `exact check macos` refuses a list that names `rotate` with `scale` or `translate`, or gives `rotate` a spring (`value.style.transition`). Put the other motion on a box around the one that turns. A box that changes size through `-exact-layout-transition` during its turn can leave its center until both end.
 - Android plays `opacity`, `rotate`, `scale` and `translate` transitions. A property such as `color` or an easing such as `steps()` prevents the whole list from playing. A box with a `gesture`, or a photo moved by `transformDragFor`, moves on the gesture's spring instead.
@@ -73,6 +75,20 @@ component Save:
     column padding=16 gap=12:
       button "Save" press=toggle
       text "Saving" animation=(saving ? "breathe 1.6s ease-in-out infinite" : "none")
+```
+
+On the web, a keyframe also takes a `transform` list. Give each stop the same functions in the same order, or `none`. This awning hangs from its top edge and settles with a shear:
+
+```contract
+keyframes awningSway:
+  0% transform="skewX(-3deg) scaleY(1.06)"
+  35% transform="skewX(2deg) scaleY(1)"
+  65% transform="skewX(-1deg) scaleY(1)"
+  100% transform="skewX(0deg) scaleY(1)"
+
+component App:
+  view:
+    box width=200 height=80 background-color="AccentColor" transform-origin="50% 0" animation="awningSway 1500ms ease-out"
 ```
 
 - In a keyframe, `scale="0.4 0.55"` scales width to 40% and height to 55% on the web, iOS and macOS. One number scales both axes. A `rotate` in the same animation turns the scaled box, as in CSS. Use one number for every other target.

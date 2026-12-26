@@ -170,6 +170,11 @@ fn read_head(socket: &mut TcpStream) -> String {
     head
 }
 
+const COOKIES: [&str; 2] = [
+    "a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly",
+    "b=2; SameSite=Lax",
+];
+
 fn answer_with_address(listener: TcpListener) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         for _ in 0..2 {
@@ -185,7 +190,9 @@ fn answer_with_address(listener: TcpListener) -> std::thread::JoinHandle<()> {
                 .unwrap();
             let body = format!("{} {host}", socket.local_addr().unwrap().ip());
             let reply = format!(
-                "HTTP/1.1 200 OK\r\nX-Echo: {trace}\r\nContent-Length: {}\r\n\r\n{body}",
+                "HTTP/1.1 200 OK\r\nX-Echo: {trace}\r\nSet-Cookie: {}\r\nSet-Cookie: {}\r\nContent-Length: {}\r\n\r\n{body}",
+                COOKIES[0],
+                COOKIES[1],
                 body.len()
             );
             socket.write_all(reply.as_bytes()).unwrap();
@@ -226,6 +233,11 @@ fn each_hop_reaches_the_address_the_carrier_selected(sender: &Sender<()>) {
                 .headers
                 .iter()
                 .any(|(name, value)| { name.eq_ignore_ascii_case("x-echo") && value == "a:b, c" }));
+            let cookies = response.headers.iter().filter_map(|(name, value)| {
+                name.eq_ignore_ascii_case("set-cookie")
+                    .then_some(value.as_str())
+            });
+            assert!(cookies.eq(COOKIES), "{:?}", response.headers);
             let mut body = String::new();
             response.body.read_to_string(&mut body).unwrap();
             assert_eq!(body, format!("{ip} {host}:{port}"), "{url}");

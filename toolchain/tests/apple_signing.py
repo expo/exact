@@ -236,6 +236,14 @@ class AppleSigning:
                         release.distribution(self.root, meta)
                     signed[release.HEALTH] = True
                     release.distribution(self.root, meta)
+                    icloud = {release.ICLOUD_SERVICES: ["CloudKit"], release.ICLOUD_CONTAINERS: ["iCloud.a"],
+                              release.ICLOUD_ENVIRONMENT: "Production"}
+                    with patch.dict(meta, icloud_container="iCloud.a"), patch.dict(grants, icloud), \
+                         patch.dict(signed, icloud):
+                        release.distribution(self.root, meta)
+                        signed[release.ICLOUD_ENVIRONMENT] = "Development"
+                        with self.assertRaisesRegex(ValueError, release.ICLOUD_ENVIRONMENT):
+                            release.distribution(self.root, meta)
                     del signed[group]
                     with self.assertRaisesRegex(ValueError, group):
                         release.distribution(self.root, meta)
@@ -262,7 +270,7 @@ class AppleSigning:
 
     def test_source_export_rechecks_signed_archive_and_exported_resources(self):
         root, meta, app, info = self.unsigned_archive()
-        meta["rehearsal"] = False
+        meta.update(rehearsal=False, icloud_container="iCloud.org.example")
         info.update(NSMicrophoneUsageDescription="Talk during calls.", UIBackgroundModes=["audio", "voip"])
         receipt = release.encode({"grants": [{"kind": "capability", "name": name}
                                              for name in ("device.calls", "media.microphone")]})
@@ -279,6 +287,7 @@ class AppleSigning:
             self.assertEqual(argv[:2], ("xcodebuild", "-exportArchive"))
             options = release.plistlib.loads(argv[-1].read_bytes())
             self.assertEqual(options["signingCertificate"], "pinned")
+            self.assertEqual(options["iCloudContainerEnvironment"], "Production")
             self.assertEqual(options["provisioningProfiles"], {meta["id"]: "UUID"})
             dest = argv[argv.index("-exportPath") + 1]
             dest.mkdir()

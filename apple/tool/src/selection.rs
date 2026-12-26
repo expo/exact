@@ -404,6 +404,7 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
         || exact_core_link::plan_uses_gradient(plan)
         || window_keys(plan)
         || fields::content_insets(plan, NodeType::Text)
+        || exact_core_plan::symbol_runs(plan)
         || exact_core_link::plan_uses_foreground_blur(plan)
         || plan
             .bindings
@@ -916,6 +917,7 @@ pub fn accessibility(plan: &Plan) -> bool {
         || accessibility_rows(plan, None)
         || exact_core_plan::presentation::has_swipe_groups(plan)
         || exact_core_plan::access_actions(plan)
+        || separator_keys(plan)
 }
 
 /// Whether an element says that the content it opens is shown.
@@ -928,7 +930,9 @@ pub fn landmarks(plan: &Plan) -> bool {
 }
 
 mod keys;
-pub(crate) use keys::{separator_keys, window_keys};
+pub(crate) use keys::{
+    canvas_keyboard, key_box, key_canvas, separator_base, separator_keys, window_keys,
+};
 
 pub(crate) fn status_announcements(plan: &Plan) -> bool {
     accessibility_rows(plan, Some("STATUS_ANNOUNCEMENTS"))

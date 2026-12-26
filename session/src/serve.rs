@@ -2,7 +2,7 @@
 use super::*;
 
 /// How long a reply waits for the carrier to answer the calls its request released.
-const HOLD: Duration = Duration::from_secs(30);
+pub(super) const HOLD: Duration = Duration::from_secs(30);
 
 /// A reply on the engine held while the carrier answers calls, so that a client reads the
 /// app with its calls settled; given when none is outstanding, or at its bound.

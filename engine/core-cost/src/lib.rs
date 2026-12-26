@@ -8,6 +8,7 @@ pub mod drive;
 pub mod judge;
 pub mod notes;
 mod sources;
+pub use sources::beside as beside_source;
 pub use sources::keyed as keyed_source;
 pub use sources::list as list_source;
 pub use sources::parent as parent_source;

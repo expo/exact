@@ -10,6 +10,9 @@
 //! session is built in the state before it and takes the turns since (`generated::pages`).
 //! A reversed scroller may also be refused for a state that the turn only passes through:
 //! its style is checked when it is written, and no turn of an app passes through one.
+//! No table is drawn straight in a table, a row group or a row, as the compiler lets a table
+//! hold another only in its caption or its cells. A popover around two such tables keeps the
+//! baseline of the layout before when its position changes, and no app can hold them.
 //! A turn refused part-way (before any layout) or wholly (after its layout was read)
 //! is rolled back, and the driver's tables and its kept job, written out whole, are
 //! then what they were before it.
@@ -22,37 +25,44 @@
 //! a box whose frame stands, one leaves an edit behind a rollback.
 #![forbid(unsafe_code)]
 mod generated;
-use generated::{sequence, Coverage, Seed};
+use generated::{sequence, Coverage, Draw, Seed};
 
 const SEQUENCES: u64 = 96;
 /// Sequences of a day that found a fault or a gap in the law.
-const FOUND: [(u64, bool); 6] = [
-    (0x5467_672e_922a_2097, false),
-    (0xadbd_2f69_ad2d_1c60, false),
-    (0xee79_83b4_0024_f6c1, false),
-    (0x2c34_7618_ee6c_8c22, true),
-    (0xe5bd_5cec_4bd2_329b, true),
-    (0x476f_33ec_7c30_9e76, false),
+const FOUND: [(u64, Draw); 8] = [
+    (0x5467_672e_922a_2097, Draw::Boxes),
+    (0xadbd_2f69_ad2d_1c60, Draw::Boxes),
+    (0xee79_83b4_0024_f6c1, Draw::Boxes),
+    (0x2c34_7618_ee6c_8c22, Draw::Pages),
+    (0xe5bd_5cec_4bd2_329b, Draw::Pages),
+    (0x476f_33ec_7c30_9e76, Draw::Boxes),
+    (0x2219_f630_36bf_1bc4, Draw::Boxes),
+    (0x315e_1125_2eb0_2265, Draw::Boxes),
 ];
 const TURNS: usize = 48;
 
 /// The first sequences are the fixed ones, and each day has as many of its own: each number
-/// is drawn without the edits of a host's pages and with them.
-fn seeds(day: u64) -> impl Iterator<Item = (u64, bool)> {
-    (day * SEQUENCES + 1..=(day + 1) * SEQUENCES)
-        .map(|i| i.wrapping_mul(0x9e37_79b9_7f4a_7c15))
-        .flat_map(|bits| [(bits, false), (bits, true)])
+/// is drawn without the edits of a host's pages and with them, and every fourth also from a
+/// long list.
+fn seeds(day: u64) -> impl Iterator<Item = (u64, Draw)> {
+    (day * SEQUENCES + 1..=(day + 1) * SEQUENCES).flat_map(|i| {
+        let bits = i.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let list = (i % 4 == 0).then_some((bits, Draw::Lists));
+        [(bits, Draw::Boxes), (bits, Draw::Pages)]
+            .into_iter()
+            .chain(list)
+    })
 }
 
 /// What the sequences compare and draw, and those that fail.
-fn drawn(seeds: impl Iterator<Item = (u64, bool)>) -> ([usize; 6], Coverage, Vec<String>) {
+fn drawn(seeds: impl Iterator<Item = (u64, Draw)>) -> ([usize; 6], Coverage, Vec<String>) {
     let mut total = [0; 6];
     let mut coverage = Coverage::default();
     let mut failures = Vec::new();
-    for (bits, pages) in seeds {
-        match sequence(bits, Seed::None, TURNS, false, pages, &mut coverage) {
+    for (bits, draw) in seeds {
+        match sequence(bits, Seed::None, TURNS, false, draw, &mut coverage) {
             Ok(counts) => (0..6).for_each(|i| total[i] += counts[i]),
-            Err(failure) => failures.push(format!("pages {pages} {failure}")),
+            Err(failure) => failures.push(format!("{draw:?} {failure}")),
         }
     }
     for failure in &failures {
@@ -86,7 +96,7 @@ fn everything_published_is_a_fresh_layout_for_the_sequences_of_the_day() {
 #[test]
 fn everything_published_is_a_fresh_layout_after_every_generated_turn() {
     let (total, coverage, failures) = drawn(seeds(0).chain(FOUND));
-    let sequences = 2 * SEQUENCES + FOUND.len() as u64;
+    let sequences = seeds(0).chain(FOUND).count();
     println!(
         "LAW fresh, forest: {sequences} sequences of {TURNS} turns; {} boxes compared whole; {} turns kept, {} refused part-way, {} refused wholly, {} refused by a solver and alike fresh; {} sequences fail",
         total[0], total[1], total[2], total[3], total[4], failures.len()
@@ -117,13 +127,13 @@ fn everything_published_is_a_fresh_layout_after_every_generated_turn() {
             "a refusal a fresh session does not make",
         ),
     ] {
-        for pages in [false, true] {
-            let drawn = |s| sequence(s, seed, TURNS, false, pages, &mut Coverage::default());
+        for draw in [Draw::Boxes, Draw::Pages, Draw::Lists] {
+            let drawn = |s| sequence(s, seed, TURNS, false, draw, &mut Coverage::default());
             let refused = (1..=SEQUENCES)
                 .find_map(|s| drawn(s).err())
-                .unwrap_or_else(|| panic!("the seed is found: {name}, pages {pages}"));
+                .unwrap_or_else(|| panic!("the seed is found: {name}, {draw:?}"));
             println!(
-                "SEED {name}, pages {pages}: {}",
+                "SEED {name}, {draw:?}: {}",
                 refused.lines().next().unwrap_or_default()
             );
         }
@@ -140,7 +150,7 @@ fn the_coverage_check_names_what_was_never_generated() {
         Seed::None,
         TURNS,
         false,
-        false,
+        Draw::Boxes,
         &mut coverage,
     )
     .ok();
@@ -170,7 +180,7 @@ fn a_caption_moved_among_its_buttons_captions_keeps_its_place() {
         Seed::None,
         40,
         false,
-        false,
+        Draw::Boxes,
         &mut Coverage::default(),
     );
     assert!(found.is_ok(), "{}", found.unwrap_err());
@@ -713,6 +723,67 @@ fn a_box_with_a_new_root_follows_an_edit_after_a_read() {
         }
     }
     assert!(missed.is_empty(), "{missed:?}");
+}
+
+/// The popup is as wide as the content of a label in its flow.
+#[test]
+fn a_popup_follows_a_label_that_was_fixed() {
+    label_that_was_fixed(0, 120);
+}
+
+/// An absolute label gives its popup no width.
+#[test]
+fn a_label_that_was_fixed_and_is_absolute_follows_its_content() {
+    label_that_was_fixed(2, 0);
+}
+
+/// A label in a popup turns from `position: fixed` to the position `to`, and its content gets
+/// narrower in the next turn, or in the same one after a read.
+fn label_that_was_fixed(to: u16, popup_width: i32) {
+    use exact_core::layout_seam::{Constraints, LayoutKind::Container};
+    use exact_core::style_ir::{Display, StylePropId as P, StyleValue as V};
+    let position = |keyword| (P::POSITION, V::Keyword(keyword));
+    let wide = |width: i32| {
+        [
+            (P::WIDTH, V::Length(width * 64)),
+            (P::HEIGHT, V::Length(1024)),
+        ]
+    };
+    for read in [false, true] {
+        let mut s = exact_core::CoreSession::new(1);
+        s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+        let [popup, label, content] = s
+            .turn(|t| {
+                let bounds = Constraints::new(19200, 30720);
+                let mut node = |parent, style: &[_]| {
+                    t.layout_node("", parent, Container, bounds, generated::site(style))
+                };
+                let page = node(None, &[position(1)])?;
+                // The fast path leaves this box's margin, and so the page, to the general solver.
+                let centered = node(Some(page), &[position(2), (P::MARGIN_RIGHT, V::Auto)])?;
+                node(Some(centered), &wide(60))?;
+                let row = node(Some(page), &[(P::DISPLAY, V::Display(Display::Flex))])?;
+                let above = (P::MARGIN_TOP, V::Length(-192));
+                let item = node(Some(row), &[position(1), above])?;
+                let popup = node(Some(item), &[position(2)])?;
+                let label = node(Some(popup), &[position(4)])?;
+                Ok([popup, label, node(Some(label), &wide(200))?])
+            })
+            .unwrap();
+        s.turn(|t| {
+            t.set_layout_style(label, generated::site(&[position(to)]))?;
+            if read {
+                t.layout_rect(popup)?;
+                t.set_layout_style(content, generated::site(&wide(120)))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        s.turn(|t| t.set_layout_style(content, generated::site(&wide(120))))
+            .unwrap();
+        let widths = [popup, label].map(|id| s.layout_output(id).unwrap().rect.width / 64);
+        assert_eq!(widths, [popup_width, 120], "after a read: {read}");
+    }
 }
 
 /// Metadata has no box, and what it holds has none, under any parent and as a root. It keeps

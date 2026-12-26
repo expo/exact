@@ -143,7 +143,11 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
     repo.write("target/linking-control/.keep", "");
     let cases: &[(&[&str], &str, i32)] = &[
         (
-            &["apple-tool-app-worker"],
+            &[
+                "apple-tool-app-worker", "apple-tool-control-probes", "apple-tool-alerts-ignored",
+                "apple-sheet-dismissal-focus-defect", "apple-tool-duo-navigation",
+                "apple-tool-duo-sheets", "apple-tool-tab-phase", "apple-tool-simulator-share",
+            ],
             r#"product="$EXACT_HOURLY_PRODUCTS/simulator-fixture-core-release"
 directory="$product/rust-core"
 snapshot="$directory/remap-rustc-$digest"

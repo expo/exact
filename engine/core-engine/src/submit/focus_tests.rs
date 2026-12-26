@@ -518,3 +518,41 @@ fn a_covered_or_disabled_row_still_hears_that_the_pointer_left() {
         );
     }
 }
+
+#[cfg(exact_native)]
+#[test]
+fn a_canvas_asks_for_the_keyboard_while_its_input_mode_is_text() {
+    let plan = contract::compile(
+        r#"component App
+  state typing = false
+  state last = ""
+  action toggle
+    typing = !typing
+  action hear(key: string)
+    last = key
+  view
+    column
+      button "Type" press=toggle testId="toggle"
+      canvas tabindex=0 inputmode=(typing ? "text" : "none") keydown=hear testId="bound"
+      canvas tabindex=0 inputmode="text" testId="deaf"
+      canvas tabindex=0 keydown=hear testId="plain"
+      view tabindex=0 keydown=hear testId="box"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Present);
+    let asks = |host: &mut Host, id: &str| {
+        let node = host.node(id);
+        host.scene.item(node).unwrap().node.flags & flag::FIELDEDITABLE != 0
+    };
+    for typing in [false, true, false] {
+        assert_eq!(asks(&mut host, "bound"), typing);
+        for id in ["deaf", "plain", "box"] {
+            assert!(!asks(&mut host, id), "{id}");
+        }
+        host.apply(&Op::Press("toggle"));
+        host.apply(&Op::Present);
+    }
+}

@@ -62,7 +62,7 @@ fn rotation_guard_selects_only_the_matching_keyed_arrow() {
 }
 
 #[test]
-fn grouped_button_uses_both_colours_when_disabled_depends_on_trim() {
+fn grouped_button_uses_both_colours_of_a_computed_disabled_or_destructive() {
     use exact_kernel_style::style::roles;
     macro_rules! check {
         ($links:literal, $column:expr) => {{
@@ -84,9 +84,10 @@ fn grouped_button_uses_both_colours_when_disabled_depends_on_trim() {
             engine.open("/").unwrap();
             let mut scene = Snapshot::default();
             let disabled = "-exact-tertiary-label";
+            let mut heights = Vec::new();
             for (step, name) in [disabled, "AccentColor", disabled].into_iter().enumerate() {
                 if step > 0 {
-                    let node = find(&mut engine, "toggle");
+                    let node = find(&mut engine, ["toggle", "remove"][step - 1]);
                     assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
                     assert_eq!(engine.run(), Verdict::Accepted);
                 }
@@ -99,11 +100,21 @@ fn grouped_button_uses_both_colours_when_disabled_depends_on_trim() {
                 let role = roles::role_of(roles::role(name).unwrap()).unwrap();
                 assert_eq!(ink("send"), (role.light, role.dark), "{} {name}", $links);
                 assert_eq!(ink("send") == ink("toggle"), name != disabled, "{}", $links);
+                let red = roles::role_of(roles::role("-exact-system-red").unwrap()).unwrap();
+                let (plain, remove) = (ink("toggle"), ink("remove"));
+                let expected = [plain, (red.light, red.dark)][step % 2];
+                assert_eq!(remove, expected, "{} {step}", $links);
+                let mut height = |id| scene.item(find(&mut engine, id)).unwrap().node.height;
+                assert_eq!(height("remove"), height("toggle"), "{} {step}", $links);
+                heights.push(height("remove"));
             }
+            heights
         }};
     }
     check!("/grouped-button.links.rs", StyleColumn::Ios);
-    check!("/grouped-button.mac.rs", StyleColumn::Web);
+    let release = check!("/grouped-button.mac.rs", StyleColumn::Web);
+    let development = check!("/grouped-button.mac-development.rs", StyleColumn::Web);
+    assert_eq!(development, release);
 }
 
 #[test]
@@ -249,6 +260,7 @@ fn the_blur_guard_follows_keyed_labels_across_remounts() {
 fn apple_grouped_cards_retain_the_window_ground_and_authored_fills() {
     const MAC: Links = include!(concat!(env!("OUT_DIR"), "/apple-form-mac.rs"));
     const IOS: Links = include!(concat!(env!("OUT_DIR"), "/apple-form-ios.rs"));
+    const DEVELOPMENT: Links = include!(concat!(env!("OUT_DIR"), "/apple-form-mac-development.rs"));
     let plan = Plan::decode(include_bytes!(concat!(env!("OUT_DIR"), "/apple-form.plan"))).unwrap();
     const THEMED: Links = include!(concat!(env!("OUT_DIR"), "/apple-form-themed.rs"));
     let theme = Plan::decode(include_bytes!(concat!(
@@ -268,6 +280,7 @@ fn apple_grouped_cards_retain_the_window_ground_and_authored_fills() {
         ),
         (&plan, Some(IOS), solid, grey),
         (&plan, Some(MAC), overlay, (0, 0, 0.)),
+        (&plan, Some(DEVELOPMENT), overlay, (0, 0, 0.)),
         (&plan, None, overlay, (0, 0, 0.)),
     ] {
         let mut inputs = measured();

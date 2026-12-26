@@ -448,7 +448,7 @@ Each time is a whole number of milliseconds from the start of the subscription. 
 
 End with `close at 101` for a clean close or `error at 101` for a broken connection. Omit the end to stay subscribed. Each value must match the source’s return type. A bad value ends the stream, sets `failed(message)` and keeps the last good value. So does an `on_event` action that refuses its turn, for example because it writes a number that isn’t finite. Both make `expect no failures` fail. An `error at` that the test wrote doesn’t.
 
-Closing the gate or leaving the page discards the remaining events. A fresh subscription starts the list again. A stream without `reconnect` in `app.json` stays closed after it ends. To test recovery, put another `answer events` before the action that refreshes the resource. With `reconnect`, `close at` and `error at` drop the connection instead. The next one opens after 1, 2, 4, 8, 16 and then 30 seconds of test time and plays the list that the test has set by then. Count HTTP subscriptions with `expect fetch`. For a local stream named `samples`, use `expect sent samples times == 1`.
+Closing the gate or leaving the page discards the remaining events. A fresh subscription starts the list again. An event `at 0` that opens its own stream again would repeat forever, so the test fails after 1,000 starts at one time. A stream without `reconnect` in `app.json` stays closed after it ends. To test recovery, put another `answer events` before the action that refreshes the resource. With `reconnect`, `close at` and `error at` drop the connection instead. The next one opens after 1, 2, 4, 8, 16 and then 30 seconds of test time and plays the list that the test has set by then. Count HTTP subscriptions with `expect fetch`. For a local stream named `samples`, use `expect sent samples times == 1`.
 
 `exact verify` runs the schedules in your authored tests. Its generated walk leaves out stream events.
 
@@ -634,9 +634,31 @@ test "Save finishes when the reply arrives":
 
 `app.ts` has no global `fetch`. A test of a function that calls one fails with the import to use instead.
 
+### Test a session actor
+
+In `exact test`, the sources that [`dataActor`](typescript.md#share-typescript-state-across-calls) names share one module, as on a device. Each test and each `reload` starts a new one. For the `session` source of that guide, sent by two buttons, this test checks that both callers get the answer to one request.
+
+```contract-test
+test "Two callers share a refresh":
+  answer fetch "https://api.example.test/session" with 204 ""
+  defer fetch "https://api.example.test/session"
+  tap "first"
+  tap "second"
+  expect fetch "https://api.example.test/session" times == 1
+  release fetch "https://api.example.test/session"
+  expect state first == 204
+  expect state second == 204
+```
+
+- A request belongs to the actor. It stays out when the call that made it is cancelled, and `release fetch` delivers its reply.
+- To test replies in another order, defer each address and release them in the order you want.
+- `nav = reset(…)` starts a new module, discards the held replies and fails the calls that wait for it.
+- The actor answers other calls while its requests are out. A function outside `dataActor` that waits in `fetch` keeps the actor waiting too.
+- `expect no failures` allows every caller of a request to fail with it.
+
 ### Pass a reply to TypeScript
 
-Declare the HTTP source in `app.contract` and pass the decoded value to a function in `app.ts`. Use this for reads. Only the sources that [`dataActor`](typescript.md#share-typescript-state-across-calls) names can answer a resource through `exact:http`, and `exact test` refuses an app that declares `dataActor`.
+Declare the HTTP source in `app.contract` and pass the decoded value to a function in `app.ts`. Use this for reads. Only the sources that [`dataActor`](typescript.md#share-typescript-state-across-calls) names can answer a resource through `exact:http`.
 
 ```contract
 type Item = { title: string }

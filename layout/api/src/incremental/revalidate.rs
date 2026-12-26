@@ -334,7 +334,7 @@ impl LayoutJob {
                         ObservedEntry::Box(_, _, space, _) => {
                             QuestionKind::Measure(self.state.arena.space(space))
                         }
-                        ObservedEntry::Intrinsic(_, ref old) => {
+                        ObservedEntry::Intrinsic(_, ref old) | ObservedEntry::Allows(_, ref old) => {
                             let mut input = old.input();
                             input.epoch = node_epoch;
                             QuestionKind::Intrinsic(input)
@@ -388,6 +388,15 @@ impl LayoutJob {
                                 solver,
                                 alloc::rc::Rc::new(IntrinsicAnswer::new(solver, input, new_sizes)),
                             )
+                        }
+                        (ObservedEntry::Allows(_, old), FrameAnswer::Intrinsic(new_sizes)) => {
+                            if !old.allows(new_sizes) {
+                                break;
+                            }
+                            let mut input = old.input();
+                            input.epoch = node_epoch;
+                            let limits = IntrinsicAnswer::new(solver, input, old.sizes);
+                            ObservedEntry::Allows(solver, alloc::rc::Rc::new(limits))
                         }
                         (_, FrameAnswer::Layout(id)) => {
                             self.state.arena.release(id);

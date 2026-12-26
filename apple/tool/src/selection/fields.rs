@@ -139,11 +139,13 @@ pub(crate) fn markdown_menu(plan: &Plan) -> bool {
     })
 }
 
-/// A text area that grows with its content or has letter spacing of its own.
+/// A text area that grows with its content, or whose lines are not the control's own: one with
+/// letter spacing, or in a plan with fonts that can have a line gap.
 pub fn growing_textarea(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| {
         b.is_style(StyleId::FieldSizing) && literal_string(plan, b.expr) == Some("content")
-    }) || textareas(plan).any(|node| letter_spacing(plan, &node))
+    }) || textareas(plan)
+        .any(|node| exact_core_link::plan_uses_custom_fonts(plan) || letter_spacing(plan, &node))
 }
 
 /// A one-line field with letter spacing of its own.

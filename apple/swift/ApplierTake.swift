@@ -35,12 +35,7 @@ extension SessionView {
     }
     failure = nil
   }
-  private func drainImmediateCommands() {
-    drainHapticCommands(self)
-    drainDeliveryChecks(self)
-    drainClipboardWrites(self)
-    drainSounds(self)
-  }
+  private func drainImmediateCommands() { drainLinkedCommands(self) }
   @discardableResult
   private func applyFieldCommands<T>(_ session: T, _ ack: ExactSceneAcknowledgement?) -> Bool {
     false
@@ -156,6 +151,7 @@ extension SessionView {
       #endif
       return
     }
+    let autofocus: [UInt32]
     #if CANVAS
       let canvasFrame = CanvasFrame(raw)
       var revision = Revision(canvasFrame)
@@ -164,7 +160,6 @@ extension SessionView {
       defer { CATransaction.commit() }
     #else
       var revision = Revision(raw)
-      let autofocus: [UInt32]
       // This opens the run loop's own transaction. Without it, the first nested transaction to
       // commit would show its part of the frame before the rest (LLP 1250.000 D2).
       CATransaction.setDisableActions(CATransaction.disableActions())
@@ -182,8 +177,9 @@ extension SessionView {
             throw NSError(domain: stringBytes { exact_snapshot_error(snapshot.raw, $0) }, code: 1)
           }
           publishShownInputs(snapshot, session)
+          autofocus = []
         } else {
-          try withHatchApply(self) { try apply(revision) }
+          autofocus = try withHatchApply(self) { try apply(revision) }
         }
         guard hatchSessionAlive(self, session) else { return }
         canvasFrame.present(self, revision: revision.header.revision)
@@ -327,11 +323,9 @@ extension SessionView {
       // Placement precedes the turn's reveals, which supersede it (LLP 1172.002.001).
       if accepted && !fields.placed { applyListPlacementsHook(self) }
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
-      #if !CANVAS
-        if accepted, !(fields.finish(self, session) ?? self.applyFieldCommands(session, ack)) {
-          self.applyAutofocus(autofocus, owner: session)
-        }
-      #endif
+      if accepted, !(fields.finish(self, session) ?? self.applyFieldCommands(session, ack)) {
+        self.applyAutofocus(autofocus, owner: session)
+      }
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
       intersections.apply(self, accepted)
       self.acknowledgement = nil
@@ -389,6 +383,8 @@ extension SessionView {
   }
 
   private func pointerPress<T>(_ target: T, value: String) -> Bool { false }
+  // A plan with selection actions links the concrete overload.
+  @inline(__always) private func addPressRange<T>(_: T, to value: inout String) {}
 
   func controlPress(_ control: UIControl, value: String) {
     guard let snapshot = snapshot,
@@ -447,8 +443,10 @@ extension SessionView {
     _ node: UInt32?, target: ExactSceneTarget, snapshot: Snapshot? = nil,
     shown: CapturedPress? = nil, value: String
   ) {
+    var value = value
     if let node {
       if followHref(node) { return }
+      addPressRange(node, to: &value)
       #if ALERTS
         if dialogues.activate(node, value: value) { return }
       #endif
@@ -563,8 +561,7 @@ extension SessionView {
 // Without `delivery.json` there is no first-pixel hook; `Links.swift`'s outranks this one.
 private func markDeliveryFirstPixel(_: some UIView) {}
 private func pumpIbexCarrier(_: some UIView) -> Bool { false }
-private func drainDeliveryChecks(_: some UIView) {}
-private func drainHapticCommands(_: some UIView) {}
+private func drainLinkedCommands(_: some UIView) {}
 @MainActor private func resumeImageLoadHost(_: some UIView) {}
 @MainActor private func takeLaterRowsHook(_: some UIView, _: Revision) {}
 @MainActor private func beginRefreshPostedTurnHook(_: some UIView) -> UInt64 { 0 }
@@ -580,9 +577,6 @@ private func sampleScrollGeometry(_: some UIView) {}
 private func renewNearbyImagesHook(_: some UIView) {}
 func applyListPlacementsHook(_: some UIView) {}
 @MainActor private func finishListRestHook(_: some UIView) {}
-
-private func drainClipboardWrites(_: some UIView) {}
-private func drainSounds(_: some UIView) {}
 
 private func completeModuleCommands(_: some UIView, _: Bool) {}
 

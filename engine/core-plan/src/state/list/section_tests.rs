@@ -249,9 +249,9 @@ fn reading(s: &Session, id: SlotId) -> Vec<(u32, f64)> {
     shown
 }
 
-struct Dice(u64);
+pub(super) struct Dice(pub(super) u64);
 impl Dice {
-    fn below(&mut self, n: usize) -> usize {
+    pub(super) fn below(&mut self, n: usize) -> usize {
         self.0 = (self.0.wrapping_mul(6_364_136_223_846_793_005))
             .wrapping_add(1_442_695_040_888_963_407);
         ((self.0 >> 33) % n as u64) as usize
@@ -529,6 +529,31 @@ fn a_reader_who_jumps_or_stands_at_the_start_stays_there() {
         refresh(&mut s, id);
         assert_eq!(s.window_position(id).unwrap().0, 0., "{style}");
         assert_eq!(boxes(&s, id)["r0"][0], top, "{style}");
+    }
+}
+
+/// A section finds its built rows by their place in the card, so rows that share the card with
+/// other content are all built.
+#[test]
+fn rows_beside_other_content_of_their_card_are_built_whole() {
+    for (beside, built) in [("", false), ("          view height=20\n", true)] {
+        let plan = contract::compile(&format!(
+            r#"component App
+  view
+    list id="list" listStyle="grouped" virtualized=true height=300 width=240 testId="list"
+      for g in ["a"] key=g
+        section
+{beside}          for r in range(200) key=r
+            view height=40 testId=`r${{r}}`
+"#
+        ))
+        .unwrap();
+        let mut s = crate::boot(&plan, 1, Constraints::new(240 * 64, 300 * 64)).unwrap();
+        let id = s.target("list").unwrap();
+        settle(&mut s, id, 0.);
+        let rows = boxes(&s, id).len();
+        assert_eq!(rows == 200, built, "{rows} rows");
+        assert!(rows > 7, "{rows} rows");
     }
 }
 

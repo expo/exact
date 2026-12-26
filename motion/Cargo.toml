@@ -28,4 +28,5 @@ cancel-press = []
 [dependencies]
 exact-color = { path = "../color" }
 exact-num = { path = "../num" }
+exact-svg-parse = { path = "../svg-parse" }
 libm = "=0.2.16"

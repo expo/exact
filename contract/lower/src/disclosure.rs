@@ -36,7 +36,7 @@ fn trails(host: Option<&str>) -> bool {
     host == Some("ios")
 }
 
-/// The platform's indicator: a chevron that points along the line and turns down when the
+/// The platform's indicator: a symbol that points along the line and turns down when the
 /// content shows. The symbol mirrors by writing direction. As in a browser, a summary that its
 /// author lays out with `display` shows none.
 fn indicator(host: Option<&str>, open: &Expr, gap: f64, span: Span, instance: u32) -> Node {
@@ -48,28 +48,39 @@ fn indicator(host: Option<&str>, open: &Expr, gap: f64, span: Span, instance: u3
         number("flex-shrink", 0.0),
         number("font-weight", 600.0),
     ];
-    attrs.extend(if trails(host) {
+    let (closed, opened) = if host == Some("linux") {
+        // The Linux host draws these two as GTK's `pan-end-symbolic` and `pan-down-symbolic`.
+        ("arrowtriangle.forward.fill", "arrowtriangle.down.fill")
+    } else {
+        ("chevron.forward", "chevron.down")
+    };
+    attrs.extend(match host {
         // UICellAccessory.outlineDisclosure: a cell's chevron in the secondary colour.
-        vec![
+        Some("ios") => vec![
             attr("width", word("0.82em"), span),
             attr("height", word("0.82em"), span),
             attr("margin-inline-start", word("auto"), span),
             attr("color", word("-exact-secondary-label"), span),
-        ]
-    } else {
+        ],
+        // GtkExpander: the label follows the arrow at once, in the same colour.
+        Some("linux") => vec![
+            number("width", 16.0),
+            number("height", 16.0),
+            number("margin-inline-end", -gap),
+        ],
         // AppKit's form: the label starts 2 points after the symbol, closer than the row's `gap`.
-        vec![
+        _ => vec![
             number("width", 11.0),
             number("height", 11.0),
             number("font-size", 10.0),
             number("margin-inline-end", 2.0 - gap),
             attr("color", word("-exact-tertiary-label"), span),
-        ]
+        ],
     });
     let symbol = Expr::Ternary(
         Box::new(open.clone()),
-        Box::new(word("symbol:sf/chevron.down")),
-        Box::new(word("symbol:sf/chevron.forward")),
+        Box::new(word(&format!("symbol:sf/{opened}"))),
+        Box::new(word(&format!("symbol:sf/{closed}"))),
         span,
     );
     Node::Element {
@@ -114,7 +125,7 @@ impl Lowerer<'_> {
         }
         let host = self.cx.shortcut_platform;
         if self.profile == Profile::Terminal
-            || host.is_some_and(|host| !matches!(host, "web" | "macos" | "ios"))
+            || host.is_some_and(|host| !matches!(host, "web" | "macos" | "ios" | "linux"))
         {
             return refuse(
                 "This host has no `details`. Keep `open` in state, toggle it from a `button` with `aria-expanded=open`, show the content `if open`, and call `focus(\"id\")` for the button when it closes.".into(),
