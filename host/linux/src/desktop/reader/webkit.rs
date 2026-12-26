@@ -29,7 +29,7 @@ macro_rules! library {
         }
 
         impl WebKit {
-            pub fn open(name: &str) -> Result<Self, String> {
+            pub fn open(name: &'static str) -> Result<Self, String> {
                 let load = || unsafe {
                     let library = libloading::Library::new(name)?;
                     let webkit = Self {
