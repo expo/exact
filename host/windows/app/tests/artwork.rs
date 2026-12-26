@@ -360,7 +360,8 @@ fn seeded_a_picture_over_the_limit_reports_the_reason_once() {
     let photo = jpeg(4000, 3000);
     for (bytes, limit) in [
         (framed(&photo, 0xc0, 9000, 9000), "64 megapixels"),
-        (framed(&photo, 0xc2, 4000, 3000), "4 megapixels"),
+        (framed(&photo, 0xc2, 4000, 3000), "and 4 megapixels"),
+        (padded(&photo, 33 << 20), "larger than 32 MiB"),
     ] {
         let mut page = photo_page(&jpeg(8, 8), &serve(bytes));
         page.says(limit);
@@ -368,7 +369,7 @@ fn seeded_a_picture_over_the_limit_reports_the_reason_once() {
             show(&mut page.display);
         }
         let told = page.display.host.text("told").unwrap();
-        assert_eq!(told.matches("it has").count(), 1, "{told}");
+        assert_eq!(told.matches(limit).count(), 1, "{told}");
         assert!(!told.contains("loaded"));
     }
 }

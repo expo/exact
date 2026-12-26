@@ -102,6 +102,10 @@ fn seeded_a_refusal_names_the_limit() {
     assert!(wide.contains("8192 by 8193") && wide.contains("64 megapixels"));
     let progressive = reason(&framed(&photo, 0xc2, 4000, 3000));
     assert!(progressive.contains("4 megapixels for a progressive"));
+    let long = reason(&framed(&photo, 0xc2, 9000, 100));
+    assert!(long.contains("9000 by 100") && long.contains("8192 on a side"));
+    let heavy = reason(&framed(&padded(&photo, 9 << 20), 0xc2, 64, 64));
+    assert!(heavy.contains("8 MiB") && !heavy.contains("megapixels"));
     let own = own_still(&framed(&photo, 0xc2, 6000, 4000), (1, 1)).err();
     assert!(own.unwrap().contains("16 megapixels for a progressive"));
     assert!(reason(&vec![0; (32 << 20) + 1]).contains("32 MiB"));

@@ -34,7 +34,7 @@ impl Codec {
     }
 }
 
-pub(super) type Read = Box<dyn FnOnce() -> Option<Vec<u8>> + Send>;
+pub(super) type Read = Box<dyn FnOnce() -> Option<Arc<Vec<u8>>> + Send>;
 
 /// One picture on its way to the window's cache.
 pub(super) struct Load {
@@ -56,7 +56,8 @@ impl Load {
 
     /// Take the bytes on a network worker. A photo leaves it free for the data reads.
     pub fn fetched(self, bytes: Option<Vec<u8>>) {
-        if !bytes.as_deref().is_some_and(api::heif) {
+        let bytes = bytes.map(Arc::new);
+        if !bytes.as_ref().is_some_and(|b| api::heif(b)) {
             return self.decode(bytes, EDGE);
         }
         let (source, serial, events) = (self.source.clone(), self.serial, self.events.clone());
@@ -65,7 +66,7 @@ impl Load {
         }
     }
 
-    fn decode(self, bytes: Option<Vec<u8>>, edge: u16) {
+    fn decode(self, bytes: Option<Arc<Vec<u8>>>, edge: u16) {
         let read = bytes.is_some();
         let image = match bytes {
             Some(bytes) if api::heif(&bytes) => match api::heif_fits(&bytes) {
@@ -80,7 +81,7 @@ impl Load {
             },
             Some(bytes) => match api::still(&bytes, self.cover) {
                 Ok(still) => {
-                    let again = still.more.then(|| Arc::new(bytes));
+                    let again = still.more.then_some(bytes);
                     Loaded::Ready(still.raster, still.natural, again)
                 }
                 Err(error) => Loaded::Failed(error),

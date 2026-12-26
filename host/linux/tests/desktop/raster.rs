@@ -1088,12 +1088,24 @@ component App:
         assert_eq!(width(&small), 500);
         painted(&small, &mut sources, (500, 375));
         assert!(window.events.try_recv().is_err(), "it covers this box");
+        let file = |photo: &Photo| match &photo.asset {
+            Some(Asset::Pixels(p)) => p.file().map(Arc::as_ptr),
+            _ => None,
+        };
+        let kept = file(&small).unwrap();
+        painted(&small, &mut sources, (800, 600));
+        window.arrive();
+        window.resolve();
+        window.arrive();
+        let (small, _) = window.resolve();
+        assert_eq!(width(&small), 1000);
+        assert_eq!(file(&small), Some(kept), "the file is copied");
         // Two frames ask once.
         painted(&small, &mut sources, (1600, 1200));
         painted(&small, &mut sources, (1600, 1200));
         window.arrive();
         let (waiting, size) = window.resolve();
-        assert_eq!((width(&waiting), size), (500, Some((4000., 3000.))));
+        assert_eq!((width(&waiting), size), (1000, Some((4000., 3000.))));
         window.arrive();
         let (large, _) = window.resolve();
         assert_eq!(width(&large), 2000);
@@ -1101,6 +1113,21 @@ component App:
         assert!(window.events.try_recv().is_err(), "there is no more to get");
         assert_eq!(window.web.0.borrow().len(), 1);
         assert_eq!(window.told(), "loaded.");
+    }
+
+    #[test]
+    fn seeded_a_photo_gets_all_its_pixels_when_object_fit_becomes_none() {
+        let mut sources = Sources::default();
+        let mut window = Window::open(URL, vec![jpeg(4000, 3000)], None);
+        window.resolve();
+        window.arrive();
+        window.resolve();
+        window.rows[0].fit = 4;
+        painted(&window.resolve().0, &mut sources, (80, 60));
+        window.arrive();
+        window.resolve();
+        window.arrive();
+        assert_eq!(width(&window.resolve().0), 2000);
     }
 
     #[test]

@@ -477,7 +477,7 @@ impl Cache {
                 events: self.events.clone(),
             };
             let held = packaged.cloned().map(|bytes| {
-                let read: heif::Read = Box::new(move || Some(bytes));
+                let read: heif::Read = Box::new(move || Some(Arc::new(bytes)));
                 (api::PACKAGED_EDGE, read)
             });
             let held = held.or_else(|| {
@@ -485,13 +485,16 @@ impl Cache {
                     return None;
                 };
                 let file = p.file()?.clone();
-                let read: heif::Read = Box::new(move || Some(Arc::unwrap_or_clone(file)));
+                let read: heif::Read = Box::new(move || Some(file));
                 Some((heif::EDGE, read))
             });
             #[cfg(feature = "commands")]
             let held = held.or_else(|| {
                 let preview = self.imports.previews.get(url)?.clone();
-                Some((heif::EDGE, Box::new(move || preview.read()) as _))
+                Some((
+                    heif::EDGE,
+                    Box::new(move || preview.read().map(Arc::new)) as _,
+                ))
             });
             let started = match held {
                 Some((edge, read)) => load.spawn(edge, read),
@@ -554,12 +557,9 @@ impl Cache {
                 (symbol, symbol)
             } else {
                 let source = self.opening.source(row);
-                let device = |n: f32| (n.max(0.) * self.opening.scale.max(1) as f32).ceil() as u32;
-                let cover = match row.fit {
-                    // `none` draws the file at its own size.
-                    4 => (u32::MAX, u32::MAX),
-                    _ => (device(item.node.width), device(item.node.height)),
-                };
+                let device = |n: f32| (n * self.opening.scale.max(1) as f32).ceil() as i32;
+                let size = (device(item.node.width), device(item.node.height));
+                let cover = needed(row.fit, size);
                 self.start(http, &source, cover, &mut scratch);
                 let source = raster_key(&self.opening.aliases, &source);
                 let state = self.current.get(source);
@@ -601,6 +601,15 @@ impl Cache {
         self.opening.items = HashMap::new();
         self.displayed = displayed;
         (photos, sizes)
+    }
+}
+
+/// The pixels of a file that a box of `w` by `h` device pixels can show.
+fn needed(fit: u32, (w, h): (i32, i32)) -> (u32, u32) {
+    match fit {
+        // `none` draws the file at its own size.
+        4 => (u32::MAX, u32::MAX),
+        _ => (w.max(0) as u32, h.max(0) as u32),
     }
 }
 
@@ -698,8 +707,9 @@ impl Decoded {
     }
 
     /// Ask once for the pixels that a box of this size needs.
-    fn covers(&self, (w, h): (u32, u32)) {
+    fn covers(&self, fit: u32, size: (i32, i32)) {
         let Some(larger) = &self.larger else { return };
+        let (w, h) = needed(fit, size);
         let small = w > self.width || h > self.height;
         if small && !larger.asked.swap(true, Relaxed) {
             let event = Action::Image(larger.source.clone(), larger.serial, Loaded::Small((w, h)));
@@ -1020,8 +1030,8 @@ impl Photo {
             let (iw, ih) = (f64::from(iw), f64::from(ih));
             let bounds = crate::frame::image_box(fit, w, h, iw, ih);
             if let Asset::Pixels(p) = image {
-                let device = |n: i32| (n * area.scale_factor()).max(0) as u32;
-                p.covers((device(w), device(h)));
+                let device = |n: i32| n * area.scale_factor();
+                p.covers(fit, (device(w), device(h)));
                 let source = source.as_ref().unwrap();
                 if !can_zoom && area.scale_factor() == 1 && p.thumbnail(source, cr, (w, h), bounds)
                 {
@@ -1099,7 +1109,7 @@ impl Photo {
         let (w, h) = device;
         let mut surface = ImageSurface::create(Format::ARgb32, w, h).ok()?;
         if let Asset::Pixels(p) = asset {
-            p.covers((w.max(0) as u32, h.max(0) as u32));
+            p.covers(self.fit, device);
         }
         let (iw, ih) = asset.dimensions();
         let (iw, ih) = (f64::from(iw), f64::from(ih));

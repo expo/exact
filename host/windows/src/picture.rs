@@ -6,6 +6,8 @@ use exact_plan::Value;
 #[cfg(all(feature = "web-pictures", any(feature = "artwork", test)))]
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+#[cfg(all(feature = "web-pictures", any(feature = "artwork", test)))]
+use std::{thread::JoinHandle, time::Duration};
 
 #[cfg(all(windows, feature = "system-codecs"))]
 mod wic;
@@ -86,6 +88,29 @@ impl Decodes {
             return Some(None);
         }
         all.remove(source)
+    }
+
+    /// Decode `source` on a thread, then `wake` the page. A page that has moved on takes
+    /// nothing, so the picture is dropped after `kept`.
+    pub(crate) fn start(
+        &self,
+        source: String,
+        kept: Duration,
+        decode: impl FnOnce(&str) -> Result<Shown, String> + Send + 'static,
+        wake: impl FnOnce() + Send + 'static,
+    ) -> JoinHandle<()> {
+        self.set(source.clone(), None);
+        let decodes = self.clone();
+        std::thread::spawn(move || {
+            let shown = decode(&source);
+            decodes.set(source.clone(), Some(shown));
+            wake();
+            std::thread::sleep(kept);
+            let mut all = decodes.0.lock().unwrap();
+            if matches!(all.get(&source), Some(Some(_))) {
+                all.remove(&source);
+            }
+        })
     }
 
     pub(crate) fn set(&self, source: String, shown: Option<Result<Shown, String>>) {

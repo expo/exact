@@ -666,10 +666,13 @@ fn reduced<const OWN: bool>(
         if OWN && own_dimensions(w, h).is_ok() {
             return Ok(None);
         }
+        if valid_dimensions(w, h) {
+            return Err("a progressive or CMYK JPEG can have at most 8 MiB".into());
+        }
         let limit = if OWN { 16 } else { 4 };
         return Err(format!(
-            "it has {w} by {h} pixels. The limit is {limit} megapixels for a progressive or CMYK \
-             JPEG, and 64 for a baseline JPEG in color or gray"
+            "it has {w} by {h} pixels. The limit is 8192 on a side and {limit} megapixels for a \
+             progressive or CMYK JPEG, and 64 megapixels for a baseline JPEG in color or gray"
         ));
     }
     if u64::from(w) * u64::from(h) > 64 * MIB as u64 {

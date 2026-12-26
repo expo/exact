@@ -115,10 +115,13 @@ pub(crate) fn open(
             {
                 let mut kept = kept.lock().unwrap();
                 let before = kept.0.remove(&key);
+                if matches!(state, State::Failed(_)) {
+                    // The page can hold a picture that is forgotten here.
+                    detail.holds(&key, None);
+                }
                 let state = match (before, state) {
                     // The page keeps the picture that it has.
                     (Some((_, State::Loading(Some(mut shown)))), State::Failed(_)) => {
-                        detail.holds(&key, None);
                         shown.held = None;
                         State::Ready(shown, false)
                     }

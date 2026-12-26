@@ -1,9 +1,11 @@
 #[path = "../../linux/tests/photos/large.rs"]
 mod large;
 use super::{
+    detail::Detail,
     picture::{still, Decodes},
-    Program,
+    web_pictures, Program,
 };
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 #[test]
@@ -55,4 +57,39 @@ fn seeded_a_picture_that_a_thread_finishes_while_the_page_asks_is_not_lost() {
         }
         assert!(decodes.take(&name).is_none(), "{turn} is given twice");
     }
+}
+
+#[test]
+fn seeded_a_picture_that_no_page_takes_is_dropped() {
+    let decodes = Decodes::default();
+    let (wake, woken) = mpsc::channel();
+    let start = |source: &str, kept| {
+        let wake = wake.clone();
+        let done = move || wake.send(()).unwrap();
+        decodes.start(source.into(), kept, |_| Err("done".into()), done)
+    };
+    let left = start("left", Duration::ZERO);
+    left.join().unwrap();
+    assert!(decodes.take("left").is_none(), "it is held for good");
+    woken.recv().unwrap();
+    start("shown", Duration::MAX);
+    woken.recv().unwrap();
+    assert!(matches!(decodes.take("shown"), Some(Some(Err(_)))));
+}
+
+#[test]
+fn seeded_a_photo_that_only_the_page_still_holds_asks_once_for_more() {
+    // Nothing listens on this port.
+    let url = "http://127.0.0.1:1/photo.jpg";
+    let detail = Detail::default();
+    detail.drawn(url, (800, 600));
+    detail.holds(url, Some((500, 375)));
+    assert!(detail.wants(url));
+    let (send, woken) = mpsc::channel();
+    let wake = Arc::new(move || send.send(()).unwrap());
+    let (mut ask, _web) =
+        web_pictures::open(Default::default(), detail.clone(), Arc::downgrade(&wake)).unwrap();
+    assert!(ask(url).is_none());
+    woken.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert!(!detail.wants(url));
 }

@@ -10,11 +10,14 @@ use exact_windows_raster::Inks;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// The most pixels one drawing holds. A larger box stretches a drawing of this size.
 const DRAWN: u64 = 16 << 20;
 /// Drawings kept between frames, in pixels.
 const KEPT: usize = 4 << 20;
+/// How long a finished picture waits for a page that moved on.
+const UNTAKEN: Duration = Duration::from_secs(10);
 
 /// What a package holds beside its plan.
 #[derive(Clone, Debug, Default)]
@@ -161,19 +164,19 @@ pub(crate) fn pictures(
                     crate::picture::still(bytes, false, &artwork.codec, detail.cover(source))
                 }
                 None => {
-                    large.set(source.to_owned(), None);
-                    let (artwork, large) = (artwork.clone(), large.clone());
-                    let (detail, wake) = (detail.clone(), wake.clone());
-                    let source = source.to_owned();
-                    std::thread::spawn(move || {
-                        let bytes = &artwork.pictures[&source];
-                        let cover = detail.cover(&source);
-                        let shown = crate::picture::still(bytes, false, &artwork.codec, cover);
-                        large.set(source, Some(shown));
+                    let (artwork, detail) = (artwork.clone(), detail.clone());
+                    let decode = move |source: &str| {
+                        let bytes = &artwork.pictures[source];
+                        let cover = detail.cover(source);
+                        crate::picture::still(bytes, false, &artwork.codec, cover)
+                    };
+                    let wake = wake.clone();
+                    let done = move || {
                         if let Some(wake) = wake.upgrade() {
                             wake();
                         }
-                    });
+                    };
+                    large.start(source.to_owned(), UNTAKEN, decode, done);
                     return None;
                 }
             };

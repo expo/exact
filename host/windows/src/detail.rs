@@ -29,7 +29,7 @@ pub(crate) struct Detail(Arc<Mutex<HashMap<String, Drawn>>>);
 impl Detail {
     /// The page draws `source` in a box of `size`. Whether the page has to be woken to ask
     /// for a larger picture.
-    #[cfg(feature = "artwork")]
+    #[cfg(any(feature = "artwork", test))]
     pub(crate) fn drawn(&self, source: &str, size: (u32, u32)) -> bool {
         let mut all = self.0.lock().unwrap();
         if !all.contains_key(source) {
