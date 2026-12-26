@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {frozenDocument, webPublisher} from './support/browser.mjs';
 import {registerCompositionEnd} from './support/composition-end.mjs';
+import {registerCompositionStart} from './support/composition-start.mjs';
 import {contextMenu, staysOpen, staysOpenInShadow} from './support/context-menu.mjs';
 
 const exact = webPublisher(process.env.EXACT_BIN);
@@ -545,6 +546,7 @@ ${rows}`;
   });
   // `facts` is declared below, so the tests read it when they run.
   registerCompositionEnd({browserEngines, compose, drive, engineBrowser, field, fixture, mode, publications, publish, removable: () => facts.removable.source, text});
+  registerCompositionStart({compose, drive, engineBrowser, field, mode, publish, text});
   test(`4 ${mode} distinct input after compositionend without beforeinput is never dropped`, async () => {
     for (const sibling of ['select', 'reader', 'none']) {
       await drive(chromium, publish(`compose-next-${sibling}`, mode, fixture('controlled', sibling)), async page => {

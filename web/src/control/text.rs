@@ -171,7 +171,7 @@ impl Hooks {
                         "if(n.composing)n._heard=p.value;"
                     },
                 ),
-                ("settled", self.settled_value()),
+                ("settled", &self.settled_value()),
                 ("start", clear),
                 (
                     "observed",
@@ -193,6 +193,7 @@ impl Hooks {
             runtime.push_script(
                 &include_str!("text-adopt.js")
                     .replace("/*control.accepted*/", self.accepted_input())
+                    .replace("/*control.start*/", self.early_start())
                     .replace("/*control.live*/", live),
             );
         }

@@ -117,6 +117,7 @@ impl ColdControls {
             mounted: self.mounted,
             inert: self.inert,
             persisted_text: self.persisted_text,
+            starts: self.starts,
             ..Default::default()
         };
     }

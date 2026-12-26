@@ -609,7 +609,7 @@ for option in \
     "$has_player_events:player:Java_exact_android_PlayerNative_report;" \
     "$has_reduced_motion:motion:Java_exact_android_MotionNative_set;" \
     "$has_set_scheme:scheme:Java_exact_android_SchemeNative_take;" \
-    "$has_composition:composition:Java_exact_android_CompositionNative_finish;" \
+    "$has_composition:composition:Java_exact_android_CompositionNative_report;" \
     "$has_image_sizes:images:Java_exact_android_images_ImageNative_report;" \
     "$has_placement:placement:Java_exact_android_PlacementNative_*;" \
     "$has_open_url:url:Java_exact_android_OpenUrlNative_take;" \

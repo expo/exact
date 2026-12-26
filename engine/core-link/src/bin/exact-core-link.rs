@@ -19,7 +19,7 @@ const QUERIES: &[&str] = &[
     "--has-clock",
     "--has-color-scheme",
     "--has-colour-roles",
-    "--has-composition-end",
+    "--has-composition",
     "--has-context-menus",
     "--has-date-picker",
     "--has-dialogs",
@@ -204,7 +204,7 @@ fn main() {
                             && bindings.iter().any(|b| b.is_prop(PropId::Popover))
                 }
                 "--has-popovers" => bindings.iter().any(|b| b.is_prop(PropId::Popover)),
-                "--has-composition-end" => exact_core_link::plan_uses_composition_end(&plan),
+                "--has-composition" => exact_core_link::plan_uses_composition(&plan),
                 "--has-field-sizing" => exact_core_link::plan_uses_growing_textarea(&plan),
                 "--has-paragraphs" => exact_core_link::plan_uses_paragraphs(&plan),
                 "--has-player-events" => native_tables::uses_player_events(&plan),

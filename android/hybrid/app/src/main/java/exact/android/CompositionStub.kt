@@ -11,7 +11,9 @@ internal fun ExactFieldHost.bindCompletions(
     post: (Runnable) -> Boolean, session: () -> Long, now: () -> Long,
     settle: (Long, Long, Int, Int, Boolean, FieldSettlement) -> Unit,
 ) {}
+internal fun ExactFieldHost.FieldBinding.beforeComposition() {}
 internal fun ExactFieldHost.FieldBinding.sampleComposition() {}
+internal fun ExactFieldHost.startComposition(binding: ExactFieldHost.FieldBinding) {}
 internal fun ExactFieldHost.FieldBinding.resetComposition() {}
 internal fun ExactFieldHost.FieldBinding.trimComposition(start: Int, end: Int, length: Int) {}
 internal var ExactFieldHost.FieldBinding.submitAfterBatch: Boolean
@@ -21,4 +23,4 @@ internal val ExactFieldHost.FieldBinding.hasMark: Boolean get() = false
 internal fun ExactFieldHost.finishComposition(
     binding: ExactFieldHost.FieldBinding, end: FieldEnd? = null,
 ) = false
-internal fun InputConnection.observeAttributes(changed: () -> Unit) = this
+internal fun InputConnection.observeAttributes(before: () -> Unit, changed: () -> Unit) = this

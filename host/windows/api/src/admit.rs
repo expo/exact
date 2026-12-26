@@ -812,10 +812,14 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 .iter()
                 .position(|n| n.handlers.iter().any(|id| id.0 == index as u32));
             report.refuse(
-                format!(
-                    "Windows does not deliver the event {:?} yet.",
-                    handler.event
-                ),
+                if handler.event == EventKind::Compositionstart {
+                    "Windows does not deliver `compositionstart` yet. Use `input`, which also runs while an input method composes.".into()
+                } else {
+                    format!(
+                        "Windows does not deliver the event {:?} yet.",
+                        handler.event
+                    )
+                },
                 owner.map(|n| AdmissionSite::Node(NodesId(n as u32))),
             );
         }
