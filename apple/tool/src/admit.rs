@@ -7,7 +7,7 @@ use exact_apple_stamp::classify::{touch_action_refusal, TOUCH_ACTION_HINT};
 pub use exact_apple_stamp::popovers::last_prop;
 use exact_apple_stamp::popovers::{self, all_closed_words, node_scope, single_constant_word};
 use exact_core_link::{self as link, PaintGap, COMPUTED, FILTER_VALUE};
-use exact_core_plan::{hosts_spinbutton, AdmissionSite, BindingKey};
+use exact_core_plan::{hosts_spinbutton, node_bindings, AdmissionSite, BindingKey};
 use exact_diag::Range;
 use exact_module_schema::local as modules;
 use exact_plan::{NodesId, NodesRow, Plan};
@@ -48,7 +48,11 @@ pub(crate) const STANDALONE_BUILD: &str = "From an Exact checkout, build a stand
 
 const WRAP_HINT: &str = "Write a literal `overflow-wrap=\"anywhere\"` or `\"break-word\"` on the outermost `text` of the paragraph.";
 
-const TIMELINE_HINT: &str = "This host cannot drive keyframes from a scroll offset. Remove the timeline declarations to use timed keyframes, or target iOS.";
+const TIMELINE_HINT: &str = "This host cannot drive keyframes from a scroll offset or a drag. Remove the timeline declarations to use timed keyframes, or target iOS.";
+
+const DRAG_SOURCE_HINT: &str = "Put `-exact-drag-timeline` on the element that its own `gesture` moves, such as `gesture=\"swipe(right)\"`, without `scroll-timeline`, `transformDragFor` or `heightDragFor` on it.";
+
+const DRAG_RANGE_HINT: &str = "Give the animated element two lengths, such as `animation-range=\"0px 64px\"`. A drag has no length to take a percentage of.";
 
 const ROTATION_HINT: &str = "Use one `rotate` declaration with a finite number of degrees, a literal angle or a choice between literal angles. On macOS and on iOS gesture nodes, rotate around the z axis. If the guard reads a component prop, rotate a wrapper in the caller. Give the dataset literal keys and vary only their values. Move nonzero rotations off the transformDragFor handle and its ancestors.";
 
@@ -60,6 +64,57 @@ pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular or large on a n
 
 pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` that has a literal `white-space="nowrap"` and no elements inside it. Any other text and the title of a `button` keep their font size: cut a long line off with `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
 
+/// The names of the drag timelines that no scroller declares too.
+fn drag_timelines(plan: &Plan) -> BTreeSet<String> {
+    let names = |id| {
+        let mut names = BTreeSet::new();
+        for b in plan.bindings.iter().filter(|b| b.is_style(id)) {
+            all_closed_words(plan, &b, |value| {
+                let name = value.split_ascii_whitespace().next();
+                names.extend(name.filter(|n| n.starts_with("--")).map(str::to_owned));
+                true
+            });
+        }
+        names
+    };
+    &names(StyleId::DragTimeline) - &names(StyleId::ScrollTimelineName)
+}
+
+fn drags_itself(plan: &Plan, node: &NodesRow) -> bool {
+    exact_core_plan::presentation::may_have_gesture(plan, node)
+        && !node_bindings(plan, node).any(|b| {
+            b.is_prop(PropId::TransformDragFor)
+                || b.is_prop(PropId::HeightDragFor)
+                || b.is_style(StyleId::ScrollTimelineName)
+        })
+}
+
+fn follows_drag_without_lengths(plan: &Plan, node: &NodesRow, drags: &BTreeSet<String>) -> bool {
+    use exact_kernel_style::timeline::{self, AnimationRange, Offset};
+    let style = |id| {
+        node_bindings(plan, node)
+            .filter(move |b| b.is_style(id))
+            .last()
+    };
+    let mut follows = false;
+    if let Some(b) = style(StyleId::AnimationTimeline).filter(|_| !drags.is_empty()) {
+        all_closed_words(plan, &b, |name| {
+            follows |= drags.contains(name.trim());
+            true
+        });
+    }
+    timeline::link();
+    follows
+        && !style(StyleId::AnimationRange).is_some_and(|b| {
+            all_closed_words(plan, &b, |text| {
+                let edges = AnimationRange::parse(text).and_then(|r| r.0);
+                edges.is_some_and(|edges| {
+                    (edges.iter()).all(|e| e.name.is_none() && matches!(e.offset, Offset::Px(_)))
+                })
+            })
+        })
+}
+
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
@@ -69,6 +124,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("style.scroll_timeline_name", TIMELINE_HINT),
         ("style.scroll_timeline_axis", TIMELINE_HINT),
         ("style.timeline_scope", TIMELINE_HINT),
+        ("style.drag_timeline", TIMELINE_HINT),
         ("value.style.transition", TRANSITION_HINT),
         ("value.style.rotate_axis", ROTATION_HINT),
         ("value.style.rotate", ROTATION_HINT),
@@ -886,6 +942,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
             ..Default::default()
         });
     }
+    let dragged = drag_timelines(plan);
     let faded: Vec<_> = link::progressive_blur_bindings(plan).collect();
     for (idx, node) in plan.nodes.iter().enumerate() {
         let node_id = NodesId(idx as u32);
@@ -918,6 +975,25 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                 "host.ios.progressive-blur".into(),
                 "UIKit would scroll a box's own `progressive-blur` away with its content".into(),
                 "Put the material on a box around the one that scrolls, or on one over it.",
+            );
+        }
+        let names_drag = node_bindings(plan, &node).any(|b| {
+            b.is_style(StyleId::DragTimeline)
+                && b.direct_text(plan).is_none_or(|v| v.trim() != "none")
+        });
+        if names_drag && !drags_itself(plan, &node) {
+            refuse(
+                "host.ios.drag-timeline".into(),
+                "No gesture on this element moves it, so its drag timeline would stand still"
+                    .into(),
+                DRAG_SOURCE_HINT,
+            );
+        }
+        if follows_drag_without_lengths(plan, &node, &dragged) {
+            refuse(
+                "host.ios.drag-timeline-range".into(),
+                "An animation on a drag timeline needs an `animation-range` of two lengths".into(),
+                DRAG_RANGE_HINT,
             );
         }
         if !bridge && !node.handlers.is_empty() {

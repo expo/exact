@@ -156,7 +156,23 @@ fn gesture_samples_and_motion_channels_link_only_together() {
             gestures && motion
         );
         assert_eq!(links.contains(".gestureVisual("), gestures && motion);
+        let stub = "func followDragTimeline(_: SessionView?";
+        assert_eq!(links.contains(stub), gestures);
     }
+}
+
+#[test]
+fn only_a_drag_timeline_replaces_the_stub_that_a_gesture_calls() {
+    let mut links = String::new();
+    SwiftHooks {
+        gestures: true,
+        motion: true,
+        scroll_timelines: true,
+        drag_timelines: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut links);
+    assert!(!links.contains("func followDragTimeline("));
 }
 
 #[test]

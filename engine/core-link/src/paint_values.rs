@@ -292,7 +292,7 @@ pub(super) fn timeline(
         p.strings
             .iter()
             .flat_map(|s| s.split(','))
-            .position(|s| s.trim() == name)
+            .position(|s| s.split_ascii_whitespace().next() == Some(name))
             .and_then(|i| u32::try_from(i + 1).ok())
     };
     Some(match id {
@@ -314,6 +314,14 @@ pub(super) fn timeline(
         }
         StyleId::ScrollTimelineAxis => {
             Timeline::Horizontal(timeline::reads_x(patch.rare.scroll_timeline_axis))
+        }
+        StyleId::DragTimeline => {
+            let t = &patch.rare.drag_timeline;
+            let id = match &t.name {
+                Some(n) => key(n)?,
+                None => 0,
+            };
+            Timeline::Drag(id, t.axis == timeline::Axis::X)
         }
         StyleId::TimelineScope => Timeline::Scope(match &patch.rare.timeline_scope {
             TimelineScope::None => Box::new([]),

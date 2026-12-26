@@ -34,6 +34,16 @@ fn a_field_below_a_list_stays_on_the_keyboard_under_the_finger() -> Result<()> {
 }
 
 #[test]
+#[ignore = "holds a swiped card part way with real touches on an owned simulator"]
+fn an_indicator_fades_under_the_finger_that_swipes_a_card() -> Result<()> {
+    drag_test(
+        "gestures/drag-timeline",
+        "drag-timeline",
+        "testDragTimeline",
+    )
+}
+
+#[test]
 #[ignore = "swipes a card and the page behind it with real touches on an owned simulator"]
 fn a_card_swipe_takes_the_drag_from_full_width_back() -> Result<()> {
     drag_test("gestures/swipe-back", "swipe-back", "testSwipeBack")

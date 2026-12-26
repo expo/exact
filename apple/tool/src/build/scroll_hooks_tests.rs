@@ -21,6 +21,54 @@ fn timelines_without_keyframes_still_select_native_admission() {
 }
 
 #[test]
+fn a_drag_timeline_needs_a_drag_and_a_range_in_points() {
+    let source = r#"keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    box gesture="swipe(right)" -exact-drag-timeline="--grade x":
+      text "Good" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px"
+"#;
+    let refused = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        crate::admit::admit_ios_plan(&plan, &crate::root(), false)
+            .err()
+            .map(|refusals| format!("{refusals:?}"))
+            .unwrap_or_default()
+    };
+    let without = |text: &str, with: &str| {
+        assert!(source.contains(text));
+        refused(&source.replace(text, with))
+    };
+    assert_eq!(refused(source), "");
+    assert_eq!(without("0px 64px", "0px -64px"), "");
+    assert_eq!(
+        without(
+            r#"gesture="swipe(right)" -exact-drag-timeline="--grade x""#,
+            r#"-exact-drag-timeline="none""#
+        ),
+        ""
+    );
+    for (text, with) in [
+        (r#" gesture="swipe(right)""#, ""),
+        ("box gesture", r#"box scroll-timeline="--page" gesture"#),
+        ("box gesture", r#"box transformDragFor="photo" gesture"#),
+    ] {
+        let error = without(text, with);
+        assert!(error.contains("would stand still"), "{with}: {error}");
+    }
+    for range in [
+        "",
+        r#" animation-range="0px""#,
+        r#" animation-range="0% 50%""#,
+    ] {
+        let error = without(r#" animation-range="0px 64px""#, range);
+        assert!(error.contains("two lengths"), "{range}: {error}");
+    }
+}
+
+#[test]
 fn scroll_drag_start_selects_only_the_uikit_delegate_and_shown_input() {
     let source = r#"component App:
   state moving = false
