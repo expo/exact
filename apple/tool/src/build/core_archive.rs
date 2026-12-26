@@ -408,6 +408,7 @@ pub struct CoreArchivePlan {
     /// A virtualized AppKit list presents a local WebKit document on the worker.
     pub mac_reader: bool,
     pub reader_links: bool,
+    pub reader_place: bool,
     pub mac_table: bool,
     pub mac_type_select: bool,
     /// An AppKit box moves under a drag and sends `swipeleft` or `swiperight`.
@@ -689,6 +690,7 @@ fn host_cfgs(
         (mac && plan.mac_export_check, "exact_mac_export_check"),
         (mac && plan.mac_reader, "exact_mac_reader"),
         (mac && plan.reader_links, "exact_reader_links"),
+        (mac && plan.reader_place, "exact_reader_place"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (
             mac && calls && plan.data_actor.is_empty(),

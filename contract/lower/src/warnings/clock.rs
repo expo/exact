@@ -276,7 +276,8 @@ fn collect_action_call_args<'a>(
                 .iter()
                 .filter(|a| contract_types::is_handler(&a.name, &a.value))
             {
-                let (name, args) = match &attr.value {
+                let action = contract_syntax::switched_handler(&attr.name, &attr.value).0;
+                let (name, args) = match action {
                     Expr::Ident(name, _) => (name, &[][..]),
                     Expr::Call(name, args, _) => (name, args.as_slice()),
                     _ => continue,

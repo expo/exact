@@ -254,6 +254,13 @@ pub(super) fn open(
         && crate::control::large_presses::presses(plan)
             .kept
             .contains(&(site.0 as usize));
+    if enabled && kind == 1 && reader {
+        let own_script = !census.split_regions && census.literal_window.is_none();
+        if own_script && crate::control::admission::outside(plan) {
+            let kept = crate::control::large_presses::picks(plan, &authored);
+            page.cold.picked = page.cold.picked.or(kept);
+        }
+    }
     let reset = optional(pressable, || props::pressable_reset(plan, site.0 as usize));
     let default_css =
         nodes::default_css(node.node_type, tag, node.style.mask.has(StyleId::OverflowY));
@@ -593,6 +600,10 @@ pub(super) fn open(
                 PropId::ScrollStart => attrs.push_if(
                     crate::scroll_start::opens_at_end(plan, site.0 as usize, &plan.node(site)),
                     &props::html_attribute(crate::scroll_start::ATTRIBUTE, ""),
+                ),
+                PropId::ScrollClipMargin => attrs.push_if(
+                    crate::scroll_clip::margin(plan, &plan.node(site)).is_some(),
+                    &props::html_attribute(crate::scroll_clip::ATTRIBUTE, &site.0.to_string()),
                 ),
                 PropId::Target if tag == "a" && namespace == nodes::HTML => {
                     let raw = value.as_str().unwrap_or("");

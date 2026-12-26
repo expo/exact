@@ -193,6 +193,7 @@ public final class GestureHandoffTest {
         ScrollDragsTest.run();
         PullRefreshTest.run();
         ExitMotionTest.run();
+        ScrollClipTest.run();
         KeySurfaceTest.run();
         System.out.println("GestureHandoffTest passed");
     }

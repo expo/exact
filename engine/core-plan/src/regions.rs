@@ -194,6 +194,7 @@ fn classify_read<const LISTS: bool, const ROWS: u32>(
             Ok(None)
         }
         None if LISTS && crate::lists::owned_option(b) => Ok(None),
+        None if crate::support::noted(b) => Ok(None),
         None if const { ROWS & crate::CONTROLS != 0 }
             && !crate::visibility::declaration(b)
             && !crate::style_selection::outline_binding(b) =>

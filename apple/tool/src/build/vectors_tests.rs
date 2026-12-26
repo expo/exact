@@ -41,3 +41,24 @@ fn a_still_drawing_links_no_motion() {
         assert!(!links(shape, true, reloadable), "a canvas has no vectors");
     }
 }
+
+/// An item that leaves or moves changes only the group around its loop.
+#[test]
+fn a_loop_in_a_drawing_links_its_code_and_follows_changed_groups() {
+    for (shape, loops) in [
+        ("circle r=4", false),
+        ("for r in [4, 9] key=r:\n        circle r=r", true),
+    ] {
+        let source = format!("component App:\n  view:\n    svg width=9 height=9:\n      {shape}\n");
+        let plan = contract::compile(&source).unwrap();
+        let mut hooks = SwiftHooks {
+            vectors: true,
+            ..Default::default()
+        };
+        attach_effect_hosts(&mut hooks, &plan, false, false, &mut Default::default());
+        assert_eq!(hooks.vector_loops, loops);
+        let mut swift = String::new();
+        hooks.emit(&mut swift);
+        assert_eq!(swift.contains("SceneKind.svgpart"), loops);
+    }
+}

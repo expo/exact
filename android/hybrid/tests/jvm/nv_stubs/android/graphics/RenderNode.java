@@ -5,16 +5,18 @@ public final class RenderNode {
     public final RecordingCanvas recorded = new RecordingCanvas();
     public final String label;
     public float x, y, scaleX = 1, scaleY = 1, rotation, alpha = 1;
-    private int width, height;
+    public int top, bottom;
+    private int width;
 
     public RenderNode(String label) { this.label = label; }
     public boolean setPosition(int left, int top, int right, int bottom) {
         width = right - left;
-        height = bottom - top;
+        this.top = top;
+        this.bottom = bottom;
         return true;
     }
     public int getWidth() { return width; }
-    public int getHeight() { return height; }
+    public int getHeight() { return bottom - top; }
     public boolean setClipToBounds(boolean clip) { return true; }
     public boolean setPivotX(float value) { return true; }
     public boolean setPivotY(float value) { return true; }

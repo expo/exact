@@ -225,6 +225,7 @@
     "skips-native-sheet-focus",
     "skips-order",
     "skips-sibling-outlet-order",
+    "snap-forgets-stop",
     "snap-ignores-flick",
     "sorts-dialog-stack",
     "stack-in-own-entry",
@@ -345,8 +346,8 @@
         "progress-keeps-value"
       ],
       "infrastructure": false,
-      "find": "      if let bar = view as? UIProgressView {\n        bar.setProgress(accessValue(id), animated: false)\n      } else if let spinner = view as? UIActivityIndicatorView {\n",
-      "replace": "      if let bar = view as? UIProgressView {\n        if !(seeded(\"progress-keeps-value\") && bar.progress != 0) {\n          bar.setProgress(accessValue(id), animated: false)\n        }\n      } else if let spinner = view as? UIActivityIndicatorView {\n"
+      "find": "      if let bar = view as? UIProgressView {\n        bar.setProgress(accessValue(id), animated: false)\n",
+      "replace": "      if let bar = view as? UIProgressView {\n        if !(seeded(\"progress-keeps-value\") && bar.progress != 0) {\n          bar.setProgress(accessValue(id), animated: false)\n        }\n"
     },
     {
       "file": "../accessibility/Accessibility.swift",
@@ -2327,6 +2328,15 @@
       "infrastructure": false,
       "find": "    target.pointee = s.snapAreas.target(\n      id, port, target.pointee, range: range, visible: visible, dragOrigin: origin, flick: flick)\n",
       "replace": "    target.pointee = s.snapAreas.target(\n      id, port, target.pointee, range: range, visible: visible, dragOrigin: origin, flick: flick)\n    if view?.snapDragOrigin == nil, seeded(\"css-snap\") { target.pointee.x += 17 }\n"
+    },
+    {
+      "file": "SnapRests.swift",
+      "seeds": [
+        "snap-forgets-stop"
+      ],
+      "infrastructure": false,
+      "find": "    for (id, area) in areas {\n",
+      "replace": "    for (id, area) in areas where !host.seeded(\"snap-forgets-stop\") {\n"
     },
     {
       "file": "Snap.swift",
