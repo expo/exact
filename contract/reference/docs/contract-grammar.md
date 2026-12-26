@@ -314,6 +314,38 @@ a string, number or bool, and every send to the mutation supplies one of the sam
 type. It stays in the app: `archive` declares one parameter, and the request
 carries only that. As for any `parallel` mutation, at most 64 sends can be waiting.
 
+The slot of a `parallel` mutation skips a reply when a later send has already
+answered or failed. To handle every reply, name an action in `then` that takes the
+reply and, when the sends have `key=`, the key:
+
+```contract
+type Reply = { revision: number }
+
+source store(id: string, text: string) -> Reply:
+  url "https://notes.example/store"
+  method "POST"
+  body json
+
+component App:
+  state log = ""
+  mutation saved as shape Reply parallel then landed
+  action save(id: string):
+    send saved = store(id, "Hello") key=id
+  action landed(reply, id):
+    log = `${log} ${id} is at ${reply.revision}.`
+  view:
+    column:
+      for id in ["a", "b"] key=id:
+        button `Save ${id}` press=save(id)
+      text log
+```
+
+`landed` runs once for each reply, on a turn of its own, in the order the replies
+arrive. Failures join the same order through `on failed`. An action of the root also
+receives the reply to a row that has left the list. A mutation without `parallel`
+keeps its reply in the slot until `then` runs, so its action takes no parameters and
+reads the slot.
+
 A child component can own a mutation in any of these places:
 
 - at a fixed use, under an `if` or in any view `match` arm, including `some`
