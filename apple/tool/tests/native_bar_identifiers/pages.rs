@@ -170,3 +170,11 @@ fn observe(name: &str, fit: &str, read: &str, indicator: &str) -> exact_apple_to
 fn a_page_ends_at_the_bar_that_the_app_draws() -> exact_apple_tool::Result<()> {
     observe("page-ends", "", "", "34")
 }
+
+/// The same with `viewport-fit="cover"` and the local inset as padding.
+#[test]
+#[ignore = "drives a linked release app on the iOS simulator"]
+fn a_covering_page_ends_at_the_bar_that_the_app_draws() -> exact_apple_tool::Result<()> {
+    let read = r#" padding-top="var(--exact-safe-area-inset-top, 0px)""#;
+    observe("page-covers", r#"viewport-fit="cover""#, read, "0")
+}
