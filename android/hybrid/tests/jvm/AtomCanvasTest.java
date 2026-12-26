@@ -9,6 +9,7 @@ import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.text.Spanned;
+import android.view.accessibility.AccessibilityNodeInfo;
 import exact.android.images.ImageStore;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -22,6 +23,8 @@ import static exact.android.SceneKt.*;
 /** Pills on the app's own canvas: a screen reader's actions, one width to measure and draw, and the icon's place. */
 public final class AtomCanvasTest {
     private static final int TEXT = 7;
+    /** The action of the first pill. */
+    private static final int PRESS = 0x02040000;
     private static final String PICTURE = "https://example.com/sam.png";
     private static final String SYMBOL = "exact-vec:0,0,24,24,1:M0,0;L24,24;Z";
     /** The runs of [text], each with the room of its pill or null. */
@@ -88,18 +91,26 @@ public final class AtomCanvasTest {
 
     private void screenReader(String press) {
         pills("3 20 2 ", 0, PICTURE, 0);
-        same(List.of("8192 Sam from sales", "8194 new"), actions(), "the pills that a screen reader can press");
-        same(List.of(true, false, true), List.of(perform(8192), perform(8193), perform(8194)), "a press by name");
+        same(List.of(PRESS + " Sam from sales", PRESS + 2 + " new"), actions(), "the pills that a screen reader can press");
+        same(List.of(true, false, true), List.of(perform(PRESS), perform(PRESS + 1), perform(PRESS + 2)), "a press by name");
         same(List.of("7 " + press + " 4 20 0\n[Sam Lee](who:1)", "7 " + press + " 30 42 0\n[new](who:2)"), presses, "the presses");
+        same(false, perform(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD), "a scroll of the screen reader");
         text.setFlags(text.getFlags() | FLAG_DISABLED);
         same(List.of(), actions(), "a disabled text");
-        same(false, perform(8192), "a press on a disabled text");
+        same(false, perform(PRESS), "a press on a disabled text");
         text.setFlags(text.getFlags() & ~FLAG_DISABLED);
         text.setTextFlags(32);
         same(List.of(), actions(), "a text without pointer events");
-        same(false, perform(8192), "a press on a text without pointer events");
+        same(false, perform(PRESS), "a press on a text without pointer events");
         text.setTextFlags(0);
         same(2, actions().size(), "the text takes presses again");
+    }
+
+    /** The stand-in refuses the numbers that Android 10 refuses. */
+    private static void reorder() {
+        for (int action : List.of(CanvasAccessibility.AX_REORDER_UP, CanvasAccessibility.AX_REORDER_DOWN, CanvasAccessibility.AX_REORDER_LIST_BASE + 1)) {
+            new AccessibilityNodeInfo.AccessibilityAction(action, "Move");
+        }
     }
 
     /** The width that the engine gets for the runs. */
@@ -184,6 +195,7 @@ public final class AtomCanvasTest {
 
     public static void main(String[] args) {
         new AtomCanvasTest().screenReader(args[0]);
+        reorder();
         new AtomCanvasTest().width();
         new AtomCanvasTest().icon();
         new AtomCanvasTest().iconWithoutSize();

@@ -1015,9 +1015,10 @@ internal class CanvasAccessibility(
 
     internal companion object {
         const val EVENT_INTERVAL_MS = 100L
-        const val AX_REORDER_UP = 0x1001
-        const val AX_REORDER_DOWN = 0x1002
-        const val AX_REORDER_LIST_BASE = 0x1100
+        // Android 10 refuses an action of ours with a number below 0x01000000. The platform's are there.
+        const val AX_REORDER_UP = 0x02010000
+        const val AX_REORDER_DOWN = 0x02020000
+        const val AX_REORDER_LIST_BASE = 0x02030000
         internal const val SCOPED_LIVE_ID_BASE = -1_000_000
 
         internal fun scopedLiveVirtualId(nodeId: Int): Int = SCOPED_LIVE_ID_BASE - nodeId

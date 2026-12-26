@@ -112,7 +112,7 @@ object AtomsTest {
         same("4 20 0\n$SAM", sam.event(0), "a press")
         same("4 20 5\n$SAM", sam.event(KeyEvent.META_SHIFT_ON or KeyEvent.META_ALT_ON), "a press with keys")
         same("4 20 10\n$SAM", sam.event(KeyEvent.META_CTRL_ON or KeyEvent.META_META_ON), "a press with the other keys")
-        same(listOf(sam, null, null), listOf(0x2000, 0x2001, 0x2002).map(node::atomNamed), "the actions of a screen reader")
+        same(listOf(sam, null, null, null), listOf(0x02040000, 0x02040001, 0x02040002, 0x2000).map(node::atomNamed), "the actions of a screen reader")
     }
 
     /** The pills are drawn at 40 and 160 pixels, at two pixels to the dp, in a text with a padding of 5 dp. */

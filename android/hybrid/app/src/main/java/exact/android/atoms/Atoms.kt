@@ -25,7 +25,9 @@ internal const val INLINE_ATOMS = true
 internal const val ATOM_PRESS = 62
 
 private const val TAIL_MAGIC = 0x4D4F5441
-private const val AX_ATOM = 0x2000
+
+/** The first of the pills' actions, after the numbers of [CanvasAccessibility]. */
+private const val AX_ATOM = 0x02040000
 
 /** What a pill is in the laid out text. It takes no part in its direction and a line can break beside it. */
 private const val PLACE = '￼'
