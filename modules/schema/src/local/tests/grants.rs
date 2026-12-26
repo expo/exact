@@ -550,3 +550,57 @@ fn apple_picked_files_require_a_temporary_read_grant() {
         }
     }
 }
+
+#[test]
+fn seeded_a_grant_writes_an_optional_text_only_if_the_app_gives_one() {
+    let app = App::new();
+    let access = |target, grant: &str, permissions: Value| {
+        let doc = serde_json::json!({"grants":[grant],"apple":{"permissions":permissions}});
+        app.file("app.json", &doc.to_string());
+        let required = [GrantSpec::Capability { name: grant.into() }];
+        apple_access(&app.0, "local/scanner", target, &required).unwrap()
+    };
+    let photos = "com.apple.security.personal-information.photos-library";
+    let location = "com.apple.security.personal-information.location";
+    for (target, grant, key, entitlement) in [
+        (
+            Target::Ios,
+            "device.motion",
+            "NSMotionUsageDescription",
+            None,
+        ),
+        (
+            Target::Macos,
+            "device.motion",
+            "NSMotionUsageDescription",
+            None,
+        ),
+        (
+            Target::Macos,
+            "device.health-read",
+            "NSHealthShareUsageDescription",
+            None,
+        ),
+        (
+            Target::Macos,
+            "device.photos-add",
+            "NSPhotoLibraryAddUsageDescription",
+            Some(photos),
+        ),
+        (
+            Target::Macos,
+            "geolocation",
+            "NSLocationUsageDescription",
+            Some(location),
+        ),
+    ] {
+        let without = access(target, grant, serde_json::json!({}));
+        assert!(without.optional_purposes.is_empty() && without.entitlements.is_empty());
+        let with = access(target, grant, serde_json::json!({(key):" Why. "}));
+        assert_eq!(with.optional_purposes[key], "Why.", "{grant}");
+        assert_eq!(with.entitlements.first().copied(), entitlement, "{grant}");
+        // An app that shipped before the build wrote the text keeps its updates.
+        let record = |access| serde_json::to_string::<AppleAccess>(access).unwrap();
+        assert_eq!(record(&with), record(&without));
+    }
+}

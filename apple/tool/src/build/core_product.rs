@@ -569,6 +569,7 @@ impl Selected {
             self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
             self.config.page = exact_core_plan::host_facts::reads_window_visibility(plan);
             self.config.root_settings = plan.root_settings_required();
+            self.config.later_rows = exact_core_plan::lists::opens_long_pages(plan);
             let mut gaps = exact_core_link::ProductGaps::default();
             self.config.development = self.development;
             let links = self.config.emit_links(

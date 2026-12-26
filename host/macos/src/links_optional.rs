@@ -1020,6 +1020,9 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
     swift_sources!(swift; search => [include_str!("../swift/ToolbarSearch.swift")]
         else "@inline(__always) func appSearchField(_ host: SessionView, _ id: UInt32) -> NSTextField? { nil }\n\
              @inline(__always) func focusAppSearchField(_ host: SessionView, _ id: UInt32, _ notifyEngine: Bool) -> Bool? { nil }\n");
+    if search && selected.archive_plan.field_length {
+        swift.push_str(&crate::links::asks_before_edits("MacHeaderSearch"));
+    }
     swift_sources!(swift; selected.nav_chrome && selected.native_hints => [
         include_str!("../swift/NavigationCover.swift"),
         optional(!search, "@inline(__always) func macToolbarSearch(_: SessionView, _: Snapshot, _: NSWindow, _: MacToolbarHost, _: Set<UInt32>, _: [MacToolbarHost.Action]) -> NSToolbarItem? { nil }\n"),
