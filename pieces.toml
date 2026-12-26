@@ -3458,6 +3458,18 @@ exception = "copied"
 reason = "Changed in place against its oracle (copied/kernel.toml)."
 
 [[piece]]
+path = "editors"
+check = "cargo test -p contract-lower --test editor_grammars"
+seeded = "cargo test -p contract-lower --test editor_grammars seeded_"
+interface = "editors/vscode/package.json"
+ceiling = 334
+
+[[piece]]
+path = "editors/tree-sitter"
+exception = "data"
+reason = "The Contract grammar, its parser and the parser header are generated from the compiler tables."
+
+[[piece]]
 path = "docs"
 exception = "copied"
 reason = "The docs site retains the Exact 2 publisher and versioned guides (copied/contract.toml)."

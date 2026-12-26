@@ -432,7 +432,7 @@ than the beta still needs that reason answered.
   syntax grammar (`P11`/`P15`), `exact fmt`, and save-time `exact check --json` diagnostics.
   The owner waiver of 2026-12-23 admits `exact lsp` for live Contract checks,
   completion, hover, signature help, symbol navigation, rename, formatting
-  and suggested edits.
+  and suggested edits, and the VS Code and Zed extensions in `editors/`.
 - **Reactive documents, server-driven screens, and streamed widgets**
   ([LLP 1210](../llp/1210-server-driven-ui-and-streamed-widgets.research.md),
   [LLP 1210.000](../llp/1210.000-reactive-documents-and-streamed-widgets.rfc.md) D1–D7; owner

@@ -601,8 +601,7 @@ fn surface_warnings(surfaces: &contract::SurfaceFindings) {
 }
 
 /// `finding` as a warning, which prints as a lowering warning does
-/// (`file:line:col warning [id] message`), the shape the editor's problem
-/// matcher reads (editors/vscode, `$exact-contract`).
+/// (`file:line:col warning [id] message`).
 fn warning(finding: contract::CompileError) -> contract::CompileError {
     contract::CompileError {
         pass: "warning",

@@ -55,6 +55,7 @@ members = [
     "data/seam",
     "delivery",
     "diag",
+    "editors/zed",
     "engine/api",
     "engine/core",
     "engine/core-http",

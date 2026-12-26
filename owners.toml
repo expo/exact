@@ -176,6 +176,10 @@ path = "cli"
 owner = "cli"
 
 [[owner]]
+path = "editors"
+owner = "cli"
+
+[[owner]]
 path = "session"
 owner = "cli"
 
