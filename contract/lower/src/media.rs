@@ -1,6 +1,6 @@
 //! Media-specific validation; the schema still owns every prop declaration.
 use crate::{err, expr, values::numeric_literal, LowerError, Lowerer};
-use contract_syntax::{Attr, Expr, Span};
+use contract_syntax::{Attr, Expr, Node, Span};
 use contract_types::{Scope, Ty};
 use exact_kernel_style::PropId;
 use exact_plan::{asm::Asm, BindingsRow};
@@ -158,6 +158,160 @@ pub(crate) fn audio_rows(
         }
     }
     Ok(Some(rows))
+}
+
+/// HTML's `<source>`: one file of the `video` or `audio` that holds it, never a box.
+pub(crate) const SOURCE: crate::tags::Tag = crate::tags::Tag {
+    node_type: exact_kernel_style::NodeType::View,
+    fixed_styles: &[(exact_kernel_style::StyleId::Display, "none")],
+    fixed_props: &[(exact_kernel_style::PropId::SemanticTag, "source")],
+    positional: Some(exact_kernel_style::PropId::Src),
+};
+
+/// Whether a node names one file of a player.
+pub(crate) fn is_source(node: &Node) -> bool {
+    matches!(node, Node::Element { tag, .. } if tag == "source")
+}
+
+const SOURCE_FORM: &str =
+    "`source \"assets/clip.webm\" type=\"video/webm; codecs=vp9\"`, directly in the `video` or `audio`";
+
+/// The files of a player. A browser takes the first that it can play when the player appears, and
+/// reads no later `source`, so they are fixed children. An Apple host plays one address, which this
+/// gives: that of the first file whose format it knows. The other hosts take one `src`.
+pub(crate) fn sources(
+    (tag, parent): (&str, Option<&str>),
+    has_src: bool,
+    attrs: &[Attr],
+    children: &[Node],
+    host: Option<&str>,
+    span: Span,
+) -> Result<Option<Vec<Attr>>, LowerError> {
+    let refuse = |message: String, at| err("lower-media-source", message, at);
+    if tag == "source" && !matches!(parent, Some("video" | "audio")) {
+        return refuse(format!("Write {SOURCE_FORM}."), span);
+    }
+    if !matches!(tag, "video" | "audio") {
+        return Ok(None);
+    }
+    let Some(first) = Node::walk(children).find(|node| is_source(node)) else {
+        return Ok(None);
+    };
+    if let Some(other) = children.iter().find(|child| !is_source(child)) {
+        return refuse(
+            format!("Write each `source` directly in the `{tag}`, which holds nothing else. To play other files, change the `src` of a `source`, or write one `{tag}` in each arm of an `if`."),
+            other.span(),
+        );
+    }
+    if has_src {
+        return refuse(
+            format!("A `{tag}` with a `src` plays no `source`. Remove one of the two."),
+            first.span(),
+        );
+    }
+    let files = children
+        .iter()
+        .map(check_source)
+        .collect::<Result<Vec<_>, _>>()?;
+    let Some(host) = host.filter(|host| *host != "web") else {
+        return Ok(None);
+    };
+    if !matches!(host, "ios" | "macos") {
+        return refuse(
+            format!("`source` works on the web, iOS and macOS. For {host}, give the `{tag}` one `src`. An app for both puts the `{tag}` in a component and loads that file `by platform`."),
+            first.span(),
+        );
+    }
+    let unplayed = |format: String| {
+        let words = ["webm", "ogg", "ogv", "oga"];
+        words.iter().any(|word| format.contains(word))
+    };
+    let Some((file, _)) = files
+        .into_iter()
+        .find(|(file, kind)| !unplayed(format_of(file, *kind)))
+    else {
+        let played = if tag == "audio" {
+            "MP3 or MPEG-4"
+        } else {
+            "MPEG-4 or QuickTime"
+        };
+        return refuse(
+            format!("{host} plays none of these files. Add a `source` with an {played} file."),
+            first.span(),
+        );
+    };
+    let address = Attr {
+        name: "src".into(),
+        value: file.clone(),
+        span: file.span(),
+        written: true,
+    };
+    Ok(Some(attrs.iter().cloned().chain([address]).collect()))
+}
+
+/// What a `source` says about its format: its `type`, or without one the ending of its file.
+fn format_of(address: &Expr, kind: Option<&str>) -> String {
+    let format = match (kind, address) {
+        (Some(kind), _) => kind,
+        (None, Expr::Str(path, _)) => path.rsplit('.').next().unwrap_or_default(),
+        (None, _) => "",
+    };
+    format.to_ascii_lowercase()
+}
+
+/// The address and the `type` of a `source`.
+fn check_source(node: &Node) -> Result<(&Expr, Option<&str>), LowerError> {
+    let refuse = |message: String, at| err("lower-media-source", message, at);
+    let Node::Element {
+        positional,
+        attrs,
+        children,
+        span,
+        ..
+    } = node
+    else {
+        unreachable!("a source is an element")
+    };
+    if let Some(a) = attrs.iter().find(|a| {
+        !matches!(a.name.as_str(), "src" | "type" | "id" | "testId") && !a.name.starts_with("data-")
+    }) {
+        return refuse(
+            format!(
+                "`source` takes no `{}`. It names a file: {SOURCE_FORM}.",
+                a.name
+            ),
+            a.span,
+        );
+    }
+    let src = attrs.iter().filter(|a| a.name == "src").map(|a| &a.value);
+    let mut addresses = positional.iter().chain(src);
+    let Some(file) = addresses.next() else {
+        return refuse(format!("`source` needs its file: {SOURCE_FORM}."), *span);
+    };
+    if let Some(second) = addresses.next() {
+        return refuse(
+            format!("Write one `source` for each file: {SOURCE_FORM}."),
+            second.span(),
+        );
+    }
+    if let Some(child) = children.first() {
+        return refuse(
+            format!("`source` names a file and holds nothing: {SOURCE_FORM}."),
+            child.span(),
+        );
+    }
+    match attrs.iter().find(|a| a.name == "type").map(|a| &a.value) {
+        Some(Expr::Str(kind, at)) if !kind.contains('/') => refuse(
+            format!("`{kind}` is no MIME type. Write {SOURCE_FORM}."),
+            *at,
+        ),
+        Some(Expr::Str(kind, _)) => Ok((file, Some(kind))),
+        None => Ok((file, None)),
+        Some(other) => refuse(
+            format!("Write the `type` of a `source` as text, as in {SOURCE_FORM}. Only its address can change."),
+            other.span(),
+        ),
+    }
 }
 
 /// The media session's actions, by `setActionHandler`'s names (LLP 1098 D2).

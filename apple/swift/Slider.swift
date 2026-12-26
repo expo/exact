@@ -66,7 +66,18 @@ final class SceneSlider: UISlider {
     guard part != trackConfiguration?.neutralValue ?? 0 else { return }
     trackConfiguration = TrackConfiguration(
       allowsTickValuesOnly: false, neutralValue: part, ticks: [])
-    // A slider on screen keeps its old fill until its style or its size changes.
+    redrawTrack()
+  }
+
+  override var semanticContentAttribute: UISemanticContentAttribute {
+    didSet {
+      if window != nil, semanticContentAttribute != oldValue { redrawTrack() }
+    }
+  }
+
+  /// A slider on screen keeps its old fill until its style or its size changes.
+  private func redrawTrack() {
+    guard #available(iOS 26, *) else { return }
     sliderStyle = .thumbless
     sliderStyle = .default
   }
@@ -105,6 +116,9 @@ extension SessionView {
     if !slider.isEnabled || slider.identity != (id, node.generation) { slider.dragStart = nil }
     slider.identity = (id, node.generation)
     slider.accessibilityLabel = snapshot.name(id)
+    // Without a direction, UIKit mirrors a control under a language read from the right.
+    slider.semanticContentAttribute =
+      node.flags & SceneFlag.layoutRtl != 0 ? .forceRightToLeft : .forceLeftToRight
     slider.minimumTrackTintColor = slider.tintColor
     // While UIKit owns the thumb, an earlier input can still be coming back through the scene.
     guard slider.dragStart == nil else { return }

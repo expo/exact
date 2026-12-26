@@ -357,6 +357,7 @@ def stage_module_guide(core, tracked):
     guides = {
         "modules/AUTHORING.md", "apps/shop/app.contract",
         "modules/schema/src/local/install/audio/practice.contract",
+        "modules/schema/src/local/install/documents/editor.contract",
         "modules/schema/src/local/install/maps/metro.contract",
         "modules/schema/src/local/install/midi/play-along.contract",
         "modules/schema/src/local/install/reading-text/sentence.contract",
@@ -372,6 +373,7 @@ def stage_module_guide(core, tracked):
         "android/hybrid/tests/fixtures/native-calls-demo/",
         "android/hybrid/tests/fixtures/supabase/",
         "apple/tool/tests/fixtures/track-probe/",
+        "apple/tool/tests/fixtures/sleep-probe/",
     )
     for name in sorted(tracked):
         if name in guides or name.startswith(examples):
@@ -387,12 +389,14 @@ def stage_mac_sources(core):
         "apple/transport/Carrier.h", "apple/transport/Carrier.swift", "apple/worker/CoreTextMeasure.swift",
         "apple/swift/FittingWidth.swift", "apple/scene/SceneReads.swift",
         "apple/image-pipeline/ExactAppFiles.swift",
-        "apple/vectors/swift/VectorDashes.swift", "apple/vectors/swift/VectorRecord.swift",
+        "apple/vectors/swift/VectorDashes.swift", "apple/vectors/swift/VectorLoops.swift",
+        "apple/vectors/swift/VectorRecord.swift",
         "apple/clipboard/ClipboardCommands.swift",
         "modules/packages/webview/swift/ExactWebView.swift",
         "modules/packages/webview/swift/BrowserProvider.swift",
         "modules/packages/barcode-scanner/swift/*.swift",
         "modules/packages/maps/swift/*.swift",
+        "modules/packages/clipboard/swift/ReadText.swift",
         "modules/packages/contacts/swift/Contacts.swift",
         "modules/packages/device/swift/*.swift",
         "modules/packages/dictionary/swift/*.swift",

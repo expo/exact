@@ -626,6 +626,89 @@ component App:
 }
 
 #[test]
+fn a_view_command_with_an_answer_is_sent_by_a_mutation_of_its_type() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        "type UndoResult = { changed: boolean, remaining: number }\nmodule:\n  view ink-canvas:\n    command undo(strokes: number) -> UndoResult once\n    command clear() once\n",
+    );
+    app.manifest(&json!({"app":{"id":"example.ink","name":"Ink"},"packages":["local/one"]}));
+    let source = r#"use UndoResult, ink-canvas as ink-sheet from "local/one"
+component App:
+  view:
+    column:
+      Page() key=1
+      Page() key=2
+component Page:
+  mutation undone as shape UndoResult
+  action undo:
+    send undone = ink-sheet.undo(target="a", strokes=1)
+  action clear:
+    ink-sheet.clear(target="a")
+  view:
+    column:
+      ink-sheet id="a" height=90
+      button "Undo" press=undo
+      button "Clear" press=clear
+      match failure(undone):
+        some(lost):
+          text lost.code
+        none:
+          text "Sent"
+      match undone:
+        some(done):
+          text `${done.remaining}`
+        none:
+          text "No answer"
+"#;
+    app.write("app.contract", source);
+    app.run(BUILD, 0);
+    let plan = exact_plan::Plan::decode(&std::fs::read(app.0.join("app.plan")).unwrap()).unwrap();
+    let undo = plan
+        .modules
+        .iter()
+        .find(|m| plan.str(m.declared) == "ink-canvas.undo")
+        .unwrap();
+    let answer = plan.type_(plan.sources[undo.source.0 as usize].ty);
+    assert_eq!(answer.fields.len, 2);
+    let sub: Value = serde_json::from_str(plan.str(undo.substitute)).unwrap();
+    assert_eq!(
+        sub["viewCommand"],
+        json!({"tag":"local-s3-one-ink-canvas","command":"undo","replay":"once"})
+    );
+    let send = r#"send undone = ink-sheet.undo(target="a", strokes=1)"#;
+    for (wrong, message) in [
+        (
+            r#"ink-sheet.undo(target="a", strokes=1)"#,
+            "a mutation sends it",
+        ),
+        (
+            r#"send undone = ink-sheet.undo(target="b", strokes=1)"#,
+            "No `local-s3-one-ink-canvas` has id `b`",
+        ),
+        (
+            r#"send undone = ink-sheet.clear(target="a")"#,
+            "answers nothing",
+        ),
+    ] {
+        app.write("app.contract", &source.replace(send, wrong));
+        let errors = app.run(BUILD, 1);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e["message"].as_str().is_some_and(|m| m.contains(message))),
+            "{wrong}: {errors:?}"
+        );
+    }
+    let other = "mutation undone as shape string";
+    app.write(
+        "app.contract",
+        &source.replace("mutation undone as shape UndoResult", other),
+    );
+    app.run(BUILD, 1);
+}
+
+#[test]
 fn a_component_commands_the_view_of_its_own_instance() {
     let app = meters();
     app.write(

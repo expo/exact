@@ -1,4 +1,4 @@
-check = "cargo test -p exact-apple-tool --test alerts -- --ignored --nocapture"
+check = "cargo test -p exact-apple-tool --test alerts -- --ignored --nocapture --test-threads=1"
 
 tool_build = "cargo build -p exact-cli --bins"
 

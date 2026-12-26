@@ -303,6 +303,21 @@ fn a_check_says_where_a_shared_element_does_not_move() {
             &[("check.warning", 9, 1)]
         };
         assert_eq!(found, expected, "{host}: {:?}", out.findings);
+        if host != "android" {
+            let label = source.replace("box shared", "text \"Find\" shared");
+            let label = run_app(&format!("exact check {host}"), &label);
+            let row = "keep it mounted in one row with `-exact-layout-transition`";
+            assert!(
+                format!("{:?}", label.findings).contains(row),
+                "{:?}",
+                label.findings
+            );
+            assert!(
+                !format!("{:?}", out.findings).contains(row),
+                "{:?}",
+                out.findings
+            );
+        }
     }
 }
 
@@ -570,7 +585,7 @@ Frame():
 }
 
 #[test]
-fn a_native_host_says_what_a_drag_does_to_a_press_when_it_refuses_cancel_press() {
+fn android_and_linux_say_what_a_drag_does_to_a_press_when_they_refuse_cancel_press() {
     let source = r#"component App:
   state result = ""
   action show:
@@ -583,22 +598,75 @@ fn a_native_host_says_what_a_drag_does_to_a_press_when_it_refuses_cancel_press()
       text result
 "#;
     let files = [("app.contract", source.as_bytes())];
-    for (host, does) in [
-        (
-            "ios",
-            "On iOS a swipe cancels the press when it runs its handler.",
-        ),
-        ("macos", "after a few pixels"),
-        ("android", "after a few pixels"),
-        ("linux", "after a few pixels"),
-    ] {
+    let key = "prop.gesture.cancel-press";
+    for host in ["ios", "macos"] {
         let (out, _) = run(&format!("exact check {host}"), &files);
-        let key = "prop.gesture.cancel-press";
+        assert!(finding(&out, key).is_none(), "{host}");
+    }
+    for host in ["android", "linux"] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
         assert_eq!(finding_sites(&out, key), [("app.contract", 8)], "{host}");
         let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
         assert!(
-            hint.starts_with("Omit `cancel-press`.") && hint.contains(does),
+            hint.starts_with("Omit `cancel-press`.") && hint.contains("after a few pixels"),
             "{host}: {hint}"
         );
     }
+}
+
+#[test]
+fn a_host_without_a_swipe_cue_refuses_haptic_and_says_what_it_does() {
+    let source = |choice: &str| {
+        format!(
+            r#"component App:
+  state result = ""
+  action grade:
+    result = "Good"
+  view:
+    column gesture="swipe(right, haptic={choice})" swiperight=grade:
+      text result
+"#
+        )
+    };
+    let key = "prop.gesture.haptic";
+    for (host, does, takes_none) in [
+        (
+            "ios",
+            "On iOS a swipe plays one cue as it passes its knee.",
+            false,
+        ),
+        (
+            "macos",
+            "write `haptic=none`. A swipe on this host plays no cue.",
+            true,
+        ),
+        (
+            "linux",
+            "write `haptic=none`. A swipe on this host plays no cue.",
+            true,
+        ),
+    ] {
+        let check = |choice| {
+            let source = source(choice);
+            run(
+                &format!("exact check {host}"),
+                &[("app.contract", source.as_bytes())],
+            )
+            .0
+        };
+        let out = check("both");
+        assert_eq!(finding_sites(&out, key), [("app.contract", 6)], "{host}");
+        let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
+        assert!(
+            hint.starts_with("Omit `haptic`") && hint.contains(does),
+            "{host}: {hint}"
+        );
+        assert_eq!(finding(&check("none"), key).is_none(), takes_none, "{host}");
+    }
+    let source = source("both");
+    let (out, _) = run(
+        "exact check android",
+        &[("app.contract", source.as_bytes())],
+    );
+    assert!(finding(&out, key).is_none());
 }

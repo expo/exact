@@ -4,14 +4,13 @@ use exact_apple_stamp::plist::Entitlements;
 use exact_session_host::{BuildInput, BuildRecord};
 
 pub(super) fn check_extensions(
-    manifest: &serde_json::Value,
+    app_dir: &Path,
+    manifest: &contract::Manifest,
     plan: &exact_plan::Plan,
     standalone: bool,
 ) -> Result<()> {
-    reject_if!(manifest.pointer("/widgets/0").is_some() => Failure::check(
-        "The WidgetKit extension cannot render entries from `widgets`. Remove `widgets` from app.json to build the app alone."
-    ));
-    share_target::check(manifest, plan, standalone).map_err(Failure::check)
+    widgets::declared::entries(app_dir, manifest)?;
+    share_target::check(&manifest.json, plan, standalone).map_err(Failure::check)
 }
 
 pub(super) fn development_sites(
@@ -221,18 +220,6 @@ pub(super) fn supports_multiple_scenes(plan: &exact_plan::Plan) -> bool {
             || exact_core_plan::native_tables::plan_uses_scene_links(plan))
 }
 
-/// Whether the app declares several scenes. One scene at a time can hold the store of a collection.
-pub(super) fn declares_multiple_scenes(plan: &exact_plan::Plan, collection: bool) -> bool {
-    !collection && supports_multiple_scenes(plan)
-}
-
-/// What `exact check ios` says of an app with an account collection that asks for a window.
-pub fn one_account_window(plan: &exact_plan::Plan) -> Option<&'static str> {
-    supports_multiple_scenes(plan).then_some(
-        "On iOS this app has one window, because only one at a time can hold the rows of an account. Its links and `openWindow` calls open in place.",
-    )
-}
-
 /// Derive a per-app RFC-3986 URL scheme from its bundle identifier so multiple
 /// installed `exact3` iOS apps do not collide on the global `exact3://` scheme
 /// when opened by external launchers.
@@ -263,7 +250,7 @@ pub(super) fn app_url_scheme(identifier: &str) -> String {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(super) struct ProductNames {
     pub product: String,
     pub module: String,
@@ -360,7 +347,7 @@ pub(super) fn worlds(
     manifest: &serde_json::Value,
 ) -> Result<std::collections::BTreeMap<String, String>> {
     let mut rows = world_packages(manifest)?;
-    surface::declared(manifest, &mut rows)?;
+    contract::surfaces::declare(manifest, &mut rows)?;
     Ok(rows)
 }
 

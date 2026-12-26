@@ -56,6 +56,8 @@ pub(super) struct WindowState {
     pub(super) app: Option<alloc::sync::Arc<app::ExactApp>>,
     #[cfg(not(exact_core_no_std))]
     pub(super) seen_auth_epoch: u64,
+    #[cfg(not(exact_core_no_std))]
+    pub(super) seen_resets: u64,
     #[cfg(exact_android_open_url)]
     pub(super) android_launches: Vec<String>,
     #[cfg(all(not(exact_core_no_std), any(exact_data_actor, not(exact_core_product))))]
@@ -135,6 +137,7 @@ impl WindowState {
             webpage_origin: self.webpage_origin.clone(),
             app: self.app.clone(),
             seen_auth_epoch: self.seen_auth_epoch,
+            seen_resets: self.seen_resets,
             is_primary: self.is_primary,
             local_app_scheme: self.local_app_scheme,
             insets: self.insets,
@@ -671,6 +674,11 @@ impl<const SELECT: u32> PublicationState<SELECT> {
             let changed = change.as_mut().map(|change| &mut change.updated);
             self.sites
                 .add_concentric(core, numbers, self.last.as_ref().zip(changed));
+            #[cfg(exact_accent_roles)]
+            if let Some((last, change)) = self.last.as_ref().zip(change.as_mut()) {
+                self.sites
+                    .add_accented(core, numbers, last, &mut change.updated);
+            }
         }
         let keyed = |row: &exact_core::scene_delta::TextNode| {
             let held = numbers.held(row.id);
@@ -715,6 +723,8 @@ pub(super) struct CallMetrics {
     pub(super) issuers: BTreeMap<Ticket, exact_plan::StrId>,
     #[cfg(feature = "app-modules")]
     pub(super) streams: data::subscriptions::Streams,
+    #[cfg(any(exact_engine_development, exact_event_streams))]
+    pub(super) live: data::events::Live,
     pub(super) refusals: BTreeMap<Ticket, String>,
     pub(super) keep_finished: core::cell::Cell<bool>,
     pub(super) settled: core::cell::Cell<usize>,
@@ -729,6 +739,8 @@ impl CallMetrics {
             self.activated.clear();
             self.streams = Default::default();
         }
+        #[cfg(any(exact_engine_development, exact_event_streams))]
+        self.live.reset();
         #[cfg(exact_names_issuers)]
         self.issuers.clear();
         self.refusals.clear();
@@ -775,6 +787,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return None;
         }
         store.dirty = false;
+        if store.image.entries.is_empty() {
+            return Some(Vec::new());
+        }
         Some(store.image.encode())
     }
 }

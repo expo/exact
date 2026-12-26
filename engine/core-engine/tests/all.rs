@@ -1,3 +1,4 @@
+mod accent_roles;
 mod audit_p2p3_regressions;
 mod background_layers;
 mod contract;
@@ -29,3 +30,4 @@ mod shared_settings;
 mod surface_messages;
 mod targets;
 mod wave2_image_sizes;
+mod window_close;

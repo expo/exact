@@ -4,6 +4,8 @@ use exact_core::style_ir::Display;
 use exact_core_plan::Site;
 use exact_scene::{Font, Item, Kind, Node, Tables, Text, TextColour, TextStyle};
 
+#[cfg(exact_accent_roles)]
+pub(crate) mod accents;
 mod sites;
 mod structure;
 mod update;
@@ -107,6 +109,8 @@ pub(super) struct Sites<const SELECT: u32> {
     pointer: bool,
     /// The boxes with a corner that follows the box around, and the code for them.
     pub(super) concentric: core::cell::Cell<Option<Box<Concentric>>>,
+    #[cfg(exact_accent_roles)]
+    accents: Option<accents::Accents>,
     #[cfg(exact_native)]
     pub snap: bool,
     #[cfg(exact_native)]
@@ -412,6 +416,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some(paint) = &mut paint {
             self.round(core, row, paint);
         }
+        #[cfg(exact_accent_roles)]
+        let accented = self.accent(core, row, paint.as_mut());
+        #[cfg(exact_accent_roles)]
+        let row = accented.as_ref().map_or(row, accents::Accented::row);
         #[cfg(exact_native)]
         {
             let linked = self.native.copied();
@@ -480,6 +488,12 @@ impl<const SELECT: u32> Sites<SELECT> {
         let computed_style = (SELECT & exact_core_plan::STYLE_MASK != 0)
             .then(|| core.computed_style(row.id))
             .flatten();
+        #[cfg(exact_accent_roles)]
+        let paired = accented.as_ref().zip(computed_style.as_ref());
+        #[cfg(exact_accent_roles)]
+        let paired = paired.and_then(|(accented, style)| accented.style(style));
+        #[cfg(exact_accent_roles)]
+        let computed_style = paired.as_ref().or(computed_style.as_deref());
         #[cfg(feature = "development")]
         if !self.unsupported_colours.is_empty() {
             if let Some((_, prop, raw)) = self
@@ -506,6 +520,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             let text_like = matches!(kind, Kind::Text | Kind::Field)
                 || (cfg!(exact_native) && kind == Kind::Button);
             let border = extended.map_or_else(Default::default, |e| e.border);
+            #[cfg(exact_accent_roles)]
+            let border = accented.as_ref().map_or(border, |row| row.border(border));
             if let Some(p) = project(
                 sides,
                 node,
@@ -644,12 +660,18 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         // An authored direction sets the inline start of text, progress and a button's caption, and
-        // the side of a thumb.
+        // the side at which a slider, a stepper, a switch and a select begin.
         let directed = matches!(
             kind,
-            Kind::Text | Kind::Field | Kind::Progress | Kind::Button
-        ) || cfg!(exact_android_toggles) && kind == Kind::Switch
-            || cfg!(exact_android_slider) && kind == Kind::Range;
+            Kind::Text
+                | Kind::Field
+                | Kind::Progress
+                | Kind::Button
+                | Kind::Switch
+                | Kind::Range
+                | Kind::Stepper
+                | Kind::Select
+        );
         // A symbol such as a chevron points along the line.
         #[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
         let directed = directed || site.node_type == NodeType::Image as u8;
@@ -695,7 +717,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     exact_plan::EventKind::Scrolldragstart
                     | exact_plan::EventKind::Scrolldragend => drags = true,
                     exact_plan::EventKind::Scroll => listeners |= exact_scene::flag::SCROLLCHANGES,
-                    exact_plan::EventKind::Scrollend => {
+                    exact_plan::EventKind::Scrollend | exact_plan::EventKind::Scrollsnapchange => {
                         listeners |= exact_scene::flag::SCROLLCOMPLETION
                     }
                     #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
@@ -994,6 +1016,11 @@ impl<const SELECT: u32> Sites<SELECT> {
                 paint.as_ref(),
                 core,
                 |id| self.site(core, id).map(|(_, s)| s),
+                |colour| {
+                    #[cfg(exact_accent_roles)]
+                    let colour = self.drawn_accent(core, row.id, colour);
+                    colour
+                },
             )?;
         }
         #[cfg(exact_native)]
@@ -1060,7 +1087,12 @@ impl<const SELECT: u32> Sites<SELECT> {
             exact_scene::Role::None as u32,
         );
         let role = authored.unwrap_or(default_role as u32);
-        if authored.is_some() || state.0 != 0 {
+        // UIKit gives a plain text its access itself, unless the text has this row.
+        #[cfg(all(exact_access_options, not(exact_host_appkit)))]
+        let placed = carried_ref.is_some_and(carried::places_touch);
+        #[cfg(not(all(exact_access_options, not(exact_host_appkit))))]
+        let placed = false;
+        if authored.is_some() || state.0 != 0 || placed {
             if helpers::custom_segments::<SELECT>(role, row) {
                 state.0 |= exact_scene::state::CUSTOMSEGMENTS;
             }
@@ -1075,7 +1107,11 @@ impl<const SELECT: u32> Sites<SELECT> {
             let pressable = flags & exact_scene::flag::PRESSABLE != 0;
             crate::carried::pointer_target(&self.plan, site, node, cursor, pressable, sides);
         }
-        #[cfg(exact_inline_atoms)]
+        #[cfg(any(
+            exact_inline_atoms,
+            exact_text_language,
+            not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+        ))]
         let labelled = fields.label.is_some();
         if let Some(label) = fields.label {
             insert(sides, exact_scene::Label::new(node), label);
@@ -1102,7 +1138,11 @@ impl<const SELECT: u32> Sites<SELECT> {
             insert(sides, exact_scene::Shortcut::new(node), keys);
         }
         #[cfg(any(exact_advisory, exact_native))]
-        if let Some(text) = carried::advisory(kind, role, carried_ref).map_err(fault)? {
+        let advice = carried::advisory(kind, role, carried_ref).map_err(fault)?;
+        #[cfg(exact_access_options)]
+        let advice = carried::access_options(advice, carried_ref).map_err(fault)?;
+        #[cfg(any(exact_advisory, exact_native))]
+        if let Some(text) = advice {
             insert(sides, exact_scene::AdvisoryTitle::new(node), text);
         }
         #[cfg(all(exact_native, exact_host_appkit))]
@@ -1206,6 +1246,22 @@ impl<const SELECT: u32> Sites<SELECT> {
                 insert(sides, exact_scene::GlyphLines::new(node, 0), wire);
             }
         }
+        #[cfg(any(
+            exact_text_language,
+            not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+        ))]
+        {
+            let typeset = fields.typography.is_some() && kind != Kind::Field;
+            // VoiceOver also reads the name of an element that shows no text of its own.
+            let named = cfg!(any(target_os = "ios", exact_host_appkit)) && labelled;
+            if let Some(row) = extended.filter(|_| typeset || named) {
+                let language = exact_schema::Language::from_bytes(row.typography.language.bytes());
+                if !language.tag().is_empty() {
+                    let row = exact_scene::TextLanguage::new(node);
+                    insert(sides, row, language.tag().into());
+                }
+            }
+        }
         if let Some(text) = fields.typography {
             // Android draws text and sets up its editors with the size layout measured.
             // Native headings keep their own size, even with an app-defined root.
@@ -1221,20 +1277,6 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             if let Some([l, d]) = text.color {
                 side(sides, TextColour::new(node, l, d));
-            }
-            #[cfg(any(
-                exact_text_language,
-                not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
-            ))]
-            if let Some(language) = extended
-                .filter(|_| kind != Kind::Field)
-                .map(|e| e.typography.language)
-            {
-                let language = exact_schema::Language::from_bytes(language.bytes());
-                if !language.tag().is_empty() {
-                    let row = exact_scene::TextLanguage::new(node);
-                    insert(sides, row, language.tag().into());
-                }
             }
             if text.weight != 0 || text.alignment != 0 || is_markdown || cfg!(exact_typography) {
                 let style = TextStyle {

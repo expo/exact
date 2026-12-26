@@ -27,8 +27,20 @@ private final class ArtifactJailNavigationDelegate: NSObject, WKNavigationDelega
   }
 }
 
+private final class ArtifactSheet: UIViewController {
+  var onClosed: (() -> Void)?
+
+  /// Also when a person swipes the sheet away or the app dismisses it.
+  override func viewDidDisappear(_ animated: Bool) {
+    super.viewDidDisappear(animated)
+    if isBeingDismissed { onClosed?() }
+  }
+}
+
 private final class ArtifactScriptMessageHandler: NSObject, WKScriptMessageHandler {
   var onEvent: ((String) -> Void)?
+  private var start = 0.0
+  private var count = 0
 
   func userContentController(
     _ userContentController: WKUserContentController,
@@ -39,7 +51,13 @@ private final class ArtifactScriptMessageHandler: NSObject, WKScriptMessageHandl
     guard let body = message.body as? String,
       body.utf8.count <= ExactSduiSessionBridge.maxArtifactEventBytes
     else { return }
-    onEvent?(body)
+    let now = ProcessInfo.processInfo.systemUptime
+    if now - start >= 1 {
+      start = now
+      count = 0
+    }
+    count += 1
+    if count <= 64 { onEvent?(body) }
   }
 }
 
@@ -76,6 +94,27 @@ public final class ExactSduiSessionBridge {
   fileprivate static let maxArtifactEventBytes = 4096
   private static let artifactRuleListId = "exact-sdui-artifact-jail"
   private static let artifactContentWorld = WKContentWorld.world(name: "exact-sdui-artifact")
+  /// The document has the same call as on Android and reaches no message handler. The call raises an
+  /// event, which `artifactListener` passes on from a world that the document cannot change.
+  private static let artifactCall = """
+    window.exactArtifactBridge = {
+      postMessage(text) {
+        dispatchEvent(new CustomEvent("exactArtifactBridge", { detail: text }));
+      },
+    };
+    """
+  /// Its count keeps an endless sender from filling the app's memory. It is on `window` because this
+  /// script runs again after `document.open()`, which removes the listener. The handler counts too,
+  /// because a document can get a new window from a `javascript:` address.
+  private static let artifactListener = """
+    window.sent ??= { start: -1000, count: 0 };
+    addEventListener("exactArtifactBridge", ({ detail: text }) => {
+      if (typeof text !== "string" || text.length > 4096) return;
+      const now = performance.now();
+      if (now - sent.start >= 1000) Object.assign(sent, { start: now, count: 0 });
+      if (++sent.count <= 64) webkit.messageHandlers.exactArtifactBridge.postMessage(text);
+    });
+    """
   private static let artifactBlockRules =
     #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#
   private static let artifactCsp =
@@ -89,6 +128,9 @@ public final class ExactSduiSessionBridge {
   private var scriptMessageHandler: ArtifactScriptMessageHandler?
   private weak var activeWebView: WKWebView?
   private weak var activeSheet: UIViewController?
+  /// The sheet that is going away, and the call that shows the one opened meanwhile.
+  private weak var closingSheet: UIViewController?
+  private var showNext: (() -> Void)?
 
   public init(sessionId: UInt64, envelopeDigest: UInt64, viewportHeight: CGFloat) {
     self.raw = exact_sdui_host_create(sessionId, envelopeDigest, Float(viewportHeight))
@@ -459,6 +501,13 @@ public final class ExactSduiSessionBridge {
       contentWorld: Self.artifactContentWorld,
       name: Self.artifactBridgeName
     )
+    for (source, world) in [
+      (Self.artifactCall, WKContentWorld.page), (Self.artifactListener, Self.artifactContentWorld),
+    ] {
+      config.userContentController.addUserScript(
+        WKUserScript(
+          source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world))
+    }
 
     // Neither the content policy nor the blocking rules cover WebRTC. WebKit runs no such script in
     // the first window of a child frame whose load is refused. The sandbox of the policy keeps the
@@ -473,8 +522,13 @@ public final class ExactSduiSessionBridge {
     webView.allowsLinkPreview = false
     activeWebView = webView
 
-    let sheet = UIViewController()
+    let sheet = ArtifactSheet()
     sheet.view = webView
+    sheet.onClosed = { [weak self, weak sheet] in
+      guard let self, self.activeSheet === sheet else { return }
+      self.activeSheet = nil
+      self.dismissArtifactSheet()
+    }
     sheet.modalPresentationStyle = .pageSheet
     if let presentation = sheet.sheetPresentationController {
       presentation.detents = [.medium(), .large()]
@@ -486,7 +540,9 @@ public final class ExactSduiSessionBridge {
       self.quarantineSheet(sheet, message: "Artifact renderer stopped; preview quarantined.")
     }
     activeSheet = sheet
-    presenter.present(sheet, animated: true)
+    // UIKit drops a sheet that is presented while another is still on its way.
+    let show = { presenter.present(sheet, animated: true) }
+    if closingSheet == nil { show() } else { showNext = show }
 
     // A fragment gets the layout of a whole document.
     let page = html.range(of: "<head>", options: .caseInsensitive) == nil ? "<!doctype html>" : ""
@@ -514,7 +570,16 @@ public final class ExactSduiSessionBridge {
 
   public func dismissArtifactSheet() {
     detachArtifactWebView()
-    activeSheet?.dismiss(animated: true)
+    // The sheet's own `dismiss` would close only what the app presents on it, such as an alert.
+    if let sheet = activeSheet, let presenter = sheet.presentingViewController {
+      closingSheet = sheet
+      presenter.dismiss(animated: true) { [weak self] in
+        self?.closingSheet = nil
+        self?.showNext?()
+        self?.showNext = nil
+      }
+    }
+    showNext = nil
     activeSheet = nil
     if let raw {
       _ = exact_sdui_dismiss_artifact_sheet(raw)

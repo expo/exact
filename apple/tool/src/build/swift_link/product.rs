@@ -215,6 +215,7 @@ pub(super) fn link_and_finalize(
         hooks.stepper, "a stepper", "Stepper.swift" => ["SceneStepper"];
         hooks.color_well, "color inputs", "ColorWell.swift" => ["SceneColorWell", "UIColorPickerViewController"];
         hooks.field_decorations, "field decorations", "DecoratedTextArea.swift" => ["DecoratedTextArea", "ExactSceneFieldSpan", "ExactSceneFieldDecorations"];
+        !ctx.own.config.event_streams.is_empty(), "event_streams", "EventStreams.swift" => ["EventStreams"];
         ctx.own.config.inline_atoms, "atom faces", "AtomText.swift and AtomCopy.swift" => ["AtomPill"];
         hooks.switch_control, "a switch", "Switch.swift and SwitchSurround.swift" => ["SceneSwitch", "SwitchSurround", "SwitchHolder"];
         hooks.file_picker, "file inputs", "FilePicker.swift" => ["SceneFilePicker"];
@@ -347,6 +348,25 @@ impl Drop for SimulatorEntitlements {
             }
         }
     }
+}
+
+/// Link `args` as an app extension. Its process has to start in Foundation: without that
+/// entry point iOS ends a widget extension before it names its widgets.
+pub(in crate::build) fn link_extension(
+    args: &mut Vec<String>,
+    bundle: &Path,
+    simulator: bool,
+    entitlements: &exact_apple_stamp::plist::Entitlements,
+) -> Result<SimulatorEntitlements> {
+    args.extend(strings(&[
+        "-application-extension",
+        "-emit-executable",
+        "-Xlinker",
+        "-e",
+        "-Xlinker",
+        "_NSExtensionMain",
+    ]));
+    entitle_simulator(args, bundle, simulator, entitlements)
 }
 
 pub(in crate::build) fn entitle_simulator(

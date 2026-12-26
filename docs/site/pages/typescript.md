@@ -428,7 +428,7 @@ The app worker checks the original URL and every redirect before connecting. Gra
 
 A 301 or 302 redirect changes POST to GET. A 303 changes every method to GET, including HEAD. When the method changes to GET, the worker drops the body. A 307 or 308 keeps the method and body. The grant for the destination must allow the resulting method.
 
-Use HTTPS. The host accepts the certificates that the system trusts, and iOS and macOS also apply App Transport Security. Only a granted loopback address can use plain HTTP, and only when the platform allows it. An app built with `exact build android` cannot. For local HTTPS on macOS, grant and use a loopback IP with a matching certificate. The worker refuses `https://localhost` there because the system can bypass the selected address.
+Use HTTPS. The host accepts the certificates that the system trusts, and iOS and macOS also apply App Transport Security. Plain HTTP reaches only a granted loopback address or a [device on the local network](#talk-to-a-device-on-the-local-network). For local HTTPS on macOS, grant and use a loopback IP with a matching certificate. The worker refuses `https://localhost` there because the system can bypass the selected address.
 
 The request headers you supply and the body must fit together in the VM's remaining heap budget. The response has one limit for the status, headers and body together. The worker counts three bytes for the status code and the UTF-8 bytes of every header name and value in the response, including `Location`. Only the remaining bytes can go to the body. The worker cancels the transfer if it exceeds the available heap or the grant’s response limit. Replacing the mutation or closing the session cancels its pending request.
 
@@ -447,6 +447,34 @@ Android, Linux and Windows send HTTP/1.1. On iOS and macOS, with HTTP/2, the sys
 Exact does not guarantee exactly-once execution. After a lost reply, the app cannot know whether the server acted.
 
 Check what the server applied and reconcile your app’s state before retrying. For a two-step upload, make sure you can find or abandon a session the first request may have created, even if its reply never arrives.
+
+### Talk to a device on the local network
+
+Speakers, lamps and sensors at home often speak plain HTTP. Grant `net.fetch local-network` to reach them on iOS, macOS, Android, Linux and Windows. On iOS, macOS and Android, [`nearbyServices`](../../@main/modules/PACKAGES.md#exactlocal-network) finds the address and the port.
+
+```ts
+import { fetch } from "exact:http";
+
+export const grants = "net.fetch local-network";
+
+export function setVolume(host: string, port: number, volume: number): string {
+  const reply = fetch(`http://${host}:${port}/volume`, { method: "PUT", body: String(volume) });
+  if (reply.status !== 200) throw new Error(`The speaker answered ${reply.status}`);
+  return new TextDecoder().decode(new Uint8Array(reply.body));
+}
+```
+
+To allow a single device with a fixed address, grant its origin instead, such as `net.fetch http://[fd00::7]:1400`.
+
+- The URL needs a private or link-local address, or a name that ends in `.local`, and the name must lead to such an address. Anything else fails with `Use HTTPS for …`.
+- A redirect from the device to anything outside the local network fails, and so does one from outside to a device in plain HTTP.
+- The request carries the headers that you write and general ones such as `User-Agent`, but no cookies and no saved password. Anyone on the same network can read it, so do not send a password or a token of your service.
+- Exact adds no setting that opens plain HTTP to pictures, web views or modules.
+- iOS and macOS ask the person before the first connection. The request can fail while they ask, for example with `No route to host`. It fails the same way when they refuse. Send it again after a press.
+- The question shows the reason that you write for `@exact/local-network`. An iOS app without that package writes it in `host.ios.localNetworking`. That setting also opens plain HTTP to local hosts for the rest of the app, unless you set `host.ios.appTransportSecurity.allowsLocalNetworking` to `false`.
+- An Android update cannot add this grant to an app that was built without it. Build a new version of the app.
+
+On the web, a page from HTTPS cannot load plain HTTP, so it cannot talk to these devices.
 
 ### Send an app file
 
@@ -541,7 +569,7 @@ ibex gives a call two seconds to run, with a [fresh deadline after a local opera
 
 ## Check your code
 
-`exact check ios` and `exact check android` compile `app.ts` for named sources with the same compiler as a standalone build. If the compiler refuses a dynamic index such as `rows[i]`, use `rows.at(i)` for a nonnegative integer index. Negative indices count from the end with `.at()`. Plain `exact check` includes the iOS check when `app.json` declares `host.ios`.
+`exact check ios` and `exact check android` compile `app.ts` for named sources with the same compiler as a standalone build. The compiler accepts a key in brackets only if the code around it shows that the key is a number or a fixed name. A loop counter does, but a parameter does not, even with the type `number`. This also holds for typed arrays. Write `rows[+i]` instead of `rows[i]`, and `grid[+row * width + +column] = value` for a cell of a matrix. For a text key, use a `Map`. Plain `exact check` includes the iOS check when `app.json` declares `host.ios`.
 
 `exact check web`, `exact check macos`, `exact check linux` and `exact check windows` also compile `app.ts`. The preview check in `exact check --strict` validates the `grants` export and flags `sqlite.open` without compiling TypeScript.
 

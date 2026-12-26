@@ -1085,6 +1085,7 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
                 bundle_version: false,
                 code: Default::default(),
                 system_spacing: false,
+                text_language: false,
             },
             &Default::default(),
         ),

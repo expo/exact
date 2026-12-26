@@ -43,6 +43,8 @@ mod drive;
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub mod identifiers;
+#[cfg(any(exact_text_language, all(target_os = "macos", not(exact_core_product))))]
+mod language;
 #[cfg(not(exact_core_product))]
 #[doc(hidden)]
 pub mod links;
@@ -69,6 +71,12 @@ mod watch_clock;
     any(test, not(feature = "captured-archive"))
 ))]
 mod watch_state;
+#[cfg(all(
+    target_vendor = "apple",
+    not(exact_core_product),
+    any(test, not(feature = "captured-archive"))
+))]
+mod widget;
 #[cfg(not(exact_core_no_std))]
 pub mod window;
 pub use exact_core_plan::NativeBand;
@@ -810,6 +818,10 @@ pub unsafe extern "C" fn exact_session_orientationlock(
     true
 }
 
+#[cfg(any(exact_event_streams, test))]
+mod streams;
+#[cfg(any(exact_event_streams, test))]
+pub use streams::{exact_session_stream_input, exact_session_take_streams, StreamEmit};
 #[cfg(any(exact_sounds, not(exact_core_product)))]
 #[path = "sounds.rs"]
 pub mod sounds;

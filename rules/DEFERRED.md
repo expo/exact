@@ -165,7 +165,7 @@ than the beta still needs that reason answered.
 
 - **`@exact/passkeys`** (LLP 1133.011, requested 2026-12-25). An app can register a passkey, sign in with it and derive a secret on iOS, macOS, Android 14 and the web. Conditional sign-in, security keys on Apple's systems, `largeBlob` and earlier Android stay out.
 
-- **`@exact/local-network`** (LLP 1133.036, the owner's standing waiver of 2026-12-23 for requested features). A companion app can find its device by the service that it announces on iOS, macOS and Android. Plain HTTP to that device, announcing a service, Linux and Windows stay out.
+- **`@exact/local-network`** (LLP 1133.036, the owner's standing waiver of 2026-12-23 for requested features). A companion app can find its device by the service that it announces on iOS, macOS and Android, and talk to it in plain HTTP from `app.ts`. Announcing a service, Linux and Windows stay out.
 
 - **`@exact/dictionary`** (LLP 1172.008.000 §3.7, the owner's standing waiver of 2026-12-23 for requested features). Study cards can check for a definition and show it in the system dictionary on iOS and macOS. Android, the web, Linux and Windows stay out, because they have no system dictionary to open.
 
@@ -266,11 +266,11 @@ than the beta still needs that reason answered.
   local static clips and opaque white geometric masks on UIKit. A shipping
   app port uses 369 clip paths. The owner released local static linear and
   radial gradients on UIKit on 2026-12-23. The standing waiver of the same
-  day admits transitions and a bound dash offset on UIKit, which were
-  requested. Motion on the other hosts, keyframes in a drawing, computed
-  lists on its elements, external references, bounding-box
-  content units, translucent masks, repeated gradients and focal points
-  remain outside this subset.
+  day admits transitions and a bound dash offset on UIKit, and keyed loops
+  on UIKit and AppKit, which were requested. Motion on the other hosts,
+  keyframes in a drawing, computed lists on its elements, external
+  references, bounding-box content units, translucent masks, repeated
+  gradients and focal points remain outside this subset.
 
 - **Mutation failure handlers** (LLP 1217.000 D4, LLP 1172.013 E11), granted 2026-12-18 under the owner's delegation, pending ratification.
   The waiver covers `on failed(e)` on mutations.
@@ -431,7 +431,9 @@ than the beta still needs that reason answered.
 - **Declared web SSE and selected Markdown replies** (2026-12-13, LLP 1016.000 and
   LLP 1264.002 D4). The project owner pulled declared streaming HTTP into beta.
   The owner waiver of 2026-12-23 also covers declared web WebSocket streams, and
-  arguments, `with` values, `pointer` and `reconnect` on both kinds.
+  arguments, `with` values, `pointer` and `reconnect` on both kinds. It covers
+  declared SSE on iOS and macOS too, and declared NDJSON on the web, iOS and
+  macOS. Android and Linux still refuse the key.
   Keep ordinary app output unchanged. General actor streaming, CRDTs and
   rich-text editing keep their prior milestones.
 

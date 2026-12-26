@@ -41,6 +41,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let support = |a: &mut Admission, duplicate_layout: bool| {
         let control_host = controls().then_some(host);
         for (key, &n) in &a.used {
+            // The page draws a dial's colours. Its value is a slot and a derive here.
+            if DOCUMENT && key == "table.dials" {
+                continue;
+            }
             if (duplicate_layout && key == "style-binding.duplicate-computed")
                 || (apple && key == "command.stopPropagation" && code::non_key_stop(p))
                 || code::conditional_wheel_veto(p, host, key)
@@ -579,13 +583,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         || has_prop(PropId::ReachMargin);
     let fixed_children = |i: usize, count| children[i] == count;
     let is_leaf = |i| fixed_children(i, 0);
-    // Android draws a native button's caption by the button's own alignment and direction.
-    let directed_buttons = host == AndroidCanvas;
-    let control_ancestors = (SELECT & BOUND_STYLE != 0
-        && has_computed
-        && (has_style(StyleId::Direction) || has_style(StyleId::Appearance)))
-    .then(|| computed::control_ancestors(p, directed_buttons))
-    .unwrap_or_default();
+    let computed_appearance =
+        SELECT & BOUND_STYLE != 0 && has_computed && has_style(StyleId::Appearance);
     let mut region_span = None;
     let mut in_region = |n| {
         let span = region_span.get_or_insert_with(|| links.regions.and_then(|r| (r.interval)(p)));
@@ -649,20 +648,18 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             lists::inspect::<SELECT>(p, node_id, links, target, &fixed_children, &mut record);
         }
         let opt_out = opt_outs.for_node(n);
-        if SELECT & BOUND_STYLE != 0 && control_ancestors.get(i) == Some(&true) {
-            let inherited = n.bindings.iter().find(|&id| {
+        if computed_appearance
+            && matches!(
+                NodeType::from_wire(n.node_type),
+                Some(NodeType::Control | NodeType::Pressable | NodeType::TextInput)
+            )
+        {
+            let appearance = n.bindings.iter().find(|&id| {
                 let b = binding(id);
                 b.computed
-                    && match rules.by_index(b.rule_idx).1.and_then(Lower::style) {
-                        Some(P::DIRECTION) => !(directed_buttons && sites::button(p, &n)),
-                        Some(P::APPEARANCE) => matches!(
-                            NodeType::from_wire(n.node_type),
-                            Some(NodeType::Control | NodeType::Pressable | NodeType::TextInput)
-                        ),
-                        _ => false,
-                    }
+                    && rules.by_index(b.rule_idx).1.and_then(Lower::style) == Some(P::APPEARANCE)
             });
-            if let Some(id) = inherited {
+            if let Some(id) = appearance {
                 let key = "style-binding.control-inheritance";
                 site(AdmissionSite::NodeBinding(node_id, id), key);
                 a.count_str(key, 1, true);
@@ -790,6 +787,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.hover-event")
                 }
+                #[cfg(not(exact_core_no_std))]
+                E::Pointerdown | E::Pointerup | E::Pointercancel
+                    if host == AdmissionHost::Gtk && !sites::range_input(p, &n) =>
+                {
+                    Some("handlers.pointer-target")
+                }
                 E::Drop => match node_bindings(p, &n).find(|b| b.is_prop(PropId::DropAccept)) {
                     None => Some("handlers.drop-target"),
                     // Only the web takes a list, or a type that the app did not name.
@@ -826,6 +829,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                             })) =>
                 {
                     Some("handlers.submit-target")
+                }
+                // Only GTK reports a failed import. A session without a presenter takes any plan.
+                #[cfg(any(not(exact_core_product), target_os = "linux"))]
+                E::Error if sites::file_input(p, &n) => {
+                    (host != AdmissionHost::Gtk && !preview).then_some("handlers.file-error")
                 }
                 #[cfg(feature = "desktop-audio")]
                 E::Error
@@ -1230,15 +1238,29 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         a.count(ordinal("node", catalog::NODES, ty as u16), count, true);
     }
     a.count_str("nodes.arm", arm_nodes, true);
-    // The web's page takes the click itself. A portable engine presents no gesture.
+    // `PressClaim` decides about the press on iOS and macOS. The web's page takes the click and
+    // plays the cue itself. A portable engine presents no gesture.
     #[cfg(not(any(exact_core_product, exact_core_no_std)))]
-    if host != AdmissionHost::Portable {
-        presentation::cancel_press_sites(p, |at| {
-            if let Some(at) = at {
-                site(at, presentation::CANCEL_PRESS);
-            }
-            a.count_str(presentation::CANCEL_PRESS, 1, true);
-        });
+    {
+        use presentation::{cancels_presses, swipe_cue, swipe_haptic, CANCEL_PRESS, SWIPE_HAPTIC};
+        use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, UIKit};
+        type Has = fn(&str) -> bool;
+        let press = matches!(host, Gtk | AndroidCanvas | AndroidHybrid)
+            .then_some((CANCEL_PRESS, cancels_presses as Has));
+        let haptic = match host {
+            UIKit => Some((SWIPE_HAPTIC, swipe_haptic as Has)),
+            // A swipe plays no cue here, which is what `haptic=none` asks for.
+            AppKit | Gtk => Some((SWIPE_HAPTIC, swipe_cue as Has)),
+            _ => None,
+        };
+        for (key, has) in press.into_iter().chain(haptic) {
+            presentation::gesture_option_sites(p, has, |at| {
+                if let Some(at) = at {
+                    site(at, key);
+                }
+                a.count_str(key, 1, true);
+            });
+        }
     }
     if !theme::contextual(links) {
         a.count_str("nodes.surface", surface_nodes, true);

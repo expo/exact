@@ -1,7 +1,7 @@
 //! Relocatable, app-independent Swift and core objects for local module development.
 use super::*;
 use exact_apple_stamp::host_manifest::{sha256_hex, HostPackManifest};
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::BTreeSet, ffi::OsStr};
 
 const FILES: &[&str] = &[
     "ExactHost.o",
@@ -110,6 +110,19 @@ fn checked_dir(root: &Path, host: &HostPackManifest) -> Result<(PathBuf, Index)>
     Ok((dir, expected))
 }
 
+/// Whether every file of a pack is the one that its index and manifest name.
+pub(super) fn verify(root: &Path) -> Result<()> {
+    let path = root.join(exact_apple_stamp::host_manifest::HOST_MANIFEST_REL_PATH);
+    let manifest: HostPackManifest = serde_json::from_slice(&fs::read(path)?)?;
+    checked_dir(root, &manifest)?;
+    for host in &manifest.hosts {
+        let executable = root.join(&host.bundle_dir).join(&host.executable_name);
+        reject_if!(sha256_hex(&fs::read(executable)?) != host.executable_sha256 =>
+            "the executable of the module SDK's host has changed");
+    }
+    Ok(())
+}
+
 type Inputs = Vec<(String, String)>;
 
 fn changed_input<'a>(old: &'a Inputs, new: &'a Inputs) -> Option<&'a str> {
@@ -118,14 +131,16 @@ fn changed_input<'a>(old: &'a Inputs, new: &'a Inputs) -> Option<&'a str> {
     longer.get(common).map(|(name, _)| name.as_str())
 }
 
-/// The files of each resource bundle that a Swift package added to the app, by path.
-fn package_resources(app: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
+/// The files of each resource bundle that a Swift package added to the app, by path. The others
+/// are the providers' `own`.
+fn package_resources(app: &Path, own: &BTreeSet<&OsStr>) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
     let mut files = BTreeMap::new();
     let mut pending = vec![app.to_owned()];
     while let Some(dir) = pending.pop() {
         for entry in fs::read_dir(&dir)? {
             let path = entry?.path();
-            if dir == app && path.extension().is_none_or(|e| e != "bundle") {
+            let own = path.file_name().is_some_and(|name| own.contains(name));
+            if dir == app && (own || path.extension().is_none_or(|e| e != "bundle")) {
                 continue;
             }
             if path.is_dir() {
@@ -137,6 +152,14 @@ fn package_resources(app: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
         }
     }
     Ok(files)
+}
+
+/// The digest of a provider also covers its resources, which the link does not read.
+/// `simulator_inputs` has every other file of it.
+fn receipt_key(receipt: &[u8]) -> Result<String> {
+    let mut receipt: serde_json::Value = serde_json::from_slice(receipt)?;
+    receipt["implementations"].take();
+    Ok(sha256_hex(receipt.to_string().as_bytes()))
 }
 
 /// What one link wrote to the app before signing.
@@ -276,7 +299,11 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
     let reuse = reuse.filter(|_| simulator);
     let mut pending = None;
     if let Some(cache) = reuse {
-        if let Some(mut inputs) = packages.simulator_inputs(app, &work)? {
+        let inputs = packages.simulator_inputs(app, &work)?;
+        if let Err(why) = &inputs {
+            eprintln!("exact dev (iOS): linking Swift modules for each save because {why}");
+        }
+        if let Ok(mut inputs) = inputs {
             let query = |args: &[&str]| {
                 let mut command = strings(&["--sdk", sdk_name]);
                 command.extend(strings(args));
@@ -289,7 +316,7 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
                 ("simulator entitlements".into(), entitlements.plist(true)),
                 (
                     "module receipt".into(),
-                    sha256_hex(packages.receipt.as_ref().unwrap()),
+                    receipt_key(packages.receipt.as_ref().unwrap())?,
                 ),
                 (
                     "module SDK".into(),
@@ -306,13 +333,12 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
                 ("linker".into(), sha256_hex(&fs::read(linker)?)),
             ]);
             if cache.restore(&inputs, bundle, &plist.executable_name)? {
+                packages.copy_bundles(bundle)?;
                 packages.write_receipt(&ctx)?;
                 fs::remove_dir_all(&work)?;
                 return Ok(());
             }
             pending = Some(inputs);
-        } else {
-            eprintln!("exact dev (iOS): relinking Swift modules with external inputs");
         }
     }
     let mut args = strings(&[
@@ -351,7 +377,7 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
             Some(inputs) => Some(Linked {
                 inputs,
                 executable: fs::read(executable)?,
-                resources: package_resources(bundle)?,
+                resources: package_resources(bundle, &packages.bundle_names())?,
             }),
             None => None,
         });

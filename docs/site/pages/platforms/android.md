@@ -20,7 +20,7 @@ rustup target add aarch64-linux-android
 
 Run `exact setup --check` to check the SDK platform, build tools, NDK, JDK, Kotlin, Python and `zip`. For a build from the clone, it also checks Cargo and the Android target for the pinned Rust version. If a tool is missing, setup tells you how to install or select it.
 
-An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools), including `exact-ts-build`.
+An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools), including `exact-ts-build`. `exact build android` names a missing one before it compiles anything.
 
 ## Build and install the app
 
@@ -28,7 +28,7 @@ Start an emulator or connect a phone with USB debugging enabled. Run the followi
 
 ```sh
 exact check android
-exact build android --profile app-drop
+exact build android
 adb install -r .exact/build/android/app.apk
 ```
 
@@ -38,7 +38,7 @@ The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to wr
 adb shell am start -n com.example.myapp/exact.android.ExactActivity
 ```
 
-The first build from a source checkout compiles the build tools and the Android host, which can take 20 minutes. It prints each step as it starts. After an edit, build and install again: a rebuild reuses the host and takes seconds. When an edit uses a host feature the app did not use before, such as haptics or images, the host compiles once more.
+The first build from a source checkout compiles the build tools and the Android host, which can take 20 minutes. It prints each step as it starts. After an edit, build and install again: a rebuild reuses the host and takes seconds. This development build carries most host features, used or not, so an edit that starts to use one rarely compiles the host again. For an APK to give to someone, or to measure its size, run `exact build android --profile app-drop`. Its host has only what the app uses, and compiles once more when that changes. So does the host of an app with text that needs the full text engine, such as `overflow-wrap="anywhere"`.
 
 ## Diagnose a style refusal
 
@@ -92,13 +92,14 @@ A native view, such as a module's widget or a map, erases text, images and borde
 
 `exact check android` refuses these, which other platforms accept:
 
-- `input type="file"`: Android has no document picker for it yet.
+- `input type="file"`. To open and save files, [install the documents module](../../../@main/modules/AUTHORING.md#edit-documents-in-place-on-android).
 - A `transition` that animates `opacity`, `rotate` or `translate` on a box with a `gesture` or beside an entry Android cannot play. Remove `transform-origin` from a box that slides. See [Motion](../motion.md).
 - A `rotate` that turns outside the display plane or moves an element with children. On a painted leaf (`view`, `text`, `image` or `button` with no children), use a number of degrees such as `rotate=(distance * 5)` or choose between literal angles with `rotate=(picked ? "90deg" : "0deg")`.
 - `-exact-layout-transition` on a `scroll`, a box with `overflow="auto"` or `"scroll"`, a field, a video, a native view or a `button` with children. Put it on a `view` around the element. A `dialog` or a popover cannot play one either.
 - `copyText` unless clipboard write access is granted in `app.json`.
 - `user-select="text"` on a container or in a `button`, and on a `text` with runs, a `contextmenu` or a style that Exact shapes itself, such as `overflow-wrap="anywhere"` or `text-align="justify"`. Put it on each plain `text`. A long press then selects a word, and the reader can drag the handles, choose **Copy** or **Select all**, and scroll meanwhile. TalkBack reads these texts but cannot select in them yet.
-- An SVG `path` whose `d` changes with state. Bind its fill, stroke or color instead.
+- An SVG shape with a `transition`, with a `stroke-dashoffset` that changes with state, or with dashes on an outline that does. Without dashes a new outline shows at once. Bind a changing `stroke-width` or `stroke-opacity` on each shape, not on its `g`.
+- A `for` loop inside an `svg`. Draw the items as one `path` whose `d` a `fn` computes, or put the loop around the `svg`.
 
 An `image` decodes raster files only: name a PNG, or draw the picture with an inline `svg`.
 

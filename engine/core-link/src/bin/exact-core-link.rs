@@ -27,6 +27,8 @@ const QUERIES: &[&str] = &[
     "--has-date-picker",
     "--has-dialogs",
     "--has-disclosures",
+    "--has-drag-timelines",
+    "--has-exit-motion",
     "--has-field-commands",
     "--has-field-decorations",
     "--has-field-sizing",
@@ -57,6 +59,8 @@ const QUERIES: &[&str] = &[
     "--has-markdown",
     "--has-media-artwork",
     "--has-media-seek",
+    "--has-motion-transaction",
+    "--has-orientationlock",
     "--has-own-spinbutton",
     "--has-page",
     "--has-pan",
@@ -76,6 +80,7 @@ const QUERIES: &[&str] = &[
     "--has-route-zoom",
     "--has-routes",
     "--has-scene-overflow",
+    "--has-scroll-clip",
     "--has-scroll-snap",
     "--has-select",
     "--has-set-scheme",
@@ -84,6 +89,7 @@ const QUERIES: &[&str] = &[
     "--has-shared-settings",
     "--has-sizing-titles",
     "--has-slider",
+    "--has-snap-changes",
     "--has-sounds=<app.json>",
     "--has-status-bar-style",
     "--has-swipe-toggles",
@@ -96,6 +102,7 @@ const QUERIES: &[&str] = &[
     "--has-toggles",
     "--has-transforms",
     "--has-vectors",
+    "--has-vertical-input",
     "--has-video",
     "--has-video-controls",
     "--has-video-policy",
@@ -128,6 +135,7 @@ fn main() {
                 "--has-set-scheme" => exact_core_link::plan_uses_set_scheme(&plan),
                 "--has-haptic-commands" => exact_core_plan::haptic_commands_required(&plan),
                 "--has-share" => exact_core_plan::share_required(&plan),
+                "--has-orientationlock" => exact_core_plan::orientationlock_required(&plan),
                 "--has-wakelock" => exact_core_plan::wakelock_required(&plan),
                 "--has-root-settings" => plan.root_settings_required(),
                 "--has-shared-settings" => {
@@ -173,11 +181,13 @@ fn main() {
                 "--has-scroll-snap" => native_tables::uses_scroll_snap(&plan),
                 "--has-press-detail" => plan.reads_mouse_record(),
                 "--has-list-placement" => exact_core_plan::lists::places(&plan),
+                "--has-drag-timelines" => exact_core_link::plan_uses_drag_timelines(&plan),
                 "--has-keyframes" => exact_core_link::plan_uses_entry_keyframes(&plan),
                 "--has-layout-motion" => {
                     exact_core_plan::presentation::uses_layout_motion(&plan)
                         || exact_core_plan::shared_elements(&plan)
                 }
+                "--has-exit-motion" => exact_core_link::plan_uses_exits(&plan),
                 "--has-shared-elements" => exact_core_plan::shared_elements(&plan),
                 "--has-list-reveals" => exact_core_link::plan_uses_element_scroll(&plan),
                 "--has-field-commands" => exact_core_link::plan_uses_field_commands(&plan),
@@ -194,6 +204,7 @@ fn main() {
                 "--has-text-selection" => exact_core_plan::uses_text_selection(&plan),
                 "--has-text-decoration" => exact_core_link::plan_uses_text_decoration(&plan),
                 "--has-text-language" => exact_core_plan::text_language(&plan),
+                "--has-scroll-clip" => exact_core_plan::scroll_clip_margin(&plan),
                 "--has-swipe-toggles" => exact_core_plan::presentation::has_swipe_toggles(&plan),
                 "--has-text-box" => bindings.iter().any(|b| b.is_style(StyleId::TextBoxTrim)),
                 flag if flag.starts_with("--has-sounds=") => {
@@ -229,6 +240,7 @@ fn main() {
                 "--has-key-shortcuts" => exact_core_plan::key_shortcuts(&plan),
                 "--has-keyboard-dismissal" => exact_core_plan::keyboard_dismissal(&plan),
                 "--has-scroll-drags" => exact_core_plan::scroll_drags(&plan),
+                "--has-snap-changes" => exact_core_plan::snap_changes(&plan),
                 "--has-dialogs" => {
                     exact_core_link::plan_uses_dialogs(&plan)
                         || exact_core_link::plan_uses_route_sheets(&plan)
@@ -248,8 +260,10 @@ fn main() {
                 "--has-popovers" => bindings.iter().any(|b| b.is_prop(PropId::Popover)),
                 "--has-composition" => exact_core_link::plan_uses_composition(&plan),
                 "--has-field-sizing" => exact_core_link::plan_uses_growing_textarea(&plan),
+                "--has-vertical-input" => exact_core_link::plan_uses_vertical_input(&plan),
                 "--has-paragraphs" => exact_core_link::plan_uses_paragraphs(&plan),
                 "--has-media-seek" => exact_core_plan::uses_media_seek(&plan),
+                "--has-motion-transaction" => exact_core_plan::uses_motion_transaction(&plan),
                 "--has-player-events" => native_tables::uses_player_events(&plan),
                 "--has-inline-controls" => exact_core_link::plan_uses_inline_controls(&plan),
                 "--has-markdown" => native_tables::node_has(&plan, NodeType::Text, PropId::Markup),

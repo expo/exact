@@ -206,7 +206,7 @@ component App:
     said = `${e.kind}|${e.source}|${e.href}|${e.start.toString()}|${e.end.toString()}|${e.shiftKey ? "shift" : ""}${e.ctrlKey ? "ctrl" : ""}${e.altKey ? "alt" : ""}${e.metaKey ? "meta" : ""}`
   view:
     column:
-      text "Hé [Sam](who:1), [guide](page:a)[new](tag:n)" markup="markdown" atoms="who page tag" atomFaces=[] atompress=pressed testId="read"
+      text "H&#233; [Sam](who:1), [guide](page:a)[new](tag:n)" markup="markdown" atoms="who page tag" atomFaces=[] atompress=pressed testId="read"
       text "Hi [Sam](who:1)" markup="markdown" atoms="who" atomFaces=[] testId="quiet"
       textarea value="[Sam](who:1)" markup="markdown" atoms="who tag" atomFaces=[] atompress=pressed aria-label="To" testId="field"
       textarea value="@ann" atoms="at" atomFaces=[AtomFace(source="@ann", label="Ann", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="")] atompress=pressed aria-label="Plain" testId="plain"
@@ -238,7 +238,7 @@ component App:
         let end = |place: &str| Some(place.to_owned());
         assert_eq!(
             ends(&scene, "read"),
-            [end("[1,3,15]"), end("[2,17,32]"), None]
+            [end("[1,8,20]"), end("[2,22,37]"), None]
         );
         assert_eq!(ends(&scene, "quiet"), [None]);
         assert_eq!(ends(&scene, "field"), [end("[1,0,0]"), None]);
@@ -247,13 +247,13 @@ component App:
         for (id, value, said) in [
             (
                 "read",
-                "3 15 0\n[Sam](who:1)",
-                "who|[Sam](who:1)|who:1|3|15|",
+                "8 20 0\n[Sam](who:1)",
+                "who|[Sam](who:1)|who:1|8|20|",
             ),
             (
                 "read",
-                "17 32 15\n[guide](page:a)",
-                "page|[guide](page:a)|page:a|17|32|shiftctrlaltmeta",
+                "22 37 15\n[guide](page:a)",
+                "page|[guide](page:a)|page:a|22|37|shiftctrlaltmeta",
             ),
             (
                 "field",
@@ -262,7 +262,7 @@ component App:
             ),
             ("plain", "0 4 8\n@ann", "at|@ann||0|4|meta"),
             // A kind without a role, a source that is no atom, a text without the action.
-            ("read", "32 44 0\n[new](tag:n)", ""),
+            ("read", "37 49 0\n[new](tag:n)", ""),
             ("read", "0 2 0\nHé", ""),
             ("quiet", "3 15 0\n[Sam](who:1)", ""),
         ] {

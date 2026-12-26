@@ -519,6 +519,7 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
                 (86, node)
             }
             exact_core_engine::FrameCommand::Reload => (89, node),
+            exact_core_engine::FrameCommand::Find => (103, node),
         },
         HostCommand::SetScheme(v) => (1, u32::from(v)),
         HostCommand::Focus(node) => (2, node),
@@ -576,6 +577,7 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         // Kind 4 releases a context menu request on the worker.
         HostCommand::FocusWindow => (5, 0),
         HostCommand::HideWindow => (6, 0),
+        HostCommand::CloseWindow => (99, 0),
         HostCommand::SetWindowOpacity(bits) => (7, bits),
         HostCommand::Fullscreen(on) => (8, u32::from(on)),
         // Kind 9 releases a worker shortcut. Keep the full node id in the second word.

@@ -95,6 +95,8 @@ pub(super) fn admit(
             .admit_data_actor(standalone, development)
             .map_err(|why| Failure::finding(why, &fix))?;
         own.config.data_actor = manifest.data_actor();
+        own.config.event_streams = (manifest.native_streams(&compiled.0, standalone))
+            .map_err(|why| Failure::finding(why, &fix))?;
         let bytes = compiled.0.encode();
         if origin.as_ref().is_none_or(|o| o.account_sources) {
             app_bytecode = app_bytecode::resolve(
@@ -108,7 +110,7 @@ pub(super) fn admit(
         }
         widgets::check(manifest, &compiled.0, standalone && development).map_err(Failure::check)?;
         if resident.is_none() && (!compile_only || manifest.json.get("share_target").is_some()) {
-            publication::check_extensions(&manifest.json, &compiled.0, standalone)?;
+            publication::check_extensions(app_dir, manifest, &compiled.0, standalone)?;
             share_code = share_target::handler(&manifest.json, &compiled.1, true, development)
                 .map_err(Failure::check)?;
         }

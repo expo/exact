@@ -146,10 +146,10 @@ fn a_build_that_compiles_the_host_again_says_why() {
     let done = script.lines().find(|l| l.contains(": > \"$compiled\""));
     let done = done.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let build = |flags: &str, links: &str| {
+    let build_as = |hosts: &str, flags: &str, links: &str| {
         std::fs::write(dir.path().join("links.rs"), links).unwrap();
         let probe = format!(
-            "set -eu; exec 3>&1; storage=$PWD stage=$PWD/stage links=links.rs installed=0 \
+            "set -eu; exec 3>&1; storage=$PWD stage=$PWD/stage links=links.rs installed=0 {hosts} \
              profile=host-dev cargo_feature_flags= rustflags='{flags}'; mkdir -p stage\n\
              {block}\n{done}\ncp \"$links\" core-links.rs"
         );
@@ -161,6 +161,8 @@ fn a_build_that_compiles_the_host_again_says_why() {
         assert!(out.status.success(), "{out:?}");
         String::from_utf8(out.stdout).unwrap()
     };
+    let build =
+        |flags: &str, links: &str| build_as("all_features=0 dev_host=0 has_tier2=1", flags, links);
     let first = build("--cfg exact_native", "a");
     assert!(first.contains("takes a few minutes") && !first.contains("last one"));
     let feature = build("--cfg exact_native --cfg exact_motion", "a");
@@ -174,6 +176,19 @@ fn a_build_that_compiles_the_host_again_says_why() {
         links.starts_with("Compiling part of the Android host again"),
         "{links}"
     );
+    let own = "needs a host of its own";
+    let shaped = build_as(
+        "all_features=1 dev_host=0 has_tier2=1",
+        "--cfg exact_shaped",
+        "b",
+    );
+    assert!(shaped.contains(own) && !build("--cfg exact_plain", "b").contains(own));
+    let shared = build_as(
+        "all_features=1 dev_host=1 has_tier2=0",
+        "--cfg exact_every",
+        "b",
+    );
+    assert!(shared.contains("for development") && !shared.contains(own));
 }
 
 #[cfg(unix)]
@@ -484,12 +499,15 @@ kotlinc=installed
 kotlin_compiler_jar=""
 args() {{ compile_kotlin "$1" -classpath 'library path' 'App file.kt'; }}
 common='<-jvm-target><17><-no-stdlib><-no-reflect><-classpath><library path><App file.kt>'
-test "$(args java)" = "<kotlinc>$common"
-test "$(args app_java)" = "<kotlinc>$common"
+unset JAVA_OPTS
+test "$(args java)" = "<kotlinc><-J-Xmx1G>$common"
+test "$(args app_java)" = "<kotlinc><-J-Xmx1G>$common"
+# An author's own options stay in force.
+test "$(JAVA_OPTS=-Xmx3G; args java)" = "<kotlinc>$common"
 # Bash runs a launcher that lacks the executable bit.
 launcher=$(mktemp)
 echo '[ -n "$BASH_VERSION" ] && printf "<%s>" kotlinc "$@"' > "$launcher"
-test "$(kotlinc=$launcher; args java)" = "<kotlinc>$common"
+test "$(kotlinc=$launcher; args java)" = "<kotlinc><-J-Xmx1G>$common"
 rm "$launcher"
 
 kotlin_compiler_jar='compiler path'
@@ -814,6 +832,7 @@ fn product_selection_requires_complete_metadata_and_a_fixed_plan() {
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 app_dir=$stage
+dev_host=0
 use_core=1
 has_delivery=0
 has_ibc=0
@@ -834,11 +853,17 @@ case "$3" in
     routed) has_route_sheets=1 ;;
     image-events) has_images=1; has_image_events=1 ;;
 esac
+case "$3" in
+    chart) bound="bound_shapes=1 bound_outlines=1" ;;
+    gauge) bound="bound_shapes=1 bound_outlines=0" ;;
+    *) bound="bound_shapes=0 bound_outlines=0" ;;
+esac
 has_fonts=0
 has_font_typography=0
 has_text_box=0
 has_text_decoration=0
 has_text_language=0
+has_scroll_clip=0
 has_atoms=0
 has_atom_press=0
 has_field_decorations=0
@@ -851,7 +876,7 @@ has_atom_press=0
 has_markdown=0
 host_tool() {{ :; }}
 delivery_assets() {{ :; }}
-printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 image_data=0 tap_positions=0 field_length=0 viewport_scheme=0 shared_streams=0 "$1" "$2" "$4" > "$stage/providers.meta"
+printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 image_data=0 tap_positions=0 field_length=0 viewport_scheme=0 shared_streams=0 "$1" "$2" "$4" $bound > "$stage/providers.meta"
 {metadata}
 if [ "$3" = font ]; then
     mkdir -p "$stage/assets/fonts"
@@ -992,6 +1017,21 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data rou
             "{assets}"
         );
     }
+    for (assets, shapes, outlines) in [
+        ("chart", true, true),
+        ("gauge", true, false),
+        ("", false, false),
+    ] {
+        let out = select("release", "text_root=0", "gestures=0", assets, plain);
+        assert!(out.status.success(), "{out:?}");
+        let flags = String::from_utf8(out.stdout).unwrap();
+        let linked = |flag: &str| flags.contains(&format!("--cfg {flag} "));
+        assert_eq!(
+            (linked("exact_bound_shapes"), linked("exact_bound_path")),
+            (shapes, outlines),
+            "{assets}"
+        );
+    }
     for assets in ["field", "scheme", "scoped"] {
         let out = select("release", "text_root=1", "gestures=0", assets, plain);
         assert!(out.status.success());
@@ -1045,9 +1085,19 @@ echo "$f"
             "keyboard/KeyboardDismissal.kt",
         ),
         (
+            "ScrollClipStub.kt",
+            "has_scroll_clip",
+            "scroll/ScrollClip.kt",
+        ),
+        (
             "ScrollDragsStub.kt",
             "has_scroll_drags",
             "scroll/ScrollDrags.kt",
+        ),
+        (
+            "SnapChangesStub.kt",
+            "has_snap_changes",
+            "scroll/SnapChanges.kt",
         ),
         (
             "PullRefreshStub.kt",
@@ -1203,7 +1253,7 @@ plan_answers() {{
     done
     echo
 }}
-rustflags= app_dir=app
+rustflags= app_dir=app has_audio_level=0
 {questions}
 {flags}
 done
@@ -1368,4 +1418,42 @@ test ! -e app_assets
         .unwrap();
     std::fs::remove_dir_all(&root).unwrap();
     assert!(status.success());
+}
+
+#[cfg(unix)]
+#[test]
+fn only_a_development_host_has_features_that_the_plan_does_not_use() {
+    let build = include_str!("../build.sh");
+    let (_, take) = build.split_once("app_ibc=$has_ibc").unwrap();
+    let (take, _) = take
+        .split_once(". \"$root/android/hybrid/sounds.sh\"")
+        .unwrap();
+    let probe = format!(
+        r#"set -eu
+all_features=$1 profile=$2 has_tier2=$3 root=$4 installed=0 world_game= export_kit= sound_session=0
+for name in $(grep -o '^    has_[a-z_]*' "$root/android/hybrid/plan-features.sh"); do
+    [ $name = has_tier2 ] || eval "$name=0"
+done
+app_ibc=$has_ibc{take}
+set | sed -n 's/^\(has_[a-z_0-9]*\)=.*1.*/\1/p'"#
+    );
+    let taken = |all: &str, profile: &str, tier2: &str| {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", &probe, "sh", all, profile, tier2, root])
+            .output()
+            .unwrap();
+        assert!(output.stderr.is_empty(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let every = taken("1", "host-dev", "0");
+    let has = |feature: &str| every.lines().any(|line| line == feature);
+    for feature in ["has_haptics", "has_ibc", "has_keyboard", "has_transforms"] {
+        assert!(has(feature), "{feature} is missing: {every}");
+    }
+    // These change the manifest, which the plan alone decides.
+    assert!(!has("has_share") && !has("has_background_playback"));
+    assert_eq!(taken("0", "host-dev", "0"), "");
+    assert_eq!(taken("1", "release", "0"), "");
+    assert_eq!(taken("1", "host-dev", "1"), "has_tier2\n");
 }

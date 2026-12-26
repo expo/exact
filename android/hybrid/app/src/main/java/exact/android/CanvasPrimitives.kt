@@ -44,7 +44,8 @@ internal inline fun Canvas.drawLabel(
     val width = (if (edges == null) node.width else node.width - edges.left - edges.right).coerceAtLeast(0f) * density
     var saved = -1
     // The ink of a line that fits can still reach past the box, as an italic letter's does.
-    if (node.animatingLayout || (node.cutsLine && (node.clipEnabled || overflows(width)))) {
+    val resizing = node.animatingLayout && (node.shownWidth != node.width || node.shownHeight != node.height)
+    if (resizing || (node.cutsLine && (node.clipEnabled || overflows(width)))) {
         saved = save()
         clipRect(0f, 0f, wPx, hPx)
     }
@@ -377,6 +378,13 @@ internal class CanvasPrimitives(
         } else {
             canvas.drawPath(roundPath(node, wPx, hPx), paint)
         }
+    }
+
+    /** Cuts to what [node] shows of its content: its viewport, its clip box or both. */
+    fun clipContent(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float) {
+        if (node.isScrollable) canvas.clipRect(0f, 0f, wPx, hPx)
+        val hasRadius = node.radiusTL > 0f || node.radiusTR > 0f || node.radiusBR > 0f || node.radiusBL > 0f
+        if (node.clipEnabled && (hasRadius || !node.isScrollable)) clipChildren(canvas, node, wPx, hPx, hasRadius)
     }
 
     fun clipChildren(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean) {

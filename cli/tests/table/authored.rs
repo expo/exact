@@ -27,6 +27,38 @@ fn android_accepts_both_reveals_and_still_locates_an_unsupported_file_input() {
 }
 
 #[test]
+fn only_linux_admits_an_error_action_on_a_file_input() {
+    let source = br#"component App:
+  state problem = ""
+  action loaded(files: Picked[]):
+    problem = ""
+  action failedImport(message: string):
+    problem = message
+  view:
+    column:
+      input type="file" change=loaded error=failedImport aria-label="Import"
+      text problem
+"#;
+    let manifest = br#"{"app":{"id":"example.import","name":"Import"}}"#;
+    let check = |host: &str| {
+        let files: Files = &[("app.contract", source), ("app.json", manifest)];
+        run(&format!("exact check {host}"), files).0
+    };
+    let linux = check("linux");
+    assert_eq!(linux.exit_code, 0, "{:?}", linux.findings);
+    for host in ["ios", "macos", "android"] {
+        let out = check(host);
+        let found = finding(&out, "handlers.file-error").expect(host);
+        assert!(found.message.contains("Only Linux reports"), "{found:?}");
+        assert_eq!(
+            finding_sites(&out, "handlers.file-error"),
+            [("app.contract", 9)],
+            "{host}"
+        );
+    }
+}
+
+#[test]
 fn android_rotation_requires_a_leaf_after_mounting() {
     let source = br#"component App:
   state shown = true
@@ -245,18 +277,16 @@ fn check_pairs_unsupported_bindings_with_their_own_repairs() {
         };
         admitted("list.window-policy");
         admitted("prop.wakelock");
-        if host == "ios" {
+        if host != "macos" {
             admitted("prop.orientationlock");
         } else {
             refused("prop.orientationlock", "orientationlock", "orientation");
-        }
-        if host == "macos" {
             refused("value.style.resize", "resize", "textarea");
         }
         refused(
             "value.style.field_sizing",
             "field-sizing",
-            "`input` handler",
+            "`-exact-text-axis=\"vertical\"`. Give it `value` and an `input` handler",
         );
         assert!(
             finding(&report, "style.control_size").is_none(),
@@ -382,12 +412,12 @@ fn conditional_root_drawing_names_a_parent_that_admits_the_same_shapes() {
     let fixed = format!("{view}    column:\n      svg{inside}\n");
     let accepted = check(&fixed);
     assert_eq!(accepted.exit_code, 0, "{accepted:?}");
-    // An unrelated region failure must not blame the already-parented drawing.
+    // The condition in another drawing must not blame the already-parented one.
     let group = "      svg width=20 height=20:\n        g:\n          if on:\n            circle cx=5 cy=5 r=4\n";
     let alone = check(&format!("{view}    column:\n{group}"));
     assert_eq!(
-        finding_sites(&alone, "regions.container"),
-        [("app.contract", 7)]
+        finding_sites(&alone, "host.ios.vector"),
+        [("app.contract", 8)]
     );
     let nested = check(&format!("{fixed}{group}"));
     assert_ne!(nested.exit_code, 0);

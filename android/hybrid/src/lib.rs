@@ -39,6 +39,10 @@ pub mod dialogs;
 ))]
 pub mod dynamic_colours;
 pub mod entries_delta;
+#[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
+mod exit_motion;
+#[cfg(any(test, exact_exit_motion))]
+mod exit_player;
 #[cfg(all(exact_native, exact_field_decorations))]
 mod field_decorations;
 pub mod fields;
@@ -52,7 +56,7 @@ pub mod http;
 #[cfg(any(target_os = "android", exact_android_open_url))]
 mod jni;
 mod jni_measure;
-#[cfg(any(test, exact_android_keyframes))]
+#[cfg(any(test, exact_android_keyframes, exact_exit_motion))]
 mod keyframes;
 #[cfg(any(test, exact_layout_motion))]
 mod layout_motion;
@@ -211,6 +215,9 @@ pub const FLAG_AX_VALUED: u32 = 1 << 30;
 /// Explicit `aria-expanded="false"`, distinct from omitted `aria-expanded` (`EXPANDED_STATE_UNDEFINED`).
 pub const FLAG_AX_COLLAPSED: u32 = 1 << 31;
 
+/// `"EXMT"` as a little-endian word: this scene shows its changes without a transition.
+#[cfg(exact_motion_transaction)]
+pub(crate) const STILL_TAIL_MAGIC: u32 = 0x4558_4D54;
 /// Little-endian magic tag `"AXVL"` identifying the optional accessibility range-value tail
 /// emitted right after `ENTR` whenever one or more delta nodes carry [`FLAG_AX_VALUED`] (`P9`).
 pub const AX_VALUE_TAIL_MAGIC: u32 = 0x4C56_5841;
@@ -260,6 +267,9 @@ pub struct Session {
     dynamic_test_ids: bool,
     pub(crate) test_ids: HashMap<u32, String>,
     pub(crate) delta_buf: Vec<u8>,
+    /// The elements that the next delta removes and that play keyframes on their way out.
+    #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
+    leaving: Vec<(u32, String)>,
     dark: bool,
     #[cfg(any(exact_app_scheme, not(exact_core_product)))]
     app_scheme: app_scheme::AppScheme,
@@ -317,9 +327,13 @@ pub struct Session {
         exact_list_reveals,
         exact_field_commands,
         exact_android_frames,
-        exact_media_seek
+        exact_media_seek,
+        exact_motion_transaction
     ))]
     host_commands: Vec<exact_core_engine::HostCommand>,
+    /// The scene to encode shows its changes without a transition.
+    #[cfg(exact_motion_transaction)]
+    still: bool,
     #[cfg(all(exact_native, exact_native_views))]
     pub(crate) live_native_views: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_native_views))]
@@ -593,6 +607,8 @@ impl Session {
             dynamic_test_ids,
             test_ids: HashMap::new(),
             delta_buf: Vec::with_capacity(16 * 1024),
+            #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
+            leaving: Vec::new(),
             dark,
             #[cfg(any(exact_sounds, not(target_os = "android")))]
             sounds: Default::default(),
@@ -650,9 +666,12 @@ impl Session {
                 exact_list_reveals,
                 exact_field_commands,
                 exact_android_frames,
-                exact_media_seek
+                exact_media_seek,
+                exact_motion_transaction
             ))]
             host_commands: Vec::new(),
+            #[cfg(exact_motion_transaction)]
+            still: false,
             #[cfg(all(exact_native, exact_dialogs))]
             dialogs: dialogs::DialogHostState {
                 dialog_commands_enabled,
@@ -1209,7 +1228,7 @@ impl Session {
             }
             let accepted = self.run_displayed(revision, generation, ev.into(), now_ms, press);
             #[cfg(exact_dialogs)]
-            if kind == NativeEvent::ControlChange {
+            if matches!(kind, NativeEvent::ControlChange | NativeEvent::MarkedInput) {
                 self.dialogs.note_text(&self.snapshot, node, accepted);
             }
             accepted

@@ -12,7 +12,10 @@ pub const VIEW_ADDRESS: &str = "@exact:id";
 fn commands(body: &mut [Stmt], visit: &mut impl FnMut(&str, &mut [Expr])) {
     for stmt in body {
         match stmt {
-            Stmt::Command { name, args, .. } => visit(name, args),
+            Stmt::Command { name, args, .. }
+            | Stmt::Send {
+                source: name, args, ..
+            } => visit(name, args),
             Stmt::If {
                 then, otherwise, ..
             } => {

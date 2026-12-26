@@ -54,6 +54,7 @@ handlers! {
     // held (LLP 1056 §3 stage 3). Each may hand its action a `PointerEvent`.
     "pointerdown",
     "pointerup",
+    "pointercancel",
     "pointermove",
     // DOM's clipboard events at the focused node;
     // each may hand its action a `ClipboardEvent`.
@@ -95,6 +96,9 @@ handlers! {
     // DOM's `scrollend`: a scroll finished, its momentum or animation
     // included; no payload.
     "scrollend",
+    // CSS Scroll Snap 2's `scrollsnapchange`: a snapping scroller came to rest on another
+    // element, which its action may take in a `SnapEvent`.
+    "scrollsnapchange",
     // A drag of a scroller began, and let go: the release may hand its action a
     // `ScrollDragEvent`.
     "scrolldragstart",
@@ -286,6 +290,9 @@ fn payload(event: &str, control: Option<&str>) -> Vec<(&'static str, &'static st
         ("change" | "input", Some("range")) => one("value", "number", "the range's new `value`"),
         ("change" | "input", Some("file")) => one("files", "Picked[]", "the picked `files`"),
         ("change" | "input", Some("select")) => one("value", "string", "the select's new `value`"),
+        ("change", Some("select multiple")) => {
+            one("values", "string[]", "the chosen options' values")
+        }
         ("compositionstart", _) => one(
             "value",
             "string",
