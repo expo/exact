@@ -1719,6 +1719,20 @@ On Android, use `iframe id="credits" src="https://example.com/" width=300 height
 
 An HTML document in a `data:` URL loads nothing from the web on macOS, Windows and Linux. On Android it can, as in a browser. A [content security policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP) in the document stops its pictures and requests there, but not WebRTC.
 
+To show a whole message in a page that scrolls, let the frame take the height of its document. The scripts of the message stay off.
+
+```contract
+component App
+  state message = "data:text/html,<p>Hello</p><p>A long message.</p>"
+  view
+    scroll height="100%"
+      text "From: someone"
+      iframe src=message sandbox="" title="Message" width="100%" frame-sizing="content-height" max-height=600
+      text "Reply"
+```
+
+`frame-sizing="content-height"` works on Android, and on the web with a [hosted page that permits it](https://developer.chrome.com/blog/responsive-iframes). On Android the document needs no permission, whether it is a `data:text/html` page or an HTTPS page. The frame is 150 points tall until the document has loaded. It then follows the document when its width or its content changes. Leave `height` unset. With `max-height`, a longer document scrolls inside the frame. Heights in the document that depend on the window, such as `100vh`, count as zero. On macOS, Windows and Linux, omit `frame-sizing`: a document of the app sets the height of an `iframe` that has no `height`.
+
 On Android and Windows, an `iframe` can be the page of a browser tab. Give it an `id`, keep its `src` at the first address and move it with commands. A new `src` starts a new page with an empty history.
 
 ```contract
