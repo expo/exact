@@ -1,11 +1,77 @@
 //! Services, the app's own permission and AIDL files, which published libraries declare in parts.
 
-use super::{approved, class_file, resource_app, stage_android_native_views};
+use super::{approved, class_file, read, resource_app, stage_android_native_views, Libraries};
 
 /// The element that a refusal prints for the app's manifest.
 fn printed(error: &str) -> String {
     let xml = |line: &&str| line.starts_with('<');
     error.lines().filter(xml).collect()
+}
+
+#[test]
+fn an_app_keeps_what_its_manifest_says_beside_a_standard_package() {
+    let start = r#"<provider android:name="sdk.Start" android:authorities="${applicationId}.start" android:exported="false"/>"#;
+    let wake = r#"<receiver android:name="sdk.Wake" android:exported="false"/>"#;
+    let post = r#"<service android:name="exact.modules.sdk.Post" android:exported="false"/>"#;
+    let mode =
+        |value: &str| format!(r#"<meta-data android:name="sdk.mode" android:value="{value}"/>"#);
+    let removed =
+        |tag: &str, name: &str| format!(r#"<{tag} android:name="{name}" tools:node="remove"/>"#);
+    let find = |parts: &str| {
+        let part = |name| format!(r#"<meta-data android:name="sdk.{name}" android:value="find"/>"#);
+        let parts: String = parts.split(' ').map(part).collect();
+        format!(r#"<service android:name="sdk.Find" android:exported="false">{parts}</service>"#)
+    };
+    let package = [
+        &removed("provider", "sdk.Start"),
+        wake,
+        post,
+        &find("One Two"),
+        &mode("package"),
+    ]
+    .concat();
+    let library = [start, wake, &find("One Two")].concat();
+    let merged = |app: &str, module: &str| {
+        let (mut libs, mut reviewed) = (Libraries::default(), Libraries::default());
+        read(&mut libs, "", app);
+        read(&mut libs, "sdk.module", module);
+        read(&mut reviewed, "", &package);
+        let keys = libs.approvals.adopt(reviewed.approvals);
+        read(&mut libs, "sdk.library", &library);
+        libs.approvals.complete(keys);
+        libs.check("example.app").unwrap();
+        let base = crate::hybrid_verify::hybrid_manifest(29);
+        exact_module_schema::android::assemble_android_manifest(&base, &libs.approvals.selected)
+            .unwrap()
+    };
+    let names = [
+        "sdk.Start",
+        "sdk.Wake",
+        "sdk.Post",
+        "sdk.Find",
+        "sdk.One",
+        "sdk.Two",
+        "sdk.Own",
+        "sdk.Spare",
+        "\"package\"",
+        "\"app\"",
+    ];
+    let has = |xml: &str| names.map(|name| xml.matches(name).count());
+    assert_eq!(has(&merged("", "")), [0, 1, 1, 1, 1, 1, 0, 0, 1, 0]);
+    assert_eq!(has(&merged(start, "")), [1, 1, 1, 1, 1, 1, 0, 0, 1, 0]);
+    let one_package =
+        removed("provider", "sdk.Start").replace("/>", r#" tools:selector="sdk.library"/>"#);
+    assert_eq!(has(&merged(&one_package, "")), has(&merged("", "")));
+    // Its own module links the provider that the package removes and a part of the package's service.
+    let app = [
+        start,
+        &removed("receiver", "sdk.Wake"),
+        &find("One Own Spare"),
+        &mode("app"),
+    ]
+    .concat();
+    let both = merged(&app, &format!("{start}{}", find("One Own")));
+    assert_eq!(has(&both), [1, 0, 1, 1, 1, 1, 1, 0, 0, 1]);
 }
 
 #[test]
