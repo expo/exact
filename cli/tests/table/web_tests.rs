@@ -328,7 +328,8 @@ fn wrong_lines(suite: &str) -> Vec<(&'static str, usize)> {
         .collect()
 }
 
-/// Both commands report the lines marked `// wrong`, and no others.
+/// Both commands report the lines marked `// wrong`, and no others. A warning about a reply that
+/// the app cannot use names no line.
 fn only_the_wrong_lines_fail(manifest: &str, app: &str, module: &str, suite: &str) {
     let files: super::Files = &[
         ("app.json", manifest.as_bytes()),
@@ -340,6 +341,7 @@ fn only_the_wrong_lines_fail(manifest: &str, app: &str, module: &str, suite: &st
     for command in ["exact test", "exact test web"] {
         let (out, _) = run(command, files);
         let lines: Vec<_> = (out.findings.iter())
+            .filter(|f| f.severity == exact_diag::Severity::Error)
             .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
             .collect();
         assert_eq!(lines, wrong, "{command}: {:#?}", out.findings);
