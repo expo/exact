@@ -928,6 +928,7 @@ grow = [
   [3, "An app sends requests from app.ts on Linux and Windows: host/linux holds the sender and the worker that can end a request, host/linux/api chooses the Linux program for an app that sends and checks its module, host/windows/app connects both to the window, and cli adds the certificates that such a Linux package needs."],
   [2, "Name the app.json setting that keeps an app with a module from running."],
   [8, "Info.plist keys of an app, with the ones Exact writes itself refused by name"],
+  [4, "Give the macOS build and the push of a release their own files. `cli/src/ops/release.rs` held 1,404 of the 1,500 lines that a file may have."],
 ]
 
 [[piece]]
@@ -3441,6 +3442,7 @@ grow = [
   [1, "Keep the box of a refused layout behind one pointer in the session. Every session held 72 bytes for the box that a solver refused last, and every host outside a product 24 more for the id that a reveal did not find."],
   [2, "A symbol in a Mac app, such as the chevron of a disclosure, points along the text in a section that runs right to left."],
   [19, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
+  [4, "Give the row geometry of a list its own file. `engine/core-plan/src/lists.rs` held 1,410 of the 1,500 lines that a file may have."],
 ]
 
 [[piece]]
