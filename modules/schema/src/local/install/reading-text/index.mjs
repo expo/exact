@@ -66,7 +66,7 @@ class ReadingText {
   part(id, text) {
     const part = this.document.createElement('span');
     part.textContent = text;
-    part.role = 'button';
+    part.setAttribute('role', 'button');
     part.tabIndex = 0;
     part.style.cursor = 'pointer';
     const selected = () => {
