@@ -1214,11 +1214,6 @@ fn build_at(
         );
         if let Some(target) = app_target {
             share_target::link(&target.json, &identifier, &mut registry, &mut sources);
-            if let Some(entry) = crate::admit::fresh_entry(&plan, &target.json)? {
-                registry += &format!(
-                    "func freshWindowLocation(_: ScreenController) -> String {{ {entry:?} }}\n"
-                );
-            }
         }
         fs::write(out.join("Links.h"), header).map_err(|e| e.to_string())?;
         fs::write(out.join("Links.swift"), registry).map_err(|e| e.to_string())?;
