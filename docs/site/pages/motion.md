@@ -38,6 +38,8 @@ component Card:
 | `height` | Yes | Yes | Refused | Not yet | On a [sheet](#resize-a-sheet) |
 | A bound `rotate` | Yes | Yes | Without `scale` or `translate` | Yes | Yes |
 | `color`, `box-shadow` | Yes | Refused | Refused | Not yet | Refused |
+| SVG `fill`, `stroke`, `stroke-dashoffset`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry` and the `height` of a `rect` | Yes | Yes | Refused | Refused | Refused |
+| SVG `d` | Refused | Yes | Refused | Refused | Refused |
 | `steps()` or `linear()` easing | Yes | Refused | Refused | Not yet | Yes |
 
 - `scale` takes one factor for both axes, or one for each: `scale="1 0.5"` halves the height. A template computes them, as in ``scale=`${progress} 1` ``. Use one number on a box with a `gesture` and in an `:active` block. A factor of zero hides the box, and it takes no press.
@@ -50,6 +52,32 @@ component Card:
 - `exact check android` refuses a transition that names `opacity`, `rotate` or `translate` but cannot play (`host.android.transition.<property>`). The last entry that matches each property wins, including `all`. For example, `transition="opacity 1s, opacity 0s"` passes on a box with a `gesture` because the change is immediate.
 - Linux draws a moving box where it is, and a press lands on it there. `exact check linux` refuses a transition of any other property by name, and a `rotate` about another axis than z. It also refuses motion on a `dialog`, a popover, a sticky box, a row that a drag reorders, an `svg` and its shapes, text inside a paragraph and a box with a `gesture`: put it on a box inside or around that one.
 - On Linux, an app with a collection, an account, Rust packages or queries, live activities or a game cannot move its boxes yet.
+
+### Animate a drawing
+
+A `transition` on an SVG element animates the values that the same element binds. This ring for iOS follows `done`, and a change during the 400 ms goes on from what the ring shows.
+
+```contract
+component Ring:
+  state done = 0.2
+  action more:
+    done = (done < 1 ? done + 0.2 : 0)
+  view:
+    column padding=16 gap=12:
+      button "More" press=more
+      svg width=100 height=100 viewBox="0 0 100 100" aria-label="Progress":
+        circle cx=50 cy=50 r=40 fill="none" stroke="#1f6feb" stroke-width=8
+          stroke-dasharray="251.3" stroke-dashoffset=(251.3 - 251.3 * done)
+          transform="rotate(-90 50 50)"
+          transition="stroke-dashoffset 400ms ease-out"
+```
+
+- Only iOS draws a computed `stroke-dashoffset`, on a shape whose dash list, `stroke-width` and geometry are literal. The web takes a choice between literal offsets, such as `stroke-dashoffset=(done ? 0 : 251.3)`.
+- On other hosts `exact check` names the property and the element, as in `a transition of r on <circle>`. Android accepts these names in the list of the `svg` itself and shows the change at once. Linux refuses every `transition` on an `svg`.
+- A `fill` or `stroke` that several shapes inherit moves as the nearest element says that has a transition for it, up to the element that binds it.
+- On iOS a list on an SVG element is one literal that names its properties. `all` and `color` are refused, and a change of `currentColor` or of the theme shows at once. Reduce Motion shows every change at once.
+- On iOS the bound geometry of one shape moves as one outline, so its properties share one duration, easing and delay. A bound `width` cannot move, so it is refused beside geometry that does. A height or radius of 0 hides the shape, and a transition can start or end there.
+- On iOS `d` moves between two paths with the same kinds of segments in the same order. Any other change shows at once. The handles of a curve turn on their way instead of moving in a line.
 
 ## Springs
 
@@ -398,7 +426,7 @@ To keep the tapped point under the finger when zooming from 1× to 2.6×, add 1.
 
 | Clause, with its defaults (times in seconds) | Handler | The action receives |
 | --- | --- | --- |
-| `swipe(right\|left\|both, knee=64, resistance=0.2, commit=…, scroll=directional)` | `swiperight`, `swipeleft` | Nothing |
+| `swipe(right\|left\|both, knee=64, resistance=0.2, commit=…, cancel-press=…, scroll=directional)` | `swiperight`, `swipeleft` | Nothing |
 | `detents(translate, d0, d1, ..., resistance=0.2, scroll=directional)` | `detentrelease` | Target, velocity |
 | `detents(height, d0, d1, ...)`, `height-drag(min=0, max=600, detents=a b c, scroll=block)` | `heightrelease` | Height, velocity |
 | `photo-transform(min-scale=1, max-scale=4, cx=0, cy=0, scroll=block)` | `transformrelease` | x, y, scale, and their three velocities |
@@ -418,6 +446,24 @@ To let the distance follow the width of the element, write it as a percentage: w
 Omit `commit` to return to the starting position. On iOS, macOS, Android and the web, the element follows your finger or the mouse. With reduced motion on, it jumps directly to its target on release or cancellation. Turning on reduced motion during a return finishes it immediately. The threshold stays the same. A 40-point swipe calls neither handler and a 90-point swipe calls one. Linux restores the starting position on release regardless of `commit`.
 
 A drag that starts on a button moves the element without pressing the button. The button can be inside the element or around it. On iOS and the web, a finger or mouse that moves less than 10 pixels can still press the button, and the release action also runs once the drag has begun (after 4 pixels, or the clause's `slop`). On iOS, a short flick that sends the element 10 points or more away does not press it, and a `swipe(...)` that does not commit does. On Android, a finger that moves past the system's touch slop presses nothing. On macOS, neither does a mouse that moves more than 4 pixels. On Linux, a drag or a swipe takes the press as soon as it begins.
+
+On the web, `cancel-press=knee` in a `swipe(...)` lets the press of a button last until the drag reaches the knee. With this flashcard, a mouse that turns back after 40 pixels still shows the answer. One that goes past 64 and returns does nothing, and a release past 64 only grades:
+
+```contract
+component Card:
+  state result = "Question"
+  action show:
+    result = "Answer"
+  action grade(value: string):
+    result = value
+  view:
+    column:
+      box width="100%" height=160 gesture="swipe(both, knee=64, cancel-press=knee)" swipeleft=grade("Again") swiperight=grade("Good"):
+        button "Show answer" press=show width="100%" height=160
+      text result
+```
+
+A finger that drags 40 pixels presses nothing on the web, with or without the option, because the browser sends no click after it. `cancel-press` has no default. iOS, macOS, Android and Linux refuse it with `prop.gesture.cancel-press`: leave it out there. Write it in the app's source, not in text that arrives with data.
 
 On macOS, hold the button of the mouse or trackpad to swipe. A two-finger swipe scrolls instead, or shows the actions of a list row.
 

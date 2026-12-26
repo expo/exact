@@ -244,7 +244,10 @@ pub fn listeners(plan: &Plan, event: EventKind) -> impl Iterator<Item = (NodesId
 
 pub fn key_listeners(plan: &Plan) -> KeyListeners {
     let mut keys = KeyListeners::default();
-    for (_, node) in listeners(plan, EventKind::Key) {
+    let hears = |node: &NodesRow| {
+        crate::handles(plan, node, EventKind::Key) || crate::handles(plan, node, EventKind::Keyup)
+    };
+    for node in plan.nodes.iter().filter(hears) {
         keys.editor |= node.node_type == NodeType::TextInput as u8;
         // Even one listener under a repeated template can have several instances.
         keys.multiple = keys.any
@@ -1026,7 +1029,6 @@ fn check_sheet(
         _ => return,
     };
     use crate::AdmissionHost::{Portable, UIKit};
-    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
     // A portable document keeps its popover and validates the optional sheet metadata.
     let panel = sheet_host == UIKit || (!cfg!(exact_native) && sheet_host == Portable);
     let dialog = supports_sheets(sheet_host) && sheet_dialog(plan, node)
@@ -1034,10 +1036,7 @@ fn check_sheet(
     let routed = binding.id == PropId::NavigationGrabber as u16
         && !crate::sites::dialog_block(plan, node)
         && node_bindings(plan, node).any(|b| b.is_prop(PropId::NavigationKey))
-        && plan
-            .routes
-            .iter()
-            .any(|r| matches!(r.presentation, Sheet | ModalOnCompact));
+        && crate::route_sheets(plan);
     if !dialog && !routed {
         let key = crate::binding_name(binding);
         *admission.missing.entry(key).or_default() += 1;

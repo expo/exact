@@ -37,6 +37,7 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     let app = include_str!("../../swift/App.swift");
     let app_src = app.replacen("@main\n", "", 1);
     let kb_src = include_str!("../../keyboard/KeyboardHost.swift");
+    let drag = include_str!("../../keyboard/KeyboardDrag.swift");
     let field_src = include_str!("../../swift/FieldCommands.swift");
     let focus = concat!(
         include_str!("../../swift/FieldFocus.swift"),
@@ -60,11 +61,13 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         &function[..function.find("\n}\n").unwrap() + 3]
     })
     .concat();
-    let kb_src = format!("{kb_src}\n{field_src}\n{focus}\n{autofocus}\n{offsets}\n{owners}");
+    let kb_src =
+        format!("{kb_src}\n{drag}\n{field_src}\n{focus}\n{autofocus}\n{offsets}\n{owners}");
     let fold_src = include_str!("../../fold/FoldHost.swift");
 
     let caret = include_str!("navigation/KeyboardCaret.swift");
-    let harness = format!("{KEYBOARD_RESIZE_HARNESS_SWIFT}{caret}");
+    let drags = include_str!("keyboard/DragChecks.swift");
+    let harness = format!("{KEYBOARD_RESIZE_HARNESS_SWIFT}{caret}{drags}");
     let compile_full = |dir: &Path, kb: &str, name: &str| -> PathBuf {
         let app_path = dir.join("App.swift");
         let kb_path = dir.join("KeyboardHost.swift");
@@ -209,6 +212,102 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "view.publishLayout()",
             "_ = view",
             "viewport missed the keyboard animation",
+        ),
+        (
+            "drag_deaf",
+            "pan.addTarget(KeyboardHost.self, action: action)",
+            "",
+            "the page stayed behind the finger",
+        ),
+        (
+            "drag_accessory",
+            "[.interactive, .interactiveWithAccessory]",
+            "[.interactive]",
+            "the page stayed behind the finger",
+        ),
+        (
+            "drag_repeated",
+            "guard heldFrame != previous else { return }",
+            "",
+            "a resting finger caused work",
+        ),
+        (
+            "drag_twice",
+            "pan.removeTarget(KeyboardHost.self, action: action)",
+            "",
+            "a list without interactive dismissal followed the guide",
+        ),
+        (
+            "drag_too_high",
+            "guide.minY > docked.minY, ",
+            "",
+            "the page rose above the docked keyboard",
+        ),
+        (
+            "drag_lifted",
+            "guard pan.state == .changed,",
+            "guard true,",
+            "the page left the finger without the keyboard's motion",
+        ),
+        (
+            "drag_list_place",
+            "defer { list?.contentOffset.y = start }",
+            "",
+            "the list left the finger as it grew",
+        ),
+        (
+            "drag_list_lift",
+            "defer { draggedList = nil }",
+            "draggedList = nil",
+            "the list left its bounce when the finger lifted",
+        ),
+        (
+            "drag_list_later",
+            "    defer { draggedList = nil }\n",
+            "",
+            "a drag that had ended still held the list",
+        ),
+        (
+            "drag_list_end",
+            "$0.contentOffset.y < -$0.adjustedContentInset.top",
+            "true",
+            "the list stayed past its end as it grew",
+        ),
+        (
+            "drag_held_on",
+            "    heldFrame = nil\n    defer",
+            "    defer",
+            "the page jumped back with the returning keyboard",
+        ),
+        (
+            "drag_during_opening",
+            "      prepareResize(to: minY)\n      root.setNeedsLayout()",
+            "      root.setNeedsLayout()",
+            "the opening motion went on under the finger",
+        ),
+        (
+            "drag_undocking",
+            "abs(guide.minX - docked.minX) <= 1,\n      abs(guide.maxX - docked.maxX) <= 1",
+            "true",
+            "a scroll moved the page to an undocking keyboard",
+        ),
+        (
+            "drag_slid_sheet",
+            ", !slidesSheet(of: scroll)",
+            "",
+            "the page moved in a sheet that slides as a whole",
+        ),
+        (
+            "drag_sized_sheet",
+            " && page.frame.height >= rest.height - 1",
+            "",
+            "the page stayed behind the finger in a sheet that changes its height",
+        ),
+        (
+            "drag_floating",
+            "if rest.docked, guide",
+            "if guide",
+            "a scroll under a floating keyboard moved the page",
         ),
         (
             "keyboard_lower_edge",

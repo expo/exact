@@ -269,16 +269,21 @@ fn read(app_dir: &Path) -> Result<Option<exact_delivery::DeliveryBootstrap>> {
     Ok(Some(cfg))
 }
 
-/// What an update with this plan needs of the installed iOS app beyond its drawing code: that
-/// the app takes [`exact_delivery::VECTORS`] from the release, and that it bundles this very
-/// font table. A plan names both a drawing and a font stack by number, so another file of
-/// either kind shows the wrong shape or font (LLP 1172.014 E2).
+/// The code that moves the parts of a drawing, which only an app with such a drawing links.
+/// Without it a host cannot read the drawing.
+const IOS_VECTORS_MOTION: &str = "host.ios.v1.vectors-motion";
+
+/// What an update with this plan needs of the installed iOS app: that the app takes
+/// [`exact_delivery::VECTORS`] from the release, that it can move the drawings that move, and
+/// that it bundles this very font table. A plan names both a drawing and a font stack by
+/// number, so another file of either kind shows the wrong shape or font (LLP 1172.014 E2).
 pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> {
     let vectors = exact_apple_stamp::vectors::needed(plan);
     let vectors = vectors.then(|| exact_delivery::IOS_VECTORS.to_owned());
     let fonts = exact_apple_stamp::plist::serialize_custom_font_stacks(plan);
     let fonts = fonts.map(|table| format!("host.ios.v1.{}", font_table(&table)));
-    vectors.into_iter().chain(fonts).collect()
+    let motion = exact_vector::uikit_moves(plan).then(|| IOS_VECTORS_MOTION.to_owned());
+    vectors.into_iter().chain(motion).chain(fonts).collect()
 }
 
 /// An update cannot bring a font file, so its table has to be the installed one.

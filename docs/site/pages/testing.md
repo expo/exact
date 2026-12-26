@@ -796,6 +796,31 @@ If a step names a test ID that no element on screen has, the message says why. I
 
 Add `--json` for each test's file, inputs, failures, injected replies and checkpoint. The [command reference](../../@main/cli/REFERENCE.md#test) has the full result schema.
 
+### Run the tests as another platform
+
+`exact test` gives the same result on every machine. A `use … by platform` line loads the file it names, such as `links.contract`, and `exactPage().platform` is `"web"`. `exact open` and `exact verify` do the same.
+
+To load a platform's own files and answer with its name, use `--target`. Suppose `links.macos.contract` opens a link with [`openBrowser`](../../@main/modules/PACKAGES.md#exactin-app-browser) and `links.contract` shows a plain link. This test covers the Mac's file:
+
+```contract-test
+test "A link opens in the app's browser":
+  answer call "openBrowser" with {"dismissed":true}
+  tap "open-link"
+  expect text "status" == "Dismissed"
+```
+
+```sh
+exact test macos.test.contract --target macos
+```
+
+```text
+macos: 1 tests, 0 failed
+```
+
+The platforms are those of [`by platform`](styles.md#give-a-platform-its-own-styles): `ios`, `macos`, `tvos`, `android`, `web`, `linux` and `windows`. The target also decides `formatShortcut` labels, and the app does not run if it uses an element or attribute that the platform does not support. To check everything that a build for the platform refuses, run `exact check macos`. If `host` in `app.json` names platforms and leaves this one out, a warning says so. Repeat the option to run the files once for each platform, as in `exact test --target ios --target macos`. Each line of the report then starts with its platform.
+
+The run still has no host. No simulator or device starts, and a test marked `on ios` stays `unknown`.
+
 ### Run a file in a browser
 
 Run `exact test web screen.test.contract` beside `app.contract` and `app.json` to test the web development build in Chrome or Chromium. Make sure Bun is on your path and set `CHROME` to the browser executable. Omit the file to run `app.test.contract`, or name several files or a folder. Plain `exact test FILE` stays hostless. To name a directory called `web`, write `exact test ./web`.

@@ -273,3 +273,43 @@ fn a_host_inspects_and_edits_the_file_its_target_selects() {
     assert_eq!(inspected("ios", "picker").0, "sections.contract:4");
     exact(app, &["close"]);
 }
+
+/// The plan of a session without a host names the web, but reads the shared files.
+#[test]
+fn a_session_without_a_host_keeps_the_shared_file_through_edits() {
+    let scratch = Scratch::new("hostless-edits");
+    let app = &scratch.0;
+    let write = |name: &str, text: &str| std::fs::write(app.join(name), text).unwrap();
+    let page = "type Page = { platform: string }\n";
+    let source = APP.replace(
+        "  view\n    column\n",
+        "  resource page = exactPage() as shape Page\n  view\n    column\n      text page.platform testId=\"page\" padding=4 color=\"ink\"\n      text formatShortcut(\"Mod+K\") testId=\"keys\"\n",
+    );
+    let (uses, component) = source.split_once('\n').unwrap();
+    write("app.contract", &format!("{uses}\n{page}{component}"));
+    write("app.forma", "forma sections\n\ntheme\n  ink = #000000\n");
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.edits","name":"Edits"},"web_routes":{"transition":"slide"}}"#,
+    );
+    write("sections.contract", SHARED);
+    write("sections.web.contract", IOS);
+    let dir = exact_session::default_dir(app).unwrap();
+    let carrying = exact_session::built_carrier();
+    let started = exact_session::start_app(&dir, app, Hosts::default(), carrying);
+    assert!(matches!(started, Ok(exact_session::Started::New(_))));
+    exact(app, &["open", "/"]);
+    let shown = || exact(app, &["show"])["result"]["texts"].to_string();
+    let opened = shown();
+    assert!(opened.contains("Ctrl+K"), "{opened}");
+    let token = |value| exact(app, &["set-token", "ink", "--value", value]);
+    token("#112233");
+    assert_eq!(shown(), opened);
+    // A style edit replays the token edit before it.
+    let style = ["set-style", "page", "--property", "padding"];
+    exact(app, &[&style[..], &["--value", "6"]].concat());
+    token("#445566");
+    let place = exact(app, &["inspect", "picker"])["result"]["place"]["file"].clone();
+    assert_eq!(place, "sections.contract");
+    exact(app, &["close"]);
+}

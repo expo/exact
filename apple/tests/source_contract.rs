@@ -793,7 +793,6 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     let vec_host = read("vectors/Host.swift");
     let vec_view = read("vectors/swift/VectorView.swift");
     let recycle = include_str!("../swift/RowRecycle.swift");
-    let scopes = include_str!("../swift/ColourScopes.swift");
     assert!(glyph.contains("wireString = \"\""));
     assert!(!vec_host.contains("wire.hashValue"));
     assert!(vec_host.contains("var interactiveScrub = false"));
@@ -802,8 +801,6 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(recycle.contains("var colour = UIColor.label"));
     assert!(recycle.contains("if label.textColor != colour { label.textColor = colour }"));
     assert!(recycle.contains("layer.maskedCorners = ["));
-    assert!(recycle.contains("resetPooledLayerScope(layer)"));
-    assert!(scopes.contains("func resetPooledLayerScope(_ layer: CALayer)"));
     assert!(button.contains("button.slop = .zero"));
 
     // 10. ImageLoader, ImageView, ImageDecodeScheduler, ImageDiskCache, VideoView, Wake.

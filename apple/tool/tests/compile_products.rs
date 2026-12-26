@@ -184,6 +184,101 @@ fixture!(apple_text, "apple-text");
 fixture!(apple_vectors, "apple-vectors");
 fixture!(product_tabs, "product-tabs");
 
+/// Small apps that each select a different set of host parts, as a device release and a simulator
+/// development build. A host file that needs a part its app does not select fails to compile here.
+mod features {
+    use super::*;
+    use std::{fs, path::Path};
+
+    fn compile(name: &str, app: &Path, development: bool) -> Result<()> {
+        build::compile_app_from(
+            build::Options {
+                simulator: development,
+                development,
+                reference: false,
+            },
+            name,
+            &app.join("app.contract"),
+        )
+    }
+
+    fn compile_text(name: &str, source: &str, development: bool) -> Result<()> {
+        let app = tempfile::tempdir().map_err(|error| error.to_string())?;
+        fs::write(app.path().join("app.contract"), source).map_err(|error| error.to_string())?;
+        compile(name, app.path(), development)
+    }
+
+    macro_rules! feature {
+        ($module:ident, source $source:expr) => {
+            feature!($module, |name, development| compile_text(
+                name,
+                $source,
+                development
+            ));
+        };
+        ($module:ident, app $app:expr) => {
+            feature!($module, |name, development| compile(
+                name,
+                &exact_apple_tool::root().join($app),
+                development
+            ));
+        };
+        ($module:ident, $compile:expr) => {
+            mod $module {
+                use super::*;
+
+                #[test]
+                #[ignore = "compiles an iOS product with the Xcode SDK"]
+                fn device_release() -> Result<()> {
+                    $compile(concat!("feature-", stringify!($module)), false)
+                }
+
+                #[test]
+                #[ignore = "compiles an iOS product with the Xcode SDK"]
+                fn simulator_development() -> Result<()> {
+                    $compile(concat!("feature-", stringify!($module)), true)
+                }
+            }
+        };
+    }
+
+    feature!(text, source r#"component App:
+  view:
+    text "Hello"
+"#);
+    feature!(picture, source r#"component App:
+  view:
+    image "https://example.org/photo.png" width=80 height=80 alt="Photo"
+"#);
+    feature!(field, source r#"component App:
+  state value = ""
+  action edit(next: string):
+    value = next
+  view:
+    input value=value input=edit aria-label="Name" width=200 height=44
+"#);
+    feature!(web_tab_icons, source include_str!("test_identifiers/app.contract")
+        .replace("symbol:layers", "https://example.org/profile.png")
+        .as_str());
+    feature!(sheet, source r#"routes nav:
+  home "/":
+    sheet "/sheet" modal detents="medium large"
+component App:
+  action goBack:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="goBack" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          if e.name == "home":
+            link href="/sheet":
+              text "Open"
+          else:
+            text "A page in a sheet"
+"#);
+    feature!(module, app "apps/process-identity");
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "type-checks the Caltrain simulator development archive"]
@@ -308,6 +403,21 @@ fn canvas_device_release_links_the_apps_own_crates() -> Result<()> {
     let colour = std::fs::read(app.join("colour.txt")).map_err(|error| error.to_string())?;
     let colour = colour.trim_ascii();
     assert!(bytes.windows(colour.len()).any(|window| window == colour));
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links a simulator development build with the app's own data crate"]
+fn canvas_simulator_development_links_the_apps_own_crates() -> Result<()> {
+    let options = build::Options {
+        simulator: true,
+        development: true,
+        reference: false,
+    };
+    let app = exact_apple_tool::root().join("apple/tool/tests/canvas/workspace/app.contract");
+    let product = build::build_app_from(options, "canvas-workspace", &app)?;
+    assert!(product.executable.is_file());
     Ok(())
 }
 

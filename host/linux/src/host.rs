@@ -26,6 +26,8 @@ use exact_scene::{flag, text::StyledPlatform, ClipRect, Kind, Snapshot};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+#[cfg(any(feature = "headless", feature = "frames"))]
+mod admit;
 #[cfg(feature = "artwork")]
 pub mod artwork;
 #[cfg(any(feature = "pages", feature = "reader"))]
@@ -38,6 +40,8 @@ mod dialogs;
 mod fields;
 mod focus;
 mod follow;
+#[cfg(all(target_os = "linux", feature = "frames"))]
+pub mod frames;
 mod gestures;
 #[cfg(feature = "headless")]
 pub mod headless;
