@@ -153,10 +153,10 @@ function camera(settings) {
     const stream = canvas.captureStream(25), [track] = stream.getVideoTracks();
     const {faces = []} = camera, wanted = options.video.facingMode;
     const facingMode = faces.includes(wanted) ? wanted : faces[0];
-    track.getSettings = () => ({facingMode});
+    track.getSettings = camera.mute ? undefined : () => ({facingMode});
     camera.others = camera.tracks.filter(track => track.readyState === 'live').length;
     track.getCapabilities = () => ({torch: true});
-    track.applyConstraints = async ({advanced: [{torch}]}) => void camera.light.push(torch);
+    track.applyConstraints = async wanted => void camera.light.push(JSON.stringify(wanted));
     camera.tracks.push(track);
     return stream;
   };
@@ -383,6 +383,24 @@ test('a device with one camera uses it, and only a camera that can face the pers
   }
 }, 60000);
 
+test('a mirror goes with its camera, and only an outline of four corners is turned', async () => {
+  const detector = {takes: 0, formats: ['qr_code', 'ean_13'], codes: [
+    {rawValue: 'A', format: 'qr_code', cornerPoints: [{x: 540, y: 310}, {x: 740, y: 310}, {x: 640, y: 410}]},
+  ]};
+  const {page, press, codes, refused} = await open('chromium', {detector, mute: true});
+  const mirrored = () => page.evaluate(() => document.querySelector('video').style.transform);
+  await press('Turn');
+  await press('Scan');
+  const [x, , , , first, second] = (await codes(1))[0].split(' ').slice(2).map(Number);
+  expect(first).toBeGreaterThan(second);
+  expect(second).toBeCloseTo(x);
+  expect(await mirrored()).toBe('scaleX(-1)');
+  await page.evaluate(() => { camera.refuse = 'NotReadableError'; });
+  await press('Turn');
+  await refused('failed: The camera did not start. Another app may be using it.');
+  expect(await mirrored()).toBe('');
+}, 60000);
+
 const texts = {
   aztec: ['Aztec', 'Aztec 1'], codabar: ['Codabar', 'A12345B'], code_39: ['Code39', 'EXACT 39'],
   code_93: ['Code93', 'EXACT 93'], code_128: ['Code128', 'Exact-128'], data_matrix: ['DataMatrix', 'Matrix'],
@@ -464,9 +482,12 @@ test('a camera that cannot run gives a reason and a sentence to show', async () 
   await press('Scan');
   await press('Scan');
   await until(1);
-  await page.waitForFunction(() => String(camera.light) === 'true');
+  const lit = '{"advanced":[{"torch":true}]}';
+  await page.waitForFunction(() => camera.light.length === 1);
   await press('Light');
-  await page.waitForFunction(() => String(camera.light) === 'true,false');
+  await page.waitForFunction(() => camera.light.length === 2);
+  // Some browsers refuse the torch beside a constraint of another kind.
+  expect(await page.evaluate(() => camera.light)).toEqual([lit, lit.replace('true', 'false')]);
   await show(code('QRCode', 'TICKET-1', 400, 100));
   await codes(1);
   await page.evaluate(() => camera.tracks.at(-1).dispatchEvent(new Event('ended')));

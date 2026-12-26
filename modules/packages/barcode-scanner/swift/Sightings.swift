@@ -45,8 +45,10 @@ struct Sightings {
     }
   }
 
-  /// The corners as a person sees them, in the order of the web: clockwise from the top left.
+  /// The corners as a person sees them, in the order of the web: clockwise from the top left of an
+  /// upright code.
   private func clockwise(_ corners: [CGPoint]) -> [CGPoint] {
+    guard corners.count == 4 else { return corners }
     // Twice the area, which is positive for a clockwise outline because y grows downwards.
     let area = zip(corners, corners.dropFirst() + corners.prefix(1)).reduce(0) {
       $0 + $1.0.x * $1.1.y - $1.1.x * $1.0.y

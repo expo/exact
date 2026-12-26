@@ -131,6 +131,8 @@ class Scanner {
     this.lit = false;
     this.stream?.getTracks().forEach((track) => track.stop());
     this.stream = this.video.srcObject = null;
+    this.mirrored = false;
+    this.video.style.transform = '';
   }
 
   async start(turn) {
@@ -144,8 +146,8 @@ class Scanner {
       this.stream = this.video.srcObject = stream;
       const [track] = stream.getVideoTracks();
       // People expect a mirror. A webcam does not say which way it faces.
-      this.mirrored = this.facing === 'user' && track.getSettings().facingMode !== 'environment';
-      this.video.style.transform = this.mirrored ? 'scaleX(-1)' : '';
+      this.mirrored = this.facing === 'user' && track.getSettings?.().facingMode !== 'environment';
+      if (this.mirrored) this.video.style.transform = 'scaleX(-1)';
       const lost = new Promise((_, reject) => {
         track.onended = () => reject(Error('The camera stopped.'));
       });
@@ -193,7 +195,7 @@ class Scanner {
     const track = this.stream?.getVideoTracks()[0];
     if (this.lit === this.torch || !track?.getCapabilities?.().torch) return;
     this.lit = this.torch;
-    track.applyConstraints({ ...picture(this.facing), advanced: [{ torch: this.torch }] }).catch(() => {});
+    track.applyConstraints({ advanced: [{ torch: this.torch }] }).catch(() => {});
   }
 
   // Reports the wanted codes that were not in the picture a moment ago.
@@ -215,9 +217,9 @@ class Scanner {
       if (!this.formats.includes(format)) continue;
       let cornerPoints = code.cornerPoints.map(({ x, y }) => ({ x: x * scale + left, y: y * scale + top }));
       if (this.mirrored) {
-        const shown = cornerPoints.map(({ x, y }) => ({ x: 2 * innerLeft + clientWidth - x, y }));
-        // The top right corner of the code is now at the top left.
-        cornerPoints = shown.map((_, i) => shown.at(1 - i));
+        cornerPoints = cornerPoints.map(({ x, y }) => ({ x: 2 * innerLeft + clientWidth - x, y }));
+        // The top right corner of an upright code is now at the top left.
+        if (cornerPoints.length === 4) cornerPoints = [1, 0, 3, 2].map((i) => cornerPoints[i]);
       }
       const xs = cornerPoints.map((p) => p.x), ys = cornerPoints.map((p) => p.y);
       const x = Math.min(...xs), y = Math.min(...ys);

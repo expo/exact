@@ -56,8 +56,8 @@ const SEEDS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "BarcodeScanner.swift",
-        "return camera.stop()",
-        "return",
+        "else { return camera.stop() }",
+        "else { return }",
         "the camera ran while the view was not active",
     ),
     (
@@ -76,7 +76,49 @@ const SEEDS: &[(&str, &str, &str, &str)] = &[
         "BarcodeScanner.swift",
         "facing = props.facing ?? .environment",
         "facing = .environment",
-        "the camera did not switch",
+        "the switch asked something of the camera that goes",
+    ),
+    (
+        "BarcodeScanner.swift",
+        "if current != nil { camera.set(formats: sightings.formats, torch: torch) }\n      return\n    }",
+        "return\n    }\n    camera.set(formats: sightings.formats, torch: torch)",
+        "the switch asked something of the camera that goes",
+    ),
+    (
+        "BarcodeScanner.swift",
+        "    current = nil\n    failed = false",
+        "    failed = false",
+        "the camera that goes reported a code",
+    ),
+    (
+        "BarcodeScanner.swift",
+        "guard id == current else",
+        "guard current != nil else",
+        "a late report of the earlier camera counted",
+    ),
+    (
+        "BarcodeScanner.swift",
+        "([wanted] + FacingMode.allCases)",
+        "[wanted]",
+        "a device with one camera did not use it",
+    ),
+    (
+        "BarcodeScanner.swift",
+        "    camera.stop()\n    try?",
+        "    try?",
+        "the camera ran on after it failed",
+    ),
+    (
+        "BarcodeScanner.swift",
+        "failed = true",
+        "failed = false",
+        "other formats did not start a camera that failed",
+    ),
+    (
+        "Sightings.swift",
+        "guard corners.count == 4 else { return corners }",
+        "",
+        "an outline without four corners was turned",
     ),
     (
         "Sightings.swift",

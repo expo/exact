@@ -8,6 +8,13 @@ final class ExactBarcodeScannerModule: ExactModule {
   }
 }
 
+/// What a camera reports, on the main actor.
+enum CameraEvent {
+  case started
+  case found([Sighting])
+  case failed(String)
+}
+
 private final class Scanner: ExactBarcodeScanner_BarcodeScanner {
   private let picture = Picture()
   private lazy var camera = ScannerCamera(preview: picture.preview)
@@ -15,8 +22,11 @@ private final class Scanner: ExactBarcodeScanner_BarcodeScanner {
   private var active = false
   private var facing = FacingMode.environment
   private var torch = false
-  /// The camera that was asked for, or nil.
+  /// The direction that was asked for, or nil.
   private var running: FacingMode?
+  /// The camera that was started for it. Reports of any other camera are late.
+  private var current: String?
+  private var failed = false
   /// Tells the answer of this start from the answer of an earlier one.
   private var start = 0
 
@@ -25,15 +35,17 @@ private final class Scanner: ExactBarcodeScanner_BarcodeScanner {
   override init(events: ExactNativeEvents) {
     super.init(events: events)
     picture.moved = { [weak self] in self?.sync() }
-    camera.found = { [weak self] codes in self?.found(codes) }
-    camera.failed = { [weak self] message in self?.refuse(.failed, message) }
+    camera.report = { [weak self] camera, event in self?.receive(event, from: camera) }
   }
 
   override func update(_ props: Props) throws {
     active = props.active ?? true
     facing = props.facing ?? .environment
     torch = props.torch ?? false
-    sightings.formats = Set(props.formats ?? BarcodeFormat.allCases)
+    let formats = Set(props.formats ?? BarcodeFormat.allCases)
+    // The camera may have failed because it can read none of the earlier formats.
+    if failed, formats != sightings.formats { running = nil }
+    sightings.formats = formats
     sync()
   }
 
@@ -44,9 +56,13 @@ private final class Scanner: ExactBarcodeScanner_BarcodeScanner {
 
   private func sync() {
     let wanted = active && picture.window != nil ? facing : nil
-    if running != nil, wanted != nil { camera.set(formats: sightings.formats, torch: torch) }
-    guard wanted != running else { return }
+    guard wanted != running else {
+      if current != nil { camera.set(formats: sightings.formats, torch: torch) }
+      return
+    }
     running = wanted
+    current = nil
+    failed = false
     start += 1
     guard let wanted else { return camera.stop() }
     Task { [weak self, start] in
@@ -55,14 +71,29 @@ private final class Scanner: ExactBarcodeScanner_BarcodeScanner {
       guard allowed else {
         return refuse(.denied, "Allow the camera for this app in Settings to scan a code.")
       }
-      camera.set(formats: sightings.formats, torch: torch)
+      // A device that lacks this camera uses the other one.
+      let cameras = ([wanted] + FacingMode.allCases).lazy.compactMap(ScannerCamera.id)
+      guard let id = cameras.first else {
+        return refuse(.missing, "This device has no camera.")
+      }
+      current = id
       sightings.forget()
-      if !camera.start(wanted) { refuse(.missing, "This device has no camera.") }
+      camera.start(id, formats: sightings.formats, torch: torch)
+    }
+  }
+
+  private func receive(_ event: CameraEvent, from id: String) {
+    guard id == current else { return }
+    switch event {
+    case .started: camera.follow(id)
+    case .found(let codes): found(codes)
+    case .failed(let message):
+      failed = true
+      refuse(.failed, message)
     }
   }
 
   private func found(_ codes: [Sighting]) {
-    guard running != nil else { return }
     let shown = codes.filter { picture.bounds.contains(CGPoint(x: $0.box.midX, y: $0.box.midY)) }
     for code in sightings.arrivals(shown, at: ProcessInfo.processInfo.systemUptime) {
       try? emitDetect(code)
@@ -70,7 +101,8 @@ private final class Scanner: ExactBarcodeScanner_BarcodeScanner {
   }
 
   private func refuse(_ reason: ScannerReason, _ message: String) {
-    guard running != nil else { return }
+    current = nil
+    camera.stop()
     try? emitUnavailable(ScannerRefusal(reason: reason, message: message))
   }
 }

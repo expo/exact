@@ -340,8 +340,10 @@ fields have the names of the [Barcode Detection API](https://wicg.github.io/shap
 | `rawValue` | The text of the code |
 | `format` | One of the names above |
 | `boundingBox` | `{ x, y, width, height }` |
-| `cornerPoints` | Points `{ x, y }`, clockwise from the top left corner of the code as it is shown |
+| `cornerPoints` | Points `{ x, y }`, normally four, clockwise. The first is the corner at the top left when the code is held upright |
 
+As in the Barcode Detection API, the corners belong to the code, not to the
+picture: the first corner of a code that is upside down is at the bottom right.
 Coordinates are CSS pixels from the top left corner of the view. The picture of
 the front camera is mirrored, because people expect a mirror. The box and the
 corners follow the mirrored picture, so a frame that you draw with them lies
@@ -356,13 +358,16 @@ The view asks for the camera when it is first active on screen. `unavailable`
 receives a `ScannerRefusal` when the camera cannot run. Its `message` can be
 shown to a person, and its `reason` is `denied` (no permission), `missing` (no
 camera, as in the iOS simulator) or `failed` (the camera did not start, it
-stopped, or it can read none of the `formats`). After `denied`, iOS does not ask
-again. The person can allow the camera in Settings. Offer a text field for the
-code in these cases.
+stopped, or it can read none of the `formats`). The camera is then off. Change
+`active` or `facing` to try again. After `denied`, iOS does not ask again. The
+person can allow the camera in Settings. Offer a text field for the code in
+these cases.
 
 `getSupportedFormats` lists the formats that the device can read, with the
 names above. Read it with a resource. It needs no grant, does not start the
 camera and works without the view. iOS and the web read all 13 today.
+An iOS app with collections, Canvas drawers or `worlds` cannot call it, and
+`exact check` says so.
 
 ```contract
 use getSupportedFormats, BarcodeFormat from "@exact/barcode-scanner"
