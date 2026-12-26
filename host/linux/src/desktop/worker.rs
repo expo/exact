@@ -66,6 +66,7 @@ pub(super) struct Control {
     pub description: String,
     pub meta: exact_core_engine::TerminalNodeMeta,
     pub motion: Option<Box<motion::Motion>>,
+    pub hover: Option<Box<native::hover::Hover>>,
     /// What moves inside can leave this box without being cut off.
     pub spills: bool,
     pub menu: Option<Box<layers::Command>>,
@@ -195,6 +196,8 @@ pub(super) struct Channels {
     /// The presenter draws every box, so the ground stays one colour.
     pub whole: bool,
     pub drain_on_close: bool,
+    #[cfg(feature = "event-streams")]
+    pub streams: String,
     pub settings: Option<settings::Store>,
     pub system: appearance::System,
     pub entry: LaunchUrl,
@@ -228,6 +231,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         scale: _,
         whole,
         drain_on_close,
+        #[cfg(feature = "event-streams")]
+            streams: _,
         settings,
         entry: _,
         mut system,

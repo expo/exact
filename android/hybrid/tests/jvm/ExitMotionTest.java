@@ -125,6 +125,44 @@ final class ExitMotionTest {
         trial.gone(300, "over in the empty panel");
     }
 
+    /** The engine gives a box its clip only while the box has children. */
+    private static void isCutByABoxThatItLeavesEmpty() {
+        var trial = new ExitMotionTest();
+        var panel = trial.scene.getNodes().get(2);
+        panel.setClipEnabled(true);
+        panel.setClipW(200);
+        panel.setClipH(100);
+        trial.remove(2, new int[]{4}, 3);
+        same(List.of("clipRect 0.0 0.0 200.0 100.0"), clips(trial.at(0)), "by a box that keeps a child");
+        trial.gone(300, "in a box that cuts");
+
+        for (float radius : new float[]{0, 20}) {
+            trial = new ExitMotionTest();
+            panel = trial.scene.getNodes().get(2);
+            panel.setClipEnabled(true);
+            panel.setBorderLeft(2);
+            panel.setBorderTop(3);
+            panel.setBorderRight(4);
+            panel.setBorderBottom(5);
+            panel.setRadiusTL(radius);
+            trial.remove(2, new int[0], 3, 4);
+            panel.setClipEnabled(false);
+            var cut = radius == 0 ? "clipRect" : "clipPath";
+            same(List.of(cut + " 2.0 3.0 196.0 95.0"), clips(trial.at(0)), "inside the borders of the empty box");
+            trial.gone(300, "in the empty box");
+        }
+
+        trial = new ExitMotionTest();
+        trial.remove(2, new int[0], 3, 4);
+        same(List.of(), clips(trial.at(0)), "not by a box that never cut");
+        trial.gone(300, "in an open box");
+    }
+
+    private static List<String> clips(Canvas canvas) {
+        return canvas.ops.stream().filter(op -> op.op.startsWith("clip"))
+            .map(op -> String.join(" ", op.op, "" + op.l, "" + op.t, "" + op.r, "" + op.b)).toList();
+    }
+
     private static void drawsAScrollerAnew() {
         var trial = new ExitMotionTest();
         var list = trial.scene.getNodes().get(3);
@@ -226,6 +264,7 @@ final class ExitMotionTest {
     static void run() {
         playsOverItsSiblings();
         leavesAnEmptyContainer();
+        isCutByABoxThatItLeavesEmpty();
         drawsAScrollerAnew();
         isDrawnByItsDialog();
         startsTurnedAsItWas();
