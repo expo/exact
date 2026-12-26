@@ -132,18 +132,30 @@ pub(super) fn emit_hooks(out: &mut String, tasks: &[BackgroundTaskSpec], app_mod
             "  return exactRunBundledCarrier(handlerName, plan: plan, ibc: ibc, invoke: exact_ibex_carrier_call)\n",
         )
     };
+    let (mut table, mut start) = (String::new(), String::new());
+    if !task_entries.is_empty() {
+        table = format!(
+            "let exactDeclaredBackgroundTasks: [(id: String, handler: String, slotSuffix: String, processing: Bool, requiresNetwork: Bool, requiresExternalPower: Bool)] = [{task_entries}]\n"
+        );
+        start = format!(
+            "    _ = exactStartBackgroundHost(\n      self,\n      tasks: exactDeclaredBackgroundTasks,\n      invokeHandler: {{ {invoke_args} }}\n    )\n"
+        );
+    }
     let mut own = String::new();
     for task in tasks.iter().filter(|t| t.slot_identifier.is_none()) {
         let _ = write!(own, "{:?}: {:?}, ", task.id, task.handler);
     }
     if !own.is_empty() {
-        own = format!("    exactServeModuleTasks(self, [{own}]) {{ {invoke_args} }}\n");
+        let _ = writeln!(
+            start,
+            "    exactServeModuleTasks(self, [{own}]) {{ {invoke_args} }}"
+        );
     }
     let _ = write!(
         out,
         "import BackgroundTasks\n\
          import ExactBackgroundAdapter\n\
-         let exactDeclaredBackgroundTasks: [(id: String, handler: String, slotSuffix: String, processing: Bool, requiresNetwork: Bool, requiresExternalPower: Bool)] = [{task_entries}]\n\
+         {table}\
          private func exactInvokeBundledBackgroundHandler(\n\
          {params}\
          ) -> ExactBackgroundHandlerOutcome {{\n\
@@ -158,12 +170,7 @@ pub(super) fn emit_hooks(out: &mut String, tasks: &[BackgroundTaskSpec], app_mod
          \x20   _ application: UIApplication,\n\
          \x20   didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil\n\
          \x20 ) -> Bool {{\n\
-         \x20   _ = exactStartBackgroundHost(\n\
-         \x20     self,\n\
-         \x20     tasks: exactDeclaredBackgroundTasks,\n\
-         \x20     invokeHandler: {{ {invoke_args} }}\n\
-         \x20   )\n\
-         {own}\
+         {start}\
          \x20   return true\n\
          \x20 }}\n\
          }}\n"

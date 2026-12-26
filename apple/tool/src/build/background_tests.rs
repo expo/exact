@@ -168,6 +168,13 @@ fn a_task_of_kind_module_reaches_its_handler_without_a_slot() {
     let mut plain = String::new();
     emit_hooks(&mut plain, &tasks[1..], true);
     assert!(!plain.contains("exactServeModuleTasks"), "{plain}");
+    // Without a scheduled task the app starts no scheduler.
+    let mut own = String::new();
+    emit_hooks(&mut own, &tasks[..1], true);
+    assert!(
+        own.contains(serves) && !own.contains("exactStartBackgroundHost"),
+        "{own}"
+    );
 
     assert!(needs_launch(&tasks, true).is_ok() && needs_launch(&tasks[1..], false).is_ok());
     let error = needs_launch(&tasks, false).unwrap_err().to_string();
