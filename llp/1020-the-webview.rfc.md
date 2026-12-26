@@ -21,7 +21,7 @@
 
 ## 2. Mandatory Per-Host Security Jail (Tier 2b Artifacts)
 
-All three hosts enforce the same zero-egress sandbox CSP:
+All three hosts enforce the same CSP:
 
 ```text
 default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:image/png data:image/jpeg data:image/webp data:image/gif; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'
@@ -29,9 +29,18 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
 
 `data:image/svg+xml` is explicitly omitted from `img-src`.
 
+A content policy does not cover WebRTC. [CSP3](https://www.w3.org/TR/CSP3/#directive-webrtc) defines `webrtc 'block'`, which Chrome, Safari and Firefox ignore. Before a document runs, a script of the mobile host removes the constructor. The script skips a blank child frame on Android, and on iOS the first window of a child frame whose load is refused. Both hosts therefore add `sandbox allow-scripts allow-forms` to the policy. Each child frame then has an origin of its own, and the document cannot reach the constructor there. The document also has an opaque origin, so it has no cookies and no storage. Chromium fires no `submit` without `allow-forms`, and `form-action 'none'` still refuses to send a form.
+
+A web page has no such script. In its frame a document can use WebRTC to reach any server, and a script that the server puts first in the document does not run in a `srcdoc` child.
+
 - **Web (`<iframe>`):** Loaded exclusively from a dedicated separate HTTPS sandbox origin (`https://sandbox.app.example/...`, never `srcdoc`, `blob:`, `about:blank`, or same-origin), with `sandbox="allow-scripts"` only (omitting `allow-same-origin`, `allow-top-navigation*`, `allow-popups`, `allow-forms`, `allow-modals`), `referrerpolicy="no-referrer"`, `allow=""`, and the sandbox-origin HTTP CSP above. Inbound `postMessage` is authenticated strictly by `e.source === iframe.contentWindow` (never `e.origin === "null"`).
-- **iOS (`WKWebView`):** `WKWebsiteDataStore.nonPersistent()`, `loadHTMLString(_, baseURL: nil)` (null origin), injected `<meta http-equiv="Content-Security-Policy">` matching the jail above plus a compiled `WKContentRuleList` blocking `.*`, `decidePolicyFor` refusing every URL except `about:blank`, `WKScriptMessageHandler` inside a dedicated `WKContentWorld` checking `frameInfo.isMainFrame`, `javaScriptCanOpenWindowsAutomatically = false`, `allowsLinkPreview = false`, inline/autoplay media disabled, and `webViewWebContentProcessDidTerminate` quarantining to a static fallback card.
-- **Android (`WebView`):** `RENDERER_PRIORITY_BOUND`, loaded through `WebViewAssetLoader` on a per-instance synthetic origin (`https://w-<nonce>.exact.invalid/`), `shouldInterceptRequest` returning HTTP `403` for every URL except the exact instance document, `shouldOverrideUrlLoading` returning `true`, file/content/DOM-storage/database/geolocation/multi-window APIs disabled, zero `@JavascriptInterface`, and `WebViewCompat.addWebMessageListener` scoped strictly to the synthetic origin.
+- **iOS (`WKWebView`):** `WKWebsiteDataStore.nonPersistent()`, `loadSimulatedRequest` at the private address `exact:document` with the CSP above as a header (WebKit treats a sandboxed `about:blank` as a secure context, which has more interfaces), a compiled `WKContentRuleList` blocking `.*`, a user script that removes `RTCPeerConnection` in all frames, `decidePolicyFor` refusing every other URL, `WKScriptMessageHandler` inside a dedicated `WKContentWorld` checking `frameInfo.isMainFrame`, `javaScriptCanOpenWindowsAutomatically = false`, `allowsLinkPreview = false`, inline/autoplay media disabled, and `webViewWebContentProcessDidTerminate` quarantining to a static fallback card.
+- **Android (`WebView`):** `RENDERER_PRIORITY_BOUND`, loaded at a per-instance synthetic address (`https://w-<nonce>.exact.invalid/`), `shouldInterceptRequest` returning HTTP `403` for every URL except the exact instance document, `shouldOverrideUrlLoading` returning `true`, file/content/DOM-storage/database/geolocation/multi-window APIs disabled, zero `@JavascriptInterface`, `WebViewCompat.addDocumentStartJavaScript` removing `RTCPeerConnection` and `webkitRTCPeerConnection` in all frames, and `WebViewCompat.addWebMessageListener` answering only the main frame, because the sandboxed document has an opaque origin. A blank child frame can still run a `javascript:` address, so the CSP adds `require-trusted-types-for 'script'`. The first script creates a default policy that changes nothing, because `innerHTML` would throw without one. A blank frame has no such policy and refuses the address. No setting of `WebView` stops a hint such as `<link rel="preconnect">`, which can open an empty connection to any server. The sheet of a `WebView` without a needed feature shows a text in place of the document.
+
+Two tests open one document in the sheet and in a plain web view. In the plain view it reaches a server on the device in every way that it tries, and in the sheet in none. They also refuse a seeded fault for each part of the jail:
+
+- `cargo test -p exact-sdui-server --test artifact_network ios -- --ignored`
+- `EXACT_ANDROID_SERIAL=<serial> cargo test -p exact-sdui-server --test artifact_network android -- --ignored`
 
 ## 3. Typed Bridge, Chrome, and Bounds
 

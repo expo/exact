@@ -69,6 +69,21 @@ pub fn validate_plan(file: &File, expanded: &Expanded, plan: &Plan) -> PlanValid
     validate_plan_with_mode(file, expanded, plan, true)
 }
 
+/// [`validate_plan`] for a plan compiled without a host.
+pub fn validate_hostless_plan(
+    file: &File,
+    expanded: &Expanded,
+    plan: &Plan,
+) -> PlanValidationReport {
+    validate(
+        file,
+        expanded,
+        plan,
+        true,
+        contract_lower::HOSTLESS_KEYBOARD,
+    )
+}
+
 struct PlanIdx<'a> {
     plan: &'a Plan,
     fns: BTreeSet<&'a str>,
@@ -77,10 +92,12 @@ struct PlanIdx<'a> {
     resources: BTreeMap<String, u32>,
     mutations: BTreeMap<String, u32>,
     format: Option<u32>,
+    /// The platform that lowering passes to a call that takes one.
+    platform: &'a str,
 }
 
 impl<'f> PlanIdx<'f> {
-    fn new(file: &'f File, plan: &'f Plan) -> Self {
+    fn new(file: &'f File, plan: &'f Plan, platform: &'f str) -> Self {
         fn index<'a>(names: impl Iterator<Item = &'a str>) -> BTreeMap<String, u32> {
             names.map(str::to_owned).zip(0..).collect()
         }
@@ -92,6 +109,7 @@ impl<'f> PlanIdx<'f> {
             resources: index(plan.resources.iter().map(|r| plan.str(r.name))),
             mutations: index(plan.mutations.iter().map(|m| plan.str(m.name))),
             format: plan.format.map(|slot| slot.0),
+            platform,
         }
     }
 }
@@ -102,7 +120,19 @@ pub fn validate_plan_with_mode(
     plan: &Plan,
     hash_cons: bool,
 ) -> PlanValidationReport {
-    let (root, px, empty) = (&expanded.root, PlanIdx::new(file, plan), BTreeSet::new());
+    let platform = exact_plan::page::HOST_PLATFORM;
+    validate(file, expanded, plan, hash_cons, platform)
+}
+
+fn validate(
+    file: &File,
+    expanded: &Expanded,
+    plan: &Plan,
+    hash_cons: bool,
+    platform: &str,
+) -> PlanValidationReport {
+    let (root, empty) = (&expanded.root, BTreeSet::new());
+    let px = PlanIdx::new(file, plan, platform);
     let mut verdicts = Vec::new();
     for d in &root.derives {
         let Some(&did) = px.derives.get(&d.name) else {
@@ -449,7 +479,7 @@ fn eval_ast_expr(arena: &mut DagArena, ctx: &AstCtx<'_>, expr: &Expr) -> Result<
                 return Err(format!("call `{name}` outside Stage 2"));
             }
             if f.platform() {
-                vs.push(arena.mk(DagNode::Str(exact_plan::page::HOST_PLATFORM.into())));
+                vs.push(arena.mk(DagNode::Str(ctx.px.platform.into())));
             }
             if f.localized() {
                 vs.push(arena.mk(match ctx.px.format {

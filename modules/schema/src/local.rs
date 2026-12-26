@@ -978,43 +978,48 @@ pub fn standalone_ios_refusals(
 }
 
 pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
-    let ios = target == "ios";
     for m in &mut file.modules {
-        let Some((slice, _)) = m
-            .request
-            .strip_prefix("schema:")
-            .and_then(|s| s.split_once(':'))
-        else {
-            continue;
-        };
-        let linked = match (m.package.as_str(), slice, m.declared.as_str()) {
-            (media::PACKAGE_ID, media::VIDEO, name) => ios && media::VIDEO_CALLS.contains(&name),
-            (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
-            | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
-            | (device::PACKAGE_ID, device::CORE, _)
-            | (local_auth::PACKAGE_ID, local_auth::CORE, _)
-            | (passkeys::PACKAGE_ID, _, _) => {
-                matches!(target, "ios" | "macos" | "android")
-            }
-            (contacts::PACKAGE_ID, contacts::CORE, contacts::SELECT)
-            | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
-                matches!(target, "ios" | "android")
-            }
-            (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
-            (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "web"),
-            (dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
-                matches!(target, "ios" | "macos")
-            }
-            (NOTIFICATIONS, "local", SCHEDULE) => {
-                matches!(target, "ios" | "macos" | "android" | "linux")
-            }
-            (NOTIFICATIONS, "dismiss", CANCEL) => matches!(target, "android" | "linux"),
-            (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
-            _ => false,
-        };
-        if linked {
+        let slice = request_slice(&m.request);
+        if slice.is_some_and(|slice| links_call(&m.package, slice, &m.declared, target)) {
             m.package.insert_str(0, "local/");
         }
+    }
+}
+
+/// The slice that a package call's `schema:<slice>:<digest>` request names.
+pub fn request_slice(request: &str) -> Option<&str> {
+    let (slice, _) = request.strip_prefix("schema:")?.split_once(':')?;
+    Some(slice)
+}
+
+/// Whether the target's host links a provider for this call of a standard package.
+pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> bool {
+    match (package, slice, declared) {
+        (media::PACKAGE_ID, media::VIDEO, name) => {
+            target == "ios" && media::VIDEO_CALLS.contains(&name)
+        }
+        (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
+        | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
+        | (device::PACKAGE_ID, device::CORE, _)
+        | (local_auth::PACKAGE_ID, local_auth::CORE, _)
+        | (passkeys::PACKAGE_ID, _, _) => {
+            matches!(target, "ios" | "macos" | "android")
+        }
+        (contacts::PACKAGE_ID, contacts::CORE, contacts::SELECT)
+        | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
+            matches!(target, "ios" | "android")
+        }
+        (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
+        (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "web"),
+        (dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
+            matches!(target, "ios" | "macos")
+        }
+        (NOTIFICATIONS, "local", SCHEDULE) => {
+            matches!(target, "ios" | "macos" | "android" | "linux")
+        }
+        (NOTIFICATIONS, "dismiss", CANCEL) => matches!(target, "android" | "linux"),
+        (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
+        _ => false,
     }
 }
 
