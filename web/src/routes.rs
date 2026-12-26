@@ -774,30 +774,21 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         prelude(plan, page.covered, split::active(plan, census),)
     );
     let reads_depth = reached(plan).depth;
-    let own = census
-        .embed
-        .as_ref()
-        .map(|embed| crate::route_embed::OwnAddress::of(embed.history));
-    let (open, fragment, declare, stamp) = match &own {
-        Some(own) => (
-            "function routeShow(raw,push){const d=routeURL(raw,true);",
-            "d.fragment",
-            "",
-            format!(
-                "if(push||{}!==d.url){{{}}}}}try{{routeShow({});",
-                own.read, own.write, own.full
-            ),
-        ),
-        None => (
-            "try{const d=routeURL(location.pathname+location.search,true);",
-            "location.hash.slice(1)",
-            "var ",
-            "if(location.pathname+location.search!==d.url)history.replaceState(history.state,'',d.url+location.hash);".into(),
-        ),
-    };
+    let own = census.embed.as_ref().map(|embed| embed.history);
+    let [open, fragment, stamp, follow] = own.map_or_else(
+        || {
+            [
+                "try{const d=routeURL(location.pathname+location.search,true);",
+                "location.hash.slice(1)",
+                "if(location.pathname+location.search!==d.url)history.replaceState(history.state,'',d.url+location.hash);",
+                "addEventListener('hashchange',()=>{nav[5]=location.hash.slice(1);patch(r,view());});",
+            ]
+            .map(String::from)
+        },
+        crate::route_embed::own_address,
+    );
     js.push_str("let nav;const routeTop=()=>nav;");
-    js.push_if(own.is_some() && reads_depth, "let visitCount;");
-    js.push_str(open);
+    js.push_str(&open);
     js.push_str("let depth=0,row=d.row;");
     if reads_depth && plan.facts.route_options.reserve_literals {
         js.push_str(ROUTE_ANCESTOR);
@@ -806,12 +797,10 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         js.push_str("while(row.parent!==null){depth++;row=routeRows[row.parent];}");
     }
     js.push_str("nav=[d.row.notfound?1:depth,d.row.name,d.url,routeRows.find(r=>!r.notfound&&r.parent===null).name,paramNames.map(n=>d.params[n]),");
-    js.push_str(fragment);
+    js.push_str(&fragment);
     js.push_str("];");
-    if reads_depth {
-        js.push_str(declare);
-        js.push_str("visitCount=d.row.notfound||d.ctx?2:depth+1;");
-    }
+    js.push_if(reads_depth && own.is_none(), "var ");
+    js.push_if(reads_depth, "visitCount=d.row.notfound||d.ctx?2:depth+1;");
     js.push_str(&stamp);
     js.push_str("}catch(refusal){r.textContent=JSON.stringify(refusal);return;}const k='';");
     if expanded(plan) {
@@ -861,10 +850,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     js.push_str("const view=()=>");
     js.push_str(&view);
     js.push_str(";patch(r,view());");
-    js.push_str(own.as_ref().map_or(
-        "addEventListener('hashchange',()=>{nav[5]=location.hash.slice(1);patch(r,view());});",
-        |own| &own.follow,
-    ));
+    js.push_str(&follow);
     js.push_str("})();</script>");
     page.activation = crate::expr::script(plan, js, false, prelude_encodes(plan), census, &[])?;
     Ok(())
