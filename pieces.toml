@@ -991,6 +991,7 @@ grow = [
   [8, "Generate the text trait for roles that add one to their UIKit presentation (LLP 1263.004 D9)."],
   [45, "Read accessible names by paragraph and let a descendant label replace its subtree in the shared walk (LLP 1172.023.000 R8)."],
   [83, "Resolve navigation history and document titles with shared scope and tie rules, including nested visit and removal checks (LLP 1172.023.000 R8)."],
+  [141, "When an app opens a long page on iOS, the scene holds back the rows far below the screen and hands them out in parts that a frame can take, so the page starts to move at once."],
 ]
 
 [[piece]]
@@ -2180,6 +2181,7 @@ grow = [
   [4, "Every native host draws a seed for `exactTime()` at launch, as the web does."],
   [136, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
   [59, "A bar button or a page button on iOS runs its action on a tap and opens a menu on a hold."],
+  [31, "The build of an iOS app finds out whether one of its pages can be long and links the waiting rows only then."],
 ]
 
 [[piece]]
@@ -3388,6 +3390,7 @@ grow = [
   [11, "The compiler and the terminal host decide by one rule whether two keyboard shortcuts are the same, whatever the order of the modifiers and the letter case."],
   [3, "Give navigation its own file in the engine's native rows. `native.rs` held 1,477 of the 1,500 lines that a file may have, and most changes to dialogs, menus or bars add to it."],
   [4, "Give media and the workspace table their own files in the native tables. `native_tables.rs` held 1,480 of the 1,500 lines that a file may have."],
+  [54, "The engine gives out the waiting rows between the frames of an opening page, and all of them before a command that can name one."],
 ]
 
 [[piece]]
@@ -6549,6 +6552,7 @@ grow = [
   [45, "A right click or a Control-click on a toolbar button opens the button's menu."],
   [210, "A macOS app that sets maxlength cuts typing, pastes, drops and committed compositions in its fields and text areas, and an iOS account app links the same limit as other iOS apps."],
   [47, "A shadow of a card that rounds only some of its corners follows each corner, instead of the largest radius for all four."],
+  [1, "The selection of a Mac app states that its pages come whole."],
 ]
 
 [[piece]]
