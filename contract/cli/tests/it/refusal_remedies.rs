@@ -801,3 +801,25 @@ fn a_type_is_named_as_it_is_written() {
         assert_eq!((e.id.as_str(), e.message.as_str()), (id, message));
     }
 }
+
+#[test]
+fn a_list_keeps_its_last_items_within_its_maximum() {
+    let compiled = |slice: &str| {
+        contract::compile(&format!(
+            "component App:\n  state xs: number[8] = []\n  state ys: number[20] = []\n  action add(n: number):\n    let next = ys{slice}\n    xs = next\n    ys = [n, n]\n  view:\n    button `${{xs.length}}` press=add(1)\n"
+        ))
+    };
+    for slice in [
+        ".slice(-8)",
+        ".slice(-9, -1)",
+        ".slice(-9, 8)",
+        ".slice(1, 9)",
+    ] {
+        compiled(slice).unwrap_or_else(|e| panic!("{slice}: {e}"));
+    }
+    for slice in ["", ".slice(-9)", ".slice(-10, -1)", ".slice(0, -1)"] {
+        let e = compiled(slice).expect_err(slice);
+        assert_eq!(e.id, "type-assign", "{e}");
+        assert!(e.message.contains("`.slice(-8)` for the last"), "{e}");
+    }
+}
