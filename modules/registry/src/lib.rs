@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-pub const ROSTER_PACKAGE_COUNT: usize = 21;
+pub const ROSTER_PACKAGE_COUNT: usize = 22;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -93,6 +93,7 @@ pub fn all_roster_packages() -> Vec<RosterPackage> {
             Wave2,
             exact_module_schema::local::dictionary::schema(),
         ),
+        entry(GpuCore, Wave2, exact_module_schema::local::shader::schema()),
     ]
 }
 

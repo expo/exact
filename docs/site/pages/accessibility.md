@@ -104,7 +104,7 @@ A state that a host does not pass on is silent there, even though `exact check` 
 | --- | --- | --- | --- | --- | --- | --- |
 | `disabled` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `aria-selected`, `aria-checked`, `aria-pressed` | Yes | As "selected" | Yes | Yes | On the matching role | Selected and checked on matching roles |
-| `aria-expanded` | Yes | No | On a button | Android 16 and later | Yes | On pressable controls |
+| `aria-expanded` | Yes | iOS 18 and later | On a button | Android 16 and later | Yes | On pressable controls |
 | `aria-invalid` | Yes | No | No | Yes | On fields | No (refused outside fields) |
 | `aria-busy` | Yes | No | No | No | Yes | No |
 | `aria-current`, `aria-required`, `aria-disabled` | Yes | No | No | No | Refused | Refused |
@@ -114,7 +114,7 @@ A state that a host does not pass on is silent there, even though `exact check` 
 | `aria-roledescription` | Yes | No | No | No | Refused | Refused |
 
 - Use `disabled`, not `aria-disabled`.
-- For a section that opens, change the button's text too, such as "Show options" and "Hide options". On iOS, `aria-expanded` alone says nothing.
+- For a section that opens, change the button's text too, such as "Show options" and "Hide options". Before iOS 18, `aria-expanded` alone says nothing.
 - On Linux, use `input type="checkbox" switch` for a switch. A `button role="switch"` says whether it is on only in an app that [draws its own window](platforms/linux.md#run-and-build-the-app), and is silent about it in a GTK window.
 
 See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web) for examples of buttons and fields that change with state.
@@ -190,7 +190,7 @@ The hosts move the screen reader themselves when a screen changes:
 - **Linux:** closing a dialog returns focus to the control that opened it.
 - **Web:** the browser handles dialogs and popovers.
 
-`tabindex` works on the web and macOS. On iOS it can also make a separator with a `keydown` handler adjustable. Linux and Windows refuse it.
+`tabindex` works on the web and macOS. On iOS it lets a `canvas` or a box with a `keydown` handler take the focus, and it can make a separator with one adjustable. Linux and Windows refuse it.
 
 `inert` turns off a part of the page:
 

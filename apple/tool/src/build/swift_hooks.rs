@@ -117,6 +117,12 @@ func loadDeliveryPlan(_ view: SessionView) -> Data? {
 func closeDeliveryHost(_ view: SessionView) { DeliveryHost.detach(from: view) }
 ";
 
+/// The numbers in a plan point into these files, so the release that brings the plan brings them.
+const PLAN_FILE_HOOKS: &str = "\
+func deliveryPlanFiles(_: DeliveryHost) -> [String] { [\"vectors.bin\"] }
+func deliveredVectors(_ view: SessionView) -> Data? { DeliveryHost.planFile(\"vectors.bin\", attachedTo: view) }
+";
+
 /// Delivery hooks for an origin product with `delivery.json`: the start reads the active
 /// release's envelope, and the mounted view takes the host for first pixel and the update check.
 const ORIGIN_DELIVERY_HOOKS: &str = "\
@@ -293,6 +299,8 @@ pub(super) struct SwiftHooks {
     pub spaced_fields: bool,
     pub field_input: bool,
     pub field_keys: bool,
+    /// A canvas opens the software keyboard.
+    pub canvas_keyboard: bool,
     pub shortcuts: bool,
     pub press_detail: bool,
     pub popover_side: bool,
@@ -366,6 +374,7 @@ pub(super) struct SwiftHooks {
     pub motion: bool,
     pub scroll_timelines: bool,
     pub native_tab_bar: bool,
+    pub remote_tab_icons: bool,
     pub custom_fonts: bool,
     pub font_lines: bool,
     pub app_fonts: Vec<String>,
@@ -595,13 +604,14 @@ impl SwiftHooks {
             let _ = writeln!(out, "typealias SnapScrollBase = {scroll}");
             scroll = "SnapScroll";
         }
-        let end_reveal = self.scroll
-            && self.owner.element_scroll
-            && (self.owner.smooth_end || self.owner.reloadable);
+        let row_reveal = self.owner.smooth_row || self.owner.reloadable;
+        let end_reveal =
+            self.scroll && self.owner.element_scroll && (self.owner.smooth_end || row_reveal);
         if end_reveal {
             let _ = writeln!(out, "typealias EndRevealScrollBase = {scroll}");
-            out.push_str(include_str!("../../../swift/EndReveal.swift"));
-            scroll = "EndRevealScroll";
+            out.push_str(include_str!("../../../reveal/EndReveal.swift"));
+            out.when(row_reveal, include_str!("../../../reveal/RowReveal.swift"));
+            scroll = swift(row_reveal, "RowRevealScroll", "EndRevealScroll");
         }
         if !self.row_recycle {
             if end_reveal {
@@ -743,7 +753,7 @@ struct HistoryPop {
                 self.appearance, "reorderPaintLayer(_ id: UInt32) -> CALayer?" => self.paint_layer(), "nil";
             }
             swift_sources! { out;
-                self.row_recycle => ["  @MainActor func reorderEnqueueScroll(_ scroll: UIScrollView, interactive: Bool) { enqueueReorderAutoScroll(scroll, interactive: interactive) }\n"]
+                self.row_recycle => ["  @MainActor func reorderEnqueueScroll(_ scroll: UIScrollView, interactive: Bool) { enqueueAutoScroll(scroll, interactive: interactive) }\n"]
                     else "  @inline(__always) func reorderEnqueueScroll(_ scroll: UIScrollView, interactive: Bool) {}\n";
                 self.gesture_commits => [r#"  @MainActor var gestureCommit: ((UInt64, UInt32, String) -> Void)? {
     { [weak self] node, wire, payload in self?.dispatchGestureCommit(node, wire, payload) }

@@ -731,6 +731,7 @@ extension SessionView {
       #endif
       applyTextAreaGate(self, view, enabled: enabled, node: n)
       applyTextSelection(self, id, view, enabled)
+      applyKeySurface(self, view, n, enabled: enabled)
       let readoutHidden = chromeReadoutInert(self, id, snapshot)
       let inertValue = readoutHidden ?? effectiveInert(id)
       #if ACCESSIBILITY_HIDDEN
@@ -834,6 +835,7 @@ extension SessionView {
       #endif
     #endif
     announceModal()
+    resignHiddenEditor(self, snapshot, touched)
     #if ALERTS
       dialogues.refresh(
         replaced: Set(generations), reframed: frameSet, animated: prevAnim && !whole)
@@ -974,7 +976,7 @@ extension SessionView {
     }
   }
   private func presentationTier(_ n: ExactSceneNode, _ snapshot: Snapshot) -> SceneTier {
-    if contextView(self, n) { return SceneTier.view }
+    if contextView(self, n) || keySurfaceView(self, n) { return SceneTier.view }
     #if APPEARANCE && HOVER
       return n.flags & SceneFlag.nativeHover != 0 ? SceneTier.view : snapshot.tier(n)
     #elseif APPEARANCE
@@ -1031,6 +1033,7 @@ extension SessionView {
         type = progressType(n) ?? type
         if recreatesOnState(id) { remove(id) }
       #endif
+      type = keySurfaceType(self, n, type)
       #if TYPOGRAPHY
         if n.kind == SceneKind.text.rawValue && type == PlatformLabel.self
           && !needsTypographyDraw(id) && !paragraphOwner(self, id)
@@ -1202,7 +1205,15 @@ extension SessionView {
   ) -> UIView? {
     let wasJoining = joinsLayout
     defer { joinsLayout = wasJoining }
-    guard let (target, frame) = placement(id) else { return nil }
+    guard var (target, frame) = placement(id) else { return nil }
+    #if NAVIGATION
+      // The app lays out its root without the bar. Its background still reaches the end.
+      if id == viewportOutlet, entryByNode[id] == nil {
+        let content = contentRect
+        frame.size.width += bounds.width - content.width
+        frame.size.height += bounds.height - content.height
+      }
+    #endif
     let key = ObjectIdentifier(target)
     var moved = false
     let view = views[id]
@@ -1423,6 +1434,11 @@ private func retainDepartingDialogLayers(_: some UIView, replaced _: [UInt32], a
 private func separatorViewType(_: some UIView, _: UInt32, _ type: UIView.Type) -> UIView.Type {
   type
 }
+@inline(__always) private func keySurfaceView(_: some UIView, _: ExactSceneNode) -> Bool { false }
+private func keySurfaceType(_: some UIView, _: ExactSceneNode, _ type: UIView.Type) -> UIView.Type {
+  type
+}
+private func applyKeySurface(_: some UIView, _: UIView, _: ExactSceneNode, enabled _: Bool) {}
 private func selectableParagraphType(_: some UIView, _: UInt32, _ type: UIView.Type) -> UIView.Type
 { type }
 private func foregroundTextType(_: some UIView, _: UInt32, _ type: UIView.Type) -> UIView.Type {
@@ -1469,6 +1485,7 @@ private func applyFoldLayout<T: UIView>(
 ) { layout() }
 
 private func publishesLayout(_: some UIView) -> Bool { false }
+private func resignHiddenEditor(_: some UIView, _: Snapshot, _: Set<UInt32>) {}
 private func joinLayout(_: some UIView, _ change: () -> Void) { change() }
 private func fixedTextRoot(_: some UIView) -> Bool { false }
 private func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}

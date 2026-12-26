@@ -53,11 +53,12 @@ extension SessionView {
       case 2, 3, 60:
         explicit = true
         applyEditorCommand(kind, argument)
+        applySurfaceCommand(self, kind, argument)
       case 16...47, 56, 101, Float.leastNormalMagnitude.bitPattern...:
         if !followReveal(batch) { revealElement(batch) }
       case 65: explicit = replaceTextCommand(batch) || explicit
       case 73: selectRange(batch.suffix(7))
-      case 48...52, 54, 55, 57, 58, 61...64, 67...72, 80, 81, 100, 102: continue
+      case 48...52, 54, 55, 57, 58, 61...64, 67...72, 80, 81, 100: continue
       case 59: openURLCommand(batch)
       case 84, 85: floatVideo(kind == 84 ? argument : nil)
       case 82:
@@ -70,6 +71,8 @@ extension SessionView {
     return explicit
   }
 }
+
+@inline(__always) private func applySurfaceCommand(_: some UIView, _: UInt32, _: UInt32) {}
 
 private struct NoShareCommands {
   @inline(__always) func apply(_: SessionView, _: UInt32, _: UInt32) {}
