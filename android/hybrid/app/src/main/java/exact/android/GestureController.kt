@@ -59,6 +59,9 @@ class GestureController(
         var pending = true
         var active = false
 
+        /** The box's keyframes follow a drag. They move with it and ask for no frame of their own. */
+        var follows = false
+
         /** Set while the player has keyframes that it got with system animations off. */
         var still: Any? = null
     }
@@ -459,7 +462,7 @@ class GestureController(
         if (styles.isEmpty()) return active
         val animate = !reducedMotion()
         for ((id, slot) in styles) {
-            if (!slot.pending && !slot.active) continue
+            if (!slot.pending && !slot.active && !(KEYFRAMES && slot.follows)) continue
             val node = scene.nodes[id] ?: continue
             val m = slot.style
             val key = styleKey(id)
@@ -471,7 +474,7 @@ class GestureController(
                 // Keyframes start with the first frame that shows them.
                 slot.pending = KEYFRAMES && m.keyframes != null && !showsKeyframes(hostView, node)
                 if (KEYFRAMES && !slot.pending) {
-                    playKeyframes(handle, key, m.keyframes, now, !animate)
+                    slot.follows = playKeyframes(handle, key, m.keyframes, now, !animate)
                     slot.still = if (animate) null else slot.still ?: watchAnimators {
                         hostView.post { if (styles[id] === slot) syncFromScene() }
                     }

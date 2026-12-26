@@ -283,6 +283,13 @@ pub fn plan_uses_entry_keyframes(p: &Plan) -> bool {
     active_bindings(p, &[StyleId::Animation]).next().is_some()
 }
 
+/// Whether an animation can follow a drag instead of the clock.
+pub fn plan_uses_drag_timelines(p: &Plan) -> bool {
+    active_bindings(p, &[StyleId::AnimationTimeline])
+        .next()
+        .is_some()
+}
+
 pub(super) fn timeline(
     p: &Plan,
     binding: &BindingsRow,
