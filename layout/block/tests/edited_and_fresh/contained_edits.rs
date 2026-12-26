@@ -27,6 +27,38 @@ fn an_edit_beside_a_contained_one_costs_what_it_does_alone() {
     }
 }
 
+/// Without content alignment, a block reaches under a float beside it, and the margin of its
+/// first child moves it.
+#[test]
+fn content_alignment_moves_the_block_that_gains_or_loses_it() {
+    let aligned = |align_content| BoxStyle {
+        align_content,
+        ..sized(LengthValue::Auto, px(10.))
+    };
+    let float = BoxStyle {
+        float: FloatSide::Left,
+        ..sized(px(20.), px(40.))
+    };
+    let below = BoxStyle {
+        margin: [px(6.), px(0.), px(0.), px(0.)],
+        ..style(Display::Block)
+    };
+    let (normal, center) = (AlignContent::Normal, AlignContent::Center);
+    for (from, to, beside, inside) in [
+        (normal, center, float, vec![]),
+        (
+            center,
+            normal,
+            style(Display::Block),
+            vec![node(below, vec![])],
+        ),
+    ] {
+        let boxes = vec![node(beside, vec![]), node(aligned(from), inside)];
+        let tree = node(wide_column(100.), vec![block(boxes)]);
+        assert_fresh(tree, &[Edit::Style(3, aligned(to))]);
+    }
+}
+
 /// The outer block keeps an answer at each width it was laid out at.
 #[test]
 fn a_contained_edit_shows_at_a_width_from_before() {

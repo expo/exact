@@ -585,6 +585,17 @@ impl SourceMap {
                 format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS or macOS."),
             ));
         }
+        if let Some((span, name)) = sites.transform.as_ref().filter(|_| target != "web") {
+            let drawn = match name {
+                Some(name) => format!("`{name}()` in `transform`"),
+                None => "this `transform` list".into(),
+            };
+            errors.push(refusal(
+                "lower-attr-tag",
+                *span,
+                format!("{drawn} is drawn on the web only. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name, or target web."),
+            ));
+        }
         if let Some(span) = sites.backdrop {
             errors.push(refusal(
                 "lower-attr-tag",

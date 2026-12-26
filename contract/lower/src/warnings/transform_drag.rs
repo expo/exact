@@ -187,7 +187,9 @@ impl StaticStyle {
         if !defaults_known {
             this.unknown = StyleMask::ALL;
         }
-        let boxed = crate::box_transform::lower(tag, false, rows).ok().flatten();
+        let boxed = crate::box_transform::lower(tag, false, rows, false)
+            .ok()
+            .flatten();
         let attrs = boxed.as_deref().unwrap_or(rows);
         for attr in attrs {
             if contract_syntax::state::state_of(&attr.name).is_some() {
@@ -272,6 +274,11 @@ impl StaticStyle {
         }
         if self.known(StyleId::Rotate) && s.rotate != 0.0 {
             out.push("has rotation; write `rotate=0` and put the rotation on a child outside the handle's path".into());
+        }
+        if self.known(StyleId::Transform) && !s.transform.0.is_empty() {
+            out.push(
+                "has a `transform` list; put the list on a child outside the handle's path".into(),
+            );
         }
         if self.known(StyleId::Scale)
             && (s.scale.x <= 0.0

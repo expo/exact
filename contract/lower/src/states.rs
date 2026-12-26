@@ -87,7 +87,7 @@ pub(crate) fn active_target(row: &str) -> Option<tags::AttrTarget> {
 pub const PRESS_OPACITY_TO: &str = "-exact-press-opacity-to";
 
 /// The four sides' colour rows, top, right, bottom, left.
-const SIDES: [&str; 4] = [
+pub(crate) const SIDES: [&str; 4] = [
     "border-top-color",
     "border-right-color",
     "border-bottom-color",

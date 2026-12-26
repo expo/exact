@@ -1,28 +1,12 @@
 //! The documents of each `iframe`, for a window that shows them in web views (LLP 1271.009).
-use super::{editor_node, Host};
+pub use super::asks::Ask;
+use super::Host;
 use crate::{keys::parse_chord, Calls, Http, Rect};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use exact_core_plan::{node_bindings, vocab::PropId, BindingKey, FRAME_EVENTS};
 use exact_plan::{EventKind, NodesId};
 use exact_scene::{Kind, Target};
 use std::{collections::HashMap, sync::Arc};
-
-/// What an action asks of an `iframe`.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Ask {
-    /// Give its document a text.
-    Post(String),
-    /// Load it again. `whole` leaves out what the browser has kept.
-    Reload { whole: bool },
-    /// Go to this address.
-    Navigate(String),
-    /// Go so many pages forward in its history, or back.
-    Traverse(i32),
-    /// Stop the page that is on its way.
-    Stop,
-    /// Go to an address that no web page has.
-    Refused,
-}
 
 /// What a page of the web did, for the action of the `event`.
 #[derive(Clone, Debug, PartialEq)]
@@ -179,15 +163,6 @@ impl<
     pub fn web_page(&self, page: &Page) -> bool {
         let plan = self.engine.plan();
         exact_core_link::reader::web_page(plan, &plan.node(NodesId(page.declaration - 1)))
-    }
-
-    /// What actions asked since the last call, in order, each with the one `iframe` that has
-    /// the `id`. The others have nowhere to go.
-    pub fn take_asks(&mut self) -> Vec<(u32, Ask)> {
-        let asks = std::mem::take(&mut self.asks).into_iter();
-        let companion = &self.companion;
-        let sent = asks.filter_map(|(id, ask)| Some((editor_node(companion, &id)?, ask)));
-        sent.collect()
     }
 
     /// Add each `iframe` shown to the stops of the page.

@@ -8,14 +8,22 @@ use std::rc::Rc;
 mod baseline_rows;
 #[path = "edited_and_fresh/contained_edits.rs"]
 mod contained_edits;
+#[path = "edited_and_fresh/declined.rs"]
+mod declined;
 #[path = "edited_and_fresh/edges.rs"]
 mod edges;
 #[path = "edited_and_fresh/grid_tracks.rs"]
 mod grid_tracks;
 #[path = "edited_and_fresh/images.rs"]
 mod images;
+#[path = "edited_and_fresh/least_sizes.rs"]
+mod least_sizes;
 #[path = "edited_and_fresh/long_lists.rs"]
 mod long_lists;
+#[path = "edited_and_fresh/order.rs"]
+mod order;
+#[path = "edited_and_fresh/random.rs"]
+mod random;
 #[path = "edited_and_fresh/records.rs"]
 mod records;
 #[path = "edited_and_fresh/scene.rs"]
@@ -71,6 +79,9 @@ impl MeasureLeaf for Words {
     }
     fn text_can_overflow(&self) -> bool {
         true
+    }
+    fn baseline_stays_in_box(&self) -> bool {
+        false
     }
     fn unwrapped_text(&self) -> Result<Option<[LayoutUnit; 3]>, LeafFailure> {
         Ok((self.0 < 0).then(|| [units(-40 * self.0), units(16), units(12)]))

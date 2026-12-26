@@ -39,7 +39,7 @@ pub(super) struct Control {
     pub choices: Option<std::sync::Arc<exact_core_engine::forms::Choices>>,
     #[cfg(feature = "transfers")]
     pub transfer: Option<Box<drag::Site>>,
-    #[cfg(feature = "reader-trial")]
+    #[cfg(feature = "reader")]
     pub document: Option<Box<reader::Packet>>,
     #[cfg(feature = "showcase")]
     pub region: Option<Box<regions::Packet>>,
@@ -128,9 +128,11 @@ pub(super) struct Frame {
     pub epoch: u64,
     #[cfg(feature = "tray")]
     pub status: Vec<tray::Item>,
-    /// Show or hide the window. Such a frame carries nothing else.
+    /// Such a frame carries nothing else.
     #[cfg(feature = "tray")]
-    pub asked: Option<bool>,
+    pub asked: Option<tray::Ask>,
+    #[cfg(feature = "reader")]
+    pub asks: Vec<(u32, crate::host::asks::Ask)>,
     pub title: Option<String>,
     pub url: String,
     pub live: Vec<(Target, bool, String)>,
@@ -228,7 +230,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     let drain_on_close = drain_on_close || settings.is_some();
     let read_only = settings.is_some_and(|s| !s.writable());
     let mut live = LiveRegions::default();
-    let images = images.into();
+    #[cfg_attr(not(feature = "reader"), allow(unused_mut))]
+    let mut images = images.into();
+    #[cfg(feature = "reader")]
+    let installed = reader::Documents::installed(host.surface().engine.plan(), &mut images.inputs);
     let symbols = vector::symbols(&images.inputs)?;
     let mut cache = raster::Cache::new(images, input);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
@@ -259,6 +264,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut last_positions = None;
         let mut resume_input = false;
         let mut queued = std::collections::VecDeque::new();
+        #[cfg(feature = "reader")]
+        let mut asks = Vec::new();
         let mut hold = None;
         let mut edit = 0;
         let mut previous = None;
@@ -306,7 +313,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 host.report(port);
             }
             #[cfg(feature = "tray")]
-            if let asked @ Some(_) = host.take_window() {
+            while let asked @ Some(_) = host.take_ask() {
                 let _ = frames.unbounded_send(Ok(Frame {
                     asked,
                     ..Default::default()
@@ -400,6 +407,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     continue;
                 }
             }
+            #[cfg(feature = "reader")]
+            {
+                asks.extend(host.take_asks());
+                changed |= !asks.is_empty();
+            }
             let surface = host.surface();
             let scope = (
                 surface.nav.visit,
@@ -445,11 +457,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     .map(|(r, v)| (r.as_slice(), v.as_slice()))
                     .unwrap_or_default();
                 // One item stands for the app, whatever its number of windows.
+                #[cfg(all(feature = "tray", feature = "commands"))]
+                let first = port.as_ref().is_none_or(windows::Port::first);
+                #[cfg(all(feature = "tray", not(feature = "commands")))]
+                let first = true;
                 #[cfg(feature = "tray")]
-                let statuses = match &port {
-                    Some(port) if port.first() => host.statuses(),
-                    _ => &[],
-                };
+                let statuses = if first { host.statuses() } else { &[] };
                 #[cfg(feature = "tray")]
                 cache.icons(statuses.iter().flat_map(|s| tray::pictures(scene, s)));
                 let (photos, sizes) = {
@@ -519,8 +532,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                             .map_or(&[], |w| w.layout.panes.as_slice()),
                         #[cfg(feature = "showcase")]
                         registry: host.provider().regions(),
-                        #[cfg(feature = "reader-trial")]
-                        documents: host.provider().documents(),
+                        #[cfg(feature = "reader")]
+                        documents: host.provider().documents().or(installed.as_ref()),
                         drawings,
                         photos,
                         images: rows,
@@ -561,6 +574,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     } else {
                         Default::default()
                     },
+                    #[cfg(feature = "reader")]
+                    asks: std::mem::take(&mut asks),
                     parts,
                     folded: disclosure::folded(scene),
                     url: surface.engine.url(),
@@ -694,9 +709,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 Action::Wake => {
                     host.settle()?;
-                    #[cfg(feature = "reader-trial")]
+                    #[cfg(feature = "reader")]
                     {
-                        changed |= host.provider().documents().is_some();
+                        changed |= installed.is_some() || host.provider().documents().is_some();
                     }
                     #[cfg(feature = "transfers")]
                     {
@@ -775,7 +790,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 continue;
             }
-            #[cfg(feature = "reader-trial")]
+            #[cfg(feature = "reader")]
             if let Action::Approve(grant, answer) = action {
                 let _ = answer.send(grant.current(&surface, active));
                 continue;
@@ -816,9 +831,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             match &action {
                 #[cfg(feature = "world-trial")]
                 Action::Canvas(event) if event.current(receipt.canvas) => {}
-                #[cfg(feature = "reader-trial")]
+                #[cfg(feature = "reader")]
                 Action::Measured(value) if value.grant.current(&surface, active) => {}
-                #[cfg(feature = "guest-trial")]
+                #[cfg(feature = "reader")]
                 Action::Message(value) if value.current(&surface, active) => {}
                 #[cfg(feature = "providers")]
                 Action::Child(t, message)
@@ -938,9 +953,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 _ => continue,
             }
-            #[cfg(feature = "reader-trial")]
+            #[cfg(feature = "reader")]
             {
-                changed |= host.provider().documents().is_some();
+                changed |= installed.is_some() || host.provider().documents().is_some();
             }
             activated = action.activates();
             host.input(action)?;

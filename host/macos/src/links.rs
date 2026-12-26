@@ -267,8 +267,10 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
 }
 "#] else "@inline(__always) func macFieldSettled(_ host: SessionView, _ node: ExactSceneNode) -> Bool { true }\n");
     }
+    swift_sources!(swift; selected.selection_actions || selected.archive_plan.text_ranges => [
+        include_str!("../../../apple/scene/ActionButtons.swift")
+    ]);
     swift_sources!(swift; selected.selection_actions => [
-        include_str!("../../../apple/scene/ActionButtons.swift"),
         include_str!("../swift/SelectionActions.swift")
     ]);
     crate::links_desktop::emit_selection(selected, &mut swift);
@@ -469,11 +471,18 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
                 selected.archive_plan.geometry_observers && !selected.worker_engine,
                 ", acceptRun: kind == EXACT_GEOMETRY_RESIZE || kind == EXACT_GEOMETRY_INTERSECT",
             );
-            // A reveal keeps its answer until the engine takes it.
-            let taken = optional(
-                selected.archive_plan.reveal_results,
-                " && (queued || kind != SceneNativeEvent.revealend.rawValue)",
-            );
+            // The host keeps an answer to the engine until it takes it.
+            let plan = &selected.archive_plan;
+            let answers = [
+                (plan.reveal_results, "revealend"),
+                (plan.text_ranges, "rangecommit"),
+            ];
+            let taken = answers.into_iter().filter(|(linked, _)| *linked);
+            let taken = taken
+                .map(|(_, kind)| {
+                    format!(" && (queued || kind != SceneNativeEvent.{kind}.rawValue)")
+                })
+                .collect::<String>();
             swift.push_str(&format!(
                 r#"func postAppNativeEventWithRequest(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ request: UInt64, _ value: String, _ snapshot: Snapshot, requireRun: Bool = false) -> Bool {{
   postShownInput(session, target, snapshot, requireRun: requireRun{key}{accept}) {{ t, authority, queued in

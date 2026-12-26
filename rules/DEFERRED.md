@@ -170,10 +170,10 @@ than the beta still needs that reason answered.
 
 - **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit and on the web with MapLibre GL JS. Markers can show pictures of the app and give way to each other. MapKit offers its map types. The owner also released bottom camera padding for MapKit and both web maps.
 
-- **Web workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
+- **Workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
   granted a narrow beta waiver on 2026-12-19 pending owner ratification.
-  With `web_routes.reserved_literals`, two capture patterns may overlap in a
-  table of plain literals and untyped captures. The earlier row must hold
+  On every host, two capture patterns may overlap in a table of plain
+  literals and untyped captures. The earlier row must hold
   the literal at the first literal versus capture position. It owns the
   shared URLs. Redirects and static pages remain excluded.
 
@@ -239,10 +239,12 @@ than the beta still needs that reason answered.
   LLP 1266.003 D2). Granted on 2026-12-19 under the owner's delegation,
   pending ratification before shipment. The modules and Apple builders
   admit the paired grants for the port of a shipped track recorder under
-  When In Use authorization. Always access, background starts and relaunch
-  remain deferred. Recording on a locked physical iPhone is unverified.
-  Withhold the support announcement until D7 passes and revert the waiver
-  at beta exit if that evidence is missing.
+  When In Use authorization. The owner waiver of 2026-12-23 releases
+  relaunch: a provider granted `app.launch` may rejoin a recording that
+  the user started. Always access and background starts remain deferred.
+  Recording on a locked physical iPhone is unverified. Withhold the
+  support announcement until D7 passes and revert the waiver at beta
+  exit if that evidence is missing.
 
 - **Web sign-out continuation** (LLP 1172.009 E5). The panel granted a
   beta waiver under the owner's delegation on 2026-12-20, pending
@@ -264,17 +266,12 @@ than the beta still needs that reason answered.
   content units, translucent masks, repeated gradients and focal points
   remain outside this subset.
 
-- **Computed one-shot delays** (LLP 1172.013 E11, LLP 1217.000 D4).
-  The 2026-12-18 beta waiver covers `after(expr, action)` on a task with
-  `when` or `key=` for the C1 client’s reconnect backoff. Native and static
-  web sessions read the delay once per arm. Mount tasks, repeating intervals
-  and scheduling options keep their literal rules.
-
 - **Mutation failure handlers** (LLP 1217.000 D4, LLP 1172.013 E11), granted 2026-12-18 under the owner's delegation, pending ratification.
-  The waiver covers `on failed(e)` on mutations. Answers keep `then`.
+  The waiver covers `on failed(e)` on mutations.
   The owner waiver of 2026-12-23 also releases `key=` on parallel sends,
-  `pending(m, key)`, the optional second parameter in `on failed(e, key)` and
-  `then` on parallel mutations, whose action takes the reply and that key.
+  `pending(m, key)`, the optional second parameter in `on failed(e, key)`, the
+  answer as a parameter of the `then` action, and `then` on parallel mutations,
+  whose action takes the reply and that key.
   Cancellation arms and sending the same mutation from its handler remain deferred.
 
 - **Standalone calendar labels** (LLP 1172.011 E1). The owner waiver of

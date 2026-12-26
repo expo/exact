@@ -541,6 +541,7 @@ pub fn project_webmcp(manifest: &AgentManifest) -> Vec<Value> {
                     "outputSchema": t.output_schema,
                     "annotations": {
                         "readOnlyHint": t.annotations.read_only_hint,
+                        "destructiveHint": t.consequence == "destroys",
                         "consequentialHint": t.annotations.consequential_hint,
                         "untrustedContentHint": t.annotations.untrusted_content_hint,
                     },

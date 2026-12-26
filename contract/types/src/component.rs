@@ -1030,7 +1030,7 @@ fn refine_element_handlers(
                     let fits = ct.actions[ai].len() == n
                         && match &ct.actions[ai][n - 1] {
                             Ty::Unknown => true,
-                            Ty::Record(r) => r == record,
+                            Ty::Record(r) => crate::event_hands(event, r),
                             _ => false,
                         };
                     if fits
@@ -1044,7 +1044,11 @@ fn refine_element_handlers(
                         );
                     }
                     if fits {
-                        payload.push(Ty::Record(record.into()));
+                        let last = &ct.actions[ai][n - 1];
+                        payload.push(match last {
+                            Ty::Unknown => Ty::Record(record.into()),
+                            _ => last.clone(),
+                        });
                     }
                 }
                 let counted = args.len() + payload.len() == ct.actions[ai].len();

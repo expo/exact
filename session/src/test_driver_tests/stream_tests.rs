@@ -586,6 +586,48 @@ test "A test after it":
     assert!(failed[1].1.is_empty(), "{failed:?}");
 }
 
+#[test]
+fn streams_whose_open_actions_open_each_other_fail_the_test() {
+    let dir = meter(
+        r#"type Message = { text: string }
+source left() -> Message:
+  url "https://chat.example/left"
+source right() -> Message:
+  url "https://chat.example/right"
+component Meter:
+  state other = false
+  resource one = left() when !other as shape Message else empty()
+  resource two = right() when other as shape Message else empty()
+  action opened:
+    other = !other
+  action received:
+    other = other
+  view:
+    text `${one.text} ${two.text}`
+"#,
+    );
+    let app = &dir.0;
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"test.meter","name":"Meter"},"packages":["local/meter"],
+        "event_streams":{"one":{"on_open":"opened","on_event":"received"},
+        "two":{"on_open":"opened","on_event":"received"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.test.contract"),
+        r#"test "Each opens the other":
+  answer events "one" with []
+  answer events "two" with []
+  clock +1
+"#,
+    )
+    .unwrap();
+    let failed = failures(&exact_test(app, "app.test.contract"));
+    let limit = "Streams started more than 1000 times";
+    assert!(failed[0].1[0].contains(limit), "{failed:?}");
+}
+
 /// `share` cannot be computed once `ratio` is zero, so a callback that writes zero refuses.
 const REFUSING: &str = r#"type Message = { text: string }
 source chat() -> Message:

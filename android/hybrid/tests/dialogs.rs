@@ -21,6 +21,10 @@ mod prompts;
 #[path = "dialogs/menus.rs"]
 mod menus;
 
+#[cfg(all(exact_native, exact_dialogs, exact_android_canvas))]
+#[path = "dialogs/popover_stack.rs"]
+mod popover_stack;
+
 #[cfg(not(exact_dialogs))]
 #[path = "dialogs/unlinked.rs"]
 mod unlinked;
