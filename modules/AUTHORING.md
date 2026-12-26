@@ -90,6 +90,7 @@ Then read the part you need:
 
 - [Use one module in several apps](#use-one-module-in-several-apps): link a shared folder from each app.
 - [Install a device module](#install-a-device-module): the ready-made camera, scanner, storage and other modules.
+- [Put readings above a sentence](#put-readings-above-a-sentence): furigana over selectable text on the web.
 - [Port a label scanner](#port-a-label-scanner): read text in a photo on the device.
 - [Keep files between launches](#keep-files-between-launches): durable, cached and account files.
 - [Send a batch to Supabase on Android](#send-a-batch-to-supabase-on-android).
@@ -434,6 +435,59 @@ Android engines speak without reporting a usable range. On the web,
 canceling this module’s active utterance clears the window’s speech
 queue. Calling `cancelSpeech()` while the module is idle leaves the
 queue alone.
+
+## Put readings above a sentence
+
+Run `exact module install reading-text` for a sentence with furigana or
+pinyin on the web. The view lays out each reading above its run with the
+browser's [`ruby`](https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-ruby-element)
+element. The sentence wraps and stays one selectable text. A copy leaves
+the readings out.
+
+```contract
+use { reading-text, ReadingRun, ReadingSpan } from "local/reading-text"
+
+component App:
+  state shown: string[] = []
+  state picked = "Tap 東 or 京"
+  derive sentence = [
+    ReadingRun(id="tomorrow", base="明日", reading=some("あした"), spans=[]),
+    ReadingRun(id="topic", base="は", reading=none, spans=[]),
+    ReadingRun(id="tokyo", base="東京", reading=some("とうきょう"), spans=[
+      ReadingSpan(id="east", start=0, end=1),
+      ReadingSpan(id="capital", start=1, end=2),
+    ]),
+    ReadingRun(id="rest", base="に行きます。", reading=none, spans=[]),
+  ]
+  action reveal:
+    shown = ["tomorrow", "tokyo"]
+  action openPart(id: string):
+    picked = id
+  view:
+    column:
+      reading-text runs=sentence revealed=shown scale=0.45 activated=openPart width="100%" min-height=1
+      button "Show readings" press=reveal
+      text picked
+```
+
+- `revealed` lists the IDs of the runs whose reading is visible. A hidden
+  reading keeps its space, so the lines, the selection and the scroll
+  position stay in place when it appears. Assistive technology does not
+  read it.
+- `scale` is the size of a reading relative to its base, above 0 and up
+  to 1. The default is 0.5.
+- `spans` marks the parts of a base that a person can press. `start` and
+  `end` count UTF-16 code units from the start of the base. A span covers
+  whole characters and overlaps no other. A click, a tap, Enter or Space
+  sends its ID to `activated`. A drag or a long press selects text.
+
+Split a word where its reading ends. For 食べる, put 食 with the reading
+た in one run and べる in the next. A change to `runs` replaces the text
+and clears a selection in it.
+
+The [example](schema/src/local/install/reading-text/sentence.contract)
+also hides the readings again. On the other hosts `exact check` refuses
+the view. Show the sentence in a `text` there.
 
 ## Port a label scanner
 
