@@ -761,6 +761,7 @@ component Queue:
 - Put the card in a `column`, a `scroll` or another box whose children go down the page. In a `row` or a grid, `exact check` warns that `delete` does nothing.
 - A `width` or `height` of the card includes its padding, as with `box-sizing="border-box"`.
 - `disabled=true` beside `delete` turns only Delete off.
+- The swipe clips the card. Its own `box-shadow` still shows, but the outer shadow of a state such as `:hover` does not.
 
 ### Lay out a row's title and value
 
