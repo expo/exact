@@ -684,11 +684,15 @@ component App:
                 "style.background_image",
                 "style.field_sizing",
                 "style.layout_transition",
-                "style.rotate",
-                "style.rotate_axis",
             ] {
                 assert!(expected.remove(key), "{key}");
                 assert!(lookup(key).is_none(), "{key}");
+            }
+            // A GTK window turns a box, and the portable preview does not.
+            for key in ["style.rotate", "style.rotate_axis"] {
+                let turns = host == AdmissionHost::Gtk;
+                assert_eq!(lookup(key).is_some(), turns, "{key}");
+                assert!(turns || expected.remove(key), "{key}");
             }
         } else {
             assert!(matches!(

@@ -990,7 +990,7 @@ fn refine_element_handlers(
                 }
                 let event = contract_syntax::typed_event(&a.name, payload_control);
                 let mut payload = match a.name.as_str() {
-                    "navigate" if event == "framenavigate" => vec![],
+                    _ if matches!(event, "framenavigate" | "framemessage") => vec![],
                     "change" | "input" if bound_type => vec![],
                     "change" | "input" if checkbox => vec![Ty::Bool],
                     "change" | "input" if range => vec![Ty::Number],

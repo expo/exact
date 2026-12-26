@@ -533,6 +533,11 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("rowspan", "view", "rowspan=2"),
         ("scope", "view", "scope=\"col\""),
         ("partition", "view", "partition=\"persist:work\""),
+        (
+            "messageOrigins",
+            "view",
+            r#"messageOrigins="https://pay.example.com""#,
+        ),
         ("zoom", "view", "zoom=1.5"),
         ("currententrychange", "view", "currententrychange=done"),
         ("navigatesuccess", "view", "navigatesuccess=done"),

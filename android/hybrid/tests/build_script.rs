@@ -230,6 +230,63 @@ world_game=plant-life
 
 #[cfg(unix)]
 #[test]
+fn app_modules_compile_each_route_once_and_name_only_jars_that_exist() {
+    let script = include_str!("../build.sh");
+    let part = |from: &str, to: &str| {
+        let part = &script[script.find(from).expect(from)..];
+        &part[..part.find(to).expect(to) + to.len()]
+    };
+    let host = part(
+        "if [ -f \"$nv_stage/src/ExactProtocol.kt\" ]; then\n    if",
+        "\nfi\n",
+    );
+    let modules = part(
+        "    if [ \"$has_native_views$has_local_calls$has_frame_tabs\" != \"000\" ]; then",
+        "\n    fi\n",
+    );
+    let probe = format!(
+        r#"set -eu
+root=/checkout
+android_jar=android.jar
+kotlin_stdlib=stdlib.jar
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+nv_stage="$stage/nv"
+mkdir -p "$nv_stage/src"
+touch "$nv_stage/src/ExactProtocol.kt" "$nv_stage/src/release.kt"
+compile_kotlin() {{ printf '%s\n' "$@" >> "$stage/compiled"; }}
+for used in 000 001 010 011 100 101 110 111; do
+    has_native_views=${{used%??}}
+    has_local_calls=${{used#?}}
+    has_local_calls=${{has_local_calls%?}}
+    has_frame_tabs=${{used#??}}
+    : > "$stage/compiled"
+    set --
+{host}
+    printf '%s\n' "$@" >> "$stage/compiled"
+{modules}
+    if [ "$(grep -cxF "$nv_stage/src/ExactProtocol.kt" "$stage/compiled")" != 1 ] ||
+        grep -q exact-native-api.jar "$stage/compiled"; then
+        echo "views, calls, tabs $used:" >&2
+        cat "$stage/compiled" >&2
+        exit 1
+    fi
+done
+"#
+    );
+    let out = std::process::Command::new("/bin/sh")
+        .args(["-c", &probe])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
     use std::process::Command;
 

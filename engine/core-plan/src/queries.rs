@@ -24,7 +24,10 @@ pub const FRAME_EVENTS: [EventKind; 5] = [
 pub fn frame_command(name: &str, arity: usize) -> bool {
     matches!(
         (name, arity),
-        ("navigate" | "traverseHistory" | "reload", 2) | ("stopLoading", 1)
+        (
+            "navigate" | "traverseHistory" | "reload" | "replyMessage",
+            2
+        ) | ("stopLoading", 1)
     )
 }
 

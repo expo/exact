@@ -105,6 +105,7 @@
 -dontwarn android.net.http.**
 -dontwarn kotlin.**
 -dontwarn org.jetbrains.**
+-dontwarn org.jspecify.annotations.**
 -dontobfuscate
 -keep class dev.exact.shell.ExactWorldSurface {
     private static native <methods>;

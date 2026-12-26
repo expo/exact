@@ -407,8 +407,9 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     let has_local = packages.values().any(|id| id.starts_with("local/"));
     let has_account = plan.account_call().is_some();
     let folds = needs_window_extensions(plan);
+    let tabs = webkit::used(plan);
     let needs_activity = orientation.is_some() || open_url.is_some() || folds;
-    if !has_account && !has_views && !has_local && routes.is_empty() && !needs_activity {
+    if !has_account && !has_views && !has_local && routes.is_empty() && !needs_activity && !tabs {
         return Ok((0, min_sdk));
     }
     let root = app.canonicalize().map_err(|e| e.to_string())?;
@@ -666,6 +667,9 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
         // After the app's modules, so that none of them uses what only this package approves.
         push::link(&mut libraries, dir, min_sdk)?;
     }
+    if tabs {
+        webkit::link(&mut libraries, dir, min_sdk)?;
+    }
     let playback =
         exact_core_link::android_background_playback(plan, config["audio_session"].as_str())?;
     let (mut contributions, package) = libraries.publish(dir, permissions, playback)?;
@@ -891,6 +895,7 @@ pub(crate) mod library;
 pub(crate) mod protocol;
 pub(crate) mod push;
 pub(crate) mod resources;
+mod webkit;
 
 #[cfg(test)]
 mod sdk_tests;

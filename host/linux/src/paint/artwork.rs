@@ -87,9 +87,6 @@ fn platform(palette: Palette, role: u32) -> Option<u32> {
     palette.role(exact_scene::ColourRole::of(role)?)
 }
 
-/// The space between a button's symbol and its caption.
-const GAP: i32 = 6;
-
 /// Draw the symbol of a native button, whose layout has no box for it. The
 /// result is the part of the button that its caption is centred in.
 #[allow(clippy::too_many_arguments)]
@@ -106,37 +103,49 @@ pub(super) fn icon<const HARDWARE: bool>(
 ) -> Option<Rect> {
     let artwork: &Artwork = view.artwork.filter(|all| !all.symbols.is_empty())?;
     let mut stack = vec![button];
-    // A symbol after the caption's text is drawn after it.
-    let mut last = false;
-    let (id, side) = loop {
+    let mut after_text = false;
+    let (id, symbol) = loop {
         let id = stack.pop()?;
         if let Some(symbol) = artwork.symbols.get(&id) {
-            break (id, pixel(symbol.side));
+            break (id, symbol);
         }
         let item = view.snapshot.item(id)?;
         let words = view.snapshot.row::<Text>(id);
-        last |= words.is_some_and(|(_, text)| !text.trim().is_empty());
+        after_text |= words.is_some_and(|(_, text)| !text.trim().is_empty());
         stack.extend(item.children.iter().rev());
     };
     finish::<HARDWARE>(frame, batch, native);
-    let (before, text) = match caption.is_empty() {
+    let (side, axis) = (pixel(symbol.side), symbol.caption.unwrap_or_default());
+    // What the symbol takes from the caption's part, and the caption's own extent.
+    let (taken, text) = match caption.is_empty() {
         true => (0, 0),
-        false => (
-            side + GAP,
-            pixel(native.caption_width(view, button, caption)),
-        ),
+        false => {
+            let (width, height) = native.caption_size(view, button, caption);
+            let text = if axis.column { height } else { width };
+            (pixel(symbol.side + axis.gap), pixel(text))
+        }
     };
-    let last = last && before > 0;
-    let after = if last { text + before - side } else { 0 };
-    let left = bounds.x + (bounds.w - before.max(side) - text) / 2 + after;
-    let rect = Rect::new(left, bounds.y + (bounds.h - side) / 2, side, side);
+    let flags = view.snapshot.item(button)?.node.flags;
+    let mirrored = !axis.column && flags & flag::LAYOUTRTL != 0;
+    let last = taken > 0 && (after_text ^ mirrored);
+    let start = |room: i32| {
+        let after = if last { text + taken - side } else { 0 };
+        (room - taken.max(side) - text) / 2 + after
+    };
+    let (mut rect, mut rest) = (Rect::new(0, 0, side, side), bounds);
+    let before = if last { 0 } else { taken };
+    if axis.column {
+        rect.x = bounds.x + (bounds.w - side) / 2;
+        rect.y = bounds.y + start(bounds.h);
+        rest.y += before;
+        rest.h -= taken;
+    } else {
+        rect.x = bounds.x + start(bounds.w);
+        rect.y = bounds.y + (bounds.h - side) / 2;
+        rest.x += before;
+        rest.w -= taken;
+    }
     let at = (native.grid(), clip.within(bounds));
     draw(view, frame, id, rect, at, alpha, colours);
-    let start = if last { 0 } else { before };
-    Some(Rect::new(
-        bounds.x + start,
-        bounds.y,
-        bounds.w - before,
-        bounds.h,
-    ))
+    Some(rest)
 }
