@@ -293,6 +293,7 @@ const FIELD: &[PropId] = {
         Spellcheck,
         Editable,
         Maxlength,
+        Rows,
         Autofocus,
         AccessibilityInvalid,
     ]
@@ -411,6 +412,7 @@ const STANDARD: &[&str] = &[
     "overlay",
     "text-fit",
     "hints",
+    "textarea",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -469,7 +471,7 @@ impl Report<'_> {
         }
     }
 
-    fn node(&mut self, id: NodesId, node: &NodesRow) {
+    fn node(&mut self, id: NodesId, node: &NodesRow, leaf: &dyn Fn(NodesId) -> bool) {
         let site = AdmissionSite::Node(id);
         let Some(kind) = NodeType::from_wire(node.node_type) else {
             return self.refuse("Windows does not know this element.".into(), Some(site));
@@ -529,18 +531,9 @@ impl Report<'_> {
         let tip = self.tips.contains(&id);
         for index in node.bindings.iter() {
             let binding = self.plan.binding(index);
-            // The painter shows a field's text on one line.
-            if kind == NodeType::TextInput
-                && (binding.kind, binding.id) == (BindingKind::Prop, PropId::SemanticTag as u16)
-            {
-                let tags = exact_core_plan::literal_values(self.plan, &binding);
-                if tags.is_none_or(|all| all.iter().any(|v| v.as_str() == Some("textarea"))) {
-                    self.refuse("Windows does not show `textarea` yet.".into(), Some(site));
-                }
-            }
             let site = AdmissionSite::NodeBinding(id, index);
             if binding.kind == BindingKind::Style && binding.id == StyleId::Fit as u16 {
-                if !exact_core_plan::shrinks_one_line(self.plan, id, &binding) {
+                if !exact_core_plan::shrinks_one_line(self.plan, id, &binding, leaf) {
                     self.refuse(FIT.into(), Some(site));
                 }
                 continue;
@@ -800,8 +793,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         hints,
     };
     let status = plan_uses_menu_placement(plan, "status");
+    let leaf = exact_core_plan::leaf_test(plan);
     for (index, node) in plan.nodes.iter().enumerate() {
-        report.node(NodesId(index as u32), &node);
+        report.node(NodesId(index as u32), &node, &leaf);
     }
     for id in exact_core_plan::select_mounts(plan).collect::<BTreeSet<_>>() {
         report.refuse(

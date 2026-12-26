@@ -153,6 +153,19 @@ pub(crate) fn writes_again(plan: &Plan) -> bool {
     })
 }
 
+/// Whether an action refreshes after a write or another refresh. The resource script takes one
+/// of them, so the page needs turns.
+pub(crate) fn refreshes_after(plan: &Plan) -> bool {
+    crate::regions::emitted_handlers(plan).any(|id| {
+        let code = plan.code(plan.action(plan.handler(id).action).body);
+        exact_plan::bytecode::instructions(code)
+            .flatten()
+            .filter(|op| matches!(op.op, Opcode::StoreSlot | Opcode::Refresh))
+            .skip(1)
+            .any(|op| op.op == Opcode::Refresh)
+    })
+}
+
 fn record_binding(plan: &Plan, node: u32, prop: PropId, census: &mut crate::census::Census) {
     for id in plan.node(NodesId(node)).bindings.iter() {
         let binding = plan.binding(id);
@@ -284,7 +297,7 @@ impl Active {
         let prop = prop.ok_or("active binding needs the script with turns")?;
         reject_if(
             prop == PropId::ImageSource
-                && crate::projection::props::artwork::reaches(plan, binding.expr),
+                && crate::projection::props::artwork::drawn(plan, node, &body.value),
             "a changing symbol needs the script with turns",
         )?;
         self.keep(plan, &slots)?;

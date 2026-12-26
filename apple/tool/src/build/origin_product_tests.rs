@@ -69,16 +69,19 @@ fn origin_archives_have_distinct_directories_under_a_shared_target() {
 #[test]
 fn origin_archive_matches_the_swift_readers() {
     let out = tempfile::tempdir().unwrap();
-    for (press_detail, context_events, background_layers) in [
-        (false, false, false),
-        (true, false, false),
-        (false, true, false),
-        (false, false, true),
+    for (press_detail, context_events, background_layers, popover) in [
+        (false, false, false, false),
+        (true, false, false, false),
+        (false, true, false, false),
+        (false, false, true, false),
+        (true, false, false, true),
     ] {
         let mut hooks = swift_hooks::SwiftHooks {
             press_detail,
             context_events,
             background_layers,
+            popover_side: popover,
+            popover_anchor: popover,
             ..Default::default()
         };
         let mut swift = String::new();
@@ -126,6 +129,10 @@ fn origin_archive_matches_the_swift_readers() {
             ("-context", context_events),
             ("exact_background_layers", background_layers),
             ("-background-layers", background_layers),
+            ("exact_popover_side", popover),
+            ("-popover-side", popover),
+            ("exact_popover_anchor", popover),
+            ("-popover-anchor", popover),
             ("exact_native", native),
             ("exact_typography", native),
         ] {
@@ -1127,6 +1134,8 @@ fn list_selection_follows_the_binding_on_both_apple_hosts() {
                 ..Default::default()
             });
             assert_eq!(flags.contains(&"exact_list_selection"), list_selection);
+            // Without this choice the engine keeps every resolver, also that of `aria-actions`.
+            assert!(!flags.contains(&"exact_core_product"));
         }
     }
 }
