@@ -357,7 +357,3 @@ extension MacGlyphTextView: MacReadingText {
     return { self.document.selectionRects(for: index..<(index + 1)).first?.minY }
   }
 }
-
-// An app with a heading links the concrete overloads.
-@inline(__always) private func headingRole<T>(_ role: T) -> T { role }
-@inline(__always) private func macHeadingLevel<T>(_: @autoclosure () -> T) -> Int? { nil }
