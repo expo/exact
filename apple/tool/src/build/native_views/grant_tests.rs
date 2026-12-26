@@ -179,7 +179,7 @@ fn seeded_cloudkit_signs_its_container_and_the_environment_of_the_signature() {
     }
     for (grants, says) in [
         (vec![], "Add device.cloudkit to app.json grants"),
-        (vec!["device.cloudkit", shared], "two containers"),
+        (vec!["device.cloudkit", shared], "keep one line"),
         (vec!["device.cloudkit purpose.sync"], "iCloud.<name>"),
     ] {
         let error = build(&grants).err().unwrap();

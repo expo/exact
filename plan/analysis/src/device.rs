@@ -674,10 +674,10 @@ pub fn cloudkit_container<'a>(
             ));
             continue;
         }
-        if let Some(first) = found.replace(container).filter(|first| *first != container) {
+        if let Some(first) = found.replace(container) {
             let name = |c: Option<&'a str>| c.unwrap_or("iCloud.<bundle ID>");
             errors.push(format!(
-                "`device.cloudkit` names two containers, `{}` and `{}`: keep one",
+                "`device.cloudkit` is granted twice, for `{}` and `{}`: keep one line",
                 name(first),
                 name(container)
             ));
