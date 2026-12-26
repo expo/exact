@@ -3162,6 +3162,7 @@ dependencies = [
  "image",
  "libloading",
  "memmap2",
+ "pango",
  "pangocairo",
  "png",
  "qrcodegen",

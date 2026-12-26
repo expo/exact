@@ -1,7 +1,8 @@
 //! Draw one control on whole device pixels: its box, its picture and its text.
 use super::*;
+use crate::shaped::px;
+pub(super) use crate::shaped::Caption;
 use cairo::{Context as Canvas, FillRule, ImageSurface};
-use pangocairo::functions::show_layout_line;
 
 const SCALE: f64 = pango::SCALE as f64;
 
@@ -271,20 +272,6 @@ impl Face {
     }
 }
 
-/// Text broken into lines at the width the worker measured it with.
-pub(super) struct Caption {
-    pub layout: pango::Layout,
-    lines: Vec<(pango::LayoutLine, f64, f64)>,
-    /// Where the lines begin within the control, in layout pixels.
-    pub origin: (i32, i32),
-    /// Everything the glyphs can touch, from the control's corner.
-    pub ink: Rect,
-}
-
-fn px(units: i32) -> f64 {
-    f64::from(units) / SCALE
-}
-
 impl Caption {
     pub fn new(context: &pango::Context, c: &Control, row: f32) -> Self {
         let layout = pango::Layout::new(context);
@@ -293,57 +280,8 @@ impl Caption {
         let edges = c.inner.as_ref().map_or([0.; 4], |i| i.text);
         let span = (c.span - edges[1] - edges[3]).max(1.);
         let (align, face) = text::fit(&layout, c, span);
-        let span = f64::from(span);
-        let height = layout.pixel_size().1;
-        // A single line without its own height sits in the middle of the
-        // row the worker gave it.
-        let slack = if face.line_height.is_none() && layout.line_count() <= 1 {
-            let least = (1.5 * face.size).ceil().min(row) as i32;
-            let room = c.rect.h - (edges[0] + edges[2]).round() as i32;
-            (least.min(room) - height).max(0) / 2
-        } else {
-            0
-        };
-        let origin = (edges[3].round() as i32, edges[0].round() as i32 + slack);
-        let mut lines = Vec::with_capacity(layout.line_count() as usize);
-        let mut bounds: Option<Rect> = None;
-        let mut iter = layout.iter();
-        loop {
-            if let Some(line) = iter.line_readonly() {
-                let (ink, logical) = line.extents();
-                let free = span - px(logical.width());
-                let x = (free * f64::from(align)).round() - px(logical.x());
-                let y = px(iter.baseline());
-                let (left, top) = (x + px(ink.x()), y + px(ink.y()));
-                let (right, bottom) = (left + px(ink.width()), top + px(ink.height()));
-                let (l, t) = (left.floor() as i32, top.floor() as i32);
-                let ink = Rect::new(l, t, right.ceil() as i32 - l, bottom.ceil() as i32 - t);
-                bounds = Some(bounds.map_or(ink, |b| damage::span(b, ink)));
-                lines.push((line, x, y));
-            }
-            if !iter.next_line() {
-                break;
-            }
-        }
-        let mut ink = bounds.unwrap_or_default();
-        ink.x += origin.0;
-        ink.y += origin.1;
-        Self {
-            layout,
-            lines,
-            origin,
-            ink,
-        }
-    }
-
-    /// `ctx` draws in layout pixels with the control's corner at `(x, y)`.
-    pub fn draw(&self, ctx: &Canvas, x: i32, y: i32, ink: u32) {
-        color(ctx, ink);
-        let (x, y) = (f64::from(x + self.origin.0), f64::from(y + self.origin.1));
-        for (line, dx, baseline) in &self.lines {
-            ctx.move_to(x + dx, y + baseline);
-            show_layout_line(ctx, line);
-        }
+        let room = c.rect.h - (edges[0] + edges[2]).round() as i32;
+        Self::lay(layout, (align, &face), span, edges, room, row)
     }
 
     /// The byte nearest to a point, measured from the control's corner.

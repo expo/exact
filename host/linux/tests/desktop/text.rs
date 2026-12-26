@@ -1,5 +1,7 @@
 use super::*;
-use exact_scene::text::{Paragraph, ResolvedStyle, TextRun};
+use exact_scene::text::{
+    AxisOffer, Measurement, Paragraph, ResolvedStyle, StyledPlatform, TextRun,
+};
 
 #[test]
 fn seeded_letter_spacing_fits_at_the_reported_width() {

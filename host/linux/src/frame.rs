@@ -40,6 +40,15 @@ impl Rect {
         Self::new(left, top, (right - left).max(0), (bottom - top).max(0))
     }
 
+    /// The smallest rectangle that holds both.
+    #[cfg(any(feature = "wayland-desktop", feature = "frames"))]
+    pub(crate) fn span(self, other: Self) -> Self {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        let right = (self.x + self.w).max(other.x + other.w);
+        let bottom = (self.y + self.h).max(other.y + other.h);
+        Self::new(x, y, right - x, bottom - y)
+    }
+
     pub fn is_empty(self) -> bool {
         self.w <= 0 || self.h <= 0
     }
@@ -542,6 +551,22 @@ impl Frame {
 
     pub(crate) fn clear(&mut self, rect: Rect, radii: Radii, clip: Clip) {
         self.rows(&[(rect, radii)], clip, |_, _, row| row.fill(0));
+    }
+
+    /// Blend premultiplied words, in rows as wide as `rect`, over what `clip` shows.
+    #[cfg(feature = "frames")]
+    pub(crate) fn over(&mut self, rect: Rect, words: &[u32], clip: Clip) {
+        self.rows(&[], clip.within(rect), |x, y, row| {
+            let start = (y - rect.y) * rect.w + x - rect.x;
+            for (pixel, &word) in row.iter_mut().zip(&words[start as usize..]) {
+                let rest = 255 - (word >> 24);
+                let channel = |shift: u32| {
+                    let under = (*pixel >> shift & 255) * rest + 127;
+                    ((word >> shift & 255) + under / 255).min(255) << shift
+                };
+                *pixel = channel(24) | channel(16) | channel(8) | channel(0);
+            }
+        });
     }
 
     fn rows(&mut self, mask: &Mask, clip: Clip, paint: impl Fn(i32, i32, &mut [u32])) {
