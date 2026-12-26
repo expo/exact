@@ -813,3 +813,30 @@ ${inner === tap ? '  action tap:\n    presses = presses + 10\n' : ''}  view:
     expect(await button.textContent()).toBe('2 presses, 2 drags');
   });
 }, 60000);
+
+test('hover gives the box of an inline element in the line under the pointer', async () => {
+  await withPhoto(`component App:
+  state over = ""
+  action hear(inside: bool, e: HoverEvent):
+    over = \`\${inside} \${e.x} \${e.y} \${e.width} \${e.height} \${e.pointerType}\`
+  action tapped:
+    over = "tapped"
+  view:
+    column width=190 gesture="tap(taps=2)" dblclick=tapped:
+      text:
+        text "Run "
+        text "a command that goes on in a second line" border="2px solid #0000ff" hover=hear testId="run"
+      text over testId="over"
+`, async page => {
+    const lines = await page.getByTestId('run').evaluate(el =>
+      [...el.getClientRects()].map(q => [q.x, q.y, q.width, q.height]));
+    expect(lines.length).toBeGreaterThan(1);
+    const over = page.getByTestId('over');
+    for (const [x, y, width, height] of [lines[0], lines.at(-1)]) {
+      await page.mouse.move(x + width / 2, y + height / 2);
+      await over.getByText(`true ${x} ${y} ${width} ${height} mouse`).waitFor({timeout: 5000});
+      await page.mouse.move(350, 500);
+      await over.getByText('false 0 0 0 0 mouse').waitFor({timeout: 5000});
+    }
+  });
+}, 60000);

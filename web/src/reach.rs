@@ -189,17 +189,17 @@ pub(crate) fn runtime(
     let dom_page =
         "if(!len||end&&n.contains(end)&&(end!==last||len>size))armed=true;end=last;size=len;";
     let rearm = if start_only {
-        format!("if(!len||end&&{owns}(end!==last||len>size&&(!start||{second}!=={state}.next[1]?.key)))armed=true;end=last;size=len;if(start){second}={state}.next[1]?.key;")
+        format!("if(!len||end&&{owns}(end!==last||(!start?len>size:{second}!=={state}.next[1]?.key&&(len>size||{state}.keys.get({second})>1))))armed=true;end=last;size=len;if(start){second}={state}.next[1]?.key;")
     } else {
         match (window_rows, contained, start) {
             (false, _, _) => dom_page.into(),
             (true, false, false) => window_page.into(),
             (true, true, false) => format!("if(w){{{window_page}}}else{{{dom_page}}}"),
             (true, false, true) => format!(
-                "if(start){{armed||=!len||end&&(end!==last||len>size&&second!==w.next[1]?.key);end=last;size=len;second=w.next[1]?.key;}}else{{{window_page}}}"
+                "if(start){{armed||=!len||end&&(end!==last||second!==w.next[1]?.key&&(len>size||w.keys.get(second)>1));end=last;size=len;second=w.next[1]?.key;}}else{{{window_page}}}"
             ),
             (true, true, true) => format!(
-                "if(start||!w){{armed||=!len||end&&{owns}(end!==last||len>size&&(!start||second!==w.next[1]?.key));end=last;size=len;if(start)second=w.next[1]?.key;}}else{{{window_page}}}"
+                "if(start||!w){{armed||=!len||end&&{owns}(end!==last||(!start?len>size:second!==w.next[1]?.key&&(len>size||w.keys.get(second)>1)));end=last;size=len;if(start)second=w.next[1]?.key;}}else{{{window_page}}}"
             ),
         }
     };

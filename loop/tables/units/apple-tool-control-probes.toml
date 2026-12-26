@@ -12,7 +12,7 @@ check = """cargo test -p exact-apple-tool --test button_metrics --test clipboard
     stepper_keeps_a_held_step_and_stops_at_the_last"""
 
 builds = "Compile Swift probes and link simulator products for the control and image tests."
-exclusive = ["simulator", "target/skelios/simulator-hello-release"]
+exclusive = ["simulator", "cache:apple-session", "target/skelios/simulator-hello-release"]
 prebuilt = ["cache:apple-simulator", "cache:apple-resident"]
 
 gate = false

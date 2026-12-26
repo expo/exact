@@ -428,15 +428,7 @@ fn stamp(
         }
     }
     let package = release
-        .map(|(version, depends)| {
-            debian(
-                dir.path(),
-                app,
-                version,
-                depends,
-                exact_module_schema::local::routed_reminders(plan),
-            )
-        })
+        .map(|(version, depends)| debian(dir.path(), app, version, depends, plan))
         .transpose()
         .map_err(|e| format!("Debian package: {e}"))?;
     Ok(Product {
@@ -509,8 +501,9 @@ fn debian(
     app: &api::App,
     version: &str,
     dependencies: &str,
-    routed: bool,
+    plan: &exact_plan::Plan,
 ) -> std::io::Result<PathBuf> {
+    let routed = exact_module_schema::local::routed_reminders(plan);
     let temp = tempfile::tempdir_in(dir)?;
     let root = temp.path();
     let id = &app.id;
@@ -587,6 +580,9 @@ fn debian(
             fs::set_permissions(item, fs::Permissions::from_mode(mode))?;
         }
     }
+    if api::iframe(plan) {
+        app_armor(root, id)?;
+    }
     let dest = dir.join(format!("{id}_{version}_amd64.deb"));
     let result = Command::new("dpkg-deb")
         .args(["--build", "--root-owner-group", "-Zgzip", "-z1"])
@@ -599,6 +595,32 @@ fn debian(
         ));
     }
     Ok(dest)
+}
+
+/// Let the app start the sandbox of WebKitGTK where AppArmor keeps user namespaces from programs
+/// without a profile. The profile restricts nothing else (LLP 1231.000 D20).
+fn app_armor(root: &Path, id: &str) -> std::io::Result<()> {
+    let folder = root.join("etc/apparmor.d");
+    fs::create_dir_all(&folder)?;
+    let profile = format!(
+        "abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile {id} /usr/lib/{id}/app flags=(unconfined) {{\n  userns,\n}}\n"
+    );
+    fs::write(folder.join(id), profile)?;
+    let control = root.join("DEBIAN");
+    fs::write(control.join("conffiles"), format!("/etc/apparmor.d/{id}\n"))?;
+    let load = control.join("postinst");
+    // A system without AppArmor needs no profile, and the app installs where one does not load.
+    let script = format!(
+        "#!/bin/sh\nset -e\nif [ \"$1\" = configure ] && aa-enabled --quiet 2>/dev/null; then\n  apparmor_parser -r -T -W /etc/apparmor.d/{id} || true\nfi\n"
+    );
+    fs::write(&load, script)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(folder.join(id), fs::Permissions::from_mode(0o644))?;
+        fs::set_permissions(load, fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
 }
 
 pub(super) fn build(request: &Request) -> Outcome {

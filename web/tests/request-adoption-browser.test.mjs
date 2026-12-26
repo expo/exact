@@ -1,6 +1,7 @@
 // A page rendered for a request, which the browser takes over with its answers (LLP 1153.004 §8).
 import assert from 'node:assert/strict';
 import {afterAll, beforeAll, test} from 'bun:test';
+import {createHash} from 'node:crypto';
 import {mkdtempSync, readFileSync, realpathSync, rmSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
@@ -16,6 +17,13 @@ const listen = async handler => {
   return {server, origin: 'http://127.0.0.1:' + server.address().port};
 };
 
+/** The sources of the publisher's own policy: the page's inline scripts, files and view modules. */
+function policy(html) {
+  const scripts = html.matchAll(/<script(?![^>]*application\/json)[^>]*>([^]*?)<\/script>/g);
+  const digest = text => `'sha256-${createHash('sha256').update(text).digest('base64')}'`;
+  return "script-src 'self' blob: " + Array.from(scripts, ([, text]) => digest(text)).join(' ');
+}
+
 beforeAll(async () => {
   work = realpathSync(mkdtempSync(join(tmpdir(), 'exact-request-adoption-')));
   api = await listen((request, response) => {
@@ -30,9 +38,10 @@ beforeAll(async () => {
   site = await listen(({url}, response) => {
     const {pathname} = new URL(url, 'http://site');
     if (pathname.startsWith('/regions/')) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
-    const file = pathname === '/' ? kind + '/index.html' : pathname.startsWith('/products/') && kind + '-' + served + '.html';
+    const [file, published] = pathname === '/' ? [kind + '/index.html', 'index.html'] : pathname.startsWith('/products/') ? [kind + '-' + served + '.html', 'routes/1.html'] : [];
     if (!file) return void response.writeHead(404).end();
-    response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store'}).end(edit(readFileSync(join(work, file), 'utf8')));
+    const read = name => edit(readFileSync(join(work, name), 'utf8'));
+    response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': policy(read(join(kind, published)))}).end(read(file));
   });
 }, 600000);
 afterAll(() => {
@@ -50,7 +59,7 @@ async function visit(check, {session = 'component', page: document = 'answered',
     // The parser has closed the heading, and no script of the page has run.
     await page.addInitScript(() => new MutationObserver((_, observer) => {
       const heading = document.querySelector('h1');
-      if (heading?.nextSibling) { observer.disconnect(); window.first = {heading, text: heading.textContent}; }
+      if (heading?.nextSibling) { observer.disconnect(); window.first = {heading, text: heading.textContent, opacity: getComputedStyle(document.documentElement).opacity}; }
     }).observe(document, {childList: true, subtree: true}));
     const reads = (id, text) => page.waitForFunction(([id, text]) =>
       document.querySelector(`[data-testid="${id}"]`)?.textContent === text, [id, text], {timeout: 5000});
@@ -103,6 +112,37 @@ for (const session of ['shared', 'split']) {
     assert.deepEqual(asked, ['/api/cart/7']);
     assert.ok(await page.evaluate(() => window.first.heading === document.querySelector('h1')), 'the page keeps its nodes');
   }, {session}), 30000);
+}
+
+const stored = page => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('exact:kept:')).length);
+test('the next visit starts with an answer that the document gave', () => visit(async (page, reads) => {
+  await opens(page, reads);
+  assert.equal(await stored(page), 1);
+  // The next document leaves the answer to the browser, which has no connection.
+  served = 'long';
+  await page.route(api.origin + '/**', route => route.abort());
+  await page.goto(site.origin + '/products/7', {waitUntil: 'networkidle'});
+  assert.equal(await page.evaluate(() => window.first.text), '');
+  await reads('name', 'Lamp 7');
+}, {session: 'kept'}), 30000);
+
+test('the browser stores no answer that its header forbids', () => visit(async (page, reads) => {
+  await opens(page, reads);
+  assert.equal(await stored(page), 0);
+}, {session: 'kept', page: 'private'}), 30000);
+
+test('a guarded page of another address stays out of sight until its guard is asked', () => visit(async (page, reads) => {
+  assert.equal(await page.evaluate(() => window.first.opacity), '0');
+  await reads('name', 'Lamp 7');
+  assert.ok(asked.includes('/api/product/8'), 'the browser asks for the page of its address');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).opacity), '1');
+}, {session: 'guarded', address: '/products/8'}), 30000);
+
+for (const [document, address] of [['answered', '/products/7'], ['bare', '/products/7?'], ['linked', '/products/7?utm_source=mail']]) {
+  test('a guarded page shows at its own address before any script of it runs: ' + address, () => visit(async (page, reads) => {
+    assert.equal(await page.evaluate(() => window.first.opacity), '1');
+    await opens(page, reads);
+  }, {session: 'guarded', page: document, address}), 30000);
 }
 
 test('a guard has its answer at any length', () => visit(opens, {session: 'guarded', page: 'wide'}), 30000);

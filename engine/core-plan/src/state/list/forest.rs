@@ -283,12 +283,14 @@ impl Placement for Sites<'_> {
         &mut self,
         p: &Plan,
         node: SlotId,
+        child: Option<u32>,
         scope: &mut dyn Scope,
         turn: &Turn<'_>,
     ) -> Result<(), Trap> {
-        let node = turn
+        let mut node = turn
             .document_order(node)
             .map_err(|_| Trap::Malformed { pc: 0 })?;
+        node.extend(child);
         let work = turn.table_work();
         let build = self.earlier.is_none();
         #[cfg(test)]
