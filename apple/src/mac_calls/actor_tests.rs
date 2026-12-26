@@ -542,8 +542,8 @@ fn seeded_data_actor_shared_promise_outlives_its_first_caller() {
         .any(|(cap, reply)| cap.info() == h.batch[1].capability.info() && *reply == value(11.)));
 }
 
-/// `join` shares the first request to `/wait` and `own` sends another. A test answers them
-/// through `waiting`.
+/// `join` shares the first request to `/wait`, `own` sends another and `pair` two at once. A
+/// test answers them through `waiting`.
 fn http_code() -> Vec<u8> {
     use exact_js_ibex_compile::{compile_bundle, BundleInput};
     let source = r#"import { fetch } from "exact:http";
@@ -551,6 +551,7 @@ let n = 0, shared;
 async function get(path) { return (await fetch("http://127.0.0.1:8000" + path, {})).status + n++; }
 function count(input) {
   if (input === "join") return shared ??= get("/wait");
+  if (input === "pair") return Promise.all([get("/wait"), get("/wait")]).then(([a, b]) => a + b);
   return get(input === "own" ? "/wait" : "/");
 }
 function plain() { return 1; }
@@ -583,17 +584,17 @@ impl Hop {
     }
 }
 
-static WAITING: (std::sync::Mutex<Option<Hop>>, std::sync::Condvar) =
-    (std::sync::Mutex::new(None), std::sync::Condvar::new());
+static WAITING: (std::sync::Mutex<Vec<Hop>>, std::sync::Condvar) =
+    (std::sync::Mutex::new(vec![]), std::sync::Condvar::new());
 
 fn waiting() -> Hop {
     let limit = std::time::Duration::from_secs(10);
-    let hop = WAITING.0.lock().unwrap();
-    let (mut hop, _) = WAITING
+    let hops = WAITING.0.lock().unwrap();
+    let (mut hops, _) = WAITING
         .1
-        .wait_timeout_while(hop, limit, |hop| hop.is_none())
+        .wait_timeout_while(hops, limit, |hops| hops.is_empty())
         .unwrap();
-    hop.take().expect("the request never started")
+    hops.pop().expect("the request never started")
 }
 
 unsafe extern "C" fn prepare(
@@ -618,7 +619,7 @@ unsafe extern "C" fn control(hop: *mut c_void, resume: bool) {
     if !resume {
         drop(Box::from_raw(hop));
     } else if let Some(hop) = *hop {
-        *WAITING.0.lock().unwrap() = Some(hop);
+        WAITING.0.lock().unwrap().push(hop);
         WAITING.1.notify_all();
     }
 }
@@ -724,6 +725,12 @@ fn seeded_data_actor_http_reset_fails_every_caller_and_ignores_the_late_reply() 
         assert_eq!(*reply, value(expected));
         assert!(!woken.recv_timeout(limit).unwrap());
     }
+    send(&worker, 0, "pair");
+    for hop in [waiting(), waiting()] {
+        hop.answer(200);
+    }
+    let answers = worker.replies.recv_timeout(limit).unwrap();
+    assert_eq!(answers[0].1, value(200. + 3. + 200. + 4.));
 }
 
 #[test]
