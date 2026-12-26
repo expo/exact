@@ -639,6 +639,27 @@ fn account_development_sites_belong_to_the_shown_mount() {
 }
 
 #[test]
+fn a_location_for_another_window_opens_in_the_accounts_one_scene() {
+    use exact_engine_api::Engine as _;
+    let world = World::with_another_window();
+    let mut host = world.launch(Startup::Active);
+    host.sign_in("acct-a");
+    // SAFETY: the origin outlives the view, which is freed below.
+    let view = unsafe { AccountOrigin::view((&mut host.origin).into()) };
+    let take = || unsafe {
+        let revision = exact_apple_account_origin::exact_account_view_take(view);
+        assert!(!revision.is_null());
+        drop(Box::from_raw(revision.cast::<exact_scene::Revision>()));
+    };
+    post(host.engine(), "another", None);
+    assert_eq!(host.engine().url(), "/");
+    take();
+    assert_eq!(host.engine().url(), "/notes/other");
+    // SAFETY: the view was made from this origin, which outlives it.
+    unsafe { exact_apple_account_origin::exact_account_view_free(view) };
+}
+
+#[test]
 fn every_change_of_login_shows_a_new_mount_and_a_retired_one_is_refused() {
     let world = World::new();
     let mut host = world.launch(Startup::Active);

@@ -517,14 +517,42 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let _ = self.resize_with_sample(next);
     }
 
-    /// A drag names the one-based route, even when the top visit changes.
+    /// A drag names the one-based route, even when the top visit changes. A width of 0 hides the
+    /// pane and the largest one shows it.
     pub fn set_split_width(&mut self, route: u32, width: u32) -> exact_engine_api::Verdict {
         use exact_engine_api::Verdict;
         self.drain();
+        if exact_route::PANES && matches!(width, 0 | u32::MAX) {
+            return self.hide_pane(route, width == 0).unwrap_or(Verdict::Idle);
+        }
         let Some((index, width)) = self.drag_width(route, width) else {
             return Verdict::AppRefused;
         };
         self.layout_report(|s| s.set_split_width(index, width))
+    }
+
+    /// Take the choice that the person made with the system's own control.
+    fn hide_pane(&mut self, route: u32, hidden: bool) -> Option<exact_engine_api::Verdict> {
+        use exact_engine_api::Verdict;
+        if !ROUTES {
+            return None;
+        }
+        let mut splits = self.plan.route_splits.iter();
+        let row = splits.position(|split| split.route.0 + 1 == route)?;
+        let now = self.sample_turn_clock();
+        let changed = self.session.as_mut()?.hide_pane(row, hidden, now)?;
+        let mut writes = Vec::new();
+        let verdict = match changed {
+            Ok(slot) => {
+                self.append_writes(&[slot], &mut writes);
+                let changes = self.project_window(true, false);
+                self.apply_changes(changes);
+                Verdict::Accepted
+            }
+            Err(_) => Verdict::CommitRefused,
+        };
+        self.record(crate::Cause::Open(self.url.clone()), verdict, writes);
+        Some(verdict)
     }
 
     fn drag_width(&self, route: u32, width: u32) -> Option<(usize, u32)> {
@@ -576,7 +604,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_ref()?;
         let (routes, value) = session.route()?;
         let router = routes.router(value)?;
-        let geom = self.window.split_geometry();
+        let geom = session.hide_panes(self.window.split_geometry());
         let projected = exact_route::project_stacks_with_presentation_requests(
             &routes.table,
             &router,

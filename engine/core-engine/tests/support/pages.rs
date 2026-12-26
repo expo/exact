@@ -270,12 +270,11 @@ pub fn journey() -> Value {
         (Fail(12), LOADING, None, None),
         (Page(14, &["A"], Some("")), FIRST, None, None),
         (Page(13, &["late"], None), FIRST, None, None),
-        // The gate still holds and the request bytes stay identical.
-        // A capture of either the gate or the continuation starts a new chain.
-        (Press("widen"), LOADING, changed, None),
-        (Page(15, &["A"], Some("")), FIRST, None, None),
+        // The gate reads a new value and still holds, so the chain stays.
+        (Press("widen"), FIRST, None, None),
+        // The request bytes stay identical, but the continuation reads a new value.
         (Press("stop"), LOADING, changed, None),
-        (Page(16, &["E"], Some("y")), EXHAUSTED, None, None),
+        (Page(15, &["E"], Some("y")), EXHAUSTED, None, None),
         (Press("more"), EXHAUSTED, None, None),
     ];
 

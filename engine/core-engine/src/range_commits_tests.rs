@@ -46,6 +46,7 @@ component Edit(pick: action(TextRange), look: action(MouseEvent))
       input id="word" type="text" aria-label="Word" value="xxab"
       button "Edit" id="edit" aria-controls="word" -exact-menu="selection" press=pick
       button "Look" id="look" aria-controls="word" -exact-menu="selection" press=look
+      button "Only" id="only" aria-controls="word" -exact-menu="selection only" press=pick
       button "Help" id="help" aria-controls="word" -exact-menu="selection" command="show-modal" commandfor="more"
       dialog id="more" aria-label="More"
         text "More"
@@ -176,14 +177,15 @@ fn a_selection_action_gives_the_range_to_the_handler_that_takes_one() {
         press("edit", "30,40,0,1,5,6 1 3 #8.9.7"),
         ([8, 9, 7], [1, 3])
     );
+    assert_eq!(press("only", " 2 3 #8.9.7"), ([8, 9, 7], [2, 3]));
     // The other actions of the same menu keep what they had.
     assert_eq!(
         press("look", "30,40,0,1,5,6 2 3 #8.9.7"),
-        ([8, 9, 7], [1, 3])
+        ([8, 9, 7], [2, 3])
     );
     // A press without an editor gives a range that no editor accepts.
     assert_eq!(press("edit", ""), ([0, 0, 0], [0, 0]));
     let help = app.post("help", NativeEvent::Activate, 0, " 2 3 #8.9.7");
     assert_eq!(help.0, Verdict::Accepted);
-    assert_eq!(app.log(), "stale, stale, at 30, stale, stale, ");
+    assert_eq!(app.log(), "stale, stale, stale, at 30, stale, stale, ");
 }

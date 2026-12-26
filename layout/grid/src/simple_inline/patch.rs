@@ -259,7 +259,9 @@ fn verify_columns(
                 && cols[c].max == Breadth::Auto
         });
         if touches_auto {
-            if c1 - c0 != 1 {
+            // Columns wider than the grid are as wide as the least width of an item in each. The
+            // longest lines below do not show which item that is.
+            if c1 - c0 != 1 || settled_sum > i64::from(inner_x.raw()) {
                 return None;
             }
             let c = c0;

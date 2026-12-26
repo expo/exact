@@ -53,6 +53,9 @@ final class SessionView: SessionViewBase {
   var liveRegions = MacLiveRegions()
   var defaultFocus = MacDefaultFocus()
   var accessActions = MacAccessActions()
+  var accessDetails = MacAccessDetails()
+  var spokenText = MacSpokenText()
+  var press = MacPress()
   var hoverPath = MacHoverPath()
   var currentCursor: NSCursor = .arrow
   let pointerInput = AppPointerInput()
@@ -233,6 +236,7 @@ final class SessionView: SessionViewBase {
         return event
       }
       pendingContextMenu = nil
+      if event.type == .leftMouseDown { cueMacPress(self, event) }
       if event.window === window { editorIdle.activity() }
       flushPendingFocusOut()
       prepareMacNativeTab(self, event)
@@ -335,6 +339,7 @@ final class SessionView: SessionViewBase {
       }
     guard let raw else { return presentRefusal("exact_session_create returned null") }
     session = raw
+    attachRangeReader(self, raw)
     updateWindowTextScale()
     enableAppListPlacement(self, raw)
     guard startMacCalls(self, planData) else { return }
@@ -360,6 +365,7 @@ final class SessionView: SessionViewBase {
 
   func mountPreparedOriginSession(_ raw: UnsafeMutableRawPointer) {
     session = raw
+    attachRangeReader(self, raw)
     updateWindowTextScale()
     viewport.start(self, raw)
     installAppClock(self, raw)
@@ -467,6 +473,7 @@ final class SessionView: SessionViewBase {
       drainAppHostCommands(self, session)
       drainClipboardWrites(self)
       drainSounds(self)
+      drainHapticCommands(self)
       let err = sessionError()
       completeModuleCommands(self, err.isEmpty)
       if err.isEmpty {
@@ -515,10 +522,11 @@ final class SessionView: SessionViewBase {
         if accepted {
           liveRegions.applied(self, revision)
           accessActions.applied(self, revision)
+          accessDetails.applied(self, revision)
+          spokenText.applied(self)
           defaultFocus.offer(self)
           scrollGeometry.schedule(self)
           drainAppHostCommands(self, session, ack)
-          refreshAppSelection(self)
           pendingContextMenu?.retry?()
           // Apply the first measured split in this transaction. Nested takes cannot repeat it.
           if fit { take() }
@@ -526,6 +534,7 @@ final class SessionView: SessionViewBase {
       }
       drainClipboardWrites(self)
       drainSounds(self)
+      drainHapticCommands(self)
       drainAppWindowIntents(self)
       guard !retired else { return }
       rearmAppClock(self)

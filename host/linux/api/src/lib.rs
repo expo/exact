@@ -295,7 +295,7 @@ fn describe_inner(
             ));
         }
         for item in records {
-            vectors.insert(item.site, exact_vector::record::try_encode(&item.record)?);
+            vectors.insert(item.site, item.encode()?);
         }
     }
     let mut app = App {
@@ -879,7 +879,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     .vectors
                     .get(&(site as u32))
                     .ok_or("missing Linux vector record")?;
-                exact_vector::record::validate_runtime_wire(record)?;
+                exact_vector::shapes::Drawing::read(record)?;
                 roots += 1;
             }
             // The shared vector compiler checks the SVG vocabulary and
@@ -951,12 +951,6 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     || MOTION && !gesture && motion::moves(style)
                 {
                     continue;
-                }
-                if style == ExitAnimation {
-                    return Err(
-                        "Linux does not play -exact-exit-animation. Remove it from the Linux entry"
-                            .into(),
-                    );
                 }
                 if matches!(
                     style,

@@ -52,8 +52,16 @@ pub fn document_commands_required(plan: &Plan) -> bool {
 }
 
 pub fn uses_range_frame(plan: &Plan) -> bool {
+    calls(plan, Stdlib::RangeFrame)
+}
+
+pub fn uses_scroll_metrics(plan: &Plan) -> bool {
+    calls(plan, Stdlib::ScrollMetrics)
+}
+
+fn calls(plan: &Plan, function: Stdlib) -> bool {
     any_instruction(plan, |ins| {
-        ins.op == Opcode::Call && ins.args[0] == Stdlib::RangeFrame as u64
+        ins.op == Opcode::Call && ins.args[0] == function as u64
     })
 }
 

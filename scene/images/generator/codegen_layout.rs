@@ -219,9 +219,14 @@ pub(super) fn image_projection(rust: &mut String, table: &Value, layouts: &[Layo
     for row in list(&table["tables"]).iter().filter(|row| s(row) != "Node") {
         let field = s(&row["rows"]);
         let record = convert(layouts, s(row), "row");
+        // The tables that few scenes fill are shared, so their rows are copied.
+        let (field, mode) = match row["sparse_extension"] == true {
+            true => (format!("sparse.{field}"), ", borrow"),
+            false => (field.into(), "$(, $mode)?"),
+        };
         w!(
             sides,
-            "for (key, (row, text)) in $crate::project_image_tables!(@rows core.sides.{field} $(, $mode)?) {{
+            "for (key, (row, text)) in $crate::project_image_tables!(@rows core.sides.{field} {mode}) {{
             sides.{field}.insert(key, ({record}, text));
         }}\n"
         );

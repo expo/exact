@@ -188,7 +188,13 @@ fn a_color_well_publishes_its_value_and_delivers_each_event() {
     let text = |scene: &Snapshot, id| scene.row::<exact_scene::Text>(id).unwrap().1.clone();
     let node = scene.item(tint).unwrap().node;
     assert_eq!(node.kind, Kind::Color as u32);
-    assert_eq!((node.width, node.height), (36., 36.));
+    // An `NSColorWell` is 48 by 24 points.
+    let size = if cfg!(exact_host_appkit) {
+        (48., 24.)
+    } else {
+        (36., 36.)
+    };
+    assert_eq!((node.width, node.height), size);
     assert_eq!(text(&scene, tint), "#336699");
     assert_eq!(scene.name(tint).as_deref(), Some("Tint"));
     for (kind, value) in [
@@ -308,6 +314,63 @@ fn a_displayed_picker_is_held_to_its_bounds_and_step() {
             r#"step="600""#,
             10.,
             &[("08:10", true), ("08:15", false)],
+        ),
+        // Steps count from `min`, and a step of 90 seconds has a whole minute every third minute.
+        (
+            Kind::Time,
+            r#"min="08:07" step="900""#,
+            15.,
+            &[("08:07", true), ("08:15", false), ("08:22", true)],
+        ),
+        (
+            Kind::Time,
+            r#"min="23:10" max="01:00" step="1800""#,
+            30.,
+            &[("23:40", true), ("00:10", true), ("00:30", false)],
+        ),
+        (
+            Kind::Time,
+            r#"step="90""#,
+            3.,
+            &[("08:03", true), ("08:01", false)],
+        ),
+        (
+            Kind::Time,
+            r#"min="08:00" step="30""#,
+            0.,
+            &[("08:01", true)],
+        ),
+        // A step of one day leaves one time, and a longer one is no step.
+        (
+            Kind::Time,
+            r#"min="08:00" step="86400""#,
+            1440.,
+            &[("08:00", true), ("08:01", false)],
+        ),
+        (
+            Kind::Time,
+            r#"min="08:00" step="86460""#,
+            0.,
+            &[("08:01", true)],
+        ),
+        // 2^24 minutes after 1970, and a longer step that is held to it.
+        (
+            Kind::DateTimeLocal,
+            r#"step="1006632960""#,
+            16_777_216.,
+            &[("2001-11-24T20:16", true), ("2001-11-24T20:17", false)],
+        ),
+        (
+            Kind::DateTimeLocal,
+            r#"step="1006633020""#,
+            16_777_216.,
+            &[("2001-11-24T20:16", true), ("2001-11-24T20:17", false)],
+        ),
+        (
+            Kind::DateTimeLocal,
+            r#"step="2147483649""#,
+            16_777_216.,
+            &[("2001-11-24T20:16", true)],
         ),
         (
             Kind::DateTimeLocal,

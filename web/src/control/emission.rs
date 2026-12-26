@@ -216,6 +216,8 @@ row_hooks! {
     /// The page has a select. It chooses among all its options as its value is written, so an
     /// option leaves at once.
     select: bool = false,
+    /// The page has an `optgroup`, which takes its options out of the select with it.
+    option_groups: bool = false,
     /// Page contains admitted native views that forward events by name into handlers.
     native_views: bool = false,
     after_patch: &'static str = "",
@@ -246,7 +248,8 @@ impl RowHooks {
             (false, _) => now,
             (true, false) => "gone.set(node,parent);".into(),
             (true, true) => {
-                format!("if(node.localName==='option'){now}else gone.set(node,parent);")
+                let choice = pick(self.option_groups, "||node.localName==='optgroup'");
+                format!("if(node.localName==='option'{choice}){now}else gone.set(node,parent);")
             }
         }
     }

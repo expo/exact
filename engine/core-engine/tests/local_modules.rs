@@ -143,31 +143,79 @@ fn native_measurements_follow_only_the_live_mounted_revision() {
         Target::new(rev + 1, node, generation),
     ] {
         assert_eq!(
-            engine.set_native_intrinsic(stale, (90., 30.)),
+            engine.set_native_intrinsic(stale, (90., 30.), None),
             Verdict::Dropped
         );
     }
     assert_eq!(
-        engine.set_native_intrinsic(live, (0., f32::NAN)),
+        engine.set_native_intrinsic(live, (0., f32::NAN), None),
         Verdict::AppRefused
     );
     assert_eq!(
-        engine.set_native_intrinsic(live, (90., 30.)),
+        engine.set_native_intrinsic(live, (90., 30.), None),
         Verdict::Accepted
     );
     present(&mut engine, &mut scene);
     assert_eq!(scene.item(node).unwrap().node.height, 30.);
     assert_eq!(
-        engine.set_native_intrinsic(live, (90., 60.)),
+        engine.set_native_intrinsic(live, (90., 60.), None),
         Verdict::Dropped
     );
     let next = Target::new(scene.header.revision, node, generation);
     assert_eq!(
-        engine.set_native_intrinsic(next, (90., 60.)),
+        engine.set_native_intrinsic(next, (90., 60.), None),
         Verdict::Accepted
     );
     present(&mut engine, &mut scene);
     assert_eq!(scene.item(node).unwrap().node.height, 60.);
+}
+
+#[test]
+fn a_native_baseline_moves_the_text_beside_it_and_belongs_to_its_size() {
+    let source = r#"use meter-view as app-meter from "local/meter"
+
+component App:
+  view:
+    row align-items="baseline":
+      app-meter testId="meter" status=""
+      text "suffix" testId="suffix"
+"#;
+    let (_, mut engine, mut scene) = boot_with_source(source);
+    let [node, suffix] = ["meter", "suffix"].map(|id| find(&mut engine, id));
+    let target = |scene: &Snapshot| {
+        let generation = scene.item(node).unwrap().node.generation;
+        Target::new(scene.header.revision, node, generation)
+    };
+    let size = (64., 48.);
+    // The text's own baseline is 15 below its top.
+    for (baseline, top) in [(25.5, 10.5), (30.25, 15.25)] {
+        let live = target(&scene);
+        assert_eq!(
+            engine.set_native_intrinsic(live, size, Some(baseline)),
+            Verdict::Accepted
+        );
+        present(&mut engine, &mut scene);
+        assert_eq!(scene.item(suffix).unwrap().node.y, top);
+        assert_eq!(scene.item(node).unwrap().node.height, 48.);
+        assert_eq!(
+            engine.set_native_intrinsic(live, size, Some(20.)),
+            Verdict::Dropped,
+            "a report for the revision before"
+        );
+    }
+    for outside in [-0.5, 48.5, f32::NAN, f32::INFINITY] {
+        assert_eq!(
+            engine.set_native_intrinsic(target(&scene), size, Some(outside)),
+            Verdict::AppRefused,
+            "{outside}"
+        );
+    }
+    assert_eq!(
+        engine.set_native_intrinsic(target(&scene), size, None),
+        Verdict::Accepted
+    );
+    present(&mut engine, &mut scene);
+    assert_eq!(scene.item(suffix).unwrap().node.y, 33.);
 }
 
 #[test]

@@ -769,6 +769,7 @@ fn lint_components(
                                 && !(tag == "dialog" && a.name == "bind")
                                 && a.name != "slot"
                                 && !(tag == "details" && a.name == "open")
+                                && !(tag == "optgroup" && a.name == "label")
                                 && a.name != crate::row_look::ROW_LOOK
                                 && a.name != crate::grouped::CARD_INSET
                                 && !native::leftover(tag, a)

@@ -642,7 +642,7 @@ class ExactModuleContext internal constructor(
  */
 class ExactNativeEvents internal constructor(
     private val emit: (wireKind: Int, value: String) -> Unit,
-    private val onIntrinsicSize: (widthDp: Float, heightDp: Float) -> Unit,
+    private val onIntrinsicSize: (widthDp: Float, heightDp: Float, firstBaselineDp: Float?) -> Unit,
 ) {
     fun press() = emit(WIRE_ACTIVATE, "")
     fun change(value: String) = emit(WIRE_CONTROL_CHANGE, value)
@@ -660,7 +660,16 @@ class ExactNativeEvents internal constructor(
         for (arg in args) values.put(arg ?: org.json.JSONObject.NULL)
         message(org.json.JSONObject().put("exact:event", name).put("args", values).toString())
     }
-    fun intrinsicSize(widthDp: Float, heightDp: Float) = onIntrinsicSize(widthDp, heightDp)
+
+    /** The natural size of the view. It clears a first baseline that an earlier call gave. */
+    fun intrinsicSize(widthDp: Float, heightDp: Float) = onIntrinsicSize(widthDp, heightDp, null)
+
+    /**
+     * The natural size of the view and the distance from its top to the baseline of its first line
+     * of text. A row with `align-items="baseline"` puts that baseline on the one of its other text.
+     */
+    fun intrinsicSize(widthDp: Float, heightDp: Float, firstBaseline: Float) =
+        onIntrinsicSize(widthDp, heightDp, firstBaseline)
 
     internal companion object {
         const val WIRE_ACTIVATE = 0

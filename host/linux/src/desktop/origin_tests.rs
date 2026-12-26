@@ -122,6 +122,7 @@ fn launch(
     );
     let input = channels.input.clone();
     let store = root.join("data");
+    let drawings = vector::decode(&app).unwrap();
     let handle = std::thread::spawn(move || {
         let font = text::Font {
             row: 20.,
@@ -132,7 +133,7 @@ fn launch(
             store,
             app,
             envelope,
-            Default::default(),
+            drawings,
             font,
             channels,
             false,

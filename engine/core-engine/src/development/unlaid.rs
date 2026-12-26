@@ -2,6 +2,7 @@
 use super::*;
 use exact_core::style_ir::{Align, StyleValue};
 use exact_core_plan::{AdmissionSite, BindingKey, Links};
+use exact_plan::{ModulesRow, StrId};
 use exact_schema::StyleId;
 
 /// A construct that the test ignores and that can move boxes.
@@ -17,7 +18,10 @@ fn style(key: &str) -> Option<StyleId> {
     StyleId::from_name(key.strip_prefix("style.")?)
 }
 
-/// The construct as the app writes it.
+/// The key of a refused package call, which admission counts under several.
+const CALLS: &str = "modules";
+
+/// The construct as the app writes it, or as Exact names it where the app writes no such word.
 fn written(key: &str) -> String {
     let name = key.strip_prefix("value.").unwrap_or(key);
     let kinds = [
@@ -31,10 +35,17 @@ fn written(key: &str) -> String {
         .iter()
         .find_map(|(prefix, kind)| Some((name.strip_prefix(prefix)?, kind)))
     else {
-        return format!("`{key}`");
+        return match key.starts_with("list.") {
+            true => "`list`".into(),
+            false => format!("a construct that Exact names `{key}`"),
+        };
     };
+    // Admission names an overload after the command, as in `openURL.reply`.
+    const OVERLOADS: [&str; 5] = [".reply", ".page", ".window", ".direction", ".text"];
+    let overload = OVERLOADS.iter().find_map(|end| name.strip_suffix(end));
     match style(key) {
         Some(_) => format!("`{}`", name.trim_start_matches('_').replace('_', "-")),
+        None if key.starts_with("command.") => format!("`{}`", overload.unwrap_or(name)),
         None => format!("`{name}`{kind}"),
     }
 }
@@ -79,12 +90,37 @@ impl Compiled {
     /// Each construct that `links` do not support, with the declarations that use it.
     fn unsupported(&self, links: Links, host: &str) -> Vec<(String, BTreeSet<u32>, String)> {
         let mut sites = BTreeMap::<String, BTreeSet<AdmissionSite>>::new();
-        let missing = links
+        let mut missing = links
             .admit_with_sites(&self.plan, |site, key| {
                 sites.entry(key.into()).or_default().insert(site);
             })
             .unwrap_or_default()
             .missing;
+        // A call of a package has a key for the operation, its sends and its completions.
+        let mut calls = BTreeMap::<StrId, BTreeSet<AdmissionSite>>::new();
+        missing.retain(|key, _| {
+            let named = sites.get(key).into_iter().flatten();
+            let named = named.filter_map(|&site| Some((self.package_call(site)?, site)));
+            let named = Vec::from_iter(named);
+            for &(source, site) in &named {
+                calls.entry(source).or_default().insert(site);
+            }
+            named.is_empty()
+        });
+        let calls = calls.into_iter().map(|(source, sites)| {
+            let row = self
+                .plan
+                .modules
+                .iter()
+                .find(|row| self.plan.sources[row.source.0 as usize].name == source);
+            let row = row.expect("a call of a package");
+            let [name, package] = [row.declared, row.package].map(|id| self.plan.str(id));
+            let ranges = self.map.admission_ranges(&self.plan, &sites);
+            let places = ranges.into_iter().map(|at| (at.file, at.line));
+            let call = format!("the call to `{name}` from `{package}`");
+            let text = self.dev.with_places(call, places);
+            (CALLS.to_owned(), BTreeSet::new(), text)
+        });
         let named = missing.into_keys().flat_map(|key| {
             // The key of a computed style does not name the style, so its bindings do.
             let mut styles = BTreeMap::<String, BTreeSet<AdmissionSite>>::new();
@@ -109,7 +145,21 @@ impl Compiled {
             let nodes = self.declarations(&key, &sites);
             (key, nodes, text)
         });
-        named.collect()
+        calls.chain(named).collect()
+    }
+
+    /// The source that a package operation answers, if `site` calls one.
+    fn package_call(&self, site: AdmissionSite) -> Option<StrId> {
+        let source = match site {
+            AdmissionSite::ModuleSource(name) | AdmissionSite::Send(name) => name,
+            AdmissionSite::Resource(id) => self.plan.resources.get(id.0 as usize)?.source,
+            _ => return None,
+        };
+        let source_of = |row: &ModulesRow| self.plan.sources[row.source.0 as usize].name;
+        let mut modules = self.plan.modules.iter();
+        modules
+            .any(|row| source_of(row) == source)
+            .then_some(source)
     }
 
     fn computed_style(&self, key: &str, site: AdmissionSite) -> Option<String> {
@@ -154,6 +204,20 @@ impl Compiled {
             .collect()
     }
 
+    /// Why an opened session has no engine for the app. `reason` stands where admission did
+    /// not refuse the plan.
+    pub(super) fn session_refusal(&self, links: Links, reason: String) -> String {
+        let named = self.unsupported(links, "web");
+        if named.is_empty() {
+            return reason;
+        }
+        let answer = match named.iter().any(|(key, ..)| key == CALLS) {
+            true => " In `exact test`, `answer call` answers the calls.",
+            false => "",
+        };
+        format!("The app cannot run without a host. A session cannot run {} Open it in a browser with `exact open web /`.{answer}", sentence(&named))
+    }
+
     /// Both models refused the app. Say why for each, because an author can satisfy either.
     pub(super) fn refusal(&self, models: [(&str, Links, String); 2]) -> String {
         let mut admitted = true;
@@ -163,8 +227,7 @@ impl Compiled {
                 return reason;
             }
             admitted = false;
-            let texts = Vec::from_iter(named.into_iter().map(|(.., text)| text));
-            format!("A test cannot run {}.", texts.join(", "))
+            format!("A test cannot run {}", sentence(&named))
         });
         // A launch that fails after admission fails for the app's own reason.
         if admitted && web == ios {
@@ -172,6 +235,18 @@ impl Compiled {
         }
         format!("The app cannot run without a host.\nWith the web's rules: {web}\nWith iOS's rules: {ios}\nTest it in a browser with `exact test web`.")
     }
+}
+
+/// The constructs, then how to write each list that no model mounts.
+fn sentence(named: &[(String, BTreeSet<u32>, String)]) -> String {
+    let texts = Vec::from_iter(named.iter().map(|(.., text)| text.as_str()));
+    let mut said = texts.join(", ") + ".";
+    for (key, ..) in named {
+        if let Some(repair) = exact_core_plan::lists::repair_for(key) {
+            said += &format!(" {repair}.");
+        }
+    }
+    said
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
