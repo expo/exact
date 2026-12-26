@@ -342,3 +342,70 @@ component App:
     let verdict = session.publish_local_sample(ticket, 3, &bytes, 12);
     assert_eq!(verdict, Some(Verdict::Accepted));
 }
+
+/// A press that replaces its button with a spinner does not leave the screen. Removing the
+/// panel around both does.
+#[cfg(feature = "app-modules")]
+#[test]
+fn a_call_reports_the_screen_that_asked_going_away() {
+    use exact_plan::{builder::PlanBuilder, SourcesId, Value};
+
+    let source = r#"
+component App:
+  state asked = false
+  state shown = true
+  mutation passed as shape string
+  action ask:
+    asked = true
+    send passed = prompt()
+  action leave:
+    shown = false
+  view:
+    column:
+      if shown:
+        column testId="panel":
+          if asked:
+            text "Waiting"
+          else:
+            button "Ask" press=ask testId="ask"
+      button "Leave" press=leave testId="leave"
+      text (passed ?? "nothing") testId="passed"
+"#;
+    let mut plan = PlanBuilder::from_plan(contract::compile(source).unwrap());
+    let name = ("guard", "local/guard");
+    plan.module(SourcesId(0), name, "prompt", false, false, "", "", "");
+    let plan = plan.finish().unwrap().encode();
+    for reply in [vec![], Value::from("late").to_bytes()] {
+        let inset = SafeAreaInsets::default();
+        let mut session = Session::boot(&plan, 79, viewport(), inset, FixedMeasure).unwrap();
+        let mut mirror = Mirror::default();
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        let mut press = |session: &mut Session, id: &str, now: u64| {
+            let node = mirror.by_test_id(id).unwrap();
+            let generation = mirror.nodes[&node].generation;
+            assert!(session.press(mirror.revision, node, generation, now));
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+            session.take_local_calls()
+        };
+        let frame = press(&mut session, "ask", 10);
+        let ticket = u64::from_le_bytes(frame[4..12].try_into().unwrap());
+        assert!(
+            session.take_local_calls().is_empty(),
+            "a spinner ended the call"
+        );
+        let mut gone = 16u32.to_le_bytes().to_vec();
+        gone.extend_from_slice(&(-(ticket as i64)).to_le_bytes());
+        gone.extend_from_slice(&1u64.to_le_bytes());
+        assert_eq!(press(&mut session, "leave", 20), gone);
+        assert!(session.take_local_calls().is_empty(), "told twice");
+        // The host clears a call that presents. Any other call still has its answer.
+        let clears = reply.is_empty();
+        assert!(session.complete_local_call(ticket, Some(reply), 30));
+        if let Some(delta) = session.take_and_acknowledge_delta() {
+            mirror.apply(&delta);
+        }
+        let passed = mirror.by_test_id("passed").unwrap();
+        let expected = if clears { "nothing" } else { "late" };
+        assert_eq!(mirror.nodes[&passed].text, expected);
+    }
+}

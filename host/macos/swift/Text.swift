@@ -703,6 +703,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
   override func invalidateDisplay() {
     inlineHits = MacInlineHits()
     inlineToolTips.textChanged(self)
+    atomsChanged(self)
     super.invalidateDisplay()
   }
 
@@ -735,6 +736,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     if let link = inlineHits.link(in: self, at: point) { return link }
+    if let pill = atomHit(self, point) { return pill }
     if acceptsWheel { return super.hitTest(point) }
     guard MacParagraph.reader(self)?.isSelectable == true else {
       return appContextTextHit(self, point) ? self : padHit(point)
@@ -751,6 +753,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       edgeLayers?.layout(self)
     }
     inlineToolTips.sync(self)
+    layAtoms(self)
   }
 
   // Scrolling can move the cached image without drawing the glyphs again.
@@ -1004,11 +1007,13 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
   override func isAccessibilityElement() -> Bool { !axHidden && MacParagraph.reader(self) == nil }
   override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
   override func accessibilityValue() -> Any? {
-    if let speech = atomSpeech(self) { return speech }
+    if let speech = macName(super.accessibilityValue() as? String) ?? atomSpeech(self) {
+      return speech
+    }
     return label?.text ?? ""
   }
   override func accessibilityLabel() -> String? {
-    if let speech = atomSpeech(self) { return speech }
+    if let speech = macName(super.accessibilityLabel()) ?? atomSpeech(self) { return speech }
     return label?.text ?? ""
   }
 }
@@ -1150,6 +1155,12 @@ class SceneBitmapView: SceneDrawingView {
 // A text with inline atoms links the concrete overloads.
 @inline(__always) private func shownText<T>(_ text: T) -> T { text }
 @inline(__always) private func atomSpeech<T>(_: T) -> String? { nil }
+// An app with a labelled text links the concrete overload.
+@inline(__always) func macName<T>(_: @autoclosure () -> T) -> String? { nil }
+// Pills that hear a press link these.
+@inline(__always) private func layAtoms<T>(_: T) {}
+@inline(__always) private func atomsChanged<T>(_: T) {}
+@inline(__always) private func atomHit<T>(_: T, _: NSPoint) -> NSView? { nil }
 @inline(__always) private func waitsForAtoms<T>(_: T) -> Bool { false }
 @inline(__always) private func placeAtoms<T>(_ text: T, _: NSView) -> T { text }
 @inline(__always) private func atomLines<T>(_ text: T, _: NSView, _: CGRect) -> T { text }
