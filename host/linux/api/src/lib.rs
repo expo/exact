@@ -9,7 +9,7 @@ pub mod delivery;
 #[cfg(feature = "script")]
 pub mod documents;
 mod heif;
-mod hints;
+pub mod hints;
 mod images;
 mod local;
 mod metadata;
@@ -1109,6 +1109,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | RetainFocus
                         | FocusGuide
                         | NavigationScroll
+                        | NavigationSource
                         | NavigationBar
                         | NavigationKey
                         | NavigationBack

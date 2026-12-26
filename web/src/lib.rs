@@ -86,6 +86,7 @@ pub(crate) mod mutation;
 pub(crate) mod native_route;
 pub(crate) mod number_rows;
 mod option_color;
+mod outbound;
 pub(crate) mod output;
 mod output_measure;
 pub use output_measure::{report_largest_page, Measure};
@@ -560,9 +561,9 @@ fn prepare_inner(
     census.modules.address(&mut assets);
     plan.facts.modules = census.modules.clone();
     app_module.attach(&mut plan, &mut assets);
+    let motion_warning = motion::check(&plan, map, app, census);
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
         .map_err(input_error(motion::WASM_FIX))?;
-    let motion_warning = motion::check(&plan, map, app, census);
     plan.facts.motion = census.motion.clone();
     media::Media::init(manifest, &mut plan, census);
     texts::assets(&plan, &mut assets);

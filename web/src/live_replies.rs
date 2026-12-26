@@ -1,6 +1,7 @@
 //! Declared, opt-in web replies (LLP 1016.000 and 1264.002 D4).
 use crate::events::Template;
 use crate::projection::{nodes, props};
+use crate::resource::sources::{keyed, shares_answers, tracks_inputs};
 use crate::routes::select_template;
 use crate::{census::Census, plan::Plan};
 use base64::Engine;
@@ -105,10 +106,8 @@ impl Replies {
     pub fn enabled(&self) -> bool {
         self.editor || !self.streams.is_empty() || !self.sites.is_empty()
     }
-    pub fn socket(&self, name: StrId) -> bool {
-        self.streams
-            .get(&name)
-            .is_some_and(|s| s.socket_url.is_some())
+    pub fn streams(&self, name: StrId) -> bool {
+        self.streams.contains_key(&name)
     }
     // Keyed readers and editors follow the current document. Streams still
     // require a standalone entry with a single subscription lifetime.
@@ -188,11 +187,7 @@ impl Replies {
             .fetches
             .iter()
             .any(|f| plan.str(f.method) == contract_syntax::SourceForm::Socket.word());
-        let streams = map.event_streams()?;
-        if !streams.is_empty() && crate::resource::sources::keyed(plan) {
-            return Err("event_streams requires scalar resources".into());
-        }
-        for (name, spec) in streams {
+        for (name, spec) in map.event_streams()? {
             let stream = spec.resolve(plan, name)?;
             if let Some(url) = stream.socket_url {
                 let url = url::Url::parse(plan.str(url)).map_err(|e| e.to_string())?;
@@ -221,7 +216,12 @@ impl Replies {
         }
         Ok(result)
     }
-    pub fn transport(&self, mut template: String, launch: bool) -> Result<String, String> {
+    pub fn transport(
+        &self,
+        plan: &Plan,
+        mut template: String,
+        launch: bool,
+    ) -> Result<String, String> {
         if self.streams.is_empty() {
             return Ok(template);
         }
@@ -233,8 +233,16 @@ impl Replies {
                 "if(entry.socket!==undefined){sendSocket(entry);continue;}",
             )?;
         }
-        crate::active::events::replace_once(&template,"/*request.send*/",
-            "if(eventStreams[entry.resource]){startEvents(entry,eventStreams[entry.resource]);continue;}/*request.send*/")
+        let stream = if keyed(plan) {
+            "eventStreams[resources[entry.resource]?.family??entry.resource]"
+        } else {
+            "eventStreams[entry.resource]"
+        };
+        crate::active::events::replace_once(
+            &template,
+            "/*request.send*/",
+            &format!("if({stream}){{startEvents(entry,{stream});continue;}}/*request.send*/"),
+        )
     }
 }
 pub fn editor(plan: &Plan, site: usize, tag: &str, attrs: &mut Vec<String>) -> String {
@@ -299,18 +307,54 @@ pub fn stream_callbacks(plan: &Plan, census: &mut Census) -> String {
     js
 }
 
+/// Ask again when the arguments of a stream change, and show no event of the earlier ones.
+/// Constant arguments need no script.
+pub(crate) fn reopen(plan: &Plan, mut runtime: String) -> Result<String, String> {
+    let inputs = tracks_inputs(plan);
+    if !inputs && !keyed(plan) {
+        return Ok(runtime);
+    }
+    let mut rows = String::new();
+    for (index, row) in plan.resources.iter().enumerate() {
+        let fixed = |arg| crate::bindings::settled(plan, plan.arg(arg).expr, None);
+        if plan.facts.replies.streams(row.name) && !row.args.iter().all(fixed) {
+            let none = crate::resource::sources::resource(plan, row)?;
+            rows.push_str(&format!("{index}:[()=>{none},{}],", row.context));
+        }
+    }
+    if rows.is_empty() {
+        return Ok(runtime);
+    }
+    runtime.before("}while(changed);", "if(streamsMoved())changed=true;")?;
+    let script = sections(plan, include_str!("stream_arguments.js"));
+    let script = select_template(&script, "inputs", inputs);
+    runtime.push_str(&crate::events::compact_script(
+        &script.replace("/*streams*/", &rows),
+    ));
+    Ok(runtime)
+}
+
 /// Whether the app asks if the value of a stream is current. A stream that closes before its
 /// first event leaves the placeholder, which is not.
-fn reads_current(plan: &Plan) -> bool {
+pub(crate) fn reads_current(plan: &Plan) -> bool {
     let streams = &plan.facts.replies.streams;
     let mut read = crate::resource::sources::failures(plan).current.iter();
     read.any(|&id| streams.contains_key(&plan.resources[id].name))
 }
 
+/// Choose the sections for `current` and for a stream that is the one member of a family. On a
+/// page with a paginated resource, a stream is a scalar row.
+fn sections(plan: &Plan, script: &str) -> String {
+    let script = select_template(script, "current", reads_current(plan));
+    let family = keyed(plan) && plan.resource_pages.is_empty();
+    select_template(&script, "family", family)
+}
+
 /// The script that tells whether the value of a resource is current.
 pub(crate) fn current(plan: &Plan) -> String {
     let source = include_str!("current.js");
-    select_template(source, "stream", reads_current(plan))
+    let source = select_template(source, "shared", shares_answers(plan));
+    select_template(&source, "stream", reads_current(plan))
 }
 
 pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
@@ -332,13 +376,13 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
             }
             js.push_str("};\n");
         }
-        // The sections of `current` lie inside the others, so they are chosen first.
-        let current = reads_current(plan);
+        // These sections lie inside the others, so they are chosen first.
+        let select = |script| sections(plan, script);
         if sockets {
-            let socket = select_template(include_str!("socket.js"), "current", current);
+            let socket = select(include_str!("socket.js"));
             js.push_str(&select_template(&socket, "send", replies.sends));
         }
-        let events = select_template(include_str!("event_stream.js"), "current", current);
+        let events = select(include_str!("event_stream.js"));
         let events = select_template(&events, "socket", sockets);
         js.push_str(&select_template(
             &events,

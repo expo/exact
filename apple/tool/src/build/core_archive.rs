@@ -119,6 +119,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     // AppKit module packs need these callbacks even without a per-plan links file.
     flags.extend(cfgs([
         (plan.app_http, "exact_app_http"),
+        (plan.app_upload, "exact_app_upload"),
         (plan.worlds, "exact_apple_world"),
         (actor, "exact_data_actor"),
         (plan.tier2, TIER2_TEXT),
@@ -184,6 +185,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.field_length, "exact_field_length"),
             (plan.field_decorations, "exact_field_decorations"),
             (plan.inline_atoms, "exact_inline_atoms"),
+            (plan.atom_press, "exact_atom_press"),
             (plan.orientationlock, "exact_orientationlock"),
             (plan.playback.audio, "exact_audio"),
             (
@@ -250,6 +252,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, IOS_DEVELOPMENT),
         (true, "exact_modal_blur"),
         (true, "exact_share_html"),
+        (true, "exact_reveal_results"),
         (true, "exact_key_routes"),
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
@@ -265,6 +268,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_select_control"),
         (true, "exact_live_options"),
         (host.config.app_http, "exact_app_http"),
+        (host.config.app_upload, "exact_app_upload"),
     ]));
     catalogue_flags(&mut flags, catalogue, host.config.images);
     if flags.contains(&"exact_native") {
@@ -340,6 +344,9 @@ pub struct CoreArchivePlan {
     pub reader_links: bool,
     pub mac_table: bool,
     pub mac_type_select: bool,
+    /// An AppKit box moves under a drag and sends `swipeleft` or `swiperight`.
+    pub mac_swipes: bool,
+    pub font_smoothing: bool,
     pub list_selection: bool,
     pub selection_events: bool,
     pub mac_paragraph_menus: bool,
@@ -367,6 +374,7 @@ pub struct CoreArchivePlan {
     /// Enable `ibex-carrier` when `app.ibc` ships beside `app.contract` (LLP 1208, P9).
     pub ibex_carrier: bool,
     pub app_http: bool,
+    pub app_upload: bool,
     /// The `app.ts` sources that share one retained realm (LLP 1192 D1).
     pub data_actor: Vec<String>,
     pub app_modules: bool,
@@ -383,6 +391,7 @@ pub struct CoreArchivePlan {
     pub sounds: bool,
     pub field_decorations: bool,
     pub inline_atoms: bool,
+    pub atom_press: bool,
     pub orientationlock: bool,
     pub playback: crate::admit::Playback,
     pub bar_menus: bool,
@@ -424,6 +433,8 @@ pub struct CoreArchivePlan {
     pub modal_blur: bool,
     /// A `share` with an HTML version of its text.
     pub share_html: bool,
+    /// A reveal with `then=`.
+    pub reveal_results: bool,
     pub root_settings: bool,
     pub watch_state: bool,
     /// An AppKit plan that opens a second window and persists root state: its
@@ -559,6 +570,8 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_characters, "exact_mac_characters"),
         (mac && plan.mac_table, "exact_mac_table"),
         (mac && plan.mac_type_select, "exact_mac_type_select"),
+        (mac && plan.mac_swipes, "exact_mac_swipes"),
+        (mac && plan.font_smoothing, "exact_font_smoothing"),
         (plan.list_selection, "exact_list_selection"),
     ])
 }
@@ -585,6 +598,7 @@ fn host_cfgs(
         (mac && plan.shared_settings, SHARED_SETTINGS),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.share_html, "exact_share_html"),
+        (plan.reveal_results, "exact_reveal_results"),
         (plan.selection_events, "exact_selection_events"),
         (plan.composition, "exact_composition"),
         (plan.sizing_titles, "exact_sizing_titles"),

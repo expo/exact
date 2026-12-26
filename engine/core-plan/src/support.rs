@@ -91,6 +91,7 @@ pub(crate) const FRAME_ROWS: bool = HOST_TOOL || cfg!(exact_android_frames);
 pub(crate) const WHEEL_ROWS: bool = cfg!(any(not(exact_core_product), exact_native));
 pub(crate) const FIELD_PAINT: bool = HOST_TOOL || cfg!(exact_field_decorations);
 pub(crate) const INLINE_ATOMS: bool = HOST_TOOL || cfg!(exact_inline_atoms);
+pub(crate) const ATOM_PRESS: bool = HOST_TOOL || cfg!(exact_atom_press);
 pub(crate) const VIDEO_POLICY: bool = HOST_TOOL || cfg!(exact_video_policy);
 pub(crate) const POPOVER_SIDE: bool = HOST_TOOL || cfg!(exact_popover_side);
 pub(crate) const WAKE_ROWS: bool = HOST_TOOL || cfg!(exact_wakelock);
@@ -178,6 +179,9 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
             Some(Column(crate::vocab::PropId::AtomFaces as u16, K::Str))
         }
         "style.cursor" if appkit => Some(Paint(crate::vocab::StyleId::Cursor as u16)),
+        "style.font_smoothing" if appkit => {
+            Some(Paint(crate::vocab::StyleId::FontSmoothing as u16))
+        }
         "style.transition" if !apple => Some(Metadata),
         // The system places UIKit menus, so an app without a panel links no side.
         "style.position_area" if !apple || !POPOVER_SIDE => Some(Metadata),

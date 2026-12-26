@@ -23,7 +23,7 @@ fn only_plans_with_selectable_plain_tabs_or_radios_link_a_strip() {
             selected.choice_states
         );
         assert_eq!(
-            links.contains("typealias MacChoiceBox = SceneBoxView"),
+            links.contains("typealias MacChoiceBox = MacDisclosureBox"),
             !selected.choice_states
         );
         links.contains("MacTabStrip")
@@ -43,6 +43,14 @@ fn only_plans_with_selectable_plain_tabs_or_radios_link_a_strip() {
     assert!(!selects_segments(&radios.replace("radiogroup", "group")));
     let custom = radios.replace(r#"role="radio""#, r#"role="radio" appearance="none""#);
     assert!(!selects_segments(&custom));
+    for source in [tabs, &radios] {
+        let (view, group) = source.split_once("view:\n").unwrap();
+        let group: String = group.lines().map(|l| format!("  {l}\n")).collect();
+        let own = group.replace("row ", "row appearance=\"none\" ");
+        assert!(selects_segments(&format!(
+            "{view}view:\n    column:\n{group}{own}"
+        )));
+    }
     let mixed = r#"component App:
   view:
     column:
@@ -64,4 +72,29 @@ fn only_plans_with_selectable_plain_tabs_or_radios_link_a_strip() {
         r#"role="tablist""#,
         r#"role="tablist" appearance="none""#
     )));
+}
+
+#[test]
+fn only_plans_with_an_expanded_state_link_it() {
+    let cfg = MacosAppConfig::defaults_for("disclosure");
+    let speaks = |view: &str| {
+        let source =
+            format!("component App:\n  state more = false\n  action flip:\n    more = !more\n  view:\n{view}");
+        let plan = contract::compile(&source).unwrap();
+        let links = emit_links(&select_for_plan(&plan, &cfg, true)).1;
+        let linked = links.contains("class MacDisclosureBox:");
+        assert_eq!(links.contains("let macExpandedMask:"), linked);
+        assert_eq!(
+            links.contains("typealias MacDisclosureBox = SceneBoxView"),
+            !linked
+        );
+        linked
+    };
+    assert!(speaks(
+        "    button \"More\" press=flip aria-expanded=more\n"
+    ));
+    assert!(speaks(
+        "    details open=more toggle=flip:\n      summary \"More\"\n      text \"Body\"\n"
+    ));
+    assert!(!speaks("    button \"More\" press=flip\n"));
 }
