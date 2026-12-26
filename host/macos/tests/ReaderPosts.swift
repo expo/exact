@@ -84,6 +84,7 @@ struct ReaderPosts {
       """
       <a href="#there">There</a>
       <script>
+        class Event {}
         document.links[0].click();
         parent.postMessage(location.hash, "*");
         close();

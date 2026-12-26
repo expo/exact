@@ -421,8 +421,10 @@ extension WKWebView {
       // The texts that the document sent before arrive first.
       controller.addUserScript(
         WKUserScript(
-          source:
-            "window.close = () => { setTimeout(() => dispatchEvent(new Event('exactclose'))) }",
+          source: """
+            window.close = ((later, send, event) => () => { later(send, 0, event) })(
+              setTimeout, dispatchEvent.bind(window), new Event("exactclose"));
+            """,
           injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 

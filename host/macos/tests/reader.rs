@@ -375,11 +375,13 @@ fn seeded_a_document_hears_the_app_in_order_from_its_start() {
         ("resized: resized, loaded: loaded,", "resized: resized,"),
         // A document in a hidden window hears nothing.
         ("Policy = .throttle", "Policy = .suspend"),
-        // `close()` in a document with a history does nothing, or it overtakes a text.
+        // `close()` in a document with a history does nothing, or it overtakes a text, or it
+        // meets a name of the document.
         ("window.close = ", ""),
+        ("later(send, 0, event)", "send(event)"),
         (
-            "setTimeout(() => dispatchEvent(new Event('exactclose')))",
-            "dispatchEvent(new Event('exactclose'))",
+            "later(send, 0, event)",
+            "later(() => send(new Event('exactclose')))",
         ),
     ] {
         assert!(!run_reader(program, &[], fault), "{fault:?}");
