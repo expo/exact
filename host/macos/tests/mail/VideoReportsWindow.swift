@@ -25,9 +25,11 @@ extension ExactMacAppDelegate {
         run(0.01)
       }
     }
+    /// The host shows each press before the next one. It would skip two that cancel out.
     func press(_ name: String) {
       until("the button \(name)") { find(name) != nil }
       guard host.performAccessiblePress(find(name)!) else { fatalError("press \(name) refused") }
+      run(0.2)
     }
     /// The events of one step. Nothing may follow them.
     func expect(_ events: [String], _ what: String) {
