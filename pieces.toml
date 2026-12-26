@@ -3414,6 +3414,7 @@ grow = [
   [7, "The macOS reader resolves both colours of a grouped button whose disabled state is computed, as the iOS reader does."],
   [12, "The failure of a resource that layout refused names the box and the solver's reason."],
   [6, "Give buttons and scrolling in a plan their own files. `engine/core-plan/src/sites.rs` held 1,476 of the 1,500 lines that a file may have."],
+  [801, "An app with a virtualized grouped list builds only the rows near the screen in a section of any length. The engine keeps the keys and heights of each section's rows, renders the nearby ones between two spacers in the section's own card, and holds the rows that the reader sees in place."],
 ]
 
 [[piece]]
