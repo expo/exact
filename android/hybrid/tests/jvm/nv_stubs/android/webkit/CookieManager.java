@@ -5,6 +5,10 @@ public class CookieManager {
     private boolean written;
     public static CookieManager getInstance() { return only; }
     public void flush() { written = true; }
-    /** Whether they are in storage. */
-    public boolean hasCookies() { return written; }
+    /** Whether they went to storage since the last question. */
+    public boolean hasCookies() {
+        boolean answer = written;
+        written = false;
+        return answer;
+    }
 }

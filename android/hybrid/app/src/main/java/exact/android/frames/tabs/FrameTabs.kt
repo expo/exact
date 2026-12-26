@@ -39,7 +39,7 @@ internal fun prepareTab(
     return null
 }
 
-/** WebView writes cookies about every 30 seconds, and the system can end a paused app before that. */
+/** WebView writes cookies about every 30 seconds, and the app can end before that. */
 internal fun saveTab(page: FrameDocument) {
     if (page.partition.isNotEmpty()) ProfileStore.getInstance().getProfile(page.profile)?.cookieManager?.flush()
 }

@@ -729,7 +729,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 #[cfg(all(exact_native, any(exact_android_frames, exact_mac_frames)))]
                 Frame(id, command) => match &command {
                     #[cfg(exact_android_frames)]
-                    FrameCommand::Reply(..) => id.parse().ok(),
+                    FrameCommand::Reply(..) => id.parse().ok().filter(|&n| {
+                        let scene = self.view.scene.snapshot();
+                        scene.row::<exact_scene::WebViewSource>(n).is_some()
+                    }),
                     _ => node(&id),
                 }
                 .map(|n| Frame(n, command)),

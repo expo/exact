@@ -281,6 +281,7 @@ internal class ExactFrameHost(
         fun current() = scene.nodes[idAtMount]?.inputToken === token
 
         fun dispose() {
+            if (refusal == null) saveTab(page)
             visibility = View.INVISIBLE
             root.removeView(this)
             canvas.releaseHardwareLayer()

@@ -51,8 +51,9 @@ internal object FrameTabsTest {
         check(!cookies.hasCookies())
         host.pause(true)
         check(cookies.hasCookies())
-        // Another name is another page.
+        // Another name is another page. The page that leaves writes its cookies too.
         val home = show("home", "")!!
+        check(cookies.hasCookies())
         check(home !== work && work.url == null && WebViewCompat.profile == "exact.home")
 
         // A WebView without a feature loads nothing, now or on command, and says why for each page asked for.
@@ -82,11 +83,11 @@ internal object FrameTabsTest {
         check(WebViewCompat.origins == setOf(PAY, "https://b.example.com"))
         check(WebViewCompat.scripted == WebViewCompat.origins)
         val answers = mutableListOf<String>()
-        fun post(text: String?, main: Boolean = true, name: String = "page") {
+        fun post(text: String?, main: Boolean = true, name: String = "page", to: WebViewCompat.WebMessageListener = WebViewCompat.listener) {
             val reply = object : JavaScriptReplyProxy() {
                 override fun postMessage(text: String) { answers.add("$name $text") }
             }
-            WebViewCompat.listener.onPostMessage(web, WebMessageCompat(text), android.net.Uri.parse(PAY), main, reply)
+            to.onPostMessage(web, WebMessageCompat(text), android.net.Uri.parse(PAY), main, reply)
         }
         // The number of the message in its id.
         fun heard(text: String): Int {
@@ -116,7 +117,7 @@ internal object FrameTabsTest {
         val old = WebViewCompat.listener
         scene.nodes.remove(node.id)
         host.sync()
-        old.onPostMessage(web, WebMessageCompat("gone"), android.net.Uri.parse(PAY), true, null)
+        post("gone", to = old)
         scene.nodes[node.id] = node
         show("", PAY)
         command(4, second, "yes")

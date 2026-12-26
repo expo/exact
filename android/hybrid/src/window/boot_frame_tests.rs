@@ -208,6 +208,30 @@ fn a_tab_states_its_storage_and_answers_the_message_by_its_id() {
 
 #[cfg(all(exact_native, exact_android_frames))]
 #[test]
+fn a_reply_to_anything_but_a_mounted_page_reaches_nobody() {
+    // No node, the button, a number that Android cannot hold, and no number.
+    for id in ["0.1", "2.1", "3000000000.1", "tab.1"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  action answer:
+    replyMessage("{id}", "yes")
+  view:
+    column:
+      button "Answer" press=answer
+      iframe id="tab" src="https://example.com/" height=200 partition="persist:work"
+"#
+        ))
+        .unwrap();
+        let mut session = open_with_kept(&Store::default(), &plan, None);
+        press(&mut session, 1);
+        while let Some(bytes) = session.take_and_acknowledge_delta() {
+            assert!(!bytes.windows(4).any(|w| w == b"EXWR"), "{id}");
+        }
+    }
+}
+
+#[cfg(all(exact_native, exact_android_frames))]
+#[test]
 fn a_command_to_an_iframe_that_left_reaches_nobody() {
     let plan = contract::compile(
         r#"component App:
