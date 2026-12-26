@@ -87,15 +87,13 @@ r.exactDestroy=()=>{{routeEmbedAc.abort();}};"
 /// How an embedded app without a route session opens, stamps and follows its own address `d`, and
 /// where that address keeps its fragment.
 pub(crate) fn own_address(history: HistoryMode) -> [String; 4] {
-    let (read, hash, write) = match history {
+    let (full, write) = match history {
         HistoryMode::Document => (
-            "location.pathname+location.search",
-            "location.hash",
-            "history[push?'pushState':'replaceState'](push?null:history.state,'',d.url+(d.fragment&&'#'+d.fragment))",
+            "location.pathname+location.search+location.hash".into(),
+            "history[push?'pushState':'replaceState'](push?null:history.state,'',full)",
         ),
         _ => (
-            "routeEmbedAddress()",
-            crate::routes::requests::OWN_HASH,
+            format!("routeEmbedAddress()+{}", crate::routes::requests::OWN_HASH),
             "routeEmbedStamp(d.url,push)",
         ),
     };
@@ -105,11 +103,11 @@ pub(crate) fn own_address(history: HistoryMode) -> [String; 4] {
         HistoryMode::Memory => "",
     };
     // A refused address leaves the page as it is.
-    let show = format!("()=>{{try{{routeShow({read}+{hash});}}catch{{return;}}patch(r,view());}}");
+    let show = format!("()=>{{try{{routeShow({full});}}catch{{return;}}patch(r,view());}}");
     [
-        "var visitCount;function routeShow(raw,push){const d=routeURL(raw,true);".into(),
+        "var visitCount;function routeShow(raw,push){const d=routeURL(raw,true),full=d.url+(d.fragment&&'#'+d.fragment);".into(),
         "d.fragment".into(),
-        format!("if(push||{read}!==d.url){write};}}try{{routeShow({read}+{hash});"),
+        format!("if({full}!==full){write};}}try{{routeShow({full});"),
         follow.replace("SHOW", &show),
     ]
 }

@@ -182,6 +182,9 @@ ${button}`;
       await navigate('/item/9');
       await shows('item|/item/9||9||deep');
       expect(await address()).toBe(next);
+      const entries = await page.evaluate(() => history.length);
+      await navigate('/item/9');
+      expect(await page.evaluate(() => history.length)).toBe(entries);
       if (history === 'hash') {
         const type = hash => page.evaluate(hash => new Promise(done => {
           addEventListener('hashchange', () => done(), {once: true});
