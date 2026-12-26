@@ -258,8 +258,8 @@ fn a_target_refuses_an_attribute_that_its_host_does_not_support() {
     let macos = on(&dir, None, &["macos"]);
     let why = &macos.findings[0].message;
     assert!(why.contains("`macos` cannot dismiss the keyboard"), "{why}");
-    let mut rows = macos.result["tests"].as_array().unwrap().iter();
-    assert!(rows.all(|row| row["passed"] != true), "{}", macos.result);
+    let row = &macos.result["tests"][0];
+    assert_eq!(row["unknown"], "The app did not compile.", "{row}");
 }
 
 #[test]
@@ -280,4 +280,94 @@ fn a_target_that_the_app_leaves_out_of_host_is_named() {
     // The run without a target tests the shared files of an app for any platform.
     std::fs::write(dir.0.join("app.test.contract"), WEB).unwrap();
     assert!(exact_test(&dir.0, "app.test.contract").findings.is_empty());
+}
+
+/// The whole program is compiled first, for no host, to check the arms that the target leaves out.
+#[test]
+fn a_page_that_names_only_its_targets_runs_as_each_of_them() {
+    let source = r#"enum Mobile = "ios" | "android"
+type Page = { platform: Mobile }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.platform == "ios":
+        text "iPhone" testId="ios-arm"
+      text page.platform testId="platform"
+"#;
+    let tests =
+        "test \"arms\":\n  expect text \"platform\" == \"ios\"\n  expect tree has \"ios-arm\"\n";
+    let dir = app(tests, &[("app.contract", source)]);
+    let ios = on(&dir, None, &["ios"]);
+    assert!(ios.findings.is_empty(), "{:?}", ios.findings);
+    let android = failed(&on(&dir, None, &["android"]));
+    assert!(android[0].contains("\"android\""), "{android:?}");
+    let web = on(&dir, None, &["web"]);
+    let why = &web.findings[0].message;
+    assert!(why.contains("Include it in the enum"), "{why}");
+}
+
+#[test]
+fn a_target_that_refuses_the_only_file_says_that_it_did_not_run() {
+    let out = on(&app(MACOS, &[]), None, &["ios", "macos"]);
+    assert_eq!(out.text, "ios: did not run\nmacos: 1 tests, 0 failed");
+    let [refusal] = &out.findings[..] else {
+        panic!("{:?}", out.findings)
+    };
+    assert!(refusal.message.starts_with("ios: "), "{refusal:?}");
+    assert_eq!(refusal.lost.as_deref(), Some("Its tests did not run."));
+}
+
+#[test]
+fn a_component_in_a_folder_reads_host_from_the_manifest_of_its_app() {
+    let host = r#"{"app":{"id":"example.testplat","name":"TestPlat"},"host":{"ios":{}}}"#;
+    let card = r#"component Card:
+  view:
+    text "Hi" testId="hi"
+
+test "hi":
+  expect text "hi" == "Hi"
+"#;
+    let dir = app(WEB, &[("app.json", host)]);
+    std::fs::create_dir(dir.0.join("screens")).unwrap();
+    std::fs::write(dir.0.join("screens/Card.contract"), card).unwrap();
+    let mut request = request(&dir.0, "screens/Card.contract");
+    request.args = [("target", Some(exact_op::Arg::Strings(vec!["macos".into()])))].into();
+    let out = crate::cli::authored_test(&request);
+    assert_eq!(failed(&out), [""; 0]);
+    let [finding] = &out.findings[..] else {
+        panic!("{:?}", out.findings)
+    };
+    let start = "macos: `host` in app.json names ios, not macos.";
+    assert!(finding.message.starts_with(start), "{finding:?}");
+}
+
+#[test]
+fn a_test_answers_package_calls_in_an_app_with_an_origin_collection() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/origin-notes");
+    let source = std::fs::read_to_string(fixture.join("app.contract")).unwrap();
+    let link = "    column:\n      ExtLink(url=\"https://example.com\")\n      input";
+    let source = source.replacen("    column:\n      input", link, 1);
+    let source = format!("use {{ ExtLink }} from \"./links.contract\" by platform\n{source}");
+    let tests = r#"test "link":
+  answer call "openBrowser" with {"dismissed":true}
+  expect text "impl" == "macos-native"
+  tap "impl"
+  expect text "closed" == "closed"
+"#;
+    let dir = app(
+        tests,
+        &[("app.contract", &source), ("links.contract", NATIVE)],
+    );
+    for targets in [&[][..], &["web"]] {
+        let out = on(&dir, None, targets);
+        assert!(out.findings.is_empty(), "{targets:?}: {:?}", out.findings);
+        assert!(out.text.ends_with("1 tests, 0 failed"), "{}", out.text);
+    }
+    let macos = on(&dir, None, &["macos"]);
+    let why = &macos.findings[0].message;
+    assert!(
+        why.contains("in a standalone app without collections"),
+        "{why}"
+    );
 }

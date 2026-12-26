@@ -421,9 +421,10 @@ pub(crate) fn selected_targets<'a>(manifest: &Value, target: Option<&'a str>) ->
     )
 }
 
-/// Says that the `host` in the app's `app.json` names platforms and leaves out `target`.
-pub fn undeclared_host(app: &Path, target: &str) -> Option<String> {
-    let (manifest, ..) = Manifest::inspect(app);
+/// Says that the `host` in the `app.json` that `entry` compiles with names platforms and leaves
+/// out `target`.
+pub fn undeclared_host(entry: &Path, target: &str) -> Option<String> {
+    let (manifest, ..) = Manifest::inspect(&crate::app_root(entry).ok()?);
     let named = selected_targets(&manifest.json, None);
     (!named.is_empty() && !named.contains(&target)).then(|| {
         format!(

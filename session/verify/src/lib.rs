@@ -430,7 +430,11 @@ fn walked(
     // D3a/D3b properties, D5a Stage 2 VM lowering validation, and D5b quiet-scroll advisories.
     if let Some((file, expanded)) = &program {
         props.extend(properties::check_all(file, expanded, &sidecar_props, &walk, &replay));
-        let lowering = contract_validate::validate_plan(file, expanded, plan);
+        let validate = match options.built {
+            Built::Host(_) => contract_validate::validate_plan,
+            Built::Development => contract_validate::validate_hostless_plan,
+        };
+        let lowering = validate(file, expanded, plan);
         let mismatches = lowering.mismatches();
         if !mismatches.is_empty() {
             props.push(Claim::authored(

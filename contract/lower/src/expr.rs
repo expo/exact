@@ -916,8 +916,7 @@ fn compile_call(
     if f.platform() {
         let platform = match l.cx.shortcut_platform {
             Some("web") if !l.cx.hostless => None,
-            // No browser reports a keyboard, so `Mod` is Control as on one that is not Apple's.
-            Some("web") | None if l.cx.hostless => Some("linux"),
+            Some("web") | None if l.cx.hostless => Some(crate::HOSTLESS_KEYBOARD),
             host => Some(host.unwrap_or(exact_plan::page::HOST_PLATFORM)),
         };
         match platform {
