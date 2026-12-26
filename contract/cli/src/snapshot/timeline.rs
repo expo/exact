@@ -62,7 +62,7 @@ fn props(plan: &Plan, ty: TypesId) -> Option<TypesId> {
     };
     let shaped = plan.type_(ty).kind == TypeKind::List && entry.kind == TypeKind::Record;
     let dated = plan.type_(field("date")?.ty).kind == TypeKind::Number;
-    (shaped && dated && entry.fields.len() == 2).then_some(field("props")?.ty)
+    (shaped && dated && entry.fields.iter().count() == 2).then_some(field("props")?.ty)
 }
 
 /// The timelines of the widgets whose `refresh` names a value of the root component.

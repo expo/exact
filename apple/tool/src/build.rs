@@ -212,6 +212,7 @@ fn build_at(
     let frame_health = swift_link::frame_health(&manifest, shared_host)?;
     let manifest_id = publication::manifest_id(&action, &manifest, options)?;
     own.select_watch(&action, &manifest)?;
+    own.select_widget_values(&action, &manifest);
     if own.watch.is_some() {
         watch::require_target(options.simulator)?;
     }
@@ -825,7 +826,7 @@ fn build_at(
         );
         let worker_engine = hooks.worker_engine_enabled(
             app_dir,
-            own.is_core() && own.watch_state.is_none(),
+            own.is_core() && own.watch_state.is_none() && !own.config.uikit.widget_values,
             own.config.uikit.button_metrics,
             simulator,
         ) && !is_resident
@@ -1251,6 +1252,7 @@ fn build_at(
         }
         hooks.emit(&mut registry);
         own.link_watch_state(&mut registry, &mut sources);
+        own.link_widget_values(app_dir, &manifest, &plan, &mut registry, &mut sources)?;
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
         let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);
         if own.config.uikit.delivery_check {
