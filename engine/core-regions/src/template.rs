@@ -10,7 +10,7 @@ use exact_core::keyed::{
 };
 use exact_core::{layout_seam::LayoutKind, scene_delta::Field};
 use exact_core_eval::{ReadSite, Scope, Step, Trap};
-use exact_plan::{BindingsId, NodesId, Opcode, Plan, RegionKind, SlotsId, Value};
+use exact_plan::{ArmsId, BindingsId, NodesId, Opcode, Plan, RegionKind, SlotsId, Value};
 
 mod components;
 mod leaves;
@@ -52,7 +52,7 @@ pub struct Forest {
     unread: Option<fn(&exact_plan::BindingsRow) -> bool>,
 }
 
-// Two bits per arm. A small forest keeps every set in the first word.
+// Three bits per arm. A small forest keeps every set in the first word.
 struct ArmFlags {
     first: Cell<u64>,
     rest: Box<[Cell<u64>]>,
@@ -61,7 +61,8 @@ struct ArmFlags {
 impl ArmFlags {
     const SCOPED: u64 = 1;
     const CHECKED: u64 = 2;
-    const BITS: usize = 2;
+    const FORWARDS: u64 = 4;
+    const BITS: usize = 3;
     const PER_WORD: usize = 64 / Self::BITS;
 
     fn word(&self, arm: usize) -> &Cell<u64> {
@@ -651,7 +652,7 @@ impl Template {
             .collect();
         // Slots of different owners can be interleaved. Each arm reads in slot order.
         initializers.sort_unstable_by_key(|&(arm, slot)| (arm, slot));
-        let arms = arm_flags(p, &self.scopes, &initializers);
+        let arms = arm_flags(p, &self.tree, &self.scopes, &initializers);
         let forest = Forest {
             tree: self.tree,
             root_rows_region,
@@ -673,7 +674,12 @@ impl Template {
 
 // Arms that own local slots, enclose a handler, pass a slot fill, or curry an action prop
 // need a retained frame in `Context`; stateless read-only arms skip frame allocation.
-fn arm_flags(p: &Plan, scopes: &[ComponentScope], initializers: &[(u32, SlotsId)]) -> ArmFlags {
+fn arm_flags(
+    p: &Plan,
+    tree: &Topology,
+    scopes: &[ComponentScope],
+    initializers: &[(u32, SlotsId)],
+) -> ArmFlags {
     let words = p.arms.len().saturating_sub(1) / ArmFlags::PER_WORD;
     let arms = ArmFlags {
         first: Cell::new(0),
@@ -713,7 +719,31 @@ fn arm_flags(p: &Plan, scopes: &[ComponentScope], initializers: &[(u32, SlotsId)
     for &(arm, _) in initializers {
         arms.mark(arm as usize, ArmFlags::SCOPED);
     }
+    // A whole render asks this at each loop, so settle it from the plan once.
+    for region in p.regions.iter().filter(|r| r.kind == RegionKind::Each) {
+        if splits_row(tree, region.arms.start) {
+            arms.mark(region.arms.start as usize, ArmFlags::FORWARDS);
+        }
+    }
     arms
+}
+
+/// A row of plain leaves, or of containers that hold only plain leaves, needs
+/// just its own subscriptions. Any other row keeps them for each child.
+fn splits_row(tree: &Topology, arm: u32) -> bool {
+    let holds = |group, test: &dyn Fn(u32) -> bool| {
+        tree.children(group)
+            .iter()
+            .any(|child| match child.unpack() {
+                Site::Node(id) => test(id),
+                _ => true,
+            })
+    };
+    holds(Group::Arm(arm), &|root| {
+        holds(Group::Node(root), &|id| {
+            !tree.children(Group::Node(id)).is_empty()
+        })
+    })
 }
 
 fn only_site(tree: &Topology, group: Group) -> Option<Site> {
@@ -748,6 +778,10 @@ impl Forest {
 
     pub(super) fn scoped(&self, arm: usize) -> bool {
         self.arms.has(arm, ArmFlags::SCOPED)
+    }
+
+    pub(super) fn forwards(&self, arm: ArmsId) -> bool {
+        self.arms.has(arm.0 as usize, ArmFlags::FORWARDS)
     }
 
     fn checked(&self, id: u32) -> bool {

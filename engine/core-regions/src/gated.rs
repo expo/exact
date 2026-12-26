@@ -11,7 +11,7 @@ use exact_core::keyed::instances::{Context, Instances, LocalWrites};
 use exact_core::keyed::schedule::{Group, Site, MAX_KEYED_DEPTH};
 use exact_core::keyed::tree::Node;
 use exact_core_eval::{ReadSite, Scope, Trap};
-use exact_plan::{NodesId, Opcode, Plan, RegionKind, Value};
+use exact_plan::{ArmsId, NodesId, Opcode, Plan, RegionKind, Value};
 
 /// How a node stands at a gate.
 #[derive(Clone, Copy, PartialEq)]
@@ -438,7 +438,11 @@ impl<G: Gate> Walk<'_, G> {
                         let split_rows = split && region.key.is_some();
                         let mut selected = None;
                         let mut guard = split_rows.then(|| forest.empty_guard(i, p)).flatten();
-                        let is_when = p.regions[i as usize].kind == RegionKind::When;
+                        let spec = &p.regions[i as usize];
+                        let is_when = spec.kind == RegionKind::When;
+                        // A match can bind a new value even if it selects the same arm.
+                        let forward =
+                            split && (is_when || forest.forwards(ArmsId(spec.arms.start)));
                         let watch_row = is_when.then_some(self.row_region).flatten();
                         region.visit(
                             p,
@@ -475,8 +479,7 @@ impl<G: Gate> Walk<'_, G> {
                                 } else {
                                     self.first_branch.get_or_insert(branch);
                                 }
-                                // A match can bind a new value even if it selects the same arm.
-                                frame.forward_siblings = row.is_some() || (split && is_when);
+                                frame.forward_siblings = forward;
                                 let at = Arm {
                                     region: i,
                                     branch,

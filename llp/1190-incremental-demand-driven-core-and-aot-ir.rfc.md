@@ -1453,19 +1453,20 @@ to flags, changing two flags skips 89 three-node rows even when the header
 appears or disappears (`selection_reuses_unchanged_items_beside_a_conditional_header`).
 
 An edit inside a conditional can skip the list beside the edited label.
-The chosen arm adds its rows at the same depth as its neighbors. A
-mounted wrapper places its children one level deeper. Retire the old
-arm’s handlers and reads together when the arm changes. Recheck a match
-even when it selects the same arm, since its bound value may change.
-In `editing_inside_an_arm_skips_its_unchanged_rows`, the reuse count
-is at least 20 in each arm and after a remount.
+Each child of the selected arm keeps its own reads and row count. The arm
+adds its rows at the depth of its neighbors, and a mounted node places its
+children one level deeper. When the arm changes, retire its handlers and
+reads together. Render a match again in full when its reads change, even if
+it selects the same arm, since its bound value may differ. An edit skips at
+least 20 nodes in either arm and after a remount
+(`editing_inside_an_arm_skips_its_unchanged_rows`).
 
-During a whole render, a keyed item with one container can keep that
-container's children independently. A direct row of plain leaves keeps
-just the row's subscriptions. An item and any chain of conditions
-leading to its container occupy one span in the parent. Evaluate the
-conditions and container again when the item needs work. Place changed
-children in the container's own collection.
+During a whole render, a keyed item keeps its children independently in the
+same way. The exception is an item made only of plain leaves, or of
+containers that hold only plain leaves. It keeps one set of reads for the
+whole item, because a record for each leaf costs more memory at mount than
+its reuse is worth. The forest settles this from the plan when it is built
+(`a_forest_knows_from_its_plan_which_rows_can_pass_on_their_children`).
 
 When a route loop shares the region with an empty-state condition,
 extending a reply skips the loop over 500 earlier messages. Each press
@@ -1489,9 +1490,8 @@ A window beside the loop keeps its own charge and subscriptions. In a
 A page label change skips a header and three two-node rows, including
 after replacing an item or reopening the arm
 (`a_guard_that_stays_on_the_same_arm_keeps_its_rows`).
-A component call can keep children separately when its body has a
-single container as its root. The call must evaluate its arguments
-lazily or have neither arguments nor local slots. A guarded call
+A component call can keep the children of its body separately when it
+evaluates its arguments lazily or has neither arguments nor local slots. A guarded call
 skips eight labels until the enclosing item changes under the same key
 (`a_guarded_component_reuses_rows_until_the_enclosing_item_changes`).
 A window that can affect tab selection still supplies its rows’
