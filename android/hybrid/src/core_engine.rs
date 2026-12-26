@@ -8,7 +8,7 @@ use exact_plan::input::{PlanInput, PlanRef};
 use exact_plan::Plan;
 
 // The linked keyframes name `alloc::borrow::Cow`.
-#[cfg(all(exact_core_product, exact_android_keyframes))]
+#[cfg(all(exact_core_product, any(exact_android_keyframes, exact_exit_motion)))]
 extern crate alloc;
 
 #[cfg(exact_core_product)]
@@ -135,6 +135,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android video and audio handlers require --cfg exact_native --cfg exact_audio_reports"
     } else if !cfg!(exact_media_seek) && exact_core_plan::uses_media_seek(plan) {
         "fastSeek requires --cfg exact_media_seek"
+    } else if !cfg!(exact_motion_transaction) && exact_core_plan::uses_motion_transaction(plan) {
+        "motion requires --cfg exact_motion_transaction"
     } else if !(native && cfg!(exact_select_control)) && link::plan_uses_select(plan) {
         "select requires --cfg exact_native --cfg exact_select_control"
     } else if !(native && cfg!(exact_android_toggles)) && exact_core_plan::needs_toggle(plan) {
@@ -192,6 +194,10 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "inline SVG requires --cfg exact_vectors on Android"
     } else if !(native && cfg!(exact_layout_motion)) && presentation::uses_layout_motion(plan) {
         "Android layout transitions require the layout motion presenter"
+    } else if cfg!(all(target_os = "android", not(exact_exit_motion)))
+        && link::plan_uses_exits(plan)
+    {
+        "Android -exact-exit-animation requires --cfg exact_native --cfg exact_exit_motion"
     } else if !(native && cfg!(exact_transforms)) && link::plan_uses_android_transforms(plan) {
         "Android transforms require --cfg exact_native --cfg exact_transforms"
     } else if !(native && cfg!(exact_gradients)) && link::plan_uses_gradient(plan) {

@@ -480,6 +480,60 @@ fn a_text_that_wraps_is_drawn_at_the_largest_size_that_fits() -> Result<()> {
 }
 
 #[test]
+#[ignore = "draws, measures and reads texts whose language changes on the iOS simulator"]
+fn a_text_is_drawn_and_spoken_in_its_language() -> Result<()> {
+    let options = Options {
+        simulator: true,
+        development: true,
+        reference: false,
+    };
+    let contract = root().join("apple/tool/tests/fields/languages.contract");
+    let app = build::build_app_core_from(options, "languages", &contract)?;
+    let mut device = Simulator::named("languages")?;
+    let result = (|| -> Result<()> {
+        device.install(&app)?;
+        let mut read = |seed: &str| -> Result<Vec<String>> {
+            let path = device.documents(&app)?.join("languages.json");
+            let _ = fs::remove_file(path);
+            let pid = device.start(&app, &["--languages-suite", "--applier-seed", seed])?;
+            let report = device.tree(&app, "languages.json", pid);
+            device.stop(pid)?;
+            Ok(serde_json::from_value(report?["failures"].take()).unwrap())
+        };
+        assert_eq!(read("control")?, [""; 0]);
+        for (seed, faults) in [
+            (
+                "keeps-first-language",
+                [
+                    "one shows ja(骨Reads直。「はい」)",
+                    "wrapped is 167",
+                    "one is 205",
+                ],
+            ),
+            (
+                "keeps-first-spoken",
+                [
+                    "one says zh-Hans(骨Reads",
+                    "rich says zh-Hans(骨 東京",
+                    "wrapped says zh-Hans(東京",
+                ],
+            ),
+        ] {
+            let stale = read(seed)?;
+            for fault in faults {
+                assert!(
+                    stale.iter().any(|told| told.starts_with(fault)),
+                    "{seed}: {stale:?}"
+                );
+            }
+        }
+        Ok(())
+    })();
+    device.delete()?;
+    result
+}
+
+#[test]
 #[ignore = "touches a selectable paragraph without a command on the iOS simulator"]
 fn a_paragraph_of_elements_takes_the_touches_that_select_it() -> Result<()> {
     let source = include_str!("fields/selected-runs.contract");

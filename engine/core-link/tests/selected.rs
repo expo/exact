@@ -829,7 +829,7 @@ fn a_delivered_list_is_selected_by_a_plan_that_has_one() {
         ),
         (
             "a region whose rows are not kept",
-            app("", list, &format!("{rows}      for n in [1, 2] key=n\n        text `${{n}}`\n")),
+            app("", list, "      for n in [1, 2] key=n\n        column\n          for m in [1, 2] key=m\n            text `${m}`\n          for item in list key=item.id\n            text item.title\n"),
         ),
     ];
     let given = "type Row = {\n  id: number,\n  title: string,\n}\ncomponent App:\n  resource list = rows() as shape Row[] else empty()\n  view:\n    column:\n      for item in list key=item.id:\n        text item.title\n";
@@ -868,6 +868,12 @@ fn a_delivered_list_is_selected_by_a_plan_that_has_one() {
     let panels = "routes nav\n  tab t0 \"/\"\n  tab t1 \"/t1\"\n  notfound\n";
     let plain = app("", list, rows);
     assert_eq!(selected(&plain), chosen("0", "0 => Some(0), ", false));
+    // The root keeps a list beside another one of its node, on either side.
+    let other = "      for n in [1, 2] key=n\n        text `${n}`\n";
+    let first = app("", list, &format!("{rows}{other}"));
+    assert_eq!(selected(&first), chosen("0", "0 => Some(0), ", false));
+    let second = app("", list, &format!("{other}{rows}"));
+    assert_eq!(selected(&second), chosen("0", "1 => Some(0), ", false));
     let window = app(
         "",
         &format!("  state shown = true\n{list}"),

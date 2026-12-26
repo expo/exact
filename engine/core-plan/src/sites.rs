@@ -836,6 +836,11 @@ pub fn file_inputs(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
     controls_of_kind(p, LayoutKind::File)
 }
 
+/// Whether `node` is an `input type="file"`.
+pub fn file_input(p: &Plan, node: &NodesRow) -> bool {
+    form_control(p, node) == Some(LayoutKind::File)
+}
+
 pub fn range_inputs(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
     controls_of_kind(p, LayoutKind::Range)
 }
@@ -925,6 +930,12 @@ pub fn scroll_drags(p: &Plan) -> bool {
     p.handlers
         .iter()
         .any(|h| matches!(h.event, Scrolldragstart | Scrolldragend))
+}
+
+/// Whether a scroller can snap and hears which element it came to rest on.
+pub fn snap_changes(p: &Plan) -> bool {
+    let event = exact_plan::EventKind::Scrollsnapchange;
+    p.handlers.iter().any(|h| h.event == event) && crate::native_tables::uses_scroll_snap(p)
 }
 
 /// Whether an `aria-keyshortcuts` can hold a string that `names` accepts. A computed one can be

@@ -195,6 +195,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/url/Grants.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GeometryProjectionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/MotionPositionsTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/StillUpdateTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GrowingFieldTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/CaretTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/HitSlopTest.kt"));
@@ -272,9 +273,14 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         None,
         &mut gestures,
     );
+    gestures.push(root.join("android/hybrid/tests/jvm/flight/LayoutNative.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/KeyboardDismissalTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ScrollDragsTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/SnapChangesTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PullRefreshTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/ExitMotionTest.java"));
+    gestures
+        .push(root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/ExitNative.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ScrollClipTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/KeySurfaceTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasHandoffTest.java"));
@@ -307,6 +313,13 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(&gesture_run_cp)
             .arg("exact.android.GestureHandoffTest"),
         "java GestureHandoffTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&gesture_run_cp)
+            .arg("exact.android.StillUpdateTest"),
+        "java StillUpdateTest",
     );
     run_checked(
         jdk.command("java")
@@ -589,6 +602,8 @@ object PlainStubParityTest {
     fs::remove_file(android.join("KeyframesStubKt.class")).unwrap();
     fs::remove_file(android.join("SharedElementsStubKt.class")).unwrap();
     fs::remove_file(android.join("SharedElementsStub.class")).unwrap();
+    fs::remove_file(android.join("ExitMotionStubKt.class")).unwrap();
+    fs::remove_file(android.join("ExitMotionStub.class")).unwrap();
     fs::remove_file(android.join("CaretStubKt.class")).unwrap();
     fs::remove_file(android.join("CompositionStubKt.class")).unwrap();
     assert!(!android.join("CompositionNative.class").exists());
@@ -609,6 +624,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("FieldDecorationsStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollDragsStubKt.class")).unwrap();
+    fs::remove_file(android.join("SnapChangesStubKt.class")).unwrap();
     fs::remove_file(android.join("PullRefreshStubKt.class")).unwrap();
     fs::remove_file(android.join("TextDecorationStubKt.class")).unwrap();
     fs::remove_file(android.join("TextLanguageStubKt.class")).unwrap();
@@ -668,11 +684,13 @@ object PlainStubParityTest {
                 "ElementActionsStubKt",
                 "AccessSetsStubKt",
                 "SharedElementsStub",
+                "ExitMotionStub",
                 "NodeViewsStubKt",
                 "SpinbuttonStubKt",
                 "PressFeedbackStubKt",
                 "KeyframesStubKt",
                 "ScrollDragsStubKt",
+                "SnapChangesStubKt",
                 "FieldCommandsStubKt",
                 "CompositionStubKt",
                 "CompositionNative",
@@ -725,6 +743,7 @@ object PlainStubParityTest {
             "SliderOwner.class",
             "SelectionOwner.class",
             "ScrollDrags.class",
+            "SnapChanges.class",
         ] {
             assert_eq!(host.join(class).exists(), selected, "{class}");
         }
@@ -887,6 +906,19 @@ object PlainStubParityTest {
         );
         assert_eq!(provider.contains("LinkRoleKt.applyLinkRole:"), selected);
         assert!(!provider.contains("LinkRoleStubKt.applyLinkRole:"));
+        let scene = run_checked(
+            jdk.command("javap")
+                .args(["-p", "-c"])
+                .arg(host.join("SceneState.class"))
+                .arg(host.join("ScenePositionsKt.class"))
+                .arg(host.join("GestureController.class")),
+            "javap of the classes that skip transitions",
+        );
+        assert_eq!(
+            scene.matches("MotionTransactionKt.readStill:").count(),
+            if selected { 2 } else { 0 }
+        );
+        assert!(!scene.contains("MotionTransactionStubKt."));
         // Both hosts select the stub. No instruction may read or write its field.
         assert!(!activity.contains("Field controls:"));
         let app = fs::read(host.join("ExactApplication.class")).unwrap();
@@ -906,6 +938,7 @@ object PlainStubParityTest {
         "exact/android/ExactPageStubKt.class",
         "exact/android/PlayerReportsStubKt.class",
         "exact/android/MediaSeekStubKt.class",
+        "exact/android/MotionTransactionStubKt.class",
         "exact/android/PlaybackLevelStubKt.class",
         "exact/android/ExactDocumentActivityStubKt.class",
         "exact/android/MotionPreferenceStubKt.class",
@@ -1174,6 +1207,8 @@ object PlainStubParityTest {
     fs::remove_file(stub_video_classes.join("exact/android/ProgressStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/PlayerReportsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/MediaSeekStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/MotionTransactionStubKt.class"))
+        .unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/PlaybackLevelStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/TogglesStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/KeySurfaceStubKt.class")).unwrap();

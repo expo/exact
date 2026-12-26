@@ -246,7 +246,7 @@ import UIKit
       defer {
         refreshAccessActions(self)
         refreshAccessDetails(self)
-        refreshSpokenText(self)
+        refreshSpokenText(self, nil)
       }
       let covered = coveredControllerRoots(self)
       // UIKit can request a sheet or route directly, below a hidden group.
@@ -734,7 +734,7 @@ private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
 private func isSpokenSurface(_: some UIView, _: UIView) -> Bool { false }
 private func refreshAccessActions(_: some UIView) {}
 private func refreshAccessDetails(_: some UIView) {}
-private func refreshSpokenText(_: some UIView) {}
+private func refreshSpokenText(_: some UIView, _: Revision?) {}
 
 @MainActor @inline(__always)
 private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessibilityTraits) {

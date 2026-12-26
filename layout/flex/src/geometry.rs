@@ -51,7 +51,7 @@ pub(crate) fn resolve_border_axis(
     edge: U,
     calc: &CalcTable,
 ) -> Option<Option<U>> {
-    if value == LengthValue::Auto {
+    if value.is_auto() {
         return Some(None);
     }
     resolve_border_length(value, basis, box_sizing, edge, calc)
@@ -127,15 +127,15 @@ impl BoxMetrics {
                 Ok(resolve_length(value, basis, calc)?
                     .map(|n| s.box_sizing.border_size(n, authored_edges[a]).max(edges[a])))
             };
-            if s.min_size[a] != LengthValue::Auto && !s.min_size[a].is_zero_px() {
+            if !s.min_size[a].is_auto() && !s.min_size[a].is_zero_px() {
                 let value = s.min_size[a];
                 let basis = basis[a].or_else(|| (!value.is_stretch()).then_some(ZERO));
                 min[a] = resolve(value, basis)?.unwrap_or(edges[a]);
             }
-            if s.size[a] != LengthValue::Auto {
+            if !s.size[a].is_auto() {
                 size[a] = resolve(s.size[a], basis[a])?;
             }
-            if s.max_size[a] != LengthValue::Auto {
+            if !s.max_size[a].is_auto() {
                 max[a] = resolve(s.max_size[a], basis[a])?;
             }
         }

@@ -1031,7 +1031,21 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let role = svg::color_role(token.unwrap_or(s));
         // A design that gives the role a colour of its own replaces the system's.
         let own = |role| plan.theme.iter().any(|t| svg::color_role(plan.str(t.role)) == Some(role));
+        // The engine gives a role that follows `accent-color` its pair, in the row of a bound paint.
+        let follows = |role: usize| {
+            let accent = match self.catalogue {
+                Catalogue::Uikit => svg::ACCENT_ROLES[role][0],
+                Catalogue::Appkit => svg::ACCENT_ROLES[role][1],
+                _ => false,
+            };
+            accent && (!own(role) || svg::COLOR_ROLES[role] == "AccentColor")
+        };
+        let accent = StyleId::AccentColor as u16;
+        let scoped = || plan.bindings.iter().any(|b| b.kind == BindingKind::Style && b.id == accent);
         let system = role.filter(|&r| self.catalogue == Catalogue::Uikit && svg::UIKIT_COLORS[r]);
+        if role.is_some_and(|role| follows(role) && (system.is_none() || scoped())) {
+            return Some(self.row(site, what));
+        }
         if let Some(role) = system.filter(|&role| !own(role)) {
             return Some(Paint::System(role as u8 + 1));
         }

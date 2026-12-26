@@ -137,6 +137,8 @@ pub(super) struct Frame {
     /// Such a frame carries nothing else.
     #[cfg(feature = "tray")]
     pub asked: Option<tray::Ask>,
+    /// An action called `close()`. Such a frame carries nothing else.
+    pub closes: bool,
     /// The app asked for the full screen, or for its window back. Such a frame carries
     /// nothing else.
     pub fill: Option<bool>,
@@ -333,6 +335,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             while let asked @ Some(_) = host.take_ask() {
                 let _ = frames.unbounded_send(Ok(Frame {
                     asked,
+                    ..Default::default()
+                }));
+            }
+            if host.take_close() {
+                let _ = frames.unbounded_send(Ok(Frame {
+                    closes: true,
                     ..Default::default()
                 }));
             }
@@ -594,6 +602,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     status,
                     #[cfg(feature = "tray")]
                     asked: None,
+                    closes: false,
                     fill: None,
                     #[cfg(feature = "account")]
                     screen: screen.clone(),

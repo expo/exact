@@ -283,6 +283,7 @@ pub(super) struct Display {
     #[cfg(feature = "tray")]
     pub(super) asks: std::collections::VecDeque<tray::Ask>,
     pub(super) fill: Option<bool>,
+    pub(super) closes: bool,
     presented: Option<Painted>,
     typed: HashMap<u32, String>,
     scroll: HashMap<u32, f32>,
@@ -322,6 +323,9 @@ impl Backend for Device {
     #[cfg(feature = "tray")]
     fn take_ask(&mut self) -> Option<tray::Ask> {
         self.view.asks.pop_front()
+    }
+    fn take_close(&mut self) -> bool {
+        std::mem::take(&mut self.view.closes)
     }
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
@@ -546,10 +550,7 @@ impl Display {
                 _ => {}
             }
         }
-        #[cfg(feature = "tray")]
-        if engine.take_window_close() {
-            self.asks.push_back(tray::Ask::Close);
-        }
+        self.closes |= engine.take_window_close();
         if !self.held && self.revision.is_none() {
             #[cfg(feature = "commands")]
             if engine.take_terminal_dialog_change() {

@@ -41,6 +41,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let support = |a: &mut Admission, duplicate_layout: bool| {
         let control_host = controls().then_some(host);
         for (key, &n) in &a.used {
+            // The page draws a dial's colours. Its value is a slot and a derive here.
+            if DOCUMENT && key == "table.dials" {
+                continue;
+            }
             if (duplicate_layout && key == "style-binding.duplicate-computed")
                 || (apple && key == "command.stopPropagation" && code::non_key_stop(p))
                 || code::conditional_wheel_veto(p, host, key)
@@ -826,6 +830,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.submit-target")
                 }
+                // Only GTK reports a failed import. A session without a presenter takes any plan.
+                #[cfg(any(not(exact_core_product), target_os = "linux"))]
+                E::Error if sites::file_input(p, &n) => {
+                    (host != AdmissionHost::Gtk && !preview).then_some("handlers.file-error")
+                }
                 #[cfg(feature = "desktop-audio")]
                 E::Error
                     if media.is_some() && !listening && links.property_mask & IMAGE_ERRORS == 0 =>
@@ -1229,13 +1238,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         a.count(ordinal("node", catalog::NODES, ty as u16), count, true);
     }
     a.count_str("nodes.arm", arm_nodes, true);
-    // The web's page takes the click and plays the cue itself. A portable engine presents no gesture.
+    // `PressClaim` decides about the press on iOS and macOS. The web's page takes the click and
+    // plays the cue itself. A portable engine presents no gesture.
     #[cfg(not(any(exact_core_product, exact_core_no_std)))]
     {
         use presentation::{cancels_presses, swipe_cue, swipe_haptic, CANCEL_PRESS, SWIPE_HAPTIC};
-        use AdmissionHost::{AppKit, Gtk, Portable, UIKit};
+        use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, UIKit};
         type Has = fn(&str) -> bool;
-        let press = (host != Portable).then_some((CANCEL_PRESS, cancels_presses as Has));
+        let press = matches!(host, Gtk | AndroidCanvas | AndroidHybrid)
+            .then_some((CANCEL_PRESS, cancels_presses as Has));
         let haptic = match host {
             UIKit => Some((SWIPE_HAPTIC, swipe_haptic as Has)),
             // A swipe plays no cue here, which is what `haptic=none` asks for.

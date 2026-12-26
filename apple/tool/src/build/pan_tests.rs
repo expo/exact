@@ -42,7 +42,7 @@ fn a_pan_without_styles_selects_input_and_the_uikit_scroll_policy() {
         "component App:\n  state x = 0\n  action shift(dx: number, dy: number):\n    x = x + dx\n  view:\n    view pan=shift\n",
     )
     .unwrap();
-    crate::build::resident::admit(&plan, &map, &app, &app, None).unwrap();
+    crate::build::resident::admit(&plan, &map, &app, &app, None, false).unwrap();
     assert!(crate::selection::uses_box_transforms(&plan));
     assert!(super::super::plan_uses_gesture_commits(&plan));
     assert!(!exact_apple_stamp::gesture::needs_gesture_bridge(&plan));

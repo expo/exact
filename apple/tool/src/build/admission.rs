@@ -110,7 +110,7 @@ pub(super) fn admit(
         }
         widgets::check(manifest, &compiled.0, standalone && development).map_err(Failure::check)?;
         if resident.is_none() && (!compile_only || manifest.json.get("share_target").is_some()) {
-            publication::check_extensions(&manifest.json, &compiled.0, standalone)?;
+            publication::check_extensions(app_dir, manifest, &compiled.0, standalone)?;
             share_code = share_target::handler(&manifest.json, &compiled.1, true, development)
                 .map_err(Failure::check)?;
         }

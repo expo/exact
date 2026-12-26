@@ -816,3 +816,103 @@ component App:
         assert_eq!(cmd.fields["delay"], true);
     }
 }
+
+/// The caller of a command that answers hears from the view, or that the view was gone.
+#[cfg(all(feature = "providers", exact_native))]
+#[test]
+fn seeded_view_command_answers_its_caller_once() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let dir = root.join("modules/item-entry");
+    fs::create_dir_all(dir.join("linux")).unwrap();
+    fs::write(dir.join("linux/lib.rs"), "").unwrap();
+    fs::write(
+        dir.join("module.contract"),
+        "type Entry = { value: string, left: number }\nmodule:\n  view item-entry:\n    command take() -> Entry once\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"test.entry","name":"Entry"},"packages":["local/item-entry"]}"#,
+    )
+    .unwrap();
+    let entry = root.join("app.contract");
+    fs::write(
+        &entry,
+        r#"use { Entry, item-entry } from "local/item-entry"
+
+component App:
+  mutation taken as shape Entry
+  action press:
+    send taken = item-entry.take(target="field")
+  view:
+    column:
+      item-entry(id="field", width=120, height=100)
+      button "Take" press=press testId="take"
+      match failure(taken):
+        some(lost):
+          text lost.code testId="failure"
+        none:
+          text "Sent"
+      match taken:
+        some(entry):
+          text `${entry.value} ${entry.left}` testId="answer"
+        none:
+          text "Nothing"
+"#,
+    )
+    .unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    let schema = local::load(root, "local/item-entry", Target::Linux).unwrap();
+    let package = Package {
+        schema,
+        open: Box::new(|| panic!("view commands do not call a service")),
+    };
+    let grants = SessionGrants::default();
+    let calls = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
+    let mounts = calls.mounts.clone();
+    calls.foreground.set(true);
+    let links = exact_linux_api::providers::links(&plan);
+    let mut host =
+        crate::Host::<Services, ()>::boot_product(plan, "/", calls, (), (480, 360), links).unwrap();
+    host.frame().unwrap();
+    let tag = local::view_tag("local/item-entry", "item-entry");
+    let field = mounts.register(&tag, "field");
+    let value = serde_json::json!({"value": "milk", "left": 2});
+    let answers = [
+        (Some(Ok(value)), None),
+        (Some(Err("no entry".to_string())), Some("error")),
+        (
+            Some(Ok(serde_json::json!({"value": "milk"}))),
+            Some("error"),
+        ),
+        // The view left before the command reached it.
+        (None, Some("targetGone")),
+    ];
+    let shared = std::cell::Cell::new(false);
+    let mut take = |answer: Option<Result<Json, String>>, failure: Option<&str>| {
+        host.frame().unwrap();
+        host.press(host.find("take").unwrap()).unwrap();
+        host.settle().unwrap();
+        let sent = std::mem::take(&mut host.view_commands);
+        assert_eq!(sent.len(), usize::from(!shared.get()));
+        for mut command in sent {
+            assert!(command.targets(&field));
+            if let Some(answer) = answer.clone() {
+                command.finish(answer);
+            }
+        }
+        host.settle().unwrap();
+        // The host holds the next revision until this one is presented.
+        host.frame().unwrap();
+        assert_eq!(host.text("failure").as_deref(), failure);
+        assert_eq!(host.text("answer").as_deref(), Some("milk 2"));
+    };
+    for (answer, failure) in answers {
+        take(answer, failure);
+    }
+    shared.set(true);
+    let duplicate = mounts.register(&tag, "field");
+    take(None, Some("targetGone"));
+    drop(duplicate);
+}

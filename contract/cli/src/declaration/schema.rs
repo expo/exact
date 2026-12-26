@@ -86,7 +86,7 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
                 let cmd: exact_module_schema::ViewCommandDecl =
                     serde_json::from_value(command.clone()).map_err(|e| e.to_string())?;
                 let mut options = json!({"target": {"type":"string", "wire":{"kind":"string"}, "optional":false}});
-                for field in cmd.args {
+                for field in &cmd.args {
                     if field.name == "target" {
                         return Err(format!(
                             "`{view}.{}` reserves `target` for the view id",
@@ -98,8 +98,15 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
                     options[&field.name] =
                         json!({"type": ty, "wire": field.ty, "optional":field.optional});
                 }
+                let answers = match cmd.answers() {
+                    true => {
+                        exact_module_schema::export::type_string(&cmd.result, &Default::default())?
+                            .into()
+                    }
+                    false => Value::Null,
+                };
                 let entry = json!({
-                    "send": format!("{view}.{}",cmd.name), "options": options, "answers": null,
+                    "send": format!("{view}.{}",cmd.name), "options": options, "answers": answers,
                     "substitute": {
                         "schemaWire": options, "schemaShapes": json["shapes"],
                         "viewCommand": {"tag": tag, "command": cmd.name, "replay": cmd.replay}
