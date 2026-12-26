@@ -35,16 +35,10 @@ fn select_checks_the_child_in_an_inactive_arm() {
                 && n.node_type == NodeType::Text as u8
         })
         .unwrap();
-    for host in [AndroidCanvas, Gtk] {
-        let result = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
-        assert_eq!(
-            result.missing.get("select.options"),
-            Some(&1),
-            "{:?}",
-            result.missing
-        );
-    }
-    for host in [UIKit, AppKit] {
+    let result = DYNAMIC.admit_on(Gtk, &plan, |_, _| {}).unwrap();
+    let refused = result.missing.get("select.options");
+    assert_eq!(refused, Some(&1), "{:?}", result.missing);
+    for host in [UIKit, AppKit, AndroidCanvas] {
         let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
         if FIXED_ONLY {
             assert_eq!(report.missing.get("select.options"), Some(&1));
@@ -56,7 +50,7 @@ fn select_checks_the_child_in_an_inactive_arm() {
         return;
     }
     plan.regions[1].parent = Some(select);
-    for host in [UIKit, AppKit] {
+    for host in [UIKit, AppKit, AndroidCanvas] {
         let mut sites = Vec::new();
         let admission = DYNAMIC
             .admit_on(host, &plan, |at, key| {
@@ -109,7 +103,10 @@ component Panel:
     };
     let select = bindings(control);
     let option = bindings(text);
-    for (parent, host) in [call, outlet].map(|p| [(p, UIKit), (p, AppKit)]).concat() {
+    for (parent, host) in [call, outlet]
+        .map(|p| [(p, UIKit), (p, AppKit), (p, AndroidCanvas)])
+        .concat()
+    {
         let mut probe = plan.clone();
         let n = &mut probe.nodes.to_mut()[parent.0 as usize];
         n.node_type = control;

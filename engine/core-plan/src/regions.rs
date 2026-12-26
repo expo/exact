@@ -233,7 +233,10 @@ pub(super) fn check_options(
     };
     if !matches!(
         host.presenter(),
-        AdmissionHost::Portable | AdmissionHost::UIKit | AdmissionHost::AppKit
+        AdmissionHost::Portable
+            | AdmissionHost::UIKit
+            | AdmissionHost::AppKit
+            | AdmissionHost::AndroidCanvas
     ) {
         for id in selects {
             refuse(id, "select.options");

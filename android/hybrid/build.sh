@@ -462,6 +462,7 @@ for option in \
     "$has_access_actions:--cfg exact_access_actions" \
     "$has_keyboard_dismissal:--cfg exact_keyboard_dismissal" \
     "$has_select:--cfg exact_select_control" \
+    "$has_live_options:--cfg exact_live_options" \
     "$has_toggles:--cfg exact_android_toggles --cfg exact_control_label" \
     "$has_slider:--cfg exact_android_slider --cfg exact_slider_text" \
     "$has_own_spinbutton:--cfg exact_own_spinbutton --cfg exact_slider_text" \

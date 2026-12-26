@@ -1123,6 +1123,7 @@ printf '%s' "$rustflags""#
     let built = [
         "--has-sizing-titles",
         "--has-select",
+        "--has-live-options",
         "--has-toggles",
         "--has-slider",
         "--has-own-spinbutton",
@@ -1137,6 +1138,7 @@ printf '%s' "$rustflags""#
         [
             "--cfg exact_sizing_titles ",
             "--cfg exact_select_control ",
+            "--cfg exact_live_options ",
             "--cfg exact_android_toggles --cfg exact_control_label ",
             "--cfg exact_android_slider --cfg exact_slider_text ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
