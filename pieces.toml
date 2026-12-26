@@ -690,6 +690,7 @@ grow = [
   [81, "Let a browser test move the page's clock and read its state, sends and failures"],
   [127, "Let the controls of a modal dialog in an inert part take input on the web. The browser lets an open modal dialog escape the `inert` of its ancestors, but the web runtime asked only for an inert ancestor."],
   [286, "A live Markdown field and page draw nested lists, quotations and code panels as fixed Markdown does; about half is the browser cases"],
+  [7, "Pass the arguments of a module stream on the web and Android. A page could ask a stream of its own module for a filtered list, as in `observeDeck(deck=\"birds\", search=query)`, only on iOS, macOS and Windows."],
 ]
 
 [[piece]]
@@ -4961,6 +4962,7 @@ grow = [
   [8, "Android serves the passkeys package: the build stages its adapter and checks the grant."],
   [9, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
   [220, "An Android library can bring asset files and name shared libraries of the device, and every library gets Android's default shrinker rules."],
+  [2, "Pass the arguments of a module stream on the web and Android. A page could ask a stream of its own module for a filtered list, as in `observeDeck(deck=\"birds\", search=query)`, only on iOS, macOS and Windows."],
 ]
 
 [[piece]]
