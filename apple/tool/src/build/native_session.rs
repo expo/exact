@@ -375,6 +375,9 @@ impl Host {
         files.swift(separator, "swift/Separator");
         files.swift(selection::key_box(plan), "keyboard/KeySurface");
         files.focus(selection::key_box(plan));
+        let disclosures = selection::disclosures(plan);
+        files.swift(disclosures, "swift/Disclosure");
+        files.swift(disclosures && hooks.field, "swift/HiddenEditor");
         let keys = selection::window_keys(plan) || separator;
         let receiver = hooks.gesture_commits || hooks.layout_pan.is_some();
         let receivers = [flags.field_policy, submit, keys, hooks.hover, receiver];

@@ -368,6 +368,7 @@ pub(super) struct SwiftHooks {
     pub motion: bool,
     pub scroll_timelines: bool,
     pub native_tab_bar: bool,
+    pub remote_tab_icons: bool,
     pub custom_fonts: bool,
     pub font_lines: bool,
     pub app_fonts: Vec<String>,
@@ -597,13 +598,14 @@ impl SwiftHooks {
             let _ = writeln!(out, "typealias SnapScrollBase = {scroll}");
             scroll = "SnapScroll";
         }
-        let end_reveal = self.scroll
-            && self.owner.element_scroll
-            && (self.owner.smooth_end || self.owner.reloadable);
+        let row_reveal = self.owner.smooth_row || self.owner.reloadable;
+        let end_reveal =
+            self.scroll && self.owner.element_scroll && (self.owner.smooth_end || row_reveal);
         if end_reveal {
             let _ = writeln!(out, "typealias EndRevealScrollBase = {scroll}");
-            out.push_str(include_str!("../../../swift/EndReveal.swift"));
-            scroll = "EndRevealScroll";
+            out.push_str(include_str!("../../../reveal/EndReveal.swift"));
+            out.when(row_reveal, include_str!("../../../reveal/RowReveal.swift"));
+            scroll = swift(row_reveal, "RowRevealScroll", "EndRevealScroll");
         }
         if !self.row_recycle {
             if end_reveal {
