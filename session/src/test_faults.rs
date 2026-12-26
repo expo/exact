@@ -151,11 +151,25 @@ impl Prefixes {
         self.filters(prefix).entry(method.clone()).or_default()
     }
 
-    /// Every matching filter counts the release. Only the most specific live rule replies.
+    /// Every matching filter counts the release.
     fn release(&mut self, work: &Work<CapabilityInfo>) -> Option<&mut Armed> {
+        let header_names = || work.headers.iter().map(|(name, _)| name);
+        self.matching(work, |filter| {
+            filter.releases += 1;
+            for (name, present) in &mut filter.headers {
+                *present = header_names().any(|key| key.eq_ignore_ascii_case(name));
+            }
+        })
+    }
+
+    /// Visit every matching filter. Only the most specific live rule replies.
+    fn matching(
+        &mut self,
+        work: &Work<CapabilityInfo>,
+        mut visit: impl FnMut(&mut Filter),
+    ) -> Option<&mut Armed> {
         let mut node = 0;
         let mut best = None;
-        let header_names = || work.headers.iter().map(|(name, _)| name);
         for byte in work.url.bytes() {
             let Some(&next) = self.edges.get(&(node, byte)) else {
                 break;
@@ -166,10 +180,7 @@ impl Prefixes {
                 if key.as_ref().is_some_and(|m| m != &work.method) {
                     continue;
                 }
-                filter.releases += 1;
-                for (name, present) in &mut filter.headers {
-                    *present = header_names().any(|key| key.eq_ignore_ascii_case(name));
-                }
+                visit(filter);
                 if filter.rule.as_ref().is_some_and(Armed::live) {
                     best = Some((node, index));
                 }
@@ -589,9 +600,24 @@ impl Table {
     /// none always fails the test.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn send(&mut self, work: &Work<CapabilityInfo>) -> Result<Reply, String> {
-        let Some((armed, name)) = self.lookup(Release::Fetch(work)) else {
+        let Some(reply) = self.scripted(work) else {
             return Err(self.missing_reply(work));
         };
+        self.hits.push(Hit {
+            work: work.clone(),
+            reply: reply.clone(),
+        });
+        Ok(reply)
+    }
+
+    /// Whether a step replies to this request, which no filter counts yet.
+    pub fn replies_to(&mut self, work: &Work<CapabilityInfo>) -> bool {
+        self.fetch.matching(work, |_| ()).is_some()
+    }
+
+    /// The reply that a step has for a request from `app.ts`.
+    pub fn scripted(&mut self, work: &Work<CapabilityInfo>) -> Option<Reply> {
+        let (armed, name) = self.lookup(Release::Fetch(work))?;
         let reply = armed.take(name);
         if let Reply::Failed {
             kind: kind @ (FailureKind::Status | FailureKind::Decode),
@@ -604,14 +630,10 @@ impl Table {
                 work.method, work.url
             ));
         }
-        self.hits.push(Hit {
-            work: work.clone(),
-            reply: reply.clone(),
-        });
-        Ok(reply)
+        Some(reply)
     }
 
-    fn missing_reply(&mut self, work: &Work<CapabilityInfo>) -> String {
+    pub fn missing_reply(&mut self, work: &Work<CapabilityInfo>) -> String {
         let (method, url) = (&work.method, &work.url);
         let why = format!("No reply for {method} {url}. Add `answer fetch` or `fail fetch`.");
         self.error(why.clone());
