@@ -6555,6 +6555,7 @@ grow = [
   [210, "A macOS app that sets maxlength cuts typing, pastes, drops and committed compositions in its fields and text areas, and an iOS account app links the same limit as other iOS apps."],
   [47, "A shadow of a card that rounds only some of its corners follows each corner, instead of the largest radius for all four."],
   [27, "Info.plist keys of an app, with the ones Exact writes itself refused by name"],
+  [15, "An inset shadow falls on the padding box, so a highlight line on a bordered button or card is not hidden by the border."],
 ]
 
 [[piece]]
