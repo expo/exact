@@ -1352,6 +1352,10 @@ func configureMacVectorView(
     case (6, let node?): vecView.setStrokeOpacity(node, CGFloat(val.stroke_opacity))
 "#),
         optional(selected.vector_dashes, r#"    case (7, let node?): vecView.setDashOffset(node, CGFloat(val.dash_offset))
+    case (8, let node?):
+      vecView.setDashes(node, row == nil ? "" : stringBytes {
+        exact_snapshot_side_text(snapshot.raw, SceneTable.vectorpaint.rawValue, UInt64(val.node), $0)
+      })
 "#),
         r#"    default: break
     }

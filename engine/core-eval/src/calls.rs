@@ -180,6 +180,10 @@ roster! {
         ToUpperCase => to_upper_case,
         FirstGraphemes => first_graphemes,
         CanonicalLocale => canonical_locale,
+        Normalize => normalize,
+        FoldAccents => fold_accents,
+        Graphemes => graphemes,
+        IsIdeographic => is_ideographic,
         Sin => sin,
         Cos => cos,
         Sqrt => sqrt,
@@ -627,6 +631,44 @@ impl Args<'_> {
     fn canonical_locale(&mut self) -> Result<Value, Trap> {
         let tag = exact_stdlib::locale::canonical(self.text(0)?).unwrap_or_default();
         Ok(Value::str(&tag))
+    }
+    fn normalize(&mut self) -> Result<Value, Trap> {
+        use exact_stdlib::unicode::{normalize, Form};
+        let form = Form::from_name(self.text(1)?).ok_or_else(|| self.mismatch())?;
+        self.same_or(normalize(self.text(0)?, form, MAX_STRING))
+    }
+    fn fold_accents(&mut self) -> Result<Value, Trap> {
+        self.same_or(exact_stdlib::unicode::fold_accents(
+            self.text(0)?,
+            MAX_STRING,
+        ))
+    }
+    fn graphemes(&mut self) -> Result<Value, Trap> {
+        // Read from `values` and not `self`, which the steps change.
+        let values = self.values;
+        let text = values[0].as_str().ok_or_else(|| self.mismatch())?;
+        let (mut index, mut segments) = (0, Vec::new());
+        for segment in exact_stdlib::text::graphemes(text) {
+            self.step(1)?;
+            let at = Value::Number(index as f64);
+            segments.push(Value::record(alloc::vec![Value::str(segment), at]));
+            index += segment.encode_utf16().count();
+        }
+        keep_list(segments, self.pc)
+    }
+    fn is_ideographic(&mut self) -> Result<Value, Trap> {
+        Ok(Value::Bool(exact_stdlib::unicode::is_ideographic(
+            self.text(0)?,
+        )))
+    }
+    /// Text made from the first argument within `MAX_STRING`. An equal text keeps its storage.
+    fn same_or(&self, made: Option<alloc::borrow::Cow<'_, str>>) -> Result<Value, Trap> {
+        let made = made.ok_or(Trap::StringTooLong { pc: self.pc })?;
+        Ok(if made == self.text(0)? {
+            self.values[0].clone()
+        } else {
+            Value::str(&made)
+        })
     }
     /// Part of the first argument. The whole of it keeps its storage.
     fn part(&self, part: &str) -> Result<Value, Trap> {

@@ -206,12 +206,18 @@ extension SessionView {
       }
       if let node = record.boundShapes[index] {
         if index == view.paints.count { view.paints.append((0, 0, 0)) }
-        if binding.what == 3 {
-          let wire = stringBytes {
+        if binding.what == 3 || binding.what == 8 {
+          let text = stringBytes {
             exact_snapshot_side_text(
               snapshot.raw, SceneTable.vectorpaint.rawValue, UInt64(value.node), $0)
           }
-          vector.setPath(node, wire: wire)
+          #if VECTOR_MOTION
+            if binding.what == 8 {
+              vector.setDashes(node, text)
+              continue
+            }
+          #endif
+          vector.setPath(node, wire: text)
         } else {
           let scalar =
             switch binding.what {
