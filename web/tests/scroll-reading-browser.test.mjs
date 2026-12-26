@@ -213,16 +213,21 @@ published('an overlay that replaces another page shows the top of the page under
   notfound render=build
 
 component App:
+  state drawer = false
+  action open:
+    drawer = true
   action follow(url: string):
     nav = go(nav, url)
   action swap(url: string):
+    drawer = false
     nav = replace(nav, url)
   view:
     view height="100%" navigationKey=\`\${top(nav).id}\` navigate=follow:
       column position="fixed" top=0 right=0 z-index=2:
         button "Photo 1" press=swap("/photo/1")
         button "Photo 2" press=swap("/photo/2")
-      scroll document height="100%" inert=(top(nav).name == "photo"):
+        button "Drawer" press=open
+      scroll document height="100%" inert=(top(nav).name == "photo" || drawer):
         link "Search" href="/search"
         link "Photo" href="/photo/1"
         for i in range(100) key=i:
@@ -240,13 +245,21 @@ component App:
       await page.waitForFunction(path => location.pathname === path, path);
       return page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(scrollY)))));
     };
-    await link('Search');
-    await page.getByText('Result 0', {exact: true}).waitFor();
-    await wheel(800, 800);
-    await press('Photo 1');
-    expect(await settled('/photo/1')).toBe(0);
+    // The results are covered by the photo, or already by their own drawer.
+    for (const drawer of [false, true]) {
+      await link('Search');
+      await page.getByText('Result 0', {exact: true}).waitFor();
+      await wheel(800, 800);
+      if (drawer) {
+        await press('Drawer');
+        await page.waitForFunction(() => document.querySelector('[inert]'));
+      }
+      await press('Photo 1');
+      expect(await settled('/photo/1')).toBe(0);
+      await page.goBack();
+      await page.waitForFunction(() => location.pathname === '/' && !document.querySelector('[inert]'));
+    }
     // Another photo over the same feed leaves the feed where it is.
-    await page.goto(new URL('/', page.url()).href);
     await wheel(500, 500);
     await link('Photo');
     expect(await settled('/photo/1')).toBe(500);
