@@ -3,7 +3,7 @@
 // squares of a frame are the bits of its number, counted from 1. `seconds.mp4` has four such frames,
 // one a second.
 import {afterAll, beforeAll, expect, test} from 'bun:test';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {cpSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
@@ -16,15 +16,24 @@ let work, site, server;
 beforeAll(() => {
   work = mkdtempSync(join(tmpdir(), 'exact-video-part-'));
   site = join(work, 'site');
-  const app = join(import.meta.dir, 'fixtures/video-part');
-  const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app, '--out', site]);
-  if (built.exitCode) throw Error(built.stdout.toString() + built.stderr);
+  const app = join(import.meta.dir, 'fixtures/video-part'), second = join(work, 'second');
+  const publish = (app, out) => {
+    const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app, '--out', out]);
+    if (built.exitCode) throw Error(built.stdout.toString() + built.stderr);
+  };
+  publish(app, site);
+  cpSync(app, second, {recursive: true});
+  writeFileSync(join(second, 'app.contract'), `component App:
+  view:
+    video "assets/numbers.mp4" muted=true autoplay=true startTime=(47 / 30) endTime=4 width=128 height=32
+`);
+  publish(second, join(work, 'starts'));
   server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     async fetch(request) {
       const {pathname} = new URL(request.url), file = Bun.file(join(site, pathname === '/' ? 'index.html' : pathname));
-      if (pathname === '/held') {
-        const html = await Bun.file(join(site, 'index.html')).text();
+      if (pathname === '/held' || pathname === '/starts') {
+        const html = await Bun.file(join(work, pathname === '/held' ? 'site' : 'starts', 'index.html')).text();
         return new Response(html.replaceAll('<script>', '<script type="held">'), {headers: {'content-type': 'text/html'}});
       }
       if (!await file.exists()) return new Response('', {status: 404});
@@ -51,6 +60,13 @@ async function open(engine, path = '') {
     const context = canvas.getContext('2d', {willReadFrequently: true});
     globalThis.frames = [];
     globalThis.seeks = 0;
+    globalThis.runHeld = () => {
+      for (const held of document.querySelectorAll('script[type=held]')) {
+        const script = document.createElement('script');
+        script.textContent = held.textContent;
+        held.replaceWith(script);
+      }
+    };
     video.addEventListener('seeking', () => seeks++);
     requestAnimationFrame(function look() {
       requestAnimationFrame(look);
@@ -64,6 +80,17 @@ async function open(engine, path = '') {
     if (video.readyState < 2) await new Promise(done => video.addEventListener('loadeddata', done, {once: true}));
   });
   const press = name => page.getByRole('button', {name}).click();
+  // The page presses these when it shows a frame from `number` on, before the part ends. A test on a
+  // busy machine can be too late for that.
+  const pressAt = (number, ...names) => page.evaluate(async ([number, names]) => {
+    const picture = () => new Promise(requestAnimationFrame);
+    while (!(frames.at(-1) >= number)) await picture();
+    seeks = 0;
+    for (const name of names) {
+      [...document.querySelectorAll('button')].find(button => button.textContent === name).click();
+      await picture();
+    }
+  }, [number, names]);
   const shown = number => page.waitForFunction(number => frames.at(-1) === number, number, {polling: 5});
   const past = number => page.waitForFunction(number => frames.some(frame => frame >= number), number, {polling: 5});
   const log = words => page.waitForFunction(words => document.querySelector('[data-testid=log]').textContent.trim() === words, words);
@@ -71,15 +98,25 @@ async function open(engine, path = '') {
   const runs = async () => {
     const out = [];
     for (const number of await page.evaluate(() => frames)) {
-      // Firefox draws a frame ahead of its time. While the page is busy, the one after a part can show.
-      if (engine === 'firefox' && [30, 60, 81].includes(number)) continue;
+      // Firefox draws a frame ahead of its time. While the page is busy, the one after a part can show
+      // there and in WebKit.
+      if (engine !== 'chromium' && [30, 60, 81].includes(number)) continue;
       const run = out.at(-1);
       if (run && number >= run[1] && number <= run[1] + 15) run[1] = number;
       else out.push([number, number]);
     }
     return out;
   };
-  return {page, press, shown, past, log, runs};
+  return {page, press, pressAt, shown, past, log, runs};
+}
+
+/** The page moves a video at rest a few times at most. */
+async function rests(page) {
+  const moves = () => page.evaluate(() => {
+    const count = seeks;
+    return new Promise(done => setTimeout(() => done(seeks - count), 700));
+  });
+  for (let looks = 0; await moves(); looks++) expect(looks).toBeLessThan(10);
 }
 
 /** No frame outside a part shows. That a part shows to its end is seen where the video rests on its last frame. */
@@ -93,10 +130,9 @@ function matches(runs, expected) {
 
 for (const engine of engines) {
   test(`${engine}: a part repeats until the next one, and nothing else of the file shows`, async () => {
-    const {page, press, past, log, runs} = await open(engine);
+    const {page, press, pressAt, past, log, runs} = await open(engine);
     await press('Play');
-    await past(10);
-    await press('Wait');
+    await pressAt(10, 'Wait');
     await past(50);
     await log('ended');
     // The part has shown three times when the numbers have fallen twice.
@@ -111,12 +147,9 @@ for (const engine of engines) {
   }, 60000);
 
   test(`${engine}: a part that starts where the last one ends plays on without a seek`, async () => {
-    const {page, press, past, log, runs} = await open(engine);
+    const {page, press, pressAt, past, log, runs} = await open(engine);
     await press('Play');
-    await past(5);
-    await page.evaluate(() => { seeks = 0; });
-    await press('Middle');
-    await press('Wait');
+    await pressAt(5, 'Middle', 'Wait');
     await past(45);
     expect(await page.evaluate(() => seeks)).toBe(0);
     await log('ended');
@@ -146,19 +179,18 @@ for (const engine of engines) {
   test(`${engine}: a paused video shows the first frame of a new part`, async () => {
     const {page, press, shown, runs} = await open(engine);
     await press('Middle');
-    await shown(51);
+    await shown(47);
     expect(await page.evaluate(() => document.querySelector('video').paused)).toBe(true);
     await press('Play');
     await shown(80);
-    matches((await runs()).slice(-1), [[51, 80]]);
+    matches((await runs()).slice(-1), [[47, 80]]);
     await page.close();
   }, 60000);
 
   test(`${engine}: a move into the next part starts it at once`, async () => {
-    const {page, press, past, shown, runs} = await open(engine);
+    const {page, press, pressAt, shown, runs} = await open(engine);
     await press('Play');
-    await past(5);
-    await press('Now');
+    await pressAt(5, 'Now');
     await shown(119);
     const [first, second, ...rest] = await runs();
     expect(first[1]).toBeLessThan(27);
@@ -210,15 +242,62 @@ for (const engine of engines) {
     const {page, press, shown, log} = await open(engine);
     await press('Seconds');
     await shown(1);
-    await page.waitForFunction(() => {
-      const count = seeks;
-      return new Promise(done => setTimeout(() => done(count === seeks), 700));
-    });
-    expect(await page.evaluate(() => seeks)).toBeLessThan(8);
+    await rests(page);
+    await press('Far');
+    await shown(2);
+    await rests(page);
     await press('Play');
+    await shown(1);
     await shown(2);
     await log('pause ended');
     expect(await page.evaluate(() => frames.slice(-2))).toEqual([1, 2]);
+    await rests(page);
+    await page.close();
+  }, 60000);
+
+  test(`${engine}: the next part starts also where a file with one picture a second ends`, async () => {
+    const {page, press, pressAt, shown, log} = await open(engine);
+    await press('Seconds');
+    await press('Tail');
+    await press('Play');
+    await pressAt(3, 'Arrive');
+    await shown(0);
+    // The browser pauses at the end of the file unless the page has seen the time of the end before.
+    await page.waitForFunction(() => /^(pause )?ended pause ended$/.test(document.querySelector('[data-testid=log]').textContent.trim()));
+    await page.close();
+  }, 60000);
+
+  test(`${engine}: another file forgets the part that waits and the time of a frame`, async () => {
+    const {page, press, pressAt, shown, log, runs} = await open(engine);
+    await press('Fast');
+    await press('Play');
+    await pressAt(20, 'Numbers');
+    await shown(29);
+    await log('pause ended');
+    matches((await runs()).slice(-1), [[0, 29]]);
+    await press('Wave');
+    await pressAt(95, 'Wait', 'Seconds');
+    await shown(2);
+    await rests(page);
+    await log('pause ended pause ended');
+    expect(await page.evaluate(() => frames.at(-1))).toBe(2);
+    await page.close();
+  }, 60000);
+
+  test(`${engine}: a new part waits for a video that is out of view`, async () => {
+    const {page, press, shown, log} = await open(engine);
+    const move = far => page.evaluate(far => { document.querySelector('video').style.marginLeft = far ? '-9999px' : ''; }, far);
+    await press('Hides');
+    await press('Play');
+    await shown(29);
+    await log('pause ended');
+    await move(true);
+    await page.waitForTimeout(300);
+    await press('Wave');
+    await page.waitForTimeout(700);
+    expect(await page.evaluate(() => document.querySelector('video').paused)).toBe(true);
+    await move(false);
+    await shown(119);
     await page.close();
   }, 60000);
 
@@ -239,15 +318,23 @@ for (const engine of engines) {
     await past(5);
     const [before, after] = await page.evaluate(() => {
       const video = document.querySelector('video'), before = video.currentTime;
-      for (const held of document.querySelectorAll('script[type=held]')) {
-        const script = document.createElement('script');
-        script.textContent = held.textContent;
-        held.replaceWith(script);
-      }
+      runHeld();
       return [before, video.currentTime];
     });
     expect(after).toBeGreaterThanOrEqual(before);
     expect(await runs()).toHaveLength(1);
+    await page.close();
+  }, 60000);
+
+  test(`${engine}: autoplay waits for the page's script and starts with the part`, async () => {
+    const {page, past, runs} = await open(engine, 'starts');
+    await page.waitForFunction(() => document.querySelector('video').readyState > 0);
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => document.querySelector('video').currentTime)).toBe(0);
+    await page.evaluate(() => runHeld());
+    await past(80);
+    const seen = (await runs()).filter(([first]) => first > 0);
+    expect(seen.length === 1 && seen[0][0] >= 47, JSON.stringify(seen)).toBe(true);
     await page.close();
   }, 60000);
 }

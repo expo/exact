@@ -706,25 +706,29 @@ can keep all its moves in one file and go from one to the next:
 component App:
   state from = 0
   state to = 2.5
-  state repeats = false
-  action arrived:
-    from = 2.5
-    to = 5
+  state repeats = true
+  action idle:
+    from = 0
+    to = 2.5
     repeats = true
   action wave:
-    from = 5
-    to = 7.5
+    from = 2.5
+    to = 5
     repeats = false
   view:
     column:
-      video "assets/character.mp4" muted=true autoplay=true startTime=from endTime=to loop=repeats ended=arrived
+      video "assets/character.mp4" muted=true autoplay=true startTime=from endTime=to loop=repeats ended=idle
       button "Wave" press=wave
 ```
 
-Both are positions in the file, in seconds. The frame at `startTime` is
-the first to show, and the last is the one before `endTime`. Without
-`startTime` the part starts with the file, and without `endTime` it ends
-with it. Do not add `controls`, because they show the whole file.
+The wave starts when the idle part ends. `ended` fires then, and the
+action sets the idle part as the next one, so the character never stops.
+
+Both are positions in the file, in seconds. The part starts with the
+picture that the file shows at `startTime` and ends with the last one
+before `endTime`. Without `startTime` the part starts with the file, and
+without `endTime` it ends with it. Do not add `controls`, because they
+show the whole file.
 
 - While the video plays, a new part starts when the current one ends. A
   part that starts where the last one ended goes on without a cut.
@@ -732,8 +736,8 @@ with it. Do not add `controls`, because they show the whole file.
 - To start the new part at once, also call `fastSeek` with a time in it.
 - `loop=true` repeats the part until you set a new one.
 - `ended` fires each time a part ends and does not repeat. If no other
-  part is set, the video first pauses on the last frame. It goes on when
-  you set a new part.
+  part is set by then, the video first pauses on the last frame. It goes
+  on when you set a new part.
 
 A person can [float a video](../web/INTERACTIONS.md#float-a-video) above
 other apps on the web, iOS and macOS.

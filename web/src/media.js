@@ -222,8 +222,10 @@ function mediaPart(el, st, props, srcChanged) {
   // The browser can have started the first part before this script ran.
   const begun = !st.part && el.currentTime >= part[0] && el.currentTime < part[1];
   // At the end of the file the app hears `pause` and `ended` before this script does.
-  const goesOn = (st.over || el.ended) && !srcChanged && !props.paused;
-  st.part = part;
+  const goesOn = (st.over || el.ended) && !srcChanged && !props.paused && !st.paused;
+  // The published page leaves the start of an `autoplay` to this script.
+  if (!st.part && el.autoplay && props.paused === undefined) el.play().catch(() => {});
+  [st.part, st.next] = [part];
   if (!begun) mediaGo(el, st);
   if (goesOn) mediaPlay(el, st);
 }
@@ -316,7 +318,16 @@ function mediaWatch(el, st) {
     if (st.part && !el.paused && outside(el.currentTime)) mediaGo(el, st);
   });
   el.addEventListener('seeked', () => rest(250));
-  el.addEventListener('ended', () => { if (st.part && el.ended) st.over = el.duration - 0.001; });
+  // Another file can have longer or shorter frames.
+  el.addEventListener('emptied', () => { last = undefined; step = tries = 0; });
+  el.addEventListener('ended', () => {
+    if (!st.part || !el.ended) return;
+    // A file with few frames ends before the time of one frame is known.
+    if (st.next && !st.paused) {
+      mediaNext(el, st);
+      mediaPlay(el, st);
+    } else st.over = el.duration - 0.001;
+  });
   // The system can start a player that stands at the end of its part. A player that stands at the
   // last frame does not report it again.
   el.addEventListener('play', () => { st.over ? mediaGo(el, st) : last && look(last); });
