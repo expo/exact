@@ -1219,7 +1219,8 @@ A menu is HTML's: a `column popover="auto" role="menu"` of `button`s, opened by 
 `popovertarget` (on iOS a `UIMenu`; in a `header`, the bar item's pull-down). A long-press
 menu is the same column, named by `contextPopover` on what is pressed, with
 `contextmenu=` an action that notes which item it was. Each button closes it with
-`popovertarget="<menu id>" popovertargetaction="hide"`.
+`popovertarget="<menu id>" popovertargetaction="hide"`. A button that asks first has
+`commandfor="<dialog id>" command="show-modal"` instead: the menu closes and the dialog opens.
 
 ```contract
 component App
@@ -1892,9 +1893,11 @@ build for iOS reads `sections.ios.contract` when it exists beside the named file
 `sections.contract` when it does not. The suffix is `ios`, `macos`, `tvos`, `android`, `web`,
 `linux` or `windows`; a check without a target reads the named file. Only the chosen file's own
 `use` lines load, so another target needs no stub for a `local/` package it does not use. The
-named file must exist. Its components are the interface: the chosen file declares each one the
-line names with the same props, callbacks and slot, and may add a prop that has a default. Put
-shared types and functions in a file both `use`.
+named file must exist. Both files declare each name of the line. A component keeps its props,
+callbacks and slot, and may add a prop that has a default. A style keeps its parameters, a `fn`
+its parameters and result, a type its fields and an enum its values; a style's rows, a `fn`'s
+body and the content of `data` can differ. Put the types and functions that both files need in a
+third file that both `use`.
 
 More: docs/contract-grammar.md (`use`, its paths and packages)
 
@@ -2041,8 +2044,8 @@ scroller's end clear of the home indicator, as a hand-built screen is. `env()` i
 any length (`padding-bottom="calc(env(safe-area-inset-bottom) + 16px)"`). On a native host
 under the default `viewport-fit="auto"` it is 0, so `env()` padding inside a route adds
 nothing; under the root's `viewport-fit="cover"` it is the device's insets, and a route's
-content goes under the bar unless its column pads `env(safe-area-inset-top)`. On the web it is
-the browser's. `env(-exact-layout-margins-inset-left)` is UIKit's layout margin.
+content goes under the bar unless its column pads `var(--exact-safe-area-inset-top)`, as
+`env()` leaves out the navigation bar. On the web it is the browser's. `env(-exact-layout-margins-inset-left)` is UIKit's layout margin.
 
 `var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`, `-left`) is the safe area where
 the box is (LLP 1123 D9): inside a route, a tab or a sheet its own, the status bar, the bars

@@ -256,6 +256,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (s.video, "VideoView"),
         (s.video_controls, "VideoControls"),
         (s.video_picture, "MacVideoPicture"),
+        (s.video_reports, "MacVideoReports"),
         (s.worlds, "WorldView"),
         (s.field, "Field"),
         (s.field && s.recipient_fields, "Recipients"),
@@ -293,6 +294,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
             "apple/image-pipeline/ExactAppFiles.swift",
         ),
         (s.video_picture, "apple/video/VideoPicture.swift"),
+        (s.video_reports, "apple/video/VideoReports.swift"),
         (s.worlds, "apple/world/swift/WorldAudio.swift"),
         (s.worlds, "apple/world/swift/WorldGamepads.swift"),
         (
@@ -1041,8 +1043,16 @@ fn build_compiled(
     };
 
     compiled.stage(app_dir, &contents_dir, &config)?;
-    let delivery_json =
-        crate::links::updates::record_host(delivery_json, &selected, (plan, &compiled.plan_bytes))?;
+    let vectors = match exact_apple_stamp::vectors::needed(plan) {
+        true => fs::read(resources_dir.join("vectors.bin")).map_err(|e| e.to_string())?,
+        false => delivery::NO_VECTORS.to_vec(),
+    };
+    let delivery_json = crate::links::updates::record_host(
+        delivery_json,
+        &selected,
+        (plan, &compiled.plan_bytes),
+        &vectors,
+    )?;
     apple_tool!("write Mac update manifest" =>
         delivery::record(&resources_dir, delivery_json.as_deref(), "plan.bin",
             &compiled.plan_bytes, ibc.as_deref(), None));

@@ -399,11 +399,34 @@ test "The server refuses a duplicate":
   expect no requests
 ```
 
-To send a request as a fixture user, add `as shopper` before `expect`
-and supply a JSON object mapping `shopper` to a test bearer token in
-`EXACT_TEST_PERSONAS`. Use disposable credentials. The driver follows
-no redirects and leaves the server's data in place. Setup requests
-stay outside the app's request count and fetch fixtures.
+To send requests as a fixture user, add a name such as `as shopper`
+before `expect`. The name keeps the cookies that the server sets, so a
+server that signs people in with a cookie knows the shopper again.
+
+```contract-test
+test "A shopper orders tea":
+  request POST "/sign-in" {"user":"ada","password":"fixture"} as shopper
+  request POST "/orders" {"item":"Tea"} as shopper expect 201
+  request POST "/orders" {"item":"Tea"} as guest expect 401
+```
+
+Each name has its own cookies. They start empty in each test and stay
+through `reload`. A cookie goes back only to the
+[path it was set for](https://www.rfc-editor.org/rfc/rfc6265#section-5),
+until it expires. Expiry follows real time, which `clock` does not move.
+A `Secure` cookie is sent too, because the server is on loopback. A
+cookie whose `Domain` is not the server's address is ignored, as a
+browser would ignore it. A request without `as` keeps and sends no
+cookies. When a request `as` a name gets the wrong status, the failure
+lists the names of the cookies it sent, never their values.
+
+For a server that takes a bearer token, set `EXACT_TEST_PERSONAS` to a
+JSON object that maps `shopper` to a test token. Each request
+`as shopper` then sends that token as well.
+
+Use disposable credentials. The driver follows no redirects and leaves
+the server's data in place. Setup requests stay outside the app's
+request count and fetch fixtures, and the app never sees their cookies.
 
 ## Answer a stream
 
@@ -451,6 +474,8 @@ test "The menu cannot load":
   expect request GET "{env:API_BASE_URL}/menu"
   expect text "menu-error" == "Could not load the menu"
 ```
+
+If an answer does not match the type that the app declares, the resource fails. An app that shows one text for every failure then looks as if the connection broke. `exact test` prints a warning that names the source and the place, such as `Page.rows: list length 11 exceeds the declared maximum 10`. It also warns when the app refuses the action that a reply runs, for example because it writes a number that isn’t finite. It prints each reason once per test file. The test fails only if one of its steps does. An `answer fetch` without a query also answers longer paths, so the answer may be meant for another source.
 
 A reply can hold up to 8 MiB, so a test can load as many rows as the app will have after a year of use. The [evaluation limits](contract.md#evaluation-limits) apply in the test as they do on iOS and Android. If a reply takes a derive or a list past them, the app cannot use the reply and `exact test` prints a warning that names it and its line. The test fails only if one of its steps does. A text whose own expression passes the limit is left empty without a warning, so check the texts too. Write such a test file with a script.
 
@@ -699,7 +724,7 @@ test "A save that gets no answer":
 
 ## Run the tests
 
-From the app's directory, run `exact test`. It runs `app.test.contract`, or the file you name.
+From the app's directory, run `exact test`. It runs `app.test.contract`, or the files you name.
 
 ```sh
 exact test
@@ -710,9 +735,32 @@ exact test failure.test.contract
 2 tests, 0 failed
 ```
 
-From another directory, name the app's folder: `exact test apps/counter`. `exact check` and `exact verify` take a folder the same way.
+Name several files, or a folder to run every `*.test.contract` file in it and in the folders below. Hidden folders and `node_modules` are skipped.
 
-The app can use styles that only a host paints, such as `caret-color`. If it uses one that changes the layout and that `exact test` cannot apply, such as `grid-auto-flow`, the refusal names the style and its line. Run that file with `exact test web`.
+```sh
+exact test tests/home.test.contract tests/search.test.contract
+exact test tests
+```
+
+```text
+tests/home.test.contract: 4 tests, 0 failed
+tests/search.test.contract: 7 tests, 1 failed
+11 tests, 1 failed
+```
+
+Exact compiles the app once for all of its files, so one command for many files is much faster than a command for each. If one file cannot be read or has a mistake in its syntax, the others still run. The command fails if any test fails or any file did not run. Keep tests that need a browser in a folder of their own, because `exact test` reports them as `unknown`.
+
+A file tests the app in its own folder, then the app in the directory you run from, then the nearest app in a folder above the file. From another directory, name the app's folder: `exact test apps/counter`. `exact check` and `exact verify` take the folder of one app.
+
+The app can use anything that only a host shows or performs, such as an SVG filter, `showPicker` or a `drop` handler. The test starts, and that part does nothing:
+
+- A style that only paints has no effect. A style that changes the layout keeps its initial value while `exact test` cannot apply it, as with `field-sizing`, or cannot read its value, as with `row-gap="10vw"`. `expect layout` on a box that the style can move is `unknown`, and names the style and its line.
+- `visibility="hidden"` works. The control takes no tap or focus and has no name, and a visible element inside it still works.
+- A command such as `showPicker`, `saveFile` or `setMode` asks a host for something, so it does nothing. The rest of the action runs. A text command such as `selectText` still makes the test `unknown`.
+- `toggle` runs when a step or a command opens or closes a popover. `beforeinput`, `playing`, `waiting` and `drop` never run.
+- `stopPropagation()` keeps a key or a focus change from the elements around the control. A `keydown` handler that takes only the key’s name does so too, as on iOS and macOS. Add a `KeyboardEvent` parameter to let the key go on.
+
+A few apps still cannot start, such as one with a virtualized list inside a row of another. The error says what stops the test in the web's model and in iOS's, with each line. Run that file with `exact test web`.
 
 When a step fails, `exact test` reports the test name, what it found and the step's file, line and column. The command exits with status 1.
 
@@ -724,13 +772,13 @@ error[verify.false] finding: A fact the app does not hold
 
 If a step names a test ID that no element on screen has, the message says why. It suggests the nearest test ID in the source for a misspelt one. For one the source has, it says that the element is not on screen at that step, so look for the state or reply that shows it.
 
-Add `--json` for each test's inputs, failures, injected replies and checkpoint. The [command reference](../../@main/cli/REFERENCE.md#test) has the full result schema.
+Add `--json` for each test's file, inputs, failures, injected replies and checkpoint. The [command reference](../../@main/cli/REFERENCE.md#test) has the full result schema.
 
 ### Run a file in a browser
 
-Run `exact test web screen.test.contract` beside `app.contract` and `app.json` to test the web development build in Chrome or Chromium. Make sure Bun is on your path and set `CHROME` to the browser executable. Omit the file to run `app.test.contract`. Plain `exact test FILE` stays hostless. To name a directory called `web`, write `exact test ./web`.
+Run `exact test web screen.test.contract` beside `app.contract` and `app.json` to test the web development build in Chrome or Chromium. Make sure Bun is on your path and set `CHROME` to the browser executable. Omit the file to run `app.test.contract`, or name several files or a folder. Plain `exact test FILE` stays hostless. To name a directory called `web`, write `exact test ./web`.
 
-Exact publishes the app once per file. Each test opens in a fresh browser context with its own history and storage. Interactive sessions stay open. An unqualified test and a test that lists `web` both run in the browser.
+Exact publishes the app once for all of its files. Each test opens in a fresh browser context with its own history and storage. Interactive sessions stay open. An unqualified test and a test that lists `web` both run in the browser.
 
 ```contract-test
 test "Add one in the browser" on web:
@@ -757,9 +805,11 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `clock data`, `clock settle`, `clock +300` | Release what `before data` held, run the work that is due, or move the page’s clock by milliseconds. No time passes in the browser. The step fails if the app refuses a timer’s update. |
 | `resize 844x390` | Change the viewport and wait for the frame that has the new size. What `before data` holds stays held, as in a hostless test. |
 | `reload` | Load the page again at the launch URL, with the storage, date and viewport that the test has reached. Its replies are not held, even if `before data` was active. |
-| `tap "id"` | The center must be in the viewport and hit the control, its label or a decoration. A trusted click must reach the requested control. Hitting a nested control fails the tap and identifies that control. A covered, disabled, inert or hidden control fails. Exact does not scroll it into view. |
+| `tap "id"` | The center must be in the viewport and hit the control, its label or a decoration. A trusted click must reach the requested control. Hitting a nested control fails the tap and identifies that control. A covered, disabled, inert or hidden control fails. Exact does not scroll it into view: use `scroll` first. |
 | `type "id" "text"` | The field must receive the press, take focus and receive a trusted edit. Both the delivered value and the value read back from that field must match the entire string. Failures show the expected and actual values except for password fields. |
-| `type "id" key "Enter"` | A trusted Enter key press submits the focused single-line input. Give it a `submit` handler. Check the effect separately, for example with `expect tree missing "id"`. |
+| `type "id" key "Enter"` | A trusted Enter key press submits the focused single-line input. Give it a `submit` handler. Check the effect separately, for example with `expect tree missing "id"`. On any other element, Enter is a key like the rest and needs the focus there. |
+| Other `tap` forms, `scroll`, `pick`, other keys, `append`, `paste`, `copy`, `cut` | [Send the browser’s own pointer, keys, clipboard and files](#point-type-and-drag-in-a-browser). |
+| `burst` | Send the taps, edits and key presses of the block before the page gets any reply. |
 | `expect tree has "id"`, `expect tree missing "id"` | The target must be mounted or absent respectively. |
 | `remember screenshot`, `expect screenshot` | [Compare two crops](../../@main/contract/reference/docs/contract-grammar.md#steps-that-need-a-host) of the presented page. Each reference stays in memory for one test. |
 | `back` | The browser must reach the previous history entry from this publication and present its URL. An empty history fails. |
@@ -780,9 +830,40 @@ The app’s HTTP requests stay in the page until the test answers them. After th
 
 For a screenshot comparison, pick a target that survives the action. Keep the caret and changing controls outside the crop. A crop that overlaps a visible password field gives `unknown`. Check the content before the action and its effect afterwards so that two blank frames or a missed submission cannot pass unnoticed. Start with an exact match. If two renderers smooth edges differently, try `within N` and verify that moving the drawing one pixel still fails.
 
-Every other step makes the whole case `unknown`. This includes modified and point taps, other gestures, drag and drop, other key sequences, clipboard operations, appends, pickers, authorization, inputs that expect a refusal, stored secrets, changes to preferences after launch, device and keyboard changes, `clock +5 real`, `clock until`, `clock held`, stream events, close, saving screenshots to files, MIDI, performance measurements and all other assertions. A test limited to other hosts is also `unknown`. Exact checks the whole case before opening a browser for it. The first unsupported step appears with its file, line and column in `verify.incomplete`. Failed and unknown cases both give exit status 1.
+Every other step makes the whole case `unknown`. This includes `pinch`, `mediasession`, `midi`, a drag with `into keyboard` or `during`, `expect drag`, authorization, stored secrets, changes to preferences after launch, device and keyboard changes, `clock +5 real`, `clock until`, `clock held`, stream events, close, saving screenshots to files, MIDI, performance measurements and all other assertions. A test limited to other hosts is also `unknown`. Exact checks the whole case before opening a browser for it. The first unsupported step appears with its file, line and column in `verify.incomplete`. Failed and unknown cases both give exit status 1.
 
 After the file runs, Exact closes the browser and server and removes the private directory even when a step fails. Each browser exchange has a 30-second limit. A test that times out or loses its browser is `unknown`, and the next test starts another browser on the same publication. A timeout during launch, presentation, input, observation or cleanup gives `unknown` and a `verify.incomplete` finding naming the stage. Publication runs separately. Ctrl-C during publication takes effect when publication finishes.
+
+#### Point, type and drag in a browser
+
+`exact test web` sends these steps as the browser’s own input, so your app receives the events that a person’s mouse, finger or keyboard would cause. The [grammar reference](../../@main/contract/reference/docs/contract-grammar.md#steps-that-need-a-host) lists every form.
+
+```contract-test
+test "A hint opens under the pointer" on web:
+  tap "save" hover
+  clock +1000
+  expect tree has "save-hint"
+
+test "Shift-click selects a range" on web:
+  tap "row-1"
+  tap "row-4" modifiers "Shift"
+  expect text "selected" == "4"
+
+test "Drag a card to the bin" on web:
+  tap "card" drag to "bin" over 200 mouse
+  expect tree missing "card"
+
+test "Attach a file" on web:
+  pick "attach" "note.txt"
+  tap "inbox" drop file "note.txt"
+  expect text "files" == "2"
+```
+
+- **A step hits what a person would hit.** If another element covers the point, or the element has `pointer-events: none`, the step fails and names the element that takes the pointer. An element outside the viewport also fails.
+- **The pointer stays where a step leaves it.** After `hover`, compare a [screenshot](../../@main/contract/reference/docs/contract-grammar.md#steps-that-need-a-host) to check the `:hover` style.
+- **A key goes to the element with the focus.** Press the element first, or name the page’s `main` when nothing has the focus. A key held with `for` or `down` doesn’t repeat.
+- **A drag uses one finger unless you add `mouse`.** Its times pass in the browser and on the page’s clock. A finger’s drag scrolls the page unless the element sets `touch-action`.
+- **Paths of files start at the test file’s directory** and can’t leave it.
 
 ## Walk the app with exact verify
 

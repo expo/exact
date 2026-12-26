@@ -365,6 +365,7 @@ if [ -d "$nv_stage/src/assets" ]; then
     cp -R "$nv_stage/src/assets/." "$stage/assets/"
 fi
 has_app_http=0
+has_app_upload=0
 if [ "$has_ibc" = "1" ]; then
     if [ ! -s "$stage/assets/app.ibc" ]; then
         echo "error: app sources require nonempty assets/app.ibc" >&2
@@ -372,6 +373,7 @@ if [ "$has_ibc" = "1" ]; then
     fi
     host_tool exact-android-tool ibex-features "$stage/assets/app.ibc" >> "$stage/providers.meta"
     has_app_http=$(provider_flag app_http)
+    has_app_upload=$(provider_flag app_upload)
 else
     rm -f "$stage/assets/app.ibc"
 fi
@@ -453,7 +455,8 @@ for option in \
     "$has_toggles:--cfg exact_android_toggles --cfg exact_control_label" \
     "$has_slider:--cfg exact_android_slider --cfg exact_slider_text" \
     "$has_text_selection:--cfg exact_android_selection" \
-    "$has_sizing_titles:--cfg exact_sizing_titles"
+    "$has_sizing_titles:--cfg exact_sizing_titles" \
+    "$has_popover_anchor:--cfg exact_popover_anchor"
 do
     if [ "${option%:*}" = 1 ]; then
         rustflags="${option#*:} $rustflags"
@@ -533,6 +536,9 @@ if [ "$has_local_calls$has_app_http" != 00 ]; then
 fi
 if [ "$has_app_http" = 1 ]; then
     rustflags="--cfg exact_app_http $rustflags"
+fi
+if [ "$has_app_upload" = 1 ]; then
+    rustflags="--cfg exact_app_upload $rustflags"
 fi
 if [ "$profile" = host-dev ]; then
     rustflags="--cfg exact_android_diagnostics $rustflags"
@@ -842,6 +848,7 @@ for f in "$host_dir"/*.kt; do
             [ "$profile" != host-dev ] && [ "$has_scene_overflow" = 0 ] || f="$host_dir/scroll/WheelScroll.kt"
             ;;
         ScrollSnapStub.kt) [ "$has_scroll_snap" = 0 ] || f="$host_dir/scroll/ScrollSnap.kt" ;;
+        PopoverAnchorStub.kt) [ "$has_popover_anchor" = 0 ] || f="$host_dir/dialogs/PopoverAnchor.kt" ;;
         PopoverStub.kt) [ "$has_popovers" = 0 ] || f="$host_dir/dialogs/Popover.kt" ;;
         RouteSheetsStub.kt) [ "$has_route_sheets" = 0 ] || f="$host_dir/dialogs/RouteSheets.kt" ;;
         RouteZoomStub.kt) [ "$has_route_zoom" = 0 ] || f="$host_dir/motion/RouteZoom.kt" ;;
@@ -1003,6 +1010,12 @@ fi
 if [ "$has_ibc" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/ibex/ExactIbexBoot.kt"
 fi
+if [ "$has_app_upload" = 1 ]; then
+    set -- "$@" "$host_dir/ibex/AppUpload.kt"
+    [ "$has_images$has_video$has_audio" != 000 ] || set -- "$@" "$host_dir/images/AppFiles.kt"
+elif [ "$has_app_http" = 1 ]; then
+    set -- "$@" "$host_dir/ibex/AppUploadStub.kt"
+fi
 if [ "$has_clipboard" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/clipboard/ExactClipboardWriter.kt" \
         "$root/modules/packages/clipboard/android/ClipboardText.kt"
@@ -1113,14 +1126,14 @@ compile_host() {
             SettingsStubKt.class ScrollSnapStubKt.class orientation/ScreenActivityStubKt.class \
             HapticsStubKt.class ShareStubKt.class SoundsStubKt.class \
             power/WakeActivityStubKt.class StatusBarStubKt.class BorderPatternStubKt.class BoxShadowStubKt.class \
-            PopoverStubKt.class RouteSheetsStubKt.class RouteZoomStubKt.class RoundedClipsStubKt.class VirtualHitTestStubKt.class \
+            PopoverAnchorStubKt.class PopoverStubKt.class RouteSheetsStubKt.class RouteZoomStubKt.class RoundedClipsStubKt.class VirtualHitTestStubKt.class \
             InlineControlsStubKt.class OpenUrlStubKt.class ExactGradientsStubKt.class \
             ExactBackdropBlurStubKt.class CanvasEffectsKt.class SceneOverflowStubKt.class \
             TextBoxStubKt.class TextSelectionStubKt.class TextDecorationStubKt.class TextDecorationKt.class CaretStubKt.class \
             TapPositionsStubKt.class ExactPickerHostStubKt.class CompositionStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
             SelectMenuStubKt.class \
             ExactLocalCallsStubKt.class ExactAudioHostStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class PreferredLanguagesStubKt.class \
-            RustSourcesStubKt.class AppHttpStubKt.class \
+            RustSourcesStubKt.class AppHttpStubKt.class AppUploadStubKt.class \
             ExactPageStubKt.class PlayerReportsStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class KeyboardDismissalStubKt.class \
             ProgressStubKt.class TogglesStubKt.class SliderStubKt.class AppSchemeStubKt.class \
             MaterialBackdropStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \

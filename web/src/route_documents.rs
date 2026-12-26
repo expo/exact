@@ -409,7 +409,7 @@ pub(crate) fn project(
                 let own_selection = arms.is_some();
                 control::admission::hand(plan, &projection_plan);
                 if own_selection {
-                    projection_plan.facts.route_arms = arms;
+                    projection_plan.facts.route_arms = arms.into();
                     projection_plan.facts.undrawn_routes.clone_from(&undrawn);
                     projection_plan.facts.name_guards = plan.facts.name_guards.clone();
                 }
@@ -461,11 +461,13 @@ pub(crate) fn project(
                         .or_insert_with(|| region_tx::constant_derives(plan, &runner))
                         .clone();
                 }
-                // A shared reader cannot rely on a document's class names.
+                // A shared reader or view cannot rely on a document's class names.
                 // Emit inline styles in both the initial markup and its patches.
                 share_url_reader = can_share_url_reader && live_page;
+                let share_views =
+                    shared.client_shell && census.data_regions && shared.routes.len() > 1;
                 let classes = census.css_sheet.enabled;
-                census.css_sheet.enabled &= !share_url_reader;
+                census.css_sheet.enabled &= !(share_url_reader || share_views);
                 let turned = std::mem::take(&mut census.local_turn);
                 let mut page = projection::project_plan(
                     projection_plan,

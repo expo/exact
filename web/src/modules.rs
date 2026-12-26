@@ -38,6 +38,7 @@ const BETA: &[(&str, &[Adapter])] = &[
     package!("auth-session"),
     package!("background"),
     package!("clipboard"),
+    package!("contacts"),
     package!("device"),
     package!("keyboard"),
     package!("local-auth"),
@@ -448,7 +449,7 @@ impl Modules {
         }
         runtime = select_template(&runtime, "files", files);
         // The packages of this app whose calls wait for a person.
-        let waits: Vec<_> = ["location", "passkeys"]
+        let waits: Vec<_> = ["contacts", "location", "passkeys"]
             .into_iter()
             .filter(|name| {
                 let standard = format!("exact-pkg/{name}/");
@@ -578,6 +579,7 @@ impl Modules {
             let package = plan.str(row.package);
             package.starts_with("local/")
                 || package == exact_module_schema::local::browser::PACKAGE_ID
+                || package == exact_module_schema::local::contacts::PACKAGE_ID
                 || package == exact_module_schema::local::location::PACKAGE_ID
                 || package == exact_module_schema::local::passkeys::PACKAGE_ID
                 || row.live && STREAMS.contains(&package)
@@ -830,8 +832,14 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
             format!("{}:()=>import({})", quote(ext), import(path))
         }
     }));
+    let mut configs = m.configs.clone();
+    for name in crate::assets::map_images(plan) {
+        let (extension, _) = &m.views["exact-map"];
+        let urls = &mut configs.entry(extension.clone()).or_default()["images"];
+        urls[&name] = crate::assets::url_for(plan, &name).as_ref().into();
+    }
     let configs = crate::sanitize::escape_inline_script(
-        &serde_json::to_string(&m.configs).unwrap_or_else(|_| "{}".into()),
+        &serde_json::to_string(&configs).unwrap_or_else(|_| "{}".into()),
     );
     let views = crate::sanitize::escape_inline_script(
         &serde_json::to_string(&m.views).unwrap_or_else(|_| "{}".into()),

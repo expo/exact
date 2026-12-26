@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 19 standard packages, named `@exact/<name>`. Their
+Exact includes 20 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -22,6 +22,9 @@ On **iOS, Android, macOS and Linux**, Contract can call
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation). On iOS, the app must
   also omit Canvas drawers and `worlds`.
+- Standalone iOS and Android apps without collections can let a person
+  choose contacts with [`@exact/contacts`](#exactcontacts). On iOS, the app
+  must also omit Canvas drawers and `worlds`.
 - Standalone iOS, macOS and Android apps without collections can read the
   device's details and follow its network with [`@exact/device`](#exactdevice).
   On iOS, the app must also omit Canvas drawers and `worlds`.
@@ -72,6 +75,7 @@ Check each package's entry for browser requirements.
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | Refused |
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml` |
+| [`@exact/contacts`](#exactcontacts) | Let a person choose contacts | `selectContacts` |
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork`, `networkChanges` |
 | [`@exact/in-app-browser`](#exactin-app-browser) | Read a link in the system browser | `openBrowser` |
 | [`@exact/keyboard`](#exactkeyboard) | Hide the software keyboard | `dismiss` |
@@ -363,6 +367,63 @@ button press. All six targets refuse a Contract import of `writePng` with
 `contract-module-bytes` because Contract cannot pass its `bytes` argument.
 On the web, [call it from `app.ts`](#call-a-package-from-typescript) with a
 `Uint8Array`.
+
+### `@exact/contacts`
+
+Add `"@exact/contacts"` to `packages` in `app.json`. The app receives only
+the contacts that the person chooses, so it needs no permission.
+`exact check` refuses a contacts grant, `NSContactsUsageDescription` or
+`READ_CONTACTS` in `app.json`, unless the app lists a module of its own.
+Call `selectContacts` directly from a press.
+
+| Operation | Options | Result | Grants |
+|---|---|---|---|
+| `selectContacts` | `properties: ("name" \| "email" \| "tel")[]`, `multiple?: boolean` | `ContactInfo[]` | none |
+
+The names follow the
+[Contact Picker API](https://developer.mozilla.org/en-US/docs/Web/API/ContactsManager/select).
+List at least one of the `properties`. `multiple` is `false` by default.
+`ContactInfo` is `{ name: string[], email: string[], tel: string[] }`. A
+property is empty if you did not request it or the contact does not have it.
+Closing the picker returns an empty list. Numbers arrive as the person wrote
+them, so `555-0100` has no country code.
+
+| Host | What the person can choose |
+|---|---|
+| iOS | One or several contacts, each with all its addresses and numbers |
+| Android 17 or later | One contact, or up to 50, each with its addresses and numbers. If you request only `tel` or only `email`, the person can leave some out |
+| Android 10 to 16 | One contact, even with `multiple`: one number if you request `tel`, otherwise one address if you request `email` |
+| Web | One or several contacts, in [browsers with the API](https://developer.mozilla.org/en-US/docs/Web/API/Contact_Picker_API#browser_compatibility), such as Chrome on Android |
+
+If you request `email` or `tel`, iOS and Android 17 offer only contacts that
+have at least one of the requested kinds, also when you request `name`. In
+other browsers the call fails, and so does an empty `properties` list on
+every host. Offer a text field as well, as here:
+
+```contract
+use selectContacts, ContactInfo from "@exact/contacts"
+component App:
+  state number = ""
+  mutation picked as shape ContactInfo[]
+  derive friend = match picked { case some(people) => first(people), case none => none }
+  derive tel = match friend { case some(f) => (first(f.tel) ?? ""), case none => "" }
+  action choose:
+    send picked = selectContacts(properties=["name", "tel"])
+  view:
+    column:
+      button "Choose from contacts" press=choose testId="choose"
+      text (failed(picked) ? "Type the number below" : tel) testId="chosen"
+      input bind=number type="tel" placeholder="Number" aria-label="Number"
+```
+
+In `app.test.contract`, supply the reply before the press.
+
+```contract
+test "Choose a friend":
+  answer call "selectContacts" with [{"name":["Ada"],"email":[],"tel":["555-0100"]}]
+  tap "choose"
+  expect text "chosen" == "555-0100"
+```
 
 ### `@exact/device`
 
@@ -742,9 +803,41 @@ describe the area above the card. To recenter, bind both values to state, update
 them from each settled region, then set them to the starting values.
 
 Keep each `id` unique within its kind. Keep it stable to edit a child in
-place. Put an `if` around one child to hide or show it. For a list from
-data, bind `polylines`, `polygons` or `markers` to a list of `MapPolyline`,
-`MapPolygon` or `MapMarker` records with the same fields.
+place. Children can stand in `if` and `for`. In a loop, the `key` is the
+`id` of a child without one:
+
+```contract
+for shop in shops key=shop.id:
+  map-marker coordinate=shop.at label=shop.name image=(shop.id == chosen ? "assets/shop-on.png" : "assets/shop.png") anchor="bottom"
+```
+
+A list that is already in state can also be bound to `polylines`, `polygons`
+or `markers` as `MapPolyline`, `MapPolygon` or `MapMarker` records.
+
+A marker with an `image` is that picture in place of the pin and its text.
+Write the path of a PNG, JPEG or WebP file under `assets/`, or on iOS and
+macOS an SF Symbol such as `"symbol:sf/cup.and.saucer.fill"`. One pixel of
+the file is one logical pixel. With `@2x` or `@3x` at the end of its name it
+is a half or a third of one. The center of the picture is on the coordinate.
+With `anchor="bottom"` it is the middle of the bottom edge. Assistive
+technology reads the `title`, or the `label` when there is none.
+
+`offsetX` and `offsetY` move a marker right and down in logical pixels, at
+every zoom. When markers can cover each other, give the less important ones a
+`collisionPriority` from 0 to 999. The map hides a marker while one with a
+higher priority, or with none, covers it. A hidden marker takes no tap, and
+assistive technology skips it, except on iOS, where MapKit lists every marker
+to VoiceOver. It returns when the map has room for it. In this example the
+station name gives way to the price:
+
+```contract
+map-marker id="station" coordinate=station label="Central Station" offsetY=28 collisionPriority=1
+map-marker id="flat" coordinate=flat label="$249"
+```
+
+On iOS and macOS, `mapType` sets the look of the map: `"standard"`,
+`"muted"` for a quiet map behind your own markers, `"satellite"` or
+`"hybrid"`. On the web the style file does this.
 
 Use two distinct points for a line and three for a polygon. The map closes
 the polygon. Use positive widths in logical pixels and `#rrggbb` or
@@ -1572,7 +1665,7 @@ view cannot be imported from Contract.
 ## Features without a standard package
 
 The Exact 2 docs name packages that are not in this list, such as
-`@exact/geolocation`, `@exact/contacts`, `@exact/calendar`,
+`@exact/geolocation`, `@exact/calendar`,
 `@exact/health`, `@exact/nfc`, `@exact/payments`,
 `@exact/purchases`, `@exact/push`, `@exact/speech-recognition` and
 `@exact/widgets`. `exact check` refuses an import from one of them with
