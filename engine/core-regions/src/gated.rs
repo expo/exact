@@ -1,8 +1,8 @@
 //! Ordinary and panel renders share the same forest walk. Only the panel
 //! link supplies a gate that can defer children until selection (LLP 1190 C4).
 use super::{
-    address, address_tag, push_decimal, single_node, Enclosing, Forest, Hook, Link, Occurrence,
-    Rendered, ScopePath, Sole, SoleSite,
+    address, address_tag, push_decimal, Enclosing, Forest, Hook, Link, Occurrence, Rendered,
+    ScopePath, Sole, SoleSite,
 };
 use crate::{Item, Run};
 use alloc::borrow::Cow;
@@ -11,7 +11,7 @@ use exact_core::keyed::instances::{Context, Instances, LocalWrites};
 use exact_core::keyed::schedule::{Group, Site, MAX_KEYED_DEPTH};
 use exact_core::keyed::tree::Node;
 use exact_core_eval::{ReadSite, Scope, Trap};
-use exact_plan::{ArmsId, NodesId, Opcode, Plan, RegionKind, Value};
+use exact_plan::{NodesId, Opcode, Plan, RegionKind, Value};
 
 /// How a node stands at a gate.
 #[derive(Clone, Copy, PartialEq)]
@@ -409,10 +409,11 @@ impl<G: Gate> Walk<'_, G> {
     ) -> Result<(), Trap> {
         let (forest, p) = (self.forest, self.p);
         let children = forest.tree.children(at);
-        let available = !children.is_empty() && scope.siblings().is_some();
-        // An item and its chain of conditions own one span. Only the
-        // selected container's children start a new sibling list.
-        let split = available && matches!(at, Group::Node(_));
+        let parts = scope.siblings();
+        let split = parts.is_some();
+        if let (Group::Arm(_), Some((parts, _))) = (at, parts) {
+            parts.enter_arm(&prefix);
+        }
         for (position, &packed) in children.iter().enumerate() {
             // Only the final sibling can extend the arm address in place.
             let mut path = match &mut prefix {
@@ -437,11 +438,7 @@ impl<G: Gate> Walk<'_, G> {
                         let split_rows = split && region.key.is_some();
                         let mut selected = None;
                         let mut guard = split_rows.then(|| forest.empty_guard(i, p)).flatten();
-                        let spec = &p.regions[i as usize];
-                        let forward = |arm| forest.forwards(arm);
-                        let forward_row = split_rows && forward(ArmsId(spec.arms.start));
-                        let is_when = spec.kind == RegionKind::When;
-                        let split_when = available && is_when;
+                        let is_when = p.regions[i as usize].kind == RegionKind::When;
                         let watch_row = is_when.then_some(self.row_region).flatten();
                         region.visit(
                             p,
@@ -478,11 +475,8 @@ impl<G: Gate> Walk<'_, G> {
                                 } else {
                                     self.first_branch.get_or_insert(branch);
                                 }
-                                if forward_row || split_when {
-                                    frame.outer.siblings().unwrap().0.enter_arm(&prefix);
-                                    frame.forward_siblings = forward_row
-                                        || spec.arms.iter().nth(branch).is_some_and(forward);
-                                }
+                                // A match can bind a new value even if it selects the same arm.
+                                frame.forward_siblings = row.is_some() || (split && is_when);
                                 let at = Arm {
                                     region: i,
                                     branch,
@@ -517,8 +511,7 @@ impl<G: Gate> Walk<'_, G> {
                     )?;
                     let child = call.frame.context.clone();
                     let next_slots = ScopePath::enter(&call.link);
-                    call.frame.forward_siblings =
-                        available && call.can_split && single_node(forest, call.body).is_some();
+                    call.frame.forward_siblings = split && call.can_split;
                     let result = this.append(
                         (call.body, Cow::Owned(call.path)),
                         &mut call.frame,

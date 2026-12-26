@@ -87,8 +87,7 @@ component Hover:
 
 #[test]
 fn held_buttons_read_writes_and_remount_cleanly() {
-    let p = contract::compile(
-        r#"component App:
+    let source = r#"component App:
   state show = false
   state right = false
   state before = false
@@ -102,6 +101,7 @@ fn held_buttons_read_writes_and_remount_cleanly() {
     column:
       if before:
         text "Start"
+        Counter(label="outside")
       for name in ["a", "b"] key=name:
         if right:
           column:
@@ -127,10 +127,19 @@ component Counter(label: string):
         text "show"
       if revealed:
         text `${count}` testId=`value-${label}`
-"#,
-    )
-    .unwrap();
-    let mut sessions = pair(&p, crate::DYNAMIC);
+"#;
+    use contract::ComponentTier::{Frames, Inline};
+    let shared = contract::compile_at_tier(source, Frames).unwrap();
+    assert!(!shared.component_defs.is_empty());
+    check_held_buttons(&shared, FRAMES);
+    check_held_buttons(
+        &contract::compile_at_tier(source, Inline).unwrap(),
+        crate::DYNAMIC,
+    );
+}
+
+fn check_held_buttons(p: &exact_plan::Plan, links: crate::Links) {
+    let mut sessions = pair(p, links);
     fn hit(sessions: &mut [Session; 2], label: &str) {
         for s in &mut *sessions {
             let target = s.target(label).unwrap();
@@ -149,6 +158,9 @@ component Counter(label: string):
     value(&sessions[0], "value-a", "2");
     action(&mut sessions, 2);
     action(&mut sessions, 0);
+    hit(&mut sessions, "outside");
+    hit(&mut sessions, "toggle-outside");
+    value(&sessions[0], "value-outside", "1");
     hit(&mut sessions, "b");
     hit(&mut sessions, "a");
     value(&sessions[0], "value-a", "3");

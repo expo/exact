@@ -1452,6 +1452,14 @@ Window hooks keep their own accounting. With a 91-item selection projected
 to flags, changing two flags skips 89 three-node rows even when the header
 appears or disappears (`selection_reuses_unchanged_items_beside_a_conditional_header`).
 
+An edit inside a conditional can skip the list beside the edited label.
+The chosen arm adds its rows at the same depth as its neighbors. A
+mounted wrapper places its children one level deeper. Retire the old
+arm’s handlers and reads together when the arm changes. Recheck a match
+even when it selects the same arm, since its bound value may change.
+In `editing_inside_an_arm_skips_its_unchanged_rows`, the reuse count
+is at least 20 in each arm and after a remount.
+
 During a whole render, a keyed item with one container can keep that
 container's children independently. A direct row of plain leaves keeps
 just the row's subscriptions. An item and any chain of conditions

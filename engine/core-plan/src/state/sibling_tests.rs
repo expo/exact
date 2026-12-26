@@ -876,7 +876,8 @@ fn two_windows_in_one_branch_keep_their_own_readers_and_scroll_positions() {
     compare(&mut sessions);
     refill(&mut sessions, 960.);
     assert_eq!(action(&mut sessions, 0), 10);
-    assert_eq!(action(&mut sessions, 1), 8);
+    // Reuse the eight fixed rows and the list that does not read the label.
+    assert_eq!(action(&mut sessions, 1), 9);
     let s = &sessions[0];
     for (id, label) in [("row-1-40", "b"), ("row-2-0", "stable")] {
         assert_eq!(s.reader().get(s.target(id).unwrap()).unwrap().text, label);
@@ -1101,7 +1102,7 @@ fn keyed_rows_beside_virtual_window_reuse_unchanged_items() {
 }
 
 #[test]
-fn single_node_conditional_and_stateless_component_reuse_inner_siblings() {
+fn editing_inside_an_arm_skips_its_unchanged_rows() {
     let p = contract::compile_at_tier(
         r#"component App:
   state ready = true
@@ -1112,13 +1113,21 @@ fn single_node_conditional_and_stateless_component_reuse_inner_siblings() {
     ready = !ready
   view:
     column:
+      text "before"
       if ready:
-        row:
-          Shell(note=note)
-          list virtualized=true height=96 width=120 estimated-item-height=24 testId="port":
-            for i in range(40) key=i:
-              view height=24:
-                text `row ${i}`
+        text "posted"
+        if note != "":
+          row:
+            Shell(note=note)
+            list virtualized=true height=96 width=120 estimated-item-height=24 testId="port":
+              for i in range(40) key=i:
+                view height=24:
+                  text `row ${i}`
+      else:
+        text note testId="waiting"
+        for i in range(20) key=i:
+          text `row ${i}`
+      text "after"
       if false:
         Shell(note="unused")
 component Shell(note: string):
@@ -1140,8 +1149,13 @@ component Shell(note: string):
     // Unmount and remount cleanly without losing parity or subsequent reuse.
     action(&mut sessions, 1);
     assert!(sessions[0].target("note").is_none());
+    let waiting = sessions[0].target("waiting").unwrap();
+    let saved = action(&mut sessions, 0);
+    assert!(saved >= 20, "visited the waiting list, saved {saved}");
+    assert_eq!(sessions[0].reader().get(waiting).unwrap().text, "a");
     action(&mut sessions, 1);
     assert!(sessions[0].target("note").is_some());
+    assert!(sessions[0].target("waiting").is_none());
     refill(&mut sessions, 0.);
     let saved_after_remount = action(&mut sessions, 0);
     assert!(

@@ -64,6 +64,7 @@ struct Frame<V> {
     earlier: BTreeSet<usize>,
     prior_reuse: usize,
     start: (usize, usize, usize),
+    flat: bool,
     volatile: bool,
 }
 
@@ -80,6 +81,7 @@ pub(super) struct Part<V> {
     old_rows: usize,
     pub(super) reuse: bool,
     partial: bool,
+    flat: bool,
     volatile: bool,
 }
 
@@ -155,6 +157,9 @@ impl<V: Clone + Default> Siblings<V> {
         if self.disabled {
             return;
         }
+        if let Some(frame) = self.stack.last_mut() {
+            frame.flat = true;
+        }
         let prior = self.parts.iter().map(|part| &*part.path);
         if prior.ne(paths.iter().map(String::as_str)) {
             self.parts = paths.iter().map(|path| Self::part(path)).collect();
@@ -173,6 +178,9 @@ impl<V: Clone + Default> Siblings<V> {
     /// A handler can capture an arm's locals without reading them for display.
     /// A write in a deeper frame invalidates only the child that owns it.
     pub fn enter_arm(&mut self, prefix: &str) {
+        if let Some(frame) = self.stack.last_mut() {
+            frame.flat = true;
+        }
         let suffix = self.parts.first().and_then(|p| p.path.strip_prefix(prefix));
         let written = self.writes.binary_search_by(|w| w.as_str().cmp(prefix));
         if written.is_ok() || !suffix.is_some_and(|s| s.starts_with('/')) {
@@ -228,6 +236,7 @@ impl<V: Clone + Default> Siblings<V> {
             earlier: core::mem::take(reads),
             prior_reuse: self.reused,
             start,
+            flat: false,
             volatile: false,
         });
         None
@@ -263,7 +272,8 @@ impl<V: Clone + Default> Siblings<V> {
         part.children = (!children.is_empty()).then(|| children.into());
         part.reads = shared;
         part.merge_reads(reads);
-        part.rows = if part.is_loop() {
+        part.flat = frame.flat;
+        part.rows = if part.flat {
             part.child_slice().iter().map(|row| row.rows).sum()
         } else {
             end.0 - frame.start.0
@@ -288,15 +298,9 @@ impl<V> Siblings<V> {
 }
 
 impl<V> Part<V> {
-    fn is_loop(&self) -> bool {
-        self.child_slice()
-            .first()
-            .is_some_and(|child| child.item.is_some())
-    }
-
     pub(super) fn below(&self) -> &[Self] {
         // A complete replacement must also retire the old arm's bindings.
-        if self.is_loop() || !self.partial {
+        if self.flat || !self.partial {
             &[]
         } else {
             self.child_slice()
@@ -304,15 +308,28 @@ impl<V> Part<V> {
     }
 }
 
-/// Keyed occurrences place rows in the same collection as the site.
-/// A static wrapper places its children one level below.
-pub(super) fn spans<V>(parts: &[Part<V>]) -> impl Iterator<Item = &Part<V>> {
-    parts.iter().flat_map(|part| {
-        let children = part.child_slice();
-        if !part.reuse && part.is_loop() && part.partial {
-            children
+/// A condition or keyed row appends its spans at this depth. Only a
+/// mounted node moves us one level down the tree.
+pub(super) fn spans<V>(mut parts: &[Part<V>]) -> impl Iterator<Item = &Part<V>> {
+    // Keep the common case of one flat site and a following sibling inline.
+    let mut next = None;
+    let mut rest = Vec::new();
+    core::iter::from_fn(move || loop {
+        let Some((part, tail)) = parts.split_first() else {
+            parts = next?;
+            next = rest.pop();
+            continue;
+        };
+        if !part.reuse && part.flat && part.partial {
+            if !tail.is_empty() {
+                if let Some(siblings) = next.replace(tail) {
+                    rest.push(siblings);
+                }
+            }
+            parts = part.child_slice();
         } else {
-            core::slice::from_ref(part)
+            parts = tail;
+            return Some(part);
         }
     })
 }
