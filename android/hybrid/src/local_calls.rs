@@ -118,7 +118,7 @@ impl Session {
                 .engine
                 .released_calls()
                 .into_iter()
-                .map(|c| (c, false, None::<()>));
+                .map(|c| (c, false, None::<u32>));
             let activation = std::mem::take(&mut self.local_calls.activation);
             for (call, _, _origin) in calls {
                 if self.engine.sync_auth_fence() {
