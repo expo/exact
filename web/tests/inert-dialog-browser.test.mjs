@@ -284,8 +284,13 @@ const keys = (...names) => async (page, node) => {
   await node.evaluate(n => n.focus());
   for (const name of names) await page.keyboard.press(name);
 };
+// `End` does not move the caret in Firefox on a Mac.
+const append = key => async (page, node) => {
+  await node.evaluate(n => { n.focus(); n.setSelectionRange(n.value.length, n.value.length); });
+  await page.keyboard.press(key);
+};
 const operate = {
-  text: keys('End', 'x'), area: keys('End', 'y'), check: press, switch: press,
+  text: append('x'), area: append('y'), check: press, switch: press,
   range: keys('ArrowRight'), select: keys('l'), 'row-2': press,
 };
 const changed = ['ax b false false 5 s 0', 'ax by false false 5 s 0', 'ax by true false 5 s 0', 'ax by true true 5 s 0',
@@ -368,7 +373,7 @@ for (const engine of engines) for (const mode of modes) {
   test(`${engine} ${mode}: a covered page blocks the dialog it left open`, async () => {
     const check = async (page, node, read) => {
       await node('open').click();
-      await keys('End', 'x')(page, node('field'));
+      await append('x')(page, node('field'));
       const open = await read();
       await press(page, node('leave'));
       await node('at-away').waitFor();
@@ -423,7 +428,7 @@ for (const engine of engines) test(`${engine}: input in the dialog before the sc
     await arrive();
     return read();
   };
-  const type = [keys('End', 'x'), 'field'], add = [press, 'add'], more = [press, 'more'];
+  const type = [append('x'), 'field'], add = [press, 'add'], more = [press, 'more'];
   for (const [name, acts, kept, lost] of [
     ['presses', [add, more], '11 a', '0 a'],
     ['edits', [add, type, more], '11 ax', '0 a'],

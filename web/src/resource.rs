@@ -783,6 +783,9 @@ impl<'a> NodeContext<'a> {
                 &mut attrs,
             );
         }
+        if plan.facts.motion.scopes_drags(plan, node_id) {
+            attrs.push("'data-exact-scope':''".into());
+        }
         let mut handlers = Vec::new();
         let mut mounted_action = None;
         let mut within = String::new();

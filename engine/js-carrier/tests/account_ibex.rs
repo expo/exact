@@ -174,6 +174,7 @@ fn world() -> (World, App) {
         exchanges: Arc::new(AtomicUsize::new(0)),
         draws: Rc::new(Cell::new(u128::from_be_bytes([7; 16]))),
         gate: Arc::new(Gate::default()),
+        grant: Default::default(),
     };
     let app = App {
         _dir: dir,
@@ -998,6 +999,7 @@ fn elsewhere(world: &World) -> World {
         exchanges: Arc::new(AtomicUsize::new(0)),
         draws: Rc::new(Cell::new(u128::from_be_bytes([9; 16]))),
         gate: Arc::new(Gate::default()),
+        grant: Default::default(),
     }
 }
 

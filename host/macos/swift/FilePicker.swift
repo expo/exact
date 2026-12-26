@@ -89,9 +89,9 @@ final class MacFilePicker: NSButton {
     Task { [weak self] in
       do {
         let files = try await imports.copy(urls)
-        // The input can leave during the copy, and turn single while the panel is open.
-        guard let input = self?.take(back: panel), let host = input.owner?.0,
-          input.flags & 32 != 0 || urls.count == 1
+        // The panel limits the choice by the `multiple` it opened with, which can have changed
+        // since. The input can leave during the copy.
+        guard let input = self?.take(back: panel), let host = input.owner?.0
         else { return imports.discard(files) }
         imports.hand(files, to: host) {
           input.post([.controlinput, .controlchange], files.payload)

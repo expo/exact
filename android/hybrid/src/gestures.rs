@@ -66,6 +66,8 @@ pub struct HybridGestureSession {
     pending_haptics: Vec<HapticCue>,
     pending_commits: Vec<GestureCommit>,
     height_handles: std::collections::BTreeSet<u64>,
+    #[cfg(any(test, exact_android_drag_timelines))]
+    follows: std::collections::BTreeMap<u64, crate::keyframes::Follow>,
 }
 
 impl HybridGestureSession {
@@ -83,6 +85,8 @@ impl HybridGestureSession {
             pending_haptics: Vec::new(),
             pending_commits: Vec::new(),
             height_handles: Default::default(),
+            #[cfg(any(test, exact_android_drag_timelines))]
+            follows: Default::default(),
         }
     }
 
@@ -171,6 +175,15 @@ impl HybridGestureSession {
         parameters: [f64; 4],
         now: f64,
     ) -> bool {
+        // `motion(transition="none")` ends the transition that this update started. The
+        // property keeps its declared transition for the next one.
+        #[cfg(exact_motion_transaction)]
+        if curve == -2 {
+            return self
+                .engine
+                .snap(node, property, Value::four(x, y, z, w))
+                .is_ok();
+        }
         // Zero duration still covers a running transition to the same target.
         let transitions = if curve == -1 {
             Transitions::NONE
@@ -203,6 +216,37 @@ impl HybridGestureSession {
     ) -> bool {
         (now <= self.engine.now() || self.engine.advance(now).is_ok())
             && self.engine.set_animations(node, list).is_ok()
+    }
+
+    /// Bind `node`'s keyframes to a drag, or return them to the clock.
+    #[cfg(any(test, exact_android_drag_timelines))]
+    pub(crate) fn follow(&mut self, node: u64, follow: Option<crate::keyframes::Follow>) {
+        match follow {
+            Some(follow) => _ = self.follows.insert(node, follow),
+            None if self.follows.remove(&node).is_some() => {
+                self.engine.set_animation_timeline(node, None);
+            }
+            None => {}
+        }
+        self.seek(node);
+    }
+
+    /// Move a follower to where its source is now. The source can have registered again since.
+    #[cfg(any(test, exact_android_drag_timelines))]
+    fn seek(&mut self, node: u64) {
+        use exact_motion::NamedTimeline;
+        let Some(&follow) = self.follows.get(&node) else {
+            return;
+        };
+        let timeline = follow.source.map_or(NamedTimeline::Inactive, |source| {
+            // A source whose gesture is off stands at rest.
+            self.seed_node(source);
+            self.engine
+                .set_drag_timeline(source, Some(follow.horizontal));
+            NamedTimeline::Source(source)
+        });
+        self.engine
+            .set_animation_timeline(node, Some((timeline, follow.range)));
     }
 
     /// Queries the scroll arbitration bitmask for `(gesture_id, scroller_axes)`.
@@ -292,6 +336,8 @@ impl HybridGestureSession {
     pub fn detach_node(&mut self, node: u64) {
         let evs = self.runtime.detach_node(node, &mut self.engine);
         self.height_handles.remove(&node);
+        #[cfg(any(test, exact_android_drag_timelines))]
+        self.follows.remove(&node);
         self.engine.remove(node);
         self.pending_commits.retain(|commit| commit.node != node);
         self.pending_haptics.retain(|cue| cue.node != node);
@@ -306,6 +352,9 @@ impl HybridGestureSession {
             let _ = self.engine.advance(now_s);
             let _ = self.engine.frame();
         }
+        // A move of the finger takes no time, so no frame seeks its followers.
+        #[cfg(any(test, exact_android_drag_timelines))]
+        self.seek(node);
         #[cfg(not(any(test, exact_android_keyframes)))]
         let value = |property| self.engine.value(node, property);
         #[cfg(any(test, exact_android_keyframes))]

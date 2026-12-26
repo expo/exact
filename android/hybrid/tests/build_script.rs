@@ -1078,6 +1078,9 @@ echo "$f"
             "TileReorderStub.kt",
             "has_tile_reorder",
             "gestures/TileReorder.kt",
+            "SnapChangesStub.kt",
+            "has_snap_changes",
+            "scroll/SnapChanges.kt",
         ),
         (
             "PullRefreshStub.kt",
@@ -1233,7 +1236,7 @@ plan_answers() {{
     done
     echo
 }}
-rustflags= app_dir=app
+rustflags= app_dir=app has_audio_level=0
 {questions}
 {flags}
 done

@@ -6,6 +6,7 @@ use super::*;
 #[test]
 fn a_changed_direction_publishes_the_scene_of_a_fixed_one() {
     use exact_engine_api::{Answered, Question};
+    use exact_scene::{flag, Kind};
     let controls = [
         r#"button "Go" text-align="start" width=100"#,
         r#"button "Go" appearance="none" text-align="start" width=100"#,
@@ -15,6 +16,7 @@ fn a_changed_direction_publishes_the_scene_of_a_fixed_one() {
         "select aria-label=\"Pick\" value=name change=rename:\n          option \"One\" value=\"one\"",
         r#"progress aria-label="Load" value=0.3"#,
         r#"input type="range" aria-label="Level" value=3 min=0 max=10"#,
+        r#"input type="range" appearance="-exact-stepper" aria-label="Count" value=3 min=0 max=10 width=300"#,
         r#"input type="checkbox" role="switch" aria-label="On" checked=true"#,
         r#"a "Go" href="https://example.org" width=100"#,
         r#"text "Plain" width=100"#,
@@ -55,7 +57,15 @@ fn a_changed_direction_publishes_the_scene_of_a_fixed_one() {
             let style = scene.row::<exact_scene::TextStyle>(item.node.node);
             format!("{:?} {style:?}", item.node)
         };
-        scene.tables().items.iter().map(shown).collect::<Vec<_>>()
+        let items = &scene.tables().items;
+        // A host mirrors these by the flag on the control itself.
+        for item in items.iter() {
+            if let Some(Kind::Range | Kind::Switch | Kind::Select) = Kind::of(item.node.kind) {
+                let marked = item.node.flags & flag::LAYOUTRTL != 0;
+                assert_eq!(marked, first != turn, "{control}");
+            }
+        }
+        items.iter().map(shown).collect::<Vec<_>>()
     };
     for control in controls {
         let (ltr, rtl) = (scene(control, false, false), scene(control, true, false));

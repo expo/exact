@@ -727,3 +727,29 @@ test('a table cell reports the place of its atom in the whole message',()=>textP
   await opened(`person|[Ann](ref:1)|ref:1|${at}|${at+12}|false`);
   expect(await page.getByRole('link',{name:'site'}).getAttribute('href')).toBe('https://example.org/');
 },{app:{web_live_markdown:true,data:['markdown-tables','markdown-links']}}),15000);
+
+test('a click on a label has a place in the source only at its ends',()=>textPage(`
+  state said = ""
+  state places = ""
+  action load:
+    said = "Hi [Al](ref:1) now"
+  action pick(s: Selection):
+    places = places + s.start.toString() + " "
+  view:
+    column:
+      text said markup="markdown" atoms="person" atomFaces=[] selectionchange=pick data-markdown-source-selection="true" testId="said"
+      textarea aria-label="Draft" markup="markdown" value="x"
+      button "Load" press=load
+      text places testId="places"
+`,async page=>{
+  await page.getByText('Load').click();
+  const label=page.getByTestId('said').getByText('Al',{exact:true});
+  const [left,middle,right,y]=await label.evaluate(n=>{
+    const range=document.createRange(),all=n.getBoundingClientRect();
+    range.setStart(n.firstChild,0);range.setEnd(n.firstChild,1);
+    return [all.left,range.getBoundingClientRect().right,all.right,all.top+all.height/2];
+  });
+  for(const x of [left+1,middle,right-1])await page.mouse.click(x,y);
+  await page.getByTestId('places').filter({hasText:'14'}).waitFor();
+  expect(await page.getByTestId('places').textContent()).toBe('3 14 ');
+},{app:{web_live_markdown:true,data:['markdown-source-selection']}}),15000);

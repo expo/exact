@@ -76,7 +76,6 @@ pub fn run(request: &Request) -> Outcome {
         return run_once(&app, host, sim_arg);
     }
 
-    // Refuse an ambiguous Simulator before the web preview builds.
     let mut ios = IosRunner::new(app.clone());
     let mut ios_host = None;
     if host == Some("ios") {
@@ -100,12 +99,12 @@ pub fn run(request: &Request) -> Outcome {
     // A save during startup must still be visible to the first poll.
     let mut inputs = InputWatch::new(&app);
     inputs.opens(host);
+    // These start no web server unless the person presses `w` (`LLP 1258.002` D1).
+    let native = matches!(host, Some("ios" | "macos"));
     let mut last_poll = Instant::now();
     let mut interval = poll_interval(host == Some("macos"), Duration::ZERO);
 
-    // `exact dev macos` runs strictly native without starting `DevServer` or invoking
-    // `exact-static-web` unless the user explicitly presses `w` (`LLP 1258.002` D1).
-    let mut server: Option<DevServer> = if host == Some("macos") {
+    let mut server: Option<DevServer> = if native {
         None
     } else {
         match start_web(&mut inputs) {
@@ -133,9 +132,11 @@ pub fn run(request: &Request) -> Outcome {
         open_browser(&s.url());
     }
     let launch = match host {
-        Some("ios") => ios
-            .stamp_and_launch(ios_host)
-            .map_err(|err| ios_refusals(&app, err)),
+        Some("ios") => {
+            observe_ios(&mut inputs, &app);
+            ios.stamp_and_launch(ios_host)
+                .map_err(|err| ios_refusals(&app, err))
+        }
         Some("macos") => macos
             .launch(&mut inputs)
             .map_err(|err| macos_refusals(&app, err)),
@@ -214,6 +215,8 @@ pub fn run(request: &Request) -> Outcome {
                 if let Some(s) = server.as_mut() {
                     let built = if manual { s.rebuild() } else { s.refresh() };
                     report_build(inputs, built);
+                } else if ios.active_sim.is_some() {
+                    observe_ios(inputs, &app);
                 }
                 if let Err(err) = ios.reload() {
                     report_ios_error(&app, err);
@@ -233,7 +236,7 @@ pub fn run(request: &Request) -> Outcome {
     let url = server.as_ref().map(DevServer::url);
     let rebuilds = server
         .as_ref()
-        .map_or(macos.generation, DevServer::rebuilds);
+        .map_or(macos.generation + ios.generation, DevServer::rebuilds);
     drop(server);
     let url_note = url.as_ref().map(|u| format!(" ({u})")).unwrap_or_default();
     let text = format!("exact dev: stopped after {rebuilds} build(s){url_note}\n");
@@ -990,6 +993,14 @@ fn open_browser(url: &str) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
+}
+
+/// Watch the files outside the app's folder, which a web build reports when there is one.
+fn observe_ios(inputs: &mut InputWatch, app: &Path) {
+    let entry = app.join("app.contract");
+    let (built, paths) = contract::CompileSession::new()
+        .observe_source_paths(|session| session.compile_path_ported_for_target(&entry, "ios"));
+    inputs.observe(SourceTarget::Web, paths, built.is_ok());
 }
 
 fn report_build(inputs: &mut InputWatch, outcome: server::BuildOutcome) {

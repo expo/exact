@@ -212,9 +212,9 @@ struct Prepared<'a> {
 }
 
 /// Inline a component use. The stack holds this frame once for each use
-/// being expanded, under every view site below it, so all the work done
-/// before the callee's view is inlined is in [`prepare_use`], whose frame
-/// (13 KiB in a debug build) is gone by then.
+/// being expanded, under every view site below it, so the work done before
+/// the callee's view is inlined is in [`prepare_use`], whose frame is gone by
+/// then, and the work after it in [`finish_use`].
 #[inline(never)]
 pub(super) fn inline_use(
     node: &Node,
@@ -247,17 +247,28 @@ pub(super) fn inline_use(
     ctx.provides.truncate(outer_provides);
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
-    let mut body = body?;
-    if let Some(resource) = prepared
-        .resources
-        .row_operation
-        .as_ref()
-        .and_then(|op| op.get())
-    {
+    Ok(finish_use(
+        name,
+        node.span(),
+        &prepared.resources,
+        body?,
+        ctx,
+    ))
+}
+
+#[inline(never)]
+fn finish_use(
+    name: &str,
+    span: crate::Span,
+    resources: &subst::Resources,
+    mut body: Vec<Node>,
+    ctx: &mut Ctx<'_>,
+) -> Vec<Node> {
+    if let Some(resource) = resources.row_operation.as_ref().and_then(|op| op.get()) {
         ctx.refuse(
             "syntax-child-request-place",
             format!("Status and refresh for `{resource}` would cover every row. Read its value in `{name}`, or declare a list resource in the root for shared status and refresh."),
-            node.span(),
+            span,
         );
     }
     if let Some(visit) = ctx
@@ -293,7 +304,7 @@ pub(super) fn inline_use(
             }
         }
     }
-    Ok(body)
+    body
 }
 
 /// The empty action of a use that omits `p`, whose default is `noop`. The caller declares it, so

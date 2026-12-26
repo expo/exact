@@ -24,6 +24,8 @@ pub struct ReleaseOptions<'a> {
     pub notary_profile: Option<&'a str>,
     pub host_pack: Option<&'a Path>,
     pub export_host_pack: bool,
+    /// Compile in the app's own build folder, also for a product that goes to another one.
+    pub shares_caches: bool,
 }
 
 impl ReleaseOptions<'_> {

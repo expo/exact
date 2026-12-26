@@ -253,8 +253,11 @@ public class View {
     public boolean hasWindowFocus() { return windowFocusForTest; }
     public void onWindowFocusChanged(boolean value) { windowFocusForTest = value; }
     public boolean onCheckIsTextEditor() { return false; }
+    /** Posts wait here if a test sets it. Otherwise they run at once. */
+    public java.util.List<Runnable> postsForTest;
     public boolean post(Runnable r) {
-        if (r != null) r.run();
+        if (postsForTest != null) postsForTest.add(r);
+        else if (r != null) r.run();
         return true;
     }
     public Runnable delayedForTest;

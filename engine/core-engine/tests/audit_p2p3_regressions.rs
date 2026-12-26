@@ -1532,6 +1532,7 @@ fn markdown_links_follow_the_displayed_words_and_the_current_destination() {
     column:
       button "Next" testId="advance" press=advance
       text (next ? "🌎 [map](https://example.org/2) and [key](http://example.org/)" : "🌎 [map](https://example.org/1) and [key](http://example.org/)") testId="guide" markup="markdown" user-select="text" data-markdown-links="true"
+      text "&lt;b&gt; [Q&amp;A](https://example.org/?a&amp;b) [end](http://example.org/)" testId="references" markup="markdown" user-select="text" data-markdown-links="true"
       text "[map](https://example.org/)" testId="label" markup="markdown" data-markdown-links="true"
       text "[map](https://example.org/)" testId="plain" markup="markdown" user-select="text"
       text "[map](https://example.org/)" testId="toggle" markup="markdown" user-select="text" data-markdown-links=(next ? "false" : "true")
@@ -1548,9 +1549,16 @@ fn markdown_links_follow_the_displayed_words_and_the_current_destination() {
     let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
     engine.open("/").unwrap();
     let mut snap = Snapshot::default();
-    let [guide, label, plain, toggle, other, advance] =
-        ["guide", "label", "plain", "toggle", "other", "advance"]
-            .map(|id| find_node(&mut engine, id));
+    let [guide, references, label, plain, toggle, other, advance] = [
+        "guide",
+        "references",
+        "label",
+        "plain",
+        "toggle",
+        "other",
+        "advance",
+    ]
+    .map(|id| find_node(&mut engine, id));
     for page in 1..=2 {
         if page == 2 {
             assert_eq!(engine.post(Event::Press { node: advance }), Verdict::Queued);
@@ -1571,6 +1579,13 @@ fn markdown_links_follow_the_displayed_words_and_the_current_destination() {
         assert_eq!(
             links(guide).unwrap(),
             format!("3:3:https://example.org/{page}\n11:3:http://example.org/\n")
+        );
+        // A character reference takes the place of one character.
+        let shown = snap.row::<exact_scene::Text>(references).unwrap();
+        assert_eq!(shown.1, "<b> Q&A end");
+        assert_eq!(
+            links(references).unwrap(),
+            "4:3:https://example.org/?a&b\n8:3:http://example.org/\n"
         );
         assert_eq!(links(toggle).is_some(), page == 1);
         for node in [label, plain, other] {

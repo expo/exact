@@ -110,7 +110,6 @@ fn sanitize_embed_body(
         ("document.currentScript.previousElementSibling", "r.firstElementChild"),
         ("document.currentScript.previousSibling", "r.firstChild"),
         ("document.currentScript", "null"),
-        ("document.body.dataset.exactMode=", "r.dataset.exactMode="),
         ("const r=document.body", "const _rb=r"),
         ("document.documentElement.style.colorScheme=", "r.style.colorScheme="),
         ("document.body.exactLaunchScript=", "r._exactLaunch="),
@@ -396,6 +395,11 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
         sanitized_body.contains("__io("),
         "const __io=(run,area)=>{const o=new IntersectionObserver((...a)=>routeEmbedAc.signal.aborted?o.disconnect():run(...a),area);__obs.push(o);return o;};\n  ",
     );
+    // The root of this mount has the window's mode, as `body` has in a page of its own.
+    let mode = crate::control_emission::optional(!page.root_mode.is_empty(), || {
+        let words = crate::resource::quote(&page.root_mode);
+        format!("r.dataset.exactMode={words};")
+    });
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
     let mut out = format!(
@@ -437,7 +441,7 @@ export function mount(host,opts={{}}){{\n\
     container.dataset.exactInst=instId;\n\
     host.appendChild(container);\n\
   }}\n\
-  const r=container;\n\
+  const r=container;{mode}\n\
   r.innerHTML=__INITIAL_HTML;\n\
   const __prefixTree=root=>{{\n\
     if(shadow||!root||!root.querySelectorAll)return;\n\
